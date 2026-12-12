@@ -214,16 +214,28 @@ export async function rewindToMessage(input: {
     }
     const connection = readPreparedConnection(environmentId);
     if (!connection) throw new Error(m(msg("The environment is not connected.")));
+    const store = useComposerDraftStore.getState();
+    const draft = store.getComposerDraft(draftTarget);
+    if (
+      (draft?.images.length ?? 0) +
+        (draft?.files.length ?? 0) +
+        (message.attachments?.length ?? 0) >
+      PROVIDER_SEND_TURN_MAX_ATTACHMENTS
+    ) {
+      throw new Error(
+        m(msg("Make room for this message's attachments in the composer before rewinding.")),
+      );
+    }
+    // Prepare attachments before rolling back so a failed download aborts with history intact.
     const files = await prepareRevertedMessageAttachments({
       message,
       environmentId,
       httpBaseUrl: connection.httpBaseUrl,
       createAssetUrl: input.createAssetUrl,
     });
-    const store = useComposerDraftStore.getState();
-    const draft = store.getComposerDraft(draftTarget);
+    const latestDraft = store.getComposerDraft(draftTarget);
     if (
-      (draft?.images.length ?? 0) + (draft?.files.length ?? 0) + files.length >
+      (latestDraft?.images.length ?? 0) + (latestDraft?.files.length ?? 0) + files.length >
       PROVIDER_SEND_TURN_MAX_ATTACHMENTS
     ) {
       throw new Error(
@@ -352,26 +364,20 @@ export async function rewindToMessage(input: {
         : currentPrompt.length > 0
           ? `${currentPrompt}\n\n${restoredPrompt}`
           : restoredPrompt;
-    store.setPrompt(draftTarget, nextPrompt);
-    // The restored prompt already carries the chips; these add only their records.
-    store.addThreadContexts(draftTarget, mentions.threadContexts, { appendReference: false });
-    store.addEnvironmentContexts(draftTarget, mentions.environmentContexts, {
-      appendReference: false,
-    });
-    store.addTerminalContexts(
-      draftTarget,
-      terminalContexts.filter((context) =>
+    // The restored prompt already carries the chips; restore records and attachments in one update.
+    store.restoreRewoundDraft(draftTarget, {
+      prompt: nextPrompt,
+      threadContexts: mentions.threadContexts,
+      environmentContexts: mentions.environmentContexts,
+      terminalContexts: terminalContexts.filter((context) =>
         restoredPrompt.includes(terminalContextReference(context).contextId),
       ),
-      { appendReference: false },
-    );
-    for (const comment of reviewComments) {
-      if (restoredPrompt.includes(reviewCommentContextId(comment.id))) {
-        store.addReviewComment(draftTarget, comment, { appendReference: false });
-      }
-    }
-    store.addImages(draftTarget, images, { allowDuplicates: true });
-    store.addFiles(draftTarget, restoredFiles, { allowDuplicates: true });
+      reviewComments: reviewComments.filter((comment) =>
+        restoredPrompt.includes(reviewCommentContextId(comment.id)),
+      ),
+      images,
+      files: restoredFiles,
+    });
     return { error: null, prompt: nextPrompt };
   } catch (error) {
     return {

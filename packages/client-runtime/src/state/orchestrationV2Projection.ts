@@ -30,6 +30,11 @@ export type ApplyOrchestrationV2ProjectionEventOptions = {
   readonly latestLocalTurnOrdinal?: number | null;
 };
 
+export type ApplyOrchestrationV2ProjectionEventsOptions =
+  ApplyOrchestrationV2ProjectionEventOptions & {
+    readonly onAppliedTurnItemOrdinal?: (ordinal: number) => void;
+  };
+
 // Only this exact pair differs at one index. Both keys are weak so hints
 // neither retain streaming history nor apply to replacement snapshots.
 const arrayReplacements = new WeakMap<
@@ -117,15 +122,35 @@ function shouldShowLocalTurnItem(
   });
 }
 
-function activeVisibleTurnItems(
-  projection: OrchestrationV2ThreadProjection,
+type RunVisibilityClass = "rolled_back" | "held" | "shown";
+
+function runVisibilityClass(run: OrchestrationV2Run | undefined): RunVisibilityClass {
+  if (run === undefined) return "shown";
+  if (run.status === "rolled_back") return "rolled_back";
+  if (run.status === "queued" || (run.status === "cancelled" && run.startedAt == null)) {
+    return "held";
+  }
+  return "shown";
+}
+
+function attemptVisibilityChanged(
+  known: OrchestrationV2ThreadProjection["attempts"][number] | undefined,
+  next: OrchestrationV2ThreadProjection["attempts"][number],
+): boolean {
+  const wasSuperseded = known?.status === "superseded";
+  const isSuperseded = next.status === "superseded";
+  if (wasSuperseded !== isSuperseded) return true;
+  return (
+    isSuperseded &&
+    known !== undefined &&
+    (known.runId !== next.runId || known.rootNodeId !== next.rootNodeId)
+  );
+}
+
+function filterActiveVisibleTurnItems(
+  rows: OrchestrationV2ThreadProjection["visibleTurnItems"],
+  isVisible: (item: OrchestrationV2TurnItem) => boolean,
 ): OrchestrationV2ThreadProjection["visibleTurnItems"] {
-  const rows = projection.visibleTurnItems;
-  const isVisible = createOrchestrationV2TurnItemVisibility({
-    runs: projection.runs,
-    attempts: projection.attempts,
-    items: projection.turnItems,
-  });
   let next: Array<(typeof rows)[number]> | null = null;
   for (let index = 0; index < rows.length; index += 1) {
     const row = rows[index]!;
@@ -137,6 +162,17 @@ function activeVisibleTurnItems(
     next?.push(row);
   }
   return next === null ? rows : renumberVisibleItems(next);
+}
+
+function activeVisibleTurnItems(
+  projection: OrchestrationV2ThreadProjection,
+): OrchestrationV2ThreadProjection["visibleTurnItems"] {
+  const isVisible = createOrchestrationV2TurnItemVisibility({
+    runs: projection.runs,
+    attempts: projection.attempts,
+    items: projection.turnItems,
+  });
+  return filterActiveVisibleTurnItems(projection.visibleTurnItems, isVisible);
 }
 
 function oldestLocalTurnOrdinal(
@@ -281,17 +317,25 @@ function upsertVisibleTurnItem(
 // items never received stay absent.
 function restoreQueuedUserItems(
   projection: OrchestrationV2ThreadProjection,
-  runId?: OrchestrationV2Run["id"],
+  runIds?: ReadonlySet<OrchestrationV2Run["id"]>,
+  isVisible?: (item: OrchestrationV2TurnItem) => boolean,
 ): OrchestrationV2ThreadProjection["visibleTurnItems"] {
+  if (projection.turnItems.length === 0) return projection.visibleTurnItems;
   let visibleTurnItems = projection.visibleTurnItems;
+  let visibility = isVisible;
   for (const item of projection.turnItems) {
     if (
-      (runId !== undefined && item.runId !== runId) ||
+      (runIds !== undefined && (item.runId === null || !runIds.has(item.runId))) ||
       item.type !== "user_message" ||
       item.inputIntent !== "queued_turn"
     )
       continue;
-    if (!shouldShowLocalTurnItem(projection, item)) continue;
+    visibility ??= createOrchestrationV2TurnItemVisibility({
+      runs: projection.runs,
+      attempts: projection.attempts,
+      items: projection.turnItems,
+    });
+    if (!visibility(item)) continue;
     visibleTurnItems = upsertVisibleTurnItem(
       { ...projection, visibleTurnItems },
       item,
@@ -307,24 +351,67 @@ function restoreQueuedUserItems(
 export function restoreCachedProjectionVisibility(
   projection: OrchestrationV2ThreadProjection,
 ): OrchestrationV2ThreadProjection {
-  const visibleTurnItems = restoreQueuedUserItems({
-    ...projection,
-    visibleTurnItems: activeVisibleTurnItems(projection),
+  const isVisible = createOrchestrationV2TurnItemVisibility({
+    runs: projection.runs,
+    attempts: projection.attempts,
+    items: projection.turnItems,
   });
+  const active = filterActiveVisibleTurnItems(projection.visibleTurnItems, isVisible);
+  const visibleTurnItems = restoreQueuedUserItems(
+    active === projection.visibleTurnItems
+      ? projection
+      : { ...projection, visibleTurnItems: active },
+    undefined,
+    isVisible,
+  );
   return visibleTurnItems === projection.visibleTurnItems
     ? projection
     : { ...projection, visibleTurnItems };
 }
 
-export function applyOrchestrationV2ProjectionEvent(
-  projection: OrchestrationV2ThreadProjection | null,
-  event: OrchestrationV2DomainEvent,
-  options?: ApplyOrchestrationV2ProjectionEventOptions,
-): OrchestrationV2ThreadProjection | null {
-  if (projection === null || event.threadId !== projection.thread.id) return projection;
+interface DeferredVisibilityBatch {
+  visibilityDirty: boolean;
+  unblockedQueuedRunIds: Set<OrchestrationV2Run["id"]> | null;
+}
 
-  const partialTimeline = options?.partialTimeline === true;
-  const latestLocalTurnOrdinal = options?.latestLocalTurnOrdinal;
+function flushDeferredVisibility(
+  projection: OrchestrationV2ThreadProjection,
+  deferred: DeferredVisibilityBatch,
+): OrchestrationV2ThreadProjection {
+  if (!deferred.visibilityDirty && deferred.unblockedQueuedRunIds === null) {
+    return projection;
+  }
+  const isVisible = createOrchestrationV2TurnItemVisibility({
+    runs: projection.runs,
+    attempts: projection.attempts,
+    items: projection.turnItems,
+  });
+  let visibleTurnItems = deferred.visibilityDirty
+    ? filterActiveVisibleTurnItems(projection.visibleTurnItems, isVisible)
+    : projection.visibleTurnItems;
+  if (deferred.unblockedQueuedRunIds !== null) {
+    visibleTurnItems = restoreQueuedUserItems(
+      visibleTurnItems === projection.visibleTurnItems
+        ? projection
+        : { ...projection, visibleTurnItems },
+      deferred.unblockedQueuedRunIds,
+      isVisible,
+    );
+  }
+  deferred.visibilityDirty = false;
+  deferred.unblockedQueuedRunIds = null;
+  return visibleTurnItems === projection.visibleTurnItems
+    ? projection
+    : { ...projection, visibleTurnItems };
+}
+
+function applyProjectionEventStep(
+  projection: OrchestrationV2ThreadProjection,
+  event: OrchestrationV2DomainEvent,
+  partialTimeline: boolean,
+  latestLocalTurnOrdinal: number | null | undefined,
+  deferred: DeferredVisibilityBatch | null,
+): OrchestrationV2ThreadProjection {
   const base = event.cleanup === true ? projection : { ...projection, updatedAt: event.occurredAt };
   switch (event.type) {
     case "thread.pull-request-link-updated":
@@ -377,11 +464,33 @@ export function applyOrchestrationV2ProjectionEvent(
           ? { ...event.payload, output: known.output }
           : event.payload;
       const next = { ...base, runs: upsertEntity(base.runs, run) };
-      const visible = { ...next, visibleTurnItems: activeVisibleTurnItems(next) };
-      const wasQueued = known?.status === "queued";
-      return wasQueued && event.payload.status !== "queued"
-        ? { ...visible, visibleTurnItems: restoreQueuedUserItems(visible, event.payload.id) }
-        : visible;
+      const previousClass = runVisibilityClass(known);
+      const nextClass = runVisibilityClass(run);
+      const visibilityChanged = previousClass !== nextClass;
+      const unblocked = known?.status === "queued" && nextClass === "shown";
+      if (!visibilityChanged && !unblocked) return next;
+      if (deferred !== null) {
+        if (visibilityChanged) deferred.visibilityDirty = true;
+        if (unblocked) {
+          (deferred.unblockedQueuedRunIds ??= new Set()).add(event.payload.id);
+        }
+        return next;
+      }
+      const isVisible = createOrchestrationV2TurnItemVisibility({
+        runs: next.runs,
+        attempts: next.attempts,
+        items: next.turnItems,
+      });
+      const active = visibilityChanged
+        ? filterActiveVisibleTurnItems(next.visibleTurnItems, isVisible)
+        : next.visibleTurnItems;
+      const visible =
+        active === next.visibleTurnItems ? next : { ...next, visibleTurnItems: active };
+      if (!unblocked) return visible;
+      const restored = restoreQueuedUserItems(visible, new Set([event.payload.id]), isVisible);
+      return restored === visible.visibleTurnItems
+        ? visible
+        : { ...visible, visibleTurnItems: restored };
     }
     case "run.background-work-cancelled":
       return {
@@ -404,8 +513,15 @@ export function applyOrchestrationV2ProjectionEvent(
       };
     case "run-attempt.created":
     case "run-attempt.updated": {
+      const known = base.attempts.find((attempt) => attempt.id === event.payload.id);
       const next = { ...base, attempts: upsertEntity(base.attempts, event.payload) };
-      return { ...next, visibleTurnItems: activeVisibleTurnItems(next) };
+      if (!attemptVisibilityChanged(known, event.payload)) return next;
+      if (deferred !== null) {
+        deferred.visibilityDirty = true;
+        return next;
+      }
+      const active = activeVisibleTurnItems(next);
+      return active === next.visibleTurnItems ? next : { ...next, visibleTurnItems: active };
     }
     case "node.updated":
       return { ...base, nodes: upsertEntity(base.nodes, event.payload) };
@@ -516,6 +632,64 @@ export function applyOrchestrationV2ProjectionEvent(
     case "context-transfer.updated":
       return { ...base, contextTransfers: upsertEntity(base.contextTransfers, event.payload) };
   }
+}
+
+export function applyOrchestrationV2ProjectionEvent(
+  projection: OrchestrationV2ThreadProjection | null,
+  event: OrchestrationV2DomainEvent,
+  options?: ApplyOrchestrationV2ProjectionEventOptions,
+): OrchestrationV2ThreadProjection | null {
+  if (projection === null || event.threadId !== projection.thread.id) return projection;
+  return applyProjectionEventStep(
+    projection,
+    event,
+    options?.partialTimeline === true,
+    options?.latestLocalTurnOrdinal,
+    null,
+  );
+}
+
+/**
+ * Applies a batch of domain events, coalescing visibility passes across consecutive
+ * run/attempt updates so bursts such as rollback scan `visibleTurnItems` once.
+ */
+export function applyOrchestrationV2ProjectionEvents(
+  projection: OrchestrationV2ThreadProjection | null,
+  events: ReadonlyArray<OrchestrationV2DomainEvent>,
+  options?: ApplyOrchestrationV2ProjectionEventsOptions,
+): OrchestrationV2ThreadProjection | null {
+  if (projection === null || events.length === 0) return projection;
+  const partialTimeline = options?.partialTimeline === true;
+  let latestLocalTurnOrdinal = options?.latestLocalTurnOrdinal ?? null;
+  let current = projection;
+  const deferred: DeferredVisibilityBatch = {
+    visibilityDirty: false,
+    unblockedQueuedRunIds: null,
+  };
+  for (const event of events) {
+    if (event.threadId !== current.thread.id) continue;
+    if (event.type === "turn-item.updated") {
+      current = flushDeferredVisibility(current, deferred);
+    }
+    const next = applyProjectionEventStep(
+      current,
+      event,
+      partialTimeline,
+      latestLocalTurnOrdinal,
+      deferred,
+    );
+    if (next !== current && event.type === "turn-item.updated") {
+      if (
+        partialTimeline &&
+        (latestLocalTurnOrdinal === null || event.payload.ordinal > latestLocalTurnOrdinal)
+      ) {
+        latestLocalTurnOrdinal = event.payload.ordinal;
+      }
+      options?.onAppliedTurnItemOrdinal?.(event.payload.ordinal);
+    }
+    current = next;
+  }
+  return flushDeferredVisibility(current, deferred);
 }
 
 function applyTurnItemTextDelta(

@@ -585,6 +585,16 @@ interface ProjectDraftSession extends DraftSessionState {
   draftId: DraftId;
 }
 
+export interface RewoundDraftRestoreInput {
+  readonly prompt: string;
+  readonly threadContexts: ReadonlyArray<ThreadContextRecord>;
+  readonly environmentContexts: ReadonlyArray<EnvironmentContextRecord>;
+  readonly terminalContexts: ReadonlyArray<TerminalContextDraft>;
+  readonly reviewComments: ReadonlyArray<ReviewCommentContext>;
+  readonly images: ReadonlyArray<ComposerImageAttachment>;
+  readonly files: ReadonlyArray<ComposerFileAttachment>;
+}
+
 export type ComposerThreadTarget = ScopedThreadRef | DraftId;
 
 interface ComposerDraftStoreState {
@@ -806,6 +816,7 @@ interface ComposerDraftStoreState {
     threadRef: ComposerThreadTarget,
     records: ReadonlyArray<EnvironmentContextRecord>,
   ) => void;
+  restoreRewoundDraft: (threadRef: ComposerThreadTarget, input: RewoundDraftRestoreInput) => void;
   clearPersistedAttachments: (threadRef: ComposerThreadTarget) => void;
   syncPersistedAttachments: (
     threadRef: ComposerThreadTarget,
@@ -4535,6 +4546,152 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
             if (shouldRemoveDraft(nextDraft)) delete nextDraftsByThreadKey[threadKey];
             else nextDraftsByThreadKey[threadKey] = nextDraft;
+            return { draftsByThreadKey: nextDraftsByThreadKey };
+          });
+        },
+        restoreRewoundDraft: (threadRef, input) => {
+          const current = get();
+          const threadKey = resolveComposerDraftKey(current, threadRef);
+          if (!threadKey) return;
+          const threadId = resolveComposerThreadId(current, threadRef);
+          set((state) => {
+            const existingEntry = state.draftsByThreadKey[threadKey];
+            const existing = existingEntry ?? createEmptyThreadDraft();
+
+            let nextThreadContexts = existing.threadContexts;
+            if (input.threadContexts.length > 0) {
+              const knownIds = new Set(existing.threadContexts.map((record) => record.contextId));
+              const accepted: ThreadContextRecord[] = [];
+              for (const record of input.threadContexts) {
+                if (knownIds.has(record.contextId)) continue;
+                knownIds.add(record.contextId);
+                accepted.push(record);
+              }
+              if (accepted.length > 0) {
+                nextThreadContexts = [...existing.threadContexts, ...accepted];
+              }
+            }
+
+            let nextEnvironmentContexts = existing.environmentContexts;
+            if (input.environmentContexts.length > 0) {
+              const knownIds = new Set(
+                existing.environmentContexts.map((record) => record.contextId),
+              );
+              const accepted: EnvironmentContextRecord[] = [];
+              for (const record of input.environmentContexts) {
+                if (knownIds.has(record.contextId)) continue;
+                knownIds.add(record.contextId);
+                accepted.push(record);
+              }
+              if (accepted.length > 0) {
+                nextEnvironmentContexts = [...existing.environmentContexts, ...accepted];
+              }
+            }
+
+            let nextTerminalContexts = existing.terminalContexts;
+            if (threadId && input.terminalContexts.length > 0) {
+              const accepted = normalizeTerminalContextsForThread(threadId, [
+                ...existing.terminalContexts,
+                ...input.terminalContexts,
+              ]).slice(existing.terminalContexts.length);
+              if (accepted.length > 0) {
+                nextTerminalContexts = [...existing.terminalContexts, ...accepted];
+              }
+            }
+
+            let nextReviewComments = existing.reviewComments;
+            if (input.reviewComments.length > 0) {
+              const lastById = new Map<string, ReviewCommentContext>();
+              for (const comment of input.reviewComments) {
+                if (!isReviewCommentContext(comment)) continue;
+                lastById.delete(comment.id);
+                lastById.set(comment.id, { ...comment });
+              }
+              if (lastById.size > 0) {
+                nextReviewComments = [
+                  ...existing.reviewComments.filter((entry) => !lastById.has(entry.id)),
+                  ...lastById.values(),
+                ];
+              }
+            }
+
+            let nextImages = existing.images;
+            if (input.images.length > 0) {
+              const existingIds = new Set(existing.images.map((image) => image.id));
+              const acceptedPreviewUrls = new Set(existing.images.map((image) => image.previewUrl));
+              const accepted: ComposerImageAttachment[] = [];
+              for (const image of input.images) {
+                if (existingIds.has(image.id)) {
+                  if (!acceptedPreviewUrls.has(image.previewUrl)) {
+                    revokeObjectPreviewUrl(image.previewUrl);
+                  }
+                  continue;
+                }
+                if (
+                  existing.images.length + existing.files.length + accepted.length >=
+                  PROVIDER_SEND_TURN_MAX_ATTACHMENTS
+                ) {
+                  if (!acceptedPreviewUrls.has(image.previewUrl)) {
+                    revokeObjectPreviewUrl(image.previewUrl);
+                  }
+                  continue;
+                }
+                accepted.push(image);
+                existingIds.add(image.id);
+                acceptedPreviewUrls.add(image.previewUrl);
+              }
+              if (accepted.length > 0) {
+                nextImages = [...existing.images, ...accepted];
+              }
+            }
+
+            let nextFiles = existing.files;
+            if (input.files.length > 0) {
+              const knownIds = new Set(existing.files.map((file) => file.id));
+              const accepted: ComposerFileAttachment[] = [];
+              for (const file of input.files) {
+                if (knownIds.has(file.id)) continue;
+                if (
+                  nextImages.length + existing.files.length + accepted.length >=
+                  PROVIDER_SEND_TURN_MAX_ATTACHMENTS
+                ) {
+                  continue;
+                }
+                accepted.push(file);
+                knownIds.add(file.id);
+              }
+              if (accepted.length > 0) {
+                nextFiles = [...existing.files, ...accepted];
+              }
+            }
+
+            const changed =
+              input.prompt !== existing.prompt ||
+              nextThreadContexts !== existing.threadContexts ||
+              nextEnvironmentContexts !== existing.environmentContexts ||
+              nextTerminalContexts !== existing.terminalContexts ||
+              nextReviewComments !== existing.reviewComments ||
+              nextImages !== existing.images ||
+              nextFiles !== existing.files;
+            if (!changed) return state;
+
+            const nextDraft: ComposerThreadDraftState = {
+              ...existing,
+              prompt: input.prompt,
+              threadContexts: nextThreadContexts,
+              environmentContexts: nextEnvironmentContexts,
+              terminalContexts: nextTerminalContexts,
+              reviewComments: nextReviewComments,
+              images: nextImages,
+              files: nextFiles,
+            };
+            const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
+            if (shouldRemoveDraft(nextDraft)) {
+              if (!existingEntry) return state;
+              delete nextDraftsByThreadKey[threadKey];
+            } else {
+              nextDraftsByThreadKey[threadKey] = nextDraft;
+            }
             return { draftsByThreadKey: nextDraftsByThreadKey };
           });
         },

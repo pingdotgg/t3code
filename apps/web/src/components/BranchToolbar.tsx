@@ -22,10 +22,10 @@ import {
   type ReactNode,
   memo,
   useImperativeHandle,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
-import { flushSync } from "react-dom";
 
 import { useAtomValue } from "@effect/atom-react";
 import { useComposerDraftStore, type DraftId } from "../composerDraftStore";
@@ -527,34 +527,40 @@ const COMPOSER_CONTEXT_MOTION_EASING = "cubic-bezier(0.32, 0.72, 0, 1)";
 const COMPOSER_CONTEXT_LABEL_SELECTOR = "[data-composer-label]";
 
 /** A hidden or squeezed label's scrollWidth loses its tail, causing label/icon flapping. */
-function labelTextWidth(label: HTMLElement, range: Range): number {
+function labelTextWidth(label: HTMLElement, maxWidth: number, range: Range): number {
   const walker = document.createTreeWalker(label, NodeFilter.SHOW_TEXT);
   let width = 0;
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     range.selectNodeContents(node);
     width += range.getBoundingClientRect().width;
   }
-  const motion = label.querySelector<HTMLElement>("[data-composer-label-motion]");
-  const maxWidth = motion ? Number.parseFloat(getComputedStyle(motion).maxWidth) : Number.NaN;
   return Number.isFinite(maxWidth) ? Math.min(width, maxWidth) : width;
 }
 
 function animateLabelWidths(
-  previousRects: ReadonlyMap<HTMLElement, DOMRect>,
+  previousWidths: ReadonlyMap<HTMLElement, number>,
   animations: Map<HTMLElement, Animation>,
 ) {
   for (const animation of animations.values()) animation.cancel();
   animations.clear();
   if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
 
-  for (const [label, previousRect] of previousRects) {
+  const transitions: Array<{
+    readonly label: HTMLElement;
+    readonly previousWidth: number;
+    readonly nextWidth: number;
+  }> = [];
+  for (const [label, previousWidth] of previousWidths) {
     if (!label.isConnected) continue;
     const nextWidth = label.getBoundingClientRect().width;
-    if (Math.abs(previousRect.width - nextWidth) < 0.5) continue;
+    if (Math.abs(previousWidth - nextWidth) < 0.5) continue;
+    transitions.push({ label, previousWidth, nextWidth });
+  }
 
+  for (const { label, previousWidth, nextWidth } of transitions) {
     const animation = label.animate(
       [
-        { width: `${previousRect.width}px`, maxWidth: `${previousRect.width}px` },
+        { width: `${previousWidth}px`, maxWidth: `${previousWidth}px` },
         { width: `${nextWidth}px`, maxWidth: `${nextWidth}px` },
       ],
       {
@@ -583,17 +589,65 @@ function useLabelsOverflow(): readonly [
   attach: (element: HTMLDivElement | null) => (() => void) | undefined,
   overflows: boolean,
 ] {
-  const [overflows, setOverflows] = useState(false);
+  const [overflowState, setOverflowState] = useState<{
+    readonly overflows: boolean;
+    readonly previousWidths: ReadonlyMap<HTMLElement, number> | null;
+  }>({ overflows: false, previousWidths: null });
+  const labelAnimationsRef = useRef<Map<HTMLElement, Animation>>(new Map());
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives Web Animations FLIP on committed label widths after compact state flips
+  useLayoutEffect(() => {
+    if (!overflowState.previousWidths) return;
+    animateLabelWidths(overflowState.previousWidths, labelAnimationsRef.current);
+  }, [overflowState]);
 
   const attach = (current: HTMLDivElement | null) => {
     if (!current) return;
-    const labelAnimations = new Map<HTMLElement, Animation>();
+    const labelAnimations = labelAnimationsRef.current;
+    let lastMeasuredFrameWidth: number | null = null;
+    let lastMeasuredCompact: boolean | null = null;
+    let pendingCompact: boolean | null = null;
+    let lastAnimatedStripWidth: number | null = null;
+    let frameResetId: number | null = null;
 
-    const measure = () => {
+    const clearFrameCache = () => {
+      lastMeasuredFrameWidth = null;
+      lastMeasuredCompact = null;
+      if (frameResetId !== null) {
+        cancelAnimationFrame(frameResetId);
+        frameResetId = null;
+      }
+    };
+
+    const markMeasuredInFrame = (stripWidth: number, compact: boolean) => {
+      lastMeasuredFrameWidth = stripWidth;
+      lastMeasuredCompact = compact;
+      if (frameResetId === null) {
+        frameResetId = requestAnimationFrame(() => {
+          frameResetId = null;
+          lastMeasuredFrameWidth = null;
+          lastMeasuredCompact = null;
+        });
+      }
+    };
+
+    const measure = (source: "resize" | "mutation" | "fonts") => {
+      if (!current.isConnected) return;
       // The committed attribute, not render state, so a stale closure cannot misread it.
       const compact = current.hasAttribute("data-compact");
+      if (compact === pendingCompact) pendingCompact = null;
       const stripWidth = current.clientWidth;
       if (stripWidth === 0) return;
+      // Skip duplicate full reads when MutationObserver and ResizeObserver fire in the same
+      // frame at the same width, or while our own label FLIP animations tick at the same width.
+      if (
+        source === "resize" &&
+        ((stripWidth === lastMeasuredFrameWidth &&
+          (compact === lastMeasuredCompact || pendingCompact !== null)) ||
+          (labelAnimations.size > 0 && stripWidth === lastAnimatedStripWidth))
+      ) {
+        return;
+      }
       const stripStyle = getComputedStyle(current);
       const available =
         stripWidth -
@@ -605,12 +659,13 @@ function useLabelsOverflow(): readonly [
         let counted = 0;
         for (const child of parent.children) {
           if (!(child instanceof HTMLElement)) continue;
-          if (child.offsetWidth === 0) continue;
+          const childWidth = child.offsetWidth;
+          if (childWidth === 0) continue;
           const style = getComputedStyle(child);
           const position = style.position;
           if (position === "absolute" || position === "fixed") continue;
           width +=
-            child.offsetWidth +
+            childWidth +
             (Number.parseFloat(style.marginInlineStart) || 0) +
             (Number.parseFloat(style.marginInlineEnd) || 0);
           counted += 1;
@@ -628,27 +683,38 @@ function useLabelsOverflow(): readonly [
         needed += width;
       }
       needed += stripGap * Math.max(0, groups - 1);
+      const labels = Array.from(
+        current.querySelectorAll<HTMLElement>(COMPOSER_CONTEXT_LABEL_SELECTOR),
+      );
+      const sampleMotion = current.querySelector<HTMLElement>("[data-composer-label-motion]");
+      const labelMaxWidth = sampleMotion
+        ? Number.parseFloat(getComputedStyle(sampleMotion).maxWidth)
+        : Number.NaN;
       const range = document.createRange();
-      for (const label of current.querySelectorAll<HTMLElement>("[data-composer-label]")) {
-        needed += Math.max(0, labelTextWidth(label, range) - label.getBoundingClientRect().width);
+      const labelWidths = new Map<HTMLElement, number>();
+      for (const label of labels) {
+        const currentWidth = label.getBoundingClientRect().width;
+        labelWidths.set(label, currentWidth);
+        needed += Math.max(0, labelTextWidth(label, labelMaxWidth, range) - currentWidth);
       }
       const nextOverflows = resolveContextStripLabelsCompact({
         compact,
         neededWidth: needed,
         availableWidth: available,
       });
+      markMeasuredInFrame(stripWidth, nextOverflows);
       if (nextOverflows === compact) return;
-      const previousRects = new Map(
-        Array.from(current.querySelectorAll<HTMLElement>(COMPOSER_CONTEXT_LABEL_SELECTOR)).map(
-          (label) => [label, label.getBoundingClientRect()] as const,
-        ),
-      );
-      flushSync(() => setOverflows(nextOverflows));
-      animateLabelWidths(previousRects, labelAnimations);
+      pendingCompact = nextOverflows;
+      lastAnimatedStripWidth = stripWidth;
+      setOverflowState({ overflows: nextOverflows, previousWidths: labelWidths });
     };
+
+    const onResize = () => measure("resize");
+    const onFontsLoaded = () => measure("fonts");
 
     let stopResize = () => {};
     const observeSizes = () => {
+      clearFrameCache();
       stopResize();
       stopResize = observeResize(
         [
@@ -656,7 +722,7 @@ function useLabelsOverflow(): readonly [
           ...Array.from(current.children),
           ...Array.from(current.querySelectorAll(COMPOSER_CONTEXT_LABEL_SELECTOR)),
         ],
-        measure,
+        onResize,
       );
     };
     observeSizes();
@@ -668,19 +734,22 @@ function useLabelsOverflow(): readonly [
         [...record.addedNodes, ...record.removedNodes].some((node) => node instanceof Element),
       );
       if (elementsChanged) observeSizes();
-      else measure();
+      else measure("mutation");
     });
     mutations.observe(current, { childList: true, characterData: true, subtree: true });
-    document.fonts.addEventListener("loadingdone", measure);
+    document.fonts.addEventListener("loadingdone", onFontsLoaded);
     return () => {
+      clearFrameCache();
       stopResize();
       mutations.disconnect();
-      document.fonts.removeEventListener("loadingdone", measure);
+      document.fonts.removeEventListener("loadingdone", onFontsLoaded);
+      pendingCompact = null;
       for (const animation of labelAnimations.values()) animation.cancel();
+      labelAnimations.clear();
     };
   };
 
-  return [attach, overflows] as const;
+  return [attach, overflowState.overflows] as const;
 }
 
 export const BranchToolbar = memo(function BranchToolbar({
