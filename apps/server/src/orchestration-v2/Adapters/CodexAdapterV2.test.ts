@@ -4549,30 +4549,33 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     "sends WAVs as local audio ($native) with support $supportsAudioInput and $sizeBytes bytes",
     ({ supportsAudioInput, sizeBytes, native }) =>
       Effect.gen(function* () {
-        const attachmentsDir = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+        const fs = yield* FileSystem.FileSystem;
+        const attachmentsDir = yield* fs.makeTempDirectoryScoped();
         const wav = {
           type: "file",
           id: "voice",
           name: "note.wav",
-          mimeType: "audio/wav",
+          mimeType: "application/octet-stream",
           sizeBytes,
         } as const;
         const file = {
           ...wav,
-          id: "notes",
-          name: "notes.txt",
-          mimeType: "text/plain",
+          id: "other",
+          name: "other.wav",
+          mimeType: "audio/wav",
           sizeBytes: 12,
         };
         const path = resolveAttachmentPath({ attachmentsDir, attachment: wav })!;
-        const notes = resolveAttachmentPath({ attachmentsDir, attachment: file })!;
+        const other = resolveAttachmentPath({ attachmentsDir, attachment: file })!;
+        yield* fs.writeFileString(path, "RIFF0000WAVE");
+        yield* fs.writeFileString(other, "RIFF0000WEBP");
         const harness = yield* makeCodexReplayHarness(
           makeCodexReplayTranscript({
             scenario: "codex-wav",
             entries: codexReplayPreamble({
               nativeThreadId: "wav-thread",
               nativeTurnId: "wav-turn",
-              prompt: `[Attached file "note.wav" is saved at: ${path}]\n\n[Attached file "notes.txt" is saved at: ${notes}]`,
+              prompt: `[Attached file "note.wav" is saved at: ${path}]\n\n[Attached file "other.wav" is saved at: ${other}]`,
               attachments: native ? [{ type: "localAudio", path }] : [],
             }),
           }),
