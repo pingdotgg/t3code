@@ -17,7 +17,7 @@ export interface CommandPaletteOpenDetail {
   /** With add-project: the draft the new project is picked for. */
   readonly draftId?: DraftId | null;
   readonly query?: string;
-  readonly linkedThreads?: CommandPaletteLinkedThreads;
+  readonly linkedThreads?: ReadonlyArray<CommandPaletteLinkedThreads>;
 }
 
 export function openCommandPalette(detail: CommandPaletteOpenDetail = {}): void {

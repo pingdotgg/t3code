@@ -49,24 +49,29 @@ export const ITEM_ICON_CLASS = "size-4 text-icon-muted";
 export const ADDON_ICON_CLASS = "size-4";
 
 export function buildLinkedThreadActionItems(
-  input: CommandPaletteLinkedThreads & {
+  input: {
+    linkedThreads: ReadonlyArray<CommandPaletteLinkedThreads>;
     query: string;
     icon: ReactNode;
     runThread: (thread: Pick<SidebarThreadSummary, "environmentId" | "id">) => Promise<void>;
   },
   resolve: MessageResolver = m,
 ): CommandPaletteActionItem[] {
-  return input.threads.map((thread) => ({
-    kind: "action",
-    value: `thread:${input.environmentId}:${thread.id}`,
-    threadRef: { environmentId: input.environmentId, threadId: thread.id },
-    title: thread.title || resolve(msg("Untitled thread")),
-    description:
-      thread.archivedAt === null ? resolve(msg("Linked thread")) : resolve(msg("Archived thread")),
-    searchTerms: [input.query, thread.title],
-    icon: input.icon,
-    run: () => input.runThread({ environmentId: input.environmentId, id: thread.id }),
-  }));
+  return input.linkedThreads.flatMap(({ environmentId, threads }) =>
+    threads.map((thread) => ({
+      kind: "action" as const,
+      value: `thread:${environmentId}:${thread.id}`,
+      threadRef: { environmentId, threadId: thread.id },
+      title: thread.title || resolve(msg("Untitled thread")),
+      description:
+        thread.archivedAt === null
+          ? resolve(msg("Linked thread"))
+          : resolve(msg("Archived thread")),
+      searchTerms: [input.query, thread.title],
+      icon: input.icon,
+      run: () => input.runThread({ environmentId, id: thread.id }),
+    })),
+  );
 }
 
 export function browseInputEndPaddingClass(input: {
@@ -100,7 +105,7 @@ export type CommandPaletteOpenIntent =
   | {
       readonly kind: "search";
       readonly query: string;
-      readonly linkedThreads?: CommandPaletteLinkedThreads;
+      readonly linkedThreads?: ReadonlyArray<CommandPaletteLinkedThreads>;
     };
 
 export interface CommandPaletteUiState {
@@ -120,7 +125,7 @@ export type CommandPaletteUiAction =
   | {
       readonly _tag: "OpenSearch";
       readonly query: string;
-      readonly linkedThreads?: CommandPaletteLinkedThreads;
+      readonly linkedThreads?: ReadonlyArray<CommandPaletteLinkedThreads>;
     }
   | { readonly _tag: "OpenAddProject"; readonly draftId?: DraftId }
   | { readonly _tag: "OpenNewThreadIn" }
