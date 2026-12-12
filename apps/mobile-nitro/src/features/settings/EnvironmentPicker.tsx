@@ -71,8 +71,8 @@ export function selectAllSettingsEnvironments(): void {
 export function toggleSettingsScopeEnvironment(
   environmentId: EnvironmentId,
   availableTargets: ReadonlyArray<SettingsTarget>,
+  current: ReadonlySet<EnvironmentId> | null,
 ): void {
-  const current = appAtomRegistry.get(selectedEnvironmentIdsAtom);
   const presentations = appAtomRegistry.get(environmentPresentations.presentationsAtom);
   const next = toggleSettingsEnvironment(
     current,
@@ -87,7 +87,12 @@ export function toggleSettingsScopeEnvironment(
 /** Multi-environment + project-group scope filter for Settings and Server Settings, matching RN. */
 export function useSettingsScopeFilter() {
   const availableTargets = useAtomValue(settingsTargetsAtom);
-  const selectedIds = useAtomValue(selectedEnvironmentIdsAtom);
+  const storedIds = useAtomValue(selectedEnvironmentIdsAtom);
+  // A selection whose environments all disconnected or were removed falls back to all of them.
+  const selectedIds =
+    storedIds !== null && availableTargets.some((entry) => storedIds.has(entry.environmentId))
+      ? storedIds
+      : null;
   const selectedProjectKey = useAtomValue(selectedSettingsProjectKeyAtom);
   const projects = useAtomValue(environmentProjects.projectsAtom);
   const groupingMode = useAtomValue(preferencesAtom, (p) => p.projectGroupingMode);
@@ -139,7 +144,7 @@ export function useSettingsScopeFilter() {
     selectProject: selectSettingsProject,
     selectAll: selectAllSettingsEnvironments,
     toggleEnvironment: (environmentId: EnvironmentId) =>
-      toggleSettingsScopeEnvironment(environmentId, availableTargets),
+      toggleSettingsScopeEnvironment(environmentId, availableTargets, selectedIds),
   };
 }
 
