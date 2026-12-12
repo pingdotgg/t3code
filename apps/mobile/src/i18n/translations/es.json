@@ -7486,9 +7486,7 @@
   "78ae0b1006dcefe8": "No se encontraron proyectos",
   "f5fc4bc69775b43d": "El entorno conectado no informó de ningún proyecto.",
   "7c2012f984145017": "Crea una tarea para iniciar un nuevo entorno de código en uno de tus proyectos conectados.",
-  "c690eb4cecfe1ee0": "Mostrar hilos de todos los entornos",
   "e5680bbaf9f83c44": "Proyecto",
-  "95777969dc4e701b": "Mostrar hilos de todos los proyectos",
   "a71dbfe78544267d": ["Eliminar ", ["title"]],
   "3f60320bf9dc8087": "Eliminar",
   "c9490daa2b447b64": "¿Descartar borrador?",
@@ -14177,5 +14175,13 @@
     ")"
   ],
   "c868b348e6b2f4b0": "Quitar de la cola",
-  "a8edc9a3b31cf829": "¿Quitar de la cola?"
+  "a8edc9a3b31cf829": "¿Quitar de la cola?",
+  "bfe8496c33b2169d": "Compactación en segundo plano",
+  "7f077a6f7a5a8548": [
+    "Prepara el contexto mientras el agente trabaja con ",
+    ["providers"],
+    ". En pruebas con Codex, las pausas pasaron de 7–8 segundos a unos 20 ms. Codex necesita compactación remota v2 y aplica los cambios en el siguiente turno."
+  ],
+  "356b52cd742988fa": "compactación en segundo plano",
+  "675ace56292fd9f2": "Filtrar por proyecto"
 }

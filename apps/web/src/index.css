@@ -791,7 +791,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --surface-shadow: var(--surface-base-shadow);
 }
 
-/* The composer's mic + send pill. */
+/* The composer's send button. */
 @utility surface-pill {
   /* Labels and icons inside read the pill's foreground, so a colored pill keeps them legible. */
   --contrast-foreground: var(--pill-foreground);
@@ -1650,7 +1650,7 @@ html[data-theme-id]:not([data-theme-id=""]):not(.black-chrome) {
       transparent
     );
   }
-  :root[data-citation-comment-highlights] ::highlight(t3-assistant-citation-comment) {
+  body[data-citation-comment-highlights] ::highlight(t3-assistant-citation-comment) {
     background-color: color-mix(in oklab, var(--primary) 45%, transparent);
   }
   :root {
@@ -3203,7 +3203,7 @@ html[data-theme-id="t3-chat"] [data-app-sidebar] {
     inset 0 0 0 1px var(--chat-composer-outline), inset 0 1px rgb(255 255 255 / 3%) !important;
 }
 
-/* The composer's mic + send pill stays neutral in every theme and style:
+/* The composer's send pill stays neutral in every theme and style:
    black in dark mode, light gray in both light appearances, with no channel art. */
 [data-composer-send-pill] {
   --pill-fill: linear-gradient(#0e0e0e, #0e0e0e);

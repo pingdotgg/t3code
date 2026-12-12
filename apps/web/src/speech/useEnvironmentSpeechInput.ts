@@ -184,6 +184,7 @@ export function useVoiceTranscriptionDestination() {
  */
 export function useSpeechUnavailableReason(speech: {
   readonly available: boolean;
+  readonly busyElsewhere: boolean;
   readonly status: EnvironmentSpeechStatus | null;
 }) {
   const gt = useGT();
@@ -198,6 +199,8 @@ export function useSpeechUnavailableReason(speech: {
     Boolean(navigator.mediaDevices?.getUserMedia) &&
     typeof AudioWorkletNode !== "undefined";
   if (!canCapture || speech.available) return null;
+  if (speech.busyElsewhere) return gt`Another voice recording is already active.`;
+  if (destination.device && !destination.onDevice) return gt`Apple Speech (unavailable)`;
   const where = destination.label;
   if (destination.prepared) {
     return speech.status?.supported === false ? speech.status.reason : gt`Checking voice input.`;

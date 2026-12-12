@@ -220,7 +220,9 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
         data-testid="sidebar-draft-row"
         className={cn(
           "group/sidebar-row relative w-full cursor-pointer overflow-hidden rounded-control active:surface-sidebar-row-active text-left text-sidebar-foreground outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-          props.isActive ? "surface-sidebar-row-selected" : draftSurfaceClassName,
+          props.isActive
+            ? "surface-sidebar-row-selected forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
+            : draftSurfaceClassName,
         )}
         onClick={handleActivate}
         onContextMenu={handleContextMenu}
