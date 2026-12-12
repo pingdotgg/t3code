@@ -38,6 +38,7 @@ import * as EffectAcpErrors from "effect-acp/errors";
 
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import {
   makeProviderReplayGate,
@@ -7009,5 +7010,328 @@ describe("AcpRegistryAdapterV2", () => {
       assert.equal(copilotMeta?.interactive, true);
       assert.isTrue(Array.isArray(copilotMeta?.events) && copilotMeta.events.length > 0);
     }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "negotiates native ACP steering for Copilot only when initialize advertises _meta.steering.supported",
+    () =>
+      Effect.gen(function* () {
+        const openWithMeta = (meta?: Record<string, unknown>) =>
+          openClaudeReplaySession(
+            [
+              {
+                type: "expect_outbound",
+                frame: { kind: "request", method: "initialize", params: "<any>" },
+              },
+              {
+                type: "emit_inbound",
+                frame: {
+                  kind: "response",
+                  method: "initialize",
+                  result: {
+                    protocolVersion: 1,
+                    agentInfo: { name: "Copilot", version: "1.0.125" },
+                    agentCapabilities: { loadSession: true, promptCapabilities: { image: true } },
+                    authMethods: [],
+                    ...(meta === undefined ? {} : { _meta: meta }),
+                  },
+                },
+              },
+              {
+                type: "expect_outbound",
+                frame: { kind: "request", method: "session/new", params: "<any>" },
+              },
+              {
+                type: "emit_inbound",
+                frame: {
+                  kind: "response",
+                  method: "session/new",
+                  result: { sessionId: "copilot-steer-negotiation" },
+                },
+              },
+            ],
+            undefined,
+            false,
+            "github-copilot-cli",
+          );
+
+        const supported = yield* openWithMeta({ steering: { supported: true } });
+        assert.isTrue(supported.runtime.providerSession.capabilities.turns.supportsActiveSteering);
+
+        const disabled = yield* openWithMeta({ steering: { supported: false } });
+        assert.isFalse(disabled.runtime.providerSession.capabilities.turns.supportsActiveSteering);
+
+        const legacy = yield* openWithMeta();
+        assert.isFalse(legacy.runtime.providerSession.capabilities.turns.supportsActiveSteering);
+        const turn1 = legacy.turnInput(1);
+        const unsupported = yield* Effect.flip(
+          legacy.runtime.steerTurn({
+            threadId: turn1.threadId,
+            runId: turn1.runId,
+            providerThread: legacy.providerThread,
+            providerTurnId: (yield* IdAllocator.IdAllocatorV2).derive.providerTurn({
+              driver: ACP_REGISTRY_PROVIDER,
+              nativeTurnId: "unused",
+            }),
+            message: {
+              createdBy: "user",
+              creationSource: "web",
+              messageId: MessageId.make("copilot-steer-unsupported"),
+              text: "follow up",
+              attachments: [],
+            },
+          }),
+        );
+        assert.equal(unsupported._tag, "ProviderAdapterSteerRunUnsupportedError");
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "steers an active Copilot turn via _session/steering and handles injected, promptRequired, and unexpected outcomes",
+    () =>
+      Effect.gen(function* () {
+        const sessionId = "copilot-steer-active";
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const host = yield* ProviderHost.ProviderHost;
+        const pngBase64 =
+          "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==";
+        const attachmentId = "copilot-steer-img.png";
+        const attachmentPath = path.join(host.paths.attachmentsDir, attachmentId);
+        yield* fileSystem.writeFile(attachmentPath, Buffer.from(pngBase64, "base64"));
+
+        const sessionEvent = (type: string) => ({
+          type: "emit_inbound",
+          frame: {
+            kind: "notification",
+            method: "github.com/copilot/sessionEvent",
+            params: { sessionId, type, data: {} },
+          },
+        });
+        const steerExchange = (
+          prompt: ReadonlyArray<Record<string, unknown>>,
+          result: Record<string, unknown>,
+        ) => [
+          {
+            type: "expect_outbound",
+            frame: { kind: "request", method: "_session/steering", params: { sessionId, prompt } },
+          },
+          {
+            type: "emit_inbound",
+            frame: { kind: "response", method: "_session/steering", result },
+          },
+        ];
+        const session = yield* openClaudeReplaySession(
+          [
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "initialize", params: "<any>" },
+            },
+            {
+              type: "emit_inbound",
+              frame: {
+                kind: "response",
+                method: "initialize",
+                result: {
+                  protocolVersion: 1,
+                  agentInfo: { name: "Copilot", version: "1.0.125" },
+                  agentCapabilities: { loadSession: true, promptCapabilities: { image: true } },
+                  authMethods: [],
+                  _meta: { steering: { supported: true } },
+                },
+              },
+            },
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "session/new", params: "<any>" },
+            },
+            {
+              type: "emit_inbound",
+              frame: { kind: "response", method: "session/new", result: { sessionId } },
+            },
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "session/prompt", params: "<any>" },
+            },
+            sessionEvent("assistant.turn_start"),
+            claudeFrames.update(sessionId, {
+              sessionUpdate: "session_info_update",
+              title: "running before steer",
+            }),
+            ...steerExchange(
+              [
+                {
+                  type: "text",
+                  text: `Check this image with /deploy-check\n\n[Attached image "red.png" is saved at: ${attachmentPath}]`,
+                },
+                { type: "image", data: pngBase64, mimeType: "image/png" },
+              ],
+              { outcome: "injected" },
+            ),
+            ...steerExchange(
+              [
+                {
+                  type: "text",
+                  text: "<external_note>Note A</external_note>\n\nToo late to steer",
+                },
+              ],
+              { outcome: "promptRequired", reason: "noRunningTurn" },
+            ),
+            ...steerExchange([{ type: "text", text: "Unexpected outcome steer" }], {
+              outcome: "unexpected",
+            }),
+            claudeFrames.update(sessionId, {
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: "steered reply" },
+            }),
+            sessionEvent("assistant.idle"),
+            sessionEvent("session.idle"),
+            {
+              type: "emit_inbound",
+              frame: {
+                kind: "response",
+                method: "session/prompt",
+                result: { stopReason: "end_turn" },
+              },
+            },
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "session/prompt", params: "<any>" },
+            },
+            sessionEvent("assistant.turn_start"),
+            sessionEvent("assistant.idle"),
+            sessionEvent("session.idle"),
+            {
+              type: "emit_inbound",
+              frame: {
+                kind: "response",
+                method: "session/prompt",
+                result: { stopReason: "end_turn" },
+              },
+            },
+          ],
+          undefined,
+          false,
+          "github-copilot-cli",
+        );
+
+        const turn1 = session.turnInput(1);
+        if (turn1.runtimePolicy.cwd === null) throw new Error("Missing test cwd");
+        const skillDir = path.join(turn1.runtimePolicy.cwd, ".github", "skills", "deploy-check");
+        yield* fileSystem.makeDirectory(skillDir, { recursive: true });
+        yield* fileSystem.writeFileString(
+          path.join(skillDir, "SKILL.md"),
+          "---\nname: deploy-check\n---\n",
+        );
+        yield* session.runtime.startTurn(turn1);
+        const started = yield* session.throughMarker("running before steer");
+        const running = started.findLast((event) => event.type === "provider_turn.updated");
+        if (running?.type !== "provider_turn.updated") {
+          throw new Error("Missing active Copilot turn");
+        }
+
+        const steerBase = {
+          threadId: turn1.threadId,
+          runId: turn1.runId,
+          providerThread: session.providerThread,
+          providerTurnId: running.providerTurn.id,
+        };
+
+        const imageAttachment = {
+          type: "image" as const,
+          id: attachmentId,
+          name: "red.png",
+          mimeType: "image/png",
+          sizeBytes: Buffer.from(pngBase64, "base64").byteLength,
+        };
+
+        const declinedSkill = yield* Effect.flip(
+          session.runtime.steerTurn({
+            ...steerBase,
+            message: {
+              createdBy: "user",
+              creationSource: "web",
+              messageId: MessageId.make("copilot-steer-skill-command"),
+              text: "$deploy-check now",
+              attachments: [imageAttachment],
+            },
+          }),
+        );
+        assert.equal(declinedSkill._tag, "ProviderAdapterSteerDeclinedError");
+
+        yield* session.runtime.steerTurn({
+          ...steerBase,
+          message: {
+            createdBy: "user",
+            creationSource: "web",
+            messageId: MessageId.make("copilot-steer-injected-1"),
+            text: "Check this image with $deploy-check",
+            attachments: [imageAttachment],
+          },
+        });
+
+        const declined = yield* Effect.flip(
+          session.runtime.steerTurn({
+            ...steerBase,
+            appContext: [{ key: "note", text: "Note A" }],
+            message: {
+              createdBy: "user",
+              creationSource: "web",
+              messageId: MessageId.make("copilot-steer-declined"),
+              text: "Too late to steer",
+              attachments: [],
+            },
+          }),
+        );
+        assert.equal(declined._tag, "ProviderAdapterSteerDeclinedError");
+
+        const unexpected = yield* Effect.flip(
+          session.runtime.steerTurn({
+            ...steerBase,
+            message: {
+              createdBy: "user",
+              creationSource: "web",
+              messageId: MessageId.make("copilot-steer-unexpected"),
+              text: "Unexpected outcome steer",
+              attachments: [],
+            },
+          }),
+        );
+        assert.equal(unexpected._tag, "ProviderAdapterSteerRunError");
+
+        assert.equal((yield* session.terminal).status, "completed");
+
+        const turn2 = session.turnInput(2);
+        yield* session.runtime.startTurn({
+          ...turn2,
+          appContext: [{ key: "note", text: "Note A" }],
+          message: { ...turn2.message, text: "Too late to steer" },
+        });
+        assert.equal((yield* session.terminal).status, "completed");
+
+        const outbound = yield* Queue.takeAll(session.outgoing);
+        const prompts = outbound.filter(
+          (
+            frame,
+          ): frame is {
+            readonly method: string;
+            readonly params?: {
+              readonly prompt?: ReadonlyArray<{ readonly type?: string; readonly text?: string }>;
+            };
+          } =>
+            typeof frame === "object" &&
+            frame !== null &&
+            "method" in frame &&
+            frame.method === "session/prompt",
+        );
+        const fallbackText =
+          prompts
+            .at(-1)
+            ?.params?.prompt?.flatMap((block) =>
+              block.type === "text" && block.text ? [block.text] : [],
+            )
+            .join("\n") ?? "";
+        assert.include(fallbackText, "<external_note>Note A</external_note>");
+      }).pipe(Effect.provide(layerTest)),
   );
 });

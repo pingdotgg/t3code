@@ -16,6 +16,7 @@ import { extractOmpElicitationForm } from "./ompAcp.ts";
 import { extractOpenCodeElicitationForm } from "./opencodeAcp.ts";
 import {
   copilotClientCapabilitiesMeta,
+  copilotSteering,
   extractCopilotSubagentUpdate,
   isCopilotLostSessionError,
   makeCopilotSubagentRouting,
@@ -369,6 +370,7 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
           // proxy avoids per-session notifications/tools/list_changed mutations.
           clientCapabilitiesMeta: copilotClientCapabilitiesMeta,
           deferMcpTools: "proxy",
+          steering: copilotSteering,
           registerExtensions: copilotRouting.registerExtensions,
           normalizeSessionUpdate: copilotRouting.normalizeSessionUpdate,
           extractSubagentUpdate: extractCopilotSubagentUpdate,

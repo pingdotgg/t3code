@@ -1,10 +1,12 @@
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as AcpSchema from "effect-acp/compat";
 import * as AcpErrors from "effect-acp/errors";
 import type { AcpToolCallState } from "@t3tools/provider-acp/server/runtimeModel";
 import type {
   AcpAdapterV2ExtensionContext,
+  AcpAdapterV2Flavor,
   AcpAdapterV2SubagentUpdate,
 } from "@t3tools/provider-acp/server/adapter";
 
@@ -12,6 +14,62 @@ import type {
 
 const COPILOT_META_KEY = "github.com/copilot";
 const COPILOT_SESSION_EVENT = "github.com/copilot/sessionEvent";
+const COPILOT_STEER_METHOD = "_session/steering";
+
+const decodeCopilotSteeringCapability = Schema.decodeUnknownOption(
+  Schema.Struct({ steering: Schema.Struct({ supported: Schema.Literal(true) }) }),
+);
+
+const decodeCopilotSteeringResult = Schema.decodeUnknownOption(
+  Schema.Union([
+    Schema.Struct({ outcome: Schema.Literal("injected") }),
+    Schema.Struct({ outcome: Schema.Literal("promptRequired") }),
+  ]),
+);
+
+/**
+ * Copilot advertises `_meta.steering.supported` on `initialize` and accepts
+ * `_session/steering` content blocks while a turn is running; `promptRequired` declines so
+ * orchestration falls back to a normal `session/prompt`.
+ */
+export const copilotSteering: NonNullable<AcpAdapterV2Flavor["steering"]> = {
+  supported: (initializeResult) =>
+    Option.isSome(decodeCopilotSteeringCapability(initializeResult._meta)),
+  send: (runtime, sessionId, text, images) => {
+    const prompt: Array<AcpSchema.ContentBlock> = [
+      ...(text.length > 0 ? [{ type: "text" as const, text }] : []),
+      ...images,
+    ];
+    if (prompt.length === 0) {
+      return Effect.fail(
+        new AcpErrors.AcpRequestError({
+          code: -32602,
+          errorMessage: "Copilot steering requires text or image content.",
+          method: COPILOT_STEER_METHOD,
+        }),
+      );
+    }
+    return runtime.request(COPILOT_STEER_METHOD, { sessionId, prompt }).pipe(
+      Effect.flatMap((result) =>
+        Option.match(decodeCopilotSteeringResult(result), {
+          onSome: (decoded) =>
+            Effect.succeed(
+              decoded.outcome === "promptRequired" ? { declined: true as const } : undefined,
+            ),
+          onNone: () =>
+            Effect.fail(
+              new AcpErrors.AcpRequestError({
+                code: -32603,
+                errorMessage: "Copilot did not accept the steering message.",
+                method: COPILOT_STEER_METHOD,
+                data: result,
+              }),
+            ),
+        }),
+      ),
+    );
+  },
+};
 
 export const copilotClientCapabilitiesMeta = {
   [COPILOT_META_KEY]: {
