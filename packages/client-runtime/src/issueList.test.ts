@@ -17,6 +17,7 @@ import {
   issueFilterScopes,
   rereadIssuePage,
 } from "./issueList.ts";
+import type { EnvironmentProject } from "./state/shell.ts";
 
 const environmentId = "env-1" as EnvironmentId;
 const api = "api" as ProjectId;
@@ -253,5 +254,99 @@ describe("groupIssues", () => {
     );
     const [group] = groupIssues(held, "", []);
     expect(group!.rows.map((row) => row.displayKey)).toEqual(["#1", "#2"]);
+  });
+
+  const second = "env-2" as EnvironmentId;
+  const trackers = [{ tracker: "github", host: "github.com" } as IssueTrackerSummary];
+  const projects = [
+    {
+      environmentId,
+      id: api,
+      repositoryIdentity: {
+        provider: "github",
+        canonicalKey: "github.com/acme/api",
+        displayName: "acme/api",
+      },
+    } as EnvironmentProject,
+  ];
+  const both = (one: IssueListResult, other: IssueListResult) =>
+    new Map(
+      holdIssuePages(
+        [
+          [environmentId, one],
+          [second, other],
+        ],
+        new Map(),
+      ),
+    );
+
+  it("offers one next page for a repository two environments hold", () => {
+    const first = answer({ trackers, nextCursors: { "github.com acme/api": "c1" } });
+    const held = both(first, first);
+    expect(groupIssues(held, "", projects)[0]!.more).toEqual([environmentId]);
+
+    // The first environment reads to the end; the second must not offer the same pages again.
+    held.set(environmentId, continueIssuePage(held.get(environmentId)!, answer({})));
+    expect(groupIssues(held, "", projects)[0]!.more).toEqual([]);
+
+    // A repository only the second environment holds still has its own button.
+    held.set(
+      second,
+      hold(
+        answer({
+          trackers,
+          nextCursors: { "github.com acme/api": "c1", "github.com acme/web": "w1" },
+        }),
+      ),
+    );
+    expect(groupIssues(held, "", projects)[0]!.more).toEqual([second]);
+  });
+
+  it("carries on only the repositories no earlier environment pages", () => {
+    const held = both(
+      answer({ trackers, nextCursors: { "github.com acme/api": "c1" } }),
+      answer({
+        trackers,
+        nextCursors: { "github.com acme/api": "c1", "github.com acme/web": "w1" },
+      }),
+    );
+    const [group] = groupIssues(held, "", projects);
+    expect(group!.more).toEqual([environmentId, second]);
+    expect(group!.moreCursors.get(environmentId)).toEqual({ "github.com acme/api": "c1" });
+    expect(group!.moreCursors.get(second)).toEqual({ "github.com acme/web": "w1" });
+  });
+
+  it("lets another environment carry on a repository whose next page failed", () => {
+    const first = answer({ trackers, nextCursors: { "github.com acme/api": "c1" } });
+    const held = both(first, first);
+    held.set(
+      environmentId,
+      continueIssuePage(held.get(environmentId)!, { failure: "offline" }, first.nextCursors),
+    );
+    expect(groupIssues(held, "", projects)[0]!.more).toEqual([environmentId, second]);
+  });
+
+  it("keeps both next pages when the two environments may list different issues", () => {
+    // A tracker bound in settings: each server's ENG team may be another workspace's.
+    const linear = answer({
+      trackers: [{ tracker: "linear", host: "linear.app" } as IssueTrackerSummary],
+      nextCursors: { "linear.app eng": "c1" },
+    });
+    expect(groupIssues(both(linear, linear), "", projects)[0]!.more).toEqual([
+      environmentId,
+      second,
+    ]);
+
+    // "Mine" on two servers signed in to different accounts.
+    const mine = (viewer: string) =>
+      answer({
+        trackers,
+        viewers: { "github.com": viewer },
+        nextCursors: { "github.com acme/api": "c1" },
+      });
+    expect(groupIssues(both(mine("ada"), mine("grace")), "", projects)[0]!.more).toEqual([
+      environmentId,
+      second,
+    ]);
   });
 });
