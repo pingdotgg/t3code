@@ -2547,6 +2547,66 @@ describe("AcpRegistryAdapterV2", () => {
         "the listed terminal is still running, so the thread has a pending background task",
       );
       assert.isTrue(yield* session.runtime.hasPendingBackgroundWork!);
+
+      gate.release("terminal-exit");
+      const cleared = (yield* session.until(
+        (event) =>
+          event.type === "provider_thread.updated" &&
+          event.providerThread.pendingBackgroundTasks?.length === 0,
+      )).at(-1);
+      if (cleared?.type !== "provider_thread.updated") throw new Error("Missing cleared roster");
+      // The settled run stores the turn's closing roster, so the clear has to reach that run.
+      assert.isUndefined(cleared.sessionScoped);
+      assert.equal(cleared.providerThread.status, "idle");
+      assert.isFalse(yield* session.runtime.hasPendingBackgroundWork!);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("clears a listed terminal the agent drops right after the turn ends", () =>
+    Effect.gen(function* () {
+      const { update } = claudeFrames;
+      const idle = (background: ReadonlyArray<unknown>) =>
+        update(CLAUDE_ROOT_SESSION, {
+          sessionUpdate: "state_update",
+          state: "idle",
+          stopReason: "end_turn",
+          background,
+        });
+      const session = yield* openClaudeReplaySession(
+        [
+          ...claudeFrames.open,
+          ...claudeFrames.prompt(1),
+          update(CLAUDE_ROOT_SESSION, {
+            sessionUpdate: "terminal_update",
+            terminalId: "term-1",
+            command: "sleep 60",
+          }),
+          idle([{ type: "terminal", terminalId: "term-1" }]),
+          idle([]),
+        ],
+        undefined,
+        true,
+        { source: "local", commandPath: "/opt/bin/local-acp" },
+      );
+      yield* session.runtime.startTurn(session.turnInput(1));
+      const events = yield* session.until(
+        (event) =>
+          event.type === "provider_thread.updated" &&
+          event.providerThread.pendingBackgroundTasks?.length === 0,
+      );
+      const rosters = events.flatMap((event) =>
+        event.type === "provider_thread.updated" || event.type === "turn.terminal" ? [event] : [],
+      );
+      const [closing, terminal, cleared] = rosters.slice(-3);
+      if (closing?.type !== "provider_thread.updated") throw new Error("Missing closing roster");
+      assert.deepEqual(closing.providerThread.pendingBackgroundTasks, [
+        { taskId: "term-1", kind: "command", description: "sleep 60" },
+      ]);
+      assert.equal(terminal?.type, "turn.terminal");
+      if (cleared?.type !== "provider_thread.updated") throw new Error("Missing cleared roster");
+      assert.isUndefined(cleared.sessionScoped);
+      assert.equal(cleared.providerThread.status, "idle");
+      assert.isFalse(yield* session.runtime.hasPendingBackgroundWork!);
     }).pipe(Effect.provide(layerTest)),
   );
 
