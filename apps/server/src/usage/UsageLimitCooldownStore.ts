@@ -1,5 +1,6 @@
 import type { ProviderInstanceId, ServerProvider } from "@t3tools/contracts";
-import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
+import { resolveSelectableModel } from "@t3tools/shared/model";
+import { exhaustedUsageWindows } from "@t3tools/shared/usageLimits";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Layer from "effect/Layer";
@@ -14,16 +15,28 @@ export class UsageLimitCooldownStore extends Context.Service<
       now: number,
       provider?: ServerProvider,
     ) => void;
-    readonly clear: (instanceId: ProviderInstanceId, model: string) => void;
+    readonly clear: (
+      instanceId: ProviderInstanceId,
+      model: string,
+      provider?: ServerProvider,
+    ) => void;
     readonly resetAt: (provider: ServerProvider, model: string, now: number) => string | undefined;
   }
 >()("t3/usage/UsageLimitCooldownStore") {}
 
 const unknownResetMs = 15 * 60_000;
+const canonicalModel = (provider: ServerProvider | undefined, model: string) =>
+  provider ? (resolveSelectableModel(provider.driver, model, provider.models) ?? model) : model;
 const key = (instanceId: ProviderInstanceId, model: string) => JSON.stringify([instanceId, model]);
 const account = (provider: ServerProvider) => {
   const { profileId, workspaceId, email, endpoint } = provider.auth;
-  return JSON.stringify([profileId, workspaceId, email, endpoint]);
+  return JSON.stringify([
+    profileId,
+    workspaceId,
+    email,
+    endpoint,
+    provider.usageLimits?.credentialFingerprint,
+  ]);
 };
 
 export const layer = Layer.sync(UsageLimitCooldownStore, () => {
@@ -34,32 +47,39 @@ export const layer = Layer.sync(UsageLimitCooldownStore, () => {
         if (limit.until <= now) limits.delete(id);
       }
       const reset = resetAt === null ? NaN : Date.parse(resetAt);
-      limits.set(key(instanceId, model), {
+      limits.set(key(instanceId, canonicalModel(provider, model)), {
         until: Number.isFinite(reset) ? reset : now + unknownResetMs,
         account: provider && account(provider),
       });
     },
-    clear(instanceId, model) {
-      limits.delete(key(instanceId, model));
+    clear(instanceId, model, provider) {
+      limits.delete(key(instanceId, canonicalModel(provider, model)));
     },
     resetAt(provider, model, now) {
-      const window = exhaustedUsageWindow(provider, now, model);
-      if (window?.resetsAt) return window.resetsAt;
-      const id = key(provider.instanceId, model);
+      const slug = canonicalModel(provider, model);
+      const id = key(provider.instanceId, slug);
       const limit = limits.get(id);
+      let until = 0;
       if (limit !== undefined) {
         if (
           limit.until > now &&
           (limit.account === undefined || limit.account === account(provider))
         ) {
-          return DateTime.formatIso(DateTime.makeUnsafe(limit.until));
+          until = limit.until;
+        } else {
+          limits.delete(id);
         }
-        limits.delete(id);
+      }
+      const windows = exhaustedUsageWindows(provider, now, slug);
+      for (const window of windows) {
+        const reset = Date.parse(window.resetsAt ?? "");
+        if (Number.isFinite(reset)) until = Math.max(until, reset);
       }
       // A stale snapshot without a reset must not block delegation indefinitely.
-      if (!window || !provider.usageLimits) return undefined;
-      const retryAt = Date.parse(provider.usageLimits.checkedAt) + unknownResetMs;
-      return retryAt > now ? DateTime.formatIso(DateTime.makeUnsafe(retryAt)) : undefined;
+      if (!until && windows.length > 0 && provider.usageLimits) {
+        until = Date.parse(provider.usageLimits.checkedAt) + unknownResetMs;
+      }
+      return until > now ? DateTime.formatIso(DateTime.makeUnsafe(until)) : undefined;
     },
   });
 });

@@ -145,6 +145,7 @@ function makeProviderSnapshot(input: {
     models: [
       {
         slug: input.model,
+        aliases: ["gpt"],
         name: input.model,
         isCustom: false,
         capabilities:
@@ -472,6 +473,7 @@ describe("orchestrator MCP toolkit", () => {
           expect(retry.structuredContent).toMatchObject({ taskId: delegated.taskId });
           const blocked = yield* invoke("delegate_task", {
             ...request,
+            target: { ...request.target, model: "GPT" },
             clientRequestId: "second-task",
           });
           expect(blocked.isError).toBe(true);

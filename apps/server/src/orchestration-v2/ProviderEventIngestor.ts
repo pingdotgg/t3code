@@ -967,17 +967,15 @@ export const layer: Layer.Layer<
             effect.pipe(
               Effect.tap((storedEvents) =>
                 Effect.gen(function* () {
-                  if (storedEvents.length === 0 || input.event.type !== "turn.terminal") return;
-                  const model = input.analyticsContext?.modelSelection.model;
-                  if (input.event.status === "completed" && model !== undefined) {
-                    cooldowns.clear(input.providerInstanceId, model);
-                  }
                   if (
+                    storedEvents.length === 0 ||
+                    input.event.type !== "turn.terminal" ||
                     input.event.status !== "failed" ||
                     input.event.failure.class !== "usage_limit"
                   )
                     return;
                   const instance = yield* instances.getInstance(input.providerInstanceId);
+                  const model = input.analyticsContext?.modelSelection.model;
                   if (model !== undefined) {
                     // The stored failure includes the reset recovered from the hub, if any.
                     const item = storedEvents.findLast(
@@ -1074,6 +1072,19 @@ export const layer: Layer.Layer<
                       providerTurn = event.payload;
                   }
                   if (providerTurn === undefined) return;
+                  // Either adapter event can commit the root turn's completion first.
+                  if (
+                    providerTurn.status === "completed" &&
+                    providerTurn.runAttemptId !== null &&
+                    input.analyticsContext
+                  ) {
+                    const instance = yield* instances.getInstance(input.providerInstanceId);
+                    cooldowns.clear(
+                      input.providerInstanceId,
+                      input.analyticsContext.modelSelection.model,
+                      yield* instance?.snapshot.getSnapshot ?? Effect.undefined,
+                    );
+                  }
                   const key = `${input.providerInstanceId}:${providerTurn.id}`;
                   if (completedTurnAnalytics.has(key)) return;
                   completedTurnAnalytics.add(key);
