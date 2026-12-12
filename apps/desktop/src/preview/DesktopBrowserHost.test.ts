@@ -376,7 +376,14 @@ describe("DesktopBrowserHost", () => {
         return captured.promise;
       };
       host.attach(key, debuggee.tab);
-      const replies = yield* watchReplies(host);
+      const reader = yield* host.events.pipe(
+        Stream.map((line) => decodeEvent(new TextDecoder().decode(line))),
+        Stream.filter((event) => event.type === "cdp"),
+        Stream.take(2),
+        Stream.runCollect,
+        Effect.forkScoped,
+      );
+      yield* Effect.yieldNow;
       yield* command(host, 1, "Runtime.evaluate");
       yield* settle;
       yield* TestClock.adjust("250 millis");
@@ -402,8 +409,15 @@ describe("DesktopBrowserHost", () => {
         captured.resolve({ toPNG: () => Buffer.from("native png") } as Electron.NativeImage);
         debuggee.release();
       }
-      const answered = [yield* Queue.take(replies), yield* Queue.take(replies)];
-      expect(answered.toSorted()).toEqual([1, 2]);
+      const answered = (yield* Fiber.join(reader)).map(
+        (event) => (event as { message: string }).message,
+      );
+      expect(answered.map((message) => decodeCdpReply(message).id).toSorted()).toEqual([1, 2]);
+      const screenshot = answered.find((message) => decodeCdpReply(message).id === 2)!;
+      expect(decodeScreenshotReply(screenshot)).toEqual({
+        id: 2,
+        result: { data: Buffer.from("native png").toString("base64") },
+      });
     }).pipe(Effect.provideService(HostProcess.Platform, "darwin"), Effect.scoped),
   );
 
