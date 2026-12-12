@@ -5,7 +5,7 @@ import type { ImageManipulatorContext, ImageRef } from "expo-image-manipulator";
 import type { ImagePickerResult } from "expo-image-picker";
 import { useGT } from "gt-react-native";
 import { use, useEffect, useRef, useState } from "react";
-import { Linking, Platform, Pressable, StyleSheet, View } from "react-native";
+import { Dimensions, Linking, Platform, Pressable, StyleSheet, View } from "react-native";
 import { KeyboardController } from "react-native-keyboard-controller";
 
 import { CameraPanel } from "../../components/ui/CameraPanel";
@@ -88,13 +88,18 @@ async function capturePhoto(camera: CameraView, previewRatio: number) {
   if (Platform.OS !== "android") return camera.takePictureAsync({ quality: 0.9 });
 
   // Expo crops on iOS. Android's CameraX fills the preview but returns the whole sensor frame.
+  const screen = Dimensions.get("screen");
+  const landscapeScreen = screen.width > screen.height;
   const photo = await camera.takePictureAsync({ pictureRef: true });
   let edit: ImageManipulatorContext | undefined;
   let framed: ImageRef | undefined;
   try {
     const { ImageManipulator, SaveFormat } = await import("expo-image-manipulator");
-    const width = Math.min(photo.width, Math.round(photo.height * previewRatio));
-    const height = Math.min(photo.height, Math.round(photo.width / previewRatio));
+    // CameraX rotates the photo with the phone even when the display is locked.
+    const landscapePhoto = photo.width > photo.height;
+    const ratio = landscapePhoto === landscapeScreen ? previewRatio : 1 / previewRatio;
+    const width = Math.min(photo.width, Math.round(photo.height * ratio));
+    const height = Math.min(photo.height, Math.round(photo.width / ratio));
     edit = ImageManipulator.manipulate(photo);
     edit.crop({
       originX: Math.floor((photo.width - width) / 2),
