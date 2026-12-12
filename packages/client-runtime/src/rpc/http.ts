@@ -14,6 +14,7 @@ import {
 import * as HttpObservability from "@t3tools/shared/httpObservability";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -215,8 +216,18 @@ const REMOTE_REQUEST_HEDGE_DELAY = Duration.seconds(2);
 export const hedgeIdempotentRequest = <A, E, R>(
   request: Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E, R> =>
-  // @effect-diagnostics-next-line raceFirstWithSleepToTimeout:off -- A hedge, not a timeout: the first attempt keeps running.
-  Effect.raceFirst(request, Effect.sleep(REMOTE_REQUEST_HEDGE_DELAY).pipe(Effect.andThen(request)));
+  Effect.scopedWith((scope) =>
+    Effect.forkIn(request, scope, { startImmediately: true }).pipe(
+      Effect.flatMap((first) =>
+        Fiber.join(first).pipe(
+          Effect.timeoutOrElse({
+            duration: REMOTE_REQUEST_HEDGE_DELAY,
+            orElse: () => Effect.raceFirst(Fiber.join(first), request),
+          }),
+        ),
+      ),
+    ),
+  );
 
 export const executeEnvironmentHttpRequest = <A, E, R>(
   requestUrl: string,
