@@ -1548,9 +1548,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           yield* awaitPromotion(session);
           subscribedOrigin = origin;
         }
-        const config = Option.isNone(current.data)
-          ? yield* Effect.option(session.initialConfig)
-          : Option.none();
+        const config = canPipeline ? Option.none() : yield* Effect.option(session.initialConfig);
         yield* Ref.set(awaitingCompletion, true);
         yield* markSynchronizing;
         yield* Ref.set(resumingLive, false);
