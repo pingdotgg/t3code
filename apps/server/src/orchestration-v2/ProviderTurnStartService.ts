@@ -1,5 +1,5 @@
 import { WORKSPACE_MISSING_ERROR_CODE, missingWorkspaceMessage } from "@t3tools/contracts";
-import { classifyCodexManagedError } from "../provider/CodexManagedErrors.ts";
+import { isCodexRejectedHistoryFailure } from "../provider/CodexManagedErrors.ts";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
@@ -2462,9 +2462,7 @@ export const layer: Layer.Layer<
             (item) =>
               item.type === "error" &&
               item.nodeId === previous.rootNodeId &&
-              (item.failure.code === "invalid_encrypted_content" ||
-                classifyCodexManagedError(item.failure.message)?.code ===
-                  "invalid_encrypted_content"),
+              isCodexRejectedHistoryFailure(item.failure),
           );
         });
         const rejectedHistory = yield* readRejectedHistory;
