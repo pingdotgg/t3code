@@ -1,4 +1,11 @@
-import { CommandId, IsoDateTime, NonNegativeInt, ProjectId, ThreadId } from "@t3tools/contracts";
+import {
+  CommandId,
+  IsoDateTime,
+  NonNegativeInt,
+  ProjectId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlSchema from "effect/sql/SqlSchema";
@@ -20,6 +27,7 @@ export const OrchestrationCommandReceipt = Schema.Struct({
   commandType: Schema.String,
   acceptedAt: IsoDateTime,
   resultSequence: NonNegativeInt,
+  launchRunId: Schema.NullOr(Schema.Union([RunId, Schema.Literal("")])),
   status: Schema.Literals(["accepted", "rejected"]),
   error: Schema.NullOr(Schema.String),
 });
@@ -64,6 +72,7 @@ const makeOrchestrationCommandReceiptRepository = Effect.gen(function* () {
           command_type,
           accepted_at,
           result_sequence,
+          launch_run_id,
           status,
           error
         )
@@ -74,6 +83,7 @@ const makeOrchestrationCommandReceiptRepository = Effect.gen(function* () {
           ${receipt.commandType},
           ${receipt.acceptedAt},
           ${receipt.resultSequence},
+          ${receipt.launchRunId},
           ${receipt.status},
           ${receipt.error}
         )
@@ -84,6 +94,7 @@ const makeOrchestrationCommandReceiptRepository = Effect.gen(function* () {
             command_type = excluded.command_type,
           accepted_at = excluded.accepted_at,
           result_sequence = excluded.result_sequence,
+          launch_run_id = excluded.launch_run_id,
           status = excluded.status,
           error = excluded.error
       `,
@@ -101,6 +112,7 @@ const makeOrchestrationCommandReceiptRepository = Effect.gen(function* () {
           command_type AS "commandType",
           accepted_at AS "acceptedAt",
           result_sequence AS "resultSequence",
+          launch_run_id AS "launchRunId",
           status,
           error
         FROM orchestration_command_receipts
@@ -124,6 +136,7 @@ const makeOrchestrationCommandReceiptRepository = Effect.gen(function* () {
         command_type,
         accepted_at,
         result_sequence,
+        launch_run_id,
         status,
         error
       )
@@ -134,6 +147,7 @@ const makeOrchestrationCommandReceiptRepository = Effect.gen(function* () {
         ${receipt.commandType},
         ${receipt.acceptedAt},
         ${receipt.resultSequence},
+        ${receipt.launchRunId},
         ${receipt.status},
         ${receipt.error}
       )

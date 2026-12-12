@@ -218,6 +218,7 @@ export interface EventSinkV2Shape {
     readonly commandId: CommandId;
     readonly threadId: ThreadId;
     readonly commandType: string;
+    readonly launchRunId?: RunId | null;
     readonly acceptedAt: DateTime.Utc;
     readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
     readonly effects: ReadonlyArray<EffectOutbox.PendingOrchestrationEffectV2>;
@@ -1004,6 +1005,7 @@ const layerBase: Layer.Layer<
             commandId: input.commandId,
             threadId: input.threadId,
             commandType: input.commandType,
+            ...(input.launchRunId === undefined ? {} : { launchRunId: input.launchRunId }),
             acceptedAt: input.acceptedAt,
             resultSequence: sequence,
             status: "accepted",
