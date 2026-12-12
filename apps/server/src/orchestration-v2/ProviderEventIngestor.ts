@@ -967,8 +967,19 @@ export const layer: Layer.Layer<
             effect.pipe(
               Effect.tap((storedEvents) =>
                 Effect.gen(function* () {
+                  if (storedEvents.length === 0) return;
+                  if (input.event.type === "turn_item.updated") {
+                    const item = input.event.turnItem;
+                    if (
+                      item.type === "error" &&
+                      item.failure.class === "usage_limit" &&
+                      item.failure.resetAt
+                    ) {
+                      cooldowns.resolveReset(item.id, item.failure.resetAt);
+                    }
+                    return;
+                  }
                   if (
-                    storedEvents.length === 0 ||
                     input.event.type !== "turn.terminal" ||
                     input.event.status !== "failed" ||
                     input.event.failure.class !== "usage_limit"
@@ -982,16 +993,17 @@ export const layer: Layer.Layer<
                       ({ event }) =>
                         event.type === "turn-item.updated" && event.payload.type === "error",
                     )?.event;
-                    const resetAt =
+                    const failureItem =
                       item?.type === "turn-item.updated" && item.payload.type === "error"
-                        ? item.payload.failure?.resetAt
+                        ? item.payload
                         : undefined;
                     cooldowns.record(
                       input.providerInstanceId,
                       model,
-                      resetAt ?? input.event.failure.resetAt ?? null,
+                      failureItem?.failure.resetAt ?? input.event.failure.resetAt ?? null,
                       DateTime.toEpochMillis(yield* DateTime.now),
                       yield* instance?.snapshot.getSnapshot ?? Effect.undefined,
+                      failureItem?.id,
                     );
                   }
                   if (!instance?.snapshot.refreshUsage) return;

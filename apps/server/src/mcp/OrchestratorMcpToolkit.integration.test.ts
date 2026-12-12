@@ -20,6 +20,8 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
+import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -41,6 +43,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+import { makeProviderReplayGate } from "@t3tools/provider-testing/replayGate";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
 import {
@@ -219,6 +222,9 @@ describe("orchestrator MCP toolkit", () => {
     Effect.gen(function* () {
       const cwd = yield* checkpointWorkspace("delegated-task-status");
       const rawTranscript = yield* readDelegatedTaskStatusTranscript(result);
+      const replayGate = makeProviderReplayGate(["late-reset"]);
+      // The provider corrects the 15-minute estimate to five minutes after the run ends.
+      const resetSeconds = Math.floor((yield* Clock.currentTimeMillis) / 1000) + 300;
       if (label === "quota-limited") {
         const index = rawTranscript.entries.findIndex(
           (entry) => entry.label === "child.original.turn/completed",
@@ -255,6 +261,19 @@ describe("orchestrator MCP toolkit", () => {
             type: "emit_inbound",
             frame: { id: 12, error: { code: -32600, message: "Reset unavailable." } },
           },
+          {
+            type: "emit_inbound",
+            label: "late-reset",
+            frame: {
+              method: "account/rateLimits/updated",
+              params: {
+                rateLimits: {
+                  limitId: "codex",
+                  primary: { usedPercent: 100, resetsAt: resetSeconds, windowDurationMins: 300 },
+                },
+              },
+            },
+          },
         );
       }
       const transcript = yield* CodexOrchestratorReplayHarness.decodeTranscript(
@@ -270,6 +289,7 @@ describe("orchestrator MCP toolkit", () => {
         CodexOrchestratorReplayHarness,
         // The transcript ends before the parent's wake, so wakes are dropped.
         {
+          replayGate,
           continuationRequests: Layer.succeed(
             ProviderContinuationRequests.ProviderContinuationRequests,
             { offer: () => Effect.void, take: Effect.never },
@@ -466,6 +486,30 @@ describe("orchestrator MCP toolkit", () => {
               {
                 providerInstanceId: codexInstanceId,
                 models: [{ id: codexModel, usageLimitResetAt: expect.any(String) }],
+              },
+            ],
+          });
+          const child = localChild(delegated.childThreadId);
+          const afterSequence = yield* orchestrator.getThreadEventSequence(child);
+          replayGate.release("late-reset");
+          yield* orchestrator.streamStoredEventsFrom({ threadId: child, afterSequence }).pipe(
+            Stream.filter(
+              ({ event }) =>
+                event.type === "turn-item.updated" &&
+                event.payload.type === "error" &&
+                event.payload.failure.resetAt != null,
+            ),
+            Stream.runHead,
+          );
+          const updated = yield* invoke("orchestrator_capabilities", { search: codexModel });
+          expect(updated.structuredContent).toMatchObject({
+            providers: [
+              {
+                models: [
+                  {
+                    usageLimitResetAt: DateTime.formatIso(DateTime.makeUnsafe(resetSeconds * 1000)),
+                  },
+                ],
               },
             ],
           });

@@ -1,4 +1,4 @@
-import type { ProviderInstanceId, ServerProvider } from "@t3tools/contracts";
+import type { ProviderInstanceId, ServerProvider, TurnItemId } from "@t3tools/contracts";
 import { resolveSelectableModel } from "@t3tools/shared/model";
 import { exhaustedUsageWindows } from "@t3tools/shared/usageLimits";
 import * as Context from "effect/Context";
@@ -14,7 +14,9 @@ export class UsageLimitCooldownStore extends Context.Service<
       resetAt: string | null,
       now: number,
       provider?: ServerProvider,
+      failureId?: TurnItemId,
     ) => void;
+    readonly resolveReset: (failureId: TurnItemId, resetAt: string) => void;
     readonly clear: (
       instanceId: ProviderInstanceId,
       model: string,
@@ -30,19 +32,21 @@ const canonicalModel = (provider: ServerProvider | undefined, model: string) =>
 const key = (instanceId: ProviderInstanceId, model: string) => JSON.stringify([instanceId, model]);
 const account = (provider: ServerProvider) => {
   const { profileId, workspaceId, email, endpoint } = provider.auth;
-  return JSON.stringify([
-    profileId,
-    workspaceId,
-    email,
-    endpoint,
-    provider.usageLimits?.credentialFingerprint,
-  ]);
+  return JSON.stringify([profileId, workspaceId, email, endpoint]);
 };
 
 export const layer = Layer.sync(UsageLimitCooldownStore, () => {
-  const limits = new Map<string, { until: number; account: string | undefined }>();
+  const limits = new Map<
+    string,
+    {
+      until: number;
+      account: string | undefined;
+      fingerprint: string | undefined;
+      pendingReset: TurnItemId | undefined;
+    }
+  >();
   return UsageLimitCooldownStore.of({
-    record(instanceId, model, resetAt, now, provider) {
+    record(instanceId, model, resetAt, now, provider, failureId) {
       for (const [id, limit] of limits) {
         if (limit.until <= now) limits.delete(id);
       }
@@ -50,7 +54,18 @@ export const layer = Layer.sync(UsageLimitCooldownStore, () => {
       limits.set(key(instanceId, canonicalModel(provider, model)), {
         until: Number.isFinite(reset) ? reset : now + unknownResetMs,
         account: provider && account(provider),
+        fingerprint: provider?.usageLimits?.credentialFingerprint,
+        pendingReset: Number.isFinite(reset) ? undefined : failureId,
       });
+    },
+    resolveReset(failureId, resetAt) {
+      const reset = Date.parse(resetAt);
+      if (!Number.isFinite(reset)) return;
+      for (const limit of limits.values()) {
+        if (limit.pendingReset !== failureId) continue;
+        limit.until = reset;
+        limit.pendingReset = undefined;
+      }
     },
     clear(instanceId, model, provider) {
       limits.delete(key(instanceId, canonicalModel(provider, model)));
@@ -61,10 +76,15 @@ export const layer = Layer.sync(UsageLimitCooldownStore, () => {
       const limit = limits.get(id);
       let until = 0;
       if (limit !== undefined) {
+        const fingerprint = provider.usageLimits?.credentialFingerprint;
         if (
           limit.until > now &&
-          (limit.account === undefined || limit.account === account(provider))
+          (limit.account === undefined || limit.account === account(provider)) &&
+          (limit.fingerprint === undefined ||
+            fingerprint === undefined ||
+            limit.fingerprint === fingerprint)
         ) {
+          limit.fingerprint ??= fingerprint;
           until = limit.until;
         } else {
           limits.delete(id);
