@@ -174,16 +174,17 @@ const SSH_HOST_NAME = /^[a-z0-9][a-z0-9.-]*$/u;
 const SSH_LOGIN = /^[A-Za-z0-9_][A-Za-z0-9._-]*$/u;
 const IPV4 = /^[\d.]+$/u;
 
-// Points an SSH remote at the host its ssh config alias (`Host github.com-personal`) stands for,
-// with the alias's port and login, so the URL keys the repository and clones it anywhere.
+// Points an SSH remote at the host its ssh config alias (`Host github.com-personal`) stands for:
+// `keyUrl` keys the repository, and `cloneUrl` adds the alias's port so it clones anywhere.
 // A dotted host may be a forge whose SSH endpoint has another name, so only a public forge
 // replaces it. `ssh -G` prints the configuration it would use and opens no connection.
-export const sshResolvedRemoteUrl = Effect.fn("RepositoryIdentityResolver.sshResolvedRemoteUrl")(
+export const sshResolvedRemoteUrls = Effect.fn("RepositoryIdentityResolver.sshResolvedRemoteUrl")(
   function* (remoteUrl: string) {
+    const unresolved = { keyUrl: remoteUrl, cloneUrl: remoteUrl };
     const match = isSshRemoteUrl(remoteUrl) ? SSH_REMOTE.exec(remoteUrl.trim()) : null;
-    if (!match) return remoteUrl;
+    if (!match) return unresolved;
     const [, scheme = "", user = "", host = "", rest = ""] = match;
-    if (sourceControlDefinitions.findByPublicHost(host)) return remoteUrl;
+    if (sourceControlDefinitions.findByPublicHost(host)) return unresolved;
     const processRunner = yield* ProcessRunner.ProcessRunner;
     const result = yield* processRunner
       .run({
@@ -195,7 +196,7 @@ export const sshResolvedRemoteUrl = Effect.fn("RepositoryIdentityResolver.sshRes
         timeoutBehavior: "timedOutResult",
       })
       .pipe(Effect.option);
-    if (result._tag === "None" || result.value.code !== 0) return remoteUrl;
+    if (result._tag === "None" || result.value.code !== 0) return unresolved;
     const config = new Map(
       result.value.stdout.split("\n").map((line) => {
         const [key = "", ...value] = line.trim().split(" ");
@@ -210,38 +211,43 @@ export const sshResolvedRemoteUrl = Effect.fn("RepositoryIdentityResolver.sshRes
       hostName === host.toLowerCase() ||
       (host.includes(".") && !sourceControlDefinitions.findByPublicHost(hostName))
     ) {
-      return remoteUrl;
+      return unresolved;
     }
     const configUser = config.get("user") ?? "";
     const login = user || (SSH_LOGIN.test(configUser) ? `${configUser}@` : "");
     const port = config.get("port") ?? "22";
+    const keyUrl = `${scheme}${login}${hostName}${rest}`;
     // scp syntax cannot carry a port, and an ssh:// URL's own port overrides the config's.
     if (port === "22" || !/^\d+$/u.test(port) || (scheme !== "" && rest.startsWith(":"))) {
-      return `${scheme}${login}${hostName}${rest}`;
+      return { keyUrl, cloneUrl: keyUrl };
     }
-    const path = scheme === "" ? rest.slice(1).replace(/^\/?/u, "/") : rest;
-    return `ssh://${login}${hostName}:${port}${path}`;
+    // Forges such as Gitea and GitLab read `/owner/repo` but not `~/owner/repo`, so a relative
+    // scp path becomes absolute. Git decodes `%XX` in a URL path and sends scp paths as typed.
+    const path = scheme === "" ? rest.slice(1).replaceAll("%", "%25").replace(/^\/?/u, "/") : rest;
+    return { keyUrl, cloneUrl: `ssh://${login}${hostName}:${port}${path}` };
   },
 );
 
-const cloneUrlOf = (remoteUrl: string, resolvedUrl: string | undefined) =>
-  resolvedUrl === undefined || resolvedUrl === remoteUrl ? {} : { cloneUrl: resolvedUrl };
+type ResolvedRemoteUrls = Effect.Success<ReturnType<typeof sshResolvedRemoteUrls>>;
+
+const cloneUrlOf = (remoteUrl: string, resolved: ResolvedRemoteUrls | undefined) =>
+  resolved === undefined || resolved.cloneUrl === remoteUrl ? {} : { cloneUrl: resolved.cloneUrl };
 
 function buildRepositoryOrigin(
   originUrl: string | undefined,
-  originResolvedUrl: string | undefined,
+  originResolved: ResolvedRemoteUrls | undefined,
   canonicalKey: string,
 ): RepositoryIdentity["origin"] {
   if (!originUrl) return undefined;
   const originKey = sourceControlDefinitions.repositoryKeyFromRemote(
-    originResolvedUrl ?? originUrl,
+    originResolved?.keyUrl ?? originUrl,
   );
   if (originKey === canonicalKey) return undefined;
   const displayName = repositoryPathOf(originKey, originUrl);
   return {
     canonicalKey: originKey,
     remoteUrl: originUrl,
-    ...cloneUrlOf(originUrl, originResolvedUrl),
+    ...cloneUrlOf(originUrl, originResolved),
     ...(displayName ? { displayName } : {}),
   };
 }
@@ -249,18 +255,18 @@ function buildRepositoryOrigin(
 function buildRepositoryIdentity(input: {
   readonly remoteName: string;
   readonly remoteUrl: string;
-  readonly resolvedUrl: string;
+  readonly resolved: ResolvedRemoteUrls;
   readonly originUrl: string | undefined;
-  readonly originResolvedUrl: string | undefined;
+  readonly originResolved: ResolvedRemoteUrls | undefined;
   readonly rootPath: string;
 }): RepositoryIdentity {
-  const canonicalKey = sourceControlDefinitions.repositoryKeyFromRemote(input.resolvedUrl);
+  const canonicalKey = sourceControlDefinitions.repositoryKeyFromRemote(input.resolved.keyUrl);
   const sourceControlProvider = sourceControlDefinitions.recognizeRemote(input.remoteUrl);
   const repositoryPath = repositoryPathOf(canonicalKey, input.remoteUrl);
   const repositoryPathSegments = repositoryPath.split("/").filter((segment) => segment.length > 0);
   const [owner] = repositoryPathSegments;
   const repositoryName = repositoryPathSegments.at(-1);
-  const origin = buildRepositoryOrigin(input.originUrl, input.originResolvedUrl, canonicalKey);
+  const origin = buildRepositoryOrigin(input.originUrl, input.originResolved, canonicalKey);
 
   return {
     canonicalKey,
@@ -268,7 +274,7 @@ function buildRepositoryIdentity(input: {
       source: "git-remote",
       remoteName: input.remoteName,
       remoteUrl: input.remoteUrl,
-      ...cloneUrlOf(input.remoteUrl, input.resolvedUrl),
+      ...cloneUrlOf(input.remoteUrl, input.resolved),
     },
     rootPath: input.rootPath,
     ...(repositoryPath ? { displayName: repositoryPath } : {}),
@@ -410,16 +416,16 @@ const resolveRepositoryIdentityFromCacheKey = Effect.fn(
   const remote = pickPrimaryRemote(remotes, resolved);
   if (!remote) return null;
   const originUrl = remotes.get("origin");
-  const resolvedUrl = yield* sshResolvedRemoteUrl(remote.remoteUrl);
-  const originResolvedUrl =
+  const remoteUrls = yield* sshResolvedRemoteUrls(remote.remoteUrl);
+  const originUrls =
     originUrl === undefined || originUrl === remote.remoteUrl
-      ? resolvedUrl
-      : yield* sshResolvedRemoteUrl(originUrl);
+      ? remoteUrls
+      : yield* sshResolvedRemoteUrls(originUrl);
   return buildRepositoryIdentity({
     ...remote,
-    resolvedUrl,
+    resolved: remoteUrls,
     originUrl,
-    originResolvedUrl,
+    originResolved: originUrls,
     rootPath: cacheKey.rootPath,
   });
 });
