@@ -740,7 +740,7 @@ function GuestComposer({
         aria-label={gt({ context: "message input" })`Message`}
         placeholder={gt({ context: "message input" })`Message`}
         rows={2}
-        dir={markdownProseDirection(text) ?? "auto"}
+        dir={markdownProseDirection(text)}
         maxLength={GUEST_MESSAGE_MAX_LENGTH}
         value={text}
         onChange={(event) => {
