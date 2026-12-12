@@ -142,20 +142,30 @@ function HistoryNavigationButton({
     direction === "back" ? "navigation.back" : "navigation.forward",
   );
   const Icon = direction === "back" ? ArrowLeftIcon : ArrowRightIcon;
+  const button = (
+    <Button
+      aria-label={label}
+      className={cn(
+        "[-webkit-app-region:no-drag]",
+        onBackdrop && "relative top-auto translate-y-0",
+      )}
+      disabled={!enabled}
+      onClick={() => navigateHistory(direction)}
+      size="icon-sm"
+      variant={onBackdrop ? "media-navigation" : "ghost"}
+    >
+      <Icon className="size-3.5" />
+    </Button>
+  );
   return (
     <SharedTooltipTrigger
+      key={enabled ? "enabled" : "disabled"}
       render={
-        <Button
-          aria-label={label}
-          className={cn(
-            "[-webkit-app-region:no-drag]",
-            onBackdrop && "relative top-auto translate-y-0",
-          )}
-          disabled={!enabled}
-          onClick={() => navigateHistory(direction)}
-          size="icon-sm"
-          variant={onBackdrop ? "media-navigation" : "ghost"}
-        />
+        enabled ? (
+          button
+        ) : (
+          <span className="inline-flex [-webkit-app-region:no-drag]">{button}</span>
+        )
       }
       label={
         <>
@@ -164,9 +174,7 @@ function HistoryNavigationButton({
         </>
       }
       side="bottom"
-    >
-      <Icon className="size-3.5" />
-    </SharedTooltipTrigger>
+    />
   );
 }
 
