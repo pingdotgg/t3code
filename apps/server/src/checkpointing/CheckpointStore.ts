@@ -14,6 +14,8 @@ export interface CaptureCheckpointInput {
   readonly previousCheckpointRef?: CheckpointRef;
   /** Folders below `cwd` (relative, `/`-separated) that have their own checkpoints. */
   readonly excludePaths?: ReadonlyArray<string>;
+  /** Absolute paths of submodules handled by separate targets of this rewind. */
+  readonly separateSubmodules?: ReadonlySet<string> | undefined;
 }
 
 export type CheckpointRange = VcsCheckpointRange;
@@ -36,6 +38,7 @@ export interface RestoreCheckpointInput {
   readonly fallbackToHead?: boolean;
   /** Folders below `cwd` the restore leaves as they are, as in a capture. */
   readonly excludePaths?: ReadonlyArray<string>;
+  readonly separateSubmodules?: ReadonlySet<string> | undefined;
 }
 
 export interface DiffCheckpointsInput {
@@ -66,11 +69,13 @@ export interface ListAuthoredPathsInput {
 export interface DeleteCheckpointRefsInput {
   readonly cwd: string;
   readonly checkpointRefs: ReadonlyArray<CheckpointRef>;
+  readonly separateSubmodules?: ReadonlySet<string> | undefined;
 }
 
 export class CheckpointStore extends Context.Service<
   CheckpointStore,
   {
+    readonly hasHeadGitlinks: (cwd: string) => Effect.Effect<boolean, CheckpointStoreError>;
     readonly isGitRepository: (cwd: string) => Effect.Effect<boolean, CheckpointStoreError>;
 
     /** The range from `previousCheckpointRef`, or null when there is none to compare with. */
@@ -207,6 +212,10 @@ export const make = Effect.gen(function* () {
 
   return CheckpointStore.of({
     isGitRepository,
+    hasHeadGitlinks: Effect.fn("CheckpointStore.hasHeadGitlinks")(function* (cwd) {
+      const checkpoints = yield* resolveCheckpoints(cwd);
+      return yield* checkpoints.hasHeadGitlinks(cwd);
+    }),
     captureCheckpoint,
     resolveCleanHead,
     captureHeadCheckpoint,

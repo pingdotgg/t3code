@@ -20,6 +20,8 @@ export interface VcsCaptureCheckpointInput {
   readonly previousCheckpointRef?: CheckpointRef;
   /** Folders below `cwd` (relative, `/`-separated) that other checkpoints own, such as nested clones. */
   readonly excludePaths?: ReadonlyArray<string>;
+  /** Absolute paths of submodules handled by separate targets of this rewind. */
+  readonly separateSubmodules?: ReadonlySet<string> | undefined;
 }
 
 /**
@@ -58,6 +60,7 @@ export interface VcsRestoreCheckpointInput {
   readonly fallbackToHead?: boolean;
   /** Folders below `cwd` the restore leaves as they are, as in a capture. */
   readonly excludePaths?: ReadonlyArray<string>;
+  readonly separateSubmodules?: ReadonlySet<string> | undefined;
 }
 
 export const CHECKPOINT_DIFF_MAX_OUTPUT_BYTES = 10_000_000;
@@ -90,9 +93,12 @@ export interface VcsListAuthoredPathsInput {
 export interface VcsDeleteCheckpointRefsInput {
   readonly cwd: string;
   readonly checkpointRefs: ReadonlyArray<CheckpointRef>;
+  readonly separateSubmodules?: ReadonlySet<string> | undefined;
 }
 
 export interface VcsCheckpointOps {
+  /** Restore resets the index to HEAD before it walks the populated submodules. */
+  readonly hasHeadGitlinks: (cwd: string) => Effect.Effect<boolean, VcsError>;
   /** The range from `previousCheckpointRef`, or null when there is none to compare with. */
   readonly captureCheckpoint: (
     input: VcsCaptureCheckpointInput,

@@ -634,6 +634,45 @@ it.live.each([{ label: "whose baseline is lost", runSnapshot: "ready" }] as cons
     ),
 );
 
+it.live("leaves a submodule alone when its own pre-rewind snapshot fails", () =>
+  withThread({ projectIsRepository: true }, (thread) =>
+    Effect.gen(function* () {
+      const { path, folders, run, write, read } = thread;
+      const library = path.join(folders.shop, "library");
+      yield* run(
+        folders.shop,
+        "-c",
+        "protocol.file.allow=always",
+        "submodule",
+        "add",
+        folders.web,
+        "library",
+      );
+      yield* run(folders.shop, "commit", "-m", "add library");
+      yield* run(folders.shop, "config", "submodule.recurse", "true");
+      const file = path.join(library, "README.md");
+      yield* thread.turn(1, write(file, "changed"));
+
+      // The parent could otherwise clean the rejected file before the library takes its snapshot.
+      yield* run(library, "config", "filter.reject.clean", "false");
+      yield* run(library, "config", "filter.reject.required", "true");
+      yield* write(path.join(library, ".gitattributes"), "notes filter=reject\n");
+      const notes = path.join(library, "notes");
+      yield* write(notes, "unsaved");
+
+      const result = yield* Effect.result(thread.rewind(0));
+      assert.equal(yield* read(notes), "unsaved");
+      assert.equal(yield* read(file), "changed");
+      assert.equal(result._tag, "Failure");
+
+      yield* run(library, "config", "--remove-section", "filter.reject");
+      yield* thread.rewind(0);
+      assert.equal(yield* read(file), "start\n");
+      assert.isNull(yield* read(notes));
+    }),
+  ),
+);
+
 it.live("puts restored folders back when a later folder's restore fails", () =>
   withThread({ projectIsRepository: true }, (thread) =>
     Effect.gen(function* () {

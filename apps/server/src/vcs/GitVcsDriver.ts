@@ -1172,8 +1172,27 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     };
   });
 
+  const hasGitlinks = (cwd: string, source: "index" | "HEAD") =>
+    execute({
+      operation: "GitVcsDriver.checkpoints.hasGitlinks",
+      cwd,
+      args:
+        source === "index"
+          ? ["ls-files", "--format=%(objectmode)", "-z"]
+          : ["ls-tree", "-r", "--format=%(objectmode)", "-z", "HEAD"],
+      outputMode: "truncate",
+    }).pipe(
+      Effect.match({
+        onFailure: () => true,
+        onSuccess: (result) => result.stdoutTruncated || result.stdout.includes("160000\0"),
+      }),
+    );
+
   // $displaypath is relative to cwd, so "../" marks submodules outside a nested workspace.
-  const listSubmodules = Effect.fn("GitVcsDriver.listSubmodules")(function* (cwd: string) {
+  const listSubmodules = Effect.fn("GitVcsDriver.listSubmodules")(function* (
+    cwd: string,
+    separateSubmodules?: ReadonlySet<string>,
+  ) {
     const result = yield* execute({
       operation: "GitVcsDriver.checkpoints.listSubmodules",
       cwd,
@@ -1182,7 +1201,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     return result.stdout
       .split("\0")
       .filter((entry) => entry !== "" && !entry.startsWith("../"))
-      .map((entry) => path.join(cwd, entry));
+      .map((entry) => path.join(cwd, entry))
+      .filter((folder) => !separateSubmodules?.has(folder));
   });
 
   // Git defaults and macOS writeout-only can leave empty refs after crashes; flush before publication.
@@ -2200,19 +2220,27 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           .pipe(Effect.orElseSucceed(() => true)));
       if (!hasSubmodules) return range;
       // A submodule that cannot be captured drops its ref, so restore leaves it alone.
-      yield* listSubmodules(input.cwd).pipe(
+      yield* listSubmodules(input.cwd, input.separateSubmodules).pipe(
         Effect.flatMap((submodules) =>
           Effect.forEach(
             submodules,
             (cwd) =>
               checkpoints
-                .captureCheckpoint({ cwd, checkpointRef: input.checkpointRef })
+                .captureCheckpoint({
+                  cwd,
+                  checkpointRef: input.checkpointRef,
+                  separateSubmodules: input.separateSubmodules,
+                })
                 .pipe(
                   Effect.catch((cause) =>
                     Effect.logWarning("submodule checkpoint capture failed", { cwd, cause }).pipe(
                       Effect.andThen(
                         checkpoints
-                          .deleteCheckpointRefs({ cwd, checkpointRefs: [input.checkpointRef] })
+                          .deleteCheckpointRefs({
+                            cwd,
+                            checkpointRefs: [input.checkpointRef],
+                            separateSubmodules: input.separateSubmodules,
+                          })
                           .pipe(Effect.ignore),
                       ),
                     ),
@@ -2230,6 +2258,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
   };
 
   const checkpoints: VcsDriver.VcsCheckpointOps = {
+    hasHeadGitlinks: (cwd) => hasGitlinks(cwd, "HEAD"),
+
     // A kept index that turns out stale costs one more capture, rebuilt as before.
     captureCheckpoint: (input) =>
       capture.once(input).pipe(
@@ -2474,7 +2504,16 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       );
       // An empty index and checkpoint have nothing for git restore's pathspec to match.
       if (tracked.stdout.length > 0) {
-        const restore = [...longPaths, "restore", "--source", commitOid, "--worktree", "--staged"];
+        // Even with submodule.recurse enabled, a checkout needs its own backup before it changes.
+        const restore = [
+          ...longPaths,
+          "restore",
+          "--no-recurse-submodules",
+          "--source",
+          commitOid,
+          "--worktree",
+          "--staged",
+        ];
         // restore leaves skip-worktree paths alone. Outside a sparse checkout every such bit was
         // set by hand and capture recorded the file, so override them all.
         const restoreAll = execute({
@@ -2634,7 +2673,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
 
       // A submodule without this ref was not captured, and restoring it to HEAD would lose edits.
       // The root is already restored, so a failing submodule must not hide that from the caller.
-      yield* listSubmodules(input.cwd).pipe(
+      yield* listSubmodules(input.cwd, input.separateSubmodules).pipe(
         Effect.flatMap((submodules) =>
           Effect.forEach(
             submodules,
@@ -2644,6 +2683,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                   cwd,
                   checkpointRef: input.checkpointRef,
                   fallbackToHead: false,
+                  separateSubmodules: input.separateSubmodules,
                 })
                 .pipe(
                   Effect.catch((cause) =>
@@ -3011,21 +3051,12 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           { discard: true },
         );
         // A populated submodule may still be indexed when .gitmodules is absent from the worktree.
-        const hasGitlinks = yield* execute({
-          operation: "GitVcsDriver.checkpoints.hasGitlinks",
-          cwd: input.cwd,
-          args: ["ls-files", "--format=%(objectmode)", "-z"],
-          outputMode: "truncate",
-        }).pipe(
-          Effect.match({
-            onFailure: () => true,
-            onSuccess: (result) => result.stdoutTruncated || result.stdout.includes("160000\0"),
-          }),
+        if (!(yield* hasGitlinks(input.cwd, "index"))) return;
+        const submodules = yield* listSubmodules(input.cwd, input.separateSubmodules).pipe(
+          Effect.orElseSucceed(() => []),
         );
-        if (!hasGitlinks) return;
-        const submodules = yield* listSubmodules(input.cwd).pipe(Effect.orElseSucceed(() => []));
         for (const cwd of submodules) {
-          yield* checkpoints.deleteCheckpointRefs({ cwd, checkpointRefs: input.checkpointRefs });
+          yield* checkpoints.deleteCheckpointRefs({ ...input, cwd });
         }
       },
     ),
