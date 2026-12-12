@@ -141,6 +141,9 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
   readonly getTurnItem?: (input: {
     readonly itemId: TurnItemId;
   }) => Effect.Effect<{ readonly item: OrchestrationV2TurnItem | null }>;
+  readonly getThreadProjection?: (input: {
+    readonly subagentId?: NodeId;
+  }) => Effect.Effect<OrchestrationV2ThreadProjection>;
   readonly streamFor?: (
     subscription: number,
   ) => Stream.Stream<OrchestrationV2ThreadStreamItem> | undefined;
@@ -197,6 +200,8 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
       ),
     [ORCHESTRATION_V2_WS_METHODS.getTurnItem]: (input: { readonly itemId: TurnItemId }) =>
       options?.getTurnItem?.(input) ?? Effect.die("Unexpected getTurnItem request"),
+    [ORCHESTRATION_V2_WS_METHODS.getThreadProjection]: (input: { readonly subagentId?: NodeId }) =>
+      options?.getThreadProjection?.(input) ?? Effect.die("Unexpected getThreadProjection request"),
   } as unknown as WsRpcProtocolClient;
   const sessionConfig =
     options?.initialConfig ??
@@ -740,52 +745,139 @@ describe("EnvironmentThreads", () => {
     }),
   );
 
-  it.effect("opens a cached live subagent with a snapshot instead of resuming (#44183)", () =>
-    Effect.gen(function* () {
-      const at = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
-      const waiting: OrchestrationV2Subagent = {
-        id: NodeId.make("subagent"),
-        threadId: THREAD_ID,
-        runId: null,
-        parentNodeId: NodeId.make("parent-node"),
-        origin: "app_owned",
-        createdBy: "agent",
-        driver: ProviderDriverKind.make("opencode"),
-        providerInstanceId: ProviderInstanceId.make("opencode"),
-        providerThreadId: null,
-        childThreadId: ThreadId.make("thread:child"),
-        nativeTaskRef: null,
-        prompt: "Reply pong",
-        title: "Pong response",
-        model: null,
-        status: "waiting",
-        result: null,
-        startedAt: at,
-        completedAt: null,
-        updatedAt: at,
-      };
-      const completed = { ...waiting, status: "completed" as const, completedAt: at };
-      const harness = yield* makeHarness({
-        cached: { ...BASE_PROJECTION, subagents: [waiting] },
-        completionMarker: true,
-      });
+  describe("cached live subagents (#44183)", () => {
+    const at = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
+    const subagent = (id: string): OrchestrationV2Subagent => ({
+      id: NodeId.make(id),
+      threadId: THREAD_ID,
+      runId: null,
+      parentNodeId: NodeId.make("parent-node"),
+      origin: "app_owned",
+      createdBy: "agent",
+      driver: ProviderDriverKind.make("opencode"),
+      providerInstanceId: ProviderInstanceId.make("opencode"),
+      providerThreadId: null,
+      childThreadId: ThreadId.make(`thread:${id}`),
+      nativeTaskRef: null,
+      prompt: "Reply pong",
+      title: "Pong response",
+      model: null,
+      status: "waiting",
+      result: null,
+      startedAt: at,
+      completedAt: null,
+      updatedAt: at,
+    });
+    const complete = (record: OrchestrationV2Subagent): OrchestrationV2Subagent => ({
+      ...record,
+      status: "completed",
+      completedAt: at,
+    });
 
-      yield* Queue.offer(
-        harness.inputs,
-        snapshot({ ...BASE_PROJECTION, subagents: [completed] }, CACHED_SNAPSHOT_SEQUENCE),
-      );
-      yield* Queue.offer(harness.inputs, synchronized());
-      const live = yield* awaitThreadState(
-        harness.observed,
-        (value) => value.status === "live" && Option.isSome(value.data),
-      );
+    it.effect("resume from the cursor and settle from the server", () =>
+      Effect.gen(function* () {
+        const waiting = subagent("subagent");
+        const completed = complete(waiting);
+        const asked: Array<NodeId | undefined> = [];
+        const harness = yield* makeHarness({
+          cached: { ...BASE_PROJECTION, subagents: [waiting] },
+          completionMarker: true,
+          getThreadProjection: ({ subagentId }) =>
+            Effect.sync(() => {
+              asked.push(subagentId);
+              return { ...BASE_PROJECTION, subagents: [completed] };
+            }),
+        });
 
-      expect(yield* Ref.get(harness.lastSubscribeAfterSequence)).toBeUndefined();
-      expect(Option.getOrThrow(live.data).subagents.map((subagent) => subagent.status)).toEqual([
-        "completed",
-      ]);
-    }),
-  );
+        yield* Queue.offer(harness.inputs, synchronized());
+        const settled = yield* awaitThreadState(
+          harness.observed,
+          (value) =>
+            value.status === "live" &&
+            Option.exists(value.data, (data) => data.subagents[0]?.status === "completed"),
+        );
+
+        expect(yield* Ref.get(harness.lastSubscribeAfterSequence)).toBe(CACHED_SNAPSHOT_SEQUENCE);
+        expect(asked).toEqual([waiting.id]);
+        expect(Option.getOrThrow(settled.data).subagents).toEqual([completed]);
+      }),
+    );
+
+    it.effect("keep a record the stream changed while the server was asked", () =>
+      Effect.gen(function* () {
+        const raced = subagent("raced");
+        const quiet = subagent("quiet");
+        const asked = yield* Deferred.make<void>();
+        const answer = yield* Deferred.make<void>();
+        const harness = yield* makeHarness({
+          cached: { ...BASE_PROJECTION, subagents: [raced, quiet] },
+          completionMarker: true,
+          getThreadProjection: ({ subagentId }) =>
+            subagentId === raced.id
+              ? Deferred.succeed(asked, undefined).pipe(
+                  Effect.andThen(Deferred.await(answer)),
+                  Effect.as({ ...BASE_PROJECTION, subagents: [complete(raced)] }),
+                )
+              : Effect.succeed({ ...BASE_PROJECTION, subagents: [complete(quiet)] }),
+        });
+
+        yield* Queue.offer(harness.inputs, synchronized());
+        yield* Deferred.await(asked);
+        const resumed = { ...raced, status: "running" as const, updatedAt: v2Now };
+        yield* Queue.offer(harness.inputs, {
+          kind: "event",
+          sequence: CACHED_SNAPSHOT_SEQUENCE + 1,
+          event: {
+            id: EventId.make("event-subagent"),
+            type: "subagent.updated",
+            threadId: THREAD_ID,
+            occurredAt: v2Now,
+            payload: resumed,
+          },
+        });
+        yield* awaitThreadState(harness.observed, (value) =>
+          Option.exists(value.data, (data) => data.subagents[0]?.status === "running"),
+        );
+        yield* Deferred.succeed(answer, undefined);
+        const settled = yield* awaitThreadState(harness.observed, (value) =>
+          Option.exists(value.data, (data) => data.subagents[1]?.status === "completed"),
+        );
+
+        expect(Option.getOrThrow(settled.data).subagents).toEqual([resumed, complete(quiet)]);
+      }),
+    );
+
+    it.effect("settle without implying a live stream after the connection drops", () =>
+      Effect.gen(function* () {
+        const waiting = subagent("subagent");
+        const asked = yield* Deferred.make<void>();
+        const answer = yield* Deferred.make<void>();
+        const harness = yield* makeHarness({
+          cached: { ...BASE_PROJECTION, subagents: [waiting] },
+          completionMarker: true,
+          getThreadProjection: () =>
+            Deferred.succeed(asked, undefined).pipe(
+              Effect.andThen(Deferred.await(answer)),
+              Effect.as({ ...BASE_PROJECTION, subagents: [complete(waiting)] }),
+            ),
+        });
+
+        yield* Queue.offer(harness.inputs, synchronized());
+        yield* Deferred.await(asked);
+        yield* SubscriptionRef.set(harness.supervisorState, {
+          ...AVAILABLE_CONNECTION_STATE,
+          phase: "offline" as const,
+        });
+        yield* awaitThreadState(harness.observed, (value) => value.status === "cached");
+        yield* Deferred.succeed(answer, undefined);
+        const settled = yield* awaitThreadState(harness.observed, (value) =>
+          Option.exists(value.data, (data) => data.subagents[0]?.status === "completed"),
+        );
+
+        expect(settled.status).toBe("cached");
+      }),
+    );
+  });
 
   describe("cached work (#18188)", () => {
     const at = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");

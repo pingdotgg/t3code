@@ -4,6 +4,7 @@ import {
   isOrchestrationV2WorkActive,
   ORCHESTRATION_V2_WS_METHODS,
   type EnvironmentId as EnvironmentIdType,
+  type OrchestrationV2Subagent,
   type OrchestrationV2ThreadDetailSnapshot,
   type OrchestrationV2ThreadHistoryPage,
   type OrchestrationV2ThreadProjection,
@@ -192,6 +193,22 @@ function settleTurnItems(
     return item === row.item ? row : { ...row, item };
   });
   return changed ? { ...projection, turnItems, visibleTurnItems } : projection;
+}
+
+function settleSubagents(
+  projection: OrchestrationV2ThreadProjection,
+  settled: ReadonlyMap<OrchestrationV2Subagent, OrchestrationV2Subagent>,
+): OrchestrationV2ThreadProjection {
+  let changed = false;
+  // Keyed by the local record read before the request: a record the stream replaced since
+  // then is newer than the server's answer and stays.
+  const subagents = projection.subagents.map((subagent) => {
+    const server = settled.get(subagent);
+    if (server === undefined) return subagent;
+    changed = true;
+    return server;
+  });
+  return changed ? { ...projection, subagents } : projection;
 }
 
 interface ThreadResumeSnapshot {
@@ -502,6 +519,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     options?: {
       readonly resetHistory?: boolean;
       readonly history?: ThreadHistoryMeta;
+      /** A data-only repair keeps the connection status: it must not imply a live stream. */
+      readonly keepStatus?: boolean;
     },
   ) {
     const replacesHistory = options?.history !== undefined || options?.resetHistory === true;
@@ -523,11 +542,14 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       return {
         ...previous,
         data: Option.some(thread),
-        status: Option.isSome(previous.error)
-          ? ("cached" as const)
-          : waiting
-            ? ("synchronizing" as const)
-            : ("live" as const),
+        status:
+          options?.keepStatus === true
+            ? previous.status
+            : Option.isSome(previous.error)
+              ? ("cached" as const)
+              : waiting
+                ? ("synchronizing" as const)
+                : ("live" as const),
         error: previous.error,
         history,
         sequence,
@@ -874,6 +896,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
 
     if (item.kind === "snapshot") {
       yield* Ref.set(forceSnapshot, false);
+      yield* Ref.set(unconfirmedSubagents, []);
       yield* SubscriptionRef.set(lastSequence, item.snapshotSequence);
       const hasProgressiveHistory =
         item.historyCursor !== undefined ||
@@ -907,7 +930,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   const receiveItems = Effect.fnUntraced(function* (
     received: ReadonlyArray<readonly [input: unknown, item: OrchestrationV2ThreadStreamItem]>,
   ) {
-    yield* applyLock.withPermits(1)(
+    const caughtUp = yield* applyLock.withPermits(1)(
       Effect.gen(function* () {
         let completes = false;
         for (const [input, item] of received) {
@@ -915,7 +938,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           catchUp.push(item);
           if (item.kind === "synchronized") completes = true;
         }
-        if (catchUp.length === 0) return;
+        if (catchUp.length === 0) return false;
         if (!completes && (yield* Ref.get(awaitingCompletion))) {
           // A warm resume keeps its "live" status until it learns it is behind.
           yield* SubscriptionRef.updateSome(state, (current) =>
@@ -923,7 +946,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               ? Option.some({ ...current, status: "synchronizing" as const })
               : Option.none(),
           );
-          return;
+          return false;
         }
         const items = catchUp;
         catchUp = [];
@@ -958,8 +981,12 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           yield* Ref.set(awaitingCompletion, true);
         }
         yield* remember;
+        return live && !resyncing;
       }),
     );
+    if (caughtUp && (yield* Ref.get(unconfirmedSubagents)).length > 0) {
+      yield* Effect.forkIn(confirmCachedSubagents(), threadScope);
+    }
   });
 
   const loadEarlier: ThreadHistoryController.ThreadHistoryHandler["loadEarlier"] = Effect.fn(
@@ -1410,6 +1437,53 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     },
   );
 
+  // The server can settle a subagent without an event a replay would carry, so after a
+  // resumed catch-up ask it about each subagent the cache held as live. Records the server still
+  // runs, or does not return, keep their local copy.
+  const confirmCachedSubagents = Effect.fn("EnvironmentThreadState.confirmCachedSubagents")(
+    function* () {
+      const ids = yield* Ref.getAndSet(unconfirmedSubagents, []);
+      const current = yield* SubscriptionRef.get(state);
+      if (current.status === "deleted" || Option.isNone(current.data)) return;
+      const live = current.data.value.subagents.filter(
+        (subagent) => ids.includes(subagent.id) && isOrchestrationV2WorkActive(subagent.status),
+      );
+      if (live.length === 0) return;
+      const fetched = yield* Effect.forEach(
+        live,
+        (subagent) =>
+          request(ORCHESTRATION_V2_WS_METHODS.getThreadProjection, {
+            threadId,
+            fields: ["subagents"],
+            subagentId: subagent.id,
+          }).pipe(
+            Effect.timeout("10 seconds"),
+            Effect.map((projection) => {
+              const record = projection.subagents.find((entry) => entry.id === subagent.id);
+              return record === undefined || isOrchestrationV2WorkActive(record.status)
+                ? []
+                : [[subagent, record] as const];
+            }),
+            Effect.orElseSucceed(() => []),
+          ),
+        { concurrency: 4 },
+      );
+      const settled = new Map(fetched.flat());
+      if (settled.size === 0) return;
+      yield* applyLock.withPermits(1)(
+        Effect.gen(function* () {
+          const latest = yield* SubscriptionRef.get(state);
+          if (latest.status === "deleted" || Option.isNone(latest.data)) return;
+          const thread = settleSubagents(latest.data.value, settled);
+          if (thread === latest.data.value) return;
+          // The lookup outlives its session, so the stream may have dropped since it started.
+          yield* setThread(thread, { keepStatus: true });
+          yield* remember;
+        }),
+      );
+    },
+  );
+
   if (Option.isSome(historyController)) {
     const scope = yield* Scope.Scope;
     const registration = yield* historyController.value.register(environmentId, threadId, {
@@ -1467,13 +1541,19 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   // A resumed replay that dies (an event this client cannot decode) dies the same
   // way from the same cursor, so later attempts reload the full snapshot until one applies.
   const resuming = yield* Ref.make(false);
-  // A subagent can settle on the server without an event a replay would carry, so a cached
-  // live subagent opens with a snapshot rather than resuming from the saved cursor.
-  const forceSnapshot = yield* Ref.make(
-    Option.exists(cachedThread, (thread) =>
-      thread.subagents.some((subagent) => isOrchestrationV2WorkActive(subagent.status)),
-    ),
+  const forceSnapshot = yield* Ref.make(false);
+  // Resuming from the cursor stays cheap even when the cache holds live subagents; the
+  // catch-up confirms them instead of reloading a whole snapshot (see confirmCachedSubagents).
+  const unconfirmedSubagents = yield* Ref.make<ReadonlyArray<string>>(
+    Option.match(cachedThread, {
+      onNone: () => [],
+      onSome: (thread) =>
+        thread.subagents
+          .filter((subagent) => isOrchestrationV2WorkActive(subagent.status))
+          .map((subagent) => subagent.id),
+    }),
   );
+  const threadScope = yield* Scope.Scope;
   const deltaResyncs = yield* Ref.make(0);
   const pendingDeltaResyncDelay = yield* Ref.make<Duration.Duration | undefined>(undefined);
   const markSynchronizing = Effect.gen(function* () {
