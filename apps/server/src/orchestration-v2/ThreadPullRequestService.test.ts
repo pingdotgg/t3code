@@ -21,6 +21,7 @@ import * as PlatformError from "effect/PlatformError";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import * as Tracer from "effect/Tracer";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as GitManager from "../git/GitManager.ts";
@@ -384,6 +385,16 @@ describe("ThreadPullRequestServiceV2 reads", () => {
           const lookedUp = yield* Queue.unbounded<void>();
           const lookups: Array<{ readonly cwd: string; readonly branch: string }> = [];
           const dispatched: Array<OrchestrationV2ServerCommand> = [];
+          const linkSpans: Array<Tracer.NativeSpan> = [];
+          const linkTracer = Tracer.make({
+            span(options) {
+              const span = new Tracer.NativeSpan(options);
+              if (span.name === "ThreadPullRequestServiceV2.linkRepositoryPullRequests") {
+                linkSpans.push(span);
+              }
+              return span;
+            },
+          });
           const dependencies = Layer.mergeAll(
             Layer.mock(Orchestrator.OrchestratorV2)({
               streamDomainEvents: Stream.fromQueue(domainEvents),
@@ -506,7 +517,11 @@ describe("ThreadPullRequestServiceV2 reads", () => {
             yield* Queue.take(lookedUp);
             yield* service.drain;
             expect(dispatched).toHaveLength(1);
-          }).pipe(Effect.provide(dependencies));
+          }).pipe(Effect.provide(dependencies), Effect.withTracer(linkTracer));
+          expect(linkSpans.length).toBeGreaterThan(0);
+          expect(linkSpans.every((span) => span.attributes.get("t3.trace.routine") === true)).toBe(
+            true,
+          );
         }),
       ),
   );
@@ -666,6 +681,16 @@ describe("ThreadPullRequestServiceV2 reads", () => {
         const activation = yield* Deferred.make<void>();
         const sweepStarted = yield* Deferred.make<void>();
         const commands: Array<OrchestrationV2ServerCommand> = [];
+        const snapshotSpans: Array<Tracer.NativeSpan> = [];
+        const snapshotTracer = Tracer.make({
+          span(options) {
+            const span = new Tracer.NativeSpan(options);
+            if (span.name === "ProjectionStore.getPullRequestSnapshot") {
+              snapshotSpans.push(span);
+            }
+            return span;
+          },
+        });
         let snapshotThread: unknown;
         const dependencies = Layer.mergeAll(
           Layer.mock(Orchestrator.OrchestratorV2)({
@@ -693,7 +718,9 @@ describe("ThreadPullRequestServiceV2 reads", () => {
                   "orchestration_v2_projection_runs",
                 ])
                   yield* sql.unsafe(`DROP TABLE ${table}`);
-                const snapshot = yield* store.getPullRequestSnapshot(options);
+                const snapshot = yield* store
+                  .getPullRequestSnapshot(options)
+                  .pipe(Effect.withTracer(snapshotTracer));
                 snapshotThread = snapshot.threads[0];
                 yield* Deferred.succeed(sweepStarted, undefined);
                 return snapshot;
@@ -762,6 +789,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
           yield* service.drain;
         }).pipe(Effect.provide(dependencies));
 
+        expect(snapshotSpans[0]?.attributes.get("t3.trace.routine")).toBe(true);
         expect(snapshotThread).toHaveProperty("createdAt", NOW);
         if (sameBranch) {
           expect(commands).toEqual([]);

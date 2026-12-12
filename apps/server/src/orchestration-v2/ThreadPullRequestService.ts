@@ -8,6 +8,7 @@ import {
   type ThreadLinkedPullRequest,
 } from "@t3tools/contracts";
 import { makeDrainableWorker } from "@t3tools/shared/DrainableWorker";
+import { routineSpan } from "@t3tools/shared/observability";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -143,6 +144,7 @@ export const make = Effect.gen(function* () {
   // sweep would query the host for every repository of every thread each minute.
   const linkRepositoryPullRequests = Effect.fn(
     "ThreadPullRequestServiceV2.linkRepositoryPullRequests",
+    { attributes: routineSpan },
   )(function* (
     thread: Pick<
       OrchestrationV2ThreadShell,
