@@ -30,6 +30,7 @@ const popoverPopupWidthClassName = {
   sm: "w-64",
   md: "w-80",
   lg: "w-96",
+  anchor: "w-(--anchor-width)",
 } as const;
 
 const popoverViewportPaddingClassName = {
@@ -56,7 +57,7 @@ function PopoverPopup({
   ...props
 }: PopoverPrimitive.Popup.Props & {
   padding?: keyof typeof popoverViewportPaddingClassName;
-  variant?: "default" | "panel";
+  variant?: "default" | "panel" | "bounce";
   side?: PopoverPrimitive.Positioner.Props["side"];
   align?: PopoverPrimitive.Positioner.Props["align"];
   sideOffset?: PopoverPrimitive.Positioner.Props["sideOffset"];
@@ -119,6 +120,10 @@ function PopoverPopup({
             width !== "auto" && ["max-w-[calc(100vw-2rem)]", popoverPopupWidthClassName[width]],
             variant === "panel" &&
               "w-full overflow-visible rounded-none border-0 bg-transparent shadow-none before:hidden [backdrop-filter:none] [-webkit-backdrop-filter:none]",
+            // A panel that extends something the pointer is already on pops toward the user: the
+            // spring overshoot reads as arrival, where the default fade-scale reads as a menu.
+            variant === "bounce" &&
+              "transition-[scale,opacity,translate] duration-400 ease-(--ease-spring) data-starting-style:scale-90 data-starting-style:translate-y-2 data-ending-style:scale-95 data-ending-style:translate-y-1 data-ending-style:duration-150 motion-reduce:transition-none",
             className,
           )}
           data-slot="popover-popup"
