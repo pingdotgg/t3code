@@ -3135,6 +3135,20 @@ it.effect("SQL shells read a subagent family and a worktree's threads", () =>
     assert.sameMembers([...(yield* family(id("grandchild")))], tree);
     assert.deepEqual([...(yield* family(id("missing")))], []);
 
+    const discovery = yield* store.getPullRequestSnapshot({});
+    const sweep = yield* store.getPullRequestSnapshot({
+      excludeSubagents: true,
+      unsettledOnly: true,
+    });
+    assert.deepEqual(
+      sweep.threads,
+      discovery.threads.filter((thread) => thread.lineage.relationshipToParent !== "subagent"),
+    );
+    const child = discovery.threads.find((thread) => thread.id === id("child"));
+    assert.isDefined(child);
+    const direct = yield* store.getPullRequestSnapshot({ threadId: id("child") });
+    assert.deepEqual(direct.threads, [child]);
+
     // Includes another root's idle child on the same path, which a shell may leave out, under any
     // spelling of that path. POSIX paths keep their case.
     const { statements, tracer } = traceSqlStatements();
