@@ -12,6 +12,7 @@ import {
 } from "@t3tools/shared/databaseMigrationLog";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -314,6 +315,36 @@ describe("DesktopBackendManager", () => {
       assert.isTrue(yield* Deferred.isDone(ready));
       yield* instance.stop();
     }),
+  );
+
+  it.effect.runIf(HostProcess.Platform.defaultValue() === "linux")(
+    "closes descriptors above the mapped fds before exec",
+    () =>
+      Effect.gen(function* () {
+        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const output = yield* spawner.string(
+          ChildProcess.make(
+            "bash",
+            [
+              "-p",
+              "-c",
+              DesktopBackendManager.CLOSE_FDS_ABOVE_THEN_EXEC,
+              "bash",
+              "4",
+              "bash",
+              "-c",
+              "for fd in 4 9; do [ -e /proc/self/fd/$fd ] && echo $fd; done",
+            ],
+            {
+              additionalFds: {
+                fd4: { type: "input", stream: Stream.never },
+                fd9: { type: "input", stream: Stream.never },
+              },
+            },
+          ),
+        );
+        assert.equal(output.trim(), "4");
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   it.effect("spawns the backend with fd3 bootstrap and fd4 telemetry", () =>
