@@ -197,6 +197,8 @@ export const VcsCreateRefInput = Schema.Struct({
   cwd: NonBlankString,
   refName: GitRefName,
   switchRef: Schema.optional(Schema.Boolean),
+  /** Starts the new branch from this branch, and fails unless it is still checked out at `cwd`. */
+  expectedBranch: Schema.optional(GitRefName),
 });
 export type VcsCreateRefInput = typeof VcsCreateRefInput.Type;
 

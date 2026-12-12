@@ -123,12 +123,13 @@ export function GitConfirmSheet(props: GitConfirmSheetProps) {
     const branches = await gitActions.refreshSelectedThreadBranches();
     if (branches === null) return;
     // Another client may have switched branches while the remote chooser was open.
-    if (!branches.some((branch) => branch.current && branch.name === branchName)) {
+    const startBranch = branches.find((branch) => branch.current)?.name;
+    if (startBranch === undefined || startBranch !== branchName) {
       Dialog.alert(m(msg("Git action failed")), m(msg("The branch changed")));
       return;
     }
     const newBranchName = resolveAutoFeatureBranchName(branches.map((branch) => branch.name));
-    const created = await gitActions.onCreateSelectedThreadBranch(newBranchName);
+    const created = await gitActions.onCreateSelectedThreadBranch(newBranchName, startBranch);
     if (created === null) return;
     await gitActions.onRunSelectedThreadGitAction({
       action: confirmAction,

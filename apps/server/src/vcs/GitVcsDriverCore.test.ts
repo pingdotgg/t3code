@@ -9253,8 +9253,25 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* git(cwd, ["add", "feature.txt"]);
         const { commitSha } = yield* driver.commit(cwd, "Add feature", "");
         yield* git(cwd, ["config", "branch.autoSetupMerge", "always"]);
-        yield* driver.createRef({ cwd, refName: "feature/push" });
-        yield* driver.switchRef({ cwd, refName: "feature/push" });
+        // Another client switched branches after this one read refs.
+        yield* git(cwd, ["switch", "-c", "other"]);
+        const moved = yield* driver
+          .createRef({
+            cwd,
+            refName: "feature/push",
+            switchRef: true,
+            expectedBranch: initialBranch,
+          })
+          .pipe(Effect.flip);
+        assert.include(moved.detail, `${initialBranch} is no longer checked out`);
+        assert.equal(yield* git(cwd, ["branch", "--list", "feature/push"]), "");
+        yield* git(cwd, ["switch", initialBranch]);
+        yield* driver.createRef({
+          cwd,
+          refName: "feature/push",
+          switchRef: true,
+          expectedBranch: initialBranch,
+        });
         assert.equal(
           yield* git(cwd, ["rev-parse", "--symbolic-full-name", "@{upstream}"]),
           `refs/heads/${initialBranch}`,

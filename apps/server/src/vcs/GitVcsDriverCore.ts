@@ -10096,10 +10096,29 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
   const createRef: GitVcsDriver.GitVcsDriver["Service"]["createRef"] = Effect.fn("createRef")(
     function* (input) {
+      if (
+        input.expectedBranch !== undefined &&
+        (yield* readCurrentBranch("GitVcsDriver.createRef.branch", input.cwd)) !==
+          input.expectedBranch
+      ) {
+        return yield* new GitCommandError({
+          ...gitCommandContext({
+            operation: "GitVcsDriver.createRef",
+            cwd: input.cwd,
+            args: ["branch"],
+          }),
+          detail: `${input.expectedBranch} is no longer checked out at ${input.cwd}. Nothing was changed.`,
+        });
+      }
+      // Matching the checked-out branch makes it a real branch name, not a revision expression.
+      const startPoint =
+        input.expectedBranch !== undefined
+          ? `refs/heads/${input.expectedBranch}`
+          : input.startPoint;
       yield* executeGit(
         "GitVcsDriver.createRef",
         input.cwd,
-        ["branch", "--", input.refName, ...(input.startPoint ? [input.startPoint] : [])],
+        ["branch", "--", input.refName, ...(startPoint ? [startPoint] : [])],
         {
           timeoutMs: 10_000,
           fallbackErrorDetail: "git branch create failed",

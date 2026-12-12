@@ -269,7 +269,11 @@ export function checkoutThreadBranch(target: ThreadGitTarget, branch: string) {
   );
 }
 
-export function createThreadBranch(target: ThreadGitTarget, branch: string) {
+export function createThreadBranch(
+  target: ThreadGitTarget,
+  branch: string,
+  expectedBranch?: string,
+) {
   return mutate(
     target,
     "create_ref",
@@ -280,7 +284,12 @@ export function createThreadBranch(target: ThreadGitTarget, branch: string) {
         vcsEnvironment.createRef,
         {
           environmentId: target.environmentId,
-          input: { cwd: target.cwd, refName: branch, switchRef: true },
+          input: {
+            cwd: target.cwd,
+            refName: branch,
+            switchRef: true,
+            ...(expectedBranch !== undefined ? { expectedBranch } : {}),
+          },
         },
         { reportFailure: false },
       );
@@ -597,13 +606,13 @@ export async function continueDefaultBranchAction(
   const branches = await readLocalBranches(git.target);
   if (branches === null) return;
   // Another client may have switched branches while the remote chooser was open.
-  const startBranch = expectedBranch ?? git.status?.refName;
-  if (!branches.some((branch) => branch.current && branch.name === startBranch)) {
+  const startBranch = branches.find((branch) => branch.current)?.name;
+  if (startBranch === undefined || startBranch !== (expectedBranch ?? git.status?.refName)) {
     showFailure(m(msg("The branch changed")));
     return;
   }
   const branchName = resolveAutoFeatureBranchName(branches.map((branch) => branch.name));
-  const created = await createThreadBranch(git.target, branchName);
+  const created = await createThreadBranch(git.target, branchName, startBranch);
   if (created === null) return;
   await runThreadGitAction(
     git.target,
