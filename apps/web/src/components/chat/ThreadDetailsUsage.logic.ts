@@ -27,10 +27,11 @@ const CARD_ENVIRONMENT = EnvironmentId.make("thread-details");
 export function resolveThreadDetailsLimits(
   providerInstanceId: ProviderInstanceId | null,
   model: string | null,
-  providers: readonly ServerProvider[],
+  providers: readonly ServerProvider[] | undefined,
   sources: UsageLimitSourceSnapshots,
   now: number,
 ): ThreadDetailsLimits | null {
+  if (providers === undefined) return null;
   const provider = providers.find((entry) => entry.instanceId === providerInstanceId);
   if (!provider) return null;
   const report = collectProviderUsageLimits(provider.instanceId, providers, sources, now, model);
@@ -54,9 +55,9 @@ export function resolveThreadDetailsLimits(
 
 export function resolveThreadHttpQuotas(
   providerInstanceId: ProviderInstanceId | null,
-  sources: UsageLimitSourceSnapshots,
+  sources: UsageLimitSourceSnapshots | undefined,
 ) {
-  if (providerInstanceId === null) return [];
+  if (providerInstanceId === null || sources === undefined) return [];
   return sources.flatMap((source) =>
     source.kind === "http"
       ? (source.quotaAccounts ?? []).flatMap((account) =>
