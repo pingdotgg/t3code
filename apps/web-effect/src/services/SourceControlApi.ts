@@ -24,6 +24,7 @@ import {
   type IssueScopeRef,
   type IssueSetStateInput,
   type IssueTemplateList,
+  type IssueTrackerConnectionList,
   type IssueUpdateInput,
   type PullRequestActionInput,
   type PullRequestActivity,
@@ -122,6 +123,7 @@ const OPERATION_LABELS = {
   issueDetail: "Issue failed",
   issueComments: "Older comments failed",
   issueTemplates: "Templates failed",
+  issueTrackers: "Issue trackers failed",
   issueCandidates: "Candidates failed",
   createIssue: "Create issue failed",
   commentOnIssue: "Issue comment failed",
@@ -354,6 +356,11 @@ export class SourceControlApi extends Context.Service<
     readonly issueDetail: Scoped<IssueRef, IssueDetail>;
     readonly issueComments: Scoped<IssueCommentsPageInput, IssueCommentsPage>;
     readonly issueTemplates: Scoped<IssueScopeRef, IssueTemplateList>;
+    /** The environment's standalone trackers and their project bindings. */
+    readonly issueTrackers: Op<
+      { readonly environmentId: EnvironmentId },
+      IssueTrackerConnectionList
+    >;
     readonly issueCandidates: Scoped<IssueCandidatesInput, IssueCandidates>;
     readonly createIssue: Scoped<IssueCreateInput, IssueCreateResult>;
     readonly commentOnIssue: Scoped<IssueCommentInput, void>;
@@ -611,6 +618,7 @@ const make = Effect.gen(function* () {
     issueTemplates: run("issueTemplates", (c, i: IssueScopeRef) =>
       c[WS_METHODS.issuesTemplates](i),
     ),
+    issueTrackers: run("issueTrackers", (c) => c[WS_METHODS.issueTrackersList]({})),
     issueCandidates: run("issueCandidates", (c, i: IssueCandidatesInput) =>
       c[WS_METHODS.issuesCandidates](i),
     ),

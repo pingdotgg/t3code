@@ -1000,6 +1000,7 @@ export const makeMemory = (environmentId: EnvironmentId) =>
           ),
         issueDetail: (ref) => findIssue(ref).pipe(Effect.map((issue) => issue.detail)),
         issueComments: () => Effect.succeed({ comments: [], nextCursor: null }),
+        issueTrackers: () => Effect.succeed({ trackers: [], bindings: {} }),
         issueTemplates: () =>
           Effect.succeed({
             templates: [

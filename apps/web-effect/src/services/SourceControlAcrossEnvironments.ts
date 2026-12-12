@@ -653,6 +653,7 @@ const make = Effect.gen(function* () {
     issueDetail: byEnvironment((api) => api.issueDetail),
     issueComments: byEnvironment((api) => api.issueComments),
     issueTemplates: byEnvironment((api) => api.issueTemplates),
+    issueTrackers: byEnvironment((api) => api.issueTrackers),
     issueCandidates: byEnvironment((api) => api.issueCandidates),
     createIssue: byEnvironment((api) => api.createIssue),
     commentOnIssue: byEnvironment((api) => api.commentOnIssue),

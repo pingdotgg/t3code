@@ -1,8 +1,13 @@
 import { Component, Query, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { resolveIssueLinkTarget } from "@t3tools/client-runtime/issue-links";
+import { isStandaloneIssueLink, resolveIssueLinkTarget } from "@t3tools/client-runtime/issue-links";
 import { textDirection } from "@t3tools/shared/textDirection";
-import { EnvironmentId, IssueDetail, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  IssueDetail,
+  IssueTrackerConnectionList,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -50,6 +55,21 @@ class GetIssueLinkPreview extends Query.Service<GetIssueLinkPreview>()(
   );
 }
 
+/** The environment's standalone trackers and bindings, which a Linear or Jira link resolves by. */
+class GetIssueLinkTrackers extends Query.Service<GetIssueLinkTrackers>()(
+  "issues/GetIssueLinkTrackers",
+  {
+    args: { environmentId: EnvironmentId },
+    success: IssueTrackerConnectionList,
+    error: SourceControlApi.SourceControlError,
+    staleTime: "30 seconds",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.map(SourceControlApi.SourceControlApi, (api) => (args) => api.issueTrackers(args)),
+  );
+}
+
 const Props = Schema.Struct({
   url: Schema.String,
   anchorId: Schema.String,
@@ -58,11 +78,28 @@ const Props = Schema.Struct({
   threadId: Schema.optional(ThreadId),
 });
 
-function targetOf(props: typeof Props.Type, shell: ShellState | null): IssueRefArgs | null {
-  if (shell === null) return null;
+type TrackersResult = AsyncResult.AsyncResult<
+  IssueTrackerConnectionList,
+  SourceControlApi.SourceControlError
+>;
+
+/** Null while the shell, or a standalone tracker link's bindings, are still being read. */
+function targetOf(
+  props: typeof Props.Type,
+  shell: ShellState | null,
+  trackers: TrackersResult | undefined,
+): IssueRefArgs | null | undefined {
+  // A disabled query reads as Initial, so only a standalone link waits on the bindings.
+  const standalone = isStandaloneIssueLink(props.url);
+  if (shell === null || (standalone && (trackers === undefined || AsyncResult.isInitial(trackers))))
+    return undefined;
   const target = resolveIssueLinkTarget({
     url: props.url,
     projects: shell.projects,
+    trackers:
+      standalone && trackers !== undefined
+        ? Option.getOrUndefined(AsyncResult.value(trackers))
+        : undefined,
     preferredProjectId: shell.threads.find((thread) => thread.id === props.threadId)?.projectId,
   });
   return target === null
@@ -94,11 +131,21 @@ const IssueLinkCardBase = Html.component({
       args: ({ props }) => ({ environmentId: props.environmentId }),
       restore: false,
     },
+    // apps/web reads tracker bindings only for links that name a standalone tracker.
+    trackers: {
+      query: GetIssueLinkTrackers,
+      args: ({ props }) =>
+        isStandaloneIssueLink(props.url) ? { environmentId: props.environmentId } : undefined,
+    },
     detail: {
       query: GetIssueLinkPreview,
       args: ({ props, queries }) => {
-        const reference = targetOf(props, Option.getOrNull(AsyncResult.value(queries.shell)));
-        return reference === null ? undefined : { reference };
+        const reference = targetOf(
+          props,
+          Option.getOrNull(AsyncResult.value(queries.shell)),
+          queries.trackers,
+        );
+        return reference === null || reference === undefined ? undefined : { reference };
       },
     },
   },
@@ -115,7 +162,7 @@ const IssueLinkCardBase = Html.component({
       h.queries.detail === undefined ? null : Option.getOrNull(AsyncResult.value(h.queries.detail));
     if (detail === null) {
       const failed = h.queries.detail !== undefined && AsyncResult.isFailure(h.queries.detail);
-      const unreadable = shell !== null && targetOf(h.props, shell) === null;
+      const unreadable = targetOf(h.props, shell, h.queries.trackers) === null;
       return failed || unreadable
         ? LinkUrlTooltip(h, {
             url: h.props.url,
@@ -189,5 +236,7 @@ const IssueLinkCardBase = Html.component({
 });
 
 export const IssueLinkCard = IssueLinkCardBase.pipe(
-  Component.provide(Layer.mergeAll(GetIssueLinkPreview.layer, LiveShells.layer)),
+  Component.provide(
+    Layer.mergeAll(GetIssueLinkPreview.layer, GetIssueLinkTrackers.layer, LiveShells.layer),
+  ),
 );
