@@ -27,22 +27,25 @@ export const commandTaskIdSql = `CASE WHEN i.type='subagent' AND json_valid(i.pa
 export function commandFailureSql(row: "NEW" | "c") {
   const operation = `${row}.required_operation`;
   const status = `${row}.status`;
+  const landingOutcome = `((${status} IS 'exited' AND ${row}.exit_code IS NOT NULL)
+    OR (${status} IS 'lost' AND ${row}.lost_reason IS 'no-pid'))`;
+  const cli = `(${operation} IS 'landing' AND ${landingOutcome})`;
   return {
     stage: `coalesce(${operation},'command_run')`,
     kind: `CASE WHEN ${operation} IS NULL THEN 'command_failed' ELSE 'required_operation_failed' END`,
     code: `CASE WHEN ${status}='exited' AND ${row}.exit_code IS NULL THEN 'exit_status_missing'
       WHEN ${status} IN ('exited','lost','timed_out','unstarted') THEN ${status} ELSE 'unrecorded' END`,
-    // The landing CLI reports its own normal exits (including conflicts).
-    cli: `(${operation} IS 'landing' AND ${status} IS 'exited' AND ${row}.exit_code IS NOT NULL)`,
+    landingOutcome,
+    cli,
+    runner: `(${status} IN ('timed_out','unstarted','lost') OR
+      (${status}='exited' AND ${row}.exit_code IS NOT 0)) AND NOT ${cli}`,
   };
 }
 
 const projected = commandFailureSql("c");
 const terminal = commandFailureSql("NEW");
 export const commandCaptureTrigger = `CREATE TRIGGER failure_required_command AFTER UPDATE OF status,exit_code ON command_runs
-    WHEN (NEW.status IN ('timed_out','unstarted') OR
-      (NEW.status='lost' AND (NEW.required_operation IS NOT 'landing' OR NEW.lost_reason IS NOT 'no-pid')) OR
-      (NEW.status='exited' AND NEW.exit_code IS NOT 0 AND NOT ${terminal.cli}))
+    WHEN ${terminal.runner}
     BEGIN
       INSERT INTO failure_events(attempt_id,producer,stage,class,code,occurred_at,evidence)
       VALUES(${commandAttemptSql("NEW")},'codeship',${terminal.stage},${terminal.kind},

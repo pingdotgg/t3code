@@ -12,6 +12,7 @@ import { freezeTurnIdentities } from "./turnIdentity.ts";
 import { identifyFailureCause } from "./causeKey.ts";
 import failureTurnIdentity from "../persistence/CodeShipMigrations/086_FailureTurnIdentity.ts";
 import overflowReceipts from "../persistence/CodeShipMigrations/089_OverflowReceipts.ts";
+import nativeCommands from "../persistence/CodeShipMigrations/091_NativeCommandFailures.ts";
 import commandOwnership from "../persistence/CodeShipMigrations/090_CommandFailureOwnership.ts";
 import { recoverySchema } from "./recovery.ts";
 import { failureSchema } from "./ledger.ts";
@@ -671,3 +672,87 @@ it("reports native command failures and keeps unrelated unclassified exits separ
   );
   expect(checkCapture(db, now).coverage).toEqual({ expected: 3, observed: 2 });
 });
+
+it("keeps a no-pid landing card out of the runner and card samples", async () => {
+  const { checkCapture } = await import("./captureCheck.ts");
+  using db = openAuditLedger();
+  db.exec(`INSERT INTO command_runs VALUES('lost','t','running',NULL,'${at}','landing','no-pid','node .github/scripts/landing-turn.cjs land','${at}');
+    UPDATE command_runs SET status='lost';
+    INSERT INTO orchestration_v2_projection_turn_items VALUES
+      ('card','t','run','${at}','failed','subagent','{"subagentId":"lost","origin":"app_owned","command":{"command":"land"}}')`);
+  expect(checkCapture(db, Date.parse(at) + 600000).coverage).toEqual({ expected: 0, observed: 0 });
+  expect(receiptPage(db, 0).receipts).toEqual([]);
+});
+
+it.effect("matches a historical no-pid landing card to its own CLI report", () =>
+  withLedgerFile((db) =>
+    Effect.gen(function* () {
+      const ref = NodeCrypto.createHash("sha256").update("lost").digest("hex");
+      db.exec(`ALTER TABLE command_runs ADD COLUMN run_id TEXT;
+      DROP TRIGGER failure_turn_0;
+      INSERT INTO command_runs VALUES('lost','t','lost',NULL,'${at}','landing','no-pid','run');
+      INSERT INTO orchestration_v2_projection_turn_items VALUES
+        ('card','t','run','${at}','failed','subagent','{"subagentId":"lost","origin":"app_owned","command":{"command":"land"}}');
+      INSERT INTO failure_events(attempt_id,producer,stage,class,code,occurred_at,evidence) VALUES
+        ('landing:${ref}','codeship_gate','landing','required_operation_failed','exit_1','${at}','{}'),
+        ('turn:card','codeship','subagent','turn_failed',NULL,'${at}','{"threadId":"t","runId":"run","turnItemId":"card"}')`);
+      yield* commandOwnership.step(undefined);
+      expect(receiptPage(db, 0).receipts.map((r) => r.kind)).toEqual(["gate", "metric"]);
+    }),
+  ),
+);
+
+it("shares the relay's 556 sample limit across runners, orphan cards and other producers", async () => {
+  const { checkCapture } = await import("./captureCheck.ts");
+  using db = openAuditLedger();
+  db.exec(`CREATE TEMP TABLE n(i INTEGER);
+    WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<256)
+      INSERT INTO n SELECT i FROM seq;
+    INSERT INTO scheduled_task_runs SELECT 's'||i,'t','${at}','running','${at}',NULL,NULL FROM n WHERE i<=100;
+    UPDATE scheduled_task_runs SET outcome='failed';
+    INSERT INTO command_runs SELECT 'task'||i,'t','running',1,'${at}',NULL,NULL,'test','${at}' FROM n;
+    UPDATE command_runs SET status='exited';
+    INSERT INTO orchestration_v2_projection_subagents
+      SELECT 'delegate'||i,'t','run','2026-12-02T09:59:00.000Z','failed','app_owned','child'||i,json_object('subagentId','delegate'||i) FROM n WHERE i<=100;
+    INSERT INTO orchestration_v2_projection_turn_items
+      SELECT 'delegate'||subagent_id,thread_id,run_id,completed_at,status,'subagent',payload_json FROM orchestration_v2_projection_subagents;
+    INSERT INTO orchestration_v2_projection_turn_items
+      SELECT 'error'||i,'t','run','${at}','failed','error','{}' FROM n WHERE i<=100;
+    INSERT INTO orchestration_v2_projection_turn_items
+      SELECT 'card'||i,'t','run','${at}','failed','subagent',json_object('subagentId','orphan'||i,'origin','app_owned','command',json_object('command','test'))
+      FROM n WHERE i<=100`);
+  const now = Date.parse(at) + 600000;
+  expect(checkCapture(db, now).coverage).toEqual({ expected: 556, observed: 556 });
+  db.exec("DELETE FROM failure_events WHERE attempt_id='command:orphan1'");
+  expect(checkCapture(db, now).coverage).toEqual({ expected: 556, observed: 555 });
+});
+
+it.effect("backfills only retained failed native commands on upgrade and survives replay", () =>
+  withLedgerFile((db) =>
+    Effect.gen(function* () {
+      db.exec(`ALTER TABLE command_runs ADD COLUMN run_id TEXT;
+    DROP TRIGGER failure_turn_0;
+    INSERT INTO orchestration_v2_projection_turn_items VALUES
+      ('native','t','r',strftime('%Y-%m-%dT%H:%M:%fZ','now','-10 minutes'),'failed','command_execution','{"message":"private command refused"}'),
+      ('old','t','r',strftime('%Y-%m-%dT%H:%M:%fZ','now','-8 days'),'failed','command_execution','{}'),
+      ('ok','t','r',strftime('%Y-%m-%dT%H:%M:%fZ','now','-10 minutes'),'completed','command_execution','{}')`);
+      yield* commandOwnership.step(undefined);
+      db.exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<254)
+    INSERT INTO orchestration_v2_projection_turn_items SELECT 'ok'||i,'t','r','${at}','completed','command_execution','{}' FROM n`);
+      const first = yield* nativeCommands.step(undefined);
+      expect(first.next).toBeDefined();
+      expect((yield* nativeCommands.step(first.next)).next).toBeUndefined();
+      const page = receiptPage(db, 0);
+      yield* nativeCommands.step(undefined);
+      expect(receiptPage(db, 0)).toEqual(page);
+      expect(page.receipts).toMatchObject([{ kind: "runtime" }]);
+      expect(
+        db.prepare("SELECT attempt_id,masked_template FROM failure_events").get(),
+      ).toMatchObject({
+        attempt_id: "turn:native",
+        masked_template: expect.stringMatching(/^fpv1:/),
+      });
+      expect(JSON.stringify(page)).not.toContain("private");
+    }),
+  ),
+);

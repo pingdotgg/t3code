@@ -17,7 +17,7 @@ it.effect(
       yield* sql`CREATE TABLE orchestration_v2_projection_turn_items(turn_item_id TEXT PRIMARY KEY,thread_id,run_id,updated_at,status,type,payload_json)`;
       yield* sql`CREATE TABLE orchestration_v2_projection_runs(run_id TEXT PRIMARY KEY,provider,provider_instance_id,payload_json)`;
       yield* sql`CREATE TABLE scheduled_task_runs(run_id,thread_id,started_at,outcome,completed_at)`;
-      yield* sql`CREATE TABLE command_runs(task_id,thread_id,status,exit_code,ended_at,required_operation)`;
+      yield* sql`CREATE TABLE command_runs(task_id,thread_id,status,exit_code,ended_at,required_operation,lost_reason)`;
       for (const statement of failureSchema) yield* sql.unsafe(statement);
       const message = "Cannot parse HTTP 429 on private-host";
       const expected = identifyFailureCause({

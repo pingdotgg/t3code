@@ -58,7 +58,7 @@ export default ResumableMigration.make({
         json_object('threadId',c.thread_id,'taskId',c.task_id)
       FROM failure_overflow o JOIN command_runs c ON c.task_id=substr(o.attempt_id,9)
       WHERE o.rowid>? AND o.rowid<=? AND o.attempt_id GLOB 'command:*'
-        AND (c.status IN ('timed_out','lost','unstarted') OR (c.status='exited' AND c.exit_code IS NOT 0))
+        AND ${command.runner}
       UNION ALL
       SELECT o.attempt_id,'codeship','scheduled_final','required_operation_failed','scheduled_run_failed',
         coalesce(s.completed_at,o.ingested_at),json_object('threadId',s.thread_id,'runId',s.run_id)

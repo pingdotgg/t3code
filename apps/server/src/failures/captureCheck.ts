@@ -3,6 +3,7 @@ import * as NodeSqlite from "node:sqlite";
 import * as DateTime from "effect/DateTime";
 import {
   commandAttemptSql,
+  commandFailureSql,
   failedTurnSql,
   failureSchema,
   scheduleAttemptSql,
@@ -118,24 +119,10 @@ export function checkCapture(db: NodeSqlite.DatabaseSync, now: number) {
     WHERE outcome='failed' AND completed_at BETWEEN ? AND ? ORDER BY completed_at DESC LIMIT 100`)
     .all(since, until))
     attempts.add(String(row.attempt));
-  for (const row of db
-    .prepare(`SELECT ${commandAttemptSql("c")} AS attempt,task_id,command,status,lost_reason,exit_code,required_operation FROM command_runs c
-    WHERE ended_at BETWEEN ? AND ? AND started_at>=?
-    AND (status IN ('lost','timed_out','unstarted') OR (status='exited' AND exit_code IS NOT 0)) ORDER BY ended_at DESC LIMIT 256`)
-    .all(since, until, installed)) {
-    const operation = row.required_operation ?? requiredOperation(String(row.command));
-    if (operation === "landing") {
-      if (row.status === "lost" && row.lost_reason === "no-pid") continue;
-      if (row.status === "exited" && row.exit_code !== null) {
-        const ref = landingAttemptRef(String(row.task_id));
-        attempts.add(
-          seen("landing-conflict:" + ref) ? "landing-conflict:" + ref : "landing:" + ref,
-        );
-        continue;
-      }
-    }
-    attempts.add(String(row.attempt));
-  }
+  // The relay accepts 556 samples. Cards share the 256 command slots, including
+  // commands with no runner row, leaving 100 each for turns, schedules and delegates.
+  const commands = new Set<string>();
+  const command = commandFailureSql("c");
   for (const row of db
     .prepare(`SELECT json_extract(i.payload_json,'$.subagentId') task_id
       FROM orchestration_v2_projection_turn_items i
@@ -143,10 +130,29 @@ export function checkCapture(db: NodeSqlite.DatabaseSync, now: number) {
         THEN json_extract(i.payload_json,'$.subagentId') END
       WHERE i.rowid > (SELECT max(rowid)-4096 FROM orchestration_v2_projection_turn_items)
         AND i.type='subagent' AND i.status='failed' AND i.updated_at BETWEEN ? AND ?
-        AND (${card}) AND NOT (c.required_operation IS 'landing' AND c.status IS 'exited' AND c.exit_code IS NOT NULL)
+        AND (${card}) AND NOT ${command.cli}
       ORDER BY i.updated_at DESC LIMIT 100`)
     .all(from, until))
-    attempts.add("command:" + String(row.task_id));
+    commands.add("command:" + String(row.task_id));
+
+  for (const row of db
+    .prepare(`SELECT ${commandAttemptSql("c")} AS attempt,task_id,command,status,required_operation,
+      ${command.landingOutcome} AS landing_outcome FROM command_runs c
+    WHERE ended_at BETWEEN ? AND ? AND started_at>=?
+    AND (status IN ('lost','timed_out','unstarted') OR (status='exited' AND exit_code IS NOT 0)) ORDER BY ended_at DESC LIMIT 256`)
+    .all(since, until, installed)) {
+    if (commands.size >= 256) break;
+    const operation = row.required_operation ?? requiredOperation(String(row.command));
+    if (operation === "landing" && row.landing_outcome) {
+      if (row.status === "exited") {
+        const ref = landingAttemptRef(String(row.task_id));
+        commands.add(
+          seen("landing-conflict:" + ref) ? "landing-conflict:" + ref : "landing:" + ref,
+        );
+      }
+    } else commands.add(String(row.attempt));
+  }
+  for (const attempt of commands) attempts.add(attempt);
 
   // A delegate's node id lives in the payload. Its turn item has a separate id and may already be in the sample.
   const children = db
