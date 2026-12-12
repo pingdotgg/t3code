@@ -249,7 +249,7 @@ function InlineAudio(
           >
             <View className="h-1 bg-foreground-muted" style={{ width: `${progress * 100}%` }} />
           </View>
-          <Text className="text-xs text-foreground-muted" numberOfLines={1}>
+          <Text className="text-xs tabular-nums text-foreground-muted" numberOfLines={1}>
             {error || status.error
               ? gt`Unavailable · tap play to retry`
               : busy

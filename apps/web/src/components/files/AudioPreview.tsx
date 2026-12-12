@@ -191,16 +191,27 @@ function AudioChip(props: AudioPreviewProps) {
           middleTruncateAttachmentName(props.name)
         )}
       </ContextChipLabel>
-      <span dir="ltr" className="shrink-0 self-baseline text-3xs text-current">
-        {props.failed
-          ? gt`Unavailable`
-          : loading
-            ? "..."
-            : duration > 0
-              ? elapsed > 0 || playing
-                ? `${audioTime(elapsed)} / ${audioTime(duration)}`
-                : audioTime(duration)
-              : audioTime(elapsed)}
+      <span
+        dir="ltr"
+        className="grid shrink-0 self-baseline text-right text-3xs tabular-nums text-current"
+      >
+        {/* Reserves the widest playing readout so starting playback does not resize the bubble. */}
+        {!props.failed && !loading && duration > 0 ? (
+          <span aria-hidden className="invisible col-start-1 row-start-1">
+            {`${audioTime(duration)} / ${audioTime(duration)}`}
+          </span>
+        ) : null}
+        <span className="col-start-1 row-start-1">
+          {props.failed
+            ? gt`Unavailable`
+            : loading
+              ? "..."
+              : duration > 0
+                ? elapsed > 0 || playing
+                  ? `${audioTime(elapsed)} / ${audioTime(duration)}`
+                  : audioTime(duration)
+                : audioTime(elapsed)}
+        </span>
       </span>
       {props.src && !props.failed ? (
         <audio
