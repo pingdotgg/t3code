@@ -41,6 +41,8 @@ import { useSearchToolbarInset } from "../../components/ui/useBarInset";
 import type { AppBarSearch } from "../../components/ui/AppBar";
 import { branchBadgeLabel, useNewTaskFlow } from "./new-task-flow-provider";
 import { NewTaskSandboxSection } from "../sandboxes/NewTaskSandboxSection";
+import { useNewTaskSandbox } from "../sandboxes/useNewTaskSandbox";
+import { useSandboxPreferences } from "../sandboxes/useSandboxHost";
 import { checkoutNewTaskBranch } from "./checkout-new-task-branch";
 import { filterNewTaskBranches } from "./new-task-context-presentation";
 import { useDebouncedValue, usePaginatedBranches } from "../../state/queries";
@@ -213,8 +215,14 @@ export function NewTaskEnvironmentPickerRouteScreen() {
   const { onSetEnvironmentPinned } = useRemoteConnections();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
-  const pinnedEnvironments = flow.environments.filter((environment) => environment.isPinned);
-  const otherEnvironments = flow.environments.filter((environment) => !environment.isPinned);
+  const { sandboxEnvironments } = useSandboxPreferences();
+  const sandboxesListed = useNewTaskSandbox().available;
+  // A connected sandbox is listed (and checked) under Sandboxes, so not again as a machine.
+  const machines = sandboxesListed
+    ? flow.environments.filter((environment) => !(environment.environmentId in sandboxEnvironments))
+    : flow.environments;
+  const pinnedEnvironments = machines.filter((environment) => environment.isPinned);
+  const otherEnvironments = machines.filter((environment) => !environment.isPinned);
   const renderRows = (environments: typeof flow.environments) => (
     <PickerSurface>
       {environments.map((environment, index) => (
@@ -272,7 +280,7 @@ export function NewTaskEnvironmentPickerRouteScreen() {
               ) : null}
             </>
           ) : (
-            renderRows(flow.environments)
+            renderRows(machines)
           )}
           <NewTaskSandboxSection onPicked={() => navigation.goBack()} />
         </ScrollView>

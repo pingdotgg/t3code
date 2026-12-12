@@ -48,6 +48,7 @@ import {
   matchSandboxConnectedEnvironment,
   sandboxEnvironment,
   useLastCreatedSandboxName,
+  useLastSandboxProfile,
   useSandboxDefaultProfileOverride,
   useSandboxSleepStates,
 } from "../state/sandbox";
@@ -229,10 +230,12 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
     statusData?.defaultProfile ?? null,
     defaultProfileOverride,
   );
+  // A project's own default wins; else the profile this browser last used for it.
+  const lastUsedProfile = useLastSandboxProfile({ repo: repoUrl, projectCwd });
   const defaultProfile = resolveEffectiveDefaultProfile(
     profiles,
     statusData?.defaultProfile ?? null,
-    [projectDefaultProfile, defaultProfileOverride],
+    [projectDefaultProfile, lastUsedProfile, defaultProfileOverride],
   );
   const effectiveProfile = resolveEffectiveProfile(profiles, defaultProfile, target.profile);
   const selectedProfileInfo = profiles.find((profile) => profile.name === effectiveProfile) ?? null;
@@ -1120,11 +1123,15 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
                                     ? profile.provider
                                       ? gt`${{ provider: profile.provider }} · project default`
                                       : gt`project default`
-                                    : profile.name === defaultProfile
+                                    : profile.name === lastUsedProfile
                                       ? profile.provider
-                                        ? gt`${{ provider: profile.provider }} · default`
-                                        : gt`default`
-                                      : profile.provider}
+                                        ? gt`${{ provider: profile.provider }} · last used`
+                                        : gt`last used`
+                                      : profile.name === defaultProfile
+                                        ? profile.provider
+                                          ? gt`${{ provider: profile.provider }} · default`
+                                          : gt`default`
+                                        : profile.provider}
                                 </span>
                               ) : null}
                             </span>

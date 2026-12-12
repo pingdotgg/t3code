@@ -26,6 +26,7 @@ import {
 import {
   findCatalogEnvironmentForSandboxConnection,
   matchSandboxConnectedEnvironment,
+  sandboxProfileMemoryKey,
 } from "@t3tools/client-runtime/state/sandbox-logic";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
@@ -54,6 +55,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import { useLocalStorage, writeLocalStorageValue } from "../hooks/useLocalStorage";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 import { useAtomValue } from "@effect/atom-react";
 import { msg } from "gt-react";
@@ -1062,6 +1064,9 @@ export async function streamSandboxEnsure(input: {
   if (input.rpcInput.mode === "new" && finalEvent.sandboxName) {
     recordCreatedSandboxName(finalEvent.sandboxName);
   }
+  if (input.rpcInput.mode === "new" && input.rpcInput.profile) {
+    rememberSandboxProfile(input.rpcInput.repo, input.rpcInput.projectCwd, input.rpcInput.profile);
+  }
   invalidateSandboxStatus(input.environmentId, true);
   return finalEvent;
 }
@@ -1186,6 +1191,39 @@ function recordCreatedSandboxName(name: string | null): void {
 
 export function useLastCreatedSandboxName(): string | null {
   return useAtomValue(lastCreatedSandboxNameAtom);
+}
+
+const SANDBOX_PROFILE_BY_PROJECT_KEY = "t3code:sandbox-profile-by-project";
+const SandboxProfileByProject = Schema.Record(Schema.String, Schema.String);
+const NO_SANDBOX_PROFILES: Readonly<Record<string, string>> = {};
+
+function rememberSandboxProfile(
+  repo: string | undefined,
+  projectCwd: string | undefined,
+  profile: string,
+): void {
+  const key = sandboxProfileMemoryKey({ repo, fallback: projectCwd });
+  if (key === null) return;
+  writeLocalStorageValue(
+    SANDBOX_PROFILE_BY_PROJECT_KEY,
+    (current) => (current[key] === profile ? current : { ...current, [key]: profile }),
+    NO_SANDBOX_PROFILES,
+    SandboxProfileByProject,
+  );
+}
+
+/** The profile this browser last made a sandbox with for a project, offered first next time. */
+export function useLastSandboxProfile(input: {
+  readonly repo: string | null | undefined;
+  readonly projectCwd: string | null | undefined;
+}): string | undefined {
+  const [byProject] = useLocalStorage(
+    SANDBOX_PROFILE_BY_PROJECT_KEY,
+    NO_SANDBOX_PROFILES,
+    SandboxProfileByProject,
+  );
+  const key = sandboxProfileMemoryKey({ repo: input.repo, fallback: input.projectCwd });
+  return key === null ? undefined : byProject[key];
 }
 
 const armedAutoSleepThreadKeys = new Set<string>();

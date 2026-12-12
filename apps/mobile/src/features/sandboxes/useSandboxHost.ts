@@ -19,6 +19,7 @@ export function useSandboxPreferences() {
     defaultProfileOverride: defaultProfile.trim() || null,
     hostEnvironmentId: saved.sandboxHostEnvironmentId,
     sandboxEnvironments: saved.sandboxEnvironments ?? {},
+    sandboxProfileByProject: saved.sandboxProfileByProject ?? {},
   };
 }
 

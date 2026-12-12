@@ -198,6 +198,8 @@ export interface Preferences {
   readonly sandboxEnvironments?: Readonly<Record<string, string>>;
   /** Saved sandbox environment ids known to be deleted on the control plane, kept while local chats remain. */
   readonly deletedSandboxEnvironmentIds?: readonly string[];
+  /** The profile last used for a new sandbox, by project repository (or project id). */
+  readonly sandboxProfileByProject?: Readonly<Record<string, string>>;
   readonly useLastProjectForNewThreads?: boolean;
   readonly lastThreadProject?: typeof ThreadProject.Type;
   readonly modelFavorites?: ReadonlyArray<{
@@ -310,6 +312,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     sandboxHostEnvironmentId?: string;
     sandboxEnvironments?: Readonly<Record<string, string>>;
     deletedSandboxEnvironmentIds?: readonly string[];
+    sandboxProfileByProject?: Readonly<Record<string, string>>;
     useLastProjectForNewThreads?: boolean;
     lastThreadProject?: typeof ThreadProject.Type;
     modelFavorites?: Preferences["modelFavorites"];
@@ -524,6 +527,16 @@ function sanitizePreferences(parsed: Preferences): Preferences {
         ),
       ),
     ];
+  }
+  if (
+    typeof parsed.sandboxProfileByProject === "object" &&
+    parsed.sandboxProfileByProject !== null
+  ) {
+    preferences.sandboxProfileByProject = Object.fromEntries(
+      Object.entries(parsed.sandboxProfileByProject).filter(
+        (entry): entry is [string, string] => typeof entry[1] === "string" && entry[1].length > 0,
+      ),
+    );
   }
   if (typeof parsed.useLastProjectForNewThreads === "boolean") {
     preferences.useLastProjectForNewThreads = parsed.useLastProjectForNewThreads;

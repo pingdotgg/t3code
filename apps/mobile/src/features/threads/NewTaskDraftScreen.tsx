@@ -100,6 +100,7 @@ import {
 } from "../sharing/IncomingShareProvider";
 import { idleShareFlagAtom, idleShareImportPhaseAtom } from "./incomingShareImport";
 import { newTaskFlowKey } from "./new-task-flow-state";
+import { NewTaskWorkspaceControl } from "./NewTaskWorkspaceControl";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { ConnectionStatusDot } from "../connection/ConnectionStatusDot";
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -935,14 +936,11 @@ export function NewTaskDraftScreen(props: {
     startsNewWorktree && (flow.worktreeRepositoryChoices?.length ?? 0) > 0;
   const workspaceControls = (
     <View className="flex-row flex-wrap items-center gap-x-1 px-2">
-      <ComposerInlineControl
-        accessibilityHint={
-          flow.workspaceMode === "local"
-            ? gt`Switches to a new worktree`
-            : gt`Switches to the current checkout`
-        }
-        accessibilityLabel={workspaceLabel}
-        disabled={isComposerInteractionLocked || !(flow.isGitRepo || flow.tracksGitRepositories)}
+      <NewTaskWorkspaceControl
+        label={workspaceLabel}
+        disabled={isComposerInteractionLocked}
+        canUseWorktree={flow.isGitRepo || flow.tracksGitRepositories}
+        workspaceMode={flow.workspaceMode}
         renderIcon={(size) => (
           <NewTaskWorkspaceIcon
             workspaceMode={flow.workspaceMode}
@@ -950,10 +948,8 @@ export function NewTaskDraftScreen(props: {
             size={size}
           />
         )}
-        label={workspaceLabel}
-        maxWidth="100%"
-        onPress={() => flow.setWorkspaceMode(flow.workspaceMode === "local" ? "worktree" : "local")}
-        showChevron={false}
+        onSetWorkspaceMode={flow.setWorkspaceMode}
+        onChooseSandbox={() => openContextPicker("NewTaskEnvironment")}
       />
 
       {offersRepositoryChoice ? (

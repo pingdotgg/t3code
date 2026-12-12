@@ -78,6 +78,8 @@ function AgentActivity(
   environment: LiveActivityEnvironment,
 ): LiveActivityLayout {
   "widget";
+  // Width over height of the S3Logo asset (the crown and "S3" from the app icon).
+  const S3_LOGO_ASPECT_RATIO = 93 / 72;
 
   const text = props.text;
   // Hierarchical foregrounds inherit system tint and vibrancy.
@@ -247,15 +249,11 @@ function AgentActivity(
     </HStack>
   );
 
-  // Image views only honor `resizable` directly (frame/foregroundStyle are
-  // dropped), so we size it via a container frame the resizable image fills and
-  // tint it through the container's foreground style, which the template image
-  // inherits.
-  const renderLogo = (height: number, color: Foreground, modifiers: typeof linkModifiers = []) => (
-    <HStack
-      modifiers={[frame({ width: height * 1.5, height }), foregroundStyle(color), ...modifiers]}
-    >
-      <Image assetName="T3Mark" modifiers={[resizable()]} />
+  // Image views only honor `resizable` directly (frame is dropped), so a container frame sizes
+  // the logo, which keeps its own colors.
+  const renderLogo = (height: number, modifiers: typeof linkModifiers = []) => (
+    <HStack modifiers={[frame({ width: height * S3_LOGO_ASPECT_RATIO, height }), ...modifiers]}>
+      <Image assetName="S3Logo" modifiers={[resizable()]} />
     </HStack>
   );
 
@@ -273,7 +271,7 @@ function AgentActivity(
       >
         <ZStack>
           <HStack spacing={0} alignment="center">
-            {renderLogo(13, primaryForeground)}
+            {renderLogo(18)}
             <Spacer minLength={0} />
           </HStack>
           <HStack spacing={6} alignment="center">
@@ -314,7 +312,7 @@ function AgentActivity(
     bannerSmall: (
       <VStack alignment="leading" spacing={5} modifiers={[padding({ all: 10 })]}>
         <HStack spacing={7} alignment="center">
-          {renderLogo(14, primaryForeground)}
+          {renderLogo(18)}
           <Text
             modifiers={[
               font({ weight: "bold", size: 13 }),
@@ -345,7 +343,7 @@ function AgentActivity(
         ) : null}
       </VStack>
     ),
-    compactLeading: renderLogo(14, tint, linkModifiers),
+    compactLeading: renderLogo(16, linkModifiers),
     // While agents are only working, stay quiet: the thread list's Working
     // glyph marks the activity without a count. Labels appear only for
     // attention or outcomes.
@@ -383,10 +381,10 @@ function AgentActivity(
     ),
     minimal: heroRow
       ? renderGlyph(phaseSymbol(heroRow.phase), 13, phaseTint(heroRow.phase), linkModifiers)
-      : renderLogo(11, tint, linkModifiers),
+      : renderLogo(13, linkModifiers),
     expandedLeading: (
       <HStack spacing={5} alignment="center" modifiers={[padding({ leading: 4, vertical: 4 })]}>
-        {renderLogo(15, tint)}
+        {renderLogo(18)}
         <Text modifiers={[font({ weight: "bold", size: 13 }), foregroundStyle(tint)]}>
           {allDone || environment.isStale ? activeLabel : `${props.activeCount}`}
         </Text>

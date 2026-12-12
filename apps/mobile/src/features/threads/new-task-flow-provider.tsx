@@ -123,6 +123,7 @@ import {
   type WorktreeRepositorySelection,
 } from "@t3tools/client-runtime/state/thread-repositories";
 import { useConnectionsReady, useWorkspaceEnvironments } from "../../state/workspace";
+import { useSandboxPreferences } from "../sandboxes/useSandboxHost";
 
 type WorkspaceMode = "local" | "worktree";
 
@@ -257,6 +258,8 @@ export function NewTaskFlowProvider(
   const messages = useMessages();
   const threads = useThreadShells();
   const { savedConnectionsById } = useSavedRemoteConnections();
+  // A sandbox's server names itself after its container; the draft names it after the sandbox.
+  const { sandboxEnvironments } = useSandboxPreferences();
   const groupingSettings = useMobileProjectGroupingSettings();
 
   const projectScopes = sortHomeProjectScopes({
@@ -914,7 +917,8 @@ export function NewTaskFlowProvider(
     if (isScratchDraft) {
       return scratchEnvironments.map((environment) => ({
         environmentId: environment.environmentId,
-        environmentLabel: environment.environmentLabel,
+        environmentLabel:
+          sandboxEnvironments[environment.environmentId] ?? environment.environmentLabel,
         isPinned: environment.isPinned,
       }));
     }
@@ -957,7 +961,8 @@ export function NewTaskFlowProvider(
       seen.add(project.environmentId);
       result.push({
         environmentId: project.environmentId,
-        environmentLabel: environment.environmentLabel,
+        environmentLabel:
+          sandboxEnvironments[project.environmentId] ?? environment.environmentLabel,
         isPinned: pinnedById.get(project.environmentId) === true,
       });
     }

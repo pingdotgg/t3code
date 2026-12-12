@@ -95,6 +95,17 @@ export function resolveEffectiveDefaultProfile(
   return profiles.find((profile) => profile.isDefault)?.name ?? null;
 }
 
+/**
+ * Where a device remembers the profile a project's last new sandbox used: its repository, so
+ * every checkout of it agrees, else a local name for the project.
+ */
+export function sandboxProfileMemoryKey(input: {
+  readonly repo?: string | null | undefined;
+  readonly fallback?: string | null | undefined;
+}): string | null {
+  return normalizeRepoIdentifier(input.repo) ?? (input.fallback?.trim() || null);
+}
+
 export function resolveEffectiveProfile(
   profiles: ReadonlyArray<SandboxProfileInfo>,
   defaultProfile: string | null,

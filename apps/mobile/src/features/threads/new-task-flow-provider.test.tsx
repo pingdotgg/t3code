@@ -110,6 +110,9 @@ vi.mock("../../state/use-composer-drafts", () => ({
 
 vi.mock("../../state/peerLinks", () => ({ useLinkedEnvironments: () => new Map() }));
 vi.mock("../../state/project-has-threads", () => ({ useProjectHasThreads: () => false }));
+vi.mock("../sandboxes/useSandboxHost", () => ({
+  useSandboxPreferences: () => ({ sandboxEnvironments: {} }),
+}));
 vi.mock("../../state/workspace", () => ({
   useConnectionsReady: () => true,
   useWorkspaceEnvironments: () => [],

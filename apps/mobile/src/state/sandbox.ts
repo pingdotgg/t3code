@@ -980,6 +980,21 @@ export async function wakeExistingSandboxEnvironment(input: {
   return wake;
 }
 
+/** Remembers the profile a project's last new sandbox used, so the next one offers it first. */
+export async function rememberSandboxProfile(projectKey: string, profile: string): Promise<void> {
+  if (savedPreferences().sandboxProfileByProject?.[projectKey] === profile) return;
+  await runAtomCommand(
+    appAtomRegistry,
+    saveMobilePreferences,
+    {
+      transform: (current) => ({
+        sandboxProfileByProject: { ...current.sandboxProfileByProject, [projectKey]: profile },
+      }),
+    },
+    { label: "sandbox:remember-profile", reportFailure: false, reportDefect: false },
+  );
+}
+
 export interface PreparedSandboxWorkspace {
   readonly environmentId: EnvironmentId;
   readonly project: EnvironmentProject;

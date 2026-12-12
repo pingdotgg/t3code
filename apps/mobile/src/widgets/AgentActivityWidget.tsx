@@ -111,13 +111,10 @@ export function AgentActivityWidget(
     ...(deepLink ? [widgetURL(deepLink)] : []),
   ];
 
-  // The template image ignores frame/foregroundStyle applied to itself; size
-  // and tint it through a container the resizable image fills.
+  // Image views drop their own frame; a container frame sizes the logo, which keeps its colors.
   const renderLogo = (height: number) => (
-    <HStack
-      modifiers={[frame({ width: height * 1.5, height }), foregroundStyle(primaryForeground)]}
-    >
-      <Image assetName="T3Mark" modifiers={[resizable()]} />
+    <HStack modifiers={[frame({ width: (height * 93) / 72, height })]}>
+      <Image assetName="S3Logo" modifiers={[resizable()]} />
     </HStack>
   );
 
@@ -173,7 +170,7 @@ export function AgentActivityWidget(
   return (
     <VStack alignment="leading" spacing={accessory ? 2 : 8} modifiers={rootModifiers}>
       <HStack spacing={6} alignment="center">
-        {accessory ? null : renderLogo(13)}
+        {accessory ? null : renderLogo(18)}
         <Text
           modifiers={[
             font({ weight: "semibold", size: 12 }),

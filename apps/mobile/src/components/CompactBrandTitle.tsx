@@ -5,13 +5,15 @@ import { useState } from "react";
 import { Platform, View } from "react-native";
 
 import { AppText as Text } from "./ui/AppText";
-import { T3Wordmark } from "./T3Wordmark";
+import { Image } from "expo-image";
 import { IPAD_HOME_TITLE_OFFSET } from "../lib/layoutMetrics";
 import { resolveMobileStageLabel } from "../lib/mobileBranding";
 import { useAndroidControlSizing } from "./ui/useAndroidControlSizing";
+import { S3_CROWN_LOGO_SOURCE, S3_CROWN_LOGO_ASPECT_RATIO } from "./brandAssets";
 
 const BRAND_MAX_FONT_SCALE = 1.4;
 const WORDMARK_SUFFIX = "Code";
+const LOGO_HEIGHT = 26;
 
 export function brandTitleOffset(): number {
   if (Platform.OS !== "ios") return 0;
@@ -53,7 +55,15 @@ export function CompactBrandTitle(
         props.fit && { flexShrink: 0 },
       ]}
     >
-      <T3Wordmark colorClassName="accent-icon" height={Math.round(15 * scale)} />
+      <Image
+        source={S3_CROWN_LOGO_SOURCE}
+        accessibilityIgnoresInvertColors
+        contentFit="contain"
+        style={{
+          height: Math.round(LOGO_HEIGHT * scale),
+          width: Math.round(LOGO_HEIGHT * S3_CROWN_LOGO_ASPECT_RATIO * scale),
+        }}
+      />
       {/* A logo beside a fixed-size wordmark: it may grow with Dynamic Type, not crowd the bar. */}
       <Text
         allowFontScaling={props.allowFontScaling}
