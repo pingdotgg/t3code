@@ -580,7 +580,7 @@ describe("thread action permissions", () => {
     expect(state.confirm).toHaveBeenNthCalledWith(
       2,
       expect.stringContaining("Delete the worktree too?"),
-      { variant: "destructive" },
+      { variant: "destructive", confirmLabel: "Delete worktree" },
     );
     expect(state.requests.map((request) => request.action)).toEqual([
       "delete",
