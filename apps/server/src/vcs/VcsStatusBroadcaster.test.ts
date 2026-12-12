@@ -96,11 +96,14 @@ function layerTestFor(state: {
   backgroundWorkEnabled?: boolean;
   automaticFetchInterval?: Effect.Effect<Duration.Duration>;
   beforeRemoteStatus?: Effect.Effect<void, GitManagerError>;
+  beforeRemoteStatusAt?: (cwd: string) => Effect.Effect<void, GitManagerError>;
   beforeLocalStatus?: Effect.Effect<void>;
   beforeCurrentBranch?: Effect.Effect<void>;
   beforeInvalidate?: Effect.Effect<void>;
   branchRead?: () => Effect.Effect<string | null, GitCommandError>;
   fileSystem?: FileSystem.FileSystem;
+  autoPullEnabled?: (cwd: string) => boolean;
+  autoPullDefaultBranch?: GitWorkflowService.GitWorkflowService["Service"]["autoPullDefaultBranch"];
   headPath?: string;
   headPathCalls?: number;
   beforeHeadPath?: Effect.Effect<void>;
@@ -114,6 +117,11 @@ function layerTestFor(state: {
         : NodeServices.layer,
     ),
     Layer.provide(layerBackgroundPolicy(() => state.backgroundWorkEnabled !== false)),
+    Layer.provide(
+      Layer.succeed(VcsStatusBroadcaster.VcsAutoPullPolicy, {
+        isEnabled: (cwd) => Effect.succeed(state.autoPullEnabled?.(cwd) ?? false),
+      }),
+    ),
     Layer.provide(
       Layer.succeed(
         VcsAutomaticFetchInterval.VcsAutomaticFetchInterval,
@@ -211,9 +219,13 @@ function layerTestFor(state: {
               },
             };
           }),
-        remoteStatus: (_input, options) =>
+        remoteStatus: (input, options) =>
           Effect.suspend(() => {
-            return (state.beforeRemoteStatus ?? Effect.void).pipe(
+            return (
+              state.beforeRemoteStatusAt?.(input.cwd) ??
+              state.beforeRemoteStatus ??
+              Effect.void
+            ).pipe(
               Effect.andThen(
                 Effect.sync(() => {
                   state.remoteStatusCalls += 1;
@@ -240,6 +252,18 @@ function layerTestFor(state: {
             state.localInvalidationCalls += 1;
             state.remoteInvalidationCalls += 1;
           }),
+        ...(state.autoPullEnabled
+          ? {
+              autoPullDefaultBranch: (cwd: string, expectedBranch: string) =>
+                Effect.suspend(
+                  () =>
+                    state.autoPullDefaultBranch?.(cwd, expectedBranch) ??
+                    Effect.die("missing pull fixture"),
+                ),
+            }
+          : state.autoPullDefaultBranch
+            ? { autoPullDefaultBranch: state.autoPullDefaultBranch }
+            : {}),
         headPath: () =>
           (state.beforeHeadPath ?? Effect.void).pipe(
             Effect.andThen(
@@ -1030,6 +1054,155 @@ describe("VcsStatusBroadcaster", () => {
       assert.equal((yield* broadcaster.getStatus({ cwd: "/repo" })).pr?.number, 2978);
     }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
   });
+
+  it.effect("bounds remote polls across checkouts without delaying an explicit status read", () => {
+    const state: Parameters<typeof layerTestFor>[0] = {
+      currentLocalStatus: baseLocalStatus,
+      currentRemoteStatus: baseRemoteStatus,
+      localStatusCalls: 0,
+      remoteStatusCalls: 0,
+      localInvalidationCalls: 0,
+      remoteInvalidationCalls: 0,
+      fileSystem: FileSystem.makeNoop({ realPath: (cwd) => Effect.succeed(cwd) }),
+    };
+    return Effect.gen(function* () {
+      const svc = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+      const hold = yield* Deferred.make<void>();
+      const ready = yield* Queue.unbounded<void>();
+      const seen = yield* Queue.unbounded<void>();
+      const started = yield* Queue.unbounded<string>();
+      const admitted = new Set<string>();
+      let running = 0;
+      let peak = 0;
+      state.beforeRemoteStatusAt = (cwd) =>
+        cwd === "/foreground"
+          ? Effect.void
+          : Effect.acquireUseRelease(
+              Effect.sync(() => {
+                admitted.add(cwd);
+                peak = Math.max(peak, ++running);
+              }).pipe(Effect.andThen(Queue.offer(started, cwd))),
+              () => Deferred.await(hold),
+              () =>
+                Effect.sync(() => {
+                  running--;
+                }),
+            );
+      yield* Effect.forEach(
+        Array.from({ length: 6 }, (_, i) => `/fixture-${i}`),
+        (cwd) =>
+          svc.streamStatus({ cwd }).pipe(
+            Stream.runForEach((event) =>
+              event._tag === "snapshot"
+                ? Queue.offer(ready, undefined)
+                : event._tag === "remoteUpdated"
+                  ? Queue.offer(seen, undefined)
+                  : Effect.void,
+            ),
+            Effect.forkScoped,
+          ),
+      );
+      yield* Effect.forEach(Array.from({ length: 6 }), () => Queue.take(ready));
+      yield* Effect.forEach(Array.from({ length: 4 }), () => Queue.take(started));
+      assert.equal(running, 4);
+      assert.equal(admitted.size, 4);
+      const status = yield* svc.getStatus({ cwd: "/foreground" });
+      assert.equal(status.refName, baseLocalStatus.refName);
+      assert.equal(running, 4);
+      yield* Deferred.succeed(hold, undefined);
+      yield* Effect.forEach(Array.from({ length: 6 }), () => Queue.take(seen));
+      assert.equal(admitted.size, 6);
+      assert.equal(peak, 4);
+      assert.equal(running, 0);
+    }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
+  });
+
+  it.effect(
+    "retains fresh divergence when a queued auto-pull loses its eligible checkout alias",
+    () => {
+      const active = Array.from({ length: 4 }, (_, i) => `/writer-${i}`);
+      const delayed = "/queued-disable";
+      const control = "/queued-control";
+      const alias = "/enabled-alias";
+      const allowed = new Set([...active, alias, control]);
+      const state: Parameters<typeof layerTestFor>[0] = {
+        currentLocalStatus: { ...baseLocalStatus, isDefaultRef: true, refName: "main" },
+        currentRemoteStatus: baseRemoteStatus,
+        localStatusCalls: 0,
+        remoteStatusCalls: 0,
+        localInvalidationCalls: 0,
+        remoteInvalidationCalls: 0,
+        autoPullEnabled: (cwd) => allowed.has(cwd),
+        fileSystem: FileSystem.makeNoop({
+          realPath: (cwd) => Effect.succeed(cwd === alias ? delayed : cwd),
+        }),
+      };
+      return Effect.gen(function* () {
+        const svc = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+        yield* Effect.forEach([...active, delayed, control], (cwd) => svc.getStatus({ cwd }));
+        const ready = yield* Queue.unbounded<void>();
+        const entered = yield* Queue.unbounded<string>();
+        const release = yield* Deferred.make<void>();
+        const started = new Set<string>();
+        const reads = new Set<string>();
+        const delayedUpdates: Array<readonly [number | undefined, number | undefined]> = [];
+        const fresh = yield* Deferred.make<void>();
+        state.currentRemoteStatus = { ...baseRemoteStatus, behindCount: 1 };
+        state.beforeRemoteStatusAt = (cwd) =>
+          Effect.sync(() => {
+            reads.add(cwd);
+          });
+        state.autoPullDefaultBranch = (cwd, expectedBranch) =>
+          Effect.sync(() => {
+            assert.equal(expectedBranch, "main");
+            started.add(cwd);
+          }).pipe(
+            Effect.andThen(Queue.offer(entered, cwd)),
+            Effect.andThen(Deferred.await(release)),
+            Effect.as({ status: "pulled" as const, refName: "main", upstreamRef: "origin/main" }),
+          );
+        const subscribe = (cwd: string) =>
+          svc.streamStatus({ cwd }).pipe(
+            Stream.runForEach((event) => {
+              if (event._tag === "snapshot") return Queue.offer(ready, undefined);
+              if (event._tag === "remoteUpdated" && cwd === delayed) {
+                delayedUpdates.push([event.remote?.aheadCount, event.remote?.refsRevision]);
+                if (event.remote?.aheadCount === 1) return Deferred.succeed(fresh, undefined);
+              }
+              return Effect.void;
+            }),
+            Effect.forkScoped,
+            Effect.tap(() => Queue.take(ready)),
+          );
+        yield* Effect.forEach(active, subscribe);
+        yield* TestClock.adjust("30 seconds");
+        yield* Effect.forEach(active, () => Queue.take(entered));
+        state.refsGeneration = 2;
+        yield* subscribe(delayed);
+        const enabledAlias = yield* subscribe(alias);
+        yield* subscribe(control);
+        yield* TestClock.adjust("30 seconds");
+        assert.isTrue(reads.has(delayed) && reads.has(control));
+        assert.deepEqual([...started].sort(), active);
+        state.currentDivergence = { aheadCount: 1, behindCount: 1 };
+        yield* svc.refreshLocalStatus(delayed);
+        yield* Deferred.await(fresh);
+        assert.equal((yield* svc.getStatus({ cwd: delayed })).aheadCount, 1);
+        assert.deepEqual(delayedUpdates, [[1, undefined]]);
+        yield* Fiber.interrupt(enabledAlias);
+        yield* Deferred.succeed(release, undefined);
+        assert.equal(yield* Queue.take(entered), control);
+        assert.isFalse(started.has(delayed));
+        yield* TestClock.adjust("1 millis");
+        assert.equal((yield* svc.getStatus({ cwd: delayed })).aheadCount, 1);
+        assert.equal((yield* svc.getStatus({ cwd: delayed })).refsRevision, 2);
+        assert.deepEqual(delayedUpdates, [
+          [1, undefined],
+          [1, 2],
+        ]);
+      }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
+    },
+  );
 
   it.effect("a remote poll that moves no ref does not re-read local status", () => {
     const state: Parameters<typeof layerTestFor>[0] = {

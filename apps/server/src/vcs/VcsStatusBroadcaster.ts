@@ -17,6 +17,7 @@ import * as Ref from "effect/Ref";
 import * as References from "effect/References";
 import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SynchronizedRef from "effect/SynchronizedRef";
 import type {
@@ -47,6 +48,7 @@ const VCS_STATUS_REFRESH_FAILURE_BASE_DELAY = Duration.seconds(30);
 const VCS_STATUS_REFRESH_FAILURE_MAX_DELAY = Duration.minutes(15);
 // Polls that publish nothing back off up to this; any published change resumes the interval.
 const VCS_STATUS_IDLE_POLL_MAX_DELAY = Duration.minutes(5);
+const VCS_STATUS_BACKGROUND_POLL_CONCURRENCY = 4;
 const VCS_STATUS_CACHE_CAPACITY = 256;
 const MAX_FAILURE_DIAGNOSTIC_VALUES = 8;
 // A held index.lock fails the read, and its removal moves no HEAD to trigger another.
@@ -450,6 +452,8 @@ export const make = Effect.gen(function* () {
           else activeRemoteReads.set(cwd, remaining);
         }).pipe(Effect.andThen(trimCachedStatuses)),
     );
+  const backgroundRemotePolls = yield* Semaphore.make(VCS_STATUS_BACKGROUND_POLL_CONCURRENCY);
+  const backgroundAutoPulls = yield* Semaphore.make(VCS_STATUS_BACKGROUND_POLL_CONCURRENCY);
   const pollersRef = yield* SynchronizedRef.make(new Map<string, ActiveRemotePoller>());
   const headWatchersRef = yield* SynchronizedRef.make(new Map<string, ActiveHeadWatcher>());
   // A refresh that started after a request saw every change that request could mean, so queued
@@ -571,11 +575,32 @@ export const make = Effect.gen(function* () {
   );
 
   const updateCachedRemoteStatus = Effect.fn("VcsStatusBroadcaster.updateCachedRemoteStatus")(
-    function* (cwd: string, remote: CachedRemoteStatus | null, options?: { publish?: boolean }) {
-      upstreamReads.delete(cwd);
+    function* (
+      cwd: string,
+      remote: CachedRemoteStatus | null,
+      options?: { publish?: boolean; observedRemote?: CachedRemoteStatus | null },
+    ) {
       const [changed, value] = yield* Ref.modify(cacheRef, (cache) => {
         const previous = cache.get(cwd) ?? { local: null, remote: null };
-        const next = remote?.branch === previous.local?.value.refName ? remote : null;
+        let next = remote?.branch === previous.local?.value.refName ? remote : null;
+        if (options?.observedRemote !== undefined && previous.remote !== options.observedRemote) {
+          // A turn can publish newer divergence while a fetch independently advances refs.
+          const current = previous.remote;
+          const refsRevision = next?.value?.refsRevision;
+          if (
+            !current?.value ||
+            current.branch === null ||
+            current.branch !== next?.branch ||
+            refsRevision === undefined ||
+            (current.value.refsRevision !== undefined && refsRevision <= current.value.refsRevision)
+          ) {
+            return [[false, current?.value ?? null], cache] as const;
+          }
+          const value = { ...current.value, refsRevision };
+          next = { ...current, value, fingerprint: fingerprintStatusPart(value) };
+        } else {
+          upstreamReads.delete(cwd);
+        }
         return [
           [previous.remote?.fingerprint !== next?.fingerprint, next?.value ?? null],
           retainCachedStatus(cache, cwd, { ...previous, remote: next }),
@@ -791,6 +816,7 @@ export const make = Effect.gen(function* () {
           : null,
       inputStamp,
       refreshedLocal,
+      observedRemote: latest?.remote ?? null,
     };
   });
 
@@ -798,32 +824,59 @@ export const make = Effect.gen(function* () {
     cwd: string,
     remoteRead: CachedRemoteStatus | null,
     policyCwds: ReadonlyArray<string>,
+    liveDemand?: Ref.Ref<ReadonlyMap<string, number>>,
+    observedRemote?: CachedRemoteStatus | null,
   ) {
-    const remote = remoteRead?.value;
-    if (
-      !remoteRead?.branch ||
-      !remote?.hasUpstream ||
-      remote.aheadCount > 0 ||
-      remote.behindCount <= 0
-    ) {
-      return null;
-    }
-    const enabled = (yield* Effect.forEach(policyCwds, autoPullPolicy.isEnabled, {
-      concurrency: "unbounded",
-    })).some(Boolean);
-    if (!enabled) return null;
-
-    const expectedBranch = remoteRead.branch;
+    const background = liveDemand !== undefined;
+    const remote = remoteRead?.value ?? null;
+    const read = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+      background ? backgroundRemotePolls.withPermit(effect) : effect;
     return yield* Effect.gen(function* () {
-      const result = yield* withoutRoutineSpans(
-        workflow.autoPullDefaultBranch(cwd, expectedBranch),
+      const autoPullEnabled = (yield* Effect.forEach(policyCwds, autoPullPolicy.isEnabled, {
+        concurrency: "unbounded",
+      })).some(Boolean);
+      if (
+        !remoteRead?.branch ||
+        remote === null ||
+        !remote.hasUpstream ||
+        remote.aheadCount > 0 ||
+        remote.behindCount <= 0 ||
+        !autoPullEnabled
+      ) {
+        return null;
+      }
+
+      const expectedBranch = remoteRead.branch;
+      const pull = Effect.gen(function* () {
+        // A queued write may outlive the settings or local status that made it eligible.
+        if (liveDemand !== undefined) {
+          if (Duration.isZero(yield* automaticFetchInterval)) return null;
+          const currentCwds = [...(yield* Ref.get(liveDemand)).keys()];
+          const enabled = yield* Effect.forEach(currentCwds, autoPullPolicy.isEnabled, {
+            concurrency: "unbounded",
+          });
+          if (!enabled.some(Boolean)) return null;
+        }
+        // The workflow owns the checkout lease shared with manual and startup pulls.
+        return yield* withoutRoutineSpans(workflow.autoPullDefaultBranch(cwd, expectedBranch));
+      });
+      const result = yield* background ? backgroundAutoPulls.withPermit(pull) : pull;
+      if (result === null || (typeof result === "string" && result !== "checkout-changed")) {
+        return null;
+      }
+      return yield* read(
+        Effect.gen(function* () {
+          yield* workflow.invalidateStatus(cwd);
+          yield* refreshLocalStatusCore(cwd);
+          const { remote: refreshedRemote, observedRemote: observedAfterPull } =
+            yield* readRemoteStatus(cwd, { refreshUpstream: false });
+          yield* updateCachedRemoteStatus(cwd, refreshedRemote, {
+            publish: true,
+            ...(background ? { observedRemote: observedAfterPull } : {}),
+          });
+          return yield* getStatusParts(cwd);
+        }),
       );
-      if (typeof result === "string" && result !== "checkout-changed") return null;
-      yield* workflow.invalidateStatus(cwd);
-      yield* refreshLocalStatusCore(cwd);
-      const { remote: refreshedRemote } = yield* readRemoteStatus(cwd, { refreshUpstream: false });
-      yield* updateCachedRemoteStatus(cwd, refreshedRemote, { publish: true });
-      return yield* getStatusParts(cwd);
     }).pipe(
       Effect.catch((error) =>
         Effect.gen(function* () {
@@ -833,49 +886,84 @@ export const make = Effect.gen(function* () {
           });
           // A pull or its follow-up reads can fail after local state has changed.
           // Let a failed reconciliation reach the caller instead of publishing old status.
-          yield* refreshLocalStatusCore(cwd);
-          yield* updateCachedRemoteStatus(cwd, remoteRead, { publish: true });
-          return yield* getStatusParts(cwd);
+          return yield* read(
+            Effect.gen(function* () {
+              yield* refreshLocalStatusCore(cwd);
+              yield* updateCachedRemoteStatus(cwd, remoteRead, {
+                publish: true,
+                ...(observedRemote === undefined ? {} : { observedRemote }),
+              });
+              return yield* getStatusParts(cwd);
+            }),
+          );
         }),
       ),
     );
   });
 
+  interface RemoteRefreshOptions {
+    readonly refreshUpstream?: boolean;
+    readonly policyCwds?: ReadonlyArray<string>;
+    readonly inputsAtLocalRead?: Ref.Ref<string | null>;
+    readonly backgroundDemand?: Ref.Ref<ReadonlyMap<string, number>>;
+  }
+
+  const finishRemoteStatus = Effect.fn("VcsStatusBroadcaster.finishRemoteStatus")(function* (
+    cwd: string,
+    {
+      remote: remoteRead,
+      inputStamp,
+      refreshedLocal,
+      observedRemote,
+    }: Effect.Success<ReturnType<typeof readRemoteStatus>>,
+    options?: RemoteRefreshOptions,
+  ) {
+    const background = options?.backgroundDemand !== undefined;
+    const inputsAtLocalRead = options?.inputsAtLocalRead;
+    const pulled =
+      options?.refreshUpstream === false
+        ? null
+        : yield* maybeAutoPull(
+            cwd,
+            remoteRead,
+            options?.policyCwds ?? [cwd],
+            options?.backgroundDemand,
+            background ? observedRemote : undefined,
+          );
+    if (pulled !== null) {
+      if (inputsAtLocalRead !== undefined) yield* Ref.set(inputsAtLocalRead, null);
+      return pulled.remote;
+    }
+    const finish = Effect.gen(function* () {
+      // Base refs and merge bases can move without changing divergence counts.
+      if (inputsAtLocalRead === undefined) {
+        if (!refreshedLocal) yield* refreshLocalStatusCore(cwd);
+      } else if (inputStamp === null || inputStamp !== (yield* Ref.get(inputsAtLocalRead))) {
+        yield* Ref.set(inputsAtLocalRead, null);
+        if (!refreshedLocal) yield* refreshLocalStatusCore(cwd);
+        yield* Ref.set(inputsAtLocalRead, inputStamp);
+      }
+      return yield* updateCachedRemoteStatus(cwd, remoteRead, {
+        publish: true,
+        ...(background ? { observedRemote } : {}),
+      });
+    });
+    return yield* background ? backgroundRemotePolls.withPermit(finish) : finish;
+  });
+
   const refreshRemoteStatus = Effect.fn("VcsStatusBroadcaster.refreshRemoteStatus")(function* (
     cwd: string,
-    options?: {
-      readonly refreshUpstream?: boolean;
-      readonly policyCwds?: ReadonlyArray<string>;
-      /** Git inputs seen before this poller's last full local read. */
-      readonly inputsAtLocalRead?: Ref.Ref<string | null>;
-    },
+    options?: RemoteRefreshOptions,
   ) {
     return yield* withRemoteWriteLock(
       cwd,
       Effect.gen(function* () {
-        const inputsAtLocalRead = options?.inputsAtLocalRead;
-        const {
-          remote: remoteRead,
-          inputStamp,
-          refreshedLocal,
-        } = yield* readRemoteStatus(cwd, options, inputsAtLocalRead !== undefined);
-        const refreshedStatus =
-          options?.refreshUpstream === false
-            ? null
-            : yield* maybeAutoPull(cwd, remoteRead, options?.policyCwds ?? [cwd]);
-        if (refreshedStatus !== null) {
-          if (inputsAtLocalRead !== undefined) yield* Ref.set(inputsAtLocalRead, null);
-          return refreshedStatus.remote;
-        }
-        // Base refs and merge bases can move without changing divergence counts.
-        if (inputsAtLocalRead === undefined) {
-          if (!refreshedLocal) yield* refreshLocalStatusCore(cwd);
-        } else if (inputStamp === null || inputStamp !== (yield* Ref.get(inputsAtLocalRead))) {
-          yield* Ref.set(inputsAtLocalRead, null);
-          if (!refreshedLocal) yield* refreshLocalStatusCore(cwd);
-          yield* Ref.set(inputsAtLocalRead, inputStamp);
-        }
-        return yield* updateCachedRemoteStatus(cwd, remoteRead, { publish: true });
+        const result = yield* readRemoteStatus(
+          cwd,
+          options,
+          options?.inputsAtLocalRead !== undefined,
+        );
+        return yield* finishRemoteStatus(cwd, result, options);
       }),
     );
   });
@@ -1020,27 +1108,54 @@ export const make = Effect.gen(function* () {
         return activeInterval;
       }
 
-      const demandCwds = yield* Ref.get(demandCwdsRef);
-      const shouldRun =
-        needsInitialRefresh ||
-        (yield* Effect.forEach(
-          [...demandCwds.keys()],
-          (demandCwd) =>
-            backgroundPolicy.shouldRunScopeWork({
-              type: "vcs-status",
-              cwd: demandCwd,
-            }),
-          { concurrency: "unbounded" },
-        )).some(Boolean);
-      if (!shouldRun) {
-        return activeInterval;
-      }
+      const { interval: effectiveInterval, exit } = yield* withRemoteWriteLock(
+        cwd,
+        Effect.gen(function* () {
+          const admitted = yield* backgroundRemotePolls.withPermit(
+            Effect.gen(function* () {
+              // Configuration and demand may have changed while a different checkout held a permit.
+              const pollInterval = yield* automaticFetchInterval;
+              const interval = Duration.isZero(pollInterval)
+                ? DEFAULT_AUTOMATIC_GIT_FETCH_INTERVAL
+                : pollInterval;
+              if (Duration.isZero(pollInterval) && !needsInitialRefresh) {
+                return { interval, readExit: null };
+              }
 
-      const exit = yield* refreshRemoteStatus(cwd, {
-        refreshUpstream: !Duration.isZero(configuredInterval),
-        policyCwds: [...demandCwds.keys()],
-        inputsAtLocalRead: inputsAtLocalReadRef,
-      }).pipe(Effect.exit);
+              const demandCwds = yield* Ref.get(demandCwdsRef);
+              if (demandCwds.size === 0) return { interval, readExit: null };
+              const shouldRun =
+                needsInitialRefresh ||
+                (yield* Effect.forEach(
+                  [...demandCwds.keys()],
+                  (demandCwd) =>
+                    backgroundPolicy.shouldRunScopeWork({
+                      type: "vcs-status",
+                      cwd: demandCwd,
+                    }),
+                  { concurrency: "unbounded" },
+                )).some(Boolean);
+              if (!shouldRun) return { interval, readExit: null };
+              const options = {
+                refreshUpstream: !Duration.isZero(pollInterval),
+                policyCwds: [...demandCwds.keys()],
+                inputsAtLocalRead: inputsAtLocalReadRef,
+                backgroundDemand: demandCwdsRef,
+              };
+              const readExit = yield* readRemoteStatus(cwd, options, true).pipe(Effect.exit);
+              return { interval, readExit, options };
+            }),
+          );
+          const { interval, readExit } = admitted;
+          if (readExit === null) return { interval, exit: null };
+          if (Exit.isFailure(readExit)) return { interval, exit: Exit.failCause(readExit.cause) };
+          const exit = yield* finishRemoteStatus(cwd, readExit.value, admitted.options).pipe(
+            Effect.exit,
+          );
+          return { interval, exit };
+        }),
+      );
+      if (exit === null) return effectiveInterval;
       const changes = activity.changes;
       if (Exit.isSuccess(exit)) {
         yield* Ref.set(needsInitialRefreshRef, false);
@@ -1050,7 +1165,7 @@ export const make = Effect.gen(function* () {
           ticks: 0,
           activity: changes,
         });
-        return activeInterval;
+        return effectiveInterval;
       }
       yield* Ref.set(idleRef, { streak: 0, ticks: 0, activity: changes });
 
@@ -1063,7 +1178,7 @@ export const make = Effect.gen(function* () {
         consecutiveFailuresRef,
         (count) => count + 1,
       );
-      const nextDelay = remoteRefreshFailureDelay(consecutiveFailures, activeInterval);
+      const nextDelay = remoteRefreshFailureDelay(consecutiveFailures, effectiveInterval);
       yield* Effect.logWarning("VCS remote status refresh failed", {
         cwdLength: cwd.length,
         ...remoteRefreshFailureDiagnostics(exit.cause),
