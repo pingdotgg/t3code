@@ -1,5 +1,7 @@
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import packageJson from "../../package.json" with { type: "json" };
@@ -7,6 +9,7 @@ import { BUILD_MIGRATION_HEAD, recordedMigrations } from "../persistence/databas
 import { skippedV2Migrations } from "../persistence/Migrations.ts";
 import { reconciledV2PreviewHistory } from "../persistence/reconcileV2PreviewMigration.ts";
 import type * as ProcessRunner from "../processRunner.ts";
+import { bootServiceUnitPath } from "./bootService.ts";
 import {
   pinnedRuntimeCommand,
   PinnedRuntimeInstallError,
@@ -14,13 +17,20 @@ import {
   PinnedRuntimePreflightBlockedError,
 } from "./pinnedRuntime.ts";
 import {
+  compareExactServiceVersions,
+  decodeServiceUnit,
+  isExactServiceVersion,
   isSupportedLauncherProtocol,
   SERVICE_LAUNCHER_PROTOCOL,
+  serviceUnitProgramOf,
   type SupportedLauncherProtocol,
 } from "./serviceProtocol.ts";
 
 // A staged runtime's cold start can take over a minute on a loaded, swapping host.
 const PREFLIGHT_TIMEOUT = Duration.minutes(3);
+// Protocol-3 launchers from before this release roll back a trial that is not prepared
+// within 2 minutes; later ones allow 30.
+const FIRST_LAUNCHER_WITH_LONG_TRIAL_DEADLINE = "0.0.46-nightly.20261014.3105";
 const decodePreflightJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 
 export type ServicePreflightResult =
@@ -39,6 +49,8 @@ export type ServicePreflightResult =
 export function runServicePreflight(input: {
   readonly databasePath: string;
   readonly launcherProtocol: number;
+  /** The runtime the installed service starts its launcher from, when a launcher runs this. */
+  readonly launcherVersion?: string | undefined;
   readonly version?: string;
 }): ServicePreflightResult {
   const version = input.version ?? packageJson.version;
@@ -89,8 +101,43 @@ export function runServicePreflight(input: {
     };
   }
 
+  const { launcherVersion } = input;
+  if (
+    launcherProtocol === 3 &&
+    launcherVersion !== undefined &&
+    isExactServiceVersion(launcherVersion) &&
+    compareExactServiceVersions(launcherVersion, FIRST_LAUNCHER_WITH_LONG_TRIAL_DEADLINE) < 0 &&
+    Math.max(0, ...recorded.map(({ id }) => id)) < BUILD_MIGRATION_HEAD
+  ) {
+    return {
+      status: "blocked",
+      version,
+      reason: [
+        `The background service still runs the service launcher from t3@${launcherVersion}, which rolls an update back if it is not ready within 2 minutes.`,
+        `t3@${version} has database migrations to run, and they can take longer than that.`,
+        "On the server machine, run `t3 update --yes` once: it restarts the service on a current launcher, and later updates from the app get 30 minutes.",
+      ].join(" "),
+    };
+  }
+
   return { status: "ready", version, launcherProtocol };
 }
+
+/** The version of the launcher runtime the installed service definition starts. A remote update
+    never replaces it. */
+export const installedLauncherVersion = Effect.fn(
+  "cloud.service_preflight.installed_launcher_version",
+)(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const unitPath = yield* bootServiceUnitPath();
+  if (unitPath === undefined) return undefined;
+  const program = yield* fs.readFile(unitPath).pipe(
+    Effect.map((bytes) => serviceUnitProgramOf(decodeServiceUnit(bytes))),
+    Effect.orElseSucceed(() => undefined),
+  );
+  return program === undefined ? undefined : path.basename(path.dirname(program));
+});
 
 function decodeServicePreflightResult(
   value: unknown,
