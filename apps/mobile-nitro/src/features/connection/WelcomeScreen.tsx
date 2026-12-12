@@ -1,7 +1,7 @@
 import { msg } from "gt-i18n";
 import { ScrollView, ScrollViewContent, Text, useRootContext, View } from "nitro-ui-renderer";
 
-import { WelcomeArt } from "./WelcomeArt.tsx";
+import { WelcomeIntro } from "./WelcomeIntro.tsx";
 import { useMessages } from "../../i18n/messages.ts";
 import { useViewControllerSize } from "../../navigation/createSheetStackNavigator.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -47,18 +47,8 @@ export function WelcomeScreen(props: {
           paddingBottom: insets.bottom + 24,
         }}
       >
-        <WelcomeArt
+        <WelcomeIntro
           width={Math.min(artWidth, (Math.max(140, availableHeight - 322) * 640) / 380)}
-        />
-        <View
-          layout={{
-            width: "100%",
-            maxWidth: 432,
-            marginTop: 16,
-            alignItems: "center",
-            paddingLeft: 24,
-            paddingRight: 24,
-          }}
         >
           <Text
             fontSize={32}
@@ -108,7 +98,7 @@ export function WelcomeScreen(props: {
               <View layout={{ height: 1 }} style={{ background: "#626168" }} />
             </View>
           </Pressable>
-        </View>
+        </WelcomeIntro>
       </ScrollViewContent>
     </ScrollView>
   );

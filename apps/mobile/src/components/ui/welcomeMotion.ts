@@ -15,6 +15,8 @@ const lights = [
   [1, 1.4, 1.28],
 ] as const;
 export const duration = 2200;
+// Missing artwork must never keep sign-in hidden.
+export const maxLoadWait = 1000;
 export const layers = [
   { name: "horizon", width: 640, height: 380 },
   { name: "orbits", width: 640, height: 270 },
@@ -36,6 +38,11 @@ function smooth(t: number) {
 function ease(t: number) {
   "worklet";
   return 1 - (1 - t) ** 3;
+}
+
+export function contentOpacity(ms: number) {
+  "worklet";
+  return smooth(step(ms, 240, 440));
 }
 
 export function motion(layer: Layer, ms: number) {

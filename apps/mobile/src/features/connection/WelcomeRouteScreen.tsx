@@ -1,15 +1,15 @@
-import { WelcomeArt } from "./WelcomeArt";
 import { useAuth } from "@clerk/expo";
 import { useAtomValue } from "@effect/atom-react";
 import { useIsFocused, useNavigation } from "@react-navigation/native";
 import { useGT } from "gt-react-native";
 import { useEffect } from "react";
-import { Pressable, StatusBar, useWindowDimensions, View } from "react-native";
+import { Pressable, StatusBar, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
+import { WelcomeIntro } from "../../components/ui/WelcomeIntro";
 import { resetRootStack } from "../../lib/root-stack-reset";
 import { environmentCatalog } from "../../connection/catalog";
 
@@ -17,8 +17,6 @@ export function WelcomeRouteScreen() {
   const gt = useGT();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
-  const { width, height } = useWindowDimensions();
-  const availableHeight = height - insets.top - insets.bottom;
   const signIn = gt`Sign in to ${{ product: "T3 Connect" }}`;
   const pair = gt`Connect locally instead`;
   const focused = useIsFocused();
@@ -65,17 +63,7 @@ export function WelcomeRouteScreen() {
           paddingRight: insets.right,
         }}
       >
-        <WelcomeArt
-          width={Math.max(
-            0,
-            Math.min(
-              width - insets.left - insets.right,
-              600,
-              (Math.max(140, availableHeight - 322) * 640) / 380,
-            ),
-          )}
-        />
-        <View className="mt-4 w-full max-w-[432px] items-center px-6">
+        <WelcomeIntro>
           <Text
             accessibilityRole="header"
             className="text-center font-t3-bold text-white"
@@ -114,7 +102,7 @@ export function WelcomeRouteScreen() {
               {pair}
             </Text>
           </Pressable>
-        </View>
+        </WelcomeIntro>
       </ScreenScrollView>
     </View>
   );
