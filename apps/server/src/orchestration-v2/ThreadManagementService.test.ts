@@ -177,6 +177,41 @@ it.effect(
 );
 
 it.effect(
+  "the dispatch chokepoint refuses a provider.switch to a project-disabled instance before reaching the orchestrator",
+  () => {
+    const projectId = ProjectId.make("project:thread-management:chokepoint");
+    const instanceId = ProviderInstanceId.make("codex_work");
+    const dispatched: Array<string> = [];
+    const layerTest = layerDispatchChokepointTest(
+      ServerSettings.layerTest({
+        providerInstances: { [instanceId]: { driver: "codex", enabled: true } },
+        projectSettingsOverrides: {
+          [projectId]: { providerInstances: { [instanceId]: { enabled: false } } },
+        },
+      }),
+    )(dispatched);
+
+    return Effect.gen(function* () {
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const error = yield* Effect.flip(
+        threads.dispatch({
+          type: "provider.switch",
+          commandId: CommandId.make("command:thread-management:chokepoint-switch"),
+          threadId: ThreadId.make("thread:thread-management:chokepoint"),
+          modelSelection: { instanceId, model: "test" },
+        }),
+      );
+
+      expect(error).toBeInstanceOf(
+        ThreadManagementService.ThreadManagementProviderInstanceDisabledError,
+      );
+      expect(error).toMatchObject({ projectId, instanceId });
+      expect(dispatched).toEqual([]);
+    }).pipe(Effect.provide(layerTest));
+  },
+);
+
+it.effect(
   "a replay of an already-accepted command id dispatches despite the instance now being disabled",
   () => {
     const projectId = ProjectId.make("project:thread-management:chokepoint");

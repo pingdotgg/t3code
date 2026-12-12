@@ -815,6 +815,7 @@ const make = Effect.gen(function* () {
                 }),
               ),
             );
+      case "provider.switch":
       case "message.dispatch":
         return orchestrator.getThreadRecords(command.threadId, []).pipe(
           Effect.flatMap((projection) =>
