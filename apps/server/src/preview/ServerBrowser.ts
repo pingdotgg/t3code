@@ -503,6 +503,8 @@ interface ServerTab {
   readonly actionTimeline: Array<PreviewAutomationActionEvent>;
   readonly control: SessionControl;
   agentOperating: boolean;
+  /** A human released this tab; attaching a viewer leaves it to the agent until they take it back. */
+  humanReleased: boolean;
   fileChooserIntercepted: boolean;
   readonly onFileChooser: (chooser: FileChooser) => void;
 
@@ -1437,6 +1439,7 @@ const make = Effect.gen(function* () {
       actionTimeline: [],
       control,
       agentOperating: false,
+      humanReleased: false,
       fileChooserIntercepted: false,
       onFileChooser: (chooser) => {
         pendingFileChooserOffer = pendingFileChooserOffer
@@ -3960,7 +3963,12 @@ const make = Effect.gen(function* () {
           reportLiveTabs();
         }),
     );
-    if (input.canOperate && tab.control.agentId === null && tab.control.controller === null) {
+    if (
+      input.canOperate &&
+      tab.control.agentId === null &&
+      tab.control.controller === null &&
+      !tab.humanReleased
+    ) {
       yield* Effect.promise(() => tab.control.take(viewer.id));
     }
     broadcastControl(tab);
@@ -4105,6 +4113,7 @@ const make = Effect.gen(function* () {
               const taking = tab.control.take(viewer.id);
               broadcastControl(tab);
               await taking;
+              tab.humanReleased = false;
               pushFileChooser(tab);
             } else if (message.type === "releaseControl") {
               const releasing = tab.control.release(viewer.id, async () => {
@@ -4113,6 +4122,7 @@ const make = Effect.gen(function* () {
                 // The released viewer's size no longer applies to a hidden desktop tab.
                 if (tab.desktop && !tab.closing) await applySetting(tab, tab.setting);
               });
+              if (tab.control.controller === null) tab.humanReleased = true;
               broadcastControl(tab);
               await releasing;
             } else if (
