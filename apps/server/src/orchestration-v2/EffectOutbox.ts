@@ -19,6 +19,7 @@ import {
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import { routineSpan } from "@t3tools/shared/routineSpan";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -584,7 +585,9 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         },
         Effect.mapError((cause) => new EffectOutboxError({ operation: "cancel-unsettled", cause })),
       ),
-      signalCancellations: Effect.fn("EffectOutbox.signalCancellations")(function* (effectIds) {
+      signalCancellations: Effect.fn("EffectOutbox.signalCancellations", {
+        attributes: routineSpan,
+      })(function* (effectIds) {
         yield* Effect.forEach(
           effectIds,
           (effectId) => {
