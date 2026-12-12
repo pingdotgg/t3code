@@ -35,6 +35,7 @@ export class HandoffImport extends Context.Service<
         readonly branch: string | null;
         readonly tip: string;
         readonly snapshot: string;
+        readonly leftOut?: ReadonlyArray<string> | undefined;
       };
     }) => Effect.Effect<
       ThreadImportService.ImportedWorkspace,
@@ -164,6 +165,7 @@ const make = Effect.gen(function* () {
       return {
         worktreePath,
         branch: applied.branch,
+        ...(input.bundle.leftOut === undefined ? {} : { leftOut: input.bundle.leftOut }),
         undo: applied.undo,
       } satisfies ThreadImportService.ImportedWorkspace;
     }).pipe(

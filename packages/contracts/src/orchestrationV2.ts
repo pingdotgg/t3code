@@ -161,6 +161,13 @@ export const OrchestrationV2HandoffLink = Schema.Struct({
 });
 export type OrchestrationV2HandoffLink = typeof OrchestrationV2HandoffLink.Type;
 
+/** The first 20 paths of the nested repositories a move here left on its source machine. */
+export const OrchestrationV2ThreadLeftOut = Schema.Struct({
+  paths: Schema.Array(TrimmedNonEmptyString),
+  total: NonNegativeInt,
+});
+export type OrchestrationV2ThreadLeftOut = typeof OrchestrationV2ThreadLeftOut.Type;
+
 /** The thread this one was handed off from: a fresh thread started from a handoff file written there. */
 export const OrchestrationV2HandedOffFrom = Schema.Struct({
   ...OrchestrationV2HandoffLink.fields,
@@ -579,6 +586,7 @@ export const OrchestrationV2AppThread = Schema.Struct({
   delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
   handedOffFrom: Schema.optional(OrchestrationV2HandedOffFrom),
   handedOffTo: Schema.optional(OrchestrationV2HandoffLink),
+  handoffLeftOut: Schema.optional(OrchestrationV2ThreadLeftOut),
   workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin),
   handoff: Schema.optional(OrchestrationV2ThreadHandoff),
   lineage: OrchestrationV2AppThreadLineage,
@@ -2599,6 +2607,7 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
   handedOffFrom: Schema.optional(OrchestrationV2HandedOffFrom),
   handedOffTo: Schema.optional(OrchestrationV2HandoffLink),
+  handoffLeftOut: Schema.optional(OrchestrationV2ThreadLeftOut),
   workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin),
   handoff: Schema.optional(OrchestrationV2ThreadHandoff),
   latestRunId: Schema.NullOr(RunId),

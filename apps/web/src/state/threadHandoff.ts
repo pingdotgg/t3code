@@ -41,3 +41,8 @@ export const dismissedThreadHandoffsAtom = Atom.make<ReadonlySet<string>>(new Se
   Atom.keepAlive,
   Atom.withLabel("thread-handoff:dismissed"),
 );
+
+export const dismissedLeftOutNoticesAtom = Atom.make<ReadonlySet<string>>(new Set<string>()).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("thread-handoff:dismissed-left-out"),
+);

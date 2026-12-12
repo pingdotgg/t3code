@@ -15,6 +15,7 @@ import {
   type OrchestrationV2ProviderThread,
   type OrchestrationV2TurnItem,
   type OrchestrationV2ThreadHistoryPage,
+  OrchestrationV2ThreadShellJson,
   type OrchestrationV2ThreadShellSnapshot,
   NodeId,
   PlanId,
@@ -47,6 +48,7 @@ import * as Statement from "effect/sql/Statement";
 import { projectThreadAwarenessV2 } from "@t3tools/shared/agentAwareness";
 import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
 
+import { presentThreadShell } from "../../../../packages/client-runtime/src/state/models.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -86,6 +88,8 @@ const modelSelection = {
 const driver = ProviderDriverKind.make("codex");
 const providerInstanceId = modelSelection.instanceId;
 const encodeUnknownJsonString = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+const encodeThreadShellJson = Schema.encodeSync(OrchestrationV2ThreadShellJson);
+const decodeThreadShellJson = Schema.decodeUnknownSync(OrchestrationV2ThreadShellJson);
 
 const traceSqlStatements = () => {
   const statements: Array<string> = [];
@@ -2861,7 +2865,19 @@ it.effect("SQL projection keeps background thread updates out of updatedAt", () 
   backgroundThreadUpdatesKeepTimestamp.pipe(Effect.provide(layerTest)),
 );
 
-it.effect("exposes both handoff links in shell and awareness snapshots", () =>
+it.effect.each([
+  {
+    description: "with a left-out list",
+    handoffLeftOut: {
+      paths: Array.from(
+        { length: 20 },
+        (_, index) => `vendor/repo-${String(index + 1).padStart(2, "0")}`,
+      ),
+      total: 25,
+    },
+  },
+  { description: "from an older thread", handoffLeftOut: undefined },
+])("projects handoff links and left-out paths $description", ({ handoffLeftOut }) =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;
     const createdAt = yield* DateTime.now;
@@ -2900,6 +2916,7 @@ it.effect("exposes both handoff links in shell and awareness snapshots", () =>
       settledAt: null,
       lastVisitedAt: null,
       deletedAt: null,
+      ...(handoffLeftOut === undefined ? {} : { handoffLeftOut }),
     } as const;
     yield* store.apply({
       id: EventId.make("event:handoff-projection:created"),
@@ -2926,6 +2943,17 @@ it.effect("exposes both handoff links in shell and awareness snapshots", () =>
       assert.deepPropertyVal(shell, "handedOffFrom", handedOffFrom);
       assert.deepPropertyVal(shell, "handedOffTo", handedOffTo);
     }
+    for (const shell of [listed, projected]) {
+      if (handoffLeftOut === undefined) {
+        assert.notProperty(shell, "handoffLeftOut");
+      } else {
+        assert.deepPropertyVal(shell, "handoffLeftOut", handoffLeftOut);
+      }
+    }
+    const wireShell = encodeThreadShellJson(projected);
+    const decoded = decodeThreadShellJson(wireShell);
+    const client = presentThreadShell(EnvironmentId.make("environment:destination"), decoded);
+    assert.deepPropertyVal(client, "handoffLeftOut", handoffLeftOut ?? null);
   }).pipe(Effect.provide(layerTest)),
 );
 

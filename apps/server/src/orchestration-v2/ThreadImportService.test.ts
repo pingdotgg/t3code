@@ -7,6 +7,7 @@ import {
   type OrchestrationV2AppThread,
   type OrchestrationV2ServerCommand,
   OrchestratorMcpFailure,
+  OrchestratorMcpThreadImportInput,
   ProjectId,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   ProviderInstanceId,
@@ -21,6 +22,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
 
 import * as ServerConfig from "../config.ts";
 import * as HandoffImport from "../peer/handoff/HandoffImport.ts";
@@ -207,6 +209,7 @@ it.effect("an import writes the conversation as imported history, once", () =>
       const projection = yield* projections.getThreadProjection(first.threadId);
       assert.equal(projection.thread.historyOrigin, "v1_import");
       assert.deepEqual(projection.thread.linkOrigin, request.linkOrigin);
+      assert.notProperty(projection.thread, "handoffLeftOut");
       assert.deepEqual(
         projection.messages.map((message) => [message.role, message.text, message.runId]),
         history.map((message) => [message.role, message.text, null]),
@@ -276,6 +279,149 @@ const bundle = {
   tip: "a".repeat(40),
   snapshot: "b".repeat(40),
 };
+
+const decodeImport = Schema.decodeUnknownSync(OrchestratorMcpThreadImportInput);
+const wireLimitPaths = Array.from({ length: 10_000 }, (_, index) => `vendor/repo-${index}`);
+
+it.each([
+  { description: "an empty list", leftOut: [], paths: [] },
+  {
+    description: "paths with surrounding whitespace",
+    leftOut: [" vendor/first ", "vendor/second"],
+    paths: ["vendor/first", "vendor/second"],
+  },
+  { description: "10,000 paths", leftOut: wireLimitPaths, paths: wireLimitPaths },
+])("the import wire preserves $description", ({ leftOut, paths }) => {
+  const decoded = decodeImport({ ...request, bundle: { ...bundle, leftOut } });
+  assert.deepEqual(decoded.bundle, { ...bundle, leftOut: paths });
+});
+
+it.each([
+  { description: "10,001 paths", leftOut: [...wireLimitPaths, "vendor/extra"] },
+  { description: "null", leftOut: null },
+  { description: "a scalar", leftOut: "vendor/repo" },
+  { description: "a non-string entry", leftOut: [42] },
+  { description: "an empty path", leftOut: [""] },
+  { description: "a blank path", leftOut: ["  "] },
+])("the import wire rejects $description", ({ leftOut }) => {
+  assert.throws(() => decodeImport({ ...request, bundle: { ...bundle, leftOut } }), /leftOut/);
+});
+
+const firstTwentyPaths = Array.from(
+  { length: 20 },
+  (_, index) => `vendor/repo-${String(index + 1).padStart(2, "0")}`,
+);
+
+it.effect.each([
+  {
+    description: "one path",
+    leftOut: ["vendor/only"],
+    expected: { paths: ["vendor/only"], total: 1 },
+  },
+  {
+    description: "two unsorted paths",
+    leftOut: ["vendor/zebra", "vendor/apple"],
+    expected: { paths: ["vendor/apple", "vendor/zebra"], total: 2 },
+  },
+  {
+    description: "exactly twenty paths",
+    leftOut: firstTwentyPaths.toReversed(),
+    expected: { paths: firstTwentyPaths, total: 20 },
+  },
+  {
+    description: "twenty-one paths",
+    leftOut: ["vendor/repo-21", ...firstTwentyPaths.toReversed()],
+    expected: { paths: firstTwentyPaths, total: 21 },
+  },
+  {
+    description: "twenty-five paths",
+    leftOut: [
+      "vendor/repo-25",
+      "vendor/repo-24",
+      "vendor/repo-23",
+      "vendor/repo-22",
+      "vendor/repo-21",
+      ...firstTwentyPaths.toReversed(),
+    ],
+    expected: { paths: firstTwentyPaths, total: 25 },
+  },
+  { description: "an empty workspace list", leftOut: [], expected: undefined },
+  { description: "an older peer's bundle", leftOut: undefined, expected: undefined },
+])(
+  "a new imported thread stores the expected left-out list for $description",
+  ({ leftOut, expected }) =>
+    Effect.gen(function* () {
+      const dispatched = yield* Ref.make<ReadonlyArray<Command>>([]);
+      yield* Effect.gen(function* () {
+        const imports = yield* ThreadImportService.ThreadImportService;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const workspace = Effect.succeed({
+          worktreePath: "/worktrees/app/incoming",
+          branch: "fix/login",
+          undo: Effect.void,
+          ...(leftOut === undefined ? {} : { leftOut }),
+        });
+
+        const decoded = decodeImport({ ...request, bundle });
+        assert.deepEqual(decoded.bundle, bundle);
+        const landed = yield* imports.importThread({
+          ...request,
+          bundle: decoded.bundle,
+          workspace,
+        });
+        const projection = yield* projections.getThreadProjection(landed.threadId);
+        assert.equal(projection.thread.title, request.title);
+        assert.equal(projection.thread.branch, "fix/login");
+        assert.equal(projection.thread.worktreePath, "/worktrees/app/incoming");
+        assert.deepEqual(projection.thread.linkOrigin, request.linkOrigin);
+        if (expected === undefined) {
+          assert.notProperty(projection.thread, "handoffLeftOut");
+        } else {
+          assert.deepPropertyVal(projection.thread, "handoffLeftOut", expected);
+        }
+      }).pipe(Effect.provide(layerFor(dispatched)));
+    }),
+);
+
+it.effect("concurrent imports and later retries keep the first workspace's left-out list", () =>
+  Effect.gen(function* () {
+    const dispatched = yield* Ref.make<ReadonlyArray<Command>>([]);
+    const prepared = yield* Ref.make(0);
+    yield* Effect.gen(function* () {
+      const imports = yield* ThreadImportService.ThreadImportService;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const workspace = (path: string) =>
+        Ref.update(prepared, (count) => count + 1).pipe(
+          Effect.as({
+            worktreePath: "/worktrees/app/incoming",
+            branch: "fix/login",
+            leftOut: [path],
+            undo: Effect.void,
+          }),
+        );
+      const firstRequest = { ...request, bundle, workspace: workspace("vendor/first") };
+      const [first, concurrent] = yield* Effect.all(
+        [imports.importThread(firstRequest), imports.importThread(firstRequest)],
+        { concurrency: 2 },
+      );
+      assert.equal(concurrent.threadId, first.threadId);
+      assert.deepEqual([first.created, concurrent.created].sort(), [false, true]);
+      const retried = yield* imports.importThread({
+        ...firstRequest,
+        workspace: workspace("vendor/later"),
+      });
+      assert.equal(retried.threadId, first.threadId);
+      assert.isFalse(retried.created);
+      assert.equal(yield* Ref.get(prepared), 1);
+      const projection = yield* projections.getThreadProjection(first.threadId);
+      assert.deepPropertyVal(projection.thread, "handoffLeftOut", {
+        paths: ["vendor/first"],
+        total: 1,
+      });
+    }).pipe(Effect.provide(layerFor(dispatched)));
+  }),
+);
+
 const boxWork = [
   ...history,
   {
@@ -420,7 +566,9 @@ it.effect("a thread moved back by the thread it became continues as itself, once
       const imports = yield* ThreadImportService.ThreadImportService;
       const projections = yield* ProjectionStore.ProjectionStoreV2;
       yield* writeDepartedThread();
-      const workspace = recordingWorkspace(seen);
+      const workspace = recordingWorkspace(seen).pipe(
+        Effect.map((checkout) => ({ ...checkout, leftOut: ["vendor/on-the-box"] })),
+      );
 
       const returned = yield* imports.importThread({ ...returnRequest, bundle, workspace });
       assert.deepEqual(returned, {
@@ -436,6 +584,8 @@ it.effect("a thread moved back by the thread it became continues as itself, once
         ),
         [originalId],
       );
+      const projection = yield* projections.getThreadProjection(originalId);
+      assert.notProperty(projection.thread, "handoffLeftOut");
       // Its checkout is updated where it is, against the snapshot it left.
       assert.deepEqual(yield* Ref.get(seen), [
         { _tag: "InPlace", worktreePath: originalCheckout, departureHandoffId: "departure-1" },
@@ -603,7 +753,9 @@ it.effect.each([
         const imports = yield* ThreadImportService.ThreadImportService;
         const projections = yield* ProjectionStore.ProjectionStoreV2;
         yield* writeDepartedThread();
-        const workspace = recordingWorkspace(seen, true);
+        const workspace = recordingWorkspace(seen, true).pipe(
+          Effect.map((checkout) => ({ ...checkout, leftOut: ["vendor/on-the-box"] })),
+        );
 
         const landed = yield* imports.importThread({ ...returnRequest, bundle, workspace });
         assert.notEqual(landed.threadId, originalId);
@@ -613,6 +765,10 @@ it.effect.each([
         assert.equal(fresh?._tag === "FreshBranch" ? fresh.branch : "", "fix/login-abcdef01");
         const projection = yield* projections.getThreadProjection(landed.threadId);
         assert.equal(projection.thread.branch, "fix/login-abcdef01");
+        assert.deepPropertyVal(projection.thread, "handoffLeftOut", {
+          paths: ["vendor/on-the-box"],
+          total: 1,
+        });
         const reason = projection.messages.at(-1)?.text ?? "";
         assert.include(reason, originalCheckout);
         assert.include(reason, why);

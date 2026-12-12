@@ -1,4 +1,4 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtom, useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   threadAwaitsAdoption,
@@ -10,15 +10,16 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { Navigate, useNavigate } from "@tanstack/react-router";
-import { msg, useGT } from "gt-react";
+import { msg, T, useGT, useLocale, Var } from "gt-react";
 import { ArrowUpRightIcon, MonitorUpIcon, TriangleAlertIcon } from "lucide-react";
-import { useState } from "react";
+import { useId, useState } from "react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useConnectedEnvironmentIds } from "~/state/environments";
 import {
   canMoveThreadsAtom,
+  dismissedLeftOutNoticesAtom,
   dismissedThreadHandoffsAtom,
   openThreadHandoffDialog,
   threadHandoffEnvironment,
@@ -26,13 +27,78 @@ import {
 import { useAtomCommand } from "~/state/use-atom-command";
 import { linkedThreadRouteParams } from "../../linkedThreadSurface";
 import { buildThreadRouteParams } from "../../threadRoutes";
-import { Button } from "../ui/button";
+import { Button, InlineButton } from "../ui/button";
+import { MiddleTruncate } from "../ui/middle-truncate";
 import { stackedThreadToast, toastManager } from "../ui/toast";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 
 type HandoffShell = Pick<EnvironmentThreadShell, "environmentId" | "id" | "handoff"> & {
   readonly linkOrigin?: EnvironmentThreadShell["linkOrigin"];
+  readonly handoffLeftOut?: EnvironmentThreadShell["handoffLeftOut"];
 };
+
+const INLINE_LEFT_OUT_PATHS = 3;
+
+function LeftOutDescription({
+  paths,
+  total,
+}: NonNullable<EnvironmentThreadShell["handoffLeftOut"]>) {
+  const gt = useGT();
+  const locale = useLocale();
+  const tooltipId = useId();
+
+  if (total > INLINE_LEFT_OUT_PATHS) {
+    const [first, second, third] = paths
+      .slice(0, INLINE_LEFT_OUT_PATHS)
+      .map((path) => <MiddleTruncate key={path} value={path} />);
+    const more = (
+      <Tooltip>
+        <TooltipTrigger aria-describedby={tooltipId} render={<InlineButton tone="muted" />}>
+          {gt("and {count} more", { count: total - INLINE_LEFT_OUT_PATHS })}
+        </TooltipTrigger>
+        <TooltipPopup id={tooltipId} role="tooltip">
+          <ul>
+            {paths.map((path) => (
+              <li key={path}>
+                <MiddleTruncate value={path} />
+              </li>
+            ))}
+          </ul>
+        </TooltipPopup>
+      </Tooltip>
+    );
+    return (
+      <T>
+        Left out <Var>{first}</Var>, <Var>{second}</Var>, <Var>{third}</Var>, <Var>{more}</Var>:
+        each has its own Git history.
+      </T>
+    );
+  }
+
+  if (paths.length === 1) {
+    return (
+      <T>
+        Left out{" "}
+        <Var>
+          <MiddleTruncate value={paths[0]!} />
+        </Var>
+        : it has its own Git history.
+      </T>
+    );
+  }
+
+  const pathList = new Intl.ListFormat(locale)
+    .formatToParts(paths)
+    .map(({ type, value }) =>
+      type === "element" ? <MiddleTruncate key={value} value={value} /> : value,
+    );
+  return (
+    <T>
+      Left out <Var>{pathList}</Var>: each has its own Git history.
+    </T>
+  );
+}
 
 /** Why the composer is closed while a thread moves away, or null when it is open. */
 export function threadHandoffSendBlockReason(
@@ -72,10 +138,6 @@ export function ThreadHandoffFollower({
   );
 }
 
-/**
- * The notice for a thread's move to a linked machine: waiting (with a way to keep it here),
- * under way, moved (with a way to open it there), or failed (with a way to try again).
- */
 export function useThreadHandoffBannerItem(
   shell: HandoffShell | null | undefined,
 ): ComposerBannerStackItem | null {
@@ -87,6 +149,7 @@ export function useThreadHandoffBannerItem(
   const [cancelling, setCancelling] = useState(false);
   const connected = useConnectedEnvironmentIds();
   const dismissed = useAtomValue(dismissedThreadHandoffsAtom);
+  const [dismissedLeftOut, setDismissedLeftOut] = useAtom(dismissedLeftOutNoticesAtom);
   const canMove = useAtomValue(
     canMoveThreadsAtom(shell?.environmentId ?? ("" as HandoffShell["environmentId"])),
   );
@@ -139,7 +202,24 @@ export function useThreadHandoffBannerItem(
         : {}),
     };
   }
-  if (shell == null || handoff === null) return null;
+  if (shell == null) return null;
+  if (handoff === null) {
+    const leftOut = shell.handoffLeftOut;
+    const dismissalKey = `${shell.environmentId}:${shell.id}`;
+    if (!leftOut?.paths.length || dismissedLeftOut.has(dismissalKey)) return null;
+    const machine = shell.linkOrigin?.label;
+    return {
+      id: `thread-handoff:${shell.id}:left-out`,
+      variant: "info",
+      icon: <MonitorUpIcon />,
+      title: machine
+        ? gt("Moved here from {machine}", { machine })
+        : gt("Moved here from another machine"),
+      description: <LeftOutDescription paths={leftOut.paths} total={leftOut.total} />,
+      dismissLabel: gt("Dismiss"),
+      onDismiss: () => setDismissedLeftOut((current) => new Set([...current, dismissalKey])),
+    };
+  }
   const id = `thread-handoff:${shell.id}:${handoff.handoffId}:${handoff.state}`;
   const icon = <MonitorUpIcon />;
   const machine = handoff.label;
