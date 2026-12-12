@@ -211,7 +211,10 @@ export const CodexDriver: ProviderDriver<
       !config.homePath.trim() && environmentHome?.trim()
         ? { ...config, homePath: environmentHome }
         : config;
-    const homeLayout = yield* resolveCodexHomeLayout(homeConfig);
+    const homeLayout = yield* resolveCodexHomeLayout({
+      ...homeConfig,
+      launchArgs: resolveCodexLaunchArgs(homeConfig.launchArgs, processEnv),
+    });
     const continuationIdentity = codexContinuationIdentity(homeLayout);
     const stampInstance = withInstanceIdentity({
       instanceId,
