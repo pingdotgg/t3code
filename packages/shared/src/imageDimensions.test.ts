@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { readImageDimensions } from "./imageDimensions.ts";
+import { IMAGE_DIMENSIONS_HEADER_BYTES, readImageDimensions } from "./imageDimensions.ts";
 
 function bytes(...parts: ReadonlyArray<number | string | ReadonlyArray<number>>): Uint8Array {
   const out: number[] = [];
@@ -15,6 +15,10 @@ function bytes(...parts: ReadonlyArray<number | string | ReadonlyArray<number>>)
 const u32 = (n: number) => [(n >>> 24) & 0xff, (n >>> 16) & 0xff, (n >>> 8) & 0xff, n & 0xff];
 const u16 = (n: number) => [(n >>> 8) & 0xff, n & 0xff];
 const u16le = (n: number) => [n & 0xff, (n >>> 8) & 0xff];
+const rotatedWebp = Buffer.from(
+  "UklGRnYAAABXRUJQVlA4WAoAAAAIAAAAAgAAAQAAVlA4IDAAAADQAQCdASoDAAIAAgA0JaACdLoB+AADsAD+8MQL/yC5YXXI1/8gP+QH/ID/+PIAAABFWElGIAAAAEV4aWYAAElJKgAIAAAAAQASAQMAAQAAAAYAAAAAAAAA",
+  "base64",
+);
 
 describe("readImageDimensions", () => {
   it("reads a PNG IHDR", () => {
@@ -121,5 +125,55 @@ describe("readImageDimensions", () => {
         ]),
       ),
     ).toEqual({ width: 800, height: 600 });
+  });
+
+  it("reads the displayed WebP dimensions from EXIF", () => {
+    expect(readImageDimensions(rotatedWebp)).toEqual({ width: 2, height: 3 });
+  });
+
+  it("reads WebP EXIF with bare TIFF after an odd-sized chunk", () => {
+    const exif = rotatedWebp.indexOf("EXIF");
+    const image = Buffer.concat([
+      rotatedWebp.subarray(0, exif),
+      bytes("JUNK", [1, 0, 0, 0, 42, 0], "EXIF", [26, 0, 0, 0]),
+      rotatedWebp.subarray(exif + 14),
+    ]);
+    image.writeUInt32LE(image.length - 8, 4);
+    expect(readImageDimensions(image)).toEqual({ width: 2, height: 3 });
+  });
+
+  it("reads WebP EXIF beyond the header sample in a full buffer", () => {
+    const exif = rotatedWebp.indexOf("EXIF");
+    const chunk = Buffer.alloc(8 + IMAGE_DIMENSIONS_HEADER_BYTES);
+    chunk.write("JUNK");
+    chunk.writeUInt32LE(IMAGE_DIMENSIONS_HEADER_BYTES, 4);
+    const image = Buffer.concat([rotatedWebp.subarray(0, exif), chunk, rotatedWebp.subarray(exif)]);
+    image.writeUInt32LE(image.length - 8, 4);
+    expect(readImageDimensions(image)).toEqual({ width: 2, height: 3 });
+    expect(readImageDimensions(image.subarray(0, IMAGE_DIMENSIONS_HEADER_BYTES))).toEqual({
+      width: 3,
+      height: 2,
+    });
+  });
+
+  it("reads an odd-sized final WebP EXIF payload without its pad byte", () => {
+    const image = Buffer.concat([rotatedWebp, Buffer.alloc(1)]);
+    const sizeOffset = image.indexOf("EXIF") + 4;
+    image.writeUInt32LE(image.readUInt32LE(sizeOffset) + 1, sizeOffset);
+    image.writeUInt32LE(image.length - 8, 4);
+    expect(readImageDimensions(image)).toEqual({ width: 2, height: 3 });
+  });
+
+  it("keeps WebP canvas dimensions without usable axis-swapping EXIF", () => {
+    const exif = rotatedWebp.indexOf("EXIF");
+    const upright = Buffer.from(rotatedWebp);
+    upright.writeUInt16LE(3, exif + 32);
+    const unflagged = Buffer.from(rotatedWebp);
+    unflagged[20] = 0;
+    const outsideRiff = Buffer.from(rotatedWebp);
+    outsideRiff.writeUInt32LE(exif - 8, 4);
+    for (const image of [upright, unflagged, outsideRiff, rotatedWebp.subarray(0, exif + 30)]) {
+      expect(readImageDimensions(image)).toEqual({ width: 3, height: 2 });
+    }
   });
 });

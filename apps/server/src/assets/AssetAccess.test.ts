@@ -386,6 +386,27 @@ describe("AssetAccess", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("signs workspace WebP previews with their displayed dimensions", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-media-webp-" });
+      const fileName = "rotated.webp";
+      yield* fs.writeFile(
+        path.join(workspaceRoot, fileName),
+        Buffer.from(
+          "UklGRnYAAABXRUJQVlA4WAoAAAAIAAAAAgAAAQAAVlA4IDAAAADQAQCdASoDAAIAAgA0JaACdLoB+AADsAD+8MQL/yC5YXXI1/8gP+QH/ID/+PIAAABFWElGIAAAAEV4aWYAAElJKgAIAAAAAQASAQMAAQAAAAYAAAAAAAAA",
+          "base64",
+        ),
+      );
+      const result = yield* issueAssetUrl({
+        resource: { _tag: "media-file", threadId: ThreadId.make("thread-1"), path: fileName },
+        workspaceRoot,
+      });
+      expect(result.imageDimensions).toEqual({ width: 2, height: 3 });
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("previews draft audio and video from relative workspace paths", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
