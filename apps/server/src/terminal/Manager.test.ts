@@ -1845,6 +1845,79 @@ it.layer(
     }),
   );
 
+  it.effect("saves a terminal closed at an idle prompt without the prompt, and keeps a draft", () =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager(5, {
+        subprocessInspector: () =>
+          Effect.succeed({ hasRunningSubprocess: false, childCommand: null, processIds: [] }),
+      });
+      const emit = Effect.fnUntraced(function* (index: number, data: string) {
+        const seen = yield* Deferred.make<void>();
+        const unsubscribe = yield* manager.subscribe((event) =>
+          event.type === "output" && event.data === data
+            ? Deferred.succeed(seen, undefined).pipe(Effect.asVoid)
+            : Effect.void,
+        );
+        ptyAdapter.processes[index]!.emitData(data);
+        yield* Deferred.await(seen);
+        unsubscribe();
+      });
+      const type = (data: string) =>
+        manager.write({ threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID, data });
+      // Captured from bash 5.2 with Ubuntu's default prompt, whose text follows the directory.
+      const prompt = (cwd: string) =>
+        `\u001b[?2004h\u001b]0;user@host: ${cwd}\u0007\u001b[01;32muser@host\u001b[00m:\u001b[01;34m${cwd}\u001b[00m$ `;
+      const ran = `${prompt("~")}echo HELLO_REPRO\r\n\u001b[?2004l\rHELLO_REPRO\r\n${prompt("~")}cd /tmp\r\n`;
+
+      yield* manager.open(openInput());
+      yield* emit(0, `${prompt("~")}echo HELLO_REPRO`);
+      yield* type("\r");
+      yield* emit(0, `\r\n\u001b[?2004l\rHELLO_REPRO\r\n${prompt("~")}cd /tmp`);
+      yield* type("\r");
+      yield* emit(0, `\r\n\u001b[?2004l\r${prompt("/tmp")}`);
+      // ConPTY turns focus reporting on, so a viewer reports focus at an idle prompt.
+      yield* type("\u001b[O");
+      yield* manager.closeIdle({ threadId: "thread-1" });
+      const reopened = yield* manager.open(openInput());
+      expect(reopened.history.split("\u001b[?1049h")[0]).toBe(ran);
+
+      // A draft that is the start of a command the old shell already ran is still a draft.
+      yield* emit(1, prompt("/tmp"));
+      yield* type("echo HELLO");
+      yield* emit(1, "echo HELLO");
+      yield* manager.closeIdle({ threadId: "thread-1" });
+      expect((yield* manager.open(openInput())).history).toContain(
+        `${prompt("/tmp")}echo HELLO\u001b[?1049h`,
+      );
+    }),
+  );
+
+  it("finds the idle prompt of each shell in the stream it really writes", () => {
+    const start = (submitted: string, rest: string) =>
+      TerminalManager.idlePromptStart(submitted + rest, rest.length) - submitted.length;
+    // Captured on Windows Server 2025 through ConPTY: Git for Windows bash, Windows
+    // PowerShell 5.1 and cmd, each after one command returned to its prompt.
+    const gitBash =
+      "\u001b[?2004l\r\nHELLO_REPRO\r\n\u001b[?2004h\u001b[32m\r\nuser@host \u001b[35mUCRT64 \u001b[33m~/repo \u001b[36m(main)\u001b[m\r\n$ \u001b]0;UCRT64:/c/repo\u0007";
+    const powershell = "\u001b[?25h\u001b[m\r\nHELLO_REPRO\r\nPS C:\\repo> ";
+    const cmd = "\r\n\u001b[?25lHELLO_REPRO\u001b[7;1HC:\\repo>\u001b[?25h";
+
+    expect(gitBash.slice(0, start("$ echo HELLO_REPRO", gitBash))).toBe(
+      "\u001b[?2004l\r\nHELLO_REPRO\r\n",
+    );
+    expect(powershell.slice(0, start("PS C:\\repo> echo HELLO_REPRO", powershell))).toBe(
+      "\u001b[?25h\u001b[m\r\nHELLO_REPRO\r\n",
+    );
+    expect(cmd.slice(0, start("C:\\repo>echo HELLO_REPRO", cmd))).toBe(
+      "\r\n\u001b[?25lHELLO_REPRO\u001b[7;1H",
+    );
+    // `read -p` runs inside bash with no child process: its question is output, not a prompt.
+    const reading = "\r\n\u001b[?2004l\rContinue? ";
+    expect(start("$ read -p 'Continue? '", reading)).toBe(reading.length);
+    // A cursor left mid-row says nothing about where a prompt starts.
+    expect(start("", "done\r\n\u001b[3;9Hrest")).toBe("done\r\n\u001b[3;9Hrest".length);
+  });
+
   it.effect("preserves large chunked OSC 52 and DCS strings across reopen", () =>
     Effect.gen(function* () {
       const { manager, ptyAdapter, logsDir } = yield* createManager();

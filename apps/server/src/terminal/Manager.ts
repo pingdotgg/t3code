@@ -371,6 +371,8 @@ interface TerminalSessionState {
   unsubscribeData: (() => void) | null;
   unsubscribeExit: (() => void) | null;
   hasRunningSubprocess: boolean;
+  /** History characters added since the last submitted line; undefined while typed input waits. */
+  outputSinceSubmit: number | undefined;
   childCommandLabel: string | null;
   runtimeEnv: Record<string, string> | null;
   /** Inherited variables the shell must not see, such as an instance secret that did not resolve. */
@@ -1458,6 +1460,30 @@ function neutralizeInheritedHistory(history: string, maxLines: number, maxBytes:
   const leaveAlternateScreen =
     alternateScreen === undefined ? "" : `\u001b7\u001b[?${alternateScreen}l`;
   return history + leaveAlternateScreen + INHERITED_INPUT_RESET;
+}
+
+// ConPTY enables focus reporting for every shell, so these arrive at an idle prompt.
+const FOCUS_REPORTS = /^(?:\u001b\[[IO])+$/u;
+const SUBMITTED_LINE = /[\r\n\u0003]$/u;
+
+/**
+ * Where the prompt of an idle shell starts in the history it wrote, or the end of the history
+ * when the shell is not waiting at one. The prompt cannot start before the last submitted line.
+ */
+export function idlePromptStart(history: string, outputSinceSubmit: number): number {
+  const floor = Math.max(0, history.length - outputSinceSubmit);
+  const tail = history.slice(floor);
+  // Readline enables bracketed paste before it draws a prompt of any height and
+  // disables it when a line is accepted, so a builtin reading input is not idle.
+  const lineEditor = tail.lastIndexOf("\u001b[?2004h");
+  if (tail.lastIndexOf("\u001b[?2004l") > lineEditor) return history.length;
+  // Shells without that marker leave only the row the cursor is on. ConPTY may
+  // reach that row by cursor position, not by newline.
+  let row = 0;
+  for (const move of tail.matchAll(/\n|\u001b\[\d*(?:;(\d*))?[Hf]/gu)) {
+    row = Number(move[1] || 1) > 1 ? tail.length : move.index + move[0].length;
+  }
+  return floor + (lineEditor < 0 ? row : Math.min(lineEditor, row));
 }
 
 function isCsiFinalByte(codePoint: number): boolean {
@@ -3207,6 +3233,9 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
           session.pendingHistoryControlSequence = sanitized.pendingControlSequence;
           if (sanitized.visibleText.length > 0) {
             session.history.append(sanitized.visibleText);
+            if (session.outputSinceSubmit !== undefined) {
+              session.outputSinceSubmit += sanitized.visibleText.length;
+            }
           }
           const eventStamp = advanceEventSequence(session);
           if (omitted.length > 0) {
@@ -3464,6 +3493,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       session.exitCode = null;
       session.exitSignal = null;
       session.hasRunningSubprocess = false;
+      session.outputSinceSubmit = 0;
       session.childCommandLabel = null;
       session.pendingProcessEvents = [];
       session.pendingProcessEventIndex = 0;
@@ -3629,17 +3659,46 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     }
   }, Effect.uninterruptible);
 
+  // Idle only once a process snapshot taken after the shell's last output found no command.
+  const isIdleShell = (session: TerminalSessionState) => {
+    const quiet = quietSessions.get(session);
+    return (
+      session.status === "running" &&
+      quiet?.process === session.process &&
+      quiet.processKey === null &&
+      quiet.mark === terminalActivityMark(session)
+    );
+  };
+
+  // The next shell draws its own prompt, so a saved one would show up twice on reopen.
+  const dropIdlePrompt = (session: TerminalSessionState) => {
+    if (session.outputSinceSubmit === undefined) return false;
+    const saved = session.history.value();
+    const start = idlePromptStart(saved, session.outputSinceSubmit);
+    if (start === saved.length) return false;
+    closedHistories.add(session.history);
+    session.history = new BoundedTerminalHistory(
+      historyLineLimit,
+      saved.slice(0, start),
+      historyByteLimit,
+    );
+    return true;
+  };
+
   const closeSession = Effect.fn("terminal.closeSession")(function* (
     threadId: string,
     terminalId: string,
     deleteHistoryOnClose: boolean,
+    inspectedIdle = false,
   ) {
     const key = toSessionKey(threadId, terminalId);
     const session = yield* getSession(threadId, terminalId);
 
     if (Option.isSome(session)) {
+      const idle = inspectedIdle || isIdleShell(session.value);
       yield* stopProcess(session.value);
       yield* unregisterTerminal({ threadId, terminalId });
+      if (idle) dropIdlePrompt(session.value);
       yield* persistHistory(threadId, terminalId, session.value.history);
     }
 
@@ -3881,7 +3940,11 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       const cleanupSession = Effect.fn("terminal.cleanupSession")(function* (
         session: TerminalSessionState,
       ) {
+        const idle = isIdleShell(session);
         cleanupProcessHandles(session);
+        if (idle && dropIdlePrompt(session)) {
+          yield* persistHistory(session.threadId, session.terminalId, session.history);
+        }
         if (!session.process) return;
         yield* clearKillFiber(session.process);
         yield* runKillEscalation(session.process, session.threadId, session.terminalId);
@@ -3967,6 +4030,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         unsubscribeData: null,
         unsubscribeExit: null,
         hasRunningSubprocess: false,
+        outputSinceSubmit: 0,
         childCommandLabel: null,
         runtimeEnv: normalizedRuntimeEnv(input.env),
         runtimeUnsetEnv: normalizedRuntimeUnsetEnv(input.unsetEnv, platform),
@@ -4602,6 +4666,9 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       Effect.try({
         try: () => {
           session.inputCount += 1;
+          if (!input.reply && !FOCUS_REPORTS.test(data)) {
+            session.outputSinceSubmit = SUBMITTED_LINE.test(data) ? 0 : undefined;
+          }
           process.write(PtyAdapter.ptyInput(data, binary));
         },
         catch: writeError,
@@ -4916,7 +4983,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
                 result.hasRunningSubprocess ||
                 terminalActivityMark(session) !== marks.get(session.terminalId)
                   ? Effect.void
-                  : closeSession(input.threadId, session.terminalId, false),
+                  : closeSession(input.threadId, session.terminalId, false, true),
               ),
             ),
           { discard: true },
