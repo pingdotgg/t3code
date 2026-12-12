@@ -21,6 +21,7 @@ import {
 } from "./catalog.ts";
 import * as ConnectionCredentialStore from "./credentialStore.ts";
 import {
+  ConnectionBlockedError,
   ConnectionTransientError,
   PrimaryConnectionTarget,
   SshConnectionTarget,
@@ -60,6 +61,7 @@ const makeDependencies = Effect.fn("TestConnectionResolver.makeDependencies")((o
   readonly authorizeBearer?: RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization["Service"]["authorizeBearer"];
   readonly authorizeDpop?: RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization["Service"]["authorizeDpop"];
   readonly primaryBearerToken?: string;
+  readonly refreshPrimaryBearerToken?: ClientCapabilities.PrimaryEnvironmentAuth["Service"]["refreshBearerToken"];
   readonly prepareSsh?: ClientCapabilities.SshEnvironmentGateway["Service"]["prepare"];
   readonly descriptorProtocolVersion?: number | null | undefined;
 }) => {
@@ -155,6 +157,9 @@ const makeDependencies = Effect.fn("TestConnectionResolver.makeDependencies")((o
       ClientCapabilities.PrimaryEnvironmentAuth,
       ClientCapabilities.PrimaryEnvironmentAuth.of({
         bearerToken: Effect.succeed(Option.fromNullishOr(options?.primaryBearerToken)),
+        ...(options?.refreshPrimaryBearerToken === undefined
+          ? {}
+          : { refreshBearerToken: options.refreshPrimaryBearerToken }),
       }),
     ),
     Layer.succeed(
@@ -357,5 +362,52 @@ describe("ConnectionResolver", () => {
         }
         expect(yield* permissions.get(entry)).toBe(scenario === "changed" ? "off" : "read-write");
       }),
+  );
+
+  it.effect("refreshes a primary desktop bearer token once on authentication failure", () =>
+    Effect.gen(function* () {
+      const authorizedTokens: Array<string> = [];
+      const refreshedRejected: Array<string> = [];
+      const layerBroker = yield* makeDependencies({
+        primaryBearerToken: "stale-primary-token",
+        refreshPrimaryBearerToken: (rejectedToken) =>
+          Effect.sync(() => {
+            refreshedRejected.push(rejectedToken);
+            return Option.some("fresh-primary-token");
+          }),
+        authorizeBearer: (input) => {
+          authorizedTokens.push(input.bearerToken);
+          if (input.bearerToken === "stale-primary-token") {
+            return Effect.fail(
+              new ConnectionBlockedError({
+                reason: "authentication",
+                detail: "The environment session was revoked.",
+                failureCause: "session_revoked",
+              }),
+            );
+          }
+          return Effect.succeed({
+            environmentId: input.expectedEnvironmentId,
+            label: "Primary",
+            httpBaseUrl: input.httpBaseUrl,
+            socketUrl: "ws://127.0.0.1:3777/ws?wsTicket=fresh",
+            httpAuthorization: { _tag: "Bearer" as const, token: input.bearerToken },
+          });
+        },
+      });
+      const broker = yield* ConnectionResolver.ConnectionResolver.pipe(Effect.provide(layerBroker));
+      const target = new PrimaryConnectionTarget({
+        environmentId: ENVIRONMENT_ID,
+        label: "Primary",
+        httpBaseUrl: "http://127.0.0.1:3777",
+        wsBaseUrl: "ws://127.0.0.1:3777",
+      });
+
+      const prepared = yield* broker.prepare(catalogEntry(target));
+      expect(prepared.socketUrl).toContain("wsTicket=fresh");
+      expect(prepared.httpAuthorization).toEqual({ _tag: "Bearer", token: "fresh-primary-token" });
+      expect(authorizedTokens).toEqual(["stale-primary-token", "fresh-primary-token"]);
+      expect(refreshedRejected).toEqual(["stale-primary-token"]);
+    }),
   );
 });

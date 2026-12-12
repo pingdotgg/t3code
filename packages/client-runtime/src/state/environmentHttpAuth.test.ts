@@ -32,12 +32,14 @@ import {
   AVAILABLE_CONNECTION_STATE,
   ConnectionBlockedError,
   ConnectionTransientError,
+  PrimaryConnectionTarget,
   RelayConnectionTarget,
   type PreparedConnection,
   type PreparedHttpAuthorization,
 } from "../connection/model.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import * as ClientCapabilities from "../platform/capabilities.ts";
 import type * as RpcSession from "../rpc/session.ts";
 import {
   executeAuthenticatedEnvironmentHttpRequest,
@@ -890,5 +892,87 @@ describe("authenticated environment HTTP requests", () => {
         yield* TestClock.adjust("5 seconds");
         yield* Deferred.await(lookupInterrupted);
       }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect(
+    "refreshes a primary desktop bearer token once on invalid_credential and reuses it on later requests",
+    () =>
+      Effect.gen(function* () {
+        const primaryTarget = new PrimaryConnectionTarget({
+          environmentId: EnvironmentId.make("primary-environment"),
+          label: "Local",
+          httpBaseUrl: "http://127.0.0.1:3773",
+          wsBaseUrl: "ws://127.0.0.1:3773",
+        });
+        const prepared: PreparedConnection = {
+          environmentId: primaryTarget.environmentId,
+          label: primaryTarget.label,
+          httpBaseUrl: primaryTarget.httpBaseUrl,
+          socketUrl: "ws://127.0.0.1:3773/ws",
+          httpAuthorization: { _tag: "Bearer", token: "stale-primary-token" },
+          target: primaryTarget,
+        };
+        const currentTokenRef = yield* Ref.make("stale-primary-token");
+        const refreshCalls: Array<string> = [];
+        const sentAuthHeaders: Array<string | null> = [];
+        const primaryAuth = ClientCapabilities.PrimaryEnvironmentAuth.of({
+          bearerToken: Ref.get(currentTokenRef).pipe(Effect.asSome),
+          refreshBearerToken: (rejectedToken) =>
+            Effect.gen(function* () {
+              refreshCalls.push(rejectedToken);
+              yield* Ref.set(currentTokenRef, "fresh-primary-token");
+              return Option.some("fresh-primary-token");
+            }),
+        });
+        const httpLayer = RpcHttp.layerRemoteHttpClient(((input, init) => {
+          const auth = new Headers(init?.headers).get("authorization");
+          sentAuthHeaders.push(auth);
+          if (auth !== "Bearer fresh-primary-token") {
+            return Promise.resolve(
+              Response.json(
+                {
+                  _tag: "EnvironmentAuthInvalidError",
+                  code: "auth_invalid",
+                  reason: "invalid_credential",
+                  credentialFailureReason: "session_revoked",
+                  traceId: "trace-primary-1",
+                },
+                { status: 401 },
+              ),
+            );
+          }
+          return Promise.resolve(Response.json(SHELL));
+        }) satisfies typeof fetch);
+
+        const first = yield* fetchEnvironmentShellSnapshot({
+          prepared,
+          signer: Option.none(),
+        }).pipe(
+          Effect.provide(httpLayer),
+          Effect.provideService(ClientCapabilities.PrimaryEnvironmentAuth, primaryAuth),
+        );
+        expect(first).toEqual(SHELL);
+        expect(refreshCalls).toEqual(["stale-primary-token"]);
+        expect(sentAuthHeaders).toEqual([
+          "Bearer stale-primary-token",
+          "Bearer fresh-primary-token",
+        ]);
+
+        // Even with the old prepared snapshot, the next request picks up the refreshed primary token.
+        const second = yield* fetchEnvironmentShellSnapshot({
+          prepared,
+          signer: Option.none(),
+        }).pipe(
+          Effect.provide(httpLayer),
+          Effect.provideService(ClientCapabilities.PrimaryEnvironmentAuth, primaryAuth),
+        );
+        expect(second).toEqual(SHELL);
+        expect(refreshCalls).toEqual(["stale-primary-token"]);
+        expect(sentAuthHeaders).toEqual([
+          "Bearer stale-primary-token",
+          "Bearer fresh-primary-token",
+          "Bearer fresh-primary-token",
+        ]);
+      }),
   );
 });
