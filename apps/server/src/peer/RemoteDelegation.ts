@@ -1405,15 +1405,8 @@ const make = Effect.gen(function* () {
                     }
                   }
                   const ended = yield* stopRequest(runAlone);
-                  if (ended !== undefined) {
-                    // Send now and result wakes can leave the task waiting on another live run.
-                    // Cancel that wait locally. A finished answer still belongs to the follower.
-                    const answer =
-                      remote.answeringRunId === undefined ? null : yield* runState(scope, task);
-                    if (!answer?.active) return { ended, unstopped: undefined };
-                  }
-                  yield* keepStopped;
-                  return { ended: undefined, unstopped: undefined };
+                  if (ended === undefined) yield* keepStopped;
+                  return { ended, unstopped: undefined };
                 }).pipe(
                   Effect.catchTags({
                     OrchestratorMcpFailure: (error) =>
@@ -1421,12 +1414,24 @@ const make = Effect.gen(function* () {
                   }),
                 ),
               );
-          // This stop ended nothing: the run's result is its follower's to report, with its wake.
           if (ended !== undefined) {
-            return {
-              taskId: task.id,
-              status: terminalStatus(ended),
-            } satisfies OrchestratorMcpTaskCancelResult;
+            // Send now and result wakes can leave the task waiting on another live run.
+            // Cancel that wait locally. A finished answer still belongs to the follower.
+            const answer =
+              remote.answeringRunId === undefined ? undefined : yield* runState(scope, task);
+            if (answer === null) {
+              return yield* new OrchestratorMcpFailure({
+                code: "orchestration_error",
+                message: "Unable to check the run answering this task. Retry the cancellation.",
+              });
+            }
+            if (!answer?.active) {
+              return {
+                taskId: task.id,
+                status: terminalStatus(ended),
+              } satisfies OrchestratorMcpTaskCancelResult;
+            }
+            yield* recorded(keepStopped);
           }
           const cancelled = reason === undefined ? "Cancelled." : `Cancelled: ${reason}`;
           // A stop that reached the thread there ends the task with no wake. One that did not
