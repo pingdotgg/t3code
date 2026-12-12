@@ -20,6 +20,8 @@ const workflowEnvironmentIdsAtom = Atom.make((get) => {
   return connectedIds.filter((id) => configs.get(id)?.settings.workflowsEnabled === true);
 });
 
+const workflowsReachableAtom = Atom.make((get) => get(workflowEnvironmentIdsAtom).length > 0);
+
 const environmentStartingAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get) => {
     const presentation = get(environmentPresentations.presentationAtom(environmentId));
@@ -49,6 +51,11 @@ const workflowsStartingAtom = Atom.family((asked: EnvironmentId | null) =>
 /** The connected environments whose server has workflows turned on in Labs. */
 export function useWorkflowEnvironmentIds(): ReadonlyArray<EnvironmentId> {
   return useAtomValue(workflowEnvironmentIdsAtom);
+}
+
+/** Whether any connected environment has workflows turned on in Labs. */
+export function useWorkflowsReachable(): boolean {
+  return useAtomValue(workflowsReachableAtom);
 }
 
 /**
