@@ -4,8 +4,13 @@ import {
   Connectivity,
   Wakeups,
 } from "@t3tools/client-runtime/connection";
-import { ClientCapabilities, PlatformConnectionSource } from "@t3tools/client-runtime/platform";
+import {
+  ClientCapabilities,
+  Persistence,
+  PlatformConnectionSource,
+} from "@t3tools/client-runtime/platform";
 import { managedRelayAccountChanges, managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
+import { clearIssueCommentDraftsEnvironment } from "@t3tools/client-runtime/state/issues";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -211,11 +216,21 @@ const layerPlatformConnectionSource = Layer.succeed(
   PlatformConnectionSource.PlatformConnectionSource.of({ registrations: Stream.empty }),
 );
 
+const layerOwnedDataCleanup = Layer.succeed(
+  Persistence.EnvironmentOwnedDataCleanup,
+  Persistence.EnvironmentOwnedDataCleanup.of({
+    clear: Effect.fn("Persistence.EnvironmentOwnedDataCleanup.clear")((environmentId) =>
+      Effect.sync(() => clearIssueCommentDraftsEnvironment(appAtomRegistry, environmentId)),
+    ),
+  }),
+);
+
 export const layer = Layer.mergeAll(
   layerConnectivity,
   layerWakeups,
   layerCapabilities,
   layerPlatformConnectionSource,
+  layerOwnedDataCleanup,
   EnvironmentCache.layer,
   EnvironmentCache.queryStoreLayer,
 );
