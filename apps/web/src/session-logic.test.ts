@@ -25,6 +25,7 @@ import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  canEditPromptWithoutConfirmation,
   deriveCanInterruptRunningThread,
   deriveTimelineEntriesFromVisibleTurnItems,
   deriveTimelineEntriesFromVisibleTurnItemsWithState,
@@ -385,6 +386,86 @@ describe("V2 session presentation", () => {
           }),
         ),
       ).toEqual({ "user-1": 0, "user-2": 1 });
+    });
+
+    it("skips confirmation only for the unanswered prompt being removed", () => {
+      const { threadId, runId, historyRunId, visibleTurnItems, base } =
+        makeStreamingTimelineFixture();
+      const user = visibleTurnItems[3]!.item;
+      const answer = visibleTurnItems[5]!.item;
+      if (user.type !== "user_message" || answer.type !== "assistant_message")
+        throw new Error("Expected messages");
+      const projection = makeThreadProjectionFixture();
+      const run = {
+        id: runId,
+        threadId,
+        ordinal: 3,
+        userMessageId: user.messageId,
+        status: "interrupted" as const,
+        modelSelection: projection.thread.modelSelection,
+        providerInstanceId: projection.thread.providerInstanceId,
+        providerThreadId: null,
+        rootNodeId: null,
+        activeAttemptId: null,
+        requestedAt: user.updatedAt,
+        startedAt: user.updatedAt,
+        completedAt: answer.updatedAt,
+        checkpointId: null,
+        contextHandoffId: null,
+      };
+      const previous = { ...run, id: historyRunId, ordinal: 2 };
+      const reasoning = {
+        ...base("thought", runId, 6),
+        type: "reasoning" as const,
+        text: "Thinking",
+        streaming: false,
+      };
+      const canEdit = (
+        items: ReadonlyArray<OrchestrationV2TurnItem>,
+        changes: Partial<typeof projection> = {},
+        historyGaps?: ReadonlyArray<{ readonly seamItemId: string; readonly ordinal: number }>,
+      ) =>
+        canEditPromptWithoutConfirmation(
+          { ...projection, runs: [previous, run], turnItems: items, ...changes },
+          runId,
+          user.messageId,
+          1,
+          historyGaps,
+        );
+      const rolledBack = { ...previous, status: "rolled_back" as const };
+      // Retrying an edited prompt can leave a gap in the active run ordinals.
+      const clean = { runs: [rolledBack, run] };
+      expect(canEdit([user, reasoning], clean)).toBe(true);
+      expect(
+        canEdit([user, reasoning], clean, [{ seamItemId: user.id, ordinal: user.ordinal }]),
+      ).toBe(true);
+      expect(
+        canEdit([user, reasoning], clean, [
+          { seamItemId: reasoning.id, ordinal: reasoning.ordinal },
+        ]),
+      ).toBe(false);
+      expect(canEdit([user, reasoning])).toBe(false);
+      expect(canEdit([reasoning], clean)).toBe(false);
+      expect(
+        canEdit(
+          [user, { ...reasoning, deferredWork: { cursor: "more", itemCount: 1, lastOrdinal: 7 } }],
+          clean,
+        ),
+      ).toBe(false);
+      for (const phase of ["partial_answer", "commentary"] as const) {
+        expect(canEdit([user, { ...answer, phase }], clean)).toBe(true);
+      }
+      for (const work of [
+        answer,
+        { ...answer, phase: "final_answer" },
+        { ...answer, delivery: "async" },
+        { ...user, messageId: MessageId.make("steer") },
+        { ...reasoning, type: "command_execution", input: "pwd" },
+        { ...reasoning, type: "file_change", fileName: "notes.md" },
+        { ...reasoning, type: "dynamic_tool", toolName: "send_mail", input: {} },
+      ] satisfies ReadonlyArray<OrchestrationV2TurnItem>) {
+        expect(canEdit([user, work], clean)).toBe(false);
+      }
     });
 
     it("never rewinds to a tracked repository's checkpoint", () => {
