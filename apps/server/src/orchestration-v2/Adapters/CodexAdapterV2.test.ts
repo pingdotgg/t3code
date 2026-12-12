@@ -4557,13 +4557,37 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  const audioBudget = 50 * 1024 * 1024;
+  const mp3 = Buffer.alloc(417);
+  mp3.writeUInt32BE(0xfffb9000);
+  const webp = Buffer.from("RIFF\x26\0\0\0WEBP".padEnd(46, "\0"));
+  const ogg = Buffer.alloc(28 + 19 + 27);
+  ogg.write("OggS\0\x02");
+  ogg.set([1, 19], 26);
+  ogg.write("OpusHead", 28);
+  ogg.write("OggS", 47);
+  // A generic MP4 brand with the audio handler in moov/trak/mdia after the media.
+  const box = (type: string, data = "") =>
+    "\0\0\0" + String.fromCharCode(8 + data.length) + type + data;
+  const handler = box("hdlr", "\0".repeat(8) + "soun");
+  const m4a = Buffer.from(
+    box("ftyp", "isom\0\0\0\0") + box("mdat") + box("moov", box("trak", box("mdia", handler))),
+  );
+  // EBML header and a streaming segment with one audio track, optionally followed by video.
+  const webm = (tracks: string) =>
+    Buffer.from("1a45dfa3874282847765626d18538067ff1654ae6b" + tracks, "hex");
   it.effect.each([
-    { supportsAudioInput: true, secondWav: false, native: true },
-    { supportsAudioInput: true, secondWav: true, native: false },
-    { supportsAudioInput: undefined, secondWav: false, native: false },
+    { name: "mislabeled.wav", bytes: webp, wavSize: audioBudget, native: 1 },
+    { name: "over-budget.mp3", bytes: mp3, wavSize: audioBudget, native: 0 },
+    { name: "music.MP3", bytes: mp3, wavSize: 46, native: 0, noAudio: true },
+    { name: "music.MP3", bytes: mp3, wavSize: 46, native: 2 },
+    { name: "recording.m4a", bytes: m4a, wavSize: 46, native: 2 },
+    { name: "voice.ogg", bytes: ogg, wavSize: 46, native: 2 },
+    { name: "recording.webm", bytes: webm("85ae83838102"), wavSize: 46, native: 2 },
+    { name: "video.webm", bytes: webm("8aae83838102ae83838101"), wavSize: 46, native: 1 },
   ])(
-    "sends native WAV input ($native) with audio support $supportsAudioInput and second WAV $secondWav",
-    ({ supportsAudioInput, secondWav, native }) =>
+    "sends $native native audio items for a WAV and $name",
+    ({ name, bytes, wavSize, native, noAudio }) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const attachmentsDir = yield* fs.makeTempDirectoryScoped();
@@ -4572,14 +4596,13 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           id: "voice",
           name: "note.WAV",
           mimeType: "application/octet-stream",
-          sizeBytes: 50 * 1024 * 1024,
+          sizeBytes: wavSize,
         } as const;
         const file = {
           ...wav,
           id: "other",
-          name: "other.wav",
-          mimeType: "audio/wav",
-          sizeBytes: 46,
+          name,
+          sizeBytes: bytes.length,
         };
         const path = resolveAttachmentPath({ attachmentsDir, attachment: wav })!;
         const other = resolveAttachmentPath({ attachmentsDir, attachment: file })!;
@@ -4588,24 +4611,21 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           "524946460000000057415645666d74201000000001000100803e0000007d0000020010006461746100000000",
           "hex",
         );
-        for (const [target, size] of [
-          [path, wav.sizeBytes],
-          [other, file.sizeBytes],
-        ] as const) {
-          header.writeUInt32LE(size - 8, 4);
-          header.writeUInt32LE(size - 44, 40);
-          if (target === other && !secondWav) header.write("WEBP", 8);
-          yield* fs.writeFile(target, header);
-          yield* fs.truncate(target, size);
-        }
+        header.writeUInt32LE(wavSize - 8, 4);
+        header.writeUInt32LE(wavSize - 44, 40);
+        yield* fs.writeFile(path, header);
+        yield* fs.truncate(path, wavSize);
+        yield* fs.writeFile(other, bytes);
         const harness = yield* makeCodexReplayHarness(
           makeCodexReplayTranscript({
             scenario: "codex-wav",
             entries: codexReplayPreamble({
               nativeThreadId: "wav-thread",
               nativeTurnId: "wav-turn",
-              prompt: `[Attached file "note.WAV" is saved at: ${path}]\n\n[Attached file "other.wav" is saved at: ${other}]`,
-              attachments: native ? [{ type: "localAudio", path }] : [],
+              prompt: `[Attached file "note.WAV" is saved at: ${path}]\n\n[Attached file "${file.name}" is saved at: ${other}]`,
+              attachments: [path, other]
+                .slice(0, native)
+                .map((path) => ({ type: "localAudio", path })),
             }),
           }),
           undefined,
@@ -4621,7 +4641,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               name: "Test model",
               isCustom: false,
               capabilities: null,
-              supportsAudioInput,
+              supportsAudioInput: noAudio ? undefined : true,
             },
           ]),
           undefined,

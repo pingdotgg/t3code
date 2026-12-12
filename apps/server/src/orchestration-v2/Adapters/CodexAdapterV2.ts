@@ -134,6 +134,7 @@ import * as PortScanner from "../../preview/PortScanner.ts";
 import { getCodexServiceTierOptionValue } from "../../codexModelOptions.ts";
 import { ServerConfig } from "../../config.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
+import { codexAudioExtensions, isCodexAudio } from "../../provider/CodexAudio.ts";
 import { buildCodexAdditionalContext } from "../../provider/CodexDeveloperInstructions.ts";
 import {
   describeMcpElicitation,
@@ -4517,20 +4518,12 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           },
         );
 
-        // Dragged WAVs can lack a MIME type. A queued message can also outlive the original file size.
-        const wavBytes = Effect.fn("CodexAdapterV2.wavBytes")(
-          function* (path: string) {
+        // A queued message can outlive the original file size.
+        const nativeAudioBytes = Effect.fn("CodexAdapterV2.nativeAudioBytes")(
+          function* (path: string, extension: string) {
             const file = yield* fileSystem.open(path);
             const size = Number((yield* file.stat).size);
-            if (size <= 44) return 0;
-            const header = yield* file.readAlloc(12);
-            if (Option.isNone(header) || header.value.length < 12) return 0;
-            const bytes = Buffer.from(header.value);
-            if (bytes.toString("latin1", 0, 4) !== "RIFF" || bytes.toString("latin1", 8) !== "WAVE")
-              return 0;
-            // Streaming encoders can leave the RIFF length unknown.
-            const length = bytes.readUInt32LE(4);
-            return length === 0xffffffff || length + 8 <= size ? size : 0;
+            return (yield* isCodexAudio(file, extension, size)) ? size : 0;
           },
           Effect.scoped,
           Effect.orElseSucceed(() => 0),
@@ -4564,8 +4557,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               inputItems.push(yield* resolveCodexAttachment(attachment));
               continue;
             }
-            if (attachment.type !== "file" || attachmentFileExtension(attachment.name) !== ".wav")
-              continue;
+            if (attachment.type !== "file") continue;
+            const extension = attachmentFileExtension(attachment.name);
+            if (!codexAudioExtensions.has(extension)) continue;
             sendAudio ??=
               adapterOptions.models !== undefined &&
               (yield* adapterOptions.models).some(
@@ -4577,7 +4571,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               attachment,
             });
             if (path === null) continue;
-            const size = yield* wavBytes(path);
+            const size = yield* nativeAudioBytes(path, extension);
             if (size === 0) continue;
             audioBytes += size;
             inputItems.push({ type: "localAudio", path });
