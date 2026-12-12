@@ -498,11 +498,26 @@ final class GitViewController: UITableViewController {
         case .commits: return
         }
         let list = reviewList(saved.page, title, directory: saved.directory, root: saved.repository, branch: saved.branch)
-        let diff = list.diff(for: file, restoring: saved)
+        var patch = saved
+        if saved.version != nil {
+            patch.version = nil
+            patch.position = nil
+            patch.horizontalOffset = nil
+        }
+        let diff = list.diff(for: file, restoring: patch)
         var pages: [UIViewController] = [self]
         if let sibling { pages.append(repositoryPage(sibling)) }
         if !saved.page.live { pages.append(list) }
         pages.append(diff)
+        if let version = saved.version {
+            guard let source = diff.versions.first(where: {
+                $0.sha == version.sha && $0.path.utf8.elementsEqual(version.path.utf8)
+            }) else { return }
+            let page = source.reader(at: nil)
+            page.workspace = diff.workspace
+            page.setBookmark(saved)
+            pages.append(page)
+        }
         nav.setViewControllers(pages, animated: false)
     }
 

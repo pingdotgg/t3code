@@ -86,6 +86,9 @@
 "On the other machine, turn on Linked environments in Settings → Labs." = "På den andra datorn aktiverar du Länkade miljöer i Inställningar → Labs.";
 "One line" = "En rad";
 "Only Git has these edits. They stayed staged." = "Ändringarna finns bara i Git-indexet. De ligger kvar där.";
+"Open committed file" = "Öppna filen i denna commit";
+"Open parent version" = "Öppna versionen i föregående commit";
+"File too large to preview." = "Filen är för stor för förhandsvisning.";
 "Open working file" = "Öppna arbetsfil";
 "Originally queued, then promoted to steer the active turn" = "Köades först och flyttades sedan upp för att styra om den aktiva omgången";
 "Partial diff" = "Ofullständig diff";

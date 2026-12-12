@@ -86,6 +86,9 @@
 "On the other machine, turn on Linked environments in Settings → Labs." = "다른 기기의 설정 → Labs에서 연결된 환경을 켜세요.";
 "One line" = "한 줄";
 "Only Git has these edits. They stayed staged." = "이 변경 사항은 Git에만 있습니다. 스테이징 상태로 유지했습니다.";
+"Open committed file" = "커밋된 파일 열기";
+"Open parent version" = "부모 커밋의 버전 열기";
+"File too large to preview." = "파일이 너무 커서 미리 볼 수 없습니다.";
 "Open working file" = "작업 파일 열기";
 "Originally queued, then promoted to steer the active turn" = "원래 대기열에 있었지만 활성 턴의 방향 조정으로 승격됨";
 "Partial diff" = "일부 변경 사항만 표시됨";

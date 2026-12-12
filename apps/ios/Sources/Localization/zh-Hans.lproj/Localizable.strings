@@ -86,6 +86,9 @@
 "On the other machine, turn on Linked environments in Settings → Labs." = "在另一台机器上，前往“设置 → Labs”并启用“关联环境”。";
 "One line" = "一行";
 "Only Git has these edits. They stayed staged." = "只有 Git 暂存区中有这些修改。已保留暂存状态。";
+"Open committed file" = "打开已提交的文件";
+"Open parent version" = "打开父提交中的版本";
+"File too large to preview." = "文件太大，无法预览。";
 "Open working file" = "打开工作区文件";
 "Originally queued, then promoted to steer the active turn" = "原本在排队，随后改为引导当前这一轮";
 "Partial diff" = "仅显示部分差异";

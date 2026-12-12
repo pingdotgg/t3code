@@ -399,7 +399,11 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
     }
 
     func diff(for file: GitReviewFile, restoring saved: GitDiffBookmark? = nil) -> GitDiffViewController {
-        diff(path: file.path, baseRef: file.request["baseRef"].string, restoring: saved) { file.request }
+        let reader = diff(path: file.path, baseRef: file.request["baseRef"].string, restoring: saved) { file.request }
+        if case .commit(let sha) = page {
+            reader.versions = GitFileVersion.versions(file, commit: sha) { [call] in try await call($0, $1) }
+        }
+        return reader
     }
 
     private func diff(path: String, baseRef: String? = nil, restoring saved: GitDiffBookmark? = nil,

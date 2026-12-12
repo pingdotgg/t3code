@@ -12,7 +12,8 @@ struct GitPatch: Sendable {
         var comparisonRow: Int?
 
         var oldNumber: Int? { kind == .deletion || kind == .context ? oldPosition : nil }
-        var number: Int? { kind == .addition || kind == .context ? newPosition : oldNumber }
+        var newNumber: Int? { kind == .addition || kind == .context ? newPosition : nil }
+        var number: Int? { newNumber ?? oldNumber }
     }
 
     struct WordComparison: Sendable {
@@ -61,6 +62,7 @@ struct GitPatch: Sendable {
     var additions = 0
     var deletions = 0
     var isDeleted = false
+    var isSource = false
     var isPartial = false
     var canExpand = false
 
@@ -318,6 +320,7 @@ struct GitPatch: Sendable {
 struct GitReviewFile: Sendable {
     let path: String
     let previousPath: String?
+    let parentSHA: String?
     let additions: Int
     let deletions: Int
     let request: JSON
@@ -326,6 +329,7 @@ struct GitReviewFile: Sendable {
         guard let name = file["path"].string, !name.isEmpty, let kind = source["kind"].string else { return nil }
         path = name
         previousPath = file["previousPath"].string
+        parentSHA = kind == "commit" ? source["baseRef"].string : nil
         additions = file["additions"].int ?? 0
         deletions = file["deletions"].int ?? 0
         var spec: JSON = ["path": .string(name), "previousPath": file["previousPath"], "sourceKind": .string(kind)]

@@ -86,6 +86,9 @@
 "On the other machine, turn on Linked environments in Settings → Labs." = "接続先のマシンで「設定」→「Labs」の「リンクされた環境」をオンにしてください。";
 "One line" = "1行";
 "Only Git has these edits. They stayed staged." = "変更は Git のステージにしかありません。ステージ状態を維持しました。";
+"Open committed file" = "コミット内のファイルを開く";
+"Open parent version" = "親コミットの版を開く";
+"File too large to preview." = "ファイルが大きすぎてプレビューできません。";
 "Open working file" = "作業中のファイルを開く";
 "Originally queued, then promoted to steer the active turn" = "最初はキューに追加され、その後アクティブなターンの軌道修正に昇格しました";
 "Partial diff" = "差分の一部のみ表示";

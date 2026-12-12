@@ -7,19 +7,25 @@ struct GitDiffBookmark: Codable, Sendable {
         let fraction: CGFloat
     }
 
+    struct Version: Codable, Sendable {
+        let sha: String
+        let path: String
+    }
+
     let directory: String
     let repository: String
     let branch: String
     let page: GitReviewViewController.Page
     let path: String
     let baseRef: String?
+    var version: Version?
     var ignoreWhitespace = false
     var position: Position?
     var horizontalOffset: CGFloat?
 
     func readingPosition(in files: [GitPatch]) -> (row: Int, fraction: CGFloat)? {
         guard let position, files.count == 1, let file = files.first, !file.isPartial,
-              file.path.utf8.elementsEqual(path.utf8),
+              file.path.utf8.elementsEqual((version?.path ?? path).utf8),
               let row = file.lines.firstIndex(where: {
                   $0.number == position.line && ($0.kind == .deletion) == position.deletion
               }) else { return nil }
@@ -35,6 +41,7 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
     }
 
     var revisionLabel: String?
+    var versions: [GitFileVersion] = []
     var comparesStaging = false
     var onVersionMismatch: (() -> Void)?
     var onPartialChange: ((Bool) -> Void)?
@@ -69,7 +76,7 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
         guard var saved = bookmark else { return nil }
         saved.ignoreWhitespace = ignoreWhitespace
         guard let file = files.first else { return saved }
-        guard files.count == 1, !file.isPartial, file.path.utf8.elementsEqual(saved.path.utf8) else { return nil }
+        guard files.count == 1, !file.isPartial, file.path.utf8.elementsEqual((saved.version?.path ?? saved.path).utf8) else { return nil }
         saved.horizontalOffset = columns.contentOffset.x > 0 ? columns.contentOffset.x : nil
         saved.position = columns.readingPosition.flatMap { anchor in
             guard file.lines.indices.contains(anchor.index.row),
@@ -354,6 +361,17 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
                 [weak self] _ in self?.findInPatch()
             })
         }
+        if !versions.isEmpty, let file = files.first, files.count == 1 {
+            var choices = versionActions(for: file)
+            if canOpen(file) {
+                choices.append(UIAction(title: String(localized: "Open working file"), image: UIImage(systemName: "doc")) {
+                    [weak self] _ in
+                    guard let self else { return }
+                    open(file, line: visibleLine(in: 0))
+                })
+            }
+            if !choices.isEmpty { actions.append(UIMenu(options: .displayInline, children: choices)) }
+        }
         if canSelectLines, files.contains(where: { $0.lines.contains { $0.number != nil } }) {
             actions.append(selectLines())
         }
@@ -369,7 +387,7 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
         if hasStagedChanges, let openStaged {
             actions.append(UIAction(title: String(localized: "Staged changes")) { _ in openStaged() })
         }
-        if !files.isEmpty {
+        if !files.isEmpty, files.first?.isSource != true {
             actions.append(
                 UIMenu(title: String(localized: "Jump to change"), options: .displayInline, children: jumpActions()))
         }
@@ -442,8 +460,10 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
 
     private func configure(_ header: GitFileHeader, section: Int) {
         let file = files[section]
-        header.display(file, revision: comparesStaging ? stagingLabel(section) : revisionLabel, canOpen: !selectingLines && canOpen(file),
-                       instruction: selectionPrompt, staging: stagingAction(for: file),
+        let version = versions.first { $0.matches(file) }
+        let action = version?.title ?? (canOpen(file) ? String(localized: "Open working file") : nil)
+        header.display(file, revision: comparesStaging ? stagingLabel(section) : revisionLabel,
+                       openTitle: selectingLines ? nil : action, instruction: selectionPrompt, staging: stagingAction(for: file),
                        showFullPath: parent is GitCommitReview) { [weak self, weak header] in
             guard let self, files.indices.contains(section) else { return }
             if files[section].canExpand, expandedPatch != nil {
@@ -452,26 +472,63 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
                 fetch()
                 return
             }
-            open(files[section], line: visibleLine(in: section))
+            if let version, version.matches(files[section]) {
+                show(version, line: visibleLine(in: section, parent: version.parent))
+            } else {
+                open(files[section], line: visibleLine(in: section))
+            }
+        }
+    }
+
+    private func show(_ version: GitFileVersion, line: Int?) {
+        let page = version.reader(at: line)
+        page.workspace = workspace
+        if var saved = bookmark {
+            saved.version = .init(sha: version.sha, path: version.path)
+            saved.ignoreWhitespace = ignoreWhitespace
+            page.setBookmark(saved)
+        }
+        navigationController?.pushViewController(page, animated: true)
+    }
+
+    private func versionActions(for file: GitPatch, at line: GitPatch.Line? = nil) -> [UIAction] {
+        versions.compactMap { version in
+            guard version.matches(file) else { return nil }
+            let number = version.parent ? line?.oldNumber : line?.newNumber
+            if line != nil, number == nil { return nil }
+            let action = UIAction(title: version.title, image: UIImage(systemName: "doc.text")) { [weak self, revision] _ in
+                guard let self, self.revision == revision else { return }
+                show(version, line: number ?? visibleLine(in: 0, parent: version.parent))
+            }
+            action.subtitle = String(version.sha.prefix(8)) + " · " + version.path
+            return action
         }
     }
 
     private func canOpen(_ file: GitPatch) -> Bool {
-        liveSource?.staged != true && !file.isDeleted && !file.path.isEmpty && workspace?.environment.permissions.contains("filesystem:read") == true
+        !file.isSource && liveSource?.staged != true && !file.isDeleted && !file.path.isEmpty
+            && workspace?.environment.permissions.contains("filesystem:read") == true
     }
 
-    private func visibleLine(in section: Int) -> Int? {
+    private func visibleLine(in section: Int, parent: Bool = false) -> Int? {
         let top = tableView.headerView(forSection: section)?.frame.maxY ?? tableView.bounds.minY
         let bottom = tableView.bounds.maxY - tableView.adjustedContentInset.bottom
         var context: Int?
+        var change: Int?
+        let match = columns.search?.hit?.path
         for index in tableView.indexPathsForVisibleRows ?? [] where index.section == section {
             let rect = tableView.rectForRow(at: index)
             guard rect.maxY > top, rect.minY < bottom else { continue }
             let line = files[section].lines[index.row]
-            if line.kind == .addition { return line.number }
-            if line.kind == .context, context == nil { context = line.number }
+            let number = parent ? line.oldNumber : line.newNumber
+            if index == match, let number { return number }
+            if line.kind == .context {
+                context = context ?? number
+            } else {
+                change = change ?? number
+            }
         }
-        return context
+        return change ?? context
     }
 
     private func open(_ file: GitPatch, line: Int?) {
@@ -741,6 +798,7 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
                     }, at: 0)
             }
             if let select { actions.insert(select, at: 1) }
+            actions.append(contentsOf: self?.versionActions(for: file, at: line) ?? [])
             if self?.canOpen(file) == true, line.kind != .deletion {
                 actions.append(
                     UIAction(title: String(localized: "Open working file"), image: UIImage(systemName: "doc")) { [weak self] _ in
@@ -795,7 +853,7 @@ private final class GitFileHeader: UITableViewHeaderFooterView {
 
     func loading() { button.configuration?.showsActivityIndicator = true }
 
-    func display(_ file: GitPatch, revision: String?, canOpen: Bool, instruction: String?,
+    func display(_ file: GitPatch, revision: String?, openTitle: String?, instruction: String?,
                  staging: UIAction?, showFullPath: Bool, open: @escaping () -> Void) {
         stage.removeAction(identifiedBy: .init("git.staging"), for: .primaryActionTriggered)
         stage.isHidden = staging == nil
@@ -804,12 +862,13 @@ private final class GitFileHeader: UITableViewHeaderFooterView {
             stage.addAction(staging, for: .primaryActionTriggered)
         }
         let canExpand = file.canExpand && instruction == nil
+        let canOpen = openTitle != nil
         self.open = canOpen || canExpand ? open : nil
         let previous = file.previousPath.map { $0 + " → " } ?? ""
         var config = UIButton.Configuration.plain()
         config.buttonSize = .small
-        let counts = file.isPartial ? nil : "+\(file.additions)  −\(file.deletions)"
-        let action = canExpand ? String(localized: "Load more") : canOpen ? String(localized: "Open working file") : nil
+        let counts = file.isPartial || file.isSource ? nil : "+\(file.additions)  −\(file.deletions)"
+        let action = canExpand ? String(localized: "Load more") : openTitle
         let warning = file.isPartial ? String(localized: "Partial diff") : nil
         let name = showFullPath ? revision : previous + file.path
         config.title = instruction ?? [name, counts].compactMap { $0 }.joined(separator: "   ")
@@ -888,28 +947,36 @@ final class DiffColumns: CodeColumns {
 
     private final class Table: ReadingTableView {
         override func reloadData() {
+            (superview as? DiffColumns)?.settled = nil
             anchor = nil
             super.reloadData()
         }
 
         override func scrollToRow(at indexPath: IndexPath, at scrollPosition: UITableView.ScrollPosition, animated: Bool) {
+            (superview as? DiffColumns)?.settled = nil
             anchor = nil
             super.scrollToRow(at: indexPath, at: scrollPosition, animated: animated)
         }
 
         override func layoutSubviews() {
             super.layoutSubviews()
+            let columns = superview as? DiffColumns
             guard !isTracking, !isDecelerating, !hasUncommittedUpdates else {
+                columns?.settled = nil
                 anchor = nil
                 return
             }
             keepReadingPosition { $0 is GitLineCell }
+            if let columns, columns.bounds.width == bounds.width, !isScrollAnimating {
+                columns.settled = columns.readingPosition
+            }
         }
     }
 
     let table: ReadingTableView = Table()
     private(set) var wraps = ReadingPreferences().wrapsCode
     private var previousX: CGFloat = 0
+    private var settled: (index: IndexPath, fraction: CGFloat)?
     private(set) var search: GitDiffFind?
 
     func find(in files: [GitPatch]) {
@@ -1026,8 +1093,9 @@ final class DiffColumns: CodeColumns {
         }
         if table.frame != frame {
             let resized = table.frame.size != frame.size
-            // Moving the table below Find removes the navigation bar's automatic inset.
-            let anchor = table.frame.minY != frame.minY ? readingPosition : nil
+            // UIKit can invalidate row heights before it sends the new size class.
+            let reflow = table.frame.minY != frame.minY || table.frame.width != frame.width
+            let anchor = reflow ? (settled ?? readingPosition) : nil
             table.frame = frame
             if let anchor { restore(anchor.index, fraction: anchor.fraction) }
             if resized { revealMatch() }

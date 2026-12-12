@@ -86,6 +86,9 @@
 "On the other machine, turn on Linked environments in Settings → Labs." = "En el otro equipo, activa Entornos vinculados en Ajustes → Labs.";
 "One line" = "Una línea";
 "Only Git has these edits. They stayed staged." = "Estos cambios solo están en el índice de Git. Siguen preparados.";
+"Open committed file" = "Abrir archivo del commit";
+"Open parent version" = "Abrir versión del commit padre";
+"File too large to preview." = "El archivo es demasiado grande para la vista previa.";
 "Open working file" = "Abrir archivo de trabajo";
 "Originally queued, then promoted to steer the active turn" = "Se puso en cola y luego se promovió para redirigir el turno activo";
 "Partial diff" = "Diferencias parciales";
