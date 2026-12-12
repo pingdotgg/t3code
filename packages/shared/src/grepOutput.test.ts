@@ -110,6 +110,30 @@ describe("parseGrepOutput", () => {
       { fileName: "one.ts", line: 2, preview: "const needle = 1;" },
       { fileName: "two.ts", line: 7, preview: "needle();" },
     ]);
+    const ripgrepResults = [
+      { fileName: "File: notes.txt", line: 1, preview: "needle" },
+      { fileName: "ordinary.txt", line: 1, preview: "needle" },
+    ];
+    expect(
+      parseGrepOutput("File: notes.txt:1:needle\nL2:1:needle\nordinary.txt:1:needle\n", "."),
+    ).toEqual([
+      ripgrepResults[0],
+      { fileName: "L2", line: 1, preview: "needle" },
+      ripgrepResults[1],
+    ]);
+    expect(
+      parseGrepOutput(
+        "ordinary.txt:1:needle\nFile: notes.txt:1:needle\nL2: draft.txt:1:needle\n",
+        ".",
+      ),
+    ).toEqual([
+      ripgrepResults[1],
+      ripgrepResults[0],
+      { fileName: "L2: draft.txt", line: 1, preview: "needle" },
+    ]);
+    expect(parseGrepOutput("File: notes.txt\n1:needle\n\nordinary.txt\n1:needle\n", ".")).toEqual(
+      ripgrepResults,
+    );
   });
 
   it.each([

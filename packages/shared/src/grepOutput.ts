@@ -14,6 +14,7 @@ const NOTE_MAX_CHARS = 500;
 const SUMMARY_LINE = /^(?:Found \d+ (?:match|file)|No (?:files|matches) found)/i;
 const NOTE_LINE = /^\(.*\)$/;
 const FILE_HEADING = /^File: (.+)$/;
+const GEMINI_NUMBERED_LINE = /^\s*L\d+: /;
 // OpenCode and Gemini put a space after the colon; ripgrep's `--heading` lines start right after it.
 const NUMBERED_LINE = /^\s*(?:(?:Line |L)(\d+): ?|(\d+):)(.*)$/;
 const CONTEXT_LINE = /^\s*\d+-/;
@@ -57,7 +58,12 @@ export function parseGrepOutput(
       continue;
     }
     if (trimmed === "--" || trimmed === "---" || SUMMARY_LINE.test(trimmed)) continue;
-    const heading = FILE_HEADING.exec(trimmed);
+    const nextLine = lines[index + 1] ?? "";
+    // A real file can be named `File: x`; only Gemini follows its heading with `LN: ` rows.
+    const heading =
+      ripgrepFormat !== "inline" && GEMINI_NUMBERED_LINE.test(nextLine)
+        ? FILE_HEADING.exec(trimmed)
+        : null;
     if (heading) {
       file = heading[1];
       ripgrepFormat = undefined;
@@ -71,7 +77,6 @@ export function parseGrepOutput(
     }
     // ripgrep context lines (`N-text`) can't be told apart from a file named like one.
     if (file !== undefined && CONTEXT_LINE.test(line)) return undefined;
-    const nextLine = lines[index + 1] ?? "";
     // `dir/a:12:b.txt:` is both an inline match and an OpenCode heading; an indented `Line N:` next decides.
     const colonHeading = COLON_HEADING.exec(line.trimEnd());
     const inline =
