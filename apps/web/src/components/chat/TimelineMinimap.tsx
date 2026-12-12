@@ -14,6 +14,7 @@ import {
 } from "./MessagesTimeline.logic";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { cn } from "~/lib/utils";
+import { textDirection } from "~/textDirection";
 import { observeResize } from "~/lib/observeResize";
 
 // A release outside the window can skip `mouseup`, so the next button-free
@@ -267,12 +268,16 @@ export function TimelineMinimap({
                 style={{ top: `${activeTopPercent}%` }}
               >
                 <span className="dropdown-glass block rounded-xl p-3 text-left text-popover-foreground shadow-xl shadow-black/25">
-                  <span className="block max-w-full overflow-hidden text-ellipsis whitespace-nowrap text-sm font-medium leading-5">
+                  <span
+                    className="block max-w-full overflow-hidden text-ellipsis whitespace-nowrap text-sm font-medium leading-5"
+                    dir={activeItem.userText ? textDirection(activeItem.userText) : undefined}
+                  >
                     {activeItem.userText ?? <T>User message</T>}
                   </span>
                   {activeItem.assistantText ? (
                     <span
                       className="mt-1 max-h-[3.75rem] overflow-hidden text-muted-foreground text-sm leading-5"
+                      dir={textDirection(activeItem.assistantText)}
                       style={{
                         display: "-webkit-box",
                         WebkitBoxOrient: "vertical",
