@@ -15,7 +15,7 @@ import type {
 import { Atom } from "effect/reactivity";
 import { parseThreadKey, threadKey } from "./entities.ts";
 import { getProjectionArrayReplacementIndex } from "./orchestrationV2Projection.ts";
-import type { EnvironmentThreadShell } from "./models.ts";
+import type { ChildThreadInput } from "./threadShell.ts";
 import * as DateTime from "effect/DateTime";
 import type { AtomCommandResult } from "./runtime.ts";
 import type { ThreadStructure, ThreadStructureVisibleTurnItem } from "./models.ts";
@@ -627,14 +627,14 @@ export interface ChildThreadApproval {
 export function createChildThreadApprovalsAtom(input: {
   readonly childThreadInputsAtom: (
     ref: ScopedThreadRef,
-  ) => Atom.Atom<ReadonlyArray<EnvironmentThreadShell>>;
+  ) => Atom.Atom<ReadonlyArray<ChildThreadInput>>;
   readonly pendingRequestsAtom: (ref: ScopedThreadRef) => Atom.Atom<PendingThreadRequests | null>;
 }) {
   const family = Atom.family((key: string) => {
     let previous: ReadonlyArray<ChildThreadApproval> = [];
     return Atom.make((get) => {
       const next = get(input.childThreadInputsAtom(parseThreadKey(key))).flatMap((child) => {
-        if (!child.hasPendingApprovals) return [];
+        if (!child.hasPendingApprovals || child.linked !== undefined) return [];
         const thread = { environmentId: child.environmentId, threadId: child.id };
         // Only children asking for approval need a detail subscription.
         return (get(input.pendingRequestsAtom(thread))?.approvals ?? []).map((approval) => ({

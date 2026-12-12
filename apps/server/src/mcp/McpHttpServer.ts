@@ -435,8 +435,12 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
             Effect.map(Option.getOrUndefined),
           );
     const toolExposure = parseMcpToolExposureMode(request.headers[MCP_TOOL_EXPOSURE_HEADER]);
+    const known = request.headers[McpInvocationContext.TASK_WAIT_HEADER];
     return {
       ...limited,
+      ...(limited.client?.linked === true && typeof known === "string"
+        ? { linkedTaskWait: known }
+        : {}),
       linkedEnvironments: linksDisabled === undefined,
       agentFeedback,
       workflows,
