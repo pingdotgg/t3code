@@ -458,7 +458,11 @@ async function loadImagePicker() {
 
 export type ComposerMediaSource =
   | "library"
-  | { readonly takePhoto: () => Promise<ImagePickerResult | null> };
+  | {
+      readonly takePhoto: (options: {
+        readonly resize?: boolean;
+      }) => Promise<ImagePickerResult | null>;
+    };
 
 export async function removeTemporaryPhoto(uri: string) {
   try {
@@ -511,7 +515,7 @@ export async function pickComposerMedia(input: {
   let result: ImagePickerResult | null;
   try {
     if (source !== "library") {
-      result = await source.takePhoto();
+      result = await source.takePhoto({ resize: input.resizeImages });
     } else {
       const imagePicker = await loadImagePicker();
       result = await imagePicker.launchImageLibraryAsync({
