@@ -1488,22 +1488,32 @@ function ComposerPromptEditorTiptapInner(
       token?.type === "mention" ||
       (token?.type === "skill" && skillLabelFor(token.value) !== null) ||
       (token?.type === "model" && isKnownModel(token.instanceId, token.model));
-    const lastToken = tokens.at(-1);
-    if (isChip(lastToken) && lastToken?.end === text.length) {
-      text += " ";
-    }
-    if (!onNewLine && isChip(tokens[0]) && tokens[0]?.start === 0) {
-      const map = serializeEditorDoc(view.state.doc);
-      const offset = flatToMarkdown(map, pmToFlat(map, view.state.selection.from));
-      if (offset > 0 && !/\s/.test(map.value[offset - 1]!)) text = ` ${text}`;
-    }
-    const { $from } = view.state.selection;
+    const { $from, $to } = view.state.selection;
     const lineBefore = onNewLine
       ? ""
       : $from.parent.textBetween(0, $from.parentOffset, undefined, "\uFFFC");
+    const lineAfter = onNewLine
+      ? ""
+      : $to.parent.textBetween($to.parentOffset, $to.parent.content.size, undefined, "\uFFFC");
+    const gluedAfter = /^\S/.test(lineAfter);
+    // A reference pasted against a word continues that word, as typing it there would.
+    const first = tokens[0];
+    const gluedLength =
+      first?.start === 0 &&
+      isChip(first) &&
+      (/\S$/.test(lineBefore) || (gluedAfter && first.end === text.length))
+        ? first.end
+        : 0;
+    const lastToken = tokens.at(-1);
+    if (isChip(lastToken) && lastToken?.end === text.length && !gluedAfter) {
+      if (lastToken.end > gluedLength) text += " ";
+    }
     const literalLength = literalText
       ? 0
-      : pastedPathQueryLength(lineBefore, text, readCallbacks().isPathQueryActive?.());
+      : Math.max(
+          gluedLength,
+          pastedPathQueryLength(lineBefore, text, readCallbacks().isPathQueryActive?.()),
+        );
     const editorInstance = (view.dom as TiptapEditorHTMLElement).editor;
     if (editorInstance) {
       const $paste = onNewLine ? view.state.doc.resolve(newLineAt) : view.state.selection.$from;
