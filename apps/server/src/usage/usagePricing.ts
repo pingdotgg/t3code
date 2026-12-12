@@ -342,7 +342,10 @@ export type PricedRecord = Pick<
   | "reportedCostUsd"
 >;
 
-export function recordRate(table: RateTable, record: PricedRecord): ModelRate | null {
+export function recordRate(
+  table: RateTable,
+  record: Pick<PricedRecord, "model" | "rateModel">,
+): ModelRate | null {
   const rate = record.rateModel === undefined ? null : lookupRate(table, record.rateModel);
   return rate ?? lookupRate(table, record.model);
 }
@@ -358,7 +361,10 @@ export interface PricedUsageWithSavings extends PricedUsage {
   readonly cacheSavingsUsd: number;
 }
 
-function costByCategory(record: PricedRecord, rates: TokenRates): UsageCategoryCost {
+export function costByCategory(
+  record: Pick<PricedRecord, "totals" | "cacheCreation1hTokens">,
+  rates: TokenRates,
+): UsageCategoryCost {
   const { totals } = record;
   const oneHour = Math.min(record.cacheCreation1hTokens ?? 0, totals.cacheCreationTokens);
   return {
@@ -384,7 +390,7 @@ export const addCategoryCost = (
         output: sum.output + add.output,
       };
 
-function sumCategories(cost: UsageCategoryCost): number {
+export function sumCategories(cost: UsageCategoryCost): number {
   return cost.input + cost.cacheRead + cost.cacheWrite + cost.output;
 }
 

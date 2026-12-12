@@ -21,29 +21,35 @@ export function ThreadDetailsTokens({
   const cost = useEnvironmentQueryData(
     orchestrationEnvironment.threadUsageCost({ environmentId, input: { threadId } }),
   );
-  const totals = cost?.totals;
-  const input =
-    totals === undefined
-      ? 0
-      : totals.uncachedInputTokens + totals.cachedInputTokens + totals.cacheCreationTokens;
-  const total = input + (totals?.outputTokens ?? 0);
-  // Nothing recorded yet, or a server without the cost read: an empty row would say nothing.
-  if (cost === null || totals === undefined || total === 0) return null;
+  if (cost === null) return null;
+  const { totals, categoryCostUsd: category } = cost;
+  const input = totals.uncachedInputTokens + totals.cachedInputTokens + totals.cacheCreationTokens;
+  const total = input + totals.outputTokens;
+  if (total === 0) return null;
 
   // A cost that leaves out unpriced models is as much a guess as an estimated one.
   const approximate = cost.estimated || cost.unpricedModels.length > 0;
   const costText =
     cost.costUsd === null ? null : `${approximate ? "~" : ""}${formatUsd(cost.costUsd, locale)}`;
   const tokens = formatTokens(total, locale);
-  const category = cost.categoryCostUsd;
-  const lines = [
-    [gt`Uncached input`, totals.uncachedInputTokens, category?.input],
-    [gt`Cache read`, totals.cachedInputTokens, category?.cacheRead],
-    [gt`Cache write`, totals.cacheCreationTokens, category?.cacheWrite],
-    [gt({ context: "output tokens" })`Output`, totals.outputTokens, category?.output],
-  ] as const;
+  const lines = (
+    [
+      [gt`Uncached input`, totals.uncachedInputTokens, category?.input],
+      [gt`Cache read`, totals.cachedInputTokens, category?.cacheRead],
+      [gt`Cache write`, totals.cacheCreationTokens, category?.cacheWrite],
+      [gt({ context: "output tokens" })`Output`, totals.outputTokens, category?.output],
+    ] as const
+  ).map(([label, count, usd]) => ({
+    label,
+    count,
+    price: usd === undefined ? "" : ` · ${formatUsd(usd, locale)}`,
+  }));
+  const cacheHit =
+    input > 0
+      ? gt`Cache hit: ${{ percent: formatPercent(totals.cachedInputTokens / input, 0, locale) }}`
+      : null;
   const notes = [
-    ...(cost.estimated && cost.costUsd !== null ? [gt`~ Estimated cost`] : []),
+    ...(approximate && cost.costUsd !== null ? [gt`~ Estimated cost`] : []),
     ...(cost.unpricedModels.length > 0
       ? [gt`Unpriced: ${{ models: cost.unpricedModels.join(", ") }}`]
       : []),
@@ -65,28 +71,30 @@ export function ThreadDetailsTokens({
           fill={null}
           tone={null}
           value={costText === null ? tokens : `${tokens} · ${costText}`}
-          description={notes}
+          description={[
+            ...lines.map(
+              ({ label, count, price }) => `${label}: ${formatCount(count, locale)}${price}`,
+            ),
+            ...(cacheHit === null ? [] : [cacheHit]),
+            ...notes,
+          ]}
           tooltip={
             <>
               <span className="text-foreground">
                 {gt`${{ count: formatCount(total, locale) }} tokens`}
               </span>
               <span className="grid grid-cols-[auto_auto] gap-x-3 text-muted-foreground tabular-nums">
-                {lines.map(([label, count, usd]) => (
+                {lines.map(({ label, count, price }) => (
                   <span key={label} className="contents">
                     <span>{label}</span>
                     <span className="text-end">
                       {formatTokens(count, locale)}
-                      {usd === undefined ? "" : ` · ${formatUsd(usd, locale)}`}
+                      {price}
                     </span>
                   </span>
                 ))}
               </span>
-              {input > 0 ? (
-                <span className="text-muted-foreground">
-                  {gt`Cache hit: ${{ percent: formatPercent(totals.cachedInputTokens / input, 0, locale) }}`}
-                </span>
-              ) : null}
+              {cacheHit === null ? null : <span className="text-muted-foreground">{cacheHit}</span>}
               {notes.map((note) => (
                 <span key={note} className="text-muted-foreground">
                   {note}

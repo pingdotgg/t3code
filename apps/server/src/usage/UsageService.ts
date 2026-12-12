@@ -50,7 +50,7 @@ import type {
   UsageRecord,
 } from "@t3tools/provider-core/server/usage";
 import { grokUsageFormat } from "./grokTranscriptUsage.ts";
-import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { priceThreadTurns } from "./threadCost.ts";
 import {
   canonicalModelFilter,
@@ -123,9 +123,12 @@ const providerRateModels = new Map<string, (model: string) => string>(
   ),
 );
 
-const usageProviderByDriver = new Map<string, UsageProviderKind>(
+const rateModelResolver = (provider: string, model: string) =>
+  providerRateModels.get(provider)?.(model);
+
+const usageByDriver = new Map(
   BUILT_IN_USAGE_DRIVERS.flatMap((driver) =>
-    driver.usage === undefined ? [] : [[driver.driverKind, driver.usage.provider] as const],
+    driver.usage === undefined ? [] : [[String(driver.driverKind), driver.usage] as const],
   ),
 );
 
@@ -326,7 +329,7 @@ export const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const config = yield* ServerConfig.ServerConfig;
   const settingsService = yield* ServerSettings.ServerSettingsService;
-  const projectionStore = yield* ProjectionStoreV2;
+  const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
   const httpClient = yield* HttpClient.HttpClient;
   const hostEnvironment = yield* HostProcess.Environment;
   const hostPlatform = yield* HostProcess.Platform;
@@ -1949,8 +1952,6 @@ export const make = Effect.gen(function* () {
     const scanRates = rates;
     const scanRatesVersion = ratesVersion;
     const summaryPricing = pricing();
-    const rateModelResolver = (provider: UsageProviderKind, model: string) =>
-      providerRateModels.get(provider)?.(model);
 
     const aggregator = new UsageAggregator({
       timeZone: input.timeZone,
@@ -2423,12 +2424,8 @@ export const make = Effect.gen(function* () {
     );
     const priceOverrides = createOverrideRateTable(settings.usagePriceOverrides);
     const modelAliases = resolveModelAliases(settings.usageModelAliases);
-    const providerFor = (driver: string | null) =>
-      driver === null ? undefined : usageProviderByDriver.get(driver);
-    const rateModelFor = (provider: string, model: string) =>
-      providerRateModels.get(provider)?.(model);
     return priceThreadTurns(
-      { rates, priceOverrides, modelAliases, providerFor, rateModelFor },
+      { rates, priceOverrides, modelAliases, usageByDriver, rateModelFor: rateModelResolver },
       turns,
     );
   });

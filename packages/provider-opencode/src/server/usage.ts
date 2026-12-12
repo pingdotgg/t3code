@@ -21,6 +21,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { parseOpenCodeModelSlug } from "./OpenCodeRuntime.ts";
 import type { OpenCodeSettings } from "../settings.ts";
 
 function object(value: unknown): Record<string, unknown> {
@@ -40,6 +41,13 @@ function text(value: unknown): string {
 // OpenCode provider IDs whose bare model IDs LiteLLM prices under its own prefix.
 const LITELLM_PREFIXES = new Map([["opencode-go", "opencode_go"]]);
 const OPENCODE_GATEWAYS = new Set(["opencode", "opencode-go"]);
+
+function usageModel(providerId: string, model: string) {
+  const prefix = LITELLM_PREFIXES.get(providerId);
+  return prefix !== undefined && !model.includes("/")
+    ? { model, rateModel: `${prefix}/${model}` }
+    : { model };
+}
 
 function parseOpenCodeMessage(
   source: string,
@@ -75,13 +83,11 @@ function parseOpenCodeMessage(
   if (totalTokens(totals) === 0) return null;
   const id = fallback.id || text(message.id);
   const cost = message.cost;
-  const prefix = LITELLM_PREFIXES.get(providerId);
   const free = OPENCODE_GATEWAYS.has(providerId) && model.endsWith("-free");
   return {
     provider: "opencode",
     timestampMs,
-    model,
-    ...(prefix !== undefined && !model.includes("/") ? { rateModel: `${prefix}/${model}` } : {}),
+    ...usageModel(providerId, model),
     sessionId: fallback.sessionId || text(message.sessionID),
     totals,
     // OpenCode records zero for unknown rates and paid subscriptions alike, so only its own
@@ -857,6 +863,10 @@ export type OpenCodeUsageReaderEnv = FileSystem.FileSystem | Path.Path;
 export const openCodeUsageReader: ProviderUsageReader<OpenCodeSettings, OpenCodeUsageReaderEnv> = {
   kind: "scan",
   provider: "opencode",
+  turnModel: (model) => {
+    const parsed = parseOpenCodeModelSlug(model);
+    return parsed === null ? { model } : usageModel(parsed.providerID, parsed.modelID);
+  },
   awaitPersisted: awaitOpenCodeUsageCachePersisted,
   scan: Effect.fn("openCodeUsageReader.scan")(function* ({
     instances,

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
+import { OpenCodeDriver } from "@t3tools/provider-opencode/server";
 import type { TurnTokenUsage } from "@t3tools/contracts";
 
 import type { ProjectionTurnUsage } from "../orchestration-v2/ProjectionStore.ts";
@@ -28,7 +29,7 @@ const pricing = {
   }),
   priceOverrides: createOverrideRateTable({}),
   modelAliases: resolveModelAliases({}),
-  providerFor: () => "claude",
+  usageByDriver: new Map([[String(OpenCodeDriver.driverKind), OpenCodeDriver.usage!]]),
 };
 
 const turn = (
@@ -96,6 +97,49 @@ describe("priceThreadTurns", () => {
     expect(result.estimated).toBe(true);
   });
 
+  it("uses OpenCode's usage IDs for gateway rates, overrides and aliases", () => {
+    const turns = [
+      turn(usage(1_000_000, 0, { models: ["opencode-go/example"] }), {
+        driver: OpenCodeDriver.driverKind,
+      }),
+    ];
+    const rates = parseRateTable({
+      "opencode_go/example": { input_cost_per_token: 2e-6, output_cost_per_token: 6e-6 },
+      example: { input_cost_per_token: 1e-6, output_cost_per_token: 3e-6 },
+    });
+    const priceOverrides = createOverrideRateTable({
+      example: { inputCostPerMillionTokens: 5, outputCostPerMillionTokens: 10 },
+    });
+    expect(priceThreadTurns({ ...pricing, rates }, turns).costUsd).toBe(2);
+    expect(priceThreadTurns({ ...pricing, rates, priceOverrides }, turns).costUsd).toBe(5);
+    const modelAliases = resolveModelAliases({ example: "model-a" });
+    expect(priceThreadTurns({ ...pricing, modelAliases }, turns).costUsd).toBe(1);
+  });
+
+  it("preserves known subsets and marks totals missing a finished turn as estimates", () => {
+    const missing = priceThreadTurns(pricing, [turn(usage(100, 1)), turn(null)]);
+    expect(missing.estimated).toBe(true);
+    const partial = priceThreadTurns(pricing, [
+      turn({
+        usageScope: "main_agent",
+        usageStatus: "partial",
+        hasSubagents: false,
+        cachedInputTokens: 600,
+        cacheCreationTokens: 200,
+        reasoningTokens: 50,
+      }),
+    ]);
+    expect(partial.totals).toEqual({
+      uncachedInputTokens: 0,
+      cachedInputTokens: 600,
+      cacheCreationTokens: 200,
+      outputTokens: 50,
+      reasoningTokens: 50,
+    });
+    expect(partial.costUsd).toBeCloseTo(560e-6, 12);
+    expect(partial.turnsWithoutUsage).toBe(0);
+  });
+
   it("prices at the base rate and flags what a turn's sums cannot tell", () => {
     // Requests are summed per turn, so a tier would price every one of them at its rate.
     const tiered = priceThreadTurns(pricing, [turn(usage(300_000, 0), { model: "model-tiered" })]);
@@ -123,7 +167,10 @@ describe("priceThreadTurns", () => {
     expect(partial.costUsd).toBeCloseTo(1_000e-6 + 50 * 5e-6, 12);
     expect(partial.estimated).toBe(true);
 
-    const unpricedOnly = priceThreadTurns(pricing, [turn(usage(10, 1), { model: "unlisted" })]);
+    const unpricedOnly = priceThreadTurns(pricing, [
+      turn(usage(0, 0)),
+      turn(usage(10, 1), { model: "unlisted" }),
+    ]);
     expect(unpricedOnly.costUsd).toBeNull();
     expect(unpricedOnly.categoryCostUsd).toBeNull();
   });

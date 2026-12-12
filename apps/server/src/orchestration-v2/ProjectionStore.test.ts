@@ -1037,7 +1037,7 @@ it.effect("command reads narrow records and prompts without compaction", () =>
           threadId,
           ordinal,
           providerInstanceId,
-          modelSelection,
+          modelSelection: { ...modelSelection, model: "run-model" },
           providerThreadId: null,
           userMessageId: messageId(ordinal),
           rootNodeId: nodeId,
@@ -1116,6 +1116,14 @@ it.effect("command reads narrow records and prompts without compaction", () =>
           status: ended === null ? "running" : "completed",
           startedAt: at(ordinal),
           completedAt: ended,
+          ...(ordinal === 12 ? { promptDropped: true as const } : {}),
+          turnTokenUsage: {
+            usageScope: "main_agent",
+            usageStatus: "complete",
+            hasSubagents: false,
+            inputTokens: ordinal,
+            outputTokens: 1,
+          },
         },
       });
       yield* store.apply({
@@ -1159,6 +1167,20 @@ it.effect("command reads narrow records and prompts without compaction", () =>
         },
       });
     }
+    // Usage spans the whole thread except the dropped prompt (12) and the rewound run (13).
+    const usage = yield* store.getThreadTurnUsage(threadId);
+    assert.deepEqual(
+      usage.map((row) => row.turnTokenUsage?.inputTokens ?? 0).toSorted((a, b) => a - b),
+      [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 14, 15],
+    );
+    assert.strictEqual(usage[0]?.fallbackModel, "run-model");
+    assert.strictEqual(
+      (yield* store
+        .getThreadTurnUsage(ThreadId.make("thread:turn-usage:unknown"))
+        .pipe(Effect.flip))._tag,
+      "ProjectionStoreThreadNotFoundError",
+    );
+
     // Each collection as the ordinals of the runs it was read for. Run 1 is the helper's.
     const ordinals = (ids: ReadonlyArray<string | null>) =>
       [...new Set(ids.map((id) => Number(id?.split(":").at(-1)) || 1))].toSorted((a, b) => a - b);
@@ -3981,143 +4003,6 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
 
       const replaced = yield* projectionStore.getThreadProjection(threadId);
       assert.deepEqual(replaced.providerTurns[0]?.tokenUsage, replacementUsage);
-    }),
-  );
-  it.effect("reads a thread's turn usage without rewound or dropped turns", () =>
-    Effect.gen(function* () {
-      const store = yield* ProjectionStore.ProjectionStoreV2;
-      const now = yield* DateTime.now;
-      const threadId = ThreadId.make("thread:turn-usage");
-      const providerThreadId = ProviderThreadId.make("provider-thread:turn-usage");
-      yield* store.apply({
-        id: EventId.make("event:turn-usage:thread"),
-        type: "thread.created",
-        threadId,
-        occurredAt: now,
-        payload: {
-          createdBy: "user",
-          creationSource: "web",
-          id: threadId,
-          projectId: ProjectId.make("project:turn-usage"),
-          title: "Turn usage",
-          providerInstanceId,
-          modelSelection,
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          branch: null,
-          worktreePath: null,
-          activeProviderThreadId: null,
-          lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
-          forkedFrom: null,
-          createdAt: now,
-          updatedAt: now,
-          archivedAt: null,
-          settledOverride: null,
-          settledAt: null,
-          lastVisitedAt: null,
-          deletedAt: null,
-        },
-      });
-
-      const usage = {
-        usageScope: "main_agent",
-        usageStatus: "complete",
-        hasSubagents: false,
-        inputTokens: 1_000,
-        outputTokens: 50,
-      } as const;
-      const turns = [
-        { name: "kept", status: "completed", dropped: false },
-        { name: "rewound", status: "rolled_back", dropped: false },
-        { name: "dropped", status: "completed", dropped: true },
-      ] as const;
-      for (const [index, { name, status, dropped }] of turns.entries()) {
-        const runId = RunId.make(`run:turn-usage:${name}`);
-        const nodeId = NodeId.make(`node:turn-usage:${name}`);
-        const attemptId = RunAttemptId.make(`attempt:turn-usage:${name}`);
-        yield* store.apply({
-          id: EventId.make(`event:turn-usage:run:${name}`),
-          type: "run.created",
-          threadId,
-          runId,
-          nodeId,
-          driver,
-          providerInstanceId,
-          occurredAt: now,
-          payload: {
-            id: runId,
-            threadId,
-            ordinal: index + 1,
-            providerInstanceId,
-            modelSelection: { ...modelSelection, model: "run-model" },
-            providerThreadId: null,
-            userMessageId: MessageId.make(`message:turn-usage:${name}`),
-            rootNodeId: nodeId,
-            activeAttemptId: attemptId,
-            status,
-            requestedAt: now,
-            startedAt: now,
-            completedAt: now,
-            checkpointId: null,
-            contextHandoffId: null,
-          },
-        });
-        yield* store.apply({
-          id: EventId.make(`event:turn-usage:attempt:${name}`),
-          type: "run-attempt.created",
-          threadId,
-          runId,
-          nodeId,
-          driver,
-          occurredAt: now,
-          payload: {
-            id: attemptId,
-            runId,
-            attemptOrdinal: 1,
-            rootNodeId: nodeId,
-            providerInstanceId,
-            providerThreadId,
-            providerTurnId: null,
-            reason: "initial",
-            status: "completed",
-            startedAt: now,
-            completedAt: now,
-          },
-        });
-        yield* store.apply({
-          id: EventId.make(`event:turn-usage:turn:${name}`),
-          type: "provider-turn.updated",
-          threadId,
-          nodeId,
-          driver,
-          occurredAt: now,
-          payload: {
-            id: ProviderTurnId.make(`provider-turn:turn-usage:${name}`),
-            providerThreadId,
-            nodeId,
-            runAttemptId: attemptId,
-            nativeTurnRef: null,
-            ordinal: index + 1,
-            status: "completed",
-            startedAt: now,
-            completedAt: now,
-            turnTokenUsage: usage,
-            ...(dropped ? { promptDropped: true as const } : {}),
-          },
-        });
-      }
-
-      const rows = yield* store.getThreadTurnUsage(threadId);
-      assert.strictEqual(rows.length, 1);
-      assert.strictEqual(rows[0]?.status, "completed");
-      assert.strictEqual(rows[0]?.fallbackModel, "run-model");
-      assert.strictEqual(rows[0]?.turnTokenUsage?.usageStatus, "complete");
-      assert.strictEqual(
-        (yield* store
-          .getThreadTurnUsage(ThreadId.make("thread:turn-usage:unknown"))
-          .pipe(Effect.flip))._tag,
-        "ProjectionStoreThreadNotFoundError",
-      );
     }),
   );
 
