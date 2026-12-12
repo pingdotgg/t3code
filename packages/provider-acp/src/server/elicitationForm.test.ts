@@ -197,6 +197,14 @@ describe("parseElicitationForm", () => {
     );
     assert.isUndefined(form.content({ extras: "true", tier: "pro" }));
   });
+
+  it("falls back to the field title when the message is blank", () => {
+    const form = parseElicitationForm(
+      { type: "object", properties: { name: { type: "string", title: "Name" } } },
+      "   ",
+    );
+    assert.strictEqual(form?.questions[0]?.question, "Name");
+  });
 });
 
 describe("withOptionalChoices", () => {
