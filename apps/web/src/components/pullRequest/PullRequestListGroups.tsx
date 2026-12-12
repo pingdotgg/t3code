@@ -95,6 +95,11 @@ export function PullRequestListGroups({
   // opening the page from blocking on the whole list.
   const shownGroups = useDeferredValue(groups, firstPaintGroups(groups));
   const counts = new Map(groups.map((group) => [group.key, group.entries.length]));
+  // Rows name their repository only when the list spans more than one; the branch tells the rest apart.
+  const showRepository =
+    new Set(
+      groups.flatMap((group) => group.entries.map((entry) => `${entry.host}/${entry.repository}`)),
+    ).size > 1;
   return (
     <PullRequestSpeedModeProvider>
       <div className={cn("space-y-3", sweepingKeys.size > 0 && "**:pointer-events-none")}>
@@ -116,7 +121,7 @@ export function PullRequestListGroups({
                     statsKey={entryKey}
                     statsRef={statsRef}
                     entry={entry}
-                    showProjectTitle
+                    showProjectTitle={showRepository}
                     showProvider={showProvider}
                     {...(environmentLabel !== undefined ? { environmentLabel } : {})}
                     matchedElsewhere={
