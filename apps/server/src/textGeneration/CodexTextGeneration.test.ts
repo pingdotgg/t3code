@@ -282,48 +282,79 @@ function withFakeCodexEnv<A, E, R>(
   }).pipe(Effect.scoped);
 }
 
+const RATE_LIMIT_RETRY_EVENT = {
+  type: "error",
+  message: "Reconnecting... 1/5 (exceeded retry limit, last status: 429 Too Many Requests)",
+};
+
 it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
-  it.effect("stops a CLI that waits out a rate limit and reports the limit", () =>
+  it.effect("returns the name Codex generates after retrying a rate limit", () =>
+    withFakeCodexEnv(
+      { output: JSON.stringify({ branch: "fix/parser" }), events: [RATE_LIMIT_RETRY_EVENT] },
+      (textGeneration) =>
+        Effect.gen(function* () {
+          const result = yield* textGeneration.generateBranchName({
+            cwd: process.cwd(),
+            message: "Fix the parser",
+            modelSelection: DEFAULT_TEST_MODEL_SELECTION,
+          });
+          expect(result.branch).toBe("fix/parser");
+        }),
+    ),
+  );
+
+  it.effect("reports the limit when Codex is still waiting on one at the timeout", () =>
     Effect.gen(function* () {
       const probe = yield* makeProcessProbe;
       yield* withFakeCodexEnv(
         {
           output: "",
           requireArg: "--json",
-          events: [
-            {
-              type: "error",
-              message:
-                "Reconnecting... 1/5 (exceeded retry limit, last status: 429 Too Many Requests)",
-            },
-          ],
+          events: [RATE_LIMIT_RETRY_EVENT],
           lifecycle: { port: probe.port, command: "exec" },
         },
         (textGeneration) =>
           Effect.gen(function* () {
-            const error = yield* (
-              textGeneration
-                .generateBranchName({
-                  cwd: process.cwd(),
-                  message: "Fix the parser",
-                  modelSelection: DEFAULT_TEST_MODEL_SELECTION,
-                })
-                // The CLI is a real process, so the wait for its next line is wall-clock.
-                .pipe(Effect.flip, TestClock.withLive)
-            );
-            expect(error.reason).toBe("usage_limit");
-            yield* probe.exited;
+            const fiber = yield* textGeneration
+              .generateThreadTitle({
+                cwd: process.cwd(),
+                message: "Fix the parser",
+                modelSelection: DEFAULT_TEST_MODEL_SELECTION,
+              })
+              .pipe(Effect.flip, Effect.forkScoped);
+            // The fake CLI prints its event before it reports in.
+            yield* probe.started;
+            yield* TestClock.adjust("3 minutes");
+            expect((yield* Fiber.join(fiber)).reason).toBe("usage_limit");
           }),
       );
     }),
   );
 
   it.effect.each([
-    { message: "Quota exceeded for this account.", reason: "usage_limit" },
-    { message: '{"error":{"type":"invalid_request_error"}}', reason: undefined },
-  ])("classifies the Codex failure $message as $reason", ({ message, reason }) =>
+    {
+      message: "unexpected status 403 Forbidden: Quota exceeded for this account.",
+      reason: "usage_limit",
+      detail: "Codex reported a usage limit or rate limit.",
+    },
+    {
+      message: "unexpected status 401 Unauthorized, url: https://example.test/v1?key=sentinel",
+      reason: undefined,
+      detail: "Codex CLI request was refused as unauthorized or forbidden.",
+    },
+    {
+      message: '{"error":{"type":"invalid_request_error","param":"sentinel"}}',
+      reason: undefined,
+      detail: "Codex CLI command failed with code 1.",
+    },
+  ])("reports the Codex failure $message as $detail", ({ message, reason, detail }) =>
     withFakeCodexEnv(
-      { output: "", exitCode: 1, events: [{ type: "turn.failed", error: { message } }] },
+      {
+        output: "",
+        exitCode: 1,
+        stderr: "startup note",
+        events: [{ type: "turn.failed", error: { message } }],
+      },
       (textGeneration) =>
         Effect.gen(function* () {
           const error = yield* textGeneration
@@ -333,8 +364,8 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
               modelSelection: DEFAULT_TEST_MODEL_SELECTION,
             })
             .pipe(Effect.flip);
+          expect(error).toMatchObject({ detail, cause: message });
           expect(error.reason).toBe(reason);
-          expect(error.detail).toContain(message);
         }),
     ),
   );

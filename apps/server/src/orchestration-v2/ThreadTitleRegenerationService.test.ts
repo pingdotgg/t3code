@@ -568,7 +568,10 @@ describe("ThreadTitleRegenerationService", () => {
   it.effect.each([
     { failure: { detail: "Codex CLI request timed out." }, attempts: 3 },
     {
-      failure: { reason: "usage_limit" as const, detail: "Codex is waiting on a rate limit." },
+      failure: {
+        reason: "usage_limit" as const,
+        detail: "Codex reported a usage limit or rate limit.",
+      },
       attempts: 1,
     },
   ])("sends an initial title $attempts time(s) after $failure.detail", ({ failure, attempts }) =>
