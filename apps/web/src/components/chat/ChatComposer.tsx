@@ -1686,7 +1686,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       source: { environmentId, ...(activeThread ? { threadId: activeThread.id } : {}) },
       records,
     });
-    if (fragment) rememberCopiedComposerAttachments(environmentId, copiedFiles, composerFiles);
+    if (fragment) rememberCopiedComposerAttachments(environmentId, copiedFiles);
     return fragment;
   };
   const copyComposerSnapshot = async (imageId: string) => {
@@ -2226,13 +2226,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   };
   const readComposerSnapshotStable = useStableCallback(readComposerSnapshot);
 
-  const dictationDisabled =
+  const voiceInputDisabled =
     !canOperateThread ||
     environmentUnavailable !== null ||
     projectSelectionRequired ||
-    isComposerApprovalState ||
     activePendingIsResponding ||
     activePendingProgress?.activeQuestion?.allowCustomAnswer === false;
+  // An incoming approval blocks new takes, but must not cancel one already in progress.
+  const dictationDisabled = voiceInputDisabled || isComposerApprovalState;
   const openDraftRoute = () =>
     void (routeKind === "draft" && typeof composerDraftTarget === "string"
       ? navigate({
@@ -2268,7 +2269,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     projectId: activeProjectId,
     projectName,
     ownerKey: questionAttachmentTarget ?? composerDraftTargetKey,
-    disabled: dictationDisabled,
+    disabled: voiceInputDisabled,
     label: activeThread?.title ?? null,
     presented: !hiddenThread,
     readsActivity: false,
@@ -2359,10 +2360,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       ) {
         removeComposerDraftFile(target, clip.id);
         return false;
-      }
-      // Send can finish a recording and read getSendContext before the next React commit.
-      if (attachmentTargetKeyRef.current === attachmentTargetKey) {
-        composerFilesRef.current = getComposerDraft(target)?.files ?? [];
       }
       return true;
     });
@@ -2838,6 +2835,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         const stillLive =
           composerMountedRef.current && attachmentTargetKeyRef.current === queuedOwnerKey;
         if (stillLive) {
+          // A remounted composer can submit before React renders the clip saved by the old editor.
+          if (speechInput.isAudioRecording) {
+            const draft = getComposerDraft(capturedDraftTarget);
+            if (!draft) return;
+            promptRef.current = draft.prompt;
+            composerFilesRef.current = draft.files;
+          }
           submitComposerRef.current(dispatchMode, submissionIntent, { afterDictation: true });
           return;
         }

@@ -43,7 +43,7 @@ import {
   terminalContextReference,
 } from "~/lib/composerContextRecords";
 import { assetEnvironment } from "~/state/assets";
-import { copiedComposerAttachmentFile, isCopiedRecording } from "~/lib/copiedComposerAttachments";
+import { copiedComposerAttachmentFile } from "~/lib/copiedComposerAttachments";
 import {
   countQuestionAttachments,
   holdQuestionAttachmentPreparation,
@@ -360,7 +360,11 @@ export function useComposerContextImport(input: {
             id: localId,
             ...metadata,
             file,
-            ...(copiedFile && !questionPreparation && isCopiedRecording(copiedFile)
+            ...(record.kind === "file" &&
+            record.nativeAudio &&
+            !questionPreparation &&
+            metadata.mimeType === "audio/wav" &&
+            metadata.name.toLowerCase().endsWith(".wav")
               ? { nativeAudio: true as const }
               : {}),
           },
