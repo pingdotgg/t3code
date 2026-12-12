@@ -50,6 +50,7 @@ import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ResourceCleanupService from "../orchestration-v2/ResourceCleanupService.ts";
+import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -140,7 +141,17 @@ const layerAnalytics = Layer.effectContext(
     );
   }),
 );
+// A guest's send goes through thread management, whose other checks this file does not exercise.
+const layerThreadManagement = Layer.unwrap(
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    return Layer.mock(ThreadManagement.ThreadManagementService)({
+      dispatch: orchestrator.dispatch,
+    });
+  }),
+);
 const layerTest = GuestShareService.layer.pipe(
+  Layer.provide(layerThreadManagement),
   Layer.provideMerge(
     CommandOutputHub.layer.pipe(
       Layer.provideMerge(layerOrchestration.pipe(Layer.provide(layerCleanup))),

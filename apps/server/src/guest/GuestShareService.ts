@@ -12,6 +12,7 @@ import {
   type GuestStreamEvent,
   type GuestSubmitRequest,
   guestShareAccess,
+  MessageId,
   type OrchestrationV2AppThread,
   type OrchestrationV2CommandOutputFrame,
   type OrchestrationV2DomainEvent,
@@ -49,6 +50,7 @@ import { CloudManagedEndpointRuntime } from "../cloud/ManagedEndpointRuntime.ts"
 import * as CommandOutputHub from "../orchestration-v2/CommandOutputHub.ts";
 import { GUEST_FAILURE } from "../orchestration-v2/GuestShareDecider.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import { buildBoundedThreadProjection } from "../orchestration-v2/threadHistoryPaging.ts";
 import { coalesceThreadLiveStream } from "../orchestration-v2/ThreadLiveEventCoalescer.ts";
 import { boundedSnapshotResponseFields } from "../orchestration-v2/ThreadStream.ts";
@@ -242,6 +244,7 @@ const rowWithoutFileText = <Row extends { readonly item: OrchestrationV2TurnItem
 
 const make = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const threads = yield* ThreadManagement.ThreadManagementService;
   const commandOutputs = yield* CommandOutputHub.CommandOutputHub;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
@@ -312,17 +315,13 @@ const make = Effect.gen(function* () {
     Effect.orElseSucceed(() => false),
   );
 
-  const dispatchGuestCommand = (
-    command: Parameters<Orchestrator.OrchestratorV2["Service"]["dispatch"]>[0],
-  ) =>
-    orchestrator.dispatch(command).pipe(
-      Effect.mapError(
-        (error) =>
-          new GuestShareAccessError({
-            reason: guestFailureReason("cause" in error ? error.cause : undefined),
-          }),
-      ),
-    );
+  const guestDispatchError = (error: object) =>
+    new GuestShareAccessError({
+      reason: guestFailureReason("cause" in error ? error.cause : undefined),
+    });
+
+  const dispatchGuestCommand = (command: Orchestrator.DispatchCommand) =>
+    orchestrator.dispatch(command).pipe(Effect.mapError(guestDispatchError));
 
   const commandId = (label: string) =>
     random.uuidV4().pipe(
@@ -497,19 +496,73 @@ const make = Effect.gen(function* () {
       return yield* new GuestShareAccessError({ reason: "empty" });
     }
     const attachments = yield* storeUploads(thread.id, uploads);
-    yield* dispatchGuestCommand({
-      type: "thread.guest-message.submit",
-      commandId: yield* commandId("submit"),
-      threadId: thread.id,
-      shareId: share.id,
-      guestMessageId: GuestMessageId.make(yield* random.uuidV4()),
-      text: request.text,
-      ...(attachments.length === 0 ? {} : { attachments }),
-    }).pipe(Effect.onError(() => removeStored(attachments)));
+    const guestMessageId = GuestMessageId.make(yield* random.uuidV4());
+    const sendId = guestShareAccess(share) === "full" ? yield* commandId("send") : null;
+    const intake: Effect.Effect<void, GuestShareAccessError> =
+      sendId !== null
+        ? sendDirectly(sendId, thread.id, share.id, guestMessageId, request.text, attachments)
+        : dispatchGuestCommand({
+            type: "thread.guest-message.submit",
+            commandId: yield* commandId("submit"),
+            threadId: thread.id,
+            shareId: share.id,
+            guestMessageId,
+            text: request.text,
+            ...(attachments.length === 0 ? {} : { attachments }),
+          }).pipe(Effect.asVoid);
+    yield* intake.pipe(
+      Effect.onError(() =>
+        // A failure after the message committed must not take the files it now holds. A sent
+        // message's files stay with its thread message after the link closes.
+        orchestrator
+          .getThreadRecords(thread.id, ["messages"], {
+            messageIds: sendId === null ? [] : [MessageId.make(sendId)],
+          })
+          .pipe(
+            Effect.flatMap(({ thread: current, messages }) =>
+              messages.length > 0 ||
+              current.guestShare?.messages.some((message) => message.id === guestMessageId)
+                ? Effect.void
+                : removeStored(attachments),
+            ),
+            Effect.ignore,
+          ),
+      ),
+    );
     yield* analytics.record("feature.used", {
       feature: "guest_message.submit",
       variant: attachments.length === 0 ? "text_only" : "with_files",
     });
+  });
+
+  /**
+   * A full-access guest's message goes through the thread's normal intake as one command, queued
+   * behind a running turn in the thread's own modes. Dispatch checks the share again and records
+   * the message as sent with the send, so a refusal or interruption leaves nothing waiting.
+   */
+  const sendDirectly = Effect.fn("GuestShareService.sendDirectly")(function* (
+    id: CommandId,
+    threadId: ThreadId,
+    shareId: GuestShareId,
+    guestMessageId: GuestMessageId,
+    text: string,
+    attachments: ReadonlyArray<ChatAttachment>,
+  ) {
+    yield* threads
+      .dispatch({
+        type: "message.dispatch",
+        commandId: id,
+        threadId,
+        messageId: MessageId.make(id),
+        // The guest's words ride on `guestActor`; dispatch builds the agent's text from them.
+        text: "",
+        attachments,
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "user",
+        creationSource: "web",
+        guestActor: { shareId, guestMessageId, text },
+      })
+      .pipe(Effect.mapError(guestDispatchError));
   });
 
   const endsShareFor = (shareId: GuestShareId) => (event: OrchestrationV2DomainEvent) => {
