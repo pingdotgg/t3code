@@ -116,6 +116,7 @@ function LinkRowImpl({
   onSetWatching,
   onIntent,
   canStartWatch,
+  showRepository,
 }: {
   line: PullRequestListLine;
   threadRef: ScopedThreadRef;
@@ -125,6 +126,8 @@ function LinkRowImpl({
   onSetWatching: ((link: ThreadPullRequestLink, watching: boolean) => void) | null;
   onIntent: (link: ThreadPullRequestLink | null) => void;
   canStartWatch: boolean;
+  /** Only when the links span several repositories; the number's tooltip names it either way. */
+  showRepository: boolean;
 }) {
   const gt = useGT();
   const resolve = useMessages();
@@ -228,12 +231,22 @@ function LinkRowImpl({
             <SharedTooltipTrigger
               render={<span className={PULL_REQUEST_ROW_NUMBER_CLASS} />}
               label={
-                <>
-                  {resolve(SOURCE_LABELS[link.source])} · <RelativeTime timestamp={link.linkedAt} />
-                </>
+                <span className="flex flex-col gap-0.5">
+                  <span>{link.repository}</span>
+                  <span>{resolve(SOURCE_LABELS[link.source])}</span>
+                  <span>
+                    <T context="followed by a relative time such as 5m ago or just now">
+                      linked{" "}
+                      <Var>
+                        <RelativeTime timestamp={link.linkedAt} />
+                      </Var>
+                    </T>
+                  </span>
+                </span>
               }
             >
-              #{link.number}
+              {showRepository ? null : <span className="sr-only">{`${link.repository} `}</span>}
+              {`#${link.number}`}
             </SharedTooltipTrigger>
           }
           title={status?.title ?? link.repository}
@@ -312,12 +325,14 @@ function LinkRowImpl({
               ) : null}
               {status !== null ? (
                 <>
-                  <SharedTooltipTrigger
-                    render={<span className="flex min-w-0 max-w-32 font-mono" />}
-                    label={link.repository}
-                  >
-                    <MiddleTruncate value={link.repository} showTitle={false} />
-                  </SharedTooltipTrigger>
+                  {showRepository ? (
+                    <SharedTooltipTrigger
+                      render={<span className="flex min-w-0 max-w-32 font-mono" />}
+                      label={link.repository}
+                    >
+                      <MiddleTruncate value={link.repository} showTitle={false} />
+                    </SharedTooltipTrigger>
+                  ) : null}
                   <PullRequestRowBranches head={status.headBranch} base={status.baseBranch} />
                 </>
               ) : (
@@ -462,6 +477,7 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
   const lines = pullRequestListLines(resolveThreadPullRequestChains(rawLinks));
   const lastSynced = latestSyncedAt(links);
   const linkCount = links.length;
+  const showRepository = new Set(links.map((link) => `${link.host}/${link.repository}`)).size > 1;
   const modifiers = useShortcutModifierState(true);
   const speedMode =
     modifiers.shiftKey && !modifiers.metaKey && !modifiers.ctrlKey && !modifiers.altKey;
@@ -620,6 +636,7 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
               onSetWatching={supportsWatch ? handleSetWatching : null}
               onIntent={intendLink}
               canStartWatch={canStartWatch}
+              showRepository={showRepository}
             />
           )}
           estimatedItemSize={44}
