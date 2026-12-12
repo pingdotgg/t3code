@@ -194,10 +194,15 @@ function ComposerMicButton({
   );
 }
 
-/**
- * The one dictation control: a mic that becomes Stop while it records and a spinner while
- * dictation starts or the transcript is on its way. It never moves or grows.
- */
+// A failed dictation can keep its audio. Other retryable errors need a fresh take.
+export function canRetryTranscription(state: VoiceInputState) {
+  return (
+    state.phase === "error" &&
+    state.errorCode === "transcription-failed" &&
+    state.errorAction === "retry"
+  );
+}
+
 function ComposerSpeechButton(props: SpeechControlsProps) {
   const gt = useGT();
   const m = useMessages();
@@ -207,11 +212,7 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
   const recording = phase === "recording";
   // With its notice floating, a failed dictation leaves the mic ready to record again.
   const idle = (phase === "idle" || phase === "error") && download === null;
-  // A failed transcription keeps its audio, so the next press retries it instead of recording.
-  const retries =
-    phase === "error" &&
-    props.state.errorCode === "transcription-failed" &&
-    props.state.errorAction === "retry";
+  const retries = canRetryTranscription(props.state);
   if (idle && !retries && !props.disabled && props.audioInput) {
     return (
       <ComposerMicButton
