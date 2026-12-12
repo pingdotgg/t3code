@@ -1093,6 +1093,10 @@ describe("snapshotComposerSend", () => {
       files: [clip, intro],
     });
     expect(reordered.attachments).toEqual([intro, clip]);
+    // An earlier voice-only queued message has no reference in its stored text.
+    expect(
+      snapshotComposerSend({ ...contents(introMarker), files: [clip, intro] }).attachments,
+    ).toEqual([clip, intro]);
     expect(snapshotComposerSend({ ...contents(marker), files: [clip] }).messageText).toBe("");
   });
 

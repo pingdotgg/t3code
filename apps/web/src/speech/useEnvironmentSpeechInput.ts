@@ -624,33 +624,39 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     typeof navigator !== "undefined" &&
     Boolean(navigator.mediaDevices?.getUserMedia) &&
     typeof AudioWorkletNode !== "undefined";
-  const startAudioRecording = useStableCallback(async (onRecorded: (file: File) => boolean) => {
-    if (
-      !session ||
-      !microphoneAvailable ||
-      latestRef.current.input.disabled ||
-      voiceInputBlocksSubmission(session.state)
-    )
-      return;
-    dropGrantedPress();
-    startRequestRef.current += 1;
-    const target = createTarget(true);
-    await session.start(target, undefined, {
-      kind: "record",
-      save: async (uri, signal) => {
-        const response = await fetch(uri, { signal });
-        const pcm = new Float32Array(await response.arrayBuffer());
-        if (
-          !pcm.length ||
-          signal.aborted ||
-          !target.readDraft() ||
-          latestRef.current.input.disabled
-        )
-          return false;
-        return onRecorded(new File([speechWav(pcm)], "recording.wav", { type: "audio/wav" }));
-      },
-    });
-  });
+  const startAudioRecording = useStableCallback(
+    async (onRecorded: (file: File, live: boolean) => boolean) => {
+      if (
+        !session ||
+        !microphoneAvailable ||
+        latestRef.current.input.disabled ||
+        voiceInputBlocksSubmission(session.state)
+      )
+        return;
+      dropGrantedPress();
+      startRequestRef.current += 1;
+      const target = createTarget();
+      await session.start(target, undefined, {
+        kind: "record",
+        save: async (uri, signal) => {
+          const response = await fetch(uri, { signal });
+          const pcm = new Float32Array(await response.arrayBuffer());
+          const live = mountedRef.current && latestRef.current.input.ownerKey === target.ownerKey;
+          if (
+            !pcm.length ||
+            signal.aborted ||
+            !target.readDraft() ||
+            (live && latestRef.current.input.disabled)
+          )
+            return false;
+          return onRecorded(
+            new File([speechWav(pcm)], "recording.wav", { type: "audio/wav" }),
+            live,
+          );
+        },
+      });
+    },
+  );
   const transcribeAudioRecording = useStableCallback(
     async (file: File, range: DraftInput["selection"]) => {
       if (!session || latestRef.current.input.disabled || voiceInputBlocksSubmission(session.state))

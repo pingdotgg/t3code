@@ -63,7 +63,10 @@ import {
 } from "../../lib/composerContextRecords";
 import type { TerminalContextDraft } from "../../lib/terminalContext";
 import type { ReviewCommentContext } from "../../reviewCommentContext";
-import { formatInlineContextReference } from "../../lib/composerContextReferences";
+import {
+  ensureInlineContextReferences,
+  formatInlineContextReference,
+} from "../../lib/composerContextReferences";
 
 // Kept per route so a send in flight, and the multiple-model selections, survive
 // ChatView remounting while the user navigates.
@@ -350,7 +353,11 @@ export async function rewindToMessage(input: {
       );
     }
     const currentPrompt = store.getComposerDraft(draftTarget)?.prompt ?? "";
-    const { prompt: restoredPrompt, mentions } = recallComposerMessage(message, attachmentChips);
+    const { prompt: recalledPrompt, mentions } = recallComposerMessage(message, attachmentChips);
+    const restoredPrompt = ensureInlineContextReferences(
+      recalledPrompt,
+      restoredFiles.filter((file) => file.nativeAudio).map(fileContextReference),
+    );
     const nextPrompt =
       restoredPrompt.length === 0
         ? currentPrompt

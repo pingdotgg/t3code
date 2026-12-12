@@ -1579,7 +1579,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   ) =>
     addComposerDraftFiles(attachmentDraftTarget, files, {
       ...options,
-      appendReference: questionAttachmentTarget === null,
+      // Pasting a copied recording inserts the reference and surrounding text together.
+      appendReference: questionAttachmentTarget === null && !files.some((file) => file.nativeAudio),
     });
 
   const removeComposerImageFromDraft = (imageId: string) => {
@@ -1588,11 +1589,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     removeComposerDraftImage(attachmentDraftTarget, imageId);
   };
 
+  const retainedContextPayloads = useRetainedContextPayloads(composerDraftTargetKey);
   const removeComposerFileFromDraft = (fileId: string) => {
     if (questionAttachmentTarget && activePendingIsResponding) return;
     // Hydrated uploads use persisted attachment ids, not queue keys.
     const file = composerFilesRef.current.find((candidate) => candidate.id === fileId);
     if (file) {
+      if (file.nativeAudio)
+        retainedContextPayloads.files.set(fileContextReference(file).contextId, file);
       releaseDraftAttachment(file);
     } else {
       releaseAttachmentUpload(fileId);
@@ -1673,7 +1677,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       source: { environmentId, ...(activeThread ? { threadId: activeThread.id } : {}) },
       records,
     });
-    if (fragment) rememberCopiedComposerAttachments(environmentId, copiedFiles);
+    if (fragment) rememberCopiedComposerAttachments(environmentId, copiedFiles, composerFiles);
     return fragment;
   };
   const copyComposerSnapshot = async (imageId: string) => {
@@ -1938,8 +1942,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     syncComposerDraftPersistedAttachments,
   ]);
 
-  const retainedContextPayloads = useRetainedContextPayloads(composerDraftTargetKey);
-
   const onPromptChange = (
     nextPrompt: string,
     nextCursor: number,
@@ -2090,7 +2092,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       removeComposerDraftFile(attachmentDraftTarget, fileId);
     }
     if (attachmentChanges.filesToRestore.length > 0) {
-      addComposerDraftFiles(attachmentDraftTarget, attachmentChanges.filesToRestore);
+      addComposerDraftFiles(attachmentDraftTarget, attachmentChanges.filesToRestore, {
+        allowDuplicates: true,
+      });
     }
     for (const attachmentId of attachmentChanges.queuedAttachmentIdsToRemove) {
       onRemoveEditingQueuedAttachment(attachmentId);
@@ -2306,7 +2310,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const startRecording = () => {
     const original = promptRef.current;
     const cursor = readLiveComposerSelection().end;
-    return speechInput.startAudioRecording((file) => {
+    return speechInput.startAudioRecording((file, live) => {
       const target = resolveLiveComposerDraftTarget(composerDraftTarget);
       if (target === null) return false;
       const clip: ComposerFileAttachment = {
@@ -2326,10 +2330,18 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         });
         return false;
       }
-      const prompt = promptRef.current;
-      const at = prompt === original ? cursor : readLiveComposerSelection().end;
+      const prompt = live ? promptRef.current : (getComposerDraft(target)?.prompt ?? "");
+      const at =
+        prompt === original ? cursor : live ? readLiveComposerSelection().end : prompt.length;
       // Inside a code block the reference would become literal text.
       const position = isInsideMarkdownCode(prompt, at) ? prompt.length : at;
+      if (!live) {
+        setComposerDraftPrompt(
+          target,
+          insertInlineContextReference(prompt, position, fileContextReference(clip)).prompt,
+        );
+        return true;
+      }
       if (
         !insertAttachmentReferences([fileContextReference(clip)], {
           start: position,
@@ -2436,7 +2448,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const dictationShortcutLabel = useDictationShortcut({
     keybindings,
     speech:
-      canRecordAudio && settings.composerMicAction === "record"
+      canRecordAudio &&
+      settings.composerMicAction === "record" &&
+      speechInput.state.errorAction !== "retry"
         ? { ...speechInput, available: true, start: startRecording }
         : speechInput,
     disabled: dictationDisabled,
@@ -2504,7 +2518,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         <ComposerSpeechControls
           floatingStatus
           audioInput={
-            canRecordAudio || speechInput.isAudioRecording
+            (supportsAttachmentUploads && !questionAttachmentTarget && speechInput.busyElsewhere) ||
+            canRecordAudio ||
+            speechInput.isAudioRecording
               ? {
                   action: settings.composerMicAction,
                   onRecord: startRecording,

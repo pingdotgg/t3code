@@ -157,7 +157,7 @@ export function ComposerAudioChip({
             />
           </span>
           <span dir="ltr" className="text-xs tabular-nums">
-            {clock(Math.ceil(duration - position))}
+            {clock(Math.ceil(Math.max(0, duration - position)))}
           </span>
         </>
       )}

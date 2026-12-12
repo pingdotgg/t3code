@@ -785,12 +785,13 @@ function codexReplayPreamble(input: {
         method: "turn/start",
         params: {
           threadId: input.nativeThreadId,
-          input: [
-            ...(input.sentPrompt === ""
-              ? []
-              : [{ type: "text" as const, text: input.sentPrompt ?? input.prompt }]),
-            ...(input.attachments ?? []),
-          ],
+          input:
+            input.sentPrompt === ""
+              ? (input.attachments ?? [])
+              : [
+                  { type: "text", text: input.sentPrompt ?? input.prompt },
+                  ...(input.attachments ?? []),
+                ],
           cwd: "/workspace",
           model: "gpt-5.4",
           approvalPolicy: "never",

@@ -133,7 +133,6 @@ function ComposerMicButton({
                 size="icon-sm"
                 variant="ghost"
                 aria-label={recordByDefault ? gt`Record audio` : gt`Start voice input`}
-                aria-haspopup="menu"
                 aria-expanded={open}
                 onPointerDown={keepFocus}
                 onKeyDown={(event) => {
@@ -206,11 +205,14 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
       />
     );
   }
+  const recordByDefault = props.audioInput?.action === "record" && !retries;
   const recordingAudio = recording && props.audioInput?.recording;
   const label = idle
     ? retries
       ? gt`Retry transcription`
-      : gt`Start voice input`
+      : recordByDefault
+        ? gt`Record audio`
+        : gt`Start voice input`
     : recording
       ? recordingAudio
         ? gt`Finish recording`
@@ -257,7 +259,11 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
       }
     >
       {idle ? (
-        <MicIcon />
+        recordByDefault ? (
+          <AudioLinesIcon />
+        ) : (
+          <MicIcon />
+        )
       ) : recordingAudio ? (
         <CheckIcon />
       ) : recording ? (
