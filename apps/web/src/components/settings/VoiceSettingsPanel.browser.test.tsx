@@ -563,9 +563,7 @@ it("records from the first connected microphone in the saved order", async () =>
     ({ deviceId, label, groupId: deviceId, kind: "audioinput" }) as MediaDeviceInfo;
   const yeti = input("yeti", "Blue Yeti");
   const airpods = input("airpods", "AirPods Pro");
-  using devices = vi
-    .spyOn(navigator.mediaDevices, "enumerateDevices")
-    .mockResolvedValue([yeti, airpods]);
+  using devices = vi.spyOn(navigator.mediaDevices, "enumerateDevices").mockResolvedValue([yeti]);
   const saved = () =>
     getClientSettings().voiceMicrophones.map((entry) =>
       entry.kind === "default" ? "System default" : entry.label,
@@ -577,18 +575,24 @@ it("records from the first connected microphone in the saved order", async () =>
   );
   await userEvent.click(screen.getByRole("button", { name: "Advanced", exact: true }));
   const list = screen.getByRole("list", { name: "Microphones, preferred first" });
-  await expect.poll(saved).toEqual(["Blue Yeti", "System default", "AirPods Pro"]);
+  await vi.waitFor(() => expect(saved()).toEqual(["Blue Yeti", "System default"]));
   const row = (index: number) => list.getByRole("listitem").nth(index);
   await expect.element(row(0)).toHaveTextContent("1Blue YetiIn use");
-  expect(await chooseRecordingMicrophone()).toBe("yeti");
+  const discovery = deferred<MediaDeviceInfo[]>();
+  devices.mockReturnValueOnce(discovery.promise);
+  try {
+    expect(await chooseRecordingMicrophone()).toBe("yeti");
+  } finally {
+    discovery.resolve([yeti, airpods]);
+  }
+  await vi.waitFor(() => expect(saved()).toEqual(["Blue Yeti", "System default", "AirPods Pro"]));
 
   devices.mockResolvedValue([airpods]);
   await userEvent.click(screen.getByRole("button", { name: "Refresh microphones" }));
   await expect.element(row(0)).toHaveTextContent("1Blue YetiNot connected");
   await expect.element(row(1)).toHaveTextContent("2System defaultIn use");
-  expect(await chooseRecordingMicrophone()).toBe("");
-
   await userEvent.click(screen.getByRole("button", { name: "Move AirPods Pro up" }));
+  expect(await chooseRecordingMicrophone()).toBe("airpods");
   await userEvent.click(screen.getByRole("button", { name: "Move AirPods Pro up" }));
   expect(saved()).toEqual(["AirPods Pro", "Blue Yeti", "System default"]);
   await expect.element(screen.getByRole("button", { name: "Move AirPods Pro up" })).toBeDisabled();
