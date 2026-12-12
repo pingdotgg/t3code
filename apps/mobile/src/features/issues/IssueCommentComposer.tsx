@@ -124,12 +124,14 @@ export function IssueCommentComposer(props: {
       sending.current = false;
     });
   };
+  const surfaceTone = props.audiences && audience === "internal" ? "warning" : undefined;
   const sendButton = (
     <ComposerActionButton
       size={chrome.controlSize}
       accessibilityLabel={posting ? gt`Posting comment` : gt`Post comment`}
       icon="arrow.up"
       variant="primary"
+      surfaceTone={surfaceTone}
       disabled={!canSend}
       onPress={() => void send()}
     />
@@ -270,7 +272,7 @@ export function IssueCommentComposer(props: {
         ) : null}
         <ComposerSurface
           animateLayout={false}
-          tone={props.audiences && audience === "internal" ? "warning" : undefined}
+          tone={surfaceTone}
           style={{
             borderRadius: chrome.borderRadius,
             borderCurve: "circular",

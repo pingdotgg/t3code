@@ -16,6 +16,8 @@ import {
 import Animated, { FadeIn, useReducedMotion } from "react-native-reanimated";
 
 import { cn } from "../lib/cn";
+import { flattenThemeColor, themeColorWithAlpha } from "../lib/mobileTheme";
+import { useUniwindTheme } from "../lib/useUniwindTheme";
 import { AppText as Text } from "./ui/AppText";
 import { SymbolView } from "./ui/AppSymbol";
 import { useAndroidControlSizing } from "./ui/useAndroidControlSizing";
@@ -290,13 +292,40 @@ export function ComposerActionButton(props: {
   readonly icon: ComponentProps<typeof SymbolView>["name"];
   readonly onPress: () => void;
   readonly variant?: "primary" | "danger";
+  /** The ComposerSurface tone behind the button, which Android blends the disabled icon over. */
+  readonly surfaceTone?: "warning";
   // Menu injects onLongPress on Android and onTouchStart/onPress on iOS.
   readonly onLongPress?: PressableProps["onLongPress"];
   readonly onTouchStart?: PressableProps["onTouchStart"];
 }) {
   const { scale, smallIconSize } = useAndroidControlSizing();
   const circleSize = Math.round((props.size === "large" ? 44 : 30) * scale);
-  const fadeIcon = props.disabled === true && props.variant !== "danger";
+  const theme = useUniwindTheme();
+  const disabledIcon = props.disabled === true && props.variant !== "danger";
+  // needsOffscreenAlphaCompositing is Android-only, so iOS keeps the opacity wrapper.
+  const fadeIcon = Platform.OS !== "android" && disabledIcon;
+  // Android fades the icon to 38% over the 12% foreground circle with no layer: pre-blend it
+  // to the opaque hex that the opacity wrapper rendered, so Tabler strokes cannot overlap.
+  let androidDisabledIconTint: string | undefined;
+  if (Platform.OS === "android" && disabledIcon) {
+    // GlassBackdrop paints the composer fallback at full alpha on Android; flatten to hex.
+    const composerSurface = flattenThemeColor(
+      themeColorWithAlpha(theme["--color-composer-surface"], 1),
+      theme["--color-screen"],
+    );
+    const surface =
+      props.surfaceTone === "warning"
+        ? flattenThemeColor(theme["--color-warning"], composerSurface)
+        : composerSurface;
+    const disabledCircle = flattenThemeColor(
+      themeColorWithAlpha(theme["--color-foreground"], 0.12),
+      surface,
+    );
+    androidDisabledIconTint = flattenThemeColor(
+      themeColorWithAlpha(theme["--color-foreground"], 0.38),
+      disabledCircle,
+    );
+  }
   return (
     <Pressable
       accessibilityLabel={props.accessibilityLabel}
@@ -321,7 +350,9 @@ export function ComposerActionButton(props: {
         )}
       >
         {/* Fade the icon as one layer: a translucent tint, or opacity on a Tabler icon (which
-            copies it onto every path), stacks where the SVG strokes overlap. */}
+            copies it onto every path), stacks where the SVG strokes overlap. On Android an
+            offscreen-alpha wrapper forces a saveLayer on every composited frame, so Android uses
+            the pre-flattened opaque tint above instead. */}
         <View
           className={fadeIcon ? "opacity-38" : undefined}
           needsOffscreenAlphaCompositing={fadeIcon}
@@ -330,12 +361,17 @@ export function ComposerActionButton(props: {
             name={props.icon}
             size={props.size === "large" ? Math.round(20 * scale) : smallIconSize}
             weight="semibold"
+            {...(androidDisabledIconTint === undefined
+              ? {}
+              : { tintColor: androidDisabledIconTint })}
             tintColorClassName={
-              props.variant === "danger"
-                ? "accent-danger-foreground"
-                : props.disabled
-                  ? "accent-foreground"
-                  : "accent-primary-foreground"
+              androidDisabledIconTint !== undefined
+                ? undefined
+                : props.variant === "danger"
+                  ? "accent-danger-foreground"
+                  : props.disabled
+                    ? "accent-foreground"
+                    : "accent-primary-foreground"
             }
             type="monochrome"
           />
