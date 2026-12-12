@@ -18,8 +18,9 @@ export const OnePasswordAccount = Schema.String.check(
 ).pipe(Schema.brand("OnePasswordAccount"));
 export type OnePasswordAccount = typeof OnePasswordAccount.Type;
 
+/** Without `account`, `op` reads as the server's environment says: a service account or Connect. */
 export const OnePasswordSecretProviderConfig = Schema.Struct({
-  account: OnePasswordAccount,
+  account: Schema.optionalKey(OnePasswordAccount),
 });
 export type OnePasswordSecretProviderConfig = typeof OnePasswordSecretProviderConfig.Type;
 

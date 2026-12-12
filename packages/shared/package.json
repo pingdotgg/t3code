@@ -260,6 +260,10 @@
       "types": "./src/dpop.ts",
       "import": "./src/dpop.ts"
     },
+    "./approvalProof": {
+      "types": "./src/approvalProof.ts",
+      "import": "./src/approvalProof.ts"
+    },
     "./desktopBootstrapToken": {
       "types": "./src/desktopBootstrapToken.ts",
       "import": "./src/desktopBootstrapToken.ts"

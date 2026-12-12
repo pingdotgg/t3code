@@ -7,6 +7,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -100,13 +101,23 @@ type PeerCall = Parameters<PeerMcpClient.PeerMcpClient["Service"]["call"]>[0];
 /** A broker whose server has peer links to `names`, and a peer that answers with `answer`. */
 const linkedLayer = (
   names: ReadonlyArray<{ environmentId: EnvironmentId; label: string }>,
-  options: { readonly enabled?: boolean; readonly answer?: unknown } = {},
+  options: {
+    readonly enabled?: boolean;
+    readonly answer?: unknown;
+    readonly relayAllowlist?: string | undefined;
+  } = {},
 ) => {
   const calls: Array<PeerCall> = [];
   const layer = FleetBroker.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
         NodeCrypto.layer,
+        Layer.succeed(
+          HostProcess.Environment,
+          options.relayAllowlist === undefined
+            ? {}
+            : { T3CODE_HOME_RELAY_ALLOWED_ENVIRONMENTS: options.relayAllowlist },
+        ),
         Layer.mock(PeerLinks.PeerLinks)({
           disabled: options.enabled === false ? "Linked environments are off." : undefined,
           names: Effect.succeed(names),
@@ -238,4 +249,64 @@ it.effect("a peer answer this version cannot read is environment_unavailable", (
     expect(error.code).toBe("environment_unavailable");
     expect(error.message).toContain("shape this version cannot read");
   }).pipe(Effect.provide(layer));
+});
+
+const studioAndMini = {
+  clientId: "desktop",
+  environments: [
+    { environmentId: studio, label: "Studio", connected: true },
+    { environmentId: mini, label: "Mini PC", connected: true },
+  ],
+};
+
+const allowlistCases: ReadonlyArray<readonly [string | undefined, ReadonlyArray<EnvironmentId>]> = [
+  [undefined, [studio, mini]],
+  [" studio ,", [studio]],
+  ["", []],
+];
+
+it.effect(
+  "an allowlist limits the environments a desktop window relays to; unset limits none",
+  () =>
+    Effect.forEach(
+      allowlistCases,
+      ([relayAllowlist, relayed]) => {
+        const { layer } = linkedLayer([], { enabled: false, relayAllowlist });
+        return Effect.gen(function* () {
+          const broker = yield* FleetBroker.FleetBroker;
+          yield* serve(yield* broker.connect(studioAndMini));
+          yield* Effect.yieldNow;
+          const reach = yield* broker.reach;
+          expect(reach.environments.map((environment) => environment.environmentId)).toEqual(
+            relayed,
+          );
+          for (const blocked of [studio, mini].filter((id) => !relayed.includes(id))) {
+            const error = yield* broker.invoke(blocked, invoke).pipe(Effect.asVoid, Effect.flip);
+            expect(error.code).toBe("environment_unavailable");
+            expect(error.message).toContain("not allowed for desktop Home relay");
+          }
+        }).pipe(Effect.scoped, Effect.provide(layer));
+      },
+      { discard: true },
+    ),
+);
+
+it.effect("an allowlist still relays the environments it names and leaves peer links alone", () => {
+  const { layer, calls } = linkedLayer([{ environmentId: mini, label: "Mini PC" }], {
+    relayAllowlist: "studio",
+  });
+  return Effect.gen(function* () {
+    const broker = yield* FleetBroker.FleetBroker;
+    const firstRequest = yield* serve(yield* broker.connect(studioAndMini));
+    yield* Effect.yieldNow;
+    expect(yield* broker.invoke(mini, invoke, limits)).toEqual({ requestIds: [] });
+    expect(calls).toHaveLength(1);
+
+    const call = yield* broker.invoke(studio, invoke, limits).pipe(Effect.forkScoped);
+    const request = yield* Deferred.await(firstRequest);
+    expect(request.environmentId).toBe(studio);
+    yield* broker.respond({ requestId: request.requestId, result: { requestIds: ["r1"] } });
+    expect(yield* Fiber.join(call)).toEqual({ requestIds: ["r1"] });
+    expect(calls).toHaveLength(1);
+  }).pipe(Effect.scoped, Effect.provide(layer));
 });

@@ -128,6 +128,20 @@ function publicKeyBytesFromJwk(jwk: DpopPublicJwkType): Uint8Array {
   return publicKey;
 }
 
+/** Whether `signature` (base64url `r‖s`) is `jwk`'s ES256 signature; throws on a malformed key or signature. */
+export function verifyEs256Signature(
+  jwk: DpopPublicJwkType,
+  signingInput: string,
+  signature: string,
+): boolean {
+  return p256.verify(
+    canonicalBase64UrlToBytes(signature),
+    sha256(new TextEncoder().encode(signingInput)),
+    publicKeyBytesFromJwk(jwk),
+    { prehash: false, format: "compact" },
+  );
+}
+
 export function verifyDpopProof(input: {
   readonly proof: string | null | undefined;
   readonly method: string;
@@ -178,18 +192,7 @@ export function verifyDpopProof(input: {
       }
     }
 
-    const signature = canonicalBase64UrlToBytes(parts[2]);
-    const signatureInputHash = sha256(new TextEncoder().encode(`${parts[0]}.${parts[1]}`));
-    const verified = p256.verify(
-      signature,
-      signatureInputHash,
-      publicKeyBytesFromJwk(header.value.jwk),
-      {
-        prehash: false,
-        format: "compact",
-      },
-    );
-    if (!verified) {
+    if (!verifyEs256Signature(header.value.jwk, `${parts[0]}.${parts[1]}`, parts[2])) {
       return { ok: false, code: "invalid_signature", reason: "Invalid DPoP signature." };
     }
 

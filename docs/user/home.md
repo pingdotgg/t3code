@@ -63,6 +63,13 @@ On a server, Home reaches the machines that server is linked to. Turn on
 **Settings → Labs → Linked environments** there and link each machine with full
 access.
 
+If the desktop app also connects to machines Home must never act on, such as a
+personal machine beside work ones, set `T3CODE_HOME_RELAY_ALLOWED_ENVIRONMENTS`
+where Home's server starts: the desktop app's environment, or the server's. List
+the ids of the environments Home may reach through the app, separated by commas;
+ask Home to list its environments to see their ids. Set it empty to reach none
+through the app. Machines the server is linked to stay reachable either way.
+
 ## Instructions and fresh starts
 
 **Settings → Home → Instructions** opens a Home's `AGENTS.md`. Add standing

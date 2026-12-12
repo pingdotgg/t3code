@@ -144,7 +144,8 @@ export function SecretProviderDialog({
                 <T>
                   The account shorthand, sign-in address without https://, or ID that op account
                   list shows.
-                </T>
+                </T>{" "}
+                <T>Leave it blank when the server uses a service account or Connect.</T>
               </p>
             </div>
           </form>

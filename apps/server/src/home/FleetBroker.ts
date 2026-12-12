@@ -16,6 +16,7 @@ import {
   FleetResults,
   OrchestratorMcpFailure,
 } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import type * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -115,6 +116,8 @@ export const awaitHostReconnect = Effect.gen(function* () {
     yield* Effect.sleep("1 second");
 });
 
+const RELAY_ALLOWLIST_ENV = "T3CODE_HOME_RELAY_ALLOWED_ENVIRONMENTS";
+
 const encodeInvoke = Schema.encodeEffect(FleetInvokeInput);
 const FleetInvokeOverLink = Schema.Struct({ result: Schema.Unknown });
 
@@ -123,6 +126,13 @@ const make = Effect.gen(function* () {
   const links = yield* PeerLinks.PeerLinks;
   const peers = yield* PeerMcpClient.PeerMcpClient;
   const state = yield* SynchronizedRef.make<State>({ host: null, pending: new Map() });
+  // Read raw, not through `Config`: Effect's env provider reads an empty variable as unset, which
+  // would turn "relay none" into "relay all".
+  const allowlist = (yield* HostProcess.Environment)[RELAY_ALLOWLIST_ENV]
+    ?.split(",")
+    .map((entry) => entry.trim());
+  const relayAllowed = (environmentId: EnvironmentId) =>
+    allowlist === undefined || allowlist.includes(environmentId);
 
   const linkedEnvironments = (links.disabled === undefined ? links.names : Effect.succeed([])).pipe(
     Effect.orElseSucceed((): ReadonlyArray<PeerLinkName> => []),
@@ -177,7 +187,12 @@ const make = Effect.gen(function* () {
       current.host,
       {
         ...current,
-        host: { queue, environments: registration.environments },
+        host: {
+          queue,
+          environments: registration.environments.filter((environment) =>
+            relayAllowed(environment.environmentId),
+          ),
+        },
       },
     ]);
     if (previous !== null) yield* retire(previous.queue);
@@ -232,6 +247,11 @@ const make = Effect.gen(function* () {
           (yield* linkedEnvironments).some((name) => name.environmentId === environmentId)
         )
           return yield* invokeOverLink(environmentId, invoke, limits);
+      }
+      if (!relayAllowed(environmentId)) {
+        return yield* unavailable(
+          `Environment ${environmentId} is not allowed for desktop Home relay on this server. Add it to ${RELAY_ALLOWLIST_ENV}, or link this server to it.`,
+        );
       }
       const requestId = yield* crypto.uuidV4().pipe(Effect.orDie);
       const deferred = yield* Deferred.make<unknown, OrchestratorMcpFailure>();

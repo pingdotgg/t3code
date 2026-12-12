@@ -1,6 +1,9 @@
 import { describe, expect, it } from "@effect/vitest";
+import * as Schema from "effect/Schema";
 
-import { definition } from "./definition.ts";
+import { definition, OnePasswordSecretProviderConfig } from "./definition.ts";
+
+const isConfig = Schema.is(OnePasswordSecretProviderConfig);
 
 describe("1Password definition", () => {
   it("accepts vault, item, optional section, and field references", () => {
@@ -23,6 +26,14 @@ describe("1Password definition", () => {
       `op://Private/OpenAI/${"x".repeat(1024)}`,
     ]) {
       expect(definition.isReference(reference), reference).toBe(false);
+    }
+  });
+
+  it("takes a signed-in account, or none for a service account, never an empty or flag-like one", () => {
+    expect(isConfig({ account: "my.1password.com" })).toBe(true);
+    expect(isConfig({})).toBe(true);
+    for (const account of ["", "--help", "my 1password"]) {
+      expect(isConfig({ account }), account).toBe(false);
     }
   });
 });

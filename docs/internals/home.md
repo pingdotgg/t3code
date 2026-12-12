@@ -65,6 +65,16 @@ The hub has two routes, chosen per call in `home/FleetBroker.ts`:
   tool listed only to peer links that runs the same `FleetService` operation.
   This is what lets a headless hub run Home.
 
+A window relays to every environment it is connected to, so a window that also
+reaches another trust domain (a personal environment beside an engineering hub)
+would carry Home across it. `T3CODE_HOME_RELAY_ALLOWED_ENVIRONMENTS` on the hub
+draws that line: when set, `FleetBroker` keeps only the listed environments of a
+registration, and an empty value relays none. Peer links are not filtered: the
+hub's operator configured each one, inside the hub's own trust domain. The value
+is read from `HostProcess.Environment`, not `Config`, because Effect's env
+provider reads an empty variable as unset, which would turn "relay none" into
+"relay all".
+
 Consequences:
 
 - `fleet.invoke` needs only `orchestration:operate`, which already grants
