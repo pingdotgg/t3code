@@ -9,11 +9,13 @@ import type { Locale } from "./locales";
 import { ptBR } from "./pt-BR";
 import { ru } from "./ru";
 import { zh } from "./zh";
+import { zhTW } from "./zh-TW";
 
 const MESSAGES: Record<Locale, Messages> = {
   en,
   es,
   "zh-Hans": zh,
+  "zh-Hant": zhTW,
   "pt-BR": ptBR,
   fr,
   de,
