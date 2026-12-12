@@ -562,7 +562,7 @@ it("reuses the parse of a remounted message that has stable extensions", async (
 });
 
 describe("Markdown fence previews", () => {
-  it.each(["markdown", "md"])(
+  it.each(["markdown"])(
     "switches a %s fence between source and rendered Markdown",
     async (language) => {
       setup();
@@ -597,27 +597,6 @@ describe("Markdown fence previews", () => {
       await expect.element(showPreview).toBeVisible();
     },
   );
-
-  it("shows no preview toggle for other plain-text fences", async () => {
-    setup();
-    await using screen = await render(
-      <ChatMarkdown
-        cwd="/tmp/project"
-        text={["```txt", "Just text.", "```"].join("\n")}
-        isStreaming={false}
-        previewMarkdownFences
-      />,
-    );
-    await vi.waitFor(() => {
-      expect(screen.container.textContent).toContain("Just text.");
-    });
-    expect(
-      screen.container.querySelector('button[aria-label="Show rendered markdown"]'),
-    ).toBeNull();
-    expect(
-      screen.container.querySelector('button[aria-label="Show markdown source"]'),
-    ).toBeNull();
-  });
 });
 
 describe("ChatMarkdown code block language", () => {

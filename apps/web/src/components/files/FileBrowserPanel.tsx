@@ -541,7 +541,7 @@ export default function FileBrowserPanel({
     resourceKey: `files:${environmentId}:${cwd}`,
   });
   const browserRootRef = useRef<HTMLDivElement>(null);
-  const openSelectedMarkdownPreview = useEffectEvent(() => {
+  const openSelectedMarkdownPreview = () => {
     if (onOpenFilePreview === undefined) return false;
     const selected =
       model.getSelectedPaths().at(-1)?.replace(/\/$/, "") ?? selectedPath;
@@ -550,7 +550,8 @@ export default function FileBrowserPanel({
     if (entryKindsRef.current.get(path) !== "file" || !isMarkdownPreviewFile(path)) return false;
     onOpenFilePreview(panelPath(path));
     return true;
-  });
+  };
+  const openSelectedMarkdownPreviewStable = useStableCallback(openSelectedMarkdownPreview);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the selected Markdown file as a preview on the toggle shortcut
   useEffect(() => {
     if (onOpenFilePreview === undefined) return;
@@ -559,7 +560,7 @@ export default function FileBrowserPanel({
         "markdown.preview.toggle": (event) => {
           // Hidden panel tabs stay mounted; only the visible tree answers.
           if (browserRootRef.current?.getClientRects().length === 0) return false;
-          if (!openSelectedMarkdownPreview()) return false;
+          if (!openSelectedMarkdownPreviewStable()) return false;
           event.preventDefault();
           event.stopPropagation();
         },
@@ -570,7 +571,7 @@ export default function FileBrowserPanel({
         when: () => browserRootRef.current?.contains(view.document.activeElement) === true,
       },
     );
-  }, [onOpenFilePreview, view]);
+  }, [onOpenFilePreview, openSelectedMarkdownPreviewStable, view]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- applies tree path changes to the imperative Pierre tree model as a reset or batch update
   useEffect(() => {
