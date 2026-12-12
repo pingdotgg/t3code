@@ -15,6 +15,8 @@ import * as Schema from "effect/Schema";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { fromYaml } from "@t3tools/shared/schemaYaml";
 
+import afterPack from "./mac-after-pack.ts";
+
 import {
   buildDesktopBundles,
   BundleNotSelfContainedError,
@@ -361,6 +363,105 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         ),
       ),
     ),
+  );
+
+  it.effect("macOS afterPack gives every executable slice its own UUID, signed or not", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      for (const signed of [false, true]) {
+        const config = yield* createBuildConfig(
+          "mac",
+          "dmg",
+          "1.2.3",
+          signed,
+          false,
+          undefined,
+          undefined,
+        );
+        assert.equal(config.afterPack, path.join(import.meta.dirname, "mac-after-pack.ts"));
+      }
+
+      const stockUuid = "4c4c448b55553144a137bc5609565491";
+      const slice = (cpuType: number) => {
+        const binary = Buffer.alloc(32 + 24 + 64);
+        binary.writeUInt32LE(0xfeedfacf, 0);
+        binary.writeUInt32LE(cpuType, 4);
+        binary.writeUInt32LE(1, 16);
+        binary.writeUInt32LE(24, 20);
+        binary.writeUInt32LE(0x1b, 32);
+        binary.writeUInt32LE(24, 36);
+        binary.write(stockUuid, 40, "hex");
+        return binary;
+      };
+      const slices = [slice(0x01000007), slice(0x0100000c)];
+      const fat = Buffer.alloc(64);
+      fat.writeUInt32BE(0xcafebabe, 0);
+      fat.writeUInt32BE(slices.length, 4);
+      const sliceOffsets = slices.map((_, index) => fat.length + index * slices[0]!.length);
+      for (const [index, offset] of sliceOffsets.entries()) {
+        fat.writeUInt32BE(slices[index]!.readUInt32LE(4), 8 + index * 20);
+        fat.writeUInt32BE(offset, 16 + index * 20);
+        fat.writeUInt32BE(slices[index]!.length, 20 + index * 20);
+      }
+      const stockExecutable = Buffer.concat([fat, ...slices]);
+
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-mac-after-pack-" });
+      const packApp = Effect.fn(function* (id: string) {
+        const appOutDir = path.join(root, id);
+        const contents = path.join(appOutDir, "T3 Code.app/Contents");
+        const executables = [
+          path.join(contents, "MacOS/T3 Code"),
+          ...["", " (GPU)", " (Plugin)", " (Renderer)"].map((suffix) => {
+            const name = `T3 Code Helper${suffix}`;
+            return path.join(contents, "Frameworks", `${name}.app/Contents/MacOS`, name);
+          }),
+        ];
+        for (const executable of executables) {
+          yield* fs.makeDirectory(path.dirname(executable), { recursive: true });
+          yield* fs.writeFile(executable, stockExecutable, { mode: 0o755 });
+        }
+        const context = {
+          appOutDir,
+          electronPlatformName: "darwin",
+          // Arch.universal: the compile cache step, which launches the app, skips it.
+          arch: 4,
+          packager: {
+            appInfo: { id, productFilename: "T3 Code" },
+            info: { framework: { version: "44.10.1" } },
+          },
+        };
+        const uuids = Effect.forEach(executables, (executable) =>
+          fs
+            .readFile(executable)
+            .pipe(
+              Effect.map((binary) =>
+                sliceOffsets.map((offset) =>
+                  Buffer.from(binary.subarray(offset + 40, offset + 56)).toString("hex"),
+                ),
+              ),
+            ),
+        ).pipe(Effect.map((perExecutable) => perExecutable.flat()));
+        return { context, executables, uuids } as const;
+      });
+
+      const app = yield* packApp("com.t3tools.t3code");
+      const fork = yield* packApp("com.example.fork");
+      yield* Effect.promise(() => afterPack(app.context));
+      yield* Effect.promise(() => afterPack(fork.context));
+      const uuids = yield* app.uuids;
+
+      assert.strictEqual(new Set([...uuids, ...(yield* fork.uuids)]).size, uuids.length * 2);
+      assert.notInclude(uuids, stockUuid);
+      // Universal builds run the hook on each arch's app and again on the merged one.
+      yield* Effect.promise(() => afterPack(app.context));
+      assert.deepStrictEqual(yield* app.uuids, uuids);
+      if ((yield* HostProcess.Platform) !== "win32") {
+        for (const executable of app.executables) {
+          assert.strictEqual((yield* fs.stat(executable)).mode & 0o111, 0o111);
+        }
+      }
+    }),
   );
 
   it.effect("packages every platform with Node inspector flags off and run-as-Node left on", () =>
