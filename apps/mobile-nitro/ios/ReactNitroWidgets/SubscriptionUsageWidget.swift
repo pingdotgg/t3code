@@ -197,6 +197,7 @@ private struct SubscriptionUsageWidgetView: View {
           ForEach(providers) { provider in
             providerColumn(
               provider: provider,
+              appearance: appearance,
               nowMs: nowMs,
               accessory: accessory,
               compact: compact,
@@ -222,6 +223,7 @@ private struct SubscriptionUsageWidgetView: View {
           ForEach(providers) { provider in
             providerColumn(
               provider: provider,
+              appearance: appearance,
               nowMs: nowMs,
               accessory: accessory,
               compact: compact,
@@ -276,6 +278,7 @@ private struct SubscriptionUsageWidgetView: View {
   @ViewBuilder
   private func providerColumn(
     provider: SubscriptionUsageProvider,
+    appearance: ColorScheme,
     nowMs: Double,
     accessory: Bool,
     compact: Bool,
@@ -295,9 +298,13 @@ private struct SubscriptionUsageWidgetView: View {
     moreInApp: [String: String]
   ) -> some View {
     let stale = !provider.windows.isEmpty && provider.expiresAt > 0 && nowMs >= provider.expiresAt
-    let period = provider.name == "Claude"
-      ? entry.configuration.claudePeriod
-      : entry.configuration.codexPeriod
+    let period: UsagePeriodOption = {
+      switch provider.name {
+      case "Claude": return entry.configuration.claudePeriod
+      case "Codex": return entry.configuration.codexPeriod
+      default: return .auto
+      }
+    }()
     let filtered = stale
       ? []
       : provider.windows.filter { period == .auto || $0.kind == period.rawValue }
@@ -310,9 +317,6 @@ private struct SubscriptionUsageWidgetView: View {
     let shown: [SubscriptionUsageWindow] = {
       if accessory {
         return tightest.map { [$0] } ?? []
-      }
-      if family == .systemSmall && !compactWindows.isEmpty {
-        return compactWindows
       }
       if period == .auto && !compactWindows.isEmpty {
         let rest = filtered.filter { candidate in !compactWindows.contains(candidate) }
@@ -331,7 +335,15 @@ private struct SubscriptionUsageWidgetView: View {
 
     let total = period == .auto ? (provider.totalWindows ?? filtered.count) : filtered.count
     let hiddenCount = total - limit
-    let barTint: Color = provider.name == "Claude" ? Color(hex: "#d97757") : Color(hex: "#8e8e93")
+    let barTint: Color = {
+      if provider.name == "Codex" {
+        return Color(hex: "#8e8e93")
+      }
+      if let hex = appearance == .dark ? provider.colors?.dark : provider.colors?.light {
+        return Color(hex: hex)
+      }
+      return provider.name == "Claude" ? Color(hex: "#d97757") : Color(hex: "#8e8e93")
+    }()
 
     if accessory {
       VStack(alignment: .leading, spacing: 2) {

@@ -572,11 +572,18 @@ function hasDuplicateCursorTotal(pool: LimitPool): boolean {
   );
 }
 
+function everyCursorTotalHasSplitWindows(pool: LimitPool): boolean {
+  const total = pool.windows.find((window) => window.id === "totalPercentUsed");
+  if (!total || total.members.length === 0) return false;
+  return total.members.every(({ account }) => {
+    const ids = new Set(account.limits.windows.map((window) => window.id));
+    return ids.has("autoPercentUsed") && ids.has("apiPercentUsed");
+  });
+}
+
 export function displayLimitWindows(pool: LimitPool) {
   if (pool.driver !== "cursor") return pool.windows;
-  const hasAuto = pool.windows.some((window) => window.id === "autoPercentUsed");
-  const hasApi = pool.windows.some((window) => window.id === "apiPercentUsed");
-  const hideTotal = (hasAuto && hasApi) || hasDuplicateCursorTotal(pool);
+  const hideTotal = everyCursorTotalHasSplitWindows(pool) || hasDuplicateCursorTotal(pool);
   return pool.windows
     .filter((window) => !hideTotal || window.id !== "totalPercentUsed")
     .sort((left, right) => cursorUsageWindowRank(left.id) - cursorUsageWindowRank(right.id));
