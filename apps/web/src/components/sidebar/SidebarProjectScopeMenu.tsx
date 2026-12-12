@@ -419,6 +419,7 @@ export function SidebarProjectScopeMenu({
                     }
                     settings={
                       <SharedTooltipTrigger
+                        disableHoverablePopup
                         label={gt`Project settings for ${{ project: project.displayName }}`}
                         render={
                           <Button

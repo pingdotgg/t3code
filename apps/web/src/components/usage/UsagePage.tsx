@@ -496,6 +496,8 @@ export function UsagePage() {
               {WINDOW_OPTIONS.map((option) => (
                 <SharedTooltipTrigger
                   key={option.days}
+                  side="left"
+                  disableHoverablePopup
                   label={shortcutTitle(option)}
                   render={<SelectItem value={String(option.days)} />}
                 >
@@ -523,6 +525,8 @@ export function UsagePage() {
             {METRIC_OPTIONS.map((option) => (
               <SharedTooltipTrigger
                 key={option.value}
+                side="left"
+                disableHoverablePopup
                 label={shortcutTitle(option)}
                 render={<SelectItem value={option.value} />}
               >

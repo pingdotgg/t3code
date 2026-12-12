@@ -48,6 +48,7 @@ export function ProjectPinButton(props: {
       )}
     >
       <SharedTooltipTrigger
+        disableHoverablePopup
         label={
           props.shortcutLabel ? gt`${{ action }} (${{ shortcut: props.shortcutLabel }})` : action
         }

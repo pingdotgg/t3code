@@ -44,7 +44,7 @@ export const ModelListRow = memo(function ModelListRow(props: {
   const name = getDisplayModelName(model);
   const nameTooltip = useSharedTooltip(
     { render: () => name, contentKey: name },
-    true,
+    !props.disabledReason,
     (anchor) => anchor.scrollWidth > anchor.clientWidth,
   );
 
