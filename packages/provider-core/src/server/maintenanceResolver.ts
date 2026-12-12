@@ -1171,22 +1171,29 @@ export const resolveHomebrewProviderMaintenance = Effect.fn("resolveHomebrewProv
   ) {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    // GUI servers may lack Homebrew on PATH; use the keg brew with the same prefix check.
+    // PATH's brew comes first: wrappers such as Workbrew make the keg's own brew refuse direct
+    // calls. GUI servers may lack Homebrew on PATH, so the keg's brew is the fallback.
     const kegBrewPath = path.join(homebrew.prefix, "bin", "brew");
-    const brewPath = (yield* fileSystem.exists(kegBrewPath).pipe(Effect.orElseSucceed(() => false)))
-      ? kegBrewPath
-      : yield* resolveCommandPath("brew", { env: context.env });
-    if (!brewPath) {
-      return null;
+    const candidates = new Set([
+      yield* resolveCommandPath("brew", { env: context.env }),
+      (yield* fileSystem.exists(kegBrewPath).pipe(Effect.orElseSucceed(() => false)))
+        ? kegBrewPath
+        : null,
+    ]);
+    let brewPath: string | null = null;
+    for (const candidate of candidates) {
+      if (!candidate) continue;
+      const brewPrefix = nonEmptyString(yield* runProbe(candidate, ["--prefix"], context.env));
+      if (!brewPrefix) continue;
+      const realBrewPrefix = yield* fileSystem
+        .realPath(brewPrefix)
+        .pipe(Effect.orElseSucceed(() => brewPrefix));
+      if (normalizeCommandPath(realBrewPrefix) === normalizeCommandPath(homebrew.prefix)) {
+        brewPath = candidate;
+        break;
+      }
     }
-    const brewPrefix = nonEmptyString(yield* runProbe(brewPath, ["--prefix"], context.env));
-    const realBrewPrefix = brewPrefix
-      ? yield* fileSystem.realPath(brewPrefix).pipe(Effect.orElseSucceed(() => brewPrefix))
-      : null;
-    if (
-      !realBrewPrefix ||
-      normalizeCommandPath(realBrewPrefix) !== normalizeCommandPath(homebrew.prefix)
-    ) {
+    if (!brewPath) {
       return null;
     }
     const args =
