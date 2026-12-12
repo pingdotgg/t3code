@@ -19,7 +19,7 @@ import * as Cause from "effect/Cause";
 import * as TestClock from "effect/testing/TestClock";
 import * as Effect from "effect/Effect";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const listAnswers = vi.hoisted(() => new Map<string, unknown>());
 const observations = vi.hoisted(() => ({
@@ -61,23 +61,6 @@ vi.mock("@effect/atom-react", async (importOriginal) => ({
   },
 }));
 vi.mock("../rpc/atomRegistry", () => ({ appAtomRegistry: registry }));
-vi.mock("./projects", () => ({
-  environmentProjects: {
-    projectsAtom: Atom.make([]),
-    projectAtom: ({
-      environmentId,
-      projectId,
-    }: {
-      readonly environmentId: string;
-      readonly projectId: string;
-    }) =>
-      Atom.make(
-        projectIdentities.has(`${environmentId}|${projectId}`)
-          ? { repositoryIdentity: projectIdentities.get(`${environmentId}|${projectId}`) ?? null }
-          : null,
-      ),
-  },
-}));
 vi.mock("@t3tools/client-runtime/state/pull-requests", async (importOriginal) => {
   const actual =
     await importOriginal<typeof import("@t3tools/client-runtime/state/pull-requests")>();
@@ -681,6 +664,22 @@ describe("pull request list answers across a reload", () => {
 });
 
 describe("pull request observation host isolation", () => {
+  beforeEach(() => {
+    vi.spyOn(environmentProjects, "projectAtom").mockImplementation(
+      ({ environmentId, projectId }) =>
+        Atom.make(
+          projectIdentities.has(`${environmentId}|${projectId}`)
+            ? ({
+                repositoryIdentity: projectIdentities.get(`${environmentId}|${projectId}`) ?? null,
+              } as EnvironmentProject)
+            : null,
+        ),
+    );
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   const environmentId = EnvironmentId.make("env-host-isolation");
   const listInput: PullRequestListInput = { state: "all", involvement: "all", limit: 50 };
 
@@ -745,153 +744,163 @@ describe("pull request observation host isolation", () => {
       ...overrides,
     }) as PullRequestDetail;
 
-  effectIt.effect("isolates observations across hosts for same-named tracked-folder repositories", () =>
-    Effect.gen(function* () {
-      const projectId = ProjectId.make("project-tracked-multi-host");
-      projectIdentities.set(`${environmentId}|${projectId}`, null);
-      const handlers = capturedHandlers.pullRequests!;
-      const linkedSummary = capturedHandlers.linkedSummary!;
+  effectIt.effect(
+    "isolates observations across hosts for same-named tracked-folder repositories",
+    () =>
+      Effect.gen(function* () {
+        const projectId = ProjectId.make("project-tracked-multi-host");
+        projectIdentities.set(`${environmentId}|${projectId}`, null);
+        const handlers = capturedHandlers.pullRequests!;
+        const linkedSummary = capturedHandlers.linkedSummary!;
 
-      const publicRef: PullRequestRef = {
-        projectId,
-        host: "github.com",
-        repository: "acme/api",
-        number: 7,
-      };
-      const enterpriseRef: PullRequestRef = {
-        projectId,
-        host: "github.example.com",
-        repository: "acme/api",
-        number: 7,
-      };
-
-      // List writes a merged PR on github.com and an open PR on github.example.com under one project.
-      yield* handlers.list!(
-        { environmentId, input: listInput },
-        {
-          viewers: {},
-          providers: [],
-          entries: [
-            makeEntry({
-              projectId,
-              host: "github.com",
-              title: "Public merged PR",
-              url: "https://github.com/acme/api/pull/7",
-              state: "merged",
-              checksState: "passing",
-              observedAt: 100,
-            }),
-            makeEntry({
-              projectId,
-              host: "github.example.com",
-              title: "Enterprise open PR",
-              url: "https://github.example.com/acme/api/pull/7",
-              state: "open",
-              checksState: "pending",
-              observedAt: 100,
-            }),
-          ],
-          errors: [],
-          truncated: false,
-          nextCursors: {},
-        },
-        registry,
-      );
-
-      expect(useSharedPullRequestSummary(environmentId, enterpriseRef)).toMatchObject({
-        state: "open",
-        title: "Enterprise open PR",
-        checksState: "pending",
-      });
-      expect(useSharedPullRequestSummary(environmentId, publicRef)).toMatchObject({
-        state: "merged",
-        title: "Public merged PR",
-        checksState: "passing",
-      });
-      // Mixed case and surrounding whitespace share the same normalized host key.
-      expect(
-        observedPullRequestTitle(registry, environmentId, {
-          ...enterpriseRef,
-          host: " GitHub.Example.COM ",
-        }),
-      ).toBe("Enterprise open PR");
-      expect(observedPullRequestTitle(registry, environmentId, publicRef)).toBe("Public merged PR");
-
-      // Checks, detail, edits, and linked summaries for one host must not bleed into the other.
-      yield* handlers.checks!(
-        { environmentId, input: enterpriseRef },
-        {
-          observedAt: 200,
-          state: "open",
-          checks: [
-            {
-              name: "ci",
-              status: "failure",
-              description: null,
-              url: null,
-            },
-          ],
-        },
-        registry,
-      );
-      expect(useSharedPullRequestSummary(environmentId, enterpriseRef)?.checksState).toBe(
-        "failing",
-      );
-      expect(useSharedPullRequestSummary(environmentId, publicRef)?.checksState).toBe("passing");
-
-      yield* handlers.acceptedEdit!(
-        { environmentId, input: enterpriseRef },
-        { reference: enterpriseRef, title: "Enterprise edited title" },
-        registry,
-      );
-      expect(observedPullRequestTitle(registry, environmentId, enterpriseRef)).toBe(
-        "Enterprise edited title",
-      );
-      expect(observedPullRequestTitle(registry, environmentId, publicRef)).toBe("Public merged PR");
-
-      // A hostless detail/linked summary resolves its host from the answer URL.
-      const hostlessRef: PullRequestRef = { projectId, repository: "acme/api", number: 7 };
-      yield* handlers.detail!(
-        { environmentId, input: hostlessRef },
-        makeDetail({
+        const publicRef: PullRequestRef = {
           projectId,
+          host: "github.com",
           repository: "acme/api",
           number: 7,
+        };
+        const enterpriseRef: PullRequestRef = {
+          projectId,
+          host: "github.example.com",
+          repository: "acme/api",
+          number: 7,
+        };
+
+        // List writes a merged PR on github.com and an open PR on github.example.com under one project.
+        yield* handlers.list!(
+          { environmentId, input: listInput },
+          {
+            viewers: {},
+            providers: [],
+            entries: [
+              makeEntry({
+                projectId,
+                host: "github.com",
+                title: "Public merged PR",
+                url: "https://github.com/acme/api/pull/7",
+                state: "merged",
+                checksState: "passing",
+                observedAt: 100,
+              }),
+              makeEntry({
+                projectId,
+                host: "github.example.com",
+                title: "Enterprise open PR",
+                url: "https://github.example.com/acme/api/pull/7",
+                state: "open",
+                checksState: "pending",
+                observedAt: 100,
+              }),
+            ],
+            errors: [],
+            truncated: false,
+            nextCursors: {},
+          },
+          registry,
+        );
+
+        expect(useSharedPullRequestSummary(environmentId, enterpriseRef)).toMatchObject({
+          state: "open",
+          title: "Enterprise open PR",
+          checksState: "pending",
+        });
+        expect(useSharedPullRequestSummary(environmentId, publicRef)).toMatchObject({
+          state: "merged",
+          title: "Public merged PR",
+          checksState: "passing",
+        });
+        // Mixed case and surrounding whitespace share the same normalized host key.
+        expect(
+          observedPullRequestTitle(registry, environmentId, {
+            ...enterpriseRef,
+            host: " GitHub.Example.COM ",
+          }),
+        ).toBe("Enterprise open PR");
+        expect(observedPullRequestTitle(registry, environmentId, publicRef)).toBe(
+          "Public merged PR",
+        );
+
+        // Checks, detail, edits, and linked summaries for one host must not bleed into the other.
+        yield* handlers.checks!(
+          { environmentId, input: enterpriseRef },
+          {
+            observedAt: 200,
+            state: "open",
+            checks: [
+              {
+                name: "ci",
+                status: "failure",
+                description: null,
+                url: null,
+              },
+            ],
+          },
+          registry,
+        );
+        expect(useSharedPullRequestSummary(environmentId, enterpriseRef)?.checksState).toBe(
+          "failing",
+        );
+        expect(useSharedPullRequestSummary(environmentId, publicRef)?.checksState).toBe("passing");
+
+        yield* handlers.acceptedEdit!(
+          { environmentId, input: enterpriseRef },
+          { reference: enterpriseRef, title: "Enterprise edited title" },
+          registry,
+        );
+        expect(observedPullRequestTitle(registry, environmentId, enterpriseRef)).toBe(
+          "Enterprise edited title",
+        );
+        expect(observedPullRequestTitle(registry, environmentId, publicRef)).toBe(
+          "Public merged PR",
+        );
+
+        // A hostless detail/linked summary resolves its host from the answer URL.
+        const hostlessRef: PullRequestRef = { projectId, repository: "acme/api", number: 7 };
+        yield* handlers.detail!(
+          { environmentId, input: hostlessRef },
+          makeDetail({
+            projectId,
+            repository: "acme/api",
+            number: 7,
+            title: "Enterprise detail title",
+            url: "https://github.example.com/acme/api/pull/7",
+            state: "open",
+            updatedAt: "2026-09-12T00:00:00Z",
+            observedAt: 300,
+            checks: [{ name: "ci", status: "success", description: null, url: null }],
+          }),
+          registry,
+        );
+        expect(useSharedPullRequestSummary(environmentId, enterpriseRef)).toMatchObject({
+          state: "open",
           title: "Enterprise detail title",
-          url: "https://github.example.com/acme/api/pull/7",
-          state: "open",
-          updatedAt: "2026-09-12T00:00:00Z",
-          observedAt: 300,
-          checks: [{ name: "ci", status: "success", description: null, url: null }],
-        }),
-        registry,
-      );
-      expect(useSharedPullRequestSummary(environmentId, enterpriseRef)).toMatchObject({
-        state: "open",
-        title: "Enterprise detail title",
-        checksState: "passing",
-      });
-      expect(useSharedPullRequestSummary(environmentId, publicRef)?.title).toBe("Public merged PR");
+          checksState: "passing",
+        });
+        expect(useSharedPullRequestSummary(environmentId, publicRef)?.title).toBe(
+          "Public merged PR",
+        );
 
-      yield* linkedSummary(
-        { environmentId, input: hostlessRef },
-        summary({
-          projectId,
-          repository: "acme/api",
-          number: 7,
-          title: "Enterprise linked title",
-          url: "https://github.example.com/acme/api/pull/7",
-          state: "open",
-          updatedAt: "2026-09-13T00:00:00Z",
-          observedAt: 400,
-        }),
-        registry,
-      );
-      expect(observedPullRequestTitle(registry, environmentId, enterpriseRef)).toBe(
-        "Enterprise linked title",
-      );
-      expect(observedPullRequestTitle(registry, environmentId, publicRef)).toBe("Public merged PR");
-    }),
+        yield* linkedSummary(
+          { environmentId, input: hostlessRef },
+          summary({
+            projectId,
+            repository: "acme/api",
+            number: 7,
+            title: "Enterprise linked title",
+            url: "https://github.example.com/acme/api/pull/7",
+            state: "open",
+            updatedAt: "2026-09-13T00:00:00Z",
+            observedAt: 400,
+          }),
+          registry,
+        );
+        expect(observedPullRequestTitle(registry, environmentId, enterpriseRef)).toBe(
+          "Enterprise linked title",
+        );
+        expect(observedPullRequestTitle(registry, environmentId, publicRef)).toBe(
+          "Public merged PR",
+        );
+      }),
   );
 
   effectIt.effect(
