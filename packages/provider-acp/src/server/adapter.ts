@@ -2119,6 +2119,8 @@ interface ActiveAcpTurn {
   contextUsage: ThreadTokenUsageSnapshot | null;
   nativeMetadata: OrchestrationV2ProviderThreadNativeMetadata | null;
   readonly tools: Map<string, AcpToolCallState & { readonly backgroundCommandTaskId?: string }>;
+  readonly toolNativeItemIds: Map<string, string>;
+  readonly deferredAgentTerminalIds: Set<string>;
   /** Confirmed T3 MCP tool outputs keyed by `${toolCallId}\0${tool}\0${inputHash}`. */
   readonly claimedToolResults: Map<string, unknown>;
   /** Image characters recovered into `claimedToolResults` this turn. */
@@ -6690,7 +6692,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               : undefined) ??
             toolStatus(toolCall.status);
           const now = yield* DateTime.now;
-          const nativeItemId = `${context.nativeThreadId}:tool:${toolCall.toolCallId}`;
+          const nativeItemId =
+            context.toolNativeItemIds.get(toolCall.toolCallId) ??
+            `${context.nativeThreadId}:tool:${toolCall.toolCallId}`;
           if (!context.itemOrdinals.has(nativeItemId)) {
             yield* closeTextStreamsForNewTool(context);
           }
@@ -7666,6 +7670,138 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           notification: EffectAcpSchema.SessionNotification,
         ) => Effect.Effect<boolean> = () => Effect.succeed(false);
 
+        const ACP_AGENT_TERMINAL_TOOL_PREFIX = "acp-agent-terminal:";
+        const hasDisplayableAgentTerminalState = (terminal: AcpAgentTerminalState) =>
+          terminal.command !== undefined ||
+          terminal.output.length > 0 ||
+          terminal.exitStatus !== undefined;
+        const hasOpenRealToolCall = (context: ActiveAcpTurn) => {
+          for (const tool of context.tools.values()) {
+            if (tool.toolCallId.startsWith(ACP_AGENT_TERMINAL_TOOL_PREFIX)) continue;
+            const status = toolStatus(tool.status);
+            if (status === "pending" || status === "running" || status === "waiting") return true;
+          }
+          return false;
+        };
+
+        const emitStandaloneAgentTerminal = Effect.fnUntraced(function* (
+          context: ActiveAcpTurn,
+          terminalId: string,
+          terminal: AcpAgentTerminalState,
+          unexitedStatus: "inProgress" | "failed" = "inProgress",
+        ) {
+          const status =
+            terminal.exitStatus === undefined
+              ? unexitedStatus
+              : terminal.exitStatus.exitCode === 0
+                ? ("completed" as const)
+                : ("failed" as const);
+          const toolCallId = `${ACP_AGENT_TERMINAL_TOOL_PREFIX}${terminalId}`;
+          const existing = context.tools.get(toolCallId);
+          const seeded: AcpToolCallState =
+            existing ??
+            ({
+              toolCallId,
+              kind: "execute",
+              title: terminal.command ?? "Terminal",
+              status,
+              ...(terminal.command === undefined ? {} : { command: terminal.command }),
+              data: { toolCallId },
+            } satisfies AcpToolCallState);
+          yield* emitTool(
+            context,
+            setToolOutputText(
+              {
+                ...seeded,
+                status,
+                ...(terminal.command === undefined ? {} : { command: terminal.command }),
+              },
+              terminal.output.slice(-MAX_AGENT_TERMINAL_OUTPUT_CHARS),
+            ),
+          );
+        });
+
+        // Failure handlers settle open tools before finalizeTurn flushes, so a failed turn settles its own flush.
+        const flushDeferredAgentTerminals = Effect.fnUntraced(function* (
+          context: ActiveAcpTurn,
+          unexitedStatus: "inProgress" | "failed",
+        ) {
+          if (context.deferredAgentTerminalIds.size === 0) return;
+          const pending = [...context.deferredAgentTerminalIds];
+          context.deferredAgentTerminalIds.clear();
+          for (const terminalId of pending) {
+            const terminalKey = sessionScopedId(context.nativeThreadId, terminalId);
+            const linkedToolCallIds = toolCallIdsByAgentTerminalId.get(terminalKey);
+            if (linkedToolCallIds !== undefined && linkedToolCallIds.size > 0) continue;
+            const terminal = agentTerminalsById.get(terminalKey);
+            if (terminal === undefined || !hasDisplayableAgentTerminalState(terminal)) continue;
+            yield* emitStandaloneAgentTerminal(context, terminalId, terminal, unexitedStatus);
+          }
+        });
+
+        const hydrateEmbeddedAgentTerminals = (
+          context: ActiveAcpTurn,
+          incoming: AcpToolCallState,
+        ): AcpToolCallState => {
+          const embedded = embeddedTerminalsByToolCallId.get(
+            sessionScopedId(context.nativeThreadId, incoming.toolCallId),
+          );
+          if (embedded === undefined) return incoming;
+          let hydratedCommand = incoming.command;
+          let hydratedOutput: string | undefined;
+          const existing = context.tools.get(incoming.toolCallId);
+          for (const terminalId of embedded.terminalIds) {
+            context.deferredAgentTerminalIds.delete(terminalId);
+            const syntheticId = `${ACP_AGENT_TERMINAL_TOOL_PREFIX}${terminalId}`;
+            if (
+              context.tools.has(syntheticId) &&
+              existing === undefined &&
+              !context.toolNativeItemIds.has(incoming.toolCallId)
+            ) {
+              context.toolNativeItemIds.set(
+                incoming.toolCallId,
+                `${context.nativeThreadId}:tool:${syntheticId}`,
+              );
+              const syntheticStartedAt = context.toolStartedAt.get(syntheticId);
+              if (
+                syntheticStartedAt !== undefined &&
+                !context.toolStartedAt.has(incoming.toolCallId)
+              ) {
+                context.toolStartedAt.set(incoming.toolCallId, syntheticStartedAt);
+              }
+              context.tools.delete(syntheticId);
+              context.toolStartedAt.delete(syntheticId);
+              context.toolUpdatesSkipped.delete(syntheticId);
+            }
+            const terminal = agentTerminalsById.get(
+              sessionScopedId(context.nativeThreadId, terminalId),
+            );
+            if (terminal === undefined) continue;
+            if (
+              hydratedCommand === undefined &&
+              existing?.command === undefined &&
+              terminal.command !== undefined
+            ) {
+              hydratedCommand = terminal.command;
+            }
+            if (
+              hydratedOutput === undefined &&
+              terminal.output.length > 0 &&
+              incoming.data.rawOutput === undefined &&
+              toolOutputText(incoming).length === 0
+            ) {
+              hydratedOutput = terminal.output.slice(-MAX_AGENT_TERMINAL_OUTPUT_CHARS);
+            }
+          }
+          const withCommand =
+            hydratedCommand === undefined || hydratedCommand === incoming.command
+              ? incoming
+              : { ...incoming, command: hydratedCommand };
+          return hydratedOutput === undefined
+            ? withCommand
+            : setToolOutputText(withCommand, hydratedOutput);
+        };
+
         const projectAgentTerminalUpdate = Effect.fnUntraced(function* (
           notification: EffectAcpSchema.SessionNotification,
           context: ActiveAcpTurn | null,
@@ -7681,19 +7817,31 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const next = applyAcpAgentTerminalUpdate(agentTerminalsById.get(terminalKey), update);
           agentTerminalsById.set(terminalKey, next);
           if (context === null || notification.sessionId !== context.nativeThreadId) return true;
+          const embeddedToolCallIds = toolCallIdsByAgentTerminalId.get(terminalKey);
+          const linked = embeddedToolCallIds !== undefined && embeddedToolCallIds.size > 0;
+          if (!linked) {
+            const syntheticId = `${ACP_AGENT_TERMINAL_TOOL_PREFIX}${update.terminalId}`;
+            // ACP v2 allows terminal_update before its tool_call reference; defer while a real tool is open or output is empty.
+            if (
+              !context.tools.has(syntheticId) &&
+              (!hasDisplayableAgentTerminalState(next) || hasOpenRealToolCall(context))
+            ) {
+              context.deferredAgentTerminalIds.add(update.terminalId);
+              return true;
+            }
+            context.deferredAgentTerminalIds.delete(update.terminalId);
+            yield* emitStandaloneAgentTerminal(context, update.terminalId, next);
+            return true;
+          }
+          context.deferredAgentTerminalIds.delete(update.terminalId);
           const status =
             next.exitStatus === undefined
               ? ("inProgress" as const)
               : next.exitStatus.exitCode === 0
                 ? ("completed" as const)
                 : ("failed" as const);
-          const embeddedToolCallIds = toolCallIdsByAgentTerminalId.get(terminalKey);
-          const linked = embeddedToolCallIds !== undefined && embeddedToolCallIds.size > 0;
-          const projectedToolCallIds = linked
-            ? [...embeddedToolCallIds]
-            : [`acp-agent-terminal:${update.terminalId}`];
           const output = next.output.slice(-MAX_AGENT_TERMINAL_OUTPUT_CHARS);
-          for (const toolCallId of projectedToolCallIds) {
+          for (const toolCallId of embeddedToolCallIds) {
             const existing = context.tools.get(toolCallId);
             const seeded: AcpToolCallState =
               existing ??
@@ -7711,7 +7859,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 {
                   ...seeded,
                   // An agent-reported tool owns its status; terminal state only drives the synthetic one.
-                  status: (linked ? existing?.status : undefined) ?? status,
+                  status: existing?.status ?? status,
                   ...(next.command === undefined ? {} : { command: next.command }),
                 },
                 output,
@@ -8453,7 +8601,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               const parsed = parseSessionUpdateEvent(notification);
               for (const event of parsed.events) {
                 if (event._tag === "ToolCallUpdated") {
-                  yield* emitTool(context, event.toolCall, undefined, event.rawPayload);
+                  yield* emitTool(
+                    context,
+                    hydrateEmbeddedAgentTerminals(context, event.toolCall),
+                    undefined,
+                    event.rawPayload,
+                  );
                 } else if (event._tag === "PlanUpdated") {
                   yield* emitPlan(context, event.payload, update.sessionUpdate !== "plan");
                 } else if (event._tag === "NoticeReceived") {
@@ -9248,10 +9401,24 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               const notification =
                 clientTerminals === undefined
                   ? rawNotification
-                  : resolveEmbeddedTerminalContent(
-                      rawNotification,
-                      clientTerminals.readOutputSnapshot,
-                    );
+                  : resolveEmbeddedTerminalContent(rawNotification, (sessionId, terminalId) => {
+                      const clientSnapshot = clientTerminals.readOutputSnapshot(
+                        sessionId,
+                        terminalId,
+                      );
+                      if (clientSnapshot !== undefined) return clientSnapshot;
+                      const agentTerminal = agentTerminalsById.get(
+                        sessionScopedId(sessionId, terminalId),
+                      );
+                      return agentTerminal === undefined
+                        ? undefined
+                        : {
+                            output: agentTerminal.output.slice(-MAX_AGENT_TERMINAL_OUTPUT_CHARS),
+                            truncated:
+                              agentTerminal.output.length > MAX_AGENT_TERMINAL_OUTPUT_CHARS,
+                            exitStatus: agentTerminal.exitStatus,
+                          };
+                    });
               if (notification.update.sessionUpdate === "available_commands_update") {
                 const sessionId = rawNotification.sessionId;
                 const advertisedCommands = notification.update.availableCommands;
@@ -10953,6 +11120,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               });
             }
           }
+          yield* flushDeferredAgentTerminals(
+            context,
+            settledStatus === "failed" ? "failed" : "inProgress",
+          );
           if (settledStatus === "completed") {
             yield* terminalizeOpenForegroundTools(context);
           } else if (settledStatus === "interrupted" || settledStatus === "cancelled") {
@@ -12324,6 +12495,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               contextUsage: rememberedContextUsage ?? turnInput.providerThread.contextUsage ?? null,
               nativeMetadata: initialNativeMetadata,
               tools: new Map(),
+              toolNativeItemIds: new Map(),
+              deferredAgentTerminalIds: new Set(),
               claimedToolResults: new Map(),
               recoveredImageChars: 0,
               drainedToolResultKeys: new Set(),
