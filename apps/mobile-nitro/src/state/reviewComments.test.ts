@@ -2,6 +2,9 @@ import {
   COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS,
   COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS,
   EnvironmentId,
+  MessageId,
+  ProviderInstanceId,
+  RunId,
   ThreadId,
 } from "@t3tools/contracts";
 import type { ReviewCommentTarget } from "@t3tools/shared/reviewCommentFormat";
@@ -14,7 +17,9 @@ vi.mock("../platform/native.ts", () => ({
 vi.mock("./registry.ts", () => ({ appAtomRegistry: AtomRegistry.make() }));
 
 const { appAtomRegistry } = await import("./registry.ts");
-const { addReviewComment, pendingReviewCommentsAtom } = await import("./reviewComments.ts");
+const { addReviewComment, pendingReviewCommentsAtom, takeReviewComments } =
+  await import("./reviewComments.ts");
+const { queuedRunEditKey, queuedRunEdits } = await import("./queuedRunEdits.ts");
 
 const target: ReviewCommentTarget = {
   sectionId: "git:working-tree",
@@ -81,4 +86,28 @@ it("stores oversized file quotes and notes within the draft limits", () => {
   expect(records[0]!.diff).toMatch(/^const first = 1;\nx+\n… truncated …$/);
   expect(records[1]!.diff).toBe(records[0]!.diff);
   expect(records[1]!.text).toHaveLength(COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS);
+});
+
+it("sends a comment added while editing a queued message with that edit, not the next send", () => {
+  const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("editing") };
+  expect(addReviewComment(ref, target, "already pending")).toBe(true);
+  appAtomRegistry.set(queuedRunEdits.atom, {
+    [queuedRunEditKey(ref)]: {
+      runId: RunId.make("run-1"),
+      messageId: MessageId.make("message-1"),
+      originalText: "queued",
+      existingAttachments: [],
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+      followsThreadSelection: true,
+    },
+  });
+  expect(addReviewComment(ref, target, "during edit")).toBe(true);
+
+  const save = takeReviewComments(ref, "queued");
+  expect(save.context?.records).toMatchObject([{ text: "during edit" }]);
+  expect(save.text.startsWith("queued\n\n")).toBe(true);
+
+  appAtomRegistry.set(queuedRunEdits.atom, {});
+  const send = takeReviewComments(ref, "next");
+  expect(send.context?.records).toMatchObject([{ text: "already pending" }]);
 });
