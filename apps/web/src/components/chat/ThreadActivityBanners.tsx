@@ -153,7 +153,7 @@ export function goalNowItem(
           side="top"
           // A long objective would otherwise flip beside the line and overflow the window.
           collisionAvoidance={{ fallbackAxisSide: "none" }}
-          width="lg"
+          width="md"
           padding="compact"
           aria-label={resolve(msg("Goal objective"))}
         >
