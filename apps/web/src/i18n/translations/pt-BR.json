@@ -23388,5 +23388,22 @@
         "other": [["shown"], " threads com pull request"]
       }
     ]
+  ],
+  "1957ad8996a70911": [
+    "Na fila (#",
+    ["position"],
+    ", ",
+    [
+      "state",
+      "select",
+      {
+        "locked": "bloqueada",
+        "mergeable": "pronta para mesclar",
+        "other": "aguardando verificações",
+        "queued": "aguardando",
+        "unmergeable": "não é possível mesclar"
+      }
+    ],
+    ")"
   ]
 }
