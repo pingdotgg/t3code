@@ -7933,5 +7933,6 @@
   "bd119eaca90fe559": ["Serão desconectados: ", ["clients"], "."],
   "33a463528e3f883a": "Os links de pareamento não usados também deixam de funcionar.",
   "bac62ec12d456c64": "Iniciar a cada sessão",
-  "18865b1ff5d8d40d": "Caso contrário, os agentes o iniciam ao usar uma das ferramentas dele pela primeira vez. Ative para um servidor que monitora arquivos ou abre uma porta."
+  "18865b1ff5d8d40d": "Caso contrário, os agentes o iniciam ao usar uma das ferramentas dele pela primeira vez. Ative para um servidor que monitora arquivos ou abre uma porta.",
+  "61dcc4eb4e4ea337": "Não foi possível excluir o modelo"
 }
