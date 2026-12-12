@@ -464,6 +464,7 @@ patchedDependencies:
   expo-sharing@58.0.23: e886a75e866008d250bcbab91b8e7ea430a47fd53fbcb9acfec9d6fb47bc4728
   expo-video@58.0.14: d0bd281ebef17c69ab0bb15248c0ade62ef524b9b87ad1cc29bc62085a6bd6a5
   expo-widgets@58.0.29: 0a40438807232976d995357bfe457613d93157e824738fe7d4b4d50139768b92
+  gt@3.0.0-samsara.16: 3e46266c563f2c59d429ba7c5e46dcf0fcc2ac09c242dde6ab8bd06ac038d6b9
   knip@6.53.0: a9a009edfd3012c3b03d723c66f16009a24835d9558fafdcd8d0817b97e224a7
   mdast-util-math@3.0.0: afe6b2c89e1eaddfd3c90cf2723f12c9a17d513e65beff51653781486013251c
   mdast-util-to-hast@13.2.1: 57ea46c73aea3c876ab8d351fe0482ddd081dcb4a0610576e399dbe5eb59d2b1
@@ -590,7 +591,7 @@ importers:
         version: 26.16.1(electron-builder-squirrel-windows@26.16.1)(supports-color@8.1.1)
       gt:
         specifier: 3.0.0-samsara.16
-        version: 3.0.0-samsara.16(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1)(typescript@6.0.3)
+        version: 3.0.0-samsara.16(patch_hash=3e46266c563f2c59d429ba7c5e46dcf0fcc2ac09c242dde6ab8bd06ac038d6b9)(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1)(typescript@6.0.3)
       jsdom:
         specifier: ^30.0.1
         version: 30.1.0(@noble/hashes@1.8.0)
@@ -940,7 +941,7 @@ importers:
         version: 58.0.26(b1fd0355dbd2ec5519870594abad9fc2)
       gt:
         specifier: 3.0.0-samsara.16
-        version: 3.0.0-samsara.16(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1)(typescript@6.0.3)
+        version: 3.0.0-samsara.16(patch_hash=3e46266c563f2c59d429ba7c5e46dcf0fcc2ac09c242dde6ab8bd06ac038d6b9)(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1)(typescript@6.0.3)
       jsdom:
         specifier: ^30.0.1
         version: 30.1.0(@noble/hashes@1.8.0)
@@ -1618,7 +1619,7 @@ importers:
         version: 1.8.2(supports-color@8.1.1)
       gt:
         specifier: 3.0.0-samsara.16
-        version: 3.0.0-samsara.16(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1)(typescript@6.0.3)
+        version: 3.0.0-samsara.16(patch_hash=3e46266c563f2c59d429ba7c5e46dcf0fcc2ac09c242dde6ab8bd06ac038d6b9)(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1)(typescript@6.0.3)
       oxc-transform-react:
         specifier: ~0.156.0
         version: 0.156.0
@@ -23605,7 +23606,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  gt@3.0.0-samsara.16(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1)(typescript@6.0.3):
+  gt@3.0.0-samsara.16(patch_hash=3e46266c563f2c59d429ba7c5e46dcf0fcc2ac09c242dde6ab8bd06ac038d6b9)(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1)(typescript@6.0.3):
     dependencies:
       '@babel/generator': 7.29.7
       '@babel/parser': 7.29.8

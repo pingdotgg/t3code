@@ -1,0 +1,47 @@
+diff --git a/dist/cli/inline.js b/dist/cli/inline.js
+index 5861a6beb6e2d3b076e7e7b6ef30a05489f4493f..372e331b8ad065e776af4f3db2c37809e1ccd67a 100644
+--- a/dist/cli/inline.js
++++ b/dist/cli/inline.js
+@@ -14,6 +14,33 @@ import { isDeepStrictEqual } from "node:util";
+ import fs from "node:fs";
+ import path from "node:path";
+ //#region src/cli/inline.ts
++/**
++* The scan's file order differs between operating systems, so `data` takes the saved file's key order, and a run changes only the lines of messages that changed.
++* A message the saved file lacks goes after the message before it in the scan, since `data` lists saved messages first when a source file could not be parsed.
++* Backport of generaltranslation/gt#3278.
++*/
++function keepKeyOrder(saved, data, scanned) {
++	const added = /* @__PURE__ */ new Map();
++	let previous;
++	for (const key of new Set([...Object.keys(scanned), ...Object.keys(data)])) {
++		if (!Object.hasOwn(data, key)) continue;
++		if (Object.hasOwn(saved, key)) {
++			previous = key;
++			continue;
++		}
++		const after = added.get(previous);
++		if (after) after.push(key);
++		else added.set(previous, [key]);
++	}
++	const order = added.get(void 0) ?? [];
++	for (const key of Object.keys(saved)) {
++		if (!Object.hasOwn(data, key)) continue;
++		order.push(key);
++		for (const next of added.get(key) ?? []) order.push(next);
++	}
++	return Object.fromEntries(order.map((key) => [key, data[key]]));
++}
++
+ /**
+ * Stand in for a CLI tool that does any sort of inline content translations
+ */
+@@ -107,7 +134,7 @@ var InlineCLI = class extends BaseCLI {
+ 					...keepSaved && saved,
+ 					...Object.fromEntries(Object.keys(source).map((key) => [key, saved && Object.hasOwn(saved, key) ? saved[key] : source[key]]))
+ 				};
+-				if (!isDeepStrictEqual(saved, JSON.parse(JSON.stringify(data)))) outdated.push([file, data]);
++				if (!isDeepStrictEqual(saved, JSON.parse(JSON.stringify(data)))) outdated.push([file, saved ? keepKeyOrder(saved, data, newData) : data]);
+ 			}
+ 			const outdatedPaths = outdated.map(([file]) => path.relative(process.cwd(), file));
+ 			if (outdated.length === 0) {

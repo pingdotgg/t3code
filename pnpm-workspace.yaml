@@ -327,6 +327,9 @@ patchedDependencies:
   # knip --cache reuses a config file's result while the config is unchanged, even after a file it
   # imports changes, so warm runs report stale setup files. Config files are loaded on every run.
   knip@6.53.0: patches/knip@6.53.0.patch
+  # gt generate wrote catalogs in source scan order (case-insensitive on Windows), so one new
+  # string reordered every catalog. Backport of generaltranslation/gt#3278; drop on the next gt release.
+  gt@3.0.0-samsara.16: patches/gt@3.0.0-samsara.16.patch
 
 # Unmet peers fail resolution, so a pin outside a dependency's peer range is
 # caught when the lockfile changes instead of scrolling past as a warning.
