@@ -57,6 +57,7 @@ describe("T4ExtensionRegistry", () => {
       "t4.connectors",
       "t4.company-brain",
       "t4.website-access",
+      "t4.decision-queue",
     ]);
 
     const allToolNames = t4ExtensionRegistry
@@ -78,6 +79,9 @@ describe("T4ExtensionRegistry", () => {
       "t3_connector_tool",
       "t3_connectors_search",
       "t3_team_activity",
+      "t4_decision_request",
+      "t4_decision_status",
+      "t4_policy_check",
       "t4_website_act",
       "t4_website_list_grants",
       "t4_website_recipe_list",
@@ -97,6 +101,7 @@ describe("T4ExtensionRegistry", () => {
     expect(t4ExtensionRegistry.listByDomain("policy").map((ext) => ext.id)).toEqual([
       "t4.agent-bridge",
       "t4.website-access",
+      "t4.decision-queue",
     ]);
 
     const teamBinding = t4ExtensionRegistry

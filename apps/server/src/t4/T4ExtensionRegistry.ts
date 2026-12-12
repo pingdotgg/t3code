@@ -14,6 +14,8 @@ import * as CompanyChannelsHandlers from "../mcp/toolkits/companyChannels/handle
 import { CompanyChannelsToolkit } from "../mcp/toolkits/companyChannels/tools.ts";
 import * as ConnectorsHandlers from "../mcp/toolkits/connectors/handlers.ts";
 import { ConnectorsToolkit } from "../mcp/toolkits/connectors/tools.ts";
+import * as DecisionQueueHandlers from "../mcp/toolkits/decisionQueue/handlers.ts";
+import { DecisionQueueToolkit } from "../mcp/toolkits/decisionQueue/tools.ts";
 import * as WebsiteAccessHandlers from "../mcp/toolkits/websiteAccess/handlers.ts";
 import { WebsiteAccessToolkit } from "../mcp/toolkits/websiteAccess/tools.ts";
 
@@ -415,6 +417,30 @@ const websiteAccessExtension = defineT4Extension({
   },
 });
 
+const decisionQueueExtension = defineT4Extension({
+  id: "t4.decision-queue",
+  name: "Policy & Decision Queue",
+  summary:
+    "Durable SQLite-backed cross-boundary policy kernel and unified owner decision queue with payload-hash binding.",
+  domain: "policy",
+  aliases: ["policy", "approval", "approvals", "decision", "decisions", "queue", "guardrail"],
+  mcpToolkits: [
+    defineT4McpToolkit({
+      id: "t4.decision-queue.mcp",
+      name: "Policy & Decision Queue Toolkit",
+      domain: "policy",
+      aliases: ["policy", "approval", "approvals", "decision", "decisions", "queue", "guardrail"],
+      summary:
+        "Evaluate cross-boundary policies, request durable owner decisions, and check status.",
+      toolkit: DecisionQueueToolkit,
+      handlers: DecisionQueueHandlers.layer,
+    }),
+  ],
+  metadata: {
+    services: ["DecisionQueueStore", "PolicyKernelService"],
+  },
+});
+
 /** Single composition point for all built-in T4 server extensions and MCP toolkits. */
 export const t4ExtensionRegistry = createT4ExtensionRegistry([
   agentBridgeExtension,
@@ -422,4 +448,5 @@ export const t4ExtensionRegistry = createT4ExtensionRegistry([
   connectorsExtension,
   companyBrainExtension,
   websiteAccessExtension,
+  decisionQueueExtension,
 ]);

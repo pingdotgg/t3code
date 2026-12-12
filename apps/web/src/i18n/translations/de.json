@@ -22764,6 +22764,101 @@
     " erneut über die Update-Schaltfläche."
   ],
   "9e415f0ae5ad30e1": "Anbieter-Update unterbrochen",
+  "3e779632c324eddb": "Company",
+  "944651c8b5efc8ed": "Kind",
+  "9a094f874d1958a7": "Agent",
+  "557b6997e47a52ad": "Showing all",
+  "2744261b378747a1": "Pending only",
+  "07ad6e968b4a01ee": "Decision Queue filters",
+  "c9f6409388e6ed5a": "Filter by company",
+  "4148fde89f92f8f2": "All companies",
+  "d813e71f55fbfa8f": "Filter by kind",
+  "543a3951db444a35": "Alle Arten",
+  "4ba0ca78c7902547": "Filter by agent",
+  "ebc91ff0756f0e11": "All agents",
+  "620033c22166d089": "Group decisions by",
+  "4212a34619c570dd": "Held owner-review reply",
+  "733f36c3b7fd3973": "Add context for approval or reason for declining...",
+  "0a605ff68e737dcb": "Decision Queue",
+  "f1fedc98dad705f4": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " pending"
+  ],
+  "8565ba84f5e3fae1": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " quarantined"
+  ],
+  "8686297d8ead4c4a": "Company",
+  "9f2d1990f898aa7a": "All companies",
+  "35dfd187a3f73c68": "Kind",
+  "3b0f1659172107e4": "Alle Arten",
+  "066217798e6896ad": "Agent",
+  "3a47c1420ef44a91": "All agents",
+  "83738c6520ef6dcb": "Group by",
+  "9d67576540538403": "Reset filters",
+  "7eae13a6177f03f4": "No decisions waiting",
+  "c27291b1da086810": "No decisions match the active filters.",
+  "08a66a375ab66b00": "Sensitive actions and held Owner Review replies will appear here.",
+  "b4fcf45a4a979844": "Owner review · Private",
+  "642f7fc1374df789": "Actor:",
+  "7aeaeca807098e55": "Target:",
+  "53957e54cde0701c": "Scope:",
+  "9d0ed8b692949203": "Hash:",
+  "d57754e8d5552ede": [
+    "Proposed action:",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    }
+  ],
+  "c50a1432e217d5bc": "Held reply (Owner review: hidden from non-owners until approved)",
+  "8c8672062f5d353f": [
+    "Quarantined for owner-only review: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "1e33714d721aa4f0": "Quarantined for owner-only review.",
+  "f64eea65e0a78be4": "Decision note (optional)",
+  "41b32a5e9daaf8fd": [
+    "Decided by ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "af71533ffb9d8f5a": [
+    "Note: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "66916d0a7c525ffc": "Agent reply review",
+  "208dca14bf65bd3b": "Website action",
+  "8bf50fb22f99d409": "Channel send",
+  "616ee43c4012d2dc": "Connector mutation",
+  "8afa3352a9694458": "File transfer",
+  "b433f5f3805a8280": "Release approval",
+  "ea63fcb4333e4193": "Pending",
+  "58fad72c76475817": "Approved",
+  "706cbfff18e55c66": "Declined",
+  "db017261f12b2ce3": "Quarantined",
+  "9d90178cd72a2199": "Expired",
+  "8ebd9182e6a37883": "Executed",
+  "202dd6337ff77861": "Personal",
   "aed147971ae54e39": "Kopieren fehlgeschlagen",
   "6f1987ad33d55517": ["Sättigung und Helligkeit von ", ["label"]],
   "7370efcc114209eb": ["Sättigung von ", ["label"]],
@@ -23143,7 +23238,6 @@
   "7a14fd27fb7d2023": "Workflow",
   "1f234f546c8cb9d5": "Alle Workflows",
   "1678039af0cea7ea": "Art der Frage",
-  "543a3951db444a35": "Alle Arten",
   "a38e1ea592180dcf": "Reihenfolge",
   "ac0aa5d12ede894b": "Workflow-Läufe werden geladen",
   "cbffef669b8d6c8f": "Noch nie gelaufen.",
@@ -23229,7 +23323,6 @@
   ],
   "4af0894e3bf41cce": "Lauf wird geladen…",
   "5d8d278ff828102d": "Alle Workflows",
-  "3b0f1659172107e4": "Alle Arten",
   "33f61ceb98a7f91d": "Älteste zuerst",
   "fafb84c35e1cd95d": "Neueste zuerst",
   "5609160185fd6322": [
