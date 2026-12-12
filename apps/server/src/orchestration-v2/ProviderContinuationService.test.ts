@@ -518,15 +518,24 @@ describe("ProviderContinuationService", () => {
   );
 
   it.effect(
-    "stops retrying delegated completions after bounded ManagedWorktreeError failures and clears the latch",
+    "stops retrying delegated completions after bounded ManagedWorktreeError failures and disposes the delivery",
     () =>
       Effect.gen(function* () {
         const attempts = yield* Ref.make(0);
-        const cleared = yield* Deferred.make<void>();
+        const disposedTasks = yield* Ref.make<Array<string>>([]);
+        const disposed = yield* Deferred.make<void>();
         const layerThreads = Layer.mock(ThreadManagementService.ThreadManagementService)({
           getThreadRecords: () => Effect.succeed(delegatedProjection()),
-          dispatch: (command) =>
-            Ref.update(attempts, (count) => count + 1).pipe(
+          dispatch: (command) => {
+            if (command.type === "delegated_task.completion-delivery.dispose") {
+              return Ref.updateAndGet(disposedTasks, (tasks) => [...tasks, command.taskId]).pipe(
+                Effect.tap((tasks) =>
+                  tasks.length === 2 ? Deferred.succeed(disposed, undefined) : Effect.void,
+                ),
+                Effect.as({ sequence: 2, storedEvents: [] }),
+              );
+            }
+            return Ref.update(attempts, (count) => count + 1).pipe(
               Effect.andThen(
                 Effect.fail(
                   new Orchestrator.OrchestratorDispatchError({
@@ -538,7 +547,8 @@ describe("ProviderContinuationService", () => {
                   }),
                 ),
               ),
-            ),
+            );
+          },
         });
         const layerWorker = ProviderContinuationService.layer.pipe(
           Layer.provide(
@@ -554,7 +564,6 @@ describe("ProviderContinuationService", () => {
             driver,
             detail: null,
             delivery: "message_text",
-            clearIfCurrent: () => Deferred.succeed(cleared, undefined),
             delegatedCompletion: {
               parentRunId,
               generation: 1,
@@ -562,8 +571,12 @@ describe("ProviderContinuationService", () => {
             },
           });
           yield* TestClock.adjust("1 minute");
-          yield* Deferred.await(cleared);
+          yield* Deferred.await(disposed);
           assert.equal(yield* Ref.get(attempts), 4);
+          assert.deepEqual(yield* Ref.get(disposedTasks), [
+            "node-provider-continuation-first",
+            "node-provider-continuation-second",
+          ]);
           yield* TestClock.adjust("1 hour");
           yield* Effect.yieldNow;
           assert.equal(yield* Ref.get(attempts), 4);
@@ -574,20 +587,89 @@ describe("ProviderContinuationService", () => {
       }),
   );
 
-  it.effect("bounds retries for persistent generic delegated completion dispatch failures", () =>
+  it.effect(
+    "bounds retries for persistent generic delegated completion failures and disposes the delivery",
+    () =>
+      Effect.gen(function* () {
+        const attempts = yield* Ref.make(0);
+        const disposedTasks = yield* Ref.make<Array<string>>([]);
+        const disposed = yield* Deferred.make<void>();
+        const layerThreads = Layer.mock(ThreadManagementService.ThreadManagementService)({
+          getThreadRecords: () => Effect.succeed(delegatedProjection()),
+          dispatch: (command) => {
+            if (command.type === "delegated_task.completion-delivery.dispose") {
+              return Ref.updateAndGet(disposedTasks, (tasks) => [...tasks, command.taskId]).pipe(
+                Effect.tap((tasks) =>
+                  tasks.length === 2 ? Deferred.succeed(disposed, undefined) : Effect.void,
+                ),
+                Effect.as({ sequence: 2, storedEvents: [] }),
+              );
+            }
+            return Ref.update(attempts, (count) => count + 1).pipe(
+              Effect.andThen(
+                Effect.fail(
+                  new Orchestrator.OrchestratorDispatchError({
+                    commandId: CommandId.make(String(command.commandId)),
+                    commandType: command.type,
+                    cause: new Error("temporary failure"),
+                  }),
+                ),
+              ),
+            );
+          },
+        });
+        const layerWorker = ProviderContinuationService.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(IdAllocator.layer, ProviderContinuationRequests.layer, layerThreads),
+          ),
+        );
+
+        yield* Effect.gen(function* () {
+          const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+          yield* requests.offer({
+            threadId,
+            providerThreadId,
+            driver,
+            detail: null,
+            delivery: "message_text",
+            delegatedCompletion: {
+              parentRunId,
+              generation: 1,
+              messageId: delegatedMessageId,
+            },
+          });
+          yield* TestClock.adjust("10 minutes");
+          yield* Deferred.await(disposed);
+          assert.equal(yield* Ref.get(attempts), 11);
+          assert.deepEqual(yield* Ref.get(disposedTasks), [
+            "node-provider-continuation-first",
+            "node-provider-continuation-second",
+          ]);
+          yield* TestClock.adjust("1 hour");
+          yield* Effect.yieldNow;
+          assert.equal(yield* Ref.get(attempts), 11);
+        }).pipe(
+          Effect.provide(Layer.merge(ProviderContinuationRequests.layer, layerWorker)),
+          Effect.scoped,
+        );
+      }),
+  );
+
+  it.effect("interrupts sleeping delegated completion retry fibers cleanly on scope teardown", () =>
     Effect.gen(function* () {
+      const firstFailed = yield* Deferred.make<void>();
       const attempts = yield* Ref.make(0);
-      const cleared = yield* Deferred.make<void>();
       const layerThreads = Layer.mock(ThreadManagementService.ThreadManagementService)({
         getThreadRecords: () => Effect.succeed(delegatedProjection()),
         dispatch: (command) =>
           Ref.update(attempts, (count) => count + 1).pipe(
+            Effect.andThen(Deferred.succeed(firstFailed, undefined)),
             Effect.andThen(
               Effect.fail(
                 new Orchestrator.OrchestratorDispatchError({
                   commandId: CommandId.make(String(command.commandId)),
                   commandType: command.type,
-                  cause: new Error("temporary failure"),
+                  cause: new ManagedWorktreeError({ detail: "busy" }),
                 }),
               ),
             ),
@@ -607,23 +689,21 @@ describe("ProviderContinuationService", () => {
           driver,
           detail: null,
           delivery: "message_text",
-          clearIfCurrent: () => Deferred.succeed(cleared, undefined),
           delegatedCompletion: {
             parentRunId,
             generation: 1,
             messageId: delegatedMessageId,
           },
         });
-        yield* TestClock.adjust("10 minutes");
-        yield* Deferred.await(cleared);
-        assert.equal(yield* Ref.get(attempts), 11);
-        yield* TestClock.adjust("1 hour");
+        yield* Deferred.await(firstFailed);
         yield* Effect.yieldNow;
-        assert.equal(yield* Ref.get(attempts), 11);
       }).pipe(
         Effect.provide(Layer.merge(ProviderContinuationRequests.layer, layerWorker)),
         Effect.scoped,
       );
+      yield* TestClock.adjust("10 seconds");
+      yield* Effect.yieldNow;
+      assert.equal(yield* Ref.get(attempts), 1);
     }),
   );
 });
