@@ -100,10 +100,30 @@ function writeAwaitingRowIds(ids: ReadonlySet<GuestMessageId>) {
   } catch {}
 }
 
+// The unspent invite outlives a reload of this tab only, so the name form survives it too.
+const INVITE_KEY = "t3:guest-invite";
+
+function readStoredInvite(shareId: string | null): string {
+  try {
+    const stored = sessionStorage.getItem(INVITE_KEY);
+    return stored !== null && shareId !== null && inviteShareId(stored) === shareId ? stored : "";
+  } catch {
+    return "";
+  }
+}
+
+function writeStoredInvite(credential: string | null) {
+  try {
+    if (credential === null) sessionStorage.removeItem(INVITE_KEY);
+    else sessionStorage.setItem(INVITE_KEY, credential);
+  } catch {}
+}
+
 /**
  * The invite credential travels in the URL hash so it never reaches a server log. It is read
- * once and removed from history, so it lives only in memory. Opening the page never redeems it:
- * only submitting a name does, so a reload before that leaves the link usable.
+ * once and removed from history, so it lives only in memory and this tab's session storage.
+ * Opening the page never redeems it: only submitting a name does, so a reload before that leaves
+ * the link usable.
  */
 function takeGuestEntry(): GuestEntry {
   if (capturedEntry === null) {
@@ -112,10 +132,14 @@ function takeGuestEntry(): GuestEntry {
     try {
       credential = decodeURIComponent(window.location.hash.slice(1)).trim();
     } catch {}
-    const shareId =
-      credential !== ""
-        ? inviteShareId(credential)
-        : new URLSearchParams(window.location.search).get(GUEST_SHARE_PARAM);
+    let shareId: string | null;
+    if (credential !== "") {
+      shareId = inviteShareId(credential);
+      writeStoredInvite(shareId === null ? null : credential);
+    } else {
+      shareId = new URLSearchParams(window.location.search).get(GUEST_SHARE_PARAM);
+      credential = readStoredInvite(shareId);
+    }
     // The share stays in the URL, so a reload or bookmark finds this browser's session for it.
     window.history.replaceState(
       window.history.state,
@@ -214,7 +238,13 @@ export function GuestPage() {
         (): GuestAccess => (credential !== null ? "name" : "session"),
       )
       .then((next) => {
-        if (live) setAccess(next);
+        if (!live) return;
+        // This browser already joined, so the invite is spent and must not outlive the session.
+        if (next === "session" && credential !== null) {
+          capturedEntry = { credential: null, shareId };
+          writeStoredInvite(null);
+        }
+        setAccess(next);
       });
     return () => {
       live = false;
@@ -241,6 +271,7 @@ export function GuestPage() {
           onJoined={() => {
             // The invite is spent; a remount must open the session, not the name form again.
             capturedEntry = { credential: null, shareId };
+            writeStoredInvite(null);
             setAccess("session");
           }}
         />
