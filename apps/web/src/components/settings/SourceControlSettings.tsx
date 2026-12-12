@@ -330,22 +330,23 @@ function DiscoveryItemRow({
               <SettingsDisclosureTrigger label={gt`Toggle ${{ label: item.label }} details`} />
             ) : null}
             {offered ? (
-              <SharedTooltipTrigger
-                render={
-                  <Switch
-                    className="relative z-10"
-                    checked={offered.checked}
-                    disabled={offered.disabled}
-                    onCheckedChange={offered.onChange}
-                    aria-label={gt`Offer ${{ label: item.label }} when adding or publishing a project`}
-                  />
-                }
-                label={
-                  <>
-                    <T>Offer when adding or publishing a project</T>
-                  </>
-                }
-              />
+              <div className="relative z-10 flex">
+                <SharedTooltipTrigger
+                  render={
+                    <Switch
+                      checked={offered.checked}
+                      disabled={offered.disabled}
+                      onCheckedChange={offered.onChange}
+                      aria-label={gt`Offer ${{ label: item.label }} when adding or publishing a project`}
+                    />
+                  }
+                  label={
+                    <>
+                      <T>Offer when adding or publishing a project</T>
+                    </>
+                  }
+                />
+              </div>
             ) : !isVcsNotReady(item) ? (
               <Switch
                 checked={item.status === "available"}
