@@ -270,7 +270,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
         onScroll={
           count > 1 ? (e) => updateScroll("offset", e.nativeEvent.contentOffset.y) : undefined
         }
-        scrollEventThrottle={32}
+        scrollEventThrottle={16}
         style={{ flexShrink: 1 }}
       >
         {!canRespond ? (
