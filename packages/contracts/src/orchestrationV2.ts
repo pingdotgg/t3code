@@ -178,12 +178,27 @@ export const OrchestrationV2WorkflowOrigin = Schema.Struct({
 });
 export type OrchestrationV2WorkflowOrigin = typeof OrchestrationV2WorkflowOrigin.Type;
 
+export const MAX_HANDOFF_SUBAGENT_BRANCHES = 500;
+export const ThreadHandoffBranch = Schema.Struct({
+  branch: TrimmedNonEmptyString.check(Schema.isMaxLength(255)),
+  commit: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
+});
+
 /** The git work a move sent with its import, so a retry confirms that import as sent. */
 const OrchestrationV2ThreadHandoffBundle = Schema.Struct({
   attachmentId: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
   branch: Schema.NullOr(GitRefName),
   tip: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
   snapshot: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
+  lfs: Schema.optionalKey(Schema.Literal(true)),
+  branches: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        ...ThreadHandoffBranch.fields,
+        lfs: Schema.optionalKey(Schema.Literal(true)),
+      }),
+    ).check(Schema.isMaxLength(MAX_HANDOFF_SUBAGENT_BRANCHES)),
+  ),
 });
 
 /**
@@ -4368,6 +4383,7 @@ const OrchestrationV2InternalCommand = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     expected: Schema.NullOr(Schema.Literals(["pending", "departing", "departed", "failed"])),
+    expectedHandoffId: Schema.optional(TrimmedNonEmptyString),
     handoff: Schema.NullOr(OrchestrationV2ThreadHandoff),
     acceptRequestId: Schema.optional(TurnItemId),
   }),

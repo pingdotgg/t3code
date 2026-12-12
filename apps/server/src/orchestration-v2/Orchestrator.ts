@@ -11475,12 +11475,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         );
       }
       const next = command.handoff?.state ?? null;
-      if (
-        current === "pending" &&
-        next === "departing" &&
-        command.handoff?.handoffId !== thread.handoff?.handoffId
-      ) {
-        return yield* reject("A different move is pending for this thread.");
+      if (thread.handoff?.handoffId !== command.expectedHandoffId) {
+        return yield* reject("This thread's move has changed.");
       }
       if (
         next === "departing" &&

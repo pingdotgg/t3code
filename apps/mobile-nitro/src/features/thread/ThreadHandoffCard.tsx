@@ -150,7 +150,7 @@ export function ThreadHandoffCard(props: { readonly thread: EnvironmentThreadShe
       threadHandoffEnvironment.cancel,
       {
         environmentId: thread.environmentId,
-        input: { threadId: thread.id },
+        input: { threadId: thread.id, handoffId: handoff.handoffId },
       },
       { reportFailure: false },
     );

@@ -79,7 +79,7 @@ export const HANDOFF_LINK_DEFAULT_ACCESS: AuthMcpClientAccess = "approval-requir
  * knows an address for: it can link them and then move the thread there. Whether its session
  * there may create the link is the caller's check.
  */
-export const handoffLinkCandidates = (
+const handoffLinkCandidates = (
   machines: ReadonlyArray<LinkableMachine>,
 ): ReadonlyArray<LinkableMachine> =>
   machines.filter((machine) => !machine.linked && machine.connected && machine.urls.length > 0);

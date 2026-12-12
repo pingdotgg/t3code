@@ -135,7 +135,7 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
     setCancelling(true);
     const result = await cancel({
       environmentId: thread.environmentId,
-      input: { threadId: thread.id },
+      input: { threadId: thread.id, handoffId: handoff.handoffId },
     });
     setCancelling(false);
     if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
