@@ -146,6 +146,8 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
         tableView.delegate = self
         tableView.dataSource = self
         tableView.contentInsetAdjustmentBehavior = .always
+        // The bottom corners of a floating review sheet can cover the last line number.
+        tableView.contentInset.bottom = 32
         setContentScrollView(tableView)
         tableView.backgroundColor = .appBackground
         tableView.separatorStyle = .none
