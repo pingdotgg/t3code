@@ -17104,16 +17104,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 return true;
               }
             }
-            const buffers = yield* Ref.get(wakeBuffers);
-            for (const entry of buffers.values()) {
-              if (
-                entry.messages.some(
-                  (message) =>
-                    message.type === "user" ||
-                    message.type === "assistant" ||
-                    message.type === "result",
-                )
-              ) {
+            for (const [nativeThreadId, entry] of yield* Ref.get(wakeBuffers)) {
+              if (yield* holdsBufferedWake(nativeThreadId, entry.messages)) {
                 return true;
               }
             }
