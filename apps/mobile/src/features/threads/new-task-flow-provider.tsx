@@ -879,6 +879,7 @@ export function NewTaskFlowProvider(
         ...(mode === "worktree" && workspaceSelection?.pullRequestReference
           ? { pullRequestReference: workspaceSelection.pullRequestReference }
           : {}),
+        ...(draft.linkedIssue ? { linkedIssue: draft.linkedIssue } : {}),
         // Queued local tasks use drain-time checkout; snapshot branches only for immediate sends or explicit choices.
         branch: resolveProjectThreadCreationBranch({
           workspaceMode: mode,

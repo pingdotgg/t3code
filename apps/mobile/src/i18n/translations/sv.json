@@ -13925,6 +13925,8 @@
     },
     " % använt vid det här laget"
   ],
+  "ab2a7b7700e6a0ea": "Arbeta med ärendet",
+  "53ed925b476e251c": ["Arbeta med ", ["issue"]],
   "675ace56292fd9f2": "Filtrera efter projekt",
   "291741e84bb0c0fd": "Ändra storlek på bifogade bilder",
   "602d54948e55dfc7": "Skala bifogade bilder till högst 2000px på den längsta sidan. Stäng av för att behålla originalmåtten upp till 10 MB; vissa leverantörer avvisar för stora bilder i långa trådar.",

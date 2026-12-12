@@ -7,6 +7,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
 import { appAtomRegistry } from "../state/atom-registry";
+import { pendingIssueLinksManager } from "../state/pending-issue-links";
 import { clearThreadComposerErrorsForEnvironment } from "../state/thread-composer-error";
 import { clearThreadOutboxEnvironment } from "../state/thread-outbox-removal";
 import { clearComposerDraftsEnvironment } from "../state/use-composer-drafts";
@@ -23,7 +24,7 @@ export const layer = Layer.succeed(
     clear: Effect.fn("Persistence.EnvironmentOwnedDataCleanup.clear")(function (environmentId) {
       // Each clear settles on its own: a failure must not interrupt a clear that is still running.
       const settle = (
-        operation: "outbox" | "drafts",
+        operation: "outbox" | "drafts" | "pending-issue-links",
         clear: (environmentId: EnvironmentId) => Promise<void>,
       ) =>
         Effect.tryPromise({
@@ -41,6 +42,7 @@ export const layer = Layer.succeed(
       return Effect.all(
         [
           settle("outbox", clearThreadOutboxEnvironment),
+          settle("pending-issue-links", (id) => pendingIssueLinksManager.clearEnvironment(id)),
           settle("drafts", clearComposerDraftsEnvironment),
           Effect.sync(() => clearIssueCommentDraftsEnvironment(appAtomRegistry, environmentId)),
           Effect.sync(() => clearThreadComposerErrorsForEnvironment(environmentId)),

@@ -14108,6 +14108,8 @@
     },
     " % utilisé à ce stade"
   ],
+  "ab2a7b7700e6a0ea": "Travailler sur le ticket",
+  "53ed925b476e251c": ["Travailler sur ", ["issue"]],
   "675ace56292fd9f2": "Filtrer par projet",
   "291741e84bb0c0fd": "Redimensionner les images jointes",
   "602d54948e55dfc7": "Redimensionne les images jointes à 2000px maximum sur le côté le plus long. Désactivez pour conserver les dimensions d’origine jusqu’à 10 Mo ; certains fournisseurs refusent les images trop grandes dans les longs fils.",

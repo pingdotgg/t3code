@@ -1,8 +1,11 @@
 import {
   AuthOrchestrationOperateScope,
   CommandId,
+  EnvironmentAuthorizationError,
   EnvironmentId,
+  IssueTrackerKind,
   MessageId,
+  OrchestrationDispatchCommandError,
   ProjectId,
   ProviderInstanceId,
   ThreadId,
@@ -26,8 +29,10 @@ const state = vi.hoisted(() => ({
   metadata: vi.fn(),
   runtime: vi.fn(),
   interaction: vi.fn(),
+  linkIssue: vi.fn(),
   prepare: vi.fn(),
   checkout: vi.fn(),
+  onReadScope: null as ((environmentId: string, granted: boolean) => void) | null,
   removeStoredMessage: vi.fn(async () => {}),
   pendingTaskConfirm: vi.fn<(request: { onConfirm: () => void }) => void>(),
   // Delivery runs commands as Effects; tests steer them with the settled results the mocks return.
@@ -51,6 +56,10 @@ const state = vi.hoisted(() => ({
   manager: null as unknown as ReturnType<
     typeof import("./thread-outbox-manager").createThreadOutboxManager
   >,
+  pendingIssueLinks: null as unknown as ReturnType<
+    typeof import("./pending-issue-links").createPendingIssueLinksManager
+  >,
+  storedIssueLinks: [] as ReadonlyArray<import("./pending-issue-links").PendingIssueLink>,
   thread: {
     environmentId: "secondary",
     id: "thread",
@@ -78,8 +87,11 @@ vi.mock("./session", async () => {
   return {
     environmentSession: { sessionStateAtom },
     sessionHasScope,
-    readEnvironmentScope: (environmentId: string, scope: string) =>
-      sessionHasScope(appAtomRegistry.get(sessionStateAtom(environmentId)), scope),
+    readEnvironmentScope: (environmentId: string, scope: string) => {
+      const granted = sessionHasScope(appAtomRegistry.get(sessionStateAtom(environmentId)), scope);
+      state.onReadScope?.(environmentId, granted);
+      return granted;
+    },
   };
 });
 vi.mock("./projects", async () => {
@@ -111,6 +123,7 @@ vi.mock("./threads", async () => {
       updateMetadata: state.command(Effect, state.metadata),
       setRuntimeMode: state.command(Effect, state.runtime),
       setInteractionMode: state.command(Effect, state.interaction),
+      linkIssue: state.command(Effect, state.linkIssue),
     },
     environmentThreadShells: { threadShellsAtom: state.threadShells },
     threadFamilies: {
@@ -149,6 +162,25 @@ vi.mock("./thread-outbox", async () => {
       state.manager.confirmQueued(message),
     updateThreadOutboxMessage: (message: QueuedThreadMessage, revision?: number) =>
       state.manager.update(message, revision),
+  };
+});
+vi.mock("./pending-issue-links", async () => {
+  const { createPendingIssueLinksManager } = await import("./pending-issue-links");
+  const { appAtomRegistry } = await import("./atom-registry");
+  state.pendingIssueLinks = createPendingIssueLinksManager({
+    registry: appAtomRegistry,
+    storage: {
+      load: async () => state.storedIssueLinks,
+      write: async (links) => {
+        state.storedIssueLinks = links;
+      },
+    },
+  });
+  return {
+    pendingIssueLinksManager: state.pendingIssueLinks,
+    flushPendingIssueLinks: async () => {
+      await state.pendingIssueLinks.serialize(async () => {});
+    },
   };
 });
 vi.mock("./use-thread-outbox", async (importOriginal) => {
@@ -203,6 +235,7 @@ const message = (overrides: Partial<QueuedThreadMessage> = {}): QueuedThreadMess
 });
 const remaining = () =>
   Object.values(appAtomRegistry.get(state.manager.queuedMessagesByThreadKeyAtom)).flat();
+const pendingIssueLinks = () => appAtomRegistry.get(state.pendingIssueLinks.linksAtom);
 const environments = workspaceConnections.environmentsAtom as unknown as Atom.Writable<
   ReadonlyArray<{ environmentId: string; connectionState: string }>
 >;
@@ -265,10 +298,13 @@ beforeEach(() => {
   setOperateGrant("secondary", false);
   state.draftText = "Keep this draft separate";
   state.config.shellThreadFamilies = false;
+  state.onReadScope = null;
   state.modelUnavailable.mockReset().mockReturnValue(false);
   state.familyMount.mockReset().mockReturnValue(() => {});
   appAtomRegistry.set(state.threadShells, [state.thread]);
   appAtomRegistry.set(state.manager.queuedMessagesByThreadKeyAtom, {});
+  state.storedIssueLinks = [];
+  appAtomRegistry.set(state.pendingIssueLinks.linksAtom, []);
   appAtomRegistry.set(dispatchingQueuedMessageIdsAtom, {});
   appAtomRegistry.set(editingQueuedMessageIdsAtom, {});
   appAtomRegistry.set(pendingThreadCreationOutcomesAtom, {});
@@ -277,6 +313,7 @@ beforeEach(() => {
     state.metadata,
     state.runtime,
     state.interaction,
+    state.linkIssue,
     state.checkout,
   ]) {
     command.mockReset().mockResolvedValue(AsyncResult.success(undefined));
@@ -542,6 +579,179 @@ describe("queued task launches", () => {
 
     expect(state.draftText).toBe("Keep this draft separate\nEdited idea");
     expect(state.start).toHaveBeenCalledOnce();
+    expect(remaining()).toEqual([]);
+  });
+
+  const linkedIssue = {
+    tracker: IssueTrackerKind.make("github"),
+    host: "github.com",
+    scope: "acme/repo",
+    key: "42",
+    projectId: ProjectId.make("project"),
+    url: "https://github.com/acme/repo/issues/42",
+    displayKey: "#42",
+    title: "Fix bug",
+  };
+
+  async function waitForPendingIssueLinksEmpty(): Promise<void> {
+    if (pendingIssueLinks().length === 0) return;
+    const empty = Promise.withResolvers<void>();
+    const unsubscribe = appAtomRegistry.subscribe(
+      state.pendingIssueLinks.linksAtom,
+      (links) => {
+        if (links.length === 0) empty.resolve();
+      },
+      { immediate: true },
+    );
+    await empty.promise.finally(unsubscribe);
+  }
+
+  it("decouples pending issue links from the thread outbox so follow-ups are not blocked and retries only linkIssue", async () => {
+    const connected = [{ environmentId: "secondary", connectionState: "connected" }];
+    state.cleanups.push(() => appAtomRegistry.set(environments, connected));
+    setOperateGrant("secondary", true);
+    await state.manager.enqueue(queuedTask({ linkedIssue }));
+    const firstLinkAttempt = Promise.withResolvers<void>();
+    state.linkIssue
+      .mockImplementationOnce(async () => {
+        firstLinkAttempt.resolve();
+        return AsyncResult.failure(Cause.fail(new Error("Socket is not connected")));
+      })
+      .mockResolvedValueOnce(AsyncResult.success({}));
+
+    await runDrain();
+    await firstLinkAttempt.promise;
+    expect(state.linkIssue).toHaveBeenCalledOnce();
+    expect(state.start).toHaveBeenCalledOnce();
+    expect(remaining()).toEqual([]);
+    expect(pendingIssueLinks()).toHaveLength(1);
+    expect(
+      buildPendingNewTasks({
+        queuedMessages: remaining(),
+        drafts: {},
+        sendGate: {
+          connectedEnvironmentIds: new Set(),
+          operableEnvironmentIds: new Set(),
+          shellStatuses: new Map(),
+          retryingMessageIds: {},
+          heldMessageIds: {},
+        },
+      }),
+    ).toEqual([]);
+
+    // A follow-up message on the created thread delivers even while the issue link is backing off.
+    appAtomRegistry.set(state.threadShells, [state.thread, { ...state.thread, id: "new-thread" }]);
+    await state.manager.enqueue(
+      message({
+        threadId: ThreadId.make("new-thread"),
+        messageId: MessageId.make("follow-up"),
+        commandId: CommandId.make("follow-up-command"),
+        text: "Follow-up prompt",
+      }),
+    );
+    await runDrain();
+    expect(state.start).toHaveBeenCalledTimes(2);
+    expect(remaining()).toEqual([]);
+    expect(pendingIssueLinks()).toHaveLength(1);
+
+    const linksCleared = waitForPendingIssueLinksEmpty();
+    appAtomRegistry.set(environments, [
+      { environmentId: "secondary", connectionState: "disconnected" },
+    ]);
+    appAtomRegistry.set(environments, connected);
+    await linksCleared;
+    expect(pendingIssueLinks()).toEqual([]);
+
+    expect(state.start).toHaveBeenCalledTimes(2);
+    expect(state.linkIssue).toHaveBeenCalledTimes(2);
+    expect(state.linkIssue.mock.calls[0]?.[0].input).toMatchObject({
+      threadId: "new-thread",
+      commandId: "command:link-issue",
+      key: "42",
+      source: "manual",
+    });
+  });
+
+  it("links persisted pending issue links after restart, retains across auth loss, and drops permanent refusals", async () => {
+    setOperateGrant("secondary", true);
+    await state.pendingIssueLinks.enqueue({
+      environmentId: EnvironmentId.make("secondary"),
+      threadId: ThreadId.make("new-thread"),
+      commandId: CommandId.make("persisted:link-issue"),
+      linkedIssue,
+    });
+    const persistedCleared = waitForPendingIssueLinksEmpty();
+    startDelivery();
+    await persistedCleared;
+    expect(pendingIssueLinks()).toEqual([]);
+    expect(state.start).not.toHaveBeenCalled();
+    expect(state.linkIssue).toHaveBeenCalledOnce();
+
+    const authLossHandled = Promise.withResolvers<void>();
+    state.onReadScope = (environmentId, granted) => {
+      if (environmentId === "secondary" && !granted) authLossHandled.resolve();
+    };
+    state.linkIssue
+      .mockImplementationOnce(async () => {
+        setOperateGrant("secondary", false);
+        return AsyncResult.failure(
+          Cause.fail(
+            new EnvironmentAuthorizationError({
+              message: "Operate scope required",
+              requiredScope: AuthOrchestrationOperateScope,
+            }),
+          ),
+        );
+      })
+      .mockResolvedValueOnce(AsyncResult.success({}));
+    await state.manager.enqueue(
+      queuedTask({
+        linkedIssue,
+      }),
+    );
+    await runDrain();
+    await authLossHandled.promise;
+    state.onReadScope = null;
+    expect(state.linkIssue).toHaveBeenCalledTimes(2);
+    expect(remaining()).toEqual([]);
+    expect(pendingIssueLinks()).toHaveLength(1);
+
+    const relinkCleared = waitForPendingIssueLinksEmpty();
+    setOperateGrant("secondary", true);
+    await relinkCleared;
+    expect(pendingIssueLinks()).toEqual([]);
+    expect(state.linkIssue).toHaveBeenCalledTimes(3);
+
+    const refusedAttempt = Promise.withResolvers<void>();
+    state.linkIssue.mockImplementationOnce(async () => {
+      refusedAttempt.resolve();
+      return AsyncResult.failure(
+        Cause.fail(new OrchestrationDispatchCommandError({ message: "Thread not found" })),
+      );
+    });
+    await state.manager.enqueue(
+      message({
+        threadId: ThreadId.make("refused-thread"),
+        messageId: MessageId.make("refused-message"),
+        commandId: CommandId.make("refused-command"),
+        text: "Refused link",
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        creation: {
+          projectId: ProjectId.make("project"),
+          projectCwd: "/repo",
+          workspaceMode: "local",
+          branch: null,
+          worktreePath: null,
+          linkedIssue,
+        },
+      }),
+    );
+    await runDrain();
+    await refusedAttempt.promise;
+    await waitForPendingIssueLinksEmpty();
+    expect(pendingIssueLinks()).toEqual([]);
+    expect(state.start).toHaveBeenCalledTimes(2);
+    expect(state.linkIssue).toHaveBeenCalledTimes(4);
     expect(remaining()).toEqual([]);
   });
 });

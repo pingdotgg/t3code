@@ -14067,6 +14067,8 @@
     },
     "% a estas alturas"
   ],
+  "ab2a7b7700e6a0ea": "Trabajar en el issue",
+  "53ed925b476e251c": ["Trabajar en ", ["issue"]],
   "675ace56292fd9f2": "Filtrar por proyecto",
   "291741e84bb0c0fd": "Redimensionar imágenes adjuntas",
   "602d54948e55dfc7": "Escala las imágenes adjuntas a un máximo de 2000px en el lado más largo. Desactívalo para conservar las dimensiones originales hasta 10 MB; algunos proveedores rechazan imágenes muy grandes en hilos largos.",

@@ -713,6 +713,10 @@
       "types": "./src/pullRequestAgentTasks.ts",
       "default": "./src/pullRequestAgentTasks.ts"
     },
+    "./issue-agent-tasks": {
+      "types": "./src/issueAgentTasks.ts",
+      "default": "./src/issueAgentTasks.ts"
+    },
     "./pull-request-review-drafts": {
       "types": "./src/pullRequestReviewDrafts.ts",
       "default": "./src/pullRequestReviewDrafts.ts"

@@ -21,6 +21,7 @@ import {
   defaultInstanceIdForDriver,
   DEFAULT_MODEL_BY_PROVIDER,
   EnvironmentId,
+  IssueTrackerKind,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -1849,5 +1850,69 @@ describe("composerDraftStore checkout pull request", () => {
     liveBranchSync("main");
 
     expect(toLink()).toBeNull();
+  });
+});
+
+describe("composerDraftStore linked issue", () => {
+  const projectId = ProjectId.make("project-issue");
+  const otherProjectId = ProjectId.make("project-other");
+  const projectRef = scopeProjectRef(TEST_ENVIRONMENT_ID, projectId);
+  const otherProjectRef = scopeProjectRef(TEST_ENVIRONMENT_ID, otherProjectId);
+  const threadId = ThreadId.make("thread-issue");
+  const draftId = DraftId.make("draft-issue");
+  const linkedIssue = {
+    tracker: IssueTrackerKind.make("github"),
+    host: "github.com",
+    scope: "acme/widgets",
+    key: "7",
+    projectId,
+    url: "https://github.com/acme/widgets/issues/7",
+    displayKey: "#7",
+    title: "Something is broken",
+  };
+
+  beforeEach(() => {
+    resetComposerDraftStore();
+  });
+
+  const store = () => useComposerDraftStore.getState();
+
+  it("keeps a linked issue across branch updates and logical-project machine remaps, and clears it on different projects", () => {
+    const logicalKey = "repo:github.com/acme/widgets";
+    const remoteProjectId = ProjectId.make("project-issue-remote");
+    const remoteProjectRef = scopeProjectRef(OTHER_TEST_ENVIRONMENT_ID, remoteProjectId);
+    store().setLogicalProjectDraftThreadId(logicalKey, projectRef, draftId, {
+      threadId,
+      branch: "main",
+      linkedIssue,
+    });
+    expect(store().getDraftSession(draftId)?.linkedIssue).toEqual(linkedIssue);
+
+    store().setDraftThreadContext(draftId, { branch: "feat/fix-7" });
+    expect(store().getDraftSession(draftId)?.linkedIssue).toEqual(linkedIssue);
+
+    // Load-balancing / machine switch within the same logical project remaps projectId.
+    store().setDraftThreadContext(draftId, {
+      projectRef: remoteProjectRef,
+      environmentSelection: "auto",
+      loadBalancedEnvironmentId: OTHER_TEST_ENVIRONMENT_ID,
+    });
+    expect(store().getDraftSession(draftId)?.linkedIssue).toEqual({
+      ...linkedIssue,
+      projectId: remoteProjectId,
+    });
+
+    // Moving back across machines under the same logical project preserves and remaps again.
+    store().setLogicalProjectDraftThreadId(logicalKey, projectRef, draftId);
+    expect(store().getDraftSession(draftId)?.linkedIssue).toEqual(linkedIssue);
+
+    // Switching to a different project on the same machine clears the linked issue.
+    store().setDraftThreadContext(draftId, { projectRef: otherProjectRef });
+    expect(store().getDraftSession(draftId)?.linkedIssue).toBeUndefined();
+
+    // Moving to a different logical project on another machine clears the linked issue.
+    store().setLogicalProjectDraftThreadId(logicalKey, projectRef, draftId, { linkedIssue });
+    store().setLogicalProjectDraftThreadId("repo:github.com/acme/other", remoteProjectRef, draftId);
+    expect(store().getDraftSession(draftId)?.linkedIssue).toBeUndefined();
   });
 });

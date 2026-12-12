@@ -14051,6 +14051,8 @@
     },
     "% usado até agora"
   ],
+  "ab2a7b7700e6a0ea": "Trabalhar na issue",
+  "53ed925b476e251c": ["Trabalhar em ", ["issue"]],
   "675ace56292fd9f2": "Filtrar por projeto",
   "291741e84bb0c0fd": "Redimensionar imagens anexadas",
   "602d54948e55dfc7": "Redimensiona imagens anexadas para no máximo 2000px no lado maior. Desative para manter as dimensões originais até 10 MB; alguns provedores rejeitam imagens grandes em threads longas.",

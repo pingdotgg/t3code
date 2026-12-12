@@ -24,6 +24,11 @@ import {
   presentThreadShellFromProjection,
 } from "./ChatView.logic";
 import { usePullRequestDraftThread } from "./chat/usePullRequestDraftThread";
+import {
+  type DraftLinkedIssue,
+  draftLinkedIssueLinkInput,
+} from "@t3tools/client-runtime/issue-agent-tasks";
+import { issueEnvironment } from "../state/issues";
 import { usePullRequestLinking } from "../hooks/usePullRequestLinking";
 import { environmentFileAttachmentBytes } from "./chat/composerAttachmentFiles";
 import { useComposerSelection } from "./chat/useComposerSelection";
@@ -1531,12 +1536,42 @@ export default function ChatView(props: ChatViewProps) {
   });
 
   const pullRequestLinking = usePullRequestLinking(environmentId);
+  const linkThreadIssueCommand = useAtomCommand(threadEnvironment.linkIssue, {
+    reportFailure: false,
+  });
   // Best effort: the thread already exists, so a failed link is only logged.
   const linkCheckoutPullRequest = useStableCallback((threadRef: ScopedThreadRef, url: string) => {
     pullRequestLinking.changeLink(threadRef, url, true).catch((error: unknown) => {
       console.warn("Failed to link the checked-out pull request to its thread.", error);
     });
   });
+  const linkDraftIssue = useStableCallback(
+    (threadRef: ScopedThreadRef, issue: DraftLinkedIssue) => {
+      void linkThreadIssueCommand({
+        environmentId: threadRef.environmentId,
+        input: draftLinkedIssueLinkInput(issue, threadRef.threadId),
+      }).then((result) => {
+        if (result._tag === "Failure") {
+          console.warn(
+            "Failed to link the draft issue to its thread.",
+            squashAtomCommandFailure(result),
+          );
+          return;
+        }
+        appAtomRegistry.refresh(
+          issueEnvironment.linkedThreads({
+            environmentId: threadRef.environmentId,
+            input: {
+              tracker: issue.tracker,
+              host: issue.host,
+              scope: issue.scope,
+              key: issue.key,
+            },
+          }),
+        );
+      });
+    },
+  );
   const { handlePreparedPullRequestThreadStable, openPullRequestDialogStable } =
     usePullRequestDraftThread({
       routeKind,
@@ -3560,6 +3595,7 @@ export default function ChatView(props: ChatViewProps) {
     handleNewThreadInActiveProject,
     persistThreadSettingsForNextTurn,
     linkCheckoutPullRequest,
+    linkDraftIssue,
   });
 
   const onWorktreeSetupWorkLocally = () => {

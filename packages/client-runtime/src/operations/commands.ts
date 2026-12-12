@@ -1384,11 +1384,26 @@ export type UnlinkThreadIssueInput = Omit<
 export const linkThreadIssue = Effect.fn("EnvironmentCommands.linkThreadIssue")(function* (
   input: LinkThreadIssueInput,
 ) {
+  const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+  // Outboxes retry a link after its thread is created; an unanswered one must fail to retry.
   return yield* dispatch({
     ...input,
     type: "thread.issue.link",
     commandId: yield* allocateCommandId(input),
-  });
+  }).pipe(
+    Effect.timeoutOrElse({
+      duration: MESSAGE_DISPATCH_TIMEOUT,
+      orElse: () =>
+        Effect.fail(
+          new EnvironmentRpcUnavailableError({
+            environmentId: supervisor.target.environmentId,
+            ...translatableMessage(
+              msg`${{ host: supervisor.target.label }} did not answer in time`,
+            ),
+          }),
+        ),
+    }),
+  );
 });
 export const unlinkThreadIssue = Effect.fn("EnvironmentCommands.unlinkThreadIssue")(function* (
   input: UnlinkThreadIssueInput,

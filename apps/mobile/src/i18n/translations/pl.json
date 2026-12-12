@@ -15158,6 +15158,8 @@
     },
     "% wykorzystano do tej pory"
   ],
+  "ab2a7b7700e6a0ea": "Pracuj nad zgłoszeniem",
+  "53ed925b476e251c": ["Pracuj nad ", ["issue"]],
   "675ace56292fd9f2": "Filtruj według projektu",
   "291741e84bb0c0fd": "Zmieniaj rozmiar załączonych obrazów",
   "602d54948e55dfc7": "Skaluj załączone obrazy do maksymalnie 2000px na dłuższym boku. Wyłącz, aby zachować oryginalne wymiary do 10 MB; niektórzy dostawcy odrzucają zbyt duże obrazy w długich wątkach.",
