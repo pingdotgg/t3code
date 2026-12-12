@@ -58,6 +58,8 @@ insert_rule() {
     exit 1
   }
 }
+# A repository that writes down its own landing steps (megpt-mono's shipd) lands that way, ahead of any queue.
+insert_rule shipping repo-landing-guide.md repo-landing-guide
 # Neither upstream lands through a Trunk or Graphite merge queue.
 insert_rule shipping merge-queue-landing.md merge-queue
 # Upstream keeps a change, or promotes a variant, on the same run that picked it.
