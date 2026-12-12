@@ -2517,6 +2517,221 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
+  // agy 1.5.11 never answers a steered prompt, so only the inactivity watchdog can end it. A
+  // background command that never reported back re-armed that watchdog every 15 minutes, which
+  // left the run in Working under its finished reply until Stop.
+  const steerPastSilentCommand = Effect.fn("steerPastSilentCommand")(function* (
+    commandInput: Record<string, unknown>,
+    profileDirectory?: string,
+  ) {
+    const opened = yield* openSessionWithRunningCommand(
+      commandInput,
+      undefined,
+      { agentVersion: "1.5.11", holdsFirstPrompt: true },
+      profileDirectory === undefined ? undefined : { profileDirectory },
+    );
+    yield* opened.startTurn(1, false);
+    const started = yield* opened.until(
+      (event) =>
+        event.type === "turn_item.updated" &&
+        event.turnItem.nativeItemRef?.nativeId === opened.command.toolCallId,
+    );
+    const providerTurnId = started.flatMap((event) =>
+      event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+    )[0]!;
+    yield* opened.session.steerTurn({
+      threadId: opened.threadId,
+      runId: RunId.make("run-antigravity-wake-1"),
+      providerThread: opened.providerThread,
+      providerTurnId,
+      message: {
+        messageId: MessageId.make("message-antigravity-steer"),
+        text: "you can use this as well",
+        attachments: [],
+        createdBy: "user",
+        creationSource: "web",
+      },
+    });
+    const terminal = yield* opened.throughTerminal.pipe(
+      Effect.forkScoped({ startImmediately: true }),
+    );
+    const reply = Effect.all([
+      opened.send({
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "Here is the full report." },
+      }),
+      opened.send(opened.usage),
+    ]);
+    const commandStatuses = (
+      run: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>,
+      toolCallId: string = opened.command.toolCallId,
+    ) =>
+      run.flatMap((event) =>
+        event.type === "turn_item.updated" && event.turnItem.nativeItemRef?.nativeId === toolCallId
+          ? [event.turnItem.status]
+          : [],
+      );
+    return {
+      started,
+      terminal,
+      reply,
+      commandStatuses,
+      send: opened.send,
+      inactivityChecks: opened.inactivityChecks,
+      opened,
+    };
+  });
+
+  // A daemon never holds a settled turn, but every running tool held an open prompt.
+  it.effect.each([
+    { case: "awaited command", commandInput: { WaitMsBeforeAsync: 10000 } },
+    { case: "daemon", commandInput: { IsDaemon: true, WaitMsBeforeAsync: 500 } },
+  ])(
+    "retires an open prompt held by a silent $case once the agent moved past it",
+    ({ commandInput }) =>
+      Effect.gen(function* () {
+        const { started, terminal, reply, commandStatuses, send } =
+          yield* steerPastSilentCommand(commandInput);
+        yield* send({
+          sessionUpdate: "tool_call",
+          toolCallId: "call_build",
+          kind: "execute",
+          title: "npm run build",
+          rawInput: { CommandLine: "npm run build" },
+          status: "in_progress",
+        });
+        yield* TestClock.adjust("46 minutes");
+        assert.isUndefined(
+          terminal.pollUnsafe(),
+          "with nothing after it, the agent may still be blocked on the later command",
+        );
+        yield* reply;
+        yield* TestClock.adjust("29 minutes");
+        assert.isUndefined(terminal.pollUnsafe(), "the reply restarts the silence");
+        yield* TestClock.adjust("2 minutes");
+        assert.isDefined(
+          terminal.pollUnsafe(),
+          "a command the agent moved past must not hold the open prompt forever",
+        );
+        const run = [...started, ...(yield* Fiber.join(terminal))];
+        const ended = run.at(-1);
+        assert.equal(ended?.type === "turn.terminal" && ended.status, "failed");
+        assert.include(ended?.type === "turn.terminal" && ended.failure?.message, "30 minutes");
+        assert.include(JSON.stringify(run), "Here is the full report.");
+        assert.equal(commandStatuses(run).at(-1), "failed");
+        assert.equal(commandStatuses(run, "call_build").at(-1), "failed");
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  // Reconciliation adopts an earlier child still at work; that is not the agent moving on.
+  it.effect("keeps a silent command open past an earlier subagent that reconciliation adopts", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profile = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-agy-adopt-" });
+      const { terminal, reply, send, inactivityChecks, opened } = yield* steerPastSilentCommand(
+        { WaitMsBeforeAsync: 10000 },
+        profile,
+      );
+      const generated = (conversationId: string, kind: string) =>
+        path.join(profile, "antigravity-acp", "brain", conversationId, ".system_generated", kind);
+      const write = (conversationId: string, kind: string, name: string, value: unknown) =>
+        fileSystem
+          .makeDirectory(generated(conversationId, kind), { recursive: true })
+          .pipe(
+            Effect.andThen(
+              fileSystem.writeFileString(
+                path.join(generated(conversationId, kind), name),
+                JSON.stringify(value),
+              ),
+            ),
+          );
+      yield* reply;
+      yield* send({
+        sessionUpdate: "tool_call",
+        toolCallId: "call_build",
+        kind: "execute",
+        title: "npm run build",
+        rawInput: { CommandLine: "npm run build" },
+        status: "in_progress",
+      });
+      yield* write("mock-session-1", "subagents", "child-1.json", {});
+      yield* write("child-1", "messages", "launch.json", {
+        sender: "mock-session-1",
+        sourceMetadata: { tool: { toolCall: { id: "call_child", name: "invoke_subagent" } } },
+      });
+      yield* send(opened.usage);
+      yield* fileSystem.remove(path.join(generated("mock-session-1", "subagents"), "child-1.json"));
+      yield* send(opened.usage);
+      for (const minutes of [15, 30, 45]) {
+        yield* TestClock.adjust("15 minutes");
+        assert.equal(
+          yield* Queue.take(inactivityChecks),
+          "rearm",
+          `the agent may still wait on the later command at ${minutes} minutes`,
+        );
+      }
+      assert.isUndefined(terminal.pollUnsafe());
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  // The restart kills a released command, so it must not outlive the turn as background work.
+  it.effect.each([
+    { case: "awaited", released: false, endStatus: "completed" },
+    { case: "released", released: true, endStatus: "failed" },
+  ])(
+    "ends a silent $case command once when its session log records the finished reply",
+    ({ released, endStatus }) =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profile = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-agy-silent-cmd-" });
+        const conversations = path.join(profile, "antigravity-acp", "conversations");
+        yield* fileSystem.makeDirectory(conversations, { recursive: true });
+        const appendStep = (type: number, status: number) => {
+          const database = new NodeSqlite.DatabaseSync(
+            path.join(conversations, "mock-session-1.db"),
+          );
+          try {
+            database.exec(
+              "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_payload BLOB)",
+            );
+            database
+              .prepare("INSERT INTO steps (step_type, status, step_payload) VALUES (?, ?, ?)")
+              .run(type, status, Buffer.from(""));
+          } finally {
+            database.close();
+          }
+        };
+        // USER_INPUT before the prompt, then the finished PLANNER_RESPONSE after the reply.
+        appendStep(14, 3);
+        const { started, terminal, reply, commandStatuses, inactivityChecks, opened } =
+          yield* steerPastSilentCommand({ WaitMsBeforeAsync: 10000 }, profile);
+        if (released) {
+          yield* opened.session.awaitBackgroundTasks!({
+            providerThread: opened.providerThread,
+            taskIds: ["mock-session-1/task-2"],
+            awaited: false,
+          });
+        }
+        yield* reply;
+        appendStep(15, 3);
+        // Each check reads the profile first, so let the first one re-arm before the clock moves on.
+        yield* TestClock.adjust("15 minutes");
+        assert.equal(yield* Queue.take(inactivityChecks), "rearm");
+        // Exactly the deadline: a longer jump would also fire the outcome check's own timeout.
+        yield* TestClock.adjust("15 minutes");
+        const run = [...started, ...(yield* Fiber.join(terminal))];
+        const ended = run.at(-1);
+        assert.equal(ended?.type === "turn.terminal" && ended.status, "completed");
+        assert.deepEqual(
+          commandStatuses(run).filter((status) => status !== "running"),
+          [endStatus],
+        );
+        assert.isFalse(yield* opened.session.hasPendingBackgroundWork!);
+      }).pipe(Effect.provide(layerSession)),
+  );
+
   // Command 2 finishes during reply 1; agy dequeues command 2 after reply 1's usage_update and
   // needs >3 s before streaming reply 2. Wait for reply 2 (bounded by the 2-minute quiet limit),
   // but still finalize at 3 s when both commands were batched into reply 1.
