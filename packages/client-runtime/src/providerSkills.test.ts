@@ -14,6 +14,7 @@ import {
   getProviderSkillsForSlashMenu,
   getProviderSlashCommandsForSlashMenu,
   isProviderWorkspaceSnapshotScanning,
+  resolveProviderSkillSourceKind,
   resolveProviderSkillsForCwd,
   resolveProviderSlashCommandsForCwd,
   resolveProvidersForCwd,
@@ -91,6 +92,31 @@ describe("getProviderSlashCommandsForSlashMenu", () => {
     expect(dedupeSlashMenuItems([skillItem, commandItem])).toEqual([commandItem]);
     expect(dedupeSlashMenuItems([skillItem])).toEqual([skillItem]);
     expect(getProviderSlashCommandsForSlashMenu([command], [skill], driver, false)).toEqual([]);
+  });
+});
+
+describe("resolveProviderSkillSourceKind", () => {
+  it("labels a plugin's skill by its plugin, not by the plugin's install scope", () => {
+    expect(
+      resolveProviderSkillSourceKind({
+        path: "/home/me/.claude/plugins/cache/shop/superpowers/1.0.0/skills/brainstorming/SKILL.md",
+        scope: "user",
+        plugin: "superpowers",
+      }),
+    ).toBe("plugin");
+    expect(
+      resolveProviderSkillSourceKind({
+        path: "/repo/.agents/plugins/review-kit/skills/pr-checklist/SKILL.md",
+        scope: "user",
+        plugin: "review-kit",
+      }),
+    ).toBe("plugin");
+    expect(
+      resolveProviderSkillSourceKind({
+        path: "/home/me/.claude/skills/review/SKILL.md",
+        scope: "user",
+      }),
+    ).toBe("personal");
   });
 });
 

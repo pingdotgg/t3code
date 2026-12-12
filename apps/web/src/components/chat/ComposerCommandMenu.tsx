@@ -20,6 +20,7 @@ import {
   FolderIcon,
   MessagesSquareIcon,
   PackageIcon,
+  PlugIcon,
   SettingsIcon,
   UserRoundIcon,
   type LucideIcon,
@@ -424,6 +425,7 @@ const LISTBOX_LABEL_BY_TRIGGER: Record<ComposerTriggerKind, string> = {
 
 const SKILL_SOURCE_ICON_BY_KIND: Record<ProviderSkillSourceKind, LucideIcon> = {
   app: BlocksIcon,
+  plugin: PlugIcon,
   repo: FolderIcon,
   project: FolderIcon,
   personal: UserRoundIcon,
@@ -438,6 +440,10 @@ const SKILL_SOURCE_LABEL_BY_KIND: Record<
   app: {
     label: msg({ context: "skill source badge" })`App`,
     skillLabel: msg("App Skill"),
+  },
+  plugin: {
+    label: msg({ context: "skill source badge" })`Plugin`,
+    skillLabel: msg("Plugin Skill"),
   },
   repo: {
     label: msg({ context: "skill source badge" })`Repo`,

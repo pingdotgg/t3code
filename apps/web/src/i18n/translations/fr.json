@@ -1,4 +1,5 @@
 {
+  "8d3e6472f547dd47": "Plugin",
   "58340a699c9ec941": "Discussion annexe",
   "80b5e637e4e2b99b": "Les commentaires doivent être rattachés à une ligne du diff.",
   "ee478f4526b4ca8f": "Fil",
@@ -9641,6 +9642,7 @@
   "e77138751ebb3336": "Skill du projet",
   "fafab0bfb3ad9d97": "Personnel",
   "d97769037cd3f5c1": "Skill personnel",
+  "c911b5cce38e77e3": "Skill de plugin",
   "73c7d011dc4a1460": "Système",
   "aa1023c0da042671": "Skill système",
   "6f176bfd1cc995af": "Fournisseur",

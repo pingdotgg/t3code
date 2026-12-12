@@ -138,6 +138,8 @@ export const ServerProviderSkill = Schema.Struct({
   description: Schema.optional(TrimmedNonEmptyString),
   path: TrimmedNonEmptyString,
   scope: Schema.optional(TrimmedNonEmptyString),
+  /** Name of the installed plugin that ships this skill. */
+  plugin: Schema.optional(TrimmedNonEmptyString),
   enabled: Schema.Boolean,
   displayName: Schema.optional(TrimmedNonEmptyString),
   shortDescription: Schema.optional(TrimmedNonEmptyString),

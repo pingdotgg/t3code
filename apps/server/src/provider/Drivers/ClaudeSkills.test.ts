@@ -128,12 +128,14 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
           path: path.join(plugin, "skills", "plain", "SKILL.md"),
           enabled: true,
           scope: "user",
+          plugin: "manifest-plugin",
         },
         {
           name: "manifest-plugin:review-alias",
           path: path.join(plugin, "engineering", "review", "SKILL.md"),
           enabled: true,
           scope: "user",
+          plugin: "manifest-plugin",
           description: "Review changes.",
           userInvocationOnly: true,
           userInvocable: false,
@@ -458,11 +460,16 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
       const launchArgs = `--plugin-dir ${named} --plugin-dir=local --model sonnet --plugin-dir ${bundle} --plugin-dir muted`;
       const skills = yield* discoverClaudeSkills({ homePath: configDir, launchArgs }, workspace);
       assert.deepEqual(
-        skills.map(({ name, scope, description }) => ({ name, scope, description })),
+        skills.map(({ name, scope, plugin, description }) => ({
+          name,
+          scope,
+          plugin,
+          description,
+        })),
         [
-          { name: "acme:qa", scope: "user", description: "QA a ticket" },
-          { name: "local:lint", scope: "user", description: undefined },
-          { name: "tools:fmt", scope: "user", description: undefined },
+          { name: "acme:qa", scope: "user", plugin: "acme", description: "QA a ticket" },
+          { name: "local:lint", scope: "user", plugin: "local", description: undefined },
+          { name: "tools:fmt", scope: "user", plugin: "tools", description: undefined },
         ],
       );
       // Without a cwd, a relative --plugin-dir has nothing to resolve against.
