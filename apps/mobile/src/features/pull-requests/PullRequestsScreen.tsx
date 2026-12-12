@@ -352,22 +352,23 @@ export function PullRequestsScreen(
     message: error.message,
     hasProject: Boolean(error.projectTitle),
   }));
+  const noticesPlan = groupPullRequestLoadNotices({
+    signIns: Platform.OS === "android" ? signInItems : [],
+    errors: errorItems,
+    t,
+    resolve: m,
+  });
+  const hasCollapsedErrorBanner = noticesPlan.kind === "collapsed" && noticesPlan.errors.length > 0;
   const listNotices = (() => {
     if (Platform.OS === "android") {
-      const plan = groupPullRequestLoadNotices({
-        signIns: signInItems,
-        errors: errorItems,
-        t,
-        resolve: m,
-      });
-      if (plan.kind === "empty") return null;
-      if (plan.kind === "single-sign-in") {
+      if (noticesPlan.kind === "empty") return null;
+      if (noticesPlan.kind === "single-sign-in") {
         return (
           <MeituanCodeSignInNotice
-            environmentId={plan.signIn.environmentId}
-            issue={plan.signIn.issue}
-            environmentLabel={plan.signIn.environmentLabel}
-            connected={plan.signIn.connected}
+            environmentId={noticesPlan.signIn.environmentId}
+            issue={noticesPlan.signIn.issue}
+            environmentLabel={noticesPlan.signIn.environmentLabel}
+            connected={noticesPlan.signIn.connected}
             reload={result.reloadAfterMeituanSignIn}
           />
         );
@@ -375,12 +376,12 @@ export function PullRequestsScreen(
       return (
         <PullRequestListErrorsBanner
           key={JSON.stringify(targets)}
-          summary={plan.summary}
-          items={plan.errors}
+          summary={noticesPlan.summary}
+          items={noticesPlan.errors}
           signInContent={
-            plan.signIns.length > 0 ? (
+            noticesPlan.signIns.length > 0 ? (
               <View className="gap-2">
-                {plan.signIns.map((signIn, index) => (
+                {noticesPlan.signIns.map((signIn, index) => (
                   <View
                     key={signIn.environmentId}
                     className={index > 0 ? "border-t border-border-subtle/60 pt-2" : undefined}
@@ -401,12 +402,6 @@ export function PullRequestsScreen(
         />
       );
     }
-    const iosErrorsPlan = groupPullRequestLoadNotices({
-      signIns: [],
-      errors: errorItems,
-      t,
-      resolve: m,
-    });
     return (
       <>
         {signInItems.map((signIn) => (
@@ -419,16 +414,38 @@ export function PullRequestsScreen(
             reload={result.reloadAfterMeituanSignIn}
           />
         ))}
-        {iosErrorsPlan.kind === "collapsed" ? (
+        {noticesPlan.kind === "collapsed" ? (
           <PullRequestListErrorsBanner
             key={JSON.stringify(targets)}
-            summary={iosErrorsPlan.summary}
-            items={iosErrorsPlan.errors}
+            summary={noticesPlan.summary}
+            items={noticesPlan.errors}
           />
         ) : null}
       </>
     );
   })();
+  const allTargetsOffline = targets.length > 0 && connectedTargets.length === 0;
+  const emptyTitle =
+    result.error && (!hasCollapsedErrorBanner || !allTargetsOffline)
+      ? t("Couldn't load pull requests")
+      : allTargetsOffline
+        ? t("Environment offline")
+        : targets.length
+          ? query
+            ? t("No results")
+            : t("No matching pull requests")
+          : t("Connect an environment");
+  const emptyDetail = result.error
+    ? hasCollapsedErrorBanner
+      ? allTargetsOffline
+        ? t("Reconnect to load pull requests that aren't saved on this device.")
+        : t("Check the connection to this environment and try again.")
+      : result.error
+    : allTargetsOffline
+      ? t("Reconnect to load pull requests that aren't saved on this device.")
+      : targets.length
+        ? t("Pull requests from the selected environments' projects appear here.")
+        : t("Add an environment in Settings to browse its pull requests.");
   const renderPullRequest = ({ item }: { readonly item: EnvironmentPullRequestListEntry }) => (
     <PullRequestListRow
       item={item}
@@ -567,28 +584,7 @@ export function PullRequestsScreen(
             </View>
           ) : (
             <View className="px-8 py-12">
-              <EmptyState
-                title={
-                  result.error
-                    ? t("Couldn't load pull requests")
-                    : targets.length && connectedTargets.length === 0
-                      ? t("Environment offline")
-                      : targets.length
-                        ? query
-                          ? t("No results")
-                          : t("No matching pull requests")
-                        : t("Connect an environment")
-                }
-                detail={
-                  result.error ??
-                  (targets.length && connectedTargets.length === 0
-                    ? t("Reconnect to load pull requests that aren't saved on this device.")
-                    : targets.length
-                      ? t("Pull requests from the selected environments' projects appear here.")
-                      : t("Add an environment in Settings to browse its pull requests."))
-                }
-                variant="plain"
-              />
+              <EmptyState title={emptyTitle} detail={emptyDetail} variant="plain" />
             </View>
           )
         }

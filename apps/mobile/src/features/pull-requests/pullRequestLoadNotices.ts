@@ -37,15 +37,14 @@ export type PullRequestLoadNoticesPlan =
       readonly errors: readonly PullRequestSimplifiedErrorItem[];
     };
 
+const OFFLINE_ERROR_PATTERN =
+  /Failed to fetch remote environment endpoint|无法获取远程环境端点|HttpClientError|Transport error|Environment is not connected|环境未连接|ECONNREFUSED|Network request failed/i;
+
 export function simplifyPullRequestErrorMessage(
   rawMessage: string,
   t: UiTranslator = (message) => message,
 ): string {
-  if (
-    /Failed to fetch remote environment endpoint|HttpClientError|Transport error|Environment is not connected|ECONNREFUSED|Network request failed/i.test(
-      rawMessage,
-    )
-  ) {
+  if (OFFLINE_ERROR_PATTERN.test(rawMessage)) {
     return t("Connection offline");
   }
   return t(rawMessage);

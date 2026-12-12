@@ -238,20 +238,21 @@ export function ConnectionEnvironmentRow(props: {
             onPress={() =>
               props.onSetPinned?.(props.environment.environmentId, !props.environment.isPinned)
             }
-            className="min-h-10 min-w-10 items-center justify-center rounded-xl active:opacity-65"
+            className="min-h-11 min-w-11 items-center justify-center rounded-xl active:opacity-65"
           >
             <SymbolView
               name="pin"
               size={15}
               tintColorClassName={
-                props.environment.isPinned ? "accent-foreground" : "accent-icon-subtle"
+                props.environment.isPinned ? "accent-foreground" : "accent-icon-muted"
               }
               type="monochrome"
-              style={{ opacity: props.environment.isPinned ? 1 : 0.45 }}
+              style={{ opacity: props.environment.isPinned ? 1 : 0.8 }}
             />
           </Pressable>
         ) : null}
 
+        {props.opensDetails ? <View className="h-6 w-px bg-border-subtle" /> : null}
         <ThemedSwitch
           accessibilityLabel={t("Enable {environment}", {
             environment: props.environment.environmentLabel,
@@ -261,26 +262,28 @@ export function ConnectionEnvironmentRow(props: {
           onValueChange={(next) => props.onSetEnabled(props.environment.environmentId, next)}
           value={enabled}
         />
-        <Pressable
-          accessible={false}
-          accessibilityElementsHidden
-          importantForAccessibility="no-hide-descendants"
-          onPress={toggle}
-          style={{
-            minWidth: 44,
-            minHeight: 44,
-            alignItems: "center",
-            justifyContent: "center",
-          }}
-        >
-          <SymbolView
-            name={props.opensDetails ? "chevron.right" : "chevron.down"}
-            size={12}
-            tintColorClassName="accent-icon-subtle"
-            type="monochrome"
-            style={{ transform: [{ rotate: props.expanded ? "180deg" : "0deg" }] }}
-          />
-        </Pressable>
+        {!props.opensDetails ? (
+          <Pressable
+            accessible={false}
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants"
+            onPress={toggle}
+            style={{
+              minWidth: 44,
+              minHeight: 44,
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
+            <SymbolView
+              name="chevron.down"
+              size={12}
+              tintColorClassName="accent-icon-subtle"
+              type="monochrome"
+              style={{ transform: [{ rotate: props.expanded ? "180deg" : "0deg" }] }}
+            />
+          </Pressable>
+        ) : null}
       </View>
 
       {/* Opens in place without a resize or fade: those animations held the details back for

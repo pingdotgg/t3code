@@ -1,6 +1,8 @@
 import { useGT } from "gt-react-native";
+import { View } from "react-native";
 
 import { AndroidScopeFilters } from "../../../components/ui/AndroidScopeFilters.android";
+import { AppText } from "../../../components/ui/AppText";
 import {
   findAppBarMenuItem,
   menuActionsFromAppBarItems,
@@ -38,5 +40,19 @@ export function useSettingsListScope() {
       onSelect={(id) => findAppBarMenuItem(environments.items, id)?.onPress()}
     />
   );
-  return { titleContent: controls(false), searchTrailing: controls(true) };
+  return {
+    titleContent: (
+      <View className="flex-row items-center gap-2.5">
+        <AppText
+          textRole="title"
+          numberOfLines={1}
+          className="shrink-0 font-t3-medium text-header-foreground"
+        >
+          {gt`Settings`}
+        </AppText>
+        {controls(false)}
+      </View>
+    ),
+    searchTrailing: controls(true),
+  };
 }

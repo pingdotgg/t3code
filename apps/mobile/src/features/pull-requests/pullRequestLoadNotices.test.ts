@@ -17,9 +17,22 @@ describe("simplifyPullRequestErrorMessage", () => {
     expect(simplifyPullRequestErrorMessage("Failed to fetch remote environment endpoint", t)).toBe(
       "Connection offline",
     );
+    expect(
+      simplifyPullRequestErrorMessage(
+        "无法获取远程环境端点 http://10.0.2.2:3773（TypeError: Failed to fetch）。",
+        t,
+      ),
+    ).toBe("Connection offline");
+    expect(
+      simplifyPullRequestErrorMessage(
+        "HttpClientError: Transport error (GET http://10.0.2.2:3773/api)",
+        t,
+      ),
+    ).toBe("Connection offline");
     expect(simplifyPullRequestErrorMessage("Environment is not connected", t)).toBe(
       "Connection offline",
     );
+    expect(simplifyPullRequestErrorMessage("环境未连接。", t)).toBe("Connection offline");
   });
 
   it("keeps other error messages intact", () => {
@@ -103,6 +116,34 @@ describe("groupPullRequestLoadNotices", () => {
     expect(envPlan.kind === "collapsed" && envPlan.summary).toBe(
       "2 environments could not load pull requests",
     );
+
+    const chineseOfflinePlan = groupPullRequestLoadNotices({
+      signIns: [],
+      errors: [
+        {
+          key: "1",
+          label: "Env 1",
+          message: "无法获取远程环境端点 http://10.0.2.2:3773（HttpClientError）。",
+          hasProject: false,
+        },
+        {
+          key: "2",
+          label: "Env 2",
+          message: "环境未连接。",
+          hasProject: false,
+        },
+      ],
+      t,
+    });
+    expect(chineseOfflinePlan).toEqual({
+      kind: "collapsed",
+      summary: "2 environments could not load pull requests",
+      signIns: [],
+      errors: [
+        { key: "1", label: "Env 1", message: "Connection offline" },
+        { key: "2", label: "Env 2", message: "Connection offline" },
+      ],
+    });
 
     const projectPlan = groupPullRequestLoadNotices({
       signIns: [],
