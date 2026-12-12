@@ -2451,6 +2451,14 @@ describe("AcpRegistryAdapterV2", () => {
       assert.deepEqual(new Set(cards.map((event) => event.subagent.id)).size, 1);
       assert.equal(cards.at(-1)?.subagent.status, "completed");
       assert.isFalse(yield* session.runtime.hasPendingBackgroundWork!);
+      assert.isFalse(
+        events.some(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "dynamic_tool" &&
+            event.turnItem.toolName === "Unsupported ACP update: session_message",
+        ),
+      );
     }).pipe(Effect.provide(layerTest)),
   );
 
