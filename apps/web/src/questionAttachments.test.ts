@@ -2,10 +2,23 @@ import {
   makeThreadRequestsResolvedAnnouncer,
   userInputDraftKey,
 } from "@t3tools/client-runtime/state/thread-requests";
-import { ApprovalRequestId, EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
+import { scopedThreadKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
+import {
+  ApprovalRequestId,
+  EnvironmentId,
+  ProjectId,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  RuntimeRequestId,
+  ThreadId,
+} from "@t3tools/contracts";
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
-import { beforeEach, expect, it, vi } from "vite-plus/test";
-import { useComposerDraftStore } from "./composerDraftStore";
+import { beforeEach, expect, it, onTestFinished, vi } from "vite-plus/test";
+import {
+  addPreparingComposerImages,
+  cancelPreparingComposerImages,
+  countPreparingComposerImages,
+} from "./components/chat/preparingComposerImages";
+import { DraftId, queuedRunEditDraftId, useComposerDraftStore } from "./composerDraftStore";
 import { formatInlineContextReference } from "./lib/composerContextReferences";
 import { threadContextReference } from "./lib/composerContextRecords";
 import {
@@ -87,6 +100,69 @@ it("keeps a download held before its attachments were set aside out of the next 
   current.release();
   expect(useQuestionAttachmentPreparation.getState().counts[key] ?? 0).toBe(0);
 });
+
+// Finished attachments go to the composer's draft and images still preparing to the thread's, so
+// each needs room only for its share, unless both are one draft, as on a draft thread's route.
+it.each([
+  { target: "queued edit", full: "queued edit", ready: 1, preparing: 1, setAside: true },
+  { target: "queued edit", full: "thread", ready: 2, preparing: 0, setAside: true },
+  { target: "draft thread", full: "draft thread", ready: 1, preparing: 1, setAside: false },
+] as const)(
+  "answering from a $target while the $full is one short of the limit sets aside: $setAside",
+  ({ target, full, ready, preparing, setAside }) => {
+    const store = useComposerDraftStore.getState();
+    const thread = { environmentId, threadId };
+    const key = questionAttachmentDraftId(environmentId, threadId, requestId, "first");
+    onTestFinished(() => {
+      cancelPreparingComposerImages(key);
+      cancelPreparingComposerImages(scopedThreadKey(thread));
+    });
+    const draftThread = DraftId.make("draft-1");
+    if (target === "draft thread") {
+      store.setProjectDraftThreadId(
+        scopeProjectRef(environmentId, ProjectId.make("project-1")),
+        draftThread,
+        { threadId },
+      );
+    }
+    const drafts = {
+      thread,
+      "queued edit": queuedRunEditDraftId(thread, "run-1"),
+      "draft thread": draftThread,
+    };
+    const file = (id: string) => ({
+      type: "file" as const,
+      id,
+      name: `${id}.txt`,
+      mimeType: "text/plain",
+      sizeBytes: 1,
+      file: new File(["x"], `${id}.txt`, { type: "text/plain" }),
+    });
+    const filler = Array.from({ length: PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 1 }, (_, i) =>
+      file(`filler-${i}`),
+    );
+    store.addFiles(drafts[full], filler);
+    const readyIds = Array.from({ length: ready }, (_, i) => `ready-${i}`);
+    store.addFiles(key, readyIds.map(file));
+    const preparingIds = Array.from({ length: preparing }, (_, i) => `preparing-${i}`);
+    addPreparingComposerImages(
+      key,
+      preparingIds.map((id) => ({
+        id,
+        name: `${id}.png`,
+        file: new File(["p"], id),
+        hidden: false,
+      })),
+    );
+
+    expect(setQuestionAttachmentsAside(key, drafts[target], thread)).toEqual(
+      setAside ? [...readyIds, ...preparingIds] : null,
+    );
+    const landed = store.getComposerDraft(drafts[target])?.files.map(({ id }) => id) ?? [];
+    expect(landed.filter((id) => id.startsWith("ready-"))).toEqual(setAside ? readyIds : []);
+    expect(countPreparingComposerImages(scopedThreadKey(thread))).toBe(setAside ? preparing : 0);
+  },
+);
 
 it("clears attachment drafts for requests the thread resolved, wherever they were answered", () => {
   const store = useComposerDraftStore.getState();

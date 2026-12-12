@@ -93,6 +93,7 @@ const tooLargeForOneString = (root: Json) => {
       }
     } else {
       budget -= 2;
+      // oxlint-disable-next-line typescript/no-for-in-array -- the Array.isArray branch above took the arrays, so this is a plain JSON object; for-in walks its keys without allocating a key list
       for (const key in value) {
         if ((budget -= key.length + 3) < 0) break;
         pending.push([(value as Readonly<Record<string, Json>>)[key]!, depth + 1]);

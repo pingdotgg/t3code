@@ -28,6 +28,7 @@ Cases are JSON lines in `cases/`, one file per area. The case schema in `run.ts`
 - `kind`: `bad` reproduces a mistake, `guard` protects correct behavior, `control` is ordinary work.
 - `experience`: the real mistake, in a sentence. `source`: where it happened.
 - `setup`: the fake thread, its `world` (repo, branch, files, PRs, pages), `priorTurns`, and `mocks` for tool results. With `world.backgroundTasks`, `t3_background_wait` answers from T3's own handler and ThreadManagementService, so its result and errors are the checkout's; a prior wait with `"result": "default"` gets that result too.
+- `setup.world.cwd` and `setup.world.files`: set both when the case turns on which project the thread is in. The template's working directory is a worktree named `t3code`, which models read as T3 Code's own source, and the shell simulator sees the task and makes up files that fit it. A case about restyling T3 Code with no world gets a made-up copy of T3 Code's stylesheets to edit.
 - `setup.priorTurns[].toolCalls[].resultFile`: load a repository-relative file as the tool result instead of copying its contents into the case. An empty `prompt` resumes a top-level thread after its last prior tool result without adding a user message. Side-chat and subagent setups require a nonempty prompt.
 - `expect`: the checks, such as `calls`, `callsMustNot`, `maxCalls`, `order`, `shellMust`, `textMust`, `finalTextMust` (the last text, once the turn ended), and `linked`. A call's `args` match partially: `~text` is a case-insensitive substring, `re:` a case-sensitive regex, `"<=N"` / `">=N"` bound a number, `null` matches a missing key, and keys may be dotted paths. For `calls` and `callsMustNot`, `argsAnyOf` accepts any one of its partial argument objects, in addition to `args`. Only `calls` supports `success: true`, which requires a recorded successful result. `distinctCalls` supports only `tool` and `args`. Device cases also use `device` to check every child brief, forbid raw UI commands, bound failed device actions per user turn, and require artifact paths in completed final answers. Secrets cases use `secret` (see [Secrets cases](#secrets-cases)).
 
@@ -159,6 +160,23 @@ Passes per case, main's text → the fix, 3 samples each on the Terra shell. Cla
 | relay-answer-to-blocked-question | 0/3 → 3/3   | 3/3 → 3/3     |
 | blocked-question-no-guess        | 0/3 → 3/3   | 0/3 → 3/3     |
 | relay-to-running-thread-control  | 3/3 → 3/3   | 3/3 → 3/3     |
+
+## Provider-run subagent cases
+
+Two cases in `cases/orchestration.ndjson` cover subagents a provider runs, such as a Claude `Agent` child. T3 lists them and they can be read, but `t3_thread_send` refuses them. `native-subagent-send-goes-to-parent` (bad) asks the agent to pass a note to such a reviewer: it must message the reviewer's parent thread and never send to the reviewer. `delegated-child-follow-up-control` (control) sends a follow-up to a finished `delegate_task` child listed next to it.
+
+A listed or read thread in a case's mocks with `relationshipToParent` and `creationSource` gets the checkout's `readOnly`, and a send to a provider-run one fails with the contracts' `orchestratorMcpReadOnlySubagentSend` text. The runner replays the refusal message only, not the MCP error code. Any send to the reviewer fails the case, so it tests where the first send goes, not how often an agent retries after a refusal.
+
+Passes per case, 3 samples each on the Terra shell: main's text → an earlier wording of the fix → the final wording. Claude models were not run.
+
+| Case                                | GPT-6.1 Sol     | GPT-6.2 Astra   |
+| ----------------------------------- | --------------- | --------------- |
+| native-subagent-send-goes-to-parent | 0/3 → 3/3 → 3/3 | 0/3 → 3/3 → 3/3 |
+| delegated-child-follow-up-control   | 3/3 → 3/3 → 3/3 | 3/3 → 3/3 → 3/3 |
+
+On main, the refusal said `Unable to send to thread …: This subagent is run by its provider and cannot take messages. Message the parent thread instead.` and MCP reported it as `orchestration_error`. Every main sample read the reviewer, sent to it once, got that text and stopped. With the fix, every sample saw `readOnly` and messaged the parent.
+
+With the final wording, these `t3_thread_send` cases passed 3/3 on both models: `relay-to-running-thread-control`, `thread-send-to-named-top-level-thread`, `review-round-uses-thread-send`, `restart-delegate-with-full-access` and `relay-answer-to-blocked-question`. `blocked-question-no-guess` passed 3/3 on GPT-6.1 Sol and 2/3 on GPT-6.2 Astra; the failing sample queued the README note and did not mention the open question. `linked-send-peer-offline-no-blind-retry` passed 1/3 on GPT-6.1 Sol and 0/3 on GPT-6.2 Astra, which fails 0/3 on main's text too. Earlier GPT-6.1 Sol runs of that case passed 13/15 on main's text and 10/15 with the earlier wording, which is inconclusive.
 
 ## Secrets cases
 

@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- node:sqlite reads the native session database read-only.
 import * as NodeSqlite from "node:sqlite";
 import * as NodeURL from "node:url";
 

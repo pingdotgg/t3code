@@ -3,7 +3,8 @@ internal import UIKit
 
 /// apps/mobile's swipe-dismissed toast (components/ui/Toast.tsx on iOS): a 28 pt glass capsule
 /// with a checkmark, a semibold footnote message and a compact action button, 8 pt above the
-/// host screen's bottom safe area, which already clears the tab bar.
+/// host screen's bottom safe area, which already clears the tab bar. A sidebar toast stays inside
+/// the sidebar column, above its bottom search.
 @MainActor
 final class ToastView: UIVisualEffectView {
   private static weak var current: ToastView?
@@ -12,21 +13,36 @@ final class ToastView: UIVisualEffectView {
   private let onDismiss: any Callback<(), Void>
 
   static func show(
-    in host: UIView, message: String, actionTitle: String, onAction: any Callback<(), Void>,
-    onDismiss: any Callback<(), Void>
+    in host: UIView, clearingBottomSearch: Bool, message: String, actionTitle: String,
+    onAction: any Callback<(), Void>, onDismiss: any Callback<(), Void>
   ) {
     current?.removeFromSuperview()
     let toast = ToastView(
       message: message, actionTitle: actionTitle, onAction: onAction, onDismiss: onDismiss)
     host.addSubview(toast)
-    let phone = host.traitCollection.userInterfaceIdiom == .phone
-    NSLayoutConstraint.activate([
+    // apps/mobile's deviceType "phone": the Duo and iPad use even 20 pt insets.
+    let phone = host.traitCollection.userInterfaceIdiom == .phone && !ComposeTab.isDuoDevice
+    let resting = toast.bottomAnchor.constraint(
+      equalTo: host.safeAreaLayoutGuide.bottomAnchor, constant: -8)
+    resting.priority = .defaultHigh
+    var constraints = [
       toast.leadingAnchor.constraint(
         equalTo: host.safeAreaLayoutGuide.leadingAnchor, constant: phone ? 29 : 20),
       toast.trailingAnchor.constraint(
         equalTo: host.safeAreaLayoutGuide.trailingAnchor, constant: phone ? -23 : -20),
-      toast.bottomAnchor.constraint(equalTo: host.safeAreaLayoutGuide.bottomAnchor, constant: -8),
-    ])
+      toast.bottomAnchor.constraint(
+        lessThanOrEqualTo: host.safeAreaLayoutGuide.bottomAnchor, constant: -8),
+      resting,
+    ]
+    // iOS 26's glass toolbar (the Duo sidebar's search) floats over the safe area instead of
+    // shrinking it; apps/mobile sits the notice 8 pt above that toolbar. The toolbar can live
+    // outside the host's hierarchy, so measure it rather than constrain to it.
+    if clearingBottomSearch, let toolbarTop = bottomToolbarTop(in: host) {
+      constraints.append(
+        toast.bottomAnchor.constraint(
+          lessThanOrEqualTo: host.topAnchor, constant: toolbarTop - 8))
+    }
+    NSLayoutConstraint.activate(constraints)
     current = toast
     toast.alpha = 0
     toast.transform = CGAffineTransform(translationX: 0, y: 12)
@@ -35,6 +51,51 @@ final class ToastView: UIVisualEffectView {
       toast.transform = .identity
     }
     UIAccessibility.post(notification: .announcement, argument: message)
+  }
+
+  /// Where a visible search capsule in the lower half of the host starts, in host points. UIKit
+  /// draws iOS 26 toolbar search outside the navigation controller's `toolbar`, so find the field.
+  private static func bottomToolbarTop(in host: UIView) -> CGFloat? {
+    guard let window = host.window else { return nil }
+    var top: CGFloat?
+    func visit(_ view: UIView) {
+      guard !view.isHidden, view.alpha > 0.01 else { return }
+      if view is UISearchTextField {
+        // The field is centered in the toolbar's 48 pt glass capsule (apps/mobile's
+        // WORKSPACE_TOOLBAR.height), whose container views are not capsule-sized.
+        let frame = view.convert(view.bounds, to: host)
+        let capsuleTop = frame.midY - 24
+        if frame.height > 0, frame.midX > 0, frame.midX < host.bounds.width,
+          capsuleTop > host.bounds.midY, capsuleTop < host.bounds.maxY
+        {
+          top = min(top ?? capsuleTop, capsuleTop)
+        }
+      }
+      view.subviews.forEach(visit)
+    }
+    visit(window)
+    return top
+  }
+
+  /// The visible sidebar screen when the window shows a split view's sidebar and no sheet.
+  static func sidebarScreenView(over top: UIViewController) -> UIView? {
+    top.presentingViewController == nil ? sidebarScreenView(in: top) : nil
+  }
+
+  private static func sidebarScreenView(in controller: UIViewController) -> UIView? {
+    if let split = controller as? UISplitViewController {
+      guard !split.isCollapsed, split.displayMode != .secondaryOnly,
+        let primary = split.viewController(for: .primary)
+      else { return nil }
+      return ((primary as? UINavigationController)?.topViewController ?? primary).viewIfLoaded
+    }
+    if let tabs = controller as? UITabBarController {
+      return tabs.selectedViewController.flatMap(sidebarScreenView(in:))
+    }
+    for child in controller.children {
+      if let found = sidebarScreenView(in: child) { return found }
+    }
+    return nil
   }
 
   static func hide() {
@@ -72,10 +133,18 @@ final class ToastView: UIVisualEffectView {
     label.font = .systemFont(ofSize: 14, weight: .semibold)
     label.numberOfLines = 0
 
-    var configuration = UIButton.Configuration.tinted()
+    // apps/mobile's toast action is a compact secondary Button: neutral fill, label text.
+    var configuration = UIButton.Configuration.gray()
     configuration.title = actionTitle
     configuration.cornerStyle = .capsule
-    configuration.buttonSize = .small
+    configuration.baseForegroundColor = .label
+    configuration.contentInsets = NSDirectionalEdgeInsets(
+      top: 0, leading: 17.5, bottom: 0, trailing: 17.5)
+    configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer {
+      var attributes = $0
+      attributes.font = .systemFont(ofSize: 15, weight: .medium)
+      return attributes
+    }
     let button = UIButton(
       configuration: configuration,
       primaryAction: UIAction { [weak self] _ in
@@ -86,6 +155,7 @@ final class ToastView: UIVisualEffectView {
       })
     button.setContentHuggingPriority(.required, for: .horizontal)
     button.setContentCompressionResistancePriority(.required, for: .horizontal)
+    button.heightAnchor.constraint(greaterThanOrEqualToConstant: 35).isActive = true
     // An empty title is a notice without an action.
     button.isHidden = actionTitle.isEmpty
 
@@ -100,7 +170,7 @@ final class ToastView: UIVisualEffectView {
       row.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -8),
       row.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 8),
       row.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -8),
-      row.heightAnchor.constraint(greaterThanOrEqualToConstant: 40),
+      row.heightAnchor.constraint(greaterThanOrEqualToConstant: 35),
     ])
     addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(pan(_:))))
   }
