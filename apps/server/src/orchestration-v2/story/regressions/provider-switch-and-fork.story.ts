@@ -196,4 +196,46 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
       );
     },
   );
+
+  it.effect(
+    "preserves inherited parent history when a natively forked side chat rewinds all local turns before switching providers",
+    () => {
+      const parent = Thread.ref("side-chat-rewind-switch-parent");
+      const side = Thread.ref("side-chat-rewind-switch-child");
+      return story(
+        Story.runningTurn(parent, "gather constraints"),
+        Story.emit(Provider.assistantMessage(parent, "PARENT_DECISION_ALPHA")),
+        Story.emit(Provider.turnCompleted(parent)),
+
+        Story.when(Thread.fork(parent, side, { sideChat: true })),
+        Story.when(Thread.send(side, "first side question")),
+        Story.call(codex.forkThread, { threadId: side }),
+        Story.succeed(codex.forkThread),
+        Story.turnStarts(
+          side,
+          /You are in a side chat beside the main thread\.[\s\S]*first side question/,
+        ),
+        Story.emit(Provider.assistantMessage(side, "SIDE_ANSWER_ROLLED_BACK")),
+        Story.emit(Provider.turnCompleted(side)),
+
+        // Rewinding the first side-chat message leaves zero non-rolled-back local runs.
+        Story.when(Thread.rollback(side, 0, { restoreFiles: false })),
+        Story.call(codex.rollbackThread, { threadId: side }),
+        Story.succeed(codex.rollbackThread),
+
+        // Switching providers before re-sending must still hand over parent history and side-chat
+        // framing without replaying the rolled-back local turn.
+        Story.when(Thread.switchProvider(side, claudeModel)),
+        Story.when(Thread.send(side, "edited first question on claude")),
+        Story.call(codex.unloadThread, { threadId: side }),
+        Story.succeed(codex.unloadThread),
+        Story.turnStarts(
+          side,
+          /^(?![\s\S]*SIDE_ANSWER_ROLLED_BACK)[\s\S]*PARENT_DECISION_ALPHA[\s\S]*You are in a side chat beside the main thread\.[\s\S]*edited first question on claude/,
+          { provider: claude },
+        ),
+        Story.emit(Provider.turnCompleted(side)),
+      );
+    },
+  );
 });
