@@ -2,7 +2,7 @@ import { RegistryContext } from "@effect/atom-react";
 import { AtomRegistry } from "effect/reactivity";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import type { AppStateStatus } from "react-native";
+import type { AppStateStatus, LayoutChangeEvent, ViewProps } from "react-native";
 import { expect, it, vi } from "vite-plus/test";
 import { EnvironmentId } from "@t3tools/contracts";
 
@@ -11,15 +11,32 @@ const mocks = vi.hoisted(() => ({
   appState: "active" as AppStateStatus,
   appStateListeners: new Set<(state: AppStateStatus) => void>(),
   players: [] as ReturnType<typeof createPlayer>[],
+  assetUrl: "",
+  layout: undefined as ViewProps["onLayout"],
   refresh: vi.fn<() => Promise<string | null>>(),
   replace: vi.fn<() => Promise<void>>(),
-  thumbnail: vi.fn<(key: string, source: unknown, signal: AbortSignal) => Promise<null>>(),
+  thumbnail:
+    vi.fn<
+      (
+        key: string,
+        source: unknown,
+        signal: AbortSignal,
+      ) => Promise<{ width: number; height: number } | null>
+    >(),
 }));
 vi.mock("@react-navigation/native", () => ({ useIsFocused: () => mocks.focused }));
 vi.mock("react-native", () => ({
   Platform: { OS: "ios" },
   StyleSheet: { absoluteFill: {} },
-  View: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+  View: ({ children, onLayout, style }: ViewProps) => {
+    if (onLayout) mocks.layout = onLayout;
+    const frame = Array.isArray(style) ? style[0] : undefined;
+    return (
+      <div data-frame-width={frame?.width} data-frame-height={frame?.height}>
+        {children}
+      </div>
+    );
+  },
   Pressable: ({
     children,
     onPress,
@@ -96,7 +113,7 @@ vi.mock("../state/mediaActions", () => ({
   useMediaActions: () => ({ actions: [], sharing: false }),
 }));
 vi.mock("../state/assets", () => ({
-  useAssetUrlState: () => ({ _tag: "Success", url: "https://media.example/clip.mp4" }),
+  useAssetUrlState: () => ({ _tag: "Success", url: mocks.assetUrl }),
   useRefreshAssetUrl: () => mocks.refresh,
 }));
 vi.mock("./localAttachmentPreview", () => ({ loadLocalAttachmentPreview: vi.fn() }));
@@ -155,6 +172,8 @@ function setup(kind: "thread" | "PR" | "files", compact = false) {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   mocks.focused = true;
   mocks.appState = "active";
+  mocks.assetUrl = "https://media.example/clip.mp4";
+  mocks.layout = undefined;
   mocks.players = [];
   mocks.appStateListeners.clear();
   mocks.refresh.mockReset().mockResolvedValue("https://media.example/clip.mp4");
@@ -219,6 +238,17 @@ function setup(kind: "thread" | "PR" | "files", compact = false) {
       expect(mocks.players).toHaveLength(1);
       return mocks.players[0]!;
     },
+    setAvailableWidth(width: number) {
+      act(() =>
+        mocks.layout?.({
+          nativeEvent: { layout: { x: 0, y: 0, width, height: 480 } },
+        } as LayoutChangeEvent),
+      );
+    },
+    frameSize() {
+      const frame = container.querySelector<HTMLElement>("[data-frame-width]");
+      return { width: frame?.dataset.frameWidth, height: frame?.dataset.frameHeight };
+    },
     fullscreen(open: boolean) {
       const button = container.querySelector<HTMLButtonElement>(
         `[aria-label="${open ? "Enter" : "Exit"} fullscreen"]`,
@@ -238,6 +268,33 @@ function setup(kind: "thread" | "PR" | "files", compact = false) {
     },
   };
 }
+
+it("uses one inline PR thumbnail attempt and fits the frame when a renewed URL succeeds", async () => {
+  using screen = setup("PR");
+  await act(async () => screen.render());
+  expect(mocks.thumbnail).toHaveBeenCalledTimes(1);
+
+  mocks.assetUrl = "https://media.example/renewed.mp4";
+  mocks.thumbnail.mockResolvedValue({ width: 240, height: 480 });
+  await act(async () => screen.render());
+  screen.setAvailableWidth(360);
+
+  expect(mocks.thumbnail).toHaveBeenCalledTimes(2);
+  expect(screen.frameSize()).toEqual({ width: "240", height: "480" });
+});
+
+it("finishes fitting the inline frame when Play is pressed during thumbnail extraction", async () => {
+  using screen = setup("thread");
+  const thumbnail = Promise.withResolvers<{ width: number; height: number }>();
+  mocks.thumbnail.mockReturnValue(thumbnail.promise);
+  screen.render();
+  screen.setAvailableWidth(360);
+  await screen.open();
+  await act(async () => thumbnail.resolve({ width: 240, height: 480 }));
+
+  expect(mocks.thumbnail).toHaveBeenCalledTimes(1);
+  expect(screen.frameSize()).toEqual({ width: "240", height: "480" });
+});
 
 it.each(["thread"] as const)(
   "retains the %s player and position while hidden and requires deliberate resume",
