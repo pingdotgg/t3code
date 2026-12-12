@@ -60,7 +60,7 @@ import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
 import * as BuiltInDrivers from "../sourceControl/builtInDrivers.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
-import { hasWindowsDriveRoot, toHostDrivePath } from "../workspace/hostDrivePath.ts";
+import { isBackslashDrivePath, toHostDrivePath } from "../workspace/hostDrivePath.ts";
 import * as NativeAppIconResolver from "./NativeAppIconResolver.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import { extractIcnsPng } from "./icns.ts";
@@ -528,8 +528,7 @@ const finalizeWorkspaceFileAsset = Effect.fn("AssetAccess.finalizeWorkspaceFileA
   }) {
     const path = yield* Path.Path;
     const workspacePaths = yield* WorkspacePaths.WorkspacePaths;
-    // Checked on the raw request: resolving normalizes an explicit `./C:/x` to `C:/x`.
-    if (!path.isAbsolute(input.requestedPath) && hasWindowsDriveRoot(input.requestedPath)) {
+    if (!path.isAbsolute(input.requestedPath) && isBackslashDrivePath(input.requestedPath)) {
       return yield* new AssetWorkspacePathValidationError({
         resource: input.resource,
         cause: new WorkspacePaths.WorkspacePathOutsideRootError({
@@ -677,7 +676,7 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
         yield* HostProcess.HomeDirectory,
       );
       if (!path.isAbsolute(requestedPath)) {
-        if (hasWindowsDriveRoot(requestedPath)) {
+        if (isBackslashDrivePath(requestedPath)) {
           return yield* new AssetWorkspaceAssetNotFoundError({
             resource: input.resource,
             checkedPath: requestedPath,

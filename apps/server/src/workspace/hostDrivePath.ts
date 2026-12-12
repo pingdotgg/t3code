@@ -7,8 +7,9 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 // Git Bash, which runs Claude Code's Bash tool on Windows, prints `C:\x` as `/c/x`.
 const GIT_BASH_DRIVE_PATTERN = /^\/([a-zA-Z])(?:\/|$)/;
 
-// POSIX treats an unmapped C:\path as relative. A bare C: has no root separator.
-export const hasWindowsDriveRoot = (value: string) => value.length > 2 && isWindowsDrivePath(value);
+// POSIX treats an unmapped C:\path as relative. Only the backslash form counts: file trees,
+// search and git name a workspace folder called `C:` as `C:/x`, and that must keep opening.
+export const isBackslashDrivePath = (value: string) => /^[a-zA-Z]:\\/.test(value);
 
 // Maps a drive path written for the other side of a Windows host to this host's form.
 // WSL mounts Windows drives under a configurable automount root, so only wslpath knows where.

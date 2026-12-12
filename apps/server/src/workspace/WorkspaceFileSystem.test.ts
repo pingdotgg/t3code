@@ -288,24 +288,29 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
     );
 
     it.effect.runIf(HostProcess.Platform.defaultValue() !== "win32")(
-      "does not read or write an unmapped Windows drive path relative to the workspace",
+      "keeps an unmapped Windows drive path out of the workspace but opens a folder named C:",
       () =>
         Effect.gen(function* () {
           const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
           const cwd = yield* makeTempDir;
-          for (const relativePath of ["C:\\Users\\me\\notes.md", "C:/Users/me/notes.md"]) {
-            yield* writeTextFile(cwd, relativePath, "workspace file");
-            const error = yield* service
-              .readFile({ cwd, relativePath })
-              .pipe(Effect.provideService(HostProcess.Environment, { PATH: cwd }), Effect.flip);
-            expect(error).toBeInstanceOf(WorkspacePaths.WorkspacePathOutsideRootError);
-            const writeError = yield* service
-              .writeFile({ cwd, relativePath, contents: "overwritten" })
-              .pipe(Effect.flip);
-            expect(writeError).toBeInstanceOf(WorkspacePaths.WorkspacePathOutsideRootError);
-            const explicit = yield* service.readFile({ cwd, relativePath: `./${relativePath}` });
-            expect(explicit.contents).toBe("workspace file");
-          }
+          const drivePath = "C:\\Users\\me\\notes.md";
+          yield* writeTextFile(cwd, drivePath, "workspace file");
+          const error = yield* service
+            .readFile({ cwd, relativePath: drivePath })
+            .pipe(Effect.provideService(HostProcess.Environment, { PATH: cwd }), Effect.flip);
+          expect(error).toBeInstanceOf(WorkspacePaths.WorkspacePathOutsideRootError);
+          const writeError = yield* service
+            .writeFile({ cwd, relativePath: drivePath, contents: "overwritten" })
+            .pipe(Effect.flip);
+          expect(writeError).toBeInstanceOf(WorkspacePaths.WorkspacePathOutsideRootError);
+          const explicit = yield* service.readFile({ cwd, relativePath: `./${drivePath}` });
+          expect(explicit.contents).toBe("workspace file");
+          // File trees, search and git name a file in a workspace folder `C:` this way.
+          yield* writeTextFile(cwd, "C:/notes.md", "tree file");
+          const fromTree = yield* service
+            .readFile({ cwd, relativePath: "C:/notes.md" })
+            .pipe(Effect.provideService(HostProcess.Environment, { PATH: cwd }));
+          expect(fromTree.contents).toBe("tree file");
         }),
     );
 

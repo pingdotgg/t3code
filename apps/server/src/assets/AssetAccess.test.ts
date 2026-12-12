@@ -1198,7 +1198,7 @@ describe("AssetAccess", () => {
   );
 
   it.effect.runIf(HostProcess.Platform.defaultValue() !== "win32")(
-    "previews an explicit ./C: workspace page with its assets but not an unmapped drive path",
+    "previews a page in a workspace folder named C: with its assets but not an unmapped drive path",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -1211,9 +1211,9 @@ describe("AssetAccess", () => {
             resource: { _tag: "workspace-file", threadId: ThreadId.make("thread-1"), path },
             workspaceRoot: root,
           }).pipe(Effect.provideService(HostProcess.Environment, { PATH: root }));
-        const error = yield* preview("C:/index.html").pipe(Effect.flip);
+        const error = yield* preview("C:\\index.html").pipe(Effect.flip);
         expect(error._tag).toBe("AssetWorkspacePathValidationError");
-        const result = yield* preview("./C:/index.html");
+        const result = yield* preview("C:/index.html");
         const token = result.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length).split("/")[0]!;
         expect(yield* resolveAsset(token, "style.css")).toMatchObject({ kind: "file" });
       }).pipe(Effect.provide(layerTest)),
