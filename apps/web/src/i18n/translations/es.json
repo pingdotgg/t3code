@@ -3925,6 +3925,8 @@
     ]
   ],
   "7ac271fd763812bc": "Mensaje en cola",
+  "d01cbbcbbb3545c6": "Subir",
+  "020d18c320e5dd3f": "Bajar",
   "45fefda8ed839d5d": "No se pudo sincronizar el hilo.",
   "da591440b6b0d949": "No se pudo cargar la actividad anterior.",
   "716d2957c562c136": "El historial de trabajo cambió. Vuelve a cargarlo.",
@@ -5765,11 +5767,13 @@
   "dcfb78b72269e855": ["Continuó durante ", ["duration"]],
   "01d648b9b0fedad7": "Continuó",
   "5ede12d8455e7071": "Trabajo anterior",
+  "ee4d104c54e60bd3": "Agentes",
   "01a5a4203bb508e0": ["Ejecutando ", ["program"]],
   "d0afd5296ea5b685": ["Falló ", ["program"]],
   "fa8fc2599c4baea4": ["Se rechazó ", ["program"]],
   "9381c8db61c7b0d4": ["Se detuvo ", ["program"]],
   "2916e741be39d31d": ["Se ejecutó ", ["program"]],
+  "eaf3beb8101eccd9": "Ninguna opción seleccionada",
   "49b406b255637447": "Vista previa limitada a archivos de menos de 50 MB.",
   "ad271893f311ae30": "Este archivo comprimido contiene más de 2048 entradas.",
   "81cddad25a0e45f4": "Una ruta del archivo comprimido es demasiado larga para previsualizarla.",
@@ -8712,6 +8716,7 @@
   "5c6a6009aedbf1d0": "Seleccionar todo",
   "24c98c5086b8e76e": "No seleccionar ninguno",
   "bbc5a6605d82655d": [["status"], ": ", ["title"]],
+  "d5fee41d56b41893": "Extracto de archivo",
   "ebabfd5ade14ab44": "Comentario de revisión",
   "46514921584caa25": [
     [
@@ -10105,6 +10110,7 @@
   "3f3fb47cac945d51": "Deteniendo",
   "e7bc4bcbd3a22324": "Detener la generación",
   "5274e0fdc6fa45c5": "Deteniendo…",
+  "00965e5fc25107db": ["Interrumpir (", ["shortcut"], ")"],
   "54ecd49e45235577": "Interrumpir",
   "b81daff902d87761": "Pregunta anterior",
   "786e36352b17e2bf": "Anterior",
@@ -11252,6 +11258,9 @@
   "a082cfba804653ff": ["Contexto: ", ["used"], " % usado"],
   "c881c77ced4aa81e": ["Contexto: ", ["usedTokens"], " tokens usados"],
   "e284d76bb8a2f715": [["used"], " de ", ["max"], " tokens"],
+  "f706aecb14cff5d5": ["Entrada: ", ["tokens"], ", ", ["cached"], " en caché"],
+  "4dfea773d58f15a8": ["Entrada: ", ["tokens"]],
+  "a9de1f058a7e1f55": ["Salida: ", ["tokens"]],
   "95937b8d260b6a03": ["Queda un ", ["timeLeft"], "% de la ventana"],
   "faee49a94a7f52f7": ["Se restablece en ", ["duration"], " · ", ["time"]],
   "97e259062514b692": [["left"], " % restante"],
@@ -11605,6 +11614,16 @@
   "3a02a2fef4bc8115": "Actividad",
   "2e3883e61e916493": "imagen",
   "ba2e438fdf4bed98": "Llamadas a herramientas",
+  "63765670d612e2c0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " agente activo"],
+        "other": [["count"], " agentes activos"]
+      }
+    ]
+  ],
   "f4863adc6ba72b82": "Script de configuración",
   "573cc24c455d486e": [
     "La configuración en segundo plano aún se está ejecutando: ",
@@ -12862,6 +12881,7 @@
   "3c36a7c887389a2b": "Falló la captura de pantalla. Vuelve a intentarlo.",
   "d42b8c628ac8a27d": "Respuesta de plegado de Android inesperada.",
   "c586847a4804bd0e": ["Falló el comando de plegado (", ["status"], ")."],
+  "1d693f240f41851d": "Citar",
   "f3722f25e8b86480": "Eliminar comentario",
   "af7899e312a4e8a6": "Añade un comentario…",
   "2460963f1dc69e20": ["Comentar las líneas ", ["rangeLabel"]],
@@ -13064,6 +13084,9 @@
     },
     ". Revisa la ruta del enlace o busca el archivo en Archivos."
   ],
+  "dcb66ca96253d444": "Citar selección en el cuadro de mensaje",
+  "d1e9fedec3944e77": "Comentar la selección",
+  "742ebcf8df19d4d8": "Comentar",
   "a88409ec4e4a99a3": "No se pudo cargar la fuente.",
   "e57f07999371a29c": "Las vistas previas de fuentes están limitadas a 10 MB.",
   "2e6b284aee404f34": "La fuente no está disponible.",
@@ -13792,7 +13815,6 @@
   "c3d8d2c3bec5635f": "Configurar",
   "5efc72c86adec3f5": "Esta conexión no puede controlar terminales.",
   "441292fac46ad155": "Esta conexión no puede gestionar agentes.",
-  "ee4d104c54e60bd3": "Agentes",
   "179565d65b7426ab": "Añadir más agentes",
   "df94c015517e1027": "Configurar un agente",
   "1f8486f9b5a75976": "No se pudo guardar el acceso al uso",
@@ -20233,6 +20255,7 @@
   "086390aaf8ac8864": "Mostrar skills en el menú de barra",
   "a8b9148b7c375981": "Cuadro de mensaje con texto enriquecido",
   "707775b217e0ff0b": "Atajo de envío",
+  "291741e84bb0c0fd": "Redimensionar imágenes adjuntas",
   "606a5e428d8689d7": "Comportamiento de los seguimientos",
   "a31a6194d7041928": "Abrir subagentes y chats laterales en",
   "9ef3a733ac26bb62": "Llamadas a herramientas en el chat",
@@ -20288,6 +20311,8 @@
   "38eb041dfa98da64": "Restablecer el cuadro de mensaje con texto enriquecido al valor predeterminado",
   "eeaf7e17a6924e98": "Elige cuándo Enter envía un prompt o inserta una línea nueva",
   "9258c0e31a62c306": "Restablecer el atajo de envío al valor predeterminado",
+  "0385e3e3daecde0e": "Escala las imágenes adjuntas a un máximo de 2000px en el lado más largo. Desactívalo para conservar las dimensiones originales hasta 10 MB; algunos proveedores rechazan imágenes muy grandes en hilos largos. Se guarda en este dispositivo.",
+  "1665f300c7036112": "Restablecer el redimensionamiento de imágenes adjuntas al valor predeterminado",
   "67684646fd3d0740": "Incluye también las skills en el menú de comandos /. Las skills siempre aparecen al escribir $.",
   "5330d83faeb09d76": "Restablecer las skills del menú de barra al valor predeterminado",
   "35e215c75ee4d42c": "Seguimientos",
@@ -22304,6 +22329,7 @@
   "4a474a930795b92a": "menú de comandos dólar $ barra /",
   "6f260bda07e34519": "cuadro mensaje compositor texto enriquecido tiptap negrita cursiva markdown con estilo wysiwyg",
   "6aa85bf2d9d5f5e1": "enter intro comando ctrl multilínea prompt nueva línea cuadro mensaje compositor",
+  "299583213d216715": "redimensionar escalar reducir 2000px original resolución completa foto captura subir editor",
   "f4746c09bca05263": "cola redirigir turno en ejecución enviar comportamiento predeterminado cuadro mensaje compositor",
   "638e14382e89a758": "subagente chat lateral hilo vinculado clic panel derecho panel lateral vista principal comando ctrl clic central",
   "dc537c6650e2c7b3": "instalado cli versiones más recientes disponibles codex claude cursor grok fx kiro opencode",

@@ -383,6 +383,11 @@
   "f4482215b2e1d77f": "Request no longer waiting",
   "e6ba1e177afbaf94": "It expired or was answered elsewhere.",
   "52820fec157bb739": "The request is still waiting. Try again.",
+  "92d06a062c5b5236": "Add Environment",
+  "c7cdc09400dfe9c4": ["Welcome to ", ["product"]],
+  "c6dc5a0c83a29571": "Sign in once to connect to all your computers.",
+  "52e33943213027a8": ["Sign in to ", ["product"]],
+  "7359ca37864018a9": "Connect locally instead",
   "97ed055d2ecca1c8": [["browser"], " on ", ["os"]],
   "a9e030bdffdd83ec": "A new device",
   "c67b083a9ea9c9d8": "Approve this device?",
@@ -463,8 +468,24 @@
   "774325636ca6ed11": "This thread does not have an active workspace path.",
   "2bf8727fc8b84460": "Opening file...",
   "3ca50086601d8df1": "Copy path",
+  "477da4673de3dc5d": "Too many context items",
+  "b8e9427dcf37abec": "Remove some context from the draft and try again.",
   "d3fb0919525e849b": "This file contains binary data and cannot be shown as text.",
   "aba618e6a2fb5f83": "Preview limited to the first 1 MB of a truncated file.",
+  "2f88c222a37f8bb1": "Tap another line to select a range",
+  "96d0a9d0e6ec43e4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " line"],
+        "other": [["count"], " lines"]
+      }
+    ]
+  ],
+  "1d693f240f41851d": "Quote",
+  "742ebcf8df19d4d8": "Comment",
+  "33e4f8947262aec9": "Quoted in draft",
   "403fdca2e97382a8": "Files unavailable",
   "647d0f1fcd176e83": "Loading files…",
   "51b91978b22fe2c8": "Searching files…",
@@ -2282,8 +2303,6 @@
       }
     ]
   ],
-  "477da4673de3dc5d": "Too many context items",
-  "b8e9427dcf37abec": "Remove some context from the draft and try again.",
   "ab5d0a2a8d3ae7e1": [
     [
       "count",
@@ -2416,16 +2435,16 @@
   "82d9625338708d43": "Open Settings",
   "01b45ad6a6f25940": "Invalid QR code",
   "67fd501fd7aa6a46": "Scanned QR code was not recognized.",
+  "f98291ef4a631feb": ["On desktop, open Sharing & access or run ", ["command"], "."],
+  "51152091b17b1cf2": "Connect to all your computers automatically.",
+  "7faad0b047fe4aa9": "Scan QR code",
   "43f4881f5172b3f8": "Tap to scan",
-  "fe7ed9a799b19956": ["Scan the code from ", ["command"], " or desktop Connections settings"],
-  "aa07e5e83f9b1045": "Or enter it",
+  "be83fe1c42b81898": "Or enter the address and code",
   "85a52700c61c0ced": "Address",
   "0c883e0c85fa0dc2": "Code",
   "1beaf4a85c14844b": "Pairing code",
   "db241d2806290873": "For machines on your local network or tailnet. The machine keeps its own provider credentials.",
   "28bf693bf7f84961": "Or use the managed relay",
-  "52e33943213027a8": ["Sign in to ", ["product"]],
-  "215302adde97fdc9": "Reach your machines from anywhere, no network setup.",
   "80015361e96c9fa9": "System",
   "16f6b88e3730bacf": "Light",
   "72fcf8a60ce58eb4": "Dark",
@@ -2656,6 +2675,12 @@
   ],
   "af303641e397a79c": "Disable notifications",
   "e51066bbde412e6d": ["Open system Settings to disable notifications for ", ["product"], "."],
+  "733b1f24386eec96": "Couldn't update notifications",
+  "4c4d9a8e710982ea": [
+    "Your choice is saved, but this device could not reach ",
+    ["product"],
+    ". It will apply the next time you open the app."
+  ],
   "c37bed0bc91263e4": "Ongoing activity unavailable",
   "6262bd719c6b7cbc": "Could not enable agent notifications.",
   "454f7656edd90f01": "Notification permission needed",
@@ -2688,6 +2713,8 @@
   "1d8d992f311ad550": "Agent activity",
   "4bc673fc6e560b1e": "Device Notifications",
   "cf478ef4da4e52df": "Approvals, questions and finished work, from every environment on your account",
+  "652e3e4292197762": "Only when a thread needs you",
+  "c484a6192b725afd": "Approvals, questions and failures. Finished turns stay quiet.",
   "e23d70029f516309": "Turn off Live Activity preference",
   "3282ec1a1be28f04": "Live Update Settings",
   "e9d767f444ae7a87": "Couldn't open Settings",
@@ -2734,6 +2761,9 @@
   "4f45df35356752d3": "Your message reaches the agent right away, changing what it is working on.",
   "c6b68b5251170cac": "While the agent is running",
   "d0d51de28c6c1199": "Long-press on send, which uses the other option once, is not available yet.",
+  "509a461bc24d0107": "Attachments",
+  "291741e84bb0c0fd": "Resize image attachments",
+  "602d54948e55dfc7": "Scale attached images to at most 2000px on the longest edge. Turn off to keep original dimensions up to 10 MB; some providers reject oversized images in long threads.",
   "5963543c7c6a2c47": "Feedback",
   "b5db608b982cf547": "Streaming haptics",
   "83b0225b2d79b155": "Vibrate while replies stream in.",
@@ -3132,6 +3162,13 @@
   "b20b211e83d282ce": "queue",
   "70e10e8240b25752": "steer",
   "29af836a9813fd87": "while the agent is running",
+  "4daec1de835dc173": "attachments",
+  "5af6e43fb2e80520": "resize image attachments",
+  "5875fe560386f2e8": "image resizing",
+  "dc0b6c3b3e9d9c2c": "downscale",
+  "b871ee0fa3883270": "2000px",
+  "ff76abc4460e9be7": "full resolution",
+  "d54b1c23533a3a4c": "original size",
   "d10ff70f121a7296": "haptics",
   "b81bb062c27f461b": "streaming haptics",
   "a1c25237e923958d": "vibration",
@@ -3210,7 +3247,6 @@
   "851798a4c85015c2": "Checking",
   "776b57ff6b80a04d": "Search settings",
   "a2e7c3bdcb180f43": ["No settings match “", ["query"], "”."],
-  "92d06a062c5b5236": "Add Environment",
   "caba0d2991f8a230": "Advanced",
   "fe315230bfb476ef": "Transcription models",
   "5dcbe777fa8e5518": "Cloud providers",
@@ -3413,6 +3449,7 @@
   "245c4473a9c5c88f": "Models",
   "7fd64dbb5d3ef423": "Cloud provider",
   "bd9f90b23eb90dc2": "Use your own API key",
+  "3d73d849ff490318": "Enable dictation",
   "f524249a7d244eac": "Transcribe on",
   "d794ec1b0592d85a": "This device",
   "b9ae8ebd3b9b0fa2": "Audio stays on this device and is transcribed here.",
@@ -3870,14 +3907,13 @@
   "c2c58c0234355f79": "Subagent",
   "19706e06b349f9c3": "Earlier steps are not shown.",
   "31534e5a9b2104e4": "No transcript yet.",
-  "13ab80ef96f9c2ad": [["statusLabel"], " · Runs on its own"],
+  "80495e728ff94d05": [["statusLabel"], ". It runs on its own and cannot take messages."],
   "5de8bd442d1af980": "Work",
   "43d4ed1d0f0b2b36": "Open parent",
   "79439ef13d052933": "Queue paused",
   "9df6e76c54408bf3": "Resume queue",
   "5ac735f4140f3a07": ["Could not send queued message. ", ["reason"]],
   "6d49600afc9dede2": "No messages waiting in this queue.",
-  "509a461bc24d0107": "Attachments",
   "7ac271fd763812bc": "Queued message",
   "5f08efa291e86faf": "Sent by S3 Code",
   "79dc8f0e03d92a29": "Editing",
@@ -3912,7 +3948,7 @@
     " The text ends with:"
   ],
   "1da0581ed9634ac7": "This connection cannot respond to approvals.",
-  "c7fbdfe4a3bb4ac9": "User input needed",
+  "2ac326714c36ea39": "Stop",
   "a42873ec14e92426": [
     [
       "count",
@@ -3923,8 +3959,19 @@
       }
     ]
   ],
-  "dbee4a379a014b98": "Fill in the pending answers",
+  "6f4adb92c63e4dd7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Expand user input, ", ["count"], " question"],
+        "other": ["Expand user input, ", ["count"], " questions"]
+      }
+    ]
+  ],
+  "65ad422d24f5314e": "Select all that apply",
   "ae12c2b2be63ee1b": "Or type a custom answer",
+  "14e81fc5c0d311d9": "Collapse user input",
   "3e6dabf84db3ba18": "Submit answers",
   "fab1b6c87b210073": "Dismiss without answering",
   "c6fddc4b4b84daae": "This connection cannot submit answers.",
@@ -3945,7 +3992,6 @@
   "51501c6c2d5a471e": "Background task",
   "d5fc26bc0e251a53": "Nothing running in the background.",
   "52dc93a40982a2a0": "Could not update thread",
-  "2ac326714c36ea39": "Stop",
   "c5385a5c132bc69a": "Stop sharing?",
   "cbd275d81dc7eb35": "The guest loses access and the link stops working.",
   "cf022fee5e77cd2f": "Stop sharing",
@@ -4140,6 +4186,16 @@
   "c2998382ff71411f": "The conversation stays with the thread. Files stay in their current folder.",
   "e9500a8df9584e76": "Current folder",
   "6984eaf8ef935d1e": "Move thread",
+  "8d8b53f61fcb4f53": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " agent"],
+        "other": [["count"], " agents"]
+      }
+    ]
+  ],
   "bb39394924cd6ba0": "Couldn't load work. Tap to retry.",
   "db44555e00604086": ["Working for ", ["duration"]],
   "946012c2d263ccd3": "Thinking",
@@ -4157,16 +4213,6 @@
   "0a9329ecdd07ae0d": "Saving...",
   "fb2c2749f06161e4": "Save to workspace",
   "a9f9bb45dcc92624": "Save plan to workspace",
-  "31dc3f2217048e35": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " subagent"],
-        "other": [["count"], " subagents"]
-      }
-    ]
-  ],
   "9993eae2878cea04": "Compacting context",
   "c00fece8b9e39d92": "Loading earlier activity…",
   "98445e1881643eb7": "Load earlier activity",
@@ -4278,13 +4324,12 @@
   "552e139c0166cffe": "On pace",
   "e9a32d3bc6c4b17d": "Under pace",
   "b6ce3d3b43671157": "Account",
-  "7a394a97cf7b831e": "used",
   "748868c96e771b99": "Select an environment to see limits.",
   "51aa0219340d940c": "No provider on the selected environments reports subscription limits.",
   "0feee62454e0bc13": [["labels"], " could not refresh limits. Showing the last known values."],
   "0ffc40a6b1b0d648": ["Manage usage at ", ["host"]],
-  "b8e877bba55ea3a9": "Cost",
   "dab15818ceaf3daa": "Tokens",
+  "b8e877bba55ea3a9": "Cost",
   "61d53d6d3bf8a11b": "Limits",
   "b5d9ada59fb5a6a6": "24h",
   "38a1344129f36659": "7d",
@@ -4297,25 +4342,36 @@
   "4b827ffba959c157": "Scanning provider transcripts…",
   "7c77c69eb7aa0d05": "Connect an environment to see usage.",
   "9f69134e21a5865e": "Select an environment to see usage.",
+  "6c9aa89730dc32f3": "By model",
   "85cec19205032d9a": "Usage",
   "2a9c310dfe03acff": "ChatGPT shared usage",
   "3ef8f53ea80006dd": [["accounts"], ". Open ChatGPT with the account you connected."],
-  "7b93ae1a94cbf801": "Raw token cost",
-  "1970dd579f8318a4": "Processed tokens",
-  "5adf08393a398d50": "* if billed at full API rate",
-  "f76787a89714a83e": [
+  "fb8d1b27c581abb5": [
     [
       "count",
       "plural",
       {
-        "one": ["Across ", ["sessions"], " session"],
-        "other": ["Across ", ["sessions"], " sessions"]
+        "one": [["formatted"], " session"],
+        "other": [["formatted"], " sessions"]
       }
     ]
   ],
+  "d818fe0e2e529c56": "API estimate",
+  "1970dd579f8318a4": "Processed tokens",
   "4564e9e5b4079c9a": "No activity in this window.",
-  "fc558c93bfb05661": [["share"], " of cost · ", ["tokens"], " tokens"],
-  "537e46319d96bb6d": [["share"], " of tokens · ", ["cost"]],
+  "2f3938b87c64406c": "Unpriced",
+  "b8edb943bfbbf168": [["share"], " of cost"],
+  "c7450e8d6a3fcc4a": [["share"], " of tokens"],
+  "caba8b8c1ca63a47": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["tokens"], " token"],
+        "other": [["tokens"], " tokens"]
+      }
+    ]
+  ],
   "09babaefe414c995": [["tokens"], " per active hour"],
   "e21525aaf4d46f6c": [["tokens"], " per active day"],
   "3871b65032981a52": "Cache savings",
@@ -4341,10 +4397,6 @@
   "1a0a8c057c09d43b": "Standard",
   "ad023fae4ab1cca4": "Fast",
   "7bb15878b4ca3ccb": "Ultrafast",
-  "6c9aa89730dc32f3": "By model",
-  "fa9f7f538b97854d": [["share"], " of tokens · no known rates"],
-  "c6cd87704b0dea55": ["no known rates · ", ["tokens"], " tokens"],
-  "2f3938b87c64406c": "Unpriced",
   "960c41b8acd78b7a": "resets now",
   "f7824e97228dad3e": "Resets momentarily",
   "cae675e4fe1f0bae": ["resets in ", ["duration"]],
@@ -4354,7 +4406,7 @@
   "acceb71163899fef": "Draft",
   "3c3a60f7ed588826": "This recording couldn’t be read. Try recording again.",
   "392ddd7038b5cc2b": "Preparing",
-  "357e12a1c75e47a0": ["Recording ", ["time"]],
+  "b40f317a248dc666": "Recording",
   "ab3942bf93ba68fc": "Transcribing",
   "14818869352bed1b": "Voice transcription could not prepare this language.",
   "cc49f30722bb861a": "Voice transcription does not support any of your languages.",
@@ -8208,16 +8260,6 @@
     ]
   ],
   "37c2334897cd002b": ["Phase ", ["number"]],
-  "8d8b53f61fcb4f53": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " agent"],
-        "other": [["count"], " agents"]
-      }
-    ]
-  ],
   "f5655e9e3559a718": "Working",
   "8f87dd57633cf866": "Needs approval",
   "775c4a4f12684201": "Needs your input",
@@ -8240,6 +8282,16 @@
   "4124c529476df32b": [["label"], " ", ["elapsed"]],
   "afb937fdab286709": [["label"], " in ", ["elapsed"]],
   "2e3539a242bc0579": "subagent",
+  "31dc3f2217048e35": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " subagent"],
+        "other": [["count"], " subagents"]
+      }
+    ]
+  ],
   "9f2be60c5c4088af": "command",
   "3edf35ec15da6fc2": [
     [
@@ -10288,6 +10340,7 @@
   "fa8fc2599c4baea4": ["Declined ", ["program"]],
   "9381c8db61c7b0d4": ["Stopped ", ["program"]],
   "2916e741be39d31d": ["Ran ", ["program"]],
+  "eaf3beb8101eccd9": "None selected",
   "49b406b255637447": "Preview limited to files under 50 MB.",
   "ad271893f311ae30": "This archive contains more than 2,048 entries.",
   "81cddad25a0e45f4": "An archive path is too long to preview.",
@@ -11369,8 +11422,6 @@
     ["environment"],
     ", in its Settings → Sharing & access or with `t3 auth pairing create`, and enter it here."
   ],
-  "7faad0b047fe4aa9": "Scan QR code",
-  "b39cfcc77695cca9": "Or enter it",
   "5aecefdf7630f733": "Tap to scan",
   "230a7de3117292db": "Or use the managed relay",
   "5883004554464d02": "Close environments",
@@ -11449,6 +11500,7 @@
   "db1e3734340dd332": "Could not save pull request routing permission",
   "f7b7925a1f069786": "Try again before leaving this screen.",
   "126e9cbfa92cec84": "Choose environments you trust to share PR data and use each other's source control access. Enable both environments. This applies only to this client.",
+  "099277a4acd415fa": "Pair with a QR code or address",
   "98ea6718b81be04d": ["Permissions have changed for ", ["environment"]],
   "84e3d9146dd3e79f": "This connection still uses the old permissions, so some actions may no longer be available. Pair again using a new link with the permissions you need.",
   "c3aeaa45820bf6e8": "Got it",
@@ -11507,7 +11559,8 @@
   "b8006d44bea13e81": "More search results available. Refine your search to see them.",
   "d7cc941298fa5884": "Files unavailable",
   "4d8592f80d61f581": "No files found",
-  "bbb646ab4aec078f": "Select text",
+  "a8241e5e113bd569": "Select line",
+  "3febc68d653d9a80": "Select line range",
   "0894d32c42fe7e31": "Plain text",
   "f6709876b351298a": "Close file search",
   "8b04579c5177e4c7": "Clear file search",
@@ -11517,6 +11570,7 @@
   "73d50a16866a58a6": "Show file navigator",
   "9888330e39630ded": "Opening files...",
   "db0ba6dfd35ed1db": "Done selecting",
+  "bbb646ab4aec078f": "Select text",
   "1215afca9f8fa0a9": "Open PDF",
   "19a9b9806761347e": "Refresh",
   "3def8ad09982590d": "This file path is invalid.",
@@ -12150,6 +12204,9 @@
   "7a5d1c9379d91c1d": "Latest turn",
   "7e1351b99dc87a64": "Turn",
   "5278f972c1aa05e9": "Repository",
+  "fc09b2c29743bc12": "Clear line selection",
+  "dcb66ca96253d444": "Quote selection in composer",
+  "d1e9fedec3944e77": "Comment on selection",
   "2d6b4e67d9dec4b0": "No review diffs",
   "7d35634b7d263808": "This thread has no ready turn diffs and the worktree diff is empty.",
   "3431477a42a1792e": "This diff is empty.",
@@ -12166,6 +12223,8 @@
   ],
   "f9e124abc0696b12": "Native diff view unavailable. Showing the raw patch.",
   "872ff6a35b52bd14": [["start"], " to ", ["end"]],
+  "d5fee41d56b41893": "File excerpt",
+  "ceaff808ba0d18b9": ["PR #", ["number"], " review"],
   "b0de4bd3441de464": "Review",
   "1dfec1c0298657df": "line",
   "c48d0a86cc82958b": "File preview exceeds the size limit. Counts include all changes.",
@@ -13213,46 +13272,7 @@
   "a5060e6a344b5097": "The provider process for this request is no longer available. Interrupt or restart the run to continue.",
   "72eea7fa7943b0d7": "This connection cannot respond to approvals.",
   "87b0fa38f9b4a6f9": "Stop",
-  "6f4adb92c63e4dd7": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Expand user input, ", ["count"], " question"],
-        "other": ["Expand user input, ", ["count"], " questions"]
-      }
-    ]
-  ],
-  "14e81fc5c0d311d9": "Collapse user input",
-  "4a498d0b15b91d52": "User input needed",
-  "c13b0dcd28ab3056": {
-    "t": "Plural",
-    "i": 1,
-    "d": {
-      "b": {
-        "one": {
-          "t": "C2",
-          "i": 2,
-          "c": [
-            {
-              "i": 3,
-              "v": "v"
-            },
-            " question"
-          ]
-        },
-        "other": [
-          {
-            "i": 2,
-            "v": "v"
-          },
-          " questions"
-        ]
-      },
-      "t": "p"
-    }
-  },
-  "a5ab121035166e53": "Fill in the pending answers",
+  "d6b5637818cf8693": "Select all that apply",
   "545e67cafc32dc6b": "This connection cannot submit answers.",
   "24072b0c95f5549b": [
     "Cloning ",
@@ -13268,13 +13288,6 @@
     " subagent, ",
     ["statusLabel"],
     ". It runs on its own and cannot take messages."
-  ],
-  "438a7cae358e3219": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " · Runs on its own"
   ],
   "3c7d6219554ab7dc": "Too many attachments.",
   "7a107d22578ec4fd": [["label"], " reference in ", ["source"]],
@@ -13343,6 +13356,8 @@
   "1e4799a24780496c": "Copy prompt link",
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " tokens"],
   "a2195e7a986c1341": "Pending",
+  "fb9c21fffbf9a7a4": ["Open agents, ", ["agents"]],
+  "da53e8b2e6b0f117": "Opens this turn's subagents",
   "c2cd1abeed1da46d": "Context compaction",
   "c37f986818531665": "Edit pending message",
   "de5331276861cb54": "Copy message",
@@ -13504,8 +13519,6 @@
   "d34728de093178e2": "The server did not report whether this project is at the repository root, so this worktree cannot be reused safely. Update the server or choose another branch.",
   "19884bc2089327b0": "This project is a repository subdirectory. Choose another branch or add the repository root as a project to reuse this worktree.",
   "3d99040e64e890ed": "Shows the full Pi status",
-  "fb9c21fffbf9a7a4": ["Open agents, ", ["agents"]],
-  "da53e8b2e6b0f117": "Opens this turn's subagents",
   "f7868e6f4f77c279": [
     [
       "count",
@@ -13626,7 +13639,6 @@
   "a94f4f487f873c7c": "Draft",
   "79e1c2414afe8ab5": "Sends on reconnect",
   "b0ee53f27b5d15c8": ["New thread on ", ["branch"]],
-  "e42976095384db57": [["label"], ", ", ["summary"]],
   "ae34c537dfc5679e": "Provider-managed agent",
   "dcdf040dcbb09692": "Retry workspace preparation",
   "63023e9894d35df8": [["summary"], ": ", ["message"]],
@@ -13752,6 +13764,8 @@
   "20b2af0ee024aed5": [["environment"], " · ", ["detail"]],
   "a4620bf76d66be52": "Allow",
   "25c7d7571a5d3ccf": "Don't allow",
+  "95937b8d260b6a03": [["timeLeft"], "% of the window left"],
+  "94cdb67e3a37baf6": "Show account details",
   "38d68ba0b865e92e": ["Segment ", ["index"], ", ", ["account"], ", ", ["used"], "% used"],
   "97ae0f5d60afd341": [
     "Segment ",
@@ -13776,7 +13790,6 @@
     ["timeLeft"],
     "% of the window left"
   ],
-  "94cdb67e3a37baf6": "Show account details",
   "9bf9b364249a5911": [
     "Segment ",
     ["index"],
@@ -13871,36 +13884,6 @@
   ],
   "d0fa717d49d42313": "Hide account email",
   "9028c87074e02483": "Reveal account email",
-  "5b846858b8f65524": [
-    {
-      "t": "Text",
-      "i": 1,
-      "c": [
-        {
-          "i": 2,
-          "v": "v"
-        },
-        "%"
-      ]
-    },
-    " ",
-    "used"
-  ],
-  "15e5138588b1ae1d": [
-    {
-      "t": "Text",
-      "i": 1,
-      "c": [
-        {
-          "i": 2,
-          "v": "v"
-        },
-        "%"
-      ]
-    },
-    " ",
-    "left"
-  ],
   "ef6f24ec951d5f6b": [
     {
       "i": 1,
@@ -13974,20 +13957,6 @@
   "68fe54fc4a6d82fb": "Hourly processed tokens",
   "49d64133cd934a93": "Daily cost",
   "0c581a229e4b9f18": "Daily processed tokens",
-  "a9f93d88f46da966": [
-    ["share"],
-    " of cost · ",
-    ["tokens"],
-    " ",
-    [
-      "n",
-      "plural",
-      {
-        "one": "token",
-        "other": "tokens"
-      }
-    ]
-  ],
   "0bc681fd24f62161": [
     [
       "n",
@@ -13995,19 +13964,6 @@
       {
         "one": [["tokens"], " token written to cache"],
         "other": [["tokens"], " tokens written to cache"]
-      }
-    ]
-  ],
-  "cf2ff8847f78cd79": [
-    "no known rates · ",
-    ["tokens"],
-    " ",
-    [
-      "n",
-      "plural",
-      {
-        "one": "token",
-        "other": "tokens"
       }
     ]
   ],
@@ -14021,16 +13977,12 @@
   ],
   "d1c32e217a2344a5": "Scanning provider transcripts…",
   "49c4cd88ca4d260a": "No activity in this window.",
-  "a3edb5a4f8bb2dce": "Dismiss voice input error",
   "e530f384a0d19632": "Cancel dictation",
-  "f03e8cc5b9869a42": "Finish dictation",
+  "a3edb5a4f8bb2dce": "Dismiss voice input error",
   "27462e1470f4846e": "Preparing voice input",
   "af3f008d527296eb": "Stop voice input",
   "90a904efa41ed1d8": "Open microphone settings",
   "7b24d6356be51736": "Start dictation",
-  "28e0e9951a3121ab": [["status"], ", dictating into ", ["destination"]],
-  "26fd3bee79115f93": "Shows dictation controls",
-  "c43ff42b3f7fabea": "Hides dictation controls",
   "6cd19936ba9f9f89": "Retry dictation",
   "136e886dfbe5951a": "The voice recorder isn’t ready. Try again.",
   "ddeb170925eef0cb": "Update S3 Code to transcribe on an environment.",

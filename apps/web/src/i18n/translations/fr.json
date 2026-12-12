@@ -3950,6 +3950,8 @@
     ]
   ],
   "7ac271fd763812bc": "Message en file d’attente",
+  "d01cbbcbbb3545c6": "Monter",
+  "020d18c320e5dd3f": "Descendre",
   "45fefda8ed839d5d": "Impossible de synchroniser le fil.",
   "da591440b6b0d949": "Impossible de charger l’activité antérieure.",
   "716d2957c562c136": "L’historique de travail a changé. Réessayez de le charger.",
@@ -5790,11 +5792,13 @@
   "dcfb78b72269e855": ["A continué pendant ", ["duration"]],
   "01d648b9b0fedad7": "A continué",
   "5ede12d8455e7071": "Travail antérieur",
+  "ee4d104c54e60bd3": "Agents",
   "01a5a4203bb508e0": ["Exécution de ", ["program"]],
   "d0afd5296ea5b685": ["Échec de ", ["program"]],
   "fa8fc2599c4baea4": [["program"], " refusé"],
   "9381c8db61c7b0d4": [["program"], " arrêté"],
   "2916e741be39d31d": [["program"], " exécuté"],
+  "eaf3beb8101eccd9": "Aucune sélection",
   "49b406b255637447": "Aperçu limité aux fichiers de moins de 50 Mo.",
   "ad271893f311ae30": "Cette archive contient plus de 2 048 entrées.",
   "81cddad25a0e45f4": "Un chemin de l’archive est trop long pour l’aperçu.",
@@ -8760,6 +8764,7 @@
   "5c6a6009aedbf1d0": "Tout sélectionner",
   "24c98c5086b8e76e": "Tout désélectionner",
   "bbc5a6605d82655d": [["status"], " : ", ["title"]],
+  "d5fee41d56b41893": "Extrait de fichier",
   "ebabfd5ade14ab44": "Commentaire de revue",
   "46514921584caa25": [
     [
@@ -10178,6 +10183,7 @@
   "3f3fb47cac945d51": "Arrêt",
   "e7bc4bcbd3a22324": "Arrêter la génération",
   "5274e0fdc6fa45c5": "Arrêt…",
+  "00965e5fc25107db": ["Interrompre (", ["shortcut"], ")"],
   "54ecd49e45235577": "Interrompre",
   "b81daff902d87761": "Question précédente",
   "786e36352b17e2bf": "Précédente",
@@ -11340,6 +11346,9 @@
   "a082cfba804653ff": ["Contexte : ", ["used"], " % utilisé"],
   "c881c77ced4aa81e": ["Contexte : ", ["usedTokens"], " tokens utilisés"],
   "e284d76bb8a2f715": [["used"], " tokens sur ", ["max"]],
+  "f706aecb14cff5d5": ["Entrée : ", ["tokens"], ", ", ["cached"], " en cache"],
+  "4dfea773d58f15a8": ["Entrée : ", ["tokens"]],
+  "a9de1f058a7e1f55": ["Sortie : ", ["tokens"]],
   "95937b8d260b6a03": [["timeLeft"], " % de la fenêtre restant"],
   "faee49a94a7f52f7": ["Réinitialisation dans ", ["duration"], " · ", ["time"]],
   "97e259062514b692": [["left"], " % restant"],
@@ -11693,6 +11702,16 @@
   "3a02a2fef4bc8115": "Activité",
   "2e3883e61e916493": "image",
   "ba2e438fdf4bed98": "Appels d’outils",
+  "63765670d612e2c0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " agent actif"],
+        "other": [["count"], " agents actifs"]
+      }
+    ]
+  ],
   "f4863adc6ba72b82": "Script de configuration",
   "573cc24c455d486e": [
     "La configuration en arrière-plan est toujours en cours : ",
@@ -12953,6 +12972,7 @@
   "3c36a7c887389a2b": "Échec de la capture d’écran. Réessayez.",
   "d42b8c628ac8a27d": "Réponse de pliage Android inattendue.",
   "c586847a4804bd0e": ["Échec de la commande de pliage (", ["status"], ")."],
+  "1d693f240f41851d": "Citer",
   "f3722f25e8b86480": "Supprimer le commentaire",
   "af7899e312a4e8a6": "Ajouter un commentaire…",
   "2460963f1dc69e20": ["Commenter les lignes ", ["rangeLabel"]],
@@ -13155,6 +13175,9 @@
     },
     ". Vérifiez le chemin du lien ou retrouvez le fichier dans Fichiers."
   ],
+  "dcb66ca96253d444": "Citer la sélection dans la zone de saisie",
+  "d1e9fedec3944e77": "Commenter la sélection",
+  "742ebcf8df19d4d8": "Commenter",
   "a88409ec4e4a99a3": "Impossible de charger la police.",
   "e57f07999371a29c": "Les aperçus de polices sont limités à 10 Mo.",
   "2e6b284aee404f34": "La police est indisponible.",
@@ -13883,7 +13906,6 @@
   "c3d8d2c3bec5635f": "Configurer",
   "5efc72c86adec3f5": "Cette connexion ne peut pas contrôler les terminaux.",
   "441292fac46ad155": "Cette connexion ne peut pas gérer les agents.",
-  "ee4d104c54e60bd3": "Agents",
   "179565d65b7426ab": "Ajouter d’autres agents",
   "df94c015517e1027": "Configurer un agent",
   "1f8486f9b5a75976": "Impossible d'enregistrer l'accès à l'utilisation",
@@ -20344,6 +20366,7 @@
   "086390aaf8ac8864": "Afficher les skills dans le menu slash",
   "a8b9148b7c375981": "Zone de saisie en texte enrichi",
   "707775b217e0ff0b": "Raccourci d’envoi",
+  "291741e84bb0c0fd": "Redimensionner les images jointes",
   "606a5e428d8689d7": "Comportement des relances",
   "a31a6194d7041928": "Ouvrir les sous-agents et discussions annexes dans",
   "9ef3a733ac26bb62": "Appels d’outils dans la discussion",
@@ -20399,6 +20422,8 @@
   "38eb041dfa98da64": "Réinitialiser la zone de saisie en texte enrichi à la valeur par défaut",
   "eeaf7e17a6924e98": "Choisissez quand Enter envoie un prompt ou insère une nouvelle ligne",
   "9258c0e31a62c306": "Réinitialiser le raccourci d’envoi à la valeur par défaut",
+  "0385e3e3daecde0e": "Redimensionne les images jointes à 2000px maximum sur le côté le plus long. Désactivez pour conserver les dimensions d’origine jusqu’à 10 Mo ; certains fournisseurs refusent les images trop grandes dans les longs fils. Enregistré sur cet appareil.",
+  "1665f300c7036112": "Réinitialiser le redimensionnement des images jointes par défaut",
   "67684646fd3d0740": "Inclut aussi les skills dans le menu de commandes /. Les skills apparaissent toujours quand vous tapez $.",
   "5330d83faeb09d76": "Réinitialiser les skills dans le menu slash à la valeur par défaut",
   "35e215c75ee4d42c": "Relances",
@@ -22445,6 +22470,7 @@
   "4a474a930795b92a": "commande menu dollar $ slash /",
   "6f260bda07e34519": "zone de saisie texte enrichi tiptap gras italique markdown stylé wysiwyg",
   "6aa85bf2d9d5f5e1": "entrée retour commande ctrl multiligne prompt nouvelle ligne zone de saisie",
+  "299583213d216715": "redimensionner réduire 2000px original pleine résolution photo capture envoi éditeur",
   "f4746c09bca05263": "file d’attente réorienter tour en cours envoyer comportement par défaut zone de saisie",
   "638e14382e89a758": "sous-agent discussion annexe fil associé clic panneau droit panneau latéral vue principale commande ctrl clic du milieu",
   "dc537c6650e2c7b3": "installé cli versions plus récentes disponibles codex claude cursor grok fx kiro opencode",

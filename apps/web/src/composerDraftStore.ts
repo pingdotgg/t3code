@@ -3,6 +3,11 @@ import {
   composerImageDedupKey,
   rememberComposerImageBytes,
 } from "./components/chat/composerAttachmentFiles";
+import {
+  clearComposerDraftHistory,
+  clearComposerDraftHistoryWhere,
+  forgetComposerDraftEditorState,
+} from "./components/chat/composerDraftHistory";
 import { hasActiveSandboxDispatch } from "./components/chat/sandboxDispatchStore";
 import { elementContextToPreviewAnnotation } from "./lib/elementContext";
 import {
@@ -3494,6 +3499,8 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           if (threadKey.length === 0) {
             return;
           }
+          clearComposerDraftHistory(threadKey);
+          clearComposerDraftHistory(composerTargetKey(threadRef));
           set((state) => {
             const hasDraftThread = state.draftThreadsByThreadKey[threadKey] !== undefined;
             const hasLogicalProjectMapping = Object.values(
@@ -4771,6 +4778,8 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           if (threadKey.length === 0) {
             return;
           }
+          forgetComposerDraftEditorState(threadKey);
+          forgetComposerDraftEditorState(composerTargetKey(threadRef));
           set((state) => {
             const current = state.draftsByThreadKey[threadKey];
             if (!current) {
@@ -4794,6 +4803,8 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           if (threadKey.length === 0) {
             return;
           }
+          forgetComposerDraftEditorState(threadKey);
+          forgetComposerDraftEditorState(composerTargetKey(threadRef));
           set((state) => {
             const current = state.draftsByThreadKey[threadKey];
             if (!current) {
@@ -4998,9 +5009,8 @@ export function clearBackgroundDraftSubmissionByRef(threadRef: ScopedThreadRef):
 }
 
 export function clearComposerDraftsEnvironment(environmentId: EnvironmentId): void {
+  const removedThreadKeys = new Set<string>();
   useComposerDraftStore.setState((state) => {
-    const removedThreadKeys = new Set<string>();
-
     for (const [threadKey, draftThread] of Object.entries(state.draftThreadsByThreadKey)) {
       if (draftThread.environmentId === environmentId) {
         removedThreadKeys.add(threadKey);
@@ -5066,6 +5076,13 @@ export function clearComposerDraftsEnvironment(environmentId: EnvironmentId): vo
       ),
     };
   });
+  // Undo history can outlive its store row (an emptied draft has none), so match keys directly.
+  clearComposerDraftHistoryWhere(
+    (draftKey) =>
+      removedThreadKeys.has(draftKey) ||
+      (queuedRunEditThreadRef(draftKey) ?? parseScopedThreadKey(draftKey))?.environmentId ===
+        environmentId,
+  );
   composerDebouncedStorage.flush();
 }
 

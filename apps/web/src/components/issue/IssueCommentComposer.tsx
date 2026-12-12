@@ -13,7 +13,11 @@ import { useContext, useRef } from "react";
 import { flushSync } from "react-dom";
 
 import { m } from "~/i18n/messages";
-import { TextFieldSpeechControls, useTextFieldSpeech } from "~/speech/useTextFieldSpeech";
+import {
+  TextFieldDictationCover,
+  TextFieldSpeechControls,
+  useTextFieldSpeech,
+} from "~/speech/useTextFieldSpeech";
 import { cn } from "~/lib/utils";
 import { issueEnvironment, refreshIssueLists } from "~/state/issues";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -108,35 +112,37 @@ export function IssueCommentComposer({
               submitAfterDictation();
             }}
           >
-            <textarea
-              ref={textareaRef}
-              dir={markdownProseDirection(body)}
-              rows={2}
-              className={cn(
-                "field-sizing-content max-h-64 w-full resize-none bg-transparent px-3.5 pt-3 pb-1 text-base text-foreground outline-none wrap-anywhere placeholder:text-muted-foreground/70 disabled:opacity-64 sm:text-sm",
-                // Two full lines above the audience row; the padding counts against min-height.
-                audiences ? "min-h-[calc(2lh+1rem)]" : "min-h-[2lh]",
-              )}
-              aria-label={gt`Add a comment`}
-              placeholder={blocked ?? gt`Leave a comment`}
-              value={body}
-              // Lock while posting because success clears the draft.
-              disabled={locked}
-              readOnly={speech.freezesEditor}
-              onChange={(event) => setBody(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-                if (
-                  event.key === "Enter" &&
-                  (event.metaKey || event.ctrlKey) &&
-                  !event.shiftKey &&
-                  !event.altKey
-                ) {
-                  event.preventDefault();
-                  if (!event.repeat) submitAfterDictation();
-                }
-              }}
-            />
+            <TextFieldDictationCover speech={speech}>
+              <textarea
+                ref={textareaRef}
+                dir={markdownProseDirection(body)}
+                rows={2}
+                className={cn(
+                  "field-sizing-content max-h-64 w-full resize-none bg-transparent px-3.5 pt-3 pb-1 text-base text-foreground outline-none wrap-anywhere placeholder:text-muted-foreground/70 disabled:opacity-64 sm:text-sm",
+                  // Two full lines above the audience row; the padding counts against min-height.
+                  audiences ? "min-h-[calc(2lh+1rem)]" : "min-h-[2lh]",
+                )}
+                aria-label={gt`Add a comment`}
+                placeholder={blocked ?? gt`Leave a comment`}
+                value={body}
+                // Lock while posting because success clears the draft.
+                disabled={locked}
+                readOnly={speech.freezesEditor}
+                onChange={(event) => setBody(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                  if (
+                    event.key === "Enter" &&
+                    (event.metaKey || event.ctrlKey) &&
+                    !event.shiftKey &&
+                    !event.altKey
+                  ) {
+                    event.preventDefault();
+                    if (!event.repeat) submitAfterDictation();
+                  }
+                }}
+              />
+            </TextFieldDictationCover>
             <div className="flex flex-wrap items-center justify-end gap-2 px-2.5 pb-2.5">
               {audiences ? (
                 <Menu>

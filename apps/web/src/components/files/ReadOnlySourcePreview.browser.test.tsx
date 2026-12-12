@@ -173,4 +173,54 @@ describe("ReadOnlySourcePreview", () => {
     document.getSelection()!.setBaseAndExtent(firstText, 4, pre, pre.childNodes.length);
     expect(copiedText(rows()[0]!)).toBeNull();
   });
+
+  it("shows a floating Quote button for highlighted lines and emits the exact line range", async () => {
+    const source = "line 1\nline 2\nline 3\nline 4\n";
+    const onQuoteSelection = vi.fn();
+    await getSyntaxHighlighterPromise("text");
+    await using screen = await render(
+      <div className="flex h-100 flex-col">
+        <ReadOnlySourcePreview
+          name="readonly.txt"
+          text={source}
+          wordWrap={false}
+          onQuoteSelection={onQuoteSelection}
+        />
+      </div>,
+    );
+    const root = screen.container.querySelector("diffs-container")!.shadowRoot!;
+    const rows = () => root.querySelectorAll<HTMLElement>("[data-line]");
+    await vi.waitFor(() => expect(rows().length).toBeGreaterThanOrEqual(4));
+
+    const startNode = rows()[1]!.querySelector("span")!.firstChild!;
+    const endNode = rows()[3]!.querySelector("span")!.firstChild!;
+    const scroller = screen.container.querySelector<HTMLElement>(".file-preview-virtualizer")!;
+    scroller.dispatchEvent(
+      new PointerEvent("pointerdown", { bubbles: true, button: 0, isPrimary: true }),
+    );
+    document.getSelection()!.setBaseAndExtent(startNode, 0, endNode, 6);
+    document.dispatchEvent(new Event("selectionchange"));
+    window.dispatchEvent(
+      new PointerEvent("pointerup", { bubbles: true, button: 0, isPrimary: true }),
+    );
+    window.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, button: 0 }));
+
+    const quoteButton = await vi.waitFor(() => {
+      const button = document.querySelector<HTMLButtonElement>(
+        '[data-file-selection-toolbar] button[aria-label="Quote selection in composer"]',
+      );
+      expect(button).not.toBeNull();
+      return button!;
+    });
+
+    await userEvent.click(quoteButton);
+    expect(onQuoteSelection).toHaveBeenCalledWith({
+      startLine: 2,
+      endLine: 4,
+      contents: source,
+    });
+    await vi.waitFor(() =>
+      expect(document.querySelector("[data-file-selection-toolbar]")).toBeNull(),
+    );
+  });
 });
