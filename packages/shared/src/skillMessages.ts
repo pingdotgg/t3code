@@ -17,7 +17,7 @@ export const skillMessages: Readonly<Record<string, string>> = {
   "Destination environment": "目标环境",
   "Destination directory": "目标目录",
   "Choose environment": "选择环境",
-  "Current version and update source": "当前版本及更新来源",
+  "Current version and portable update source": "当前版本和可移植更新源",
   "Unknown source": "未知来源",
   "Confirm copy": "确认复制",
   "Preview copy": "预览复制",

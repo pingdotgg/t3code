@@ -440,6 +440,19 @@ it.effect("pages text files larger than the one-shot limit by line", () =>
       expect(new TextEncoder().encode(capped.text).length).toBe(256 * 1024);
       expect(capped.text.endsWith("\n")).toBe(true);
       expect(capped.truncated).toBe(true);
+
+      // A single line wider than the chunk limit still returns a valid UTF-8 prefix.
+      const wideLine = "é".repeat(SkillPackages.MAX_SKILL_TEXT_FILE_BYTES);
+      yield* fs.writeFileString(`${skill}/references/wide.txt`, wideLine);
+      const wide = yield* packages.readFileText(skill, "references/wide.txt", {
+        startLine: 1,
+        maxLines: 1,
+      });
+      const wideBytes = new TextEncoder().encode(wide.text);
+      expect(wide.text.length).toBeGreaterThan(0);
+      expect(wideBytes.length).toBeLessThanOrEqual(SkillPackages.MAX_SKILL_TEXT_FILE_BYTES);
+      expect(new TextDecoder("utf-8", { fatal: true }).decode(wideBytes)).toBe(wide.text);
+      expect(wide.truncated).toBe(true);
     }).pipe(
       Effect.provide(
         SkillPackages.layer.pipe(Layer.provide(ServerConfig.layerTest(directory, directory))),
