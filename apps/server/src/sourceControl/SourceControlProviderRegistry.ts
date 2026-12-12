@@ -388,10 +388,10 @@ const make = Effect.gen(function* () {
     discoverySpecs: (kind) =>
       Effect.forEach(kind === undefined ? drivers.kinds : [kind], (itemKind) =>
         drivers.get(itemKind).pipe(
-          Effect.catchDefect((defect) =>
+          Effect.catchDefect(() =>
             Effect.logWarning("Skipping source control driver during discovery", {
               kind: itemKind,
-              defect,
+              stage: "loadDriver",
             }).pipe(Effect.as(null)),
           ),
         ),

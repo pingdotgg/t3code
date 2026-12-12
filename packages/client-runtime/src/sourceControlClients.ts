@@ -8,6 +8,7 @@ import {
   makeSourceControlDefinitionRegistry,
   readSourceControlHostSettings,
   type SourceControlAppSignIn,
+  type SourceControlChangeRequestUrlPattern,
   type SourceControlClientDefinition,
   type SourceControlDefinition,
   type SourceControlDefinitionRegistry,
@@ -67,20 +68,36 @@ function makeRegistryWithInstalled(
   );
 }
 
+function resolvePatternDefaultRepositoryHost(
+  definition: SourceControlClientDefinition,
+): ReadonlyArray<SourceControlChangeRequestUrlPattern> {
+  const defaultHost = definition.publicHost?.trim() || null;
+  return (definition.changeRequestUrlPatterns ?? []).map((pattern) =>
+    pattern.repositoryHost === undefined && defaultHost !== null
+      ? { ...pattern, repositoryHost: defaultHost }
+      : pattern,
+  );
+}
+
 function mergeGlobalPluginData(
   existing: SourceControlClientDefinition,
   incoming: SourceControlClientDefinition,
 ): SourceControlClientDefinition {
   if (sameData(existing, incoming)) return existing;
   const patterns = [
-    ...(existing.changeRequestUrlPatterns ?? []),
-    ...(incoming.changeRequestUrlPatterns ?? []),
+    ...resolvePatternDefaultRepositoryHost(existing),
+    ...resolvePatternDefaultRepositoryHost(incoming),
   ];
   const uniquePatterns = patterns.filter(
     (pattern, index) => patterns.findIndex((other) => sameData(other, pattern)) === index,
   );
+  const sharedPublicHost =
+    existing.publicHost?.trim().toLowerCase() === incoming.publicHost?.trim().toLowerCase()
+      ? existing.publicHost
+      : null;
   return {
     ...existing,
+    publicHost: sharedPublicHost,
     ...(uniquePatterns.length > 0 ? { changeRequestUrlPatterns: uniquePatterns } : {}),
   };
 }

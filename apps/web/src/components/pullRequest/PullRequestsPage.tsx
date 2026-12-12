@@ -853,15 +853,19 @@ export function PullRequestsPage() {
   const visibleStatsKeys = useRef({ key: filterKey, values: new Set<string>() });
   const [statsByRow, setStatsByRow] = useState<PullRequestDiffStats>(() => new Map());
   // A panel without a host could be showing the same repository on another host.
+  const [mergedPanelSummary, setMergedPanelSummary] = useState<typeof panelSummary>(null);
   if (
     panelEnvironmentId !== null &&
     renderedPullRequestSurface?.host !== undefined &&
-    panelSummary?.additions !== undefined &&
+    panelSummary !== null &&
+    panelSummary !== mergedPanelSummary &&
+    panelSummary.additions !== undefined &&
     panelSummary.deletions !== undefined
   ) {
+    setMergedPanelSummary(panelSummary);
     const stat = {
       ...panelSummary,
-      host: renderedPullRequestSurface?.host,
+      host: renderedPullRequestSurface.host,
       environmentId: panelEnvironmentId,
       additions: panelSummary.additions,
       deletions: panelSummary.deletions,
@@ -871,9 +875,7 @@ export function PullRequestsPage() {
     if (
       previous?.additions !== stat.additions ||
       previous.deletions !== stat.deletions ||
-      (nextChecks !== undefined &&
-        previous.checksState !== nextChecks &&
-        (previous.updatedAt === undefined || stat.updatedAt >= previous.updatedAt))
+      (nextChecks !== undefined && previous.checksState !== nextChecks)
     ) {
       setStatsByRow(mergePullRequestDiffStats(statsByRow, [stat]));
     }

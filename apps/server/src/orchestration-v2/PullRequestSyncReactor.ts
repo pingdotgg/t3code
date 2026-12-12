@@ -64,8 +64,7 @@ const createCommands = () =>
   sourceControlDefinitions.definitions.flatMap(({ kind, changeRequestCreateCommand: command }) => {
     if (command === undefined) return [];
     const baseFlags = command.flags.replace(/[gy]/gu, "");
-    const runFlags =
-      baseFlags.includes("u") || baseFlags.includes("v") ? `${baseFlags}g` : `${baseFlags}gu`;
+    const runFlags = `${baseFlags}g`;
     // The subcommand must end its shell word: `gh pr create#x` runs another one.
     return [
       {

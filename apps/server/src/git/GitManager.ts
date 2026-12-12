@@ -1766,6 +1766,32 @@ export const make = Effect.gen(function* () {
         ? Effect.void
         : PubSub.publish(pullRequestStateChanges, key);
     });
+  const resolvePrLookupHeadContext = Effect.fn("GitManager.resolvePrLookupHeadContext")(function* (
+    cwd: string,
+    details: {
+      readonly branch: string;
+      readonly upstreamRef: string | null;
+      readonly defaultBranch: string | null;
+      readonly localBranchExists?: boolean;
+      readonly remoteName?: string;
+    },
+  ) {
+    const reviewPush = (details.localBranchExists ?? true) && (yield* isReviewPushProvider(cwd));
+    if (reviewPush) {
+      return {
+        reviewPush,
+        lookup: true,
+        headContext: yield* resolveBranchHeadContext(cwd, {
+          branch: details.branch,
+          upstreamRef: null,
+          ...(details.remoteName !== undefined ? { remoteName: details.remoteName } : {}),
+        }),
+      };
+    }
+    const resolved = yield* resolveLookupHeadContext(cwd, details);
+    return { reviewPush, ...resolved };
+  });
+
   const prLookupCache = yield* Cache.makeWith(
     (key: string) => {
       const [
@@ -1786,17 +1812,10 @@ export const make = Effect.gen(function* () {
       return withActivePrLookupGitReads(
         cwd,
         Effect.gen(function* () {
-          const reviewPush = details.localBranchExists && (yield* isReviewPushProvider(cwd));
-          const { headContext, lookup } = reviewPush
-            ? {
-                headContext: yield* resolveBranchHeadContext(cwd, {
-                  branch: details.branch,
-                  upstreamRef: null,
-                  ...(details.remoteName !== undefined ? { remoteName: details.remoteName } : {}),
-                }),
-                lookup: true,
-              }
-            : yield* resolveLookupHeadContext(cwd, details);
+          const { headContext, lookup, reviewPush } = yield* resolvePrLookupHeadContext(
+            cwd,
+            details,
+          );
           if (!lookup) {
             return { latest: null, headContext };
           }
@@ -1923,7 +1942,7 @@ export const make = Effect.gen(function* () {
       Effect.map(({ pr, headSha }) => ({ pr, headSha })),
       Effect.catch((error) => {
         const fallback = lastKnownPrByBranchKey.get(branchKey)?.pr
-          ? resolveLookupHeadContext(cwd, details).pipe(
+          ? resolvePrLookupHeadContext(cwd, details).pipe(
               Effect.map(({ headContext }) =>
                 resolveLastKnownPr(branchKey, {
                   upstreamRef: details.upstreamRef,
