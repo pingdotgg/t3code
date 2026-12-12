@@ -961,6 +961,7 @@ describe("DesktopBrowserHost", () => {
           },
           getSavePath: () => savePath,
           getFilename: () => "r.csv",
+          getURLChain: () => ["http://localhost/export"],
         });
         debuggee.emit("Page.downloadWillBegin", { guid: "human" });
         expect(
@@ -989,6 +990,7 @@ describe("DesktopBrowserHost", () => {
         debuggee.emit("Page.frameStartedNavigating", {
           frameId: "MAIN",
           navigationType: "differentDocument",
+          url: "http://localhost/export",
         });
         // A press while the response is in flight did not start this download either.
         debuggee.tab.webContents.emit("before-input-event", {}, { type: "keyDown" });
@@ -1015,6 +1017,40 @@ describe("DesktopBrowserHost", () => {
         yield* TestClock.adjust("30 seconds");
         expect(downloads).toEqual([progress(agent), progress(completed)]);
       }),
+  );
+
+  it.effect("does not let a navigation that ended without a document own the next download", () =>
+    Effect.gen(function* () {
+      const host = yield* makeDrawnHost;
+      const debuggee = makeDebuggee({ answer: () => ({}) });
+      host.attach(key, debuggee.tab);
+      const replies = yield* watchReplies(host);
+      yield* enableDownloadEvents(host, replies);
+      const copy = vi.fn(() => Effect.void);
+      const item = Object.assign(new NodeEvents.EventEmitter(), {
+        setSavePath: () => {},
+        getSavePath: () => "/srv/downloads/agent",
+        getFilename: () => "hi.txt",
+        getURLChain: () => ["data:text/plain,hi"],
+      }) as unknown as Electron.DownloadItem;
+
+      // A person's link answers 204: the frame stops loading with no new document.
+      debuggee.tab.webContents.emit("before-mouse-event", {}, { type: "mouseDown" });
+      debuggee.emit("Page.frameStartedNavigating", {
+        frameId: "MAIN",
+        navigationType: "differentDocument",
+        url: "http://localhost/no-content",
+      });
+      debuggee.emit("Page.frameStoppedLoading", { frameId: "MAIN" });
+      yield* command(host, 3, "Runtime.evaluate");
+      expect(yield* Queue.take(replies)).toBe(3);
+      debuggee.emit("Page.downloadWillBegin", { guid: "agent", frameId: "MAIN" });
+
+      expect(host.placeDownload(debuggee.tab.webContents, item, copy)).toBe(true);
+      item.emit("done", {}, "completed");
+      yield* settle;
+      expect(copy).not.toHaveBeenCalled();
+    }),
   );
 
   it.effect("gives the page back to the agent when its command waited out a local press", () =>

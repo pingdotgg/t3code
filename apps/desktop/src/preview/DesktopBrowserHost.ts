@@ -133,6 +133,11 @@ const watchFrameDetach =
 
 type DownloadCopy = (source: string, fileName: string) => Effect.Effect<void>;
 
+interface Navigation {
+  readonly url: string;
+  readonly human: boolean;
+}
+
 interface AttachedTab {
   readonly key: DesktopBrowserTabKey;
   readonly debuggee: DesktopBrowserTabDebugger;
@@ -145,9 +150,13 @@ interface AttachedTab {
     held: boolean;
   }>;
   downloadDirectory: string | null;
-  pendingDownload: { readonly guid: string; readonly human: boolean } | null;
-  /** Whether a person led the page when each frame's pending navigation started. */
-  readonly navigationHuman: Map<string, boolean>;
+  pendingDownload: {
+    readonly guid: string;
+    readonly human: boolean;
+    readonly navigation: Navigation | undefined;
+  } | null;
+  /** Each frame's latest uncommitted navigation, with whether a person led the page as it started. */
+  readonly navigations: Map<string, Navigation>;
   readonly downloadCompletions: Map<string, (() => void) | null>;
   /** When the agent last drove the page, cleared by local presses or viewer input. */
   agentLedAt: number;
@@ -808,7 +817,12 @@ export const make = Effect.gen(function* () {
       (candidate) => candidate.debuggee.webContents === source && candidate.downloadDirectory,
     );
     if (!tab?.downloadDirectory || !tab.pendingDownload) return false;
-    const { guid, human } = tab.pendingDownload;
+    const { guid, navigation } = tab.pendingDownload;
+    // A frame's navigation that ended without a document (a 204, say) must not own its next download.
+    const human =
+      navigation && item.getURLChain()[0] === navigation.url
+        ? navigation.human
+        : tab.pendingDownload.human;
     item.setSavePath(NodePath.join(tab.downloadDirectory, guid));
     tab.pendingDownload = null;
     if (human) {
@@ -872,7 +886,7 @@ export const make = Effect.gen(function* () {
       waitingScreenshots: [],
       downloadDirectory: null,
       pendingDownload: null,
-      navigationHuman: new Map(),
+      navigations: new Map(),
       downloadCompletions: new Map(),
       agentLedAt: Number.NEGATIVE_INFINITY,
       onLocalInput: (_event, input) => {
@@ -895,29 +909,31 @@ export const make = Effect.gen(function* () {
       focusReleasing: false,
       screencasts: new Map(),
       onMessage: (_event, method, params, sessionId) => {
-        const { frameId, frame, navigationType } = (params ?? {}) as {
+        const { frameId, frame, navigationType, url } = (params ?? {}) as {
           frameId?: string;
           frame?: { id?: string };
           navigationType?: string;
+          url?: string;
         };
         // A download announced by a navigation belongs to whoever started that navigation, not
         // to a press made while its response was in flight.
         if (
           method === "Page.frameStartedNavigating" &&
           frameId &&
+          url &&
           navigationType !== "sameDocument"
         ) {
-          tab.navigationHuman.set(frameId, !agentLed(tab));
+          tab.navigations.set(frameId, { url, human: !agentLed(tab) });
         } else if (method === "Page.frameNavigated" && frame?.id) {
-          tab.navigationHuman.delete(frame.id);
+          tab.navigations.delete(frame.id);
         } else if (method === "Page.frameDetached" && frameId) {
-          tab.navigationHuman.delete(frameId);
+          tab.navigations.delete(frameId);
         } else if (method === "Page.downloadWillBegin") {
           const guid = (params as { guid?: unknown } | undefined)?.guid;
-          const started = frameId ? tab.navigationHuman.get(frameId) : undefined;
-          if (frameId) tab.navigationHuman.delete(frameId);
-          const human = started ?? !agentLed(tab);
-          tab.pendingDownload = typeof guid === "string" && guid ? { guid, human } : null;
+          const navigation = frameId ? tab.navigations.get(frameId) : undefined;
+          if (frameId) tab.navigations.delete(frameId);
+          tab.pendingDownload =
+            typeof guid === "string" && guid ? { guid, human: !agentLed(tab), navigation } : null;
         }
         if (method === "Page.downloadProgress" || method === "Browser.downloadProgress") {
           const { guid, state } = (params ?? {}) as { guid?: string; state?: string };
