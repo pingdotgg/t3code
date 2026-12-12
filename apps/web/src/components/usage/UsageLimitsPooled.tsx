@@ -16,7 +16,7 @@ import {
 import { T, Var, useGT, useMessages, plural, part } from "gt-react";
 import type { Popover as PopoverPrimitive } from "@base-ui/react/popover";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
-import { AlertTriangleIcon, ExternalLinkIcon, TicketIcon } from "lucide-react";
+import { AlertTriangleIcon, ExternalLinkIcon, InfoIcon, TicketIcon } from "lucide-react";
 import {
   createContext,
   Fragment,
@@ -694,23 +694,94 @@ function PoolWindowCard({
   );
 }
 
-function PoolSection({ pool, now }: { readonly pool: LimitPool; readonly now: number }) {
+type ExternalUsageLink = ReturnType<typeof collectExternalUsageLinks>[number];
+
+function ExternalUsageMessage({ link }: { readonly link: ExternalUsageLink }) {
+  return link.url === CHATGPT_USAGE_URL ? (
+    <T>
+      T3 Code cannot show limits for ChatGPT connections. View your usage in ChatGPT, or use a Codex
+      CLI subscription login to see limits here.
+    </T>
+  ) : (
+    (link.message ?? null)
+  );
+}
+
+function ManageUsageButton({ link }: { readonly link: ExternalUsageLink }) {
+  const gt = useGT();
+  return (
+    <Button
+      variant="ghost-muted"
+      size="xs"
+      onClick={() => void ensureLocalApi().shell.openExternal(link.url)}
+    >
+      {gt`Manage usage`}
+      <ExternalLinkIcon className="size-3.5" aria-hidden="true" />
+    </Button>
+  );
+}
+
+/** A provider that already has limit bars keeps its external usage note behind an info button. */
+function ExternalUsageInfo({ link }: { readonly link: ExternalUsageLink }) {
+  return (
+    <Popover>
+      <PopoverTrigger
+        openOnHover
+        render={<Button size="icon-micro" variant="ghost-muted" aria-label={link.label} />}
+      >
+        <InfoIcon className="size-3.5" />
+      </PopoverTrigger>
+      <PopoverPopup
+        side="bottom"
+        align="start"
+        width="md"
+        padding="compact"
+        aria-label={link.label}
+      >
+        <div className="flex flex-col items-start gap-1.5 text-xs">
+          <p className="text-foreground">
+            <ExternalUsageMessage link={link} />
+          </p>
+          <p className="break-words text-muted-foreground">{link.accounts.join(", ")}</p>
+          <span className="-ms-2">
+            <ManageUsageButton link={link} />
+          </span>
+        </div>
+      </PopoverPopup>
+    </Popover>
+  );
+}
+
+function PoolSection({
+  pool,
+  now,
+  links,
+}: {
+  readonly pool: LimitPool;
+  readonly now: number;
+  readonly links: readonly ExternalUsageLink[];
+}) {
   const color = barColor(pool.driver);
   const label = providerClients.get(pool.driver)?.label ?? String(pool.driver);
   const windows = displayLimitWindows(pool);
   const m = useMessages();
   return (
     <section className="flex flex-col gap-3">
-      <h2 className="flex items-center gap-2 text-sm font-medium text-foreground">
-        <ProviderInstanceIcon
-          driverKind={pool.driver}
-          displayName={label}
-          indicatorBackground="var(--background)"
-          className="size-5"
-          iconClassName="size-4 text-foreground/80"
-        />
-        {label}
-      </h2>
+      <div className="flex items-center gap-1">
+        <h2 className="flex items-center gap-2 text-sm font-medium text-foreground">
+          <ProviderInstanceIcon
+            driverKind={pool.driver}
+            displayName={label}
+            indicatorBackground="var(--background)"
+            className="size-5"
+            iconClassName="size-4 text-foreground/80"
+          />
+          {label}
+        </h2>
+        {links.map((link) => (
+          <ExternalUsageInfo key={`${link.driver}:${link.url}`} link={link} />
+        ))}
+      </div>
       {windows.map((window) => {
         const details =
           pool.driver === "cursor" ? cursorUsageWindowDetails(window.id, pool, m) : undefined;
@@ -745,6 +816,9 @@ export function UsageLimitsPooled({
   const quotaSources = collectHttpQuotaSources(presentations);
   const notices = collectLimitNotices(presentations, m);
   const externalLinks = collectExternalUsageLinks(presentations, m);
+  const unplacedLinks = externalLinks.filter(
+    (link) => !pools.some((pool) => pool.driver === link.driver),
+  );
   return (
     <div className="flex flex-col gap-8">
       {pools.length === 0 &&
@@ -758,7 +832,11 @@ export function UsageLimitsPooled({
       <SegmentPopoverContext value={segmentPopover}>
         {pools.map((pool) => (
           <Fragment key={pool.driver}>
-            <PoolSection pool={pool} now={now} />
+            <PoolSection
+              pool={pool}
+              now={now}
+              links={externalLinks.filter((link) => link.driver === pool.driver)}
+            />
           </Fragment>
         ))}
       </SegmentPopoverContext>
@@ -803,9 +881,9 @@ export function UsageLimitsPooled({
           ))}
         </section>
       ))}
-      {externalLinks.map((link) => (
+      {unplacedLinks.map((link) => (
         <section
-          key={link.url}
+          key={`${link.driver}:${link.url}`}
           className="flex flex-wrap items-center justify-between gap-3 rounded-xl border p-4"
         >
           <div className="flex min-w-0 flex-1 items-center gap-3">
@@ -817,23 +895,12 @@ export function UsageLimitsPooled({
               <p className="text-xs break-words text-muted-foreground">
                 {link.accounts.join(", ")}
               </p>
-              {link.url === CHATGPT_USAGE_URL ? (
-                <p className="text-xs text-muted-foreground">
-                  <T>View usage in ChatGPT with your connected account.</T>
-                </p>
-              ) : link.message ? (
-                <p className="max-w-xl text-xs text-muted-foreground">{link.message}</p>
-              ) : null}
+              <p className="max-w-xl text-xs text-muted-foreground empty:hidden">
+                <ExternalUsageMessage link={link} />
+              </p>
             </div>
           </div>
-          <Button
-            variant="ghost-muted"
-            size="xs"
-            onClick={() => void ensureLocalApi().shell.openExternal(link.url)}
-          >
-            {gt`Manage usage`}
-            <ExternalLinkIcon className="size-3.5" aria-hidden="true" />
-          </Button>
+          <ManageUsageButton link={link} />
         </section>
       ))}
       <LimitNotices notices={notices} />

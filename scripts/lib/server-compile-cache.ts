@@ -1,5 +1,5 @@
 /* oxlint-disable t3code/no-global-process-runtime -- Runs in the packaged engine before an Effect runtime exists. */
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- drives Node's compile cache with node:module, v8 and zlib before an Effect runtime exists
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeModule from "node:module";

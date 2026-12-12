@@ -34,10 +34,12 @@ import {
   appendHandoff,
   pullRequestPanelContext,
   threadPullRequestPanelTarget,
+  visibleBody,
   latestPullRequestReviewOutcomes,
   mergePullRequestThreadComments,
   orderPullRequestComments,
   pullRequestCheckoutCommand,
+  pullRequestLinkSubject,
   readPullRequestDetailSnapshot,
   resolveDisplayedPullRequestDetail,
   pullRequestReferenceHostTarget,
@@ -214,6 +216,12 @@ describe("pull request timeline", () => {
       ["comments", "old-comment-1", "old-comment-2"],
       ["event", "created"],
     ]);
+  });
+
+  it("keeps the indent of a comment that opens with indented code", () => {
+    expect(visibleBody("\n\n    pnpm install\n    pnpm test\n\nBoth fail for me.\n")).toBe(
+      "    pnpm install\n    pnpm test\n\nBoth fail for me.",
+    );
   });
 });
 
@@ -1207,5 +1215,61 @@ describe("shouldRefreshPullRequestActivityRead", () => {
         now,
       ),
     ).toBe(false);
+  });
+});
+
+describe("pullRequestLinkSubject", () => {
+  it("expands GitHub emoji shortcodes in a linked comment's excerpt, as the comment shows them", () => {
+    const url = "https://github.com/acme/app/pull/7#issuecomment-5";
+    const comment: PullRequestComment = {
+      id: "c5",
+      kind: "issue-comment",
+      author: null,
+      body: "Looks good :tada: but keep `:tada:` in code.",
+      createdAt: "2026-12-01T00:00:00Z",
+      url,
+      path: null,
+      reviewState: null,
+    };
+    const subject = pullRequestLinkSubject(url, {
+      comments: [comment],
+      reviewThreads: [],
+      commits: [],
+    });
+    expect(subject).toMatchObject({
+      kind: "comment",
+      excerpt: "Looks good 🎉 but keep :tada: in code.",
+    });
+  });
+
+  it("keeps raw HTML breaks, images and blocks between words in a linked comment's excerpt", () => {
+    const url = "https://github.com/acme/app/pull/7#issuecomment-5";
+    const excerpt = (body: string) =>
+      pullRequestLinkSubject(url, {
+        comments: [
+          {
+            id: "c5",
+            kind: "issue-comment",
+            author: null,
+            body,
+            createdAt: "2026-12-01T00:00:00Z",
+            url,
+            path: null,
+            reviewState: null,
+          },
+        ],
+        reviewThreads: [],
+        commits: [],
+      });
+    expect(excerpt("Patch looks fine.<br>Needs a rebase.")).toMatchObject({
+      excerpt: "Patch looks fine. Needs a rebase.",
+    });
+    expect(excerpt('Linux<img src="https://example.com/linux.svg">Windows')).toMatchObject({
+      excerpt: "Linux Windows",
+    });
+    expect(excerpt("<details><summary>Logs</summary>Build failed</details>")).toMatchObject({
+      excerpt: "Logs Build failed",
+    });
+    expect(excerpt(`${"<div>".repeat(10_000)}deep`)).toMatchObject({ excerpt: "deep" });
   });
 });
