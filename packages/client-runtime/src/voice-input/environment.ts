@@ -402,10 +402,11 @@ export const removeEnvironmentSpeechModel = (prepared: PreparedConnection, model
     run: ({ client, headers }) => client.removeModel({ headers, payload: { modelId } }),
   });
 
-const prepareEnvironmentSpeechModel = (prepared: PreparedConnection) =>
+const prepareEnvironmentSpeechModel = (prepared: PreparedConnection, canSend: () => boolean) =>
   request({
     group: "voice",
     prepared,
+    canSend,
     method: "POST",
     timeoutMs: 2 * 60_000,
     path: (urls) => urls.prepareModel(),
@@ -414,34 +415,36 @@ const prepareEnvironmentSpeechModel = (prepared: PreparedConnection) =>
 
 // An exclusive preparation would reject a recording started while the model loads.
 // A missing model returns false so the next attempt can check again.
-const prewarmEnvironmentSpeechModel = (prepared: PreparedConnection) =>
+const prewarmEnvironmentSpeechModel = (prepared: PreparedConnection, canSend: () => boolean) =>
   getEnvironmentSpeechStatus(prepared).pipe(
     Effect.flatMap((status) => {
       if (!status.supported || !status.supportsConcurrentPreparation) return Effect.succeed(true);
       if (status.state === "missing-model") return Effect.succeed(false);
-      return Effect.as(prepareEnvironmentSpeechModel(prepared), true);
+      return Effect.as(prepareEnvironmentSpeechModel(prepared, canSend), true);
     }),
   );
 
-// The shortest unload timeout a person can pick; the environment keeps a prewarmed model longer.
 const PREWARM_INTERVAL_MS = 2 * 60_000;
-const prewarmedAt = new WeakMap<PreparedConnection, number>();
+const prewarms = new WeakMap<PreparedConnection, { readonly startedAt: number }>();
 
 /** Loads the destination's model before a recording, at most once per interval. Never throws. */
 export function prewarmEnvironmentSpeech(
   prepared: PreparedConnection,
   run: (effect: ReturnType<typeof prewarmEnvironmentSpeechModel>) => Promise<unknown>,
 ) {
-  const now = performance.now();
-  if (now - (prewarmedAt.get(prepared) ?? -Infinity) < PREWARM_INTERVAL_MS) return;
-  prewarmedAt.set(prepared, now);
-  void run(prewarmEnvironmentSpeechModel(prepared))
+  const startedAt = performance.now();
+  const previous = prewarms.get(prepared);
+  if (previous && startedAt - previous.startedAt < PREWARM_INTERVAL_MS) return;
+  const attempt = { startedAt };
+  prewarms.set(prepared, attempt);
+  const isCurrent = () => prewarms.get(prepared) === attempt;
+  void run(prewarmEnvironmentSpeechModel(prepared, isCurrent))
     .then(
       (settled) => settled === true,
       () => false,
     )
     .then((settled) => {
-      if (!settled && prewarmedAt.get(prepared) === now) prewarmedAt.delete(prepared);
+      if (!settled && isCurrent()) prewarms.delete(prepared);
     });
 }
 
@@ -451,7 +454,11 @@ export const unloadEnvironmentSpeechModel = (prepared: PreparedConnection) =>
     prepared,
     method: "POST",
     path: (urls) => urls.unloadModel(),
-    run: ({ client, headers }) => client.unloadModel({ headers }),
+    run: ({ client, headers }) => {
+      // A hover still waiting for status or credentials must not undo this unload.
+      prewarms.delete(prepared);
+      return client.unloadModel({ headers });
+    },
   });
 
 export const getSpeechSynthesisModels = (
