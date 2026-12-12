@@ -646,23 +646,6 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
       Effect.forkScoped,
     );
   }
-  if (options.controlSocketProof !== undefined) {
-    const url = new URL(DESKTOP_CONTROL_SOCKET_PATH, options.httpBaseUrl);
-    url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
-    const connect = connectDesktopControlSocket(
-      url,
-      options.controlSocketProof,
-      options.desktopUpdateReportStream ?? Stream.empty,
-      options.onDesktopTelemetryControl ?? (() => Effect.void),
-    );
-    // The backend may not be listening yet, or may restart its listener; keep reconnecting.
-    yield* Effect.scoped(connect).pipe(
-      Effect.ignore,
-      Effect.andThen(Effect.sleep(DESKTOP_CONTROL_SOCKET_RETRY)),
-      Effect.forever,
-      Effect.forkScoped,
-    );
-  }
   if (
     options.bootstrap.desktopBrowserControlFd !== undefined &&
     options.onDesktopBrowserCommand !== undefined
@@ -741,6 +724,30 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
               ),
           }),
         );
+  if (options.controlSocketProof !== undefined && options.readinessProbe !== undefined) {
+    const url = new URL(DESKTOP_CONTROL_SOCKET_PATH, options.httpBaseUrl);
+    url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+    // Each attempt sends this launch's credential, so a fresh challenge must first prove the
+    // listener at that address is this launch, before every reconnect too.
+    const verifyLaunch = waitForHttpReady({
+      ...readinessContext,
+      timeout: readinessTimeout,
+      readinessProbe: options.readinessProbe,
+    });
+    const connect = connectDesktopControlSocket(
+      url,
+      options.controlSocketProof,
+      options.desktopUpdateReportStream ?? Stream.empty,
+      options.onDesktopTelemetryControl ?? (() => Effect.void),
+    );
+    yield* verifyLaunch.pipe(
+      Effect.andThen(Effect.scoped(connect)),
+      Effect.ignore,
+      Effect.andThen(Effect.sleep(DESKTOP_CONTROL_SOCKET_RETRY)),
+      Effect.forever,
+      Effect.forkScoped,
+    );
+  }
   // Cold WSL boots across /mnt/c can exceed one probe budget; retry while the backend is alive.
   const probeReadiness = Effect.fn("desktop.backendProcess.probeReadiness")(() =>
     awaitReady.pipe(
