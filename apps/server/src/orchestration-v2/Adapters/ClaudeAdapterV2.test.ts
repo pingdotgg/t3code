@@ -14415,6 +14415,122 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("keeps a wake run open for a steer Claude queued before the wake's result", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarness;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const now = yield* DateTime.now;
+
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now,
+          attemptId: RunAttemptId.make("attempt-claude-wake-steer-1"),
+          text: "Run the build in the background.",
+          attachments: [],
+        }),
+      );
+      yield* Queue.offer(harness.sdkMessages, wakeTaskStarted);
+      yield* Queue.offer(harness.sdkMessages, turnOneResult);
+      yield* harness.awaitTerminal(1);
+      yield* harness.offerAndWait(wakeNotification);
+      yield* harness.offerAndWait(wakeTurnInit);
+      const wakeAttemptId = RunAttemptId.make("attempt-claude-wake-steer-2");
+      const wakeInput = makeClaudeTestTurnInput({
+        threadId: harness.threadId,
+        providerThread: harness.providerThread,
+        now,
+        attemptId: wakeAttemptId,
+        text: "Background task completed.",
+        attachments: [],
+        providerTurnOrdinal: 2,
+        messageCreatedBy: "agent",
+        messageCreationSource: "provider",
+      });
+      yield* harness.runtime.startTurn(wakeInput);
+      yield* harness.offerAndWait(wakeAssistant);
+
+      // A delegated task finishes while the wake turn is still answering.
+      yield* harness.runtime.steerTurn({
+        threadId: harness.threadId,
+        runId: wakeInput.runId,
+        providerThread: harness.providerThread,
+        providerTurnId: idAllocator.derive.providerTurn({
+          driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+          nativeTurnId: `turn:${wakeAttemptId}`,
+        }),
+        message: {
+          createdBy: "agent",
+          creationSource: "server",
+          messageId: MessageId.make("message-delegated-completion"),
+          text: "Delegated task finished.",
+          attachments: [],
+        },
+      });
+      const steerStatus = () => {
+        let status: string | undefined;
+        for (const event of harness.events) {
+          if (
+            event.type === "steer.updated" &&
+            event.messageId === "message-delegated-completion"
+          ) {
+            status = event.status;
+          }
+        }
+        return status;
+      };
+      yield* harness.until(() => steerStatus() === "pending");
+      const lifecycle = (state: string, uuid: string) =>
+        harness.offerAndWait(
+          claudeSdkFrame({
+            type: "command_lifecycle",
+            command_uuid: harness.promptUuid(1),
+            state,
+            uuid,
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+        );
+      yield* lifecycle("queued", "00000000-0000-4000-8000-000000002491");
+
+      // The wake's result echoes no prompt: the wake turn had none.
+      yield* harness.offerAndWait(wakeResult);
+      yield* lifecycle("started", "00000000-0000-4000-8000-000000002492");
+      yield* harness.until(() => steerStatus() === "completed");
+      yield* harness.offerAndWait(
+        makeAssistantTextFrame({
+          uuid: "00000000-0000-4000-8000-000000002493",
+          text: "Reading the delegated result.",
+        }),
+      );
+      yield* harness.offerAndWait(
+        claudeSdkFrame({
+          ...makeResultFrame({ uuid: "00000000-0000-4000-8000-000000002494", result: "Read." }),
+          user_message_uuid: harness.promptUuid(1),
+        }),
+      );
+      yield* harness.awaitTerminal(2);
+      assert.equal(harness.terminalEvents()[1]?.status, "completed");
+      assert.isTrue(
+        harness.events.some(
+          (event) =>
+            event.type === "message.updated" &&
+            event.message.runId === wakeInput.runId &&
+            event.message.text === "Reading the delegated result.",
+        ),
+      );
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   it.effect("does not offer a wake again when it is cancelled before its first root frame", () =>
     Effect.gen(function* () {
       const harness = yield* makeWakeHarness;
