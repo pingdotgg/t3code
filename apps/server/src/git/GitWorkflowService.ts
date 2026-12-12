@@ -34,7 +34,7 @@ import { trimAsciiWhitespace } from "@t3tools/contracts";
 import * as GitManager from "./GitManager.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
-import { withGitCheckoutLease } from "../workspace/workspaceLease.ts";
+import { withGitActionLease, withGitCheckoutLease } from "../workspace/workspaceLease.ts";
 
 export class GitWorkflowService extends Context.Service<
   GitWorkflowService,
@@ -233,11 +233,10 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
   const fileSystem = yield* FileSystem.FileSystem;
 
   // Nested projects and path aliases must share the checkout's branch-mutation lease.
+  const checkoutRoot = (rootPath: string) =>
+    fileSystem.realPath(rootPath).pipe(Effect.orElseSucceed(() => rootPath));
   const withCheckoutLease = <A, E, R>(rootPath: string, effect: Effect.Effect<A, E, R>) =>
-    fileSystem.realPath(rootPath).pipe(
-      Effect.orElseSucceed(() => rootPath),
-      Effect.flatMap((cwd) => withGitCheckoutLease(cwd, effect)),
-    );
+    checkoutRoot(rootPath).pipe(Effect.flatMap((cwd) => withGitCheckoutLease(cwd, effect)));
 
   const ensureGit = Effect.fn("GitWorkflowService.ensureGit")(function* (
     operation: string,
@@ -496,10 +495,10 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
     ),
     runStackedAction: Effect.fn("GitWorkflowService.runStackedAction")(function (input, options) {
       return ensureGit("GitWorkflowService.runStackedAction", input.cwd).pipe(
-        Effect.flatMap((handle) =>
-          withCheckoutLease(
-            handle.repository.rootPath,
-            gitManager.runStackedAction(input, options),
+        Effect.flatMap((handle) => checkoutRoot(handle.repository.rootPath)),
+        Effect.flatMap((cwd) =>
+          withGitActionLease(cwd, (withLocalChanges) =>
+            gitManager.runStackedAction(input, { ...options, withLocalChanges }),
           ),
         ),
       );

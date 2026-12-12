@@ -23,7 +23,7 @@ import * as WorktreeRestore from "../workspace/restoreMissingWorktree.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
-import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
+import { withTurnStartLease } from "../workspace/workspaceLease.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { layerRealGit } from "./ProviderTurnStartService.testkit.ts";
@@ -353,7 +353,7 @@ it.effect(
     Effect.gen(function* () {
       const { fs, path, worktreePath, restore, thread } = yield* fixture;
       const entered = yield* Deferred.make<void>();
-      const started = yield* withWorkspaceLease(
+      const started = yield* withTurnStartLease(
         worktreePath,
         Effect.gen(function* () {
           const starting = yield* restore
