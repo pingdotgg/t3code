@@ -12,6 +12,8 @@ import {
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NetService from "@t3tools/shared/Net";
+import { SshCommandError } from "@t3tools/ssh/errors";
+import { SYMLINK_HINT } from "./sshDeviceScript.ts";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Deferred from "effect/Deferred";
@@ -39,6 +41,7 @@ import { makeDeviceHubOperations } from "./DeviceHubOperations.ts";
 import { NodeRuntimeUnavailableError } from "@t3tools/shared/nodeRuntime";
 
 import * as DeviceService from "./DeviceService.ts";
+import * as SshDeviceHost from "./SshDeviceHost.ts";
 import { agentDeviceSession, releaseAgentDeviceSession } from "./AgentDeviceTarget.ts";
 
 const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
@@ -445,6 +448,43 @@ const fixture = Effect.fn("fixture")(function* (
 });
 
 describe("device setup consent", () => {
+  it.effect.each([
+    {
+      step: "probe",
+      diagnostic: "npm probe failed.",
+      expected: "Connected over SSH, but npm failed to run on this host.",
+    },
+    { step: "start", diagnostic: SYMLINK_HINT, expected: SYMLINK_HINT },
+    {
+      step: "agent-start",
+      diagnostic: "No compatible Node 22.12+ and npm pair.",
+      expected: "Connected over SSH, but this host has no npm compatible with Node 22.12+.",
+    },
+  ])("keeps private SSH diagnostics out of $step failures", ({ step, diagnostic, expected }) =>
+    Effect.gen(function* () {
+      const cause = new SshCommandError({
+        command: ["ssh", "private arguments"],
+        exitCode: 1,
+        stderr: `private diagnostics\n${diagnostic}\nC:/private`,
+        message: "private diagnostics",
+      });
+      const failure = new DeviceHost.DeviceHostError({
+        hostId: LOCAL_DEVICE_HOST_ID,
+        step,
+        cause: step === "probe" ? new SshDeviceHost.SshWindowsHostError({ cause }) : cause,
+      });
+      const { service, settings } = yield* fixture(Effect.void, undefined, false, failure);
+      yield* Ref.update(settings, (current) => ({
+        ...current,
+        enableDeviceSupport: true,
+        enableAgentDeviceAccess: true,
+      }));
+      const error = yield* service.agentReadinessIfSupported().pipe(Effect.flip);
+      expect(error).toMatchObject({ reason: expected, cause: failure });
+      expect((yield* service.state).hostStatuses[LOCAL_DEVICE_HOST_ID]?.detail).toBe(expected);
+    }),
+  );
+
   it.effect("listing and provider startup do not start helpers before consent", () =>
     Effect.gen(function* () {
       const { service, starts, requests } = yield* fixture();
