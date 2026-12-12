@@ -1507,6 +1507,25 @@ describe("composerDraftStore per-model sticky options", () => {
       },
     );
   });
+
+  it("does not remember Ultracode as a sticky option for new threads", () => {
+    const store = useComposerDraftStore.getState();
+
+    store.setProviderModelOptions(
+      threadRef,
+      CLAUDE_AGENT_DRIVER,
+      toSelections({ effort: "high", ultracode: true }),
+      { instanceId: CLAUDE_AGENT_INSTANCE, model: "claude-opus-5-5", persistSticky: true },
+    );
+
+    const state = useComposerDraftStore.getState();
+    expect(
+      state.stickyOptionsByModelByProvider[CLAUDE_AGENT_INSTANCE]?.["claude-opus-5-5"],
+    ).toEqual(toSelections({ effort: "high" }));
+    expect(
+      state.stickyModelSelectionByProvider[CLAUDE_AGENT_INSTANCE]?.options ?? [],
+    ).not.toContainEqual({ id: "ultracode", value: true });
+  });
 });
 
 describe("composerDraftStore sticky composer settings", () => {
