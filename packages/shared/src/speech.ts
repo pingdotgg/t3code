@@ -211,8 +211,9 @@ export function encodeSpeechPcm16(pcm: Float32Array): Uint8Array<ArrayBuffer> {
 export const SPEECH_WAV_HEADER_BYTES = 44;
 const SPEECH_WAV_SAMPLE_RATE = 16_000;
 
-export function speechWav(samples: Float32Array) {
-  const buffer = new ArrayBuffer(SPEECH_WAV_HEADER_BYTES + samples.length * 2);
+export function speechWav(samples: Float32Array | Uint8Array) {
+  const pcm = samples instanceof Float32Array ? encodeSpeechPcm16(samples) : samples;
+  const buffer = new ArrayBuffer(SPEECH_WAV_HEADER_BYTES + pcm.byteLength);
   const view = new DataView(buffer);
   const tag = (at: number, value: string) =>
     new Uint8Array(buffer, at, 4).set(new TextEncoder().encode(value));
@@ -229,7 +230,7 @@ export function speechWav(samples: Float32Array) {
   view.setUint16(34, 16, true);
   tag(36, "data");
   view.setUint32(40, buffer.byteLength - SPEECH_WAV_HEADER_BYTES, true);
-  new Uint8Array(buffer, SPEECH_WAV_HEADER_BYTES).set(encodeSpeechPcm16(samples));
+  new Uint8Array(buffer, SPEECH_WAV_HEADER_BYTES).set(pcm);
   return buffer;
 }
 
