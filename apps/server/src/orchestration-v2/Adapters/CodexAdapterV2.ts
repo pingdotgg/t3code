@@ -846,7 +846,9 @@ function codexFullAccessMcpToolApprovalAnswers(
   const answers: Record<string, { readonly answers: ReadonlyArray<string> }> = {};
   for (const question of questions) {
     // "Allow" covers this call only, so a later switch out of Full access asks again.
+    // Codex marks the model's own request_user_input questions isOther; its approvals never are.
     if (
+      question.isOther === true ||
       !question.id.startsWith(CODEX_MCP_TOOL_APPROVAL_QUESTION_PREFIX) ||
       question.options?.some((option) => option.label === CODEX_MCP_TOOL_APPROVAL_ALLOW) !== true
     ) {

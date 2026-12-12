@@ -2137,6 +2137,70 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect(
+    "full access shows the model's own question even when it looks like an MCP approval",
+    () =>
+      Effect.gen(function* () {
+        const nativeThreadId = "model-question-thread";
+        const nativeTurnId = "model-question-turn";
+        const prompt = "Help me design an MCP client.";
+        const pending = yield* Queue.unbounded<OrchestrationV2RuntimeRequest>();
+        const harness = yield* makeCodexReplayHarness(
+          makeCodexReplayTranscript({
+            scenario: "full-access-model-question",
+            entries: [
+              ...codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt }),
+              {
+                type: "emit_inbound",
+                frame: {
+                  id: 0,
+                  method: "item/tool/requestUserInput",
+                  params: {
+                    threadId: nativeThreadId,
+                    turnId: nativeTurnId,
+                    itemId: "ask-default-policy",
+                    questions: [
+                      {
+                        id: "mcp_tool_call_approval_default",
+                        header: "MCP default",
+                        question: "What should the default policy be for MCP tool calls?",
+                        isOther: true,
+                        isSecret: false,
+                        options: [
+                          { label: "Allow", description: "Run tools without asking." },
+                          { label: "Deny", description: "Block tools by default." },
+                        ],
+                      },
+                    ],
+                  },
+                },
+              },
+            ],
+          }),
+          (event) =>
+            event.type === "runtime_request.updated" && event.runtimeRequest.status === "pending"
+              ? Queue.offer(pending, event.runtimeRequest)
+              : Effect.void,
+        );
+        const turnInput = makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("model-question-attempt"),
+          text: prompt,
+        });
+        yield* harness.runtime.startTurn({
+          ...turnInput,
+          runtimePolicy: { ...turnInput.runtimePolicy, runtimeMode: "full-access" },
+        });
+        const request = yield* Effect.raceFirst(
+          harness.firstTerminal.pipe(Effect.as(undefined)),
+          Queue.take(pending),
+        );
+        assert.equal(request?.kind, "user_input");
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each(["native"] as const)(
     "resumes Codex without a prompt only for an existing conversation (%s)",
     (mode) =>
