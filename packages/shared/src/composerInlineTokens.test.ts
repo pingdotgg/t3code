@@ -276,6 +276,14 @@ describe("collectComposerInlineTokens", () => {
       ]);
     }
     expect(collectComposerInlineTokens("Sum **$a + b$** now")).toEqual([]);
+    expect(
+      collectComposerInlineTokens("Use $review on [a.md](a.md) and **$council").map(
+        (token) => token.source,
+      ),
+    ).toEqual(["$review", "[a.md](a.md)"]);
+    for (const text of ["Use $review and *$council", "Costs $10, try ~~$review"]) {
+      expect(composerMathRanges(text, markdownMathRanges)).toEqual([]);
+    }
   });
 
   it("reads math once however many emphasised skills follow a stray dollar", () => {

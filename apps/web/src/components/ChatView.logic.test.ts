@@ -15,6 +15,7 @@ import {
   planComposerTurn,
   deriveAvailableRevertTurnCounts,
   deriveThreadPendingBackgroundTasks,
+  hasThreadStartCheckpoint,
   snapshotComposerSend,
   resolveProactiveSubagentsOfferRevision,
 } from "./ChatView.logic";
@@ -747,6 +748,44 @@ describe("planComposerTurn", () => {
       turnDispatchMode: "queue",
       shouldQueueBehindActiveRun: true,
     });
+  });
+});
+
+describe("hasThreadStartCheckpoint", () => {
+  function projection(forkTargetThreadId: ThreadId | null) {
+    const base = makeThreadProjectionFixture();
+    const marker = (targetThreadId: ThreadId) => ({
+      visibility: "synthetic",
+      sourceThreadId: ThreadId.make("parent"),
+      sourceItemId: TurnItemId.make(`turn-item:fork:${targetThreadId}`),
+      item: { type: "fork", targetThreadId },
+    });
+    return {
+      ...base,
+      checkpoints: [
+        {
+          id: CheckpointId.make("start"),
+          scopeId: CheckpointScopeId.make("root"),
+          runId: null,
+          ordinalWithinScope: 0,
+          appRunOrdinal: null,
+          status: "ready",
+        },
+      ],
+      visibleTurnItems: forkTargetThreadId === null ? [] : [marker(forkTargetThreadId)],
+    } as unknown as ReturnType<typeof makeThreadProjectionFixture>;
+  }
+
+  it("treats the first local run as the thread start once this thread's fork marker is loaded", () => {
+    const threadId = makeThreadProjectionFixture().thread.id;
+    expect(hasThreadStartCheckpoint(projection(null), false)).toBe(true);
+    expect(hasThreadStartCheckpoint(projection(threadId), true)).toBe(true);
+    // Without our marker, or with only a parent's inherited marker, older local runs may be paged out.
+    expect(hasThreadStartCheckpoint(projection(null), true)).toBe(false);
+    expect(hasThreadStartCheckpoint(projection(ThreadId.make("parent")), true)).toBe(false);
+    expect(hasThreadStartCheckpoint({ ...projection(threadId), checkpoints: [] }, true)).toBe(
+      false,
+    );
   });
 });
 

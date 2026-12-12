@@ -238,15 +238,21 @@ export const repointLauncher = Effect.fn("cli.update.repoint_launcher")(function
     const realVersionsDir = yield* fs
       .realPath(versionsDir)
       .pipe(Effect.orElseSucceed(() => versionsDir));
+    // So does a shim written through a junction to this home.
     const ownsTarget = (candidate: string) =>
       launcherOwnsVersionsDir(path, versionsDir, candidate) ||
-      launcherOwnsVersionsDir(path, realVersionsDir, candidate);
+      launcherOwnsVersionsDir(path, realVersionsDir, candidate)
+        ? Effect.succeed(true)
+        : fs.realPath(candidate).pipe(
+            Effect.map((real) => launcherOwnsVersionsDir(path, realVersionsDir, real)),
+            Effect.orElseSucceed(() => false),
+          );
     const repointed: Array<string> = [];
     for (const shimPath of yield* findWindowsShims(input.launchedAs, versionsDir)) {
       const current = yield* fs.readFileString(shimPath).pipe(Effect.option);
       // Only a shim exactly as written; an edited one is the user's own wrapper.
       const quoted = Option.isSome(current) ? generatedWindowsShimTarget(current.value) : undefined;
-      if (quoted === undefined || !ownsTarget(quoted)) continue;
+      if (quoted === undefined || !(yield* ownsTarget(quoted))) continue;
       yield* remember(shimPath);
       yield* fs.writeFileString(shimPath, `@echo off\r\n"${input.targetEntryPath}" %*`).pipe(
         Effect.mapError(

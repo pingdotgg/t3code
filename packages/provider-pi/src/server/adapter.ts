@@ -378,6 +378,12 @@ type PiMessageTokenUsage = Pick<
   "inputTokens" | "cachedInputTokens" | "outputTokens"
 >;
 
+interface OpenPiSubagentTask {
+  readonly agent: string;
+  readonly task: string;
+  readonly model: string | null;
+}
+
 interface ActivePiTurn {
   readonly turnInput: ProviderAdapter.ProviderAdapterV2TurnInput;
   readonly providerTurn: OrchestrationV2ProviderTurn;
@@ -537,6 +543,11 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       if (!resolvedLaunchArgs.ok) {
         return yield* protocolError(resolvedLaunchArgs.message);
       }
+      // A relative --session-dir yields a cwd-relative sessionFile; a moved thread must still find it.
+      const stateSessionFile = (stateData: unknown) => {
+        const file = recordString(stateData, "sessionFile");
+        return file === undefined ? undefined : path.resolve(cwd, file);
+      };
       // A workspace handoff restarts Pi in a new cwd, but the session header still names the old one.
       const sessionHeaderNamesCwd = Effect.fnUntraced(function* (sessionFile: string) {
         const header = yield* fileSystem.stream(sessionFile).pipe(
@@ -667,6 +678,8 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       // In-flight tool calls by toolCallId so updates/completions after their turn settles still
       // land on the originating turn item (e.g. backgrounded nested calls via ctx.executeTool).
       const openTools = new Map<string, ActivePiTurn>();
+      // Subagents a `subagent` call showed as running, by call and task key, until they finish.
+      const openSubagentTasks = new Map<string, Map<string, OpenPiSubagentTask>>();
       const hasOutlivedOpenTools = (providerThreadId?: OrchestrationV2ProviderThread["id"]) => {
         const currentTurn = threadState?.activeTurn ?? null;
         for (const toolTurn of openTools.values()) {
@@ -1597,6 +1610,9 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         });
         if (toolName === "subagent") {
           yield* emitSubagentTasks(turn, toolCallId, resultRecord, completed);
+          if (completed) {
+            yield* closeOpenSubagentTasks(turn, toolCallId, status, isError ? outputText : "");
+          }
         }
       });
 
@@ -1623,10 +1639,16 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             !interrupted &&
             ((recordNumber(result, "exitCode") ?? 0) !== 0 || stopReason === "error");
           const outputText = piSubagentOutput(result);
-          yield* emitSubagent(turn, toolCallId, `${recordNumber(result, "step") ?? index}`, {
+          const taskKey = `${recordNumber(result, "step") ?? index}`;
+          const model = recordString(result, "model") ?? null;
+          const open = openSubagentTasks.get(toolCallId) ?? new Map<string, OpenPiSubagentTask>();
+          openSubagentTasks.set(toolCallId, open);
+          if (finished) open.delete(taskKey);
+          else open.set(taskKey, { agent, task, model });
+          yield* emitSubagent(turn, toolCallId, taskKey, {
             agent,
             task,
-            model: recordString(result, "model") ?? null,
+            model,
             status: interrupted
               ? "interrupted"
               : failed
@@ -1652,6 +1674,26 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           });
           const run = latestAsyncSnapshotRuns.find((run) => recordString(run, "id") === asyncId);
           if (run !== undefined) yield* updateAsyncRun(asyncId, tracked, run);
+        }
+      });
+
+      // Pi answers a `subagent` call that throws, such as on a refused provider key, with the
+      // message alone. Without its results the subagents it showed would stay running for good.
+      const closeOpenSubagentTasks = Effect.fnUntraced(function* (
+        turn: ActivePiTurn,
+        toolCallId: string,
+        status: OrchestrationV2Subagent["status"],
+        error: string,
+      ) {
+        const open = openSubagentTasks.get(toolCallId);
+        if (open === undefined) return;
+        openSubagentTasks.delete(toolCallId);
+        for (const [taskKey, task] of open) {
+          yield* emitSubagent(turn, toolCallId, taskKey, {
+            ...task,
+            status,
+            result: error.length > 0 ? error.slice(0, 10_000) : null,
+          });
         }
       });
 
@@ -2329,7 +2371,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
 
       // Extensions can move Pi to another session file (ctx.newSession); resume that one.
       const adoptLiveSessionFile = (state: PiThreadState, stateData: unknown) => {
-        const sessionFile = recordString(stateData, "sessionFile");
+        const sessionFile = stateSessionFile(stateData);
         const previousFile = state.providerThread.nativeThreadRef?.nativeId;
         if (sessionFile === undefined || sessionFile === previousFile) return;
         if (previousFile != null) state.supersededSessionFiles.add(previousFile);
@@ -3193,7 +3235,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               }
             }
             const state = yield* forkConnection.request({ type: "get_state" });
-            const file = recordString(state, "sessionFile");
+            const file = stateSessionFile(state);
             if (file === undefined || file === sourceFile) {
               return yield* protocolError("Pi fork did not create a distinct session file");
             }
@@ -3265,7 +3307,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           const provider = recordString(liveModel, "provider");
           const modelId = recordString(liveModel, "id");
           const thinkingLevel = recordString(live, "thinkingLevel");
-          if (recordString(live, "sessionFile") !== sessionFile) {
+          if (stateSessionFile(live) !== sessionFile) {
             return yield* protocolError("Pi moved to another session file");
           }
           if (provider === undefined || modelId === undefined) {
@@ -3348,7 +3390,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             const now = yield* request({ type: "get_state" });
             const nowModel = recordField(now, "model");
             if (
-              recordString(now, "sessionFile") !== sessionFile ||
+              stateSessionFile(now) !== sessionFile ||
               `${recordString(nowModel, "provider")}/${recordString(nowModel, "id")}` !== modelKey
             ) {
               return yield* protocolError("Pi changed session or model while the copy compacted");
@@ -3356,7 +3398,8 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             handed = true;
             yield* handPreparedCompaction(
               {
-                sessionFile,
+                // The extension compares against Pi's own, possibly cwd-relative, session path.
+                sessionFile: recordString(now, "sessionFile") ?? sessionFile,
                 model: modelKey,
                 leafId,
                 summary,
@@ -3559,12 +3602,12 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             resumeId != null || initialActivationPending
               ? yield* request({ type: "get_state" }, PI_SESSION_TIMEOUT_MS)
               : undefined;
-          const liveSessionFile = recordString(stateData, "sessionFile");
+          const liveSessionFile = stateSessionFile(stateData);
           // Switching replaces the session and reloads extensions, so keep an already attached file.
           const alreadyOnResumeFile =
             resumeId != null &&
             liveSessionFile !== undefined &&
-            path.resolve(cwd, liveSessionFile) === path.resolve(cwd, resumeId);
+            liveSessionFile === path.resolve(cwd, resumeId);
           if (!alreadyOnResumeFile && (resumeId != null || needsNewSession)) {
             if (pendingWake !== null) {
               return yield* protocolError(
@@ -3631,7 +3674,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             appliedThinking = baselineThinking;
           }
           // switch_session accepts a file path, not Pi's display session UUID.
-          const nativeId = recordString(stateData, "sessionFile");
+          const nativeId = stateSessionFile(stateData);
           if (nativeId === undefined) {
             return yield* protocolError("get_state returned no persisted sessionFile", stateData);
           }
@@ -4623,14 +4666,8 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                       switchedSession = false;
                       return yield* protocolError("A Pi extension cancelled the session switch");
                     }
-                    const attached = recordString(
-                      yield* request({ type: "get_state" }),
-                      "sessionFile",
-                    );
-                    if (
-                      attached === undefined ||
-                      path.resolve(cwd, attached) !== path.resolve(cwd, switchedTo)
-                    ) {
+                    const attached = stateSessionFile(yield* request({ type: "get_state" }));
+                    if (attached === undefined || attached !== path.resolve(cwd, switchedTo)) {
                       return yield* protocolError(
                         "Pi rollback did not attach the source session file",
                       );
@@ -4746,7 +4783,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                       }),
                     ),
                   );
-                  const forkSessionFile = recordString(forkState, "sessionFile");
+                  const forkSessionFile = stateSessionFile(forkState);
                   if (forkSessionFile === undefined) {
                     threadState = null;
                     return yield* protocolError("Pi fork did not return a persisted session file");

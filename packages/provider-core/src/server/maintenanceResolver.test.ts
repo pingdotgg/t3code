@@ -1347,6 +1347,42 @@ it.layer(
     }),
   );
 
+  it.effect.skipIf(windowsHost)(
+    "prefers a brew wrapper on PATH only when it owns the keg's prefix",
+    () =>
+      Effect.gen(function* () {
+        const tempDir = yield* makeTempDir("t3-homebrew-wrapper-brew");
+        const kegBrewPath = NodePath.join(tempDir, "bin", "brew");
+        writeExecutable(kegBrewPath);
+        const wrapperDir = NodePath.join(tempDir, "wrapper");
+        const wrapperBrewPath = NodePath.join(wrapperDir, "brew");
+        writeExecutable(wrapperBrewPath);
+        const kegBinary = NodePath.join(tempDir, "Cellar", "package-tool", "1.0.0", "bin", "tool");
+        writeExecutable(kegBinary);
+
+        const resolveWithWrapperPrefix = (wrapperPrefix: string) =>
+          resolveProviderMaintenanceCapabilitiesEffect(packageToolUpdate, {
+            binaryPath: kegBinary,
+            env: { PATH: wrapperDir },
+          }).pipe(
+            Effect.provideService(HostProcess.Platform, "darwin"),
+            Effect.provideService(
+              ChildProcessSpawner.ChildProcessSpawner,
+              stdoutSpawner((command, args) =>
+                args[0] === "--prefix"
+                  ? `${command === wrapperBrewPath ? wrapperPrefix : tempDir}\n`
+                  : "{}",
+              ),
+            ),
+          );
+
+        expect((yield* resolveWithWrapperPrefix(tempDir)).update?.executable).toBe(wrapperBrewPath);
+        expect((yield* resolveWithWrapperPrefix("/elsewhere")).update?.executable).toBe(
+          kegBrewPath,
+        );
+      }),
+  );
+
   it.effect("resolves again after the first read is interrupted", () =>
     Effect.gen(function* () {
       const release = yield* Deferred.make<void>();

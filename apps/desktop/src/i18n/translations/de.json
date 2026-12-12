@@ -1,6 +1,23 @@
 {
   "5303ea4d5e5f7017": "S3 Code konnte nicht gestartet werden",
   "789e14d052dfea44": "Dieses T3-Home ist nicht verfügbar",
+  "a296e790f9a214aa": ["Zu ", ["requestedApp"], " wechseln?"],
+  "0ce4afa127b42905": [
+    "Beim Wechsel wird ",
+    ["runningApp"],
+    " geschlossen. Befehle in lokalen Terminals werden beendet, und laufende Agenten können unterbrochen werden."
+  ],
+  "ca6445ddae9080f7": ["Zu ", ["requestedApp"], " wechseln"],
+  "744985ab3a0d1e4e": "Abbrechen",
+  "a1f25b9eb19f653d": ["Wechsel zu ", ["requestedApp"], " nicht möglich"],
+  "e596d72661bcd5cc": "Prüfe, ob die App noch installiert ist und du sie öffnen darfst.",
+  "bc6141a0927f0417": [
+    "Nach dieser Meldung wird ",
+    ["runningApp"],
+    " geschlossen. Öffne ",
+    ["requestedApp"],
+    " selbst, um fortzufahren."
+  ],
   "8a2c01bd85580979": "Gib die Basis-URL eines laufenden S3 Code-Entwicklungsservers auf diesem Gerät, im LAN oder im Tailnet ein.",
   "be9c862bf6362cf6": "Gib den vollständigen Pfad zu einem Build-Ordner mit index.html ein.",
   "2fcf62b16083c240": "Die Frontend-Einstellung konnte nicht gespeichert werden",
@@ -94,7 +111,6 @@
   "3ed310e69309e79a": "macOS hat S3 Code den Zugriff auf dein Mikrofon verweigert",
   "6cf7e36b171dd1d3": "macOS hat S3 Code den Zugriff auf deine Kamera verweigert",
   "c345d00924a92be1": "Öffnen",
-  "744985ab3a0d1e4e": "Abbrechen",
   "7fbe6d61df6b59b8": ["Diesen ", ["protocol"], "-Link öffnen?"],
   "e2bde7802b0fb8b2": ["Eine Seite im Browser möchte eine andere Anwendung öffnen:\n\n", ["url"]],
   "c4e4ae0b8fe1b147": "Vertrauen und merken",

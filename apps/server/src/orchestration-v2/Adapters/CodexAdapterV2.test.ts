@@ -44,7 +44,7 @@ import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as FileSystem from "effect/FileSystem";
 import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp";
-import { resolveAttachmentPathById } from "../../attachmentStore.ts";
+import { resolveAttachmentPath, resolveAttachmentPathById } from "../../attachmentStore.ts";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
@@ -676,6 +676,7 @@ function codexReplayPreamble(input: {
   readonly nativeTurnId: string;
   readonly prompt: string;
   readonly sentPrompt?: string;
+  readonly attachments?: CodexSchema.V2TurnStartParams["input"];
   readonly effort?: string;
   readonly interactionMode?: "plan" | "default";
   readonly turnPolicy?: Pick<
@@ -781,7 +782,10 @@ function codexReplayPreamble(input: {
         method: "turn/start",
         params: {
           threadId: input.nativeThreadId,
-          input: [{ type: "text", text: input.sentPrompt ?? input.prompt }],
+          input: [
+            { type: "text", text: input.sentPrompt ?? input.prompt },
+            ...(input.attachments ?? []),
+          ],
           cwd: "/workspace",
           model: "gpt-5.4",
           approvalPolicy: "never",
@@ -1464,6 +1468,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     onNotification: (method: string) => Effect.Effect<void> = () => Effect.void,
     models?: CodexAdapterV2.CodexAdapterV2Options["models"],
     backgroundCompaction: Effect.Effect<boolean> = Effect.succeed(false),
+    attachmentsDir?: string,
   ) =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -1531,7 +1536,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         digest: yield* Digest.Digest,
         fileSystem,
         idAllocator,
-        serverConfig,
+        serverConfig: attachmentsDir ? { ...serverConfig, attachmentsDir } : serverConfig,
         continuationRequests: {
           offer: (request) =>
             Effect.sync(() => {
@@ -3579,7 +3584,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
   );
 
   it.effect.each(["before", "during"] as const)(
-    "surfaces a user MCP server that fails to start %s the turn, with a sign-in when it needs one",
+    "keeps MCP startup failures %s the turn out of chat and routes sign-in to the session",
     (timing) =>
       Effect.gen(function* () {
         const nativeThreadId = "mcp-startup-failed-thread";
@@ -3660,6 +3665,14 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           ],
         });
         const harness = yield* makeCodexReplayHarness(transcript);
+        const sessions = yield* McpProviderSessions.McpProviderSessions;
+        if (timing === "before") {
+          // A thread can stay idle after loading. Settings must update without a turn.
+          yield* sessions.startupFailureChanges.pipe(
+            Stream.filter((failures) => failures.length === 2),
+            Stream.runHead,
+          );
+        }
         yield* harness.runtime.startTurn(
           makeCodexTestTurnInput({
             threadId: harness.threadId,
@@ -3675,10 +3688,18 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             ? [[event.turnItem.title, event.turnItem.mcpSignIn?.server ?? null]]
             : [],
         );
-        assert.deepEqual(notices, [
-          ["MCP server example_mcp failed to start", null],
-          ["MCP server login_mcp failed to start", "login_mcp"],
-        ]);
+        assert.deepEqual(notices, []);
+        const failures = yield* sessions.startupFailures;
+        assert.deepEqual(
+          failures.map(({ name, signIn }) => [name, signIn]),
+          [
+            ["example_mcp", undefined],
+            [
+              "login_mcp",
+              { threadId: harness.threadId, providerThreadId: harness.providerThread.id },
+            ],
+          ],
+        );
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
@@ -4534,6 +4555,90 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       );
       assert.equal(harness.terminalEvents()[0]?.status, "completed");
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each([
+    { supportsAudioInput: true, secondWav: false, native: true },
+    { supportsAudioInput: true, secondWav: true, native: false },
+    { supportsAudioInput: undefined, secondWav: false, native: false },
+  ])(
+    "sends native WAV input ($native) with audio support $supportsAudioInput and second WAV $secondWav",
+    ({ supportsAudioInput, secondWav, native }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const attachmentsDir = yield* fs.makeTempDirectoryScoped();
+        const wav = {
+          type: "file",
+          id: "voice",
+          name: "note.WAV",
+          mimeType: "application/octet-stream",
+          sizeBytes: 50 * 1024 * 1024,
+        } as const;
+        const file = {
+          ...wav,
+          id: "other",
+          name: "other.wav",
+          mimeType: "audio/wav",
+          sizeBytes: 46,
+        };
+        const path = resolveAttachmentPath({ attachmentsDir, attachment: wav })!;
+        const other = resolveAttachmentPath({ attachmentsDir, attachment: file })!;
+        // Mono 16-bit PCM. Extend the file with silence without allocating 50 MiB.
+        const header = Buffer.from(
+          "524946460000000057415645666d74201000000001000100803e0000007d0000020010006461746100000000",
+          "hex",
+        );
+        for (const [target, size] of [
+          [path, wav.sizeBytes],
+          [other, file.sizeBytes],
+        ] as const) {
+          header.writeUInt32LE(size - 8, 4);
+          header.writeUInt32LE(size - 44, 40);
+          if (target === other && !secondWav) header.write("WEBP", 8);
+          yield* fs.writeFile(target, header);
+          yield* fs.truncate(target, size);
+        }
+        const harness = yield* makeCodexReplayHarness(
+          makeCodexReplayTranscript({
+            scenario: "codex-wav",
+            entries: codexReplayPreamble({
+              nativeThreadId: "wav-thread",
+              nativeTurnId: "wav-turn",
+              prompt: `[Attached file "note.WAV" is saved at: ${path}]\n\n[Attached file "other.wav" is saved at: ${other}]`,
+              attachments: native ? [{ type: "localAudio", path }] : [],
+            }),
+          }),
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          Effect.succeed([
+            {
+              slug: CODEX_TEST_MODEL_SELECTION.model,
+              name: "Test model",
+              isCustom: false,
+              capabilities: null,
+              supportsAudioInput,
+            },
+          ]),
+          undefined,
+          attachmentsDir,
+        );
+        const turn = makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("wav-attempt"),
+          text: "",
+        });
+        yield* harness.runtime.startTurn({
+          ...turn,
+          message: { ...turn.message, attachments: [wav, file] },
+        });
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   // regression: #45895 with no effort selected, Codex fell back to config.toml's effort (`none`)
@@ -5948,9 +6053,55 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  it.effect("fails a stalled 429 provider retry as a usage limit and stops the Codex turn", () =>
+  const exhaustedAllowance = {
+    limitId: "codex",
+    primary: { usedPercent: 100, resetsAt: 2000100000, windowDurationMins: 300 },
+  };
+  const allowanceResetAt = "2033-05-19T07:20:00.000Z";
+  it.effect.each([
+    { name: "account-unavailable", account: null, expectedClass: "provider_error" },
+    {
+      name: "expired-snapshot",
+      account: null,
+      snapshot: {
+        ...exhaustedAllowance,
+        primary: { ...exhaustedAllowance.primary, resetsAt: 300 },
+      },
+      expectedClass: "provider_error",
+    },
+    {
+      name: "exhausted-account",
+      account: exhaustedAllowance,
+      expectedClass: "usage_limit",
+      resetAt: allowanceResetAt,
+    },
+    {
+      name: "quota-message",
+      details: "You’ve hit your usage limit. Try again at Nov 11th, 2033 3:37 PM.",
+      expectedClass: "usage_limit",
+      resetAt: DateTime.formatIso(
+        DateTime.makeZonedUnsafe(
+          { year: 2033, month: 11, day: 11, hour: 15, minute: 38 },
+          { timeZone: DateTime.zoneMakeLocal(), adjustForTimeZone: true },
+        ),
+      ),
+    },
+    {
+      name: "retry-exhaustion",
+      account: null,
+      code: "responseTooManyFailedAttempts",
+      expectedClass: "usage_limit",
+    },
+  ] as const)("stops a stalled 429 retry ($name)", (testCase) =>
     Effect.gen(function* () {
-      const scenario = "codex-provider-retry-stall";
+      const scenario = `codex-provider-retry-stall-${testCase.name}`;
+      const code = "code" in testCase ? testCase.code : "responseStreamDisconnected";
+      const details =
+        "details" in testCase
+          ? testCase.details
+          : "exceeded retry limit, last status: 429 Too Many Requests";
+      const readsAccount = "account" in testCase;
+      const interruptId = readsAccount ? 5 : 4;
       const nativeThreadId = `native-${scenario}-thread`;
       const nativeTurnId = `native-${scenario}-turn`;
       const retryNotice = (attempt: number) => ({
@@ -5964,8 +6115,8 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             willRetry: true,
             error: {
               message: `Reconnecting... ${attempt}/5`,
-              additionalDetails: "exceeded retry limit, last status: 429 Too Many Requests",
-              codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: 429 } },
+              additionalDetails: details,
+              codexErrorInfo: { [code]: { httpStatusCode: 429 } },
             },
           },
         },
@@ -5975,18 +6126,46 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         entries: [
           ...codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt: "Continue." }),
           retryNotice(1),
+          ...("snapshot" in testCase
+            ? [
+                {
+                  type: "emit_inbound" as const,
+                  label: "account/rateLimits/updated",
+                  frame: {
+                    method: "account/rateLimits/updated",
+                    params: { rateLimits: testCase.snapshot },
+                  },
+                },
+              ]
+            : []),
           // A later notice in the same retry window must not push the deadline back.
           { ...retryNotice(2), afterMs: 5 * 60 * 1000 },
+          ...(readsAccount
+            ? [
+                {
+                  type: "expect_outbound" as const,
+                  label: "account/rateLimits/read",
+                  frame: { id: 4, method: "account/rateLimits/read", params: null },
+                },
+                {
+                  type: "emit_inbound" as const,
+                  label: "account/rateLimits/read",
+                  frame: testCase.account
+                    ? { id: 4, result: { rateLimits: testCase.account } }
+                    : { id: 4, error: { code: -32600, message: "Not signed in." } },
+                },
+              ]
+            : []),
           {
             type: "expect_outbound",
             label: "turn/interrupt",
             frame: {
-              id: 4,
+              id: interruptId,
               method: "turn/interrupt",
               params: { threadId: nativeThreadId, turnId: nativeTurnId },
             },
           },
-          { type: "emit_inbound", label: "turn/interrupt", frame: { id: 4, result: {} } },
+          { type: "emit_inbound", label: "turn/interrupt", frame: { id: interruptId, result: {} } },
           {
             type: "emit_inbound",
             label: "turn/completed",
@@ -6002,14 +6181,18 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       });
       const retryShown = yield* Deferred.make<void>();
       const interruptSent = yield* Deferred.make<void>();
+      const accountRead = yield* Deferred.make<void>();
       const harness = yield* makeCodexReplayHarness(
         transcript,
         (event) =>
           event.type === "turn_item.updated" && event.turnItem.type === "error"
             ? Deferred.succeed(retryShown, undefined)
             : Effect.void,
-        (method) =>
-          method === "turn/interrupt" ? Deferred.succeed(interruptSent, undefined) : Effect.void,
+        (method) => {
+          if (method === "turn/interrupt") return Deferred.succeed(interruptSent, undefined);
+          if (method === "account/rateLimits/read") return Deferred.succeed(accountRead, undefined);
+          return Effect.void;
+        },
       );
       yield* harness.runtime.startTurn(
         makeCodexTestTurnInput({
@@ -6026,14 +6209,22 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       yield* TestClock.adjust("1 minute");
       yield* harness.firstTerminal;
       yield* Deferred.await(interruptSent);
+      assert.equal(yield* Deferred.isDone(accountRead), readsAccount);
       const terminal = harness.terminalEvents()[0];
       assert.equal(terminal?.status, "failed");
       if (terminal?.status !== "failed") return;
-      assert.equal(terminal.failure.class, "usage_limit");
-      assert.equal(terminal.failure.code, "responseStreamDisconnected");
+      assert.equal(
+        terminal.failure.resetAt ?? null,
+        "resetAt" in testCase ? testCase.resetAt : null,
+      );
+      assert.equal(terminal.failure.class, testCase.expectedClass);
+      assert.equal(terminal.failure.retryable, false);
+      assert.equal(terminal.failure.code, code);
       assert.equal(
         terminal.failure.message,
-        "exceeded retry limit, last status: 429 Too Many Requests",
+        testCase.expectedClass === "usage_limit"
+          ? details
+          : `The provider rate-limited the request and the retry timed out.\n${details}`,
       );
       assert.equal(terminal.retry?.attempt, 2);
       assert.equal(terminal.threadDisposition, "reusable");

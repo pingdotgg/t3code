@@ -1,6 +1,23 @@
 {
   "5303ea4d5e5f7017": "Échec du démarrage de S3 Code",
   "789e14d052dfea44": "Ce home S3 n’est pas disponible",
+  "a296e790f9a214aa": ["Passer à ", ["requestedApp"], " ?"],
+  "0ce4afa127b42905": [
+    "Le changement fermera ",
+    ["runningApp"],
+    ". Les commandes des terminaux locaux s’arrêteront et les agents en cours d’exécution pourraient être interrompus."
+  ],
+  "ca6445ddae9080f7": ["Passer à ", ["requestedApp"]],
+  "744985ab3a0d1e4e": "Annuler",
+  "a1f25b9eb19f653d": ["Impossible de passer à ", ["requestedApp"]],
+  "e596d72661bcd5cc": "Vérifiez que l’application est toujours installée et que vous avez l’autorisation de l’ouvrir.",
+  "bc6141a0927f0417": [
+    "Après ce message, ",
+    ["runningApp"],
+    " se fermera. Ouvrez ",
+    ["requestedApp"],
+    " vous-même pour continuer."
+  ],
   "8a2c01bd85580979": "Saisissez l’URL racine d’un serveur de développement S3 Code actif sur cet appareil, votre réseau local ou votre tailnet.",
   "be9c862bf6362cf6": "Saisissez le chemin complet du dossier de compilation contenant index.html.",
   "2fcf62b16083c240": "Impossible d’enregistrer le choix de l’interface",
@@ -96,7 +113,6 @@
   "3ed310e69309e79a": "macOS a empêché S3 Code d’utiliser votre micro",
   "6cf7e36b171dd1d3": "macOS a empêché S3 Code d’utiliser votre caméra",
   "c345d00924a92be1": "Ouvrir",
-  "744985ab3a0d1e4e": "Annuler",
   "7fbe6d61df6b59b8": ["Ouvrir ce lien ", ["protocol"], " ?"],
   "e2bde7802b0fb8b2": ["Une page du navigateur veut ouvrir une autre application :\n\n", ["url"]],
   "c4e4ae0b8fe1b147": "Faire confiance et mémoriser",

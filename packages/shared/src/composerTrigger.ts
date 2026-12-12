@@ -232,6 +232,14 @@ export function detectComposerTrigger(
   return detectMultiWordAtTrigger(text, cursor, wsCheck);
 }
 
+/** Sending trims the message, so a trigger after only whitespace still starts it. */
+export function isTriggerAtPromptStart(
+  text: string,
+  trigger: Pick<ComposerTrigger, "rangeStart">,
+): boolean {
+  return text.slice(0, trigger.rangeStart).trim() === "";
+}
+
 export function replaceTextRange(
   text: string,
   rangeStart: number,

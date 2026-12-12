@@ -1,6 +1,23 @@
 {
   "5303ea4d5e5f7017": "S3 Code kunde inte starta",
   "789e14d052dfea44": "Den här T3-hemkatalogen är inte tillgänglig",
+  "a296e790f9a214aa": ["Byt till ", ["requestedApp"], "?"],
+  "0ce4afa127b42905": [
+    "Vid bytet stängs ",
+    ["runningApp"],
+    ". Kommandon i lokala terminaler stoppas, och agenter som körs kan avbrytas."
+  ],
+  "ca6445ddae9080f7": ["Byt till ", ["requestedApp"]],
+  "744985ab3a0d1e4e": "Avbryt",
+  "a1f25b9eb19f653d": ["Det går inte att byta till ", ["requestedApp"]],
+  "e596d72661bcd5cc": "Kontrollera att appen fortfarande är installerad och att du har behörighet att öppna den.",
+  "bc6141a0927f0417": [
+    "Efter det här meddelandet stängs ",
+    ["runningApp"],
+    ". Öppna ",
+    ["requestedApp"],
+    " själv för att fortsätta."
+  ],
   "8a2c01bd85580979": "Ange rotadressen till en aktiv S3 Code-utvecklingsserver på den här enheten, i ditt lokala nätverk eller i ditt tailnet.",
   "be9c862bf6362cf6": "Ange hela sökvägen till en byggmapp med index.html.",
   "2fcf62b16083c240": "Det gick inte att spara valet av gränssnitt",
@@ -96,7 +113,6 @@
   "3ed310e69309e79a": "macOS har blockerat S3 Code från att använda din mikrofon",
   "6cf7e36b171dd1d3": "macOS har blockerat S3 Code från att använda din kamera",
   "c345d00924a92be1": "Öppna",
-  "744985ab3a0d1e4e": "Avbryt",
   "7fbe6d61df6b59b8": ["Öppna den här ", ["protocol"], "-länken?"],
   "e2bde7802b0fb8b2": ["En sida i webbläsaren vill öppna ett annat program:\n\n", ["url"]],
   "c4e4ae0b8fe1b147": "Lita på och kom ihåg",
