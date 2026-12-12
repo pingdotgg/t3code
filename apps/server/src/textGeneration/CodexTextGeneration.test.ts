@@ -568,6 +568,7 @@ const PRIMARY_STATES = [
   "pending",
   "exhausted",
   "exhausted model, fallback disabled for project",
+  "exhausted, fallback fails transiently",
   "rate limited during generation",
   "rate limited, slow fallback",
   "not installed",
@@ -712,6 +713,12 @@ it.effect.each(PRIMARY_STATES)("text generation provider selection: %s", (primar
                   detail: "Rate limited.",
                 });
               }
+              if (primaryState === "exhausted, fallback fails transiently") {
+                return yield* new TextGenerationError({
+                  operation: "generateThreadTitle",
+                  detail: "Invalid structured output.",
+                });
+              }
               return { title: "Generated title" };
             }),
         }),
@@ -776,6 +783,15 @@ it.effect.each(PRIMARY_STATES)("text generation provider selection: %s", (primar
         projectId,
       })
       .pipe(Effect.exit);
+    if (primaryState === "exhausted, fallback fails transiently") {
+      // The fallback's own error stays retryable for title regeneration.
+      expect(Exit.isFailure(generated)).toBe(true);
+      const error = Exit.isFailure(generated) ? Cause.squash(generated.cause) : undefined;
+      expect(error).toMatchObject({ detail: "Invalid structured output." });
+      expect(error).not.toHaveProperty("reason");
+      expect(calls).toEqual([threadDefault]);
+      return;
+    }
     if (primaryState === "disabled, fallback disabled for project") {
       expect(Exit.isFailure(generated)).toBe(true);
       expect(calls).toEqual([]);

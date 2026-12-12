@@ -49,7 +49,6 @@ import {
   flattenTemporaryWorktreeBranchName,
   formatGeneratedBranchName,
   isTemporaryWorktreeBranch,
-  sanitizeBranchFragment,
 } from "@t3tools/shared/git";
 
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
@@ -140,13 +139,7 @@ export interface ThreadLaunchInput {
 
 type PreparationInput = Pick<
   ThreadLaunchInput,
-  | "commandId"
-  | "projectId"
-  | "workspaceStrategy"
-  | "initialMessage"
-  | "linkOrigin"
-  | "title"
-  | "titleRenamed"
+  "commandId" | "projectId" | "workspaceStrategy" | "initialMessage" | "linkOrigin"
 > & {
   readonly reusedWorktree?: { readonly baseRef: string };
   /** Set when an agent asked for this run, with the thread it asked from if it has one. */
@@ -747,16 +740,12 @@ const make = Effect.gen(function* () {
               })),
               Effect.catchIf(
                 (error) => error.reason === "usage_limit",
-                () => {
-                  // Branch names can be published. Never copy a first-message title into Git.
-                  const slug = input.titleRenamed
-                    ? sanitizeBranchFragment(input.title)
-                    : `task-${temporaryBranch.slice(-8)}`;
-                  return Effect.succeed({
-                    branch: formatGeneratedBranchName(slug, naming),
+                // Branch names can be published, and titles may come from the prompt.
+                () =>
+                  Effect.succeed({
+                    branch: formatGeneratedBranchName(`task-${temporaryBranch.slice(-8)}`, naming),
                     exactName: false,
-                  });
-                },
+                  }),
               ),
             );
         },
@@ -1954,8 +1943,6 @@ const make = Effect.gen(function* () {
       {
         commandId: input.commandId,
         projectId: thread.projectId,
-        title: thread.title,
-        titleRenamed: thread.titleRenamed === true,
         workspaceStrategy: reuse?.strategy ?? workspacePreparation,
         ...(thread.linkOrigin === undefined ? {} : { linkOrigin: thread.linkOrigin }),
         ...askedByAgent(thread, message),

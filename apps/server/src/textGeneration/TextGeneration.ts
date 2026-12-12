@@ -179,15 +179,6 @@ export const make = Effect.gen(function* () {
         Effect.mapError(() => error),
       );
     });
-    if (exhausted && namingTimeout !== undefined) {
-      return yield* afterLimit(
-        new TextGenerationError({
-          operation,
-          reason: "usage_limit",
-          detail: "The text generation model reached its usage limit.",
-        }),
-      );
-    }
     if (unusable || exhausted) {
       selection = (yield* findFallback(selection, true)) ?? selection;
     }

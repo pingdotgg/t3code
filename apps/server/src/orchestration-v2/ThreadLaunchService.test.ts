@@ -1178,8 +1178,9 @@ it.effect(
           message,
           workspace: { type: "worktree", baseRef: "main" },
         }),
+        // Scheduled tasks without a title take the prompt's first line as a renamed title.
         title: message,
-        generateTitle: true,
+        titleRenamed: true,
       });
       const projection = yield* preparationSettled(launched.threadId);
       assert.match(projection.thread.branch!, /^team\/task-[0-9a-f]{8}$/);
