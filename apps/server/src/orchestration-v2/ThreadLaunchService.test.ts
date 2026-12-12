@@ -1183,6 +1183,88 @@ it.effect("renames a temporary branch with a configured prefix when generation s
   }).pipe(Effect.provide(harness.layer));
 });
 
+it.effect("renames a temporary branch when naming outlasts its timeout only during checkout", () =>
+  Effect.gen(function* () {
+    const checkoutStarted = yield* Deferred.make<void>();
+    const finishCheckout = yield* Deferred.make<void>();
+    const namingStarted = yield* Deferred.make<void>();
+    const finishNaming = yield* Deferred.make<void>();
+    const harness = makeHarness({
+      createWorktree: (input) =>
+        Deferred.succeed(checkoutStarted, undefined).pipe(
+          Effect.andThen(Deferred.await(finishCheckout)),
+          Effect.as({
+            worktree: {
+              path: "/repo-worktrees/feature",
+              refName: input.newRefName,
+              headSha: "abc",
+            },
+          } as never),
+        ),
+      generateBranchName: () =>
+        Deferred.succeed(namingStarted, undefined).pipe(
+          Effect.andThen(Deferred.await(finishNaming)),
+          Effect.as({ branch: "fix-parser" }),
+        ),
+    });
+    yield* Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const launched = yield* launches.launch(
+        launchInput({
+          command: "slow-checkout-naming",
+          thread: "slow-checkout-naming-thread",
+          message: "Fix the parser",
+          workspace: { type: "worktree", baseRef: "main" },
+        }),
+      );
+      yield* Deferred.await(checkoutStarted);
+      yield* Deferred.await(namingStarted);
+      yield* TestClock.adjust(Duration.seconds(21));
+      yield* Deferred.succeed(finishNaming, undefined);
+      yield* Deferred.succeed(finishCheckout, undefined);
+      const projection = yield* preparationSettled(launched.threadId);
+      assert.isFalse(
+        projection.turnItems.some(
+          (item) => item.type === "system_notice" && item.title === "Branch not renamed",
+        ),
+      );
+      assert.equal(projection.thread.branch, "fix-parser");
+      assert.equal(harness.renameBranch.mock.calls.length, 1);
+    }).pipe(Effect.provide(harness.layer));
+  }),
+);
+
+it.effect("keeps the temporary branch when naming outlasts its timeout after checkout", () =>
+  Effect.gen(function* () {
+    const namingStarted = yield* Deferred.make<void>();
+    const harness = makeHarness({
+      generateBranchName: () =>
+        Deferred.succeed(namingStarted, undefined).pipe(Effect.andThen(Effect.never)),
+    });
+    yield* Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const launched = yield* launches.launch(
+        launchInput({
+          command: "naming-timeout",
+          thread: "naming-timeout-thread",
+          message: "Fix the parser",
+          workspace: { type: "worktree", baseRef: "main" },
+        }),
+      );
+      yield* Deferred.await(namingStarted);
+      yield* TestClock.adjust(Duration.seconds(21));
+      const projection = yield* preparationSettled(launched.threadId);
+      assert.isTrue(
+        projection.turnItems.some(
+          (item) => item.type === "system_notice" && item.title === "Branch not renamed",
+        ),
+      );
+      assert.match(projection.thread.branch!, /^t3\/[0-9a-f]{8}$/);
+      assert.equal(harness.renameBranch.mock.calls.length, 0);
+    }).pipe(Effect.provide(harness.layer));
+  }),
+);
+
 function scheduledTaskInput(id: string, targetProjectId: ProjectId) {
   return {
     id: ScheduledTaskId.make(id),
