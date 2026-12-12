@@ -72,6 +72,8 @@ const layerTest = (input: {
   readonly existingPaths?: ReadonlyArray<string>;
   readonly revealInDesktopApp?: (path: string) => boolean;
   readonly openFolder?: (path: string) => WindowsShellOpen.WindowsFolderOpenResult;
+  // Hide host installs such as /usr/bin/idea from discovery.
+  readonly fixtureRoot?: string;
 }) => {
   const layerSpawner = Layer.succeed(
     ChildProcessSpawner.ChildProcessSpawner,
@@ -116,6 +118,10 @@ const layerTest = (input: {
                 input.existingPaths?.includes(path)
                   ? Effect.succeed(true)
                   : fileSystem.exists(path),
+              stat: (path: string) =>
+                input.fixtureRoot === undefined || path.startsWith(input.fixtureRoot)
+                  ? fileSystem.stat(path)
+                  : fileSystem.stat(`${input.fixtureRoot}/missing`),
             })),
           ).pipe(Layer.provide(NodeServices.layer)),
         ),
@@ -1064,6 +1070,64 @@ it.effect.skipIf(windowsHost)("opens the macOS Kiro launcher on PATH without ide
       [router, ["ide", ...open]],
     ]);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect.skipIf(windowsHost)(
+  "offers and opens IntelliJ IDEA's idea.sh launcher on Linux PATH",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-idea-sh-" });
+      const bin = path.join(home, "IntelliJ IDEA 2023.3/bin");
+      yield* fs.makeDirectory(bin, { recursive: true });
+      yield* fs.writeFileString(path.join(bin, "idea.sh"), "#!/bin/sh\n");
+      yield* fs.chmod(path.join(bin, "idea.sh"), 0o755);
+      const file = path.join(home, "File With Spaces.java");
+      yield* fs.writeFileString(file, "class A {}\n");
+      const env = { HOME: home, PATH: bin, DISPLAY: ":0" };
+
+      const spawned: ChildProcess.StandardCommand[] = [];
+      const editors = yield* Effect.gen(function* () {
+        const launcher = yield* ExternalLauncher.ExternalLauncher;
+        yield* launcher.launchEditor({ editor: "idea", cwd: file, position: { line: 42 } });
+        return yield* launcher.resolveAvailableEditors();
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            platform: "linux",
+            env,
+            fixtureRoot: home,
+            onSpawn: (command) => spawned.push(command),
+          }),
+        ),
+        Effect.provideService(HostProcess.Environment, env),
+      );
+
+      assert.include(editors, "idea");
+      assert.deepEqual(
+        spawned.map(({ command, args }) => [command, ...args]),
+        [["idea.sh", "--line", "42", file]],
+      );
+
+      // A numbered Toolbox launcher keeps opening the Toolbox install, as before.
+      const toolbox = path.join(home, ".local/share/JetBrains/Toolbox/scripts");
+      yield* fs.makeDirectory(toolbox, { recursive: true });
+      yield* fs.writeFileString(path.join(toolbox, "idea2"), "#!/bin/sh\n");
+      yield* fs.chmod(path.join(toolbox, "idea2"), 0o755);
+      const idea = EDITORS.find((editor) => editor.id === "idea")!;
+      const resolved = yield* resolveEditorCommand(idea, env).pipe(
+        Effect.provideService(HostProcess.Platform, "linux"),
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          stat: (f) => fs.stat(f.startsWith(home) ? f : path.join(home, "missing")),
+        }),
+      );
+      assert.deepEqual(
+        resolved,
+        Option.some({ command: path.join(toolbox, "idea2"), baseArgs: [] }),
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 it.effect(
