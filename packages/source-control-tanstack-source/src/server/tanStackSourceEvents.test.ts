@@ -20,4 +20,16 @@ describe("frameReader", () => {
     expect(lines.map(read)).toEqual([false, false, false, false, false, false, false, true]);
     expect(cursor.lastEventId).toBe("136");
   });
+
+  it("keeps the last complete frame's id when a stream ends mid-frame", () => {
+    const cursor = { lastEventId: undefined as string | undefined };
+    const read = frameReader(cursor);
+    expect(["id: 135", "", "id: 136", "event: item"].map(read)).toEqual([
+      false,
+      false,
+      false,
+      false,
+    ]);
+    expect(cursor.lastEventId).toBe("135");
+  });
 });
