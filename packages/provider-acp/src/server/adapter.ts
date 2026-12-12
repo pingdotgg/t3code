@@ -492,6 +492,11 @@ export interface AcpAdapterV2Flavor {
     sessionId: string,
     turnStart?: AcpPromptOutcomeCheck,
   ) => Effect.Effect<AcpPromptOutcomeCheck>;
+  /**
+   * A turn whose agent replied without calling a tool and ended cleanly: a returned prompt
+   * carries the turn on once, for agents that stop after announcing work they never started.
+   */
+  readonly continuePlanOnlyReply?: (reply: string) => string | undefined;
   readonly requiresSignIn?: (cause: unknown) => boolean;
   /**
    * Runs before attachment paths, T3 instructions and native slash-command detection,
@@ -2182,6 +2187,8 @@ interface ActiveAcpTurn {
   promptSequence: number;
   /** The turn already resent a prompt after a resumable outcome failure. */
   outcomeResumed: boolean;
+  /** The turn already carried on past a reply that only announced its work. */
+  planOnlyReplyContinued: boolean;
   /** Clock millis just before `session/prompt` was handed to the runtime. */
   promptSentAt: number | null;
   /** Completed when an update after dispatch matches `cancelAfterPromptStarts.isStart`. */
@@ -11803,6 +11810,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 }
               | undefined;
             readonly compactSession: AcpAdapterV2Flavor["compactSession"];
+            /** An automatic prompt that fails before this resolves leaves its turn completed. */
+            readonly completesIfUndispatched?: Deferred.Deferred<void>;
           },
         ): Effect.Effect<void> => {
           const sequence = ++context.promptSequence;
@@ -11949,6 +11958,48 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     );
                     return;
                   }
+                  const continuation =
+                    hiddenFailure === undefined &&
+                    result.stopReason === "end_turn" &&
+                    steersWithPrompt &&
+                    !context.interrupted &&
+                    !context.planOnlyReplyContinued &&
+                    context.tools.size === 0 &&
+                    context.subagents.size === 0 &&
+                    context.pendingPromptSteers.length === 0
+                      ? flavor.continuePlanOnlyReply?.(
+                          [...context.closingAssistantSegments, context.assistant.current]
+                            .flatMap((segment) => (segment === null ? [] : [segment.text]))
+                            .join("\n\n"),
+                        )
+                      : undefined;
+                  if (continuation !== undefined) {
+                    context.planOnlyReplyContinued = true;
+                    yield* steerWithPrompt(
+                      {
+                        threadId: context.input.threadId,
+                        runId: context.input.runId,
+                        providerThread: context.input.providerThread,
+                        providerTurnId: context.providerTurnId,
+                        message: { ...context.input.message, text: continuation, attachments: [] },
+                      },
+                      false,
+                      sequence,
+                    ).pipe(
+                      Effect.catchCause(() =>
+                        runRuntimeCallbackAtGeneration(
+                          settle.generation,
+                          Effect.suspend(() =>
+                            context.finalized || context.interrupted
+                              ? Effect.void
+                              : finalizeTurn(context, "completed"),
+                          ),
+                        ),
+                      ),
+                      Effect.forkIn(sessionScope),
+                    );
+                    return;
+                  }
                   if (hiddenFailure !== undefined) {
                     yield* requireRuntimeRestart;
                   }
@@ -12072,6 +12123,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       flavor.restartRuntimeAfterPromptError?.(failure) === true)
                   ) {
                     yield* requireRuntimeRestart;
+                  }
+                  if (
+                    !interrupted &&
+                    settle.completesIfUndispatched !== undefined &&
+                    !(yield* Deferred.isDone(settle.completesIfUndispatched))
+                  ) {
+                    yield* finalizeTurn(context, "completed");
+                    return;
                   }
                   // An agent that answered with an error may still finish tools it started,
                   // never pending ones; any other failure means its process or pipe is gone.
@@ -12346,6 +12405,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               foregroundIdle: yield* Deferred.make<void>(),
               promptSequence: 0,
               outcomeResumed: false,
+              planOnlyReplyContinued: false,
               promptSentAt: null,
               promptStarted,
               promptUsage: undefined,
@@ -12627,6 +12687,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const steerWithPrompt = Effect.fn("AcpAdapterV2.steerWithPrompt")(function* (
           turnInput: ProviderAdapter.ProviderAdapterV2SteerInput,
           trackSteer = true,
+          /** Sends an automatic prompt only while the prompt it follows is still the latest. */
+          automaticAfterPrompt?: number,
         ) {
           const isNativeSlashCommand = turnInput.message.text.trimStart().startsWith("/");
           const text = yield* providerMessageTextWithAttachmentPaths({
@@ -12652,6 +12714,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   driver,
                   detail: `Provider turn ${turnInput.providerTurnId} is not active and cannot be steered.`,
                 });
+              }
+              if (
+                automaticAfterPrompt !== undefined &&
+                (context.promptSequence !== automaticAfterPrompt ||
+                  context.pendingPromptSteers.length > 0)
+              ) {
+                return "skipped" as const;
               }
               const generation = yield* Ref.get(runtimeCallbackGeneration);
               const checkPromptOutcome =
@@ -12879,6 +12948,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       promptParts: null,
                       appContext: steerAppContext,
                       compactSession: undefined,
+                      ...(automaticAfterPrompt === undefined
+                        ? {}
+                        : { completesIfUndispatched: dispatched }),
                     },
                   ).pipe(Effect.forkIn(sessionScope));
                   yield* Deferred.succeed(released, undefined);
@@ -12916,6 +12988,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               );
             }),
           );
+          if (dispatch === "skipped") return;
           if (dispatch === undefined || !(yield* Fiber.join(dispatch))) {
             return yield* new ProviderAdapter.ProviderAdapterProtocolError({
               driver,
