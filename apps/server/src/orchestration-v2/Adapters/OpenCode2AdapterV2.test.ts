@@ -680,33 +680,67 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
     }),
   );
 
-  // regression: #29289 Claude weekly limits through claude-agent lost their usage-limit reset
-  it.effect(
-    "classifies a Claude weekly limit as a usage limit that resets at its reported time",
-    () =>
-      Effect.gen(function* () {
-        const message =
-          "You've hit your weekly limit · resets 9pm (Europe/Paris) Resets at 2026-11-02T20:00:00.000Z.";
-        const { runtime, thread } = yield* resumed([
-          out("session.prompt", { sessionID: SESSION, text: "<any>" }),
-          promptAccepted,
-          event("session.execution.failed", {
-            sessionID: SESSION,
-            error: { type: "provider.unknown", message },
-          }),
-        ]);
-        const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
-        yield* runtime.startTurn(turnInput(thread));
-        const ended = yield* Fiber.join(terminal);
-        assert.equal(ended?.status, "failed");
-        assert.deepEqual(ended?.failure, {
-          class: "usage_limit",
-          code: "provider.unknown",
-          message,
-          retryable: null,
-          resetAt: "2026-11-02T20:00:00.000Z",
-        });
-      }),
+  it.effect.each([
+    {
+      name: "ISO reset time",
+      message:
+        "You've hit your weekly limit · resets 9pm (Europe/Paris) Resets at 2026-11-02T20:00:00.000Z.",
+      resetAt: "2026-11-02T20:00:00.000Z",
+    },
+    {
+      name: "localized reset time with GMT offset",
+      message:
+        "You've hit your weekly limit · resets Dec 14, 9pm (Europe/Paris) Resets at 12/14/2026, 9:00:00 PM GMT+1.",
+      resetAt: "2026-12-14T20:00:00.000Z",
+    },
+    {
+      name: "localized reset time on a UTC host",
+      message: "You've hit your weekly limit · Resets at 12/14/2026, 8:00:00 PM UTC.",
+      resetAt: "2026-12-14T20:00:00.000Z",
+    },
+    {
+      name: "localized midnight reset crossing the UTC date boundary",
+      message:
+        "You've hit your 5-hour limit · resets 12:20am (Europe/Paris) Resets at 12/10/2026, 12:20:00 AM GMT+1.",
+      resetAt: "2026-12-09T23:20:00.000Z",
+    },
+    {
+      name: "localized noon reset with a fractional GMT offset",
+      message: "You've hit your weekly limit · Resets at 12/14/2026, 12:00:00 PM GMT-3:30.",
+      resetAt: "2026-12-14T15:30:00.000Z",
+    },
+    {
+      name: "only a human-readable reset hint",
+      message: "You've hit your weekly limit · resets Dec 14, 9pm (Europe/Paris)",
+      resetAt: null,
+    },
+    {
+      name: "an impossible calendar date",
+      message: "You've hit your weekly limit · Resets at 2/30/2026, 9:00:00 PM GMT+1.",
+      resetAt: null,
+    },
+  ])("classifies a Claude limit with $name", ({ message, resetAt }) =>
+    Effect.gen(function* () {
+      const { runtime, thread } = yield* resumed([
+        out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+        promptAccepted,
+        event("session.execution.failed", {
+          sessionID: SESSION,
+          error: { type: "provider.unknown", message },
+        }),
+      ]);
+      const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+      yield* runtime.startTurn(turnInput(thread));
+      const ended = yield* Fiber.join(terminal);
+      assert.equal(ended?.status, "failed");
+      assert.deepEqual(ended?.failure, {
+        class: "usage_limit",
+        code: "provider.unknown",
+        message,
+        retryable: null,
+        ...(resetAt === null ? {} : { resetAt }),
+      });
+    }),
   );
 
   it.effect("ends the turn when its terminal event is one this build cannot decode", () =>

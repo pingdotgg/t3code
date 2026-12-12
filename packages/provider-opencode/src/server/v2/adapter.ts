@@ -684,8 +684,45 @@ const isWakeTurn = (turn: OrchestrationV2ProviderTurn) =>
 // OpenCode's claude-agent reports a spent Claude plan as provider.unknown with Claude's own text.
 const claudeUsageLimit = (message: string | undefined) =>
   message !== undefined && /^You've hit your [^\n·]*\blimit\b/.test(message)
-    ? { resetAt: /\bResets at (\d{4}-\d\d-\d\dT[\d:.]+Z)\.?\s*$/.exec(message)?.[1] ?? null }
+    ? { resetAt: claudeUsageLimitResetAt(message) }
     : undefined;
+
+function claudeUsageLimitResetAt(message: string): string | null {
+  const iso = /\bResets at (\d{4}-\d\d-\d\dT[\d:.]+Z)\.?\s*$/.exec(message)?.[1];
+  if (iso !== undefined) return iso;
+
+  // OpenCode 2.4.4+ localizes this suffix. Only recognize the en-US layout with
+  // a UTC or GMT zone so the T3 server's locale and timezone cannot change the reset.
+  const localized =
+    /\bResets at (\d{1,2})\/(\d{1,2})\/(\d{4}), (0?[1-9]|1[0-2]):([0-5]\d):([0-5]\d) ([AP]M) (?:UTC|GMT(?:([+-])(0?\d|1[0-4])(?::([0-5]\d))?)?)\.?\s*$/.exec(
+      message,
+    );
+  if (localized === null) return null;
+
+  const [
+    ,
+    month,
+    day,
+    year,
+    hours,
+    minutes,
+    seconds,
+    period,
+    offsetSign,
+    offsetHours,
+    offsetMinutes,
+  ] = localized;
+  const date = `${year}-${month!.padStart(2, "0")}-${day!.padStart(2, "0")}`;
+  const parsedDate = DateTime.make(date);
+  if (Option.isNone(parsedDate) || DateTime.formatIsoDate(parsedDate.value) !== date) return null;
+
+  const hour24 = (Number(hours) % 12) + (period === "PM" ? 12 : 0);
+  const offset =
+    offsetSign === undefined
+      ? "Z"
+      : `${offsetSign}${offsetHours!.padStart(2, "0")}:${offsetMinutes ?? "00"}`;
+  return `${date}T${String(hour24).padStart(2, "0")}:${minutes}:${seconds}${offset}`;
+}
 
 // OpenCode types an empty balance as provider.quota too, but it answers
 // that with HTTP 402 and it never resets. Usage windows and budgets are 429.
