@@ -1466,31 +1466,28 @@ function neutralizeInheritedHistory(history: string, maxLines: number, maxBytes:
 const FOCUS_REPORTS = /^(?:\u001b\[[IO])+$/u;
 const SUBMITTED_LINE = /[\r\n\u0003]$/u;
 const ZLE_REDRAW = "\r\u001b[0m\u001b[27m\u001b[24m\u001b[J";
+const BRACKETED_PASTE_ON = "\u001b[?2004h";
 
 /**
  * Where the prompt of an idle shell starts in the history it wrote, or the end of the history
- * when the shell is not waiting at one. The prompt cannot start before the last submitted line.
+ * when that cannot be established. The prompt cannot start before the last submitted line.
  */
 export function idlePromptStart(history: string, outputSinceSubmit: number): number {
   const floor = Math.max(0, history.length - outputSinceSubmit);
   const tail = history.slice(floor);
-  // A line editor enables bracketed paste while it waits and disables it when a
-  // line is accepted, so a builtin reading input is not idle.
-  const lineEditor = tail.lastIndexOf("\u001b[?2004h");
-  if (tail.lastIndexOf("\u001b[?2004l") > lineEditor) return history.length;
-  if (lineEditor >= 0) {
-    // Readline enables it right before a prompt of any height, after output that may
-    // share the prompt's row. ZLE enables it after a prompt it began with a redraw.
-    const redraw = tail.lastIndexOf(ZLE_REDRAW, lineEditor);
-    return floor + (redraw < 0 ? lineEditor : redraw);
+  // A line editor enables bracketed paste while it waits and disables it when a line is
+  // accepted, so a builtin reading input is not idle. Without the marker a prompt cannot
+  // be told from output on its row. A final newline is a background job printing later.
+  const lineEditor = tail.lastIndexOf(BRACKETED_PASTE_ON);
+  if (lineEditor < 0 || tail.lastIndexOf("\u001b[?2004l") > lineEditor || tail.endsWith("\n")) {
+    return history.length;
   }
-  // Shells without that marker leave only the row the cursor is on. ConPTY may
-  // reach that row by cursor position, not by newline.
-  let row = 0;
-  for (const move of tail.matchAll(/\n|\u001b\[\d*(?:;(\d*))?[Hf]/gu)) {
-    row = Number(move[1] || 1) > 1 ? tail.length : move.index + move[0].length;
-  }
-  return floor + row;
+  // Readline enables it right before a prompt of any height, after output that may
+  // share the prompt's row.
+  const redraw = tail.lastIndexOf(ZLE_REDRAW, lineEditor);
+  if (redraw < 0) return floor + lineEditor;
+  // ZLE begins the prompt with a redraw and enables it last.
+  return lineEditor + BRACKETED_PASTE_ON.length === tail.length ? floor + redraw : history.length;
 }
 
 function isCsiFinalByte(codePoint: number): boolean {

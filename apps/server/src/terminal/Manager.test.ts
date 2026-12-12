@@ -1930,21 +1930,13 @@ it.layer(
   it("finds the idle prompt of each shell in the stream it really writes", () => {
     const start = (submitted: string, rest: string) =>
       TerminalManager.idlePromptStart(submitted + rest, rest.length) - submitted.length;
-    // Captured on Windows Server 2025 through ConPTY: Git for Windows bash, Windows
-    // PowerShell 5.1 and cmd, each after one command returned to its prompt.
+    const kept = (submitted: string, rest: string) =>
+      expect(start(submitted, rest)).toBe(rest.length);
+    // Git for Windows bash, captured on Windows Server 2025 through ConPTY.
     const gitBash =
       "\u001b[?2004l\r\nHELLO_REPRO\r\n\u001b[?2004h\u001b[32m\r\nuser@host \u001b[35mUCRT64 \u001b[33m~/repo \u001b[36m(main)\u001b[m\r\n$ \u001b]0;UCRT64:/c/repo\u0007";
-    const powershell = "\u001b[?25h\u001b[m\r\nHELLO_REPRO\r\nPS C:\\repo> ";
-    const cmd = "\r\n\u001b[?25lHELLO_REPRO\u001b[7;1HC:\\repo>\u001b[?25h";
-
     expect(gitBash.slice(0, start("$ echo HELLO_REPRO", gitBash))).toBe(
       "\u001b[?2004l\r\nHELLO_REPRO\r\n",
-    );
-    expect(powershell.slice(0, start("PS C:\\repo> echo HELLO_REPRO", powershell))).toBe(
-      "\u001b[?25h\u001b[m\r\nHELLO_REPRO\r\n",
-    );
-    expect(cmd.slice(0, start("C:\\repo>echo HELLO_REPRO", cmd))).toBe(
-      "\r\n\u001b[?25lHELLO_REPRO\u001b[7;1H",
     );
     // bash 5.2 after `printf %s "$BASH_VERSION"`: the output shares the prompt's row.
     const unterminated = "\r\n\u001b[?2004l\r5.2.21(1)-release\u001b[?2004hTEST$ ";
@@ -1958,10 +1950,16 @@ it.layer(
       "\u001b[?2004l\r\r\nHELLO_REPRO\r\n",
     );
     // `read -p` runs inside bash with no child process: its question is output, not a prompt.
-    const reading = "\r\n\u001b[?2004l\rContinue? ";
-    expect(start("$ read -p 'Continue? '", reading)).toBe(reading.length);
-    // A cursor left mid-row says nothing about where a prompt starts.
-    expect(start("", "done\r\n\u001b[3;9Hrest")).toBe("done\r\n\u001b[3;9Hrest".length);
+    kept("$ read -p 'Continue? '", "\r\n\u001b[?2004l\rContinue? ");
+    // A background job printed after bash drew its prompt, so the prompt is not last.
+    kept(
+      "TEST$ (sleep 0.1; echo LATE_REPRO) &",
+      "\r\n\u001b[?2004l\r[1] 4242\r\n\u001b[?2004hTEST$ LATE_REPRO\r\n",
+    );
+    kept("TEST$ late", `${zsh}LATE_REPRO`);
+    // Without a marker (sh, PowerShell) output on the prompt's row cannot be told from it.
+    kept("TEST$ printf HELLO_REPRO", "\r\nHELLO_REPROTEST$ ");
+    kept("PS C:\\repo> echo HELLO_REPRO", "\u001b[?25h\u001b[m\r\nHELLO_REPRO\r\nPS C:\\repo> ");
   });
 
   it.effect("preserves large chunked OSC 52 and DCS strings across reopen", () =>
