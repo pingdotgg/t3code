@@ -42,6 +42,7 @@ import * as ProviderLatestVersions from "./ProviderLatestVersions.ts";
 
 const LATEST_VERSION_TIMEOUT_MS = 4_000;
 const PROBE_TIMEOUT_MS = 10_000;
+const HOMEBREW_UPDATE_PROBE_TIMEOUT_MS = 60_000;
 // npm leaves a killed packument download in its cache's tmp dir, so registry probes are
 // bounded by npm's own fetch-timeout instead of being killed.
 const NPM_REGISTRY_PROBE_TIMEOUT = null;
@@ -387,66 +388,34 @@ export function homebrewOwnershipFromCommandPath(
   };
 }
 
-// Formulae carry `versions.stable`, casks `version`; `brew info` and Homebrew's API agree on both.
-const HomebrewPackageInfo = Schema.Struct({
-  tap: Schema.optional(Schema.NullOr(Schema.String)),
-  versions: Schema.optional(Schema.Struct({ stable: Schema.optional(Schema.String) })),
-  version: Schema.optional(Schema.String),
-});
 const HomebrewInfoResponse = Schema.Struct({
-  formulae: Schema.optional(Schema.Array(HomebrewPackageInfo)),
-  casks: Schema.optional(Schema.Array(HomebrewPackageInfo)),
+  formulae: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        versions: Schema.optional(Schema.Struct({ stable: Schema.optional(Schema.String) })),
+      }),
+    ),
+  ),
+  casks: Schema.optional(Schema.Array(Schema.Struct({ version: Schema.optional(Schema.String) }))),
 });
 
 const decodeHomebrewInfo = Schema.decodeUnknownOption(Schema.fromJsonString(HomebrewInfoResponse));
-
-function homebrewEntryVersion(
-  entry: typeof HomebrewPackageInfo.Type | undefined,
-  kind: HomebrewOwnership["kind"],
-): string | null {
-  const raw = kind === "formula" ? entry?.versions?.stable : entry?.version?.split(",", 1)[0];
-  const version = nonEmptyString(raw);
-  return version === "latest" ? null : version;
-}
-
-function parseHomebrewInfo(infoJson: string, ownership: HomebrewOwnership) {
-  const decoded = decodeHomebrewInfo(infoJson);
-  if (Option.isNone(decoded)) {
-    return null;
-  }
-  const entry =
-    ownership.kind === "formula" ? decoded.value.formulae?.[0] : decoded.value.casks?.[0];
-  return { version: homebrewEntryVersion(entry, ownership.kind), tap: nonEmptyString(entry?.tap) };
-}
 
 export function parseHomebrewLatestVersion(
   infoJson: string,
   ownership: HomebrewOwnership,
 ): string | null {
-  return parseHomebrewInfo(infoJson, ownership)?.version ?? null;
+  const decoded = decodeHomebrewInfo(infoJson);
+  if (Option.isNone(decoded)) {
+    return null;
+  }
+  const raw =
+    ownership.kind === "formula"
+      ? decoded.value.formulae?.[0]?.versions?.stable
+      : decoded.value.casks?.[0]?.version?.split(",", 1)[0];
+  const version = nonEmptyString(raw);
+  return version === "latest" ? null : version;
 }
-
-const HOMEBREW_API_TAPS = { formula: "homebrew/core", cask: "homebrew/cask" } as const;
-
-/**
- * The official taps' current release from Homebrew's API, which `brew upgrade` refreshes to
- * before upgrading; `brew info` only reads the local copy, which can be days old.
- */
-const fetchHomebrewApiLatestVersion = Effect.fn("fetchHomebrewApiLatestVersion")(function* (
-  client: HttpClient.HttpClient,
-  homebrew: HomebrewOwnership,
-) {
-  const request = HttpClientRequest.get(
-    `https://formulae.brew.sh/api/${homebrew.kind}/${encodeURIComponent(homebrew.name)}.json`,
-  ).pipe(HttpClientRequest.setHeader("accept", "application/json"));
-  const payload = yield* client.execute(request).pipe(
-    Effect.flatMap(HttpClientResponse.filterStatusOk),
-    Effect.flatMap(HttpClientResponse.schemaBodyJson(HomebrewPackageInfo)),
-    Effect.timeoutOption(LATEST_VERSION_TIMEOUT_MS),
-    Effect.orElseSucceed(() => Option.none()),
-  );
-  return Option.isSome(payload) ? homebrewEntryVersion(payload.value, homebrew.kind) : null;
-});
 
 const runProbe = Effect.fn("runProbe")(function* (
   command: string,
@@ -1231,31 +1200,36 @@ export const resolveHomebrewProviderMaintenance = Effect.fn("resolveHomebrewProv
     const args =
       homebrew.kind === "cask" ? ["upgrade", "--cask", homebrew.name] : ["upgrade", homebrew.name];
     const services = yield* Effect.context<ProviderMaintenanceResolverServices>();
-    const httpClient = yield* Effect.serviceOption(HttpClient.HttpClient);
-    const resolvedBrewPath = brewPath;
-    const lookupLatestVersion = Effect.gen(function* () {
-      const info = yield* runProbe(
-        resolvedBrewPath,
-        ["info", "--json=v2", homebrew.name],
-        context.env,
-      );
-      const local = info ? parseHomebrewInfo(info, homebrew) : null;
-      if (!local || Option.isNone(httpClient)) return local?.version ?? null;
-      if (local.tap !== null && local.tap !== HOMEBREW_API_TAPS[homebrew.kind]) {
-        return local.version;
-      }
-      return (yield* fetchHomebrewApiLatestVersion(httpClient.value, homebrew)) ?? local.version;
-    }).pipe(Effect.provideContext(services));
+    const updateExecutable = brewPath;
     return makeProviderMaintenanceCapabilities({
       provider: input.provider,
       packageName: input.packageName,
-      updateExecutable: brewPath,
+      updateExecutable,
       updateArgs: args,
       updateLockKey: HOMEBREW_UPDATE_LOCK_KEY,
       updateCommand: ["brew", ...args].join(" "),
       // Brew's release can lag npm; only its own channel can say what upgrade installs.
       latestVersion: null,
-      lookupLatestVersion,
+      // `brew info` only reads local metadata. Refreshing it first, as `brew upgrade` would,
+      // shows releases the upgrade can install; a failed refresh still reads the local copy.
+      lookupLatestVersion: Effect.gen(function* () {
+        const env = { ...stripAppImageRuntimeEnv(yield* HostProcess.Environment), ...context.env };
+        if (!env.HOMEBREW_NO_AUTO_UPDATE) {
+          yield* runProbe(
+            updateExecutable,
+            ["update", "--auto-update"],
+            context.env,
+            [0],
+            HOMEBREW_UPDATE_PROBE_TIMEOUT_MS,
+          );
+        }
+        const info = yield* runProbe(
+          updateExecutable,
+          ["info", "--json=v2", homebrew.name],
+          context.env,
+        );
+        return info ? parseHomebrewLatestVersion(info, homebrew) : null;
+      }).pipe(Effect.provideContext(services)),
     });
   },
 );

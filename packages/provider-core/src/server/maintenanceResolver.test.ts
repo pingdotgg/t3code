@@ -1398,6 +1398,34 @@ it.layer(
       ),
   );
 
+  it.effect.skipIf(windowsHost)("leaves Homebrew metadata alone when auto-update is off", () =>
+    Effect.gen(function* () {
+      const tempDir = yield* makeTempDir("t3-homebrew-no-auto-update");
+      writeExecutable(NodePath.join(tempDir, "bin", "brew"));
+      const caskBinary = NodePath.join(tempDir, "Caskroom", "package-tool", "1.0.0", "tool");
+      writeExecutable(caskBinary);
+      const commands: Array<string> = [];
+      const brew = stdoutSpawner((_command, args) => {
+        commands.push(args[0]!);
+        if (args[0] === "--prefix") return `${tempDir}\n`;
+        if (args[0] === "info") return JSON.stringify({ casks: [{ version: "1.0.0" }] });
+        return "";
+      });
+
+      const capabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(packageToolUpdate, {
+        binaryPath: caskBinary,
+        env: { PATH: "", HOMEBREW_NO_AUTO_UPDATE: "1" },
+      }).pipe(
+        Effect.provideService(HostProcess.Platform, "darwin"),
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, brew),
+      );
+
+      // `brew upgrade` would not refresh either, so the check must not offer what it cannot install.
+      expect(yield* capabilities.lookupLatestVersion!).toBe("1.0.0");
+      expect(commands).not.toContain("update");
+    }),
+  );
+
   it.effect.skipIf(windowsHost)(
     "prefers a brew wrapper on PATH only when it owns the keg's prefix",
     () =>
