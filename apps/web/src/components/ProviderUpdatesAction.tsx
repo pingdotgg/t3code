@@ -9,6 +9,9 @@ import {
 import { useRef, useState } from "react";
 import { T, useGT } from "gt-react";
 
+import { useAtomValue } from "@effect/atom-react";
+
+import { environmentAtomList, environmentIdsKey } from "~/state/environmentAtomList";
 import { useEnvironmentProviders, useEnvironments } from "~/state/environments";
 import { serverEnvironment } from "~/state/server";
 import { useEnvironmentsWithScope } from "~/state/session";
@@ -71,6 +74,11 @@ export function useCheckProviderUpdates() {
   };
 }
 
+const settingsListAtom = environmentAtomList(
+  "provider-updates:settings",
+  serverEnvironment.settingsValueAtom,
+);
+
 export function useProviderUpdates() {
   const { environments } = useEnvironments();
   const manageableIds = useEnvironmentsWithScope(environments, AuthProvidersManageScope);
@@ -78,17 +86,19 @@ export function useProviderUpdates() {
   const updateProvider = useAtomCommand(serverEnvironment.updateProvider, {
     reportFailure: false,
   });
-  const machines = environments.flatMap((environment) => {
+  const manageable = environments.filter(
+    (environment) =>
+      environment.connection.phase === "connected" && manageableIds.has(environment.environmentId),
+  );
+  const settingsList = useAtomValue(
+    settingsListAtom(environmentIdsKey(manageable.map(({ environmentId }) => environmentId))),
+  );
+  const machines = manageable.flatMap((environment, index) => {
     const providers = providersByEnvironment.get(environment.environmentId) ?? [];
-    if (
-      environment.connection.phase !== "connected" ||
-      !manageableIds.has(environment.environmentId)
-    ) {
-      return [];
-    }
-    const candidates = collectProviderUpdateCandidates(providers).filter((candidate) =>
-      canOneClickUpdateProviderCandidate(candidate, providers),
-    );
+    const candidates = collectProviderUpdateCandidates(
+      providers,
+      settingsList[index]?.providerInstances ?? {},
+    ).filter((candidate) => canOneClickUpdateProviderCandidate(candidate, providers));
     return candidates.length > 0
       ? [{ environmentId: environment.environmentId, label: environment.label, candidates }]
       : [];

@@ -43,9 +43,17 @@ vi.mock(import("@t3tools/client-runtime/state/session"), async (original) => {
     })) as typeof actual.createEnvironmentSessionAtoms,
   };
 });
-vi.mock(import("~/state/server"), () => ({
-  serverEnvironment: { updateProvider: "update", refreshProviders: "refresh" } as never,
-}));
+vi.mock(import("~/state/server"), async () => {
+  const { Atom } = await import("effect/reactivity");
+  const settings = Atom.make({ providerInstances: { codex: { driver: "codex" } } });
+  return {
+    serverEnvironment: {
+      updateProvider: "update",
+      refreshProviders: "refresh",
+      settingsValueAtom: () => settings,
+    } as never,
+  };
+});
 vi.mock(import("~/state/use-atom-command"), () => ({
   useAtomCommand: ((command: string) =>
     async ({ environmentId, input }: { environmentId: EnvironmentId; input: unknown }) => {

@@ -6,6 +6,7 @@ import {
   type ProviderDriverKind,
   type ProviderInstanceId,
   type ServerProvider,
+  type ServerSettings,
 } from "@t3tools/contracts";
 import {
   isAtomCommandInterrupted,
@@ -129,8 +130,6 @@ export function isProviderUpdateCandidate(
 ): provider is ProviderUpdateCandidate {
   return (
     provider.enabled &&
-    // Claude and Codex are enabled by default, so only a sign-in shows the user set one up.
-    provider.auth.status !== "unauthenticated" &&
     provider.compatibilityAdvisory?.latestVersionStatus !== "broken" &&
     provider.compatibilityAdvisory?.latestVersionStatus !== "unsupported" &&
     provider.versionAdvisory?.status === "behind_latest" &&
@@ -142,10 +141,18 @@ export function isProviderUpdateActive(provider: Pick<ServerProvider, "updateSta
   return provider.updateState?.status === "queued" || provider.updateState?.status === "running";
 }
 
+/** Claude and Codex defaults are enabled unconfigured, so only a saved instance shows the user set it up. */
 export function collectProviderUpdateCandidates(
   providers: ReadonlyArray<ServerProvider>,
+  providerInstances: ServerSettings["providerInstances"],
 ): ProviderUpdateCandidate[] {
-  return dedupeProvidersByDriver(providers.filter(isProviderUpdateCandidate));
+  return dedupeProvidersByDriver(
+    providers.filter(
+      (provider): provider is ProviderUpdateCandidate =>
+        isProviderUpdateCandidate(provider) &&
+        Object.hasOwn(providerInstances, provider.instanceId),
+    ),
+  );
 }
 
 export function isProviderSettingsUpdateCandidate(

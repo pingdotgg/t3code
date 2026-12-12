@@ -72,10 +72,23 @@ describe("provider update launch notification logic", () => {
     const signedInCodex = provider({ driver: driver("codex") });
 
     expect(
-      collectProviderUpdateCandidates([unconnectedClaude, signedInCodex]).map(
-        (candidate) => candidate.driver,
-      ),
+      collectProviderUpdateCandidates([unconnectedClaude, signedInCodex], {
+        [instanceId("codex")]: { driver: driver("codex") },
+      }).map((candidate) => candidate.driver),
     ).toEqual([driver("codex")]);
+  });
+
+  it("keeps a configured provider in Update all while it is signed out", () => {
+    const configuredClaude = provider({
+      driver: driver("claudeAgent"),
+      auth: { status: "unauthenticated" },
+    });
+
+    expect(
+      collectProviderUpdateCandidates([configuredClaude], {
+        [instanceId("claudeAgent")]: { driver: driver("claudeAgent") },
+      }).map((candidate) => candidate.driver),
+    ).toEqual([driver("claudeAgent")]);
   });
 
   it("offers one-click updates for a managed runtime that has no update command", () => {
