@@ -2825,6 +2825,7 @@ export const layerWsRpc = (
               ...(input.compactIds === true ? { idTable: true as const } : {}),
             })),
           ),
+        [ORCHESTRATION_V2_WS_METHODS.getThreadUsageCost]: (input) => usage.readThreadCost(input),
         [ORCHESTRATION_V2_WS_METHODS.getThreadLinkMetadata]: (input) =>
           threadManagement.getThreadLinkMetadata(input.threadIds).pipe(
             Effect.mapError(

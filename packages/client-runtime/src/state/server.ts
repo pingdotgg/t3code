@@ -1721,47 +1721,36 @@ export function createServerEnvironmentAtoms<R, E>(
       Atom.withLabel(`environment-data:server:thread-groups-enabled:${environmentId}`),
     ),
   );
-  const usagePricesAtom = Atom.family((environmentId: EnvironmentId) =>
+  // Settings snapshots can rebuild the same prices and aliases in a different key order.
+  const usagePricingAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
-      const overrides = get(settingsValueAtom(environmentId))?.usagePriceOverrides ?? {};
-      // Only changed prices should trigger another transcript scan. Settings
-      // snapshots can recreate the same mapping in a different property order.
-      return JSON.stringify(
-        Object.keys(overrides)
-          .sort()
-          .map((model) => {
-            const price = overrides[model]!;
-            return [
-              model,
-              price.inputCostPerMillionTokens,
-              price.outputCostPerMillionTokens,
-              price.cacheReadCostPerMillionTokens,
-              price.cacheWriteCostPerMillionTokens,
-            ];
-          }),
-      );
-    }).pipe(Atom.withLabel(`environment-data:server:usage-prices:${environmentId}`)),
+      const settings = get(settingsValueAtom(environmentId));
+      return {
+        prices: settings?.usagePriceOverrides ?? {},
+        aliases: settings?.usageModelAliases ?? {},
+      };
+    }).pipe(
+      Atom.withEquality(sameData),
+      Atom.withLabel(`environment-data:server:usage-pricing:${environmentId}`),
+    ),
   );
   const usageScanSettingsAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
-      const settings = get(settingsValueAtom(environmentId));
-      const aliases = settings?.usageModelAliases ?? {};
-      const instances = settings?.providerInstances ?? {};
-      return JSON.stringify([
-        get(usagePricesAtom(environmentId)),
-        Object.keys(aliases)
-          .sort()
-          .map((model) => [model, aliases[model]]),
+      const instances = get(settingsValueAtom(environmentId))?.providerInstances ?? {};
+      return {
+        pricing: get(usagePricingAtom(environmentId)),
         // The server scans only enabled instances whose usage access is allowed.
-        Object.entries(instances)
-          .map(([id, instance]) => [
+        instances: Object.fromEntries(
+          Object.entries(instances).map(([id, instance]) => [
             id,
-            resolveProviderInstanceEnabled(instance),
-            instance.usageAccess,
-          ])
-          .sort(([a], [b]) => String(a).localeCompare(String(b))),
-      ]);
-    }).pipe(Atom.withLabel(`environment-data:server:usage-scan-settings:${environmentId}`)),
+            [resolveProviderInstanceEnabled(instance), instance.usageAccess],
+          ]),
+        ),
+      };
+    }).pipe(
+      Atom.withEquality(sameData),
+      Atom.withLabel(`environment-data:server:usage-scan-settings:${environmentId}`),
+    ),
   );
   // Settings snapshots rebuild the filter object; only a changed filter should touch the Usage tab.
   const usageModelFilterAtom = Atom.family((environmentId: EnvironmentId) =>
@@ -2009,6 +1998,7 @@ export function createServerEnvironmentAtoms<R, E>(
     hiddenThreadTagsAtom,
     threadGroupsEnabledAtom,
     usageModelFilterAtom,
+    usagePricingAtom,
     providersValueAtom,
     /** A thread's MCP servers and skills; `enabled` reads its overrides as of the last fetch. */
     toolsList: createEnvironmentRpcQueryAtomFamily(runtime, {

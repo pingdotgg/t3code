@@ -21843,5 +21843,10 @@
   "f706aecb14cff5d5": ["输入：", ["tokens"], ", ", ["cached"], " 已缓存"],
   "4dfea773d58f15a8": ["输入：", ["tokens"]],
   "a9de1f058a7e1f55": ["输出：", ["tokens"]],
-  "eaf3beb8101eccd9": "未选择任何选项"
+  "eaf3beb8101eccd9": "未选择任何选项",
+  "2c18e34f42b2ebb5": "~ 估算费用",
+  "5cfb53d6b102b371": ["未定价：", ["models"]],
+  "cfdd9ed540dfeb1c": ["无用量数据的轮次：", ["count"]],
+  "a1837e8970bd115d": [["count"], " token"],
+  "b93044eda8efddb7": ["缓存命中：", ["percent"]]
 }

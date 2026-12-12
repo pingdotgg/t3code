@@ -1037,7 +1037,7 @@ it.effect("command reads narrow records and prompts without compaction", () =>
           threadId,
           ordinal,
           providerInstanceId,
-          modelSelection,
+          modelSelection: { ...modelSelection, model: "run-model" },
           providerThreadId: null,
           userMessageId: messageId(ordinal),
           rootNodeId: nodeId,
@@ -1116,6 +1116,14 @@ it.effect("command reads narrow records and prompts without compaction", () =>
           status: ended === null ? "running" : "completed",
           startedAt: at(ordinal),
           completedAt: ended,
+          ...(ordinal === 12 ? { promptDropped: true as const } : {}),
+          turnTokenUsage: {
+            usageScope: "main_agent",
+            usageStatus: "complete",
+            hasSubagents: false,
+            inputTokens: ordinal,
+            outputTokens: 1,
+          },
         },
       });
       yield* store.apply({
@@ -1159,6 +1167,20 @@ it.effect("command reads narrow records and prompts without compaction", () =>
         },
       });
     }
+    // Usage spans the whole thread except the dropped prompt (12) and the rewound run (13).
+    const usage = yield* store.getThreadTurnUsage(threadId);
+    assert.deepEqual(
+      usage.map((row) => row.turnTokenUsage?.inputTokens ?? 0).toSorted((a, b) => a - b),
+      [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 14, 15],
+    );
+    assert.strictEqual(usage[0]?.fallbackModel, "run-model");
+    assert.strictEqual(
+      (yield* store
+        .getThreadTurnUsage(ThreadId.make("thread:turn-usage:unknown"))
+        .pipe(Effect.flip))._tag,
+      "ProjectionStoreThreadNotFoundError",
+    );
+
     // Each collection as the ordinals of the runs it was read for. Run 1 is the helper's.
     const ordinals = (ids: ReadonlyArray<string | null>) =>
       [...new Set(ids.map((id) => Number(id?.split(":").at(-1)) || 1))].toSorted((a, b) => a - b);

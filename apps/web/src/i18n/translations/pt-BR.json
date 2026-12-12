@@ -23434,5 +23434,10 @@
   "f706aecb14cff5d5": ["Entrada: ", ["tokens"], ", ", ["cached"], " em cache"],
   "4dfea773d58f15a8": ["Entrada: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Saída: ", ["tokens"]],
-  "eaf3beb8101eccd9": "Nenhuma opção selecionada"
+  "eaf3beb8101eccd9": "Nenhuma opção selecionada",
+  "2c18e34f42b2ebb5": "~ Custo estimado",
+  "5cfb53d6b102b371": ["Sem preço: ", ["models"]],
+  "cfdd9ed540dfeb1c": ["Turnos sem dados de uso: ", ["count"]],
+  "a1837e8970bd115d": [["count"], " tokens"],
+  "b93044eda8efddb7": ["Acertos de cache: ", ["percent"]]
 }

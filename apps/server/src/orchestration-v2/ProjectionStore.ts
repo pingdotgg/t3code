@@ -95,6 +95,7 @@ import {
   NodeId,
   ProjectId,
   ProviderInstanceId,
+  TurnTokenUsage,
 } from "@t3tools/contracts";
 import {
   createOrchestrationV2TurnItemVisibility,
@@ -109,6 +110,7 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -244,6 +246,15 @@ export type ProjectionThreadPullRequests = Pick<
   OrchestrationV2AppThread,
   "id" | "projectId" | "lineage" | "settledOverride" | "settledAt" | "pullRequests" | "handoff"
 >;
+
+export interface ProjectionTurnUsage {
+  readonly status: OrchestrationV2ProviderTurn["status"];
+  readonly driver: string | null;
+  readonly model: string | null;
+  /** The run's model, else the thread's: the name for a turn that reported none. */
+  readonly fallbackModel: string | null;
+  readonly turnTokenUsage: TurnTokenUsage | null;
+}
 
 export type ProjectionSettlementCandidate = Pick<
   OrchestrationV2ThreadShell,
@@ -863,6 +874,10 @@ export interface ProjectionStoreV2Shape {
   readonly getThreadLinkMetadata: (
     threadIds: ReadonlyArray<ThreadId>,
   ) => Effect.Effect<Record<ThreadId, OrchestrationV2ThreadLinkMetadata>, ProjectionStoreV2Error>;
+  /** The thread's own delivered provider turns outside rewound runs, in no particular order. */
+  readonly getThreadTurnUsage: (
+    threadId: ThreadId,
+  ) => Effect.Effect<ReadonlyArray<ProjectionTurnUsage>, ProjectionStoreV2Error>;
   readonly getThreadTitles: (
     threadIds: ReadonlyArray<ThreadId>,
   ) => Effect.Effect<Record<ThreadId, string>, ProjectionStoreV2Error>;
@@ -1570,6 +1585,10 @@ const shellIndexLineage = (row: {
 });
 
 const encodeIdList = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
+
+const decodeTurnTokenUsageOption = Schema.decodeUnknownOption(
+  Schema.fromJsonString(TurnTokenUsage),
+);
 
 // Empty filters still scan SQLite rows; short-circuit them, including turnItemTypes: [].
 const matchesNothing = (...filters: ReadonlyArray<ReadonlyArray<unknown> | undefined>) =>
@@ -12172,6 +12191,43 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       );
     }, Effect.mapError(shellSnapshotReadError));
 
+    const getThreadTurnUsage = Effect.fn("ProjectionStore.getThreadTurnUsage")(
+      function* (threadId: ThreadId) {
+        yield* requireThread(threadId);
+        const rows = yield* sql<
+          Omit<ProjectionTurnUsage, "turnTokenUsage"> & { readonly turnTokenUsage: unknown }
+        >`
+          SELECT
+            turns.status,
+            provider_threads.driver,
+            json_extract(turns.payload_json, '$.model') AS model,
+            COALESCE(
+              json_extract(runs.payload_json, '$.modelSelection.model'),
+              json_extract(threads.payload_json, '$.modelSelection.model')
+            ) AS "fallbackModel",
+            json_extract(turns.payload_json, '$.turnTokenUsage') AS "turnTokenUsage"
+          FROM orchestration_v2_projection_provider_turns AS turns
+          LEFT JOIN orchestration_v2_projection_provider_threads AS provider_threads
+            ON provider_threads.provider_thread_id = turns.provider_thread_id
+          LEFT JOIN orchestration_v2_projection_threads AS threads
+            ON threads.thread_id = turns.thread_id
+          LEFT JOIN orchestration_v2_projection_run_attempts AS attempts
+            ON attempts.attempt_id = turns.run_attempt_id
+          LEFT JOIN orchestration_v2_projection_runs AS runs ON runs.run_id = attempts.run_id
+          WHERE turns.thread_id = ${threadId}
+            AND json_valid(turns.payload_json)
+            AND json_extract(turns.payload_json, '$.promptDropped') IS NULL
+            AND runs.status IS NOT 'rolled_back'
+        `;
+        return rows.map((row): ProjectionTurnUsage => ({
+          ...row,
+          turnTokenUsage: Option.getOrNull(decodeTurnTokenUsageOption(row.turnTokenUsage)),
+        }));
+      },
+      (effect, threadId) =>
+        sql.withTransaction(effect).pipe(Effect.mapError(controlReadError(threadId))),
+    );
+
     const getThreadTitles = Effect.fn("ProjectionStore.getThreadTitles")(function* (
       threadIds: ReadonlyArray<ThreadId>,
     ) {
@@ -12358,6 +12414,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getThreadsWithPullRequests: readOnReader(getThreadsWithPullRequests),
       getThreadTitles: readOnReader(getThreadTitles),
       getThreadLinkMetadata: readOnReader(getThreadLinkMetadata),
+      getThreadTurnUsage: readOnReader(getThreadTurnUsage),
       getThreadWorktreePaths: readOnReader(getThreadWorktreePaths),
       getOpenRemoteDelegatedTasks: getOpenRemoteDelegatedTasks.pipe(NodeSqliteClient.readOnly),
       getThreadProjection: readOnReader(getThreadProjection),

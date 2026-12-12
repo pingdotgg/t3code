@@ -22220,5 +22220,10 @@
   "f706aecb14cff5d5": ["입력: ", ["tokens"], ", ", ["cached"], " 캐시됨"],
   "4dfea773d58f15a8": ["입력: ", ["tokens"]],
   "a9de1f058a7e1f55": ["출력: ", ["tokens"]],
-  "eaf3beb8101eccd9": "선택한 항목 없음"
+  "eaf3beb8101eccd9": "선택한 항목 없음",
+  "2c18e34f42b2ebb5": "~ 예상 비용",
+  "5cfb53d6b102b371": ["가격 없음: ", ["models"]],
+  "cfdd9ed540dfeb1c": ["사용량 없는 턴: ", ["count"]],
+  "a1837e8970bd115d": ["토큰 ", ["count"], "개"],
+  "b93044eda8efddb7": ["캐시 적중: ", ["percent"]]
 }
