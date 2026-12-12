@@ -45,11 +45,13 @@ import {
 } from "@t3tools/provider-core/server/snapshotProbe";
 import type { ManagedServerProvider } from "@t3tools/provider-core/server/snapshot";
 import {
+  makeUnavailableUsageLimits,
   resolveUsageLimitsAfterProbe,
   withUsageAccess,
 } from "@t3tools/provider-core/server/usageLimits";
 
 import { antigravityThinkingConfig } from "./acp/AntigravityAcpSupport.ts";
+import type { AntigravityAccountIneligible } from "./antigravityUsageLimits.ts";
 
 const EMPTY_MODEL_CAPABILITIES = createModelCapabilities({ optionDescriptors: [] });
 const MAX_WORKSPACE_SNAPSHOTS = 32;
@@ -224,7 +226,18 @@ function isMissingInstallation(
 interface AntigravityProviderState {
   readonly draft: ServerProviderDraft;
   readonly authRevision: number;
+  /** Google's reason for refusing the signed-in account, from the last quota read. */
+  readonly ineligible: string | undefined;
 }
+
+// The registry turns a restarted warning into its saved ready state, so a refusal is an error.
+// A failed health check or a sign-out outranks it.
+const publishedDraft = (state: AntigravityProviderState): ServerProviderDraft =>
+  state.ineligible === undefined ||
+  state.draft.status === "error" ||
+  state.draft.auth.status === "unauthenticated"
+    ? state.draft
+    : { ...state.draft, status: "error", message: state.ineligible };
 
 export class AntigravityProbeIncompatibility extends Schema.TaggedError<AntigravityProbeIncompatibility>()(
   "AntigravityProbeIncompatibility",
@@ -239,7 +252,7 @@ interface AntigravityProviderOptions {
     EffectAcpErrors.AcpError | ProviderSetupError | AntigravityProbeIncompatibility
   >;
   readonly supportsTextGeneration: Effect.Effect<boolean>;
-  readonly probeUsage?: Effect.Effect<ServerProviderUsageLimits>;
+  readonly probeUsage?: Effect.Effect<ServerProviderUsageLimits, AntigravityAccountIneligible>;
   /** Whether the user lets `probeUsage` read the sign-in. Absent means not allowed. */
   readonly usageAccess?: Effect.Effect<boolean>;
   readonly clearUsage?: Effect.Effect<void>;
@@ -316,6 +329,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   const metadata = yield* SubscriptionRef.make<AntigravityProviderState>({
     draft: initialDraft,
     authRevision: 0,
+    ineligible: undefined,
   });
   // Skills from the registry's last scan of each folder. A folder without them stays pending so it is scanned.
   const discoveredSkills = new Map<string, ServerProvider["skills"]>();
@@ -350,7 +364,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     }
   });
   const getSnapshot = SubscriptionRef.get(metadata).pipe(
-    Effect.flatMap((state) => options.stampIdentity(state.draft)),
+    Effect.flatMap((state) => options.stampIdentity(publishedDraft(state))),
   );
 
   // The quota read can take 30 seconds, so it never blocks readiness or a session start.
@@ -389,9 +403,22 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     yield* FiberHandle.run(
       usageRead,
       withUsageAccess(usageAccess, options.probeUsage).pipe(
-        Effect.flatMap((probed) =>
+        Effect.map((probed) => ({ probed, ineligible: undefined })),
+        Effect.catchTags({
+          AntigravityAccountIneligible: ({ detail }) =>
+            Effect.map(DateTime.now, (now) => ({
+              probed: makeUnavailableUsageLimits({
+                checkedAt: DateTime.formatIso(now),
+                reason: "probeFailed",
+                message: detail,
+              }),
+              ineligible: detail,
+            })),
+        }),
+        Effect.flatMap(({ probed, ineligible }) =>
           SubscriptionRef.update(metadata, (state) => ({
             ...state,
+            ineligible,
             draft: {
               ...state.draft,
               usageLimits: resolveUsageLimitsAfterProbe({
@@ -418,6 +445,11 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   const resetUsage = Effect.gen(function* () {
     lastUsageReadAt = undefined;
     yield* FiberHandle.clear(usageRead);
+    yield* SubscriptionRef.updateSome(metadata, (state) =>
+      state.ineligible === undefined
+        ? Option.none()
+        : Option.some({ ...state, ineligible: undefined }),
+    );
     if (options.clearUsage) yield* options.clearUsage;
   });
   // Publishes directly: the health check that publishes a read can hang for 90 seconds or fail.
@@ -529,7 +561,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       return [checked, stored === state ? Option.none() : Option.some(stored)];
     });
     if (initialized !== undefined) yield* refreshUsage(!accountChanged);
-    return yield* options.stampIdentity(next.draft);
+    return yield* options.stampIdentity(publishedDraft(next));
   });
 
   const resolveMaintenance =
@@ -555,7 +587,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         ),
       ).pipe(
         Stream.runForEach((state) =>
-          options.stampIdentity(state.draft).pipe(Effect.flatMap(publishSnapshot)),
+          options.stampIdentity(publishedDraft(state)).pipe(Effect.flatMap(publishSnapshot)),
         ),
       ),
   });
@@ -594,6 +626,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       const skills = cwd ? discoveredSkills.get(cwd) : undefined;
       const next = {
         authRevision: state.authRevision + 1,
+        ineligible: state.ineligible,
         draft: {
           ...draft,
           installed: true,
@@ -729,6 +762,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       state.draft.supportedRuntimeModes,
       {
         authRevision: state.authRevision + 1,
+        ineligible: undefined,
         draft: {
           ...state.draft,
           auth: {

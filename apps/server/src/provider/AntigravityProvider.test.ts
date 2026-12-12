@@ -32,6 +32,7 @@ import {
   buildAntigravityModelsFromSession,
   makeAntigravityProvider,
 } from "./AntigravityProvider.ts";
+import { AntigravityAccountIneligible } from "./antigravityUsageLimits.ts";
 import { mergeProviderSnapshot } from "./ProviderRegistry.ts";
 
 const decodeSettings = Schema.decodeSync(AntigravitySettings);
@@ -139,7 +140,7 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     readonly auth?: { readonly type: string; readonly label: string };
     readonly enabled?: boolean;
     readonly safe?: boolean;
-    readonly probeUsage?: Effect.Effect<ServerProviderUsageLimits>;
+    readonly probeUsage?: Effect.Effect<ServerProviderUsageLimits, AntigravityAccountIneligible>;
     readonly usageAccess?: Effect.Effect<boolean>;
     readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
   } = {},
@@ -923,6 +924,44 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       } satisfies ServerProviderUsageLimits;
       yield* Deferred.succeed(readResult, limits);
       expect((yield* published)?.usageLimits).toEqual(limits);
+    }),
+  );
+
+  it.effect("reports Google's refusal of the account until a quota read succeeds", () =>
+    Effect.gen(function* () {
+      const detail = "Your current account is not eligible for Antigravity.";
+      const usage = yield* Ref.make<
+        Effect.Effect<ServerProviderUsageLimits, AntigravityAccountIneligible>
+      >(Effect.fail(new AntigravityAccountIneligible({ detail })));
+      const harness = yield* makeHarness({ probeUsage: Ref.get(usage).pipe(Effect.flatten) });
+      const refused = yield* harness.nextPublish((snapshot) => !!snapshot.usageLimits);
+      yield* harness.initialize;
+      const snapshot = (yield* refused)!;
+      expect(snapshot).toMatchObject({
+        status: "error",
+        message: detail,
+        usageLimits: { windows: [], unavailable: { reason: "probeFailed", message: detail } },
+      });
+      // After a restart the registry restores the saved sign-in, which must not hide the refusal.
+      const { message: _message, ...saved } = snapshot;
+      expect(
+        mergeProviderSnapshot(
+          { ...saved, status: "ready", auth: { status: "authenticated", type: "oauth-personal" } },
+          snapshot,
+        ),
+      ).toMatchObject({ status: "error", message: detail, auth: { status: "authenticated" } });
+
+      const limits = {
+        checkedAt: "2026-10-09T12:00:00.000Z",
+        windows: [{ id: "gemini-5h", kind: "session", label: "Gemini · 5-hour", usedPercent: 10 }],
+      } satisfies ServerProviderUsageLimits;
+      yield* Ref.set(usage, Effect.succeed(limits));
+      const accepted = yield* harness.nextPublish((next) => next.usageLimits?.windows.length === 1);
+      // A session start reads again while limits are unavailable.
+      yield* harness.provider.onSessionStarted(started, "/workspace");
+      const ready = (yield* accepted)!;
+      expect(ready).toMatchObject({ status: "ready", usageLimits: limits });
+      expect(ready.message).toBeUndefined();
     }),
   );
 
