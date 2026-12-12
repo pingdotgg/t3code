@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as PlatformError from "effect/PlatformError";
 import * as Ref from "effect/Ref";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -40,11 +41,15 @@ const workEvents: ReadonlySet<OrchestrationV2DomainEvent["type"]> = new Set([
 // ES_CONTINUOUS | ES_SYSTEM_REQUIRED, held by the calling thread until the script ends.
 const WINDOWS_HOLD_SCRIPT = `$t = Add-Type -Name Power -Namespace T3 -PassThru -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint f);'; [void]$t::SetThreadExecutionState([uint32]2147483649); [Console]::Out.WriteLine()`;
 
+// Without it, systemd 257+ asks polkit interactively, which can open a password dialog per attempt.
+// Older systemd rejects the option but never prompts, so it is dropped after that rejection.
+const NO_ASK_PASSWORD = "--no-ask-password";
+
 /**
  * Each command writes a line to stdout once it holds its inhibitor, holds it until it exits, and
  * exits on its own if the server dies.
  */
-function inhibitorCommand(
+export function inhibitorCommand(
   platform: NodeJS.Platform,
   serverPid: number,
   isWsl: boolean,
@@ -85,6 +90,7 @@ function inhibitorCommand(
           "--who=T3 Code",
           "--why=Agents are working",
           "--mode=block",
+          NO_ASK_PASSWORD,
           // systemd-inhibit starts this only after logind grants the lock.
           // Not `tail --pid -f /dev/null`: uutils tail (Ubuntu 25.10+) inotify-watches /dev/null
           // and wakes on every write to it by any process.
@@ -146,7 +152,18 @@ const retryWithBackoff =
       Effect.retry(backoff),
     );
 
-class KeepAwakeInhibitorExited extends Schema.TaggedError<KeepAwakeInhibitorExited>()(
+const PERMANENT_INHIBITOR_DENIAL =
+  /failed to inhibit:\s*(access denied|permission denied|not authorized|interactive authentication required)/i;
+
+export function isPermanentInhibitorDenial(
+  exitCode: number,
+  stderr: string,
+  wasHeld: boolean,
+): boolean {
+  return !wasHeld && exitCode !== 0 && PERMANENT_INHIBITOR_DENIAL.test(stderr);
+}
+
+export class KeepAwakeInhibitorExited extends Schema.TaggedError<KeepAwakeInhibitorExited>()(
   "KeepAwakeInhibitorExited",
   { exitCode: Schema.Number, stderr: Schema.String },
 ) {
@@ -154,6 +171,36 @@ class KeepAwakeInhibitorExited extends Schema.TaggedError<KeepAwakeInhibitorExit
     return `sleep inhibitor exited with code ${this.exitCode}${this.stderr ? `: ${this.stderr}` : ""}`;
   }
 }
+
+export class KeepAwakeInhibitorDenied extends Schema.TaggedError<KeepAwakeInhibitorDenied>()(
+  "KeepAwakeInhibitorDenied",
+  { exitCode: Schema.Number },
+) {
+  override get message(): string {
+    return `sleep inhibitor denied by host (code ${this.exitCode})`;
+  }
+}
+
+const isKeepAwakeInhibitorDenied = Schema.is(KeepAwakeInhibitorDenied);
+
+// A denial is remembered until the setting is turned off or the server restarts, so later work
+// does not respawn the inhibitor.
+export const holdInhibitor = Effect.fn("KeepAwake.holdInhibitor")(function* (
+  holdOnce: Effect.Effect<
+    void,
+    KeepAwakeInhibitorExited | KeepAwakeInhibitorDenied | PlatformError.PlatformError
+  >,
+  denied: Ref.Ref<boolean>,
+) {
+  if (yield* Ref.get(denied)) return;
+  yield* holdOnce.pipe(
+    Effect.tapCause((cause) => Effect.logWarning("keep-awake sleep inhibitor stopped", { cause })),
+    // oxlint-disable-next-line t3code/no-unbounded-retry -- transient exits retry with capped backoff; permanent host denials stop immediately
+    Effect.retry({ schedule: backoff, while: (error) => !isKeepAwakeInhibitorDenied(error) }),
+    Effect.catchTags({ KeepAwakeInhibitorDenied: () => Ref.set(denied, true) }),
+    Effect.ignore,
+  );
+});
 
 // An active run, or a pull request watch with checks running (or unanswered after a push), which
 // resumes its thread with no run in between. One waiting on a person must not hold: it can stay
@@ -232,6 +279,7 @@ export const layer = Layer.effectDiscard(
       Stream.tapCause((cause) => Effect.logWarning("keep-awake event stream failed", { cause })),
       Stream.retry(backoff),
     );
+    const denied = yield* Ref.make(false);
     const enabled = Stream.unwrap(
       Effect.gen(function* () {
         const changes = yield* settings.subscribeChanges;
@@ -244,11 +292,20 @@ export const layer = Layer.effectDiscard(
           Stream.map(changes, (value) => value.keepAwakeWhileAgentsWork),
         );
       }),
+    ).pipe(
+      // Turning the setting off lets the next time it is on ask the host again after a denial.
+      Stream.tap((on) => (on ? Effect.void : Ref.set(denied, false))),
     );
 
-    const holdOnce = Effect.gen(function* () {
+    const askPasswordUnsupported = yield* Ref.make(false);
+    // Succeeds only when systemd-inhibit rejected the option, so the caller spawns again without it.
+    const spawnOnce = Effect.gen(function* () {
+      const dropAskPassword = yield* Ref.get(askPasswordUnsupported);
+      const args = dropAskPassword
+        ? command.args.filter((arg) => arg !== NO_ASK_PASSWORD)
+        : command.args;
       const child = yield* spawner.spawn(
-        ChildProcess.make(command.command, command.args, {
+        ChildProcess.make(command.command, args, {
           detached: false,
           shell: false,
           stdin: command.stdin,
@@ -276,16 +333,22 @@ export const layer = Layer.effectDiscard(
         ),
         Effect.forkScoped,
       );
-      const exitCode = yield* child.exitCode;
+      const exitCode = Number(yield* child.exitCode);
+      const stderrText = (yield* Fiber.join(stderr)).trim();
+      const wasHeld = yield* Ref.get(held);
+      if (!wasHeld && !dropAskPassword && stderrText.includes(NO_ASK_PASSWORD)) {
+        return yield* Ref.set(askPasswordUnsupported, true);
+      }
+      if (isPermanentInhibitorDenial(exitCode, stderrText, wasHeld)) {
+        return yield* new KeepAwakeInhibitorDenied({ exitCode });
+      }
       return yield* new KeepAwakeInhibitorExited({
-        exitCode: Number(exitCode),
-        stderr: (yield* Fiber.join(stderr)).trim(),
+        exitCode,
+        stderr: stderrText,
       });
     }).pipe(Effect.scoped);
-    const hold = holdOnce.pipe(
-      retryWithBackoff("keep-awake sleep inhibitor stopped"),
-      Effect.ignore,
-    );
+    const holdOnce = spawnOnce.pipe(Effect.andThen(spawnOnce));
+    const hold = holdInhibitor(holdOnce, denied);
 
     yield* forkParked(
       holdWhileWanted(
