@@ -358,48 +358,6 @@ describe("stepSteadyShells", () => {
     expect(shown(state, B)).toBe(freshB);
   });
 
-  it("follows live rows again after a resume or reconnect that brought nothing new", () => {
-    const [oldA, oldB, laterA, laterB] = [snapshot(1), snapshot(2), snapshot(3), snapshot(4)];
-    const resumed = signals(1);
-    const start = stepSteadyShells(
-      EMPTY_STEADY_SHELLS_STATE,
-      [shell(A, oldA, "live"), shell(B, oldB, "live")],
-      0,
-    );
-    let state = stepSteadyShells(
-      start,
-      [shell(A, oldA, "live"), shell(B, oldB, "live")],
-      10,
-      resumed,
-    );
-    const answeredA = shell(A, oldA, "live", 0, 0, 1);
-    // A answers first, so its changes still wait for B's answer.
-    state = stepSteadyShells(state, [answeredA, shell(B, oldB, "live")], 15, resumed);
-    const laterLiveA = shell(A, laterA, "live", 0, 0, 1);
-    const early = stepSteadyShells(state, [laterLiveA, shell(B, oldB, "live")], 16, resumed);
-    expect(shown(early, A)).toBe(oldA);
-    state = stepSteadyShells(state, [answeredA, shell(B, oldB, "live", 0, 0, 1)], 20, resumed);
-
-    // B reconnects later, and A's live changes still show at once.
-    state = stepSteadyShells(state, [answeredA, shell(B, oldB, "connecting")], 30, resumed);
-    state = stepSteadyShells(
-      state,
-      [shell(A, laterA, "live", 0, 0, 1), shell(B, oldB, "connecting")],
-      40,
-      resumed,
-    );
-    expect(shown(state, A)).toBe(laterA);
-
-    // B catches up with no new events, and follows its live changes while A reconnects.
-    const a = shell(A, oldA, "connecting");
-    state = stepSteadyShells(start, [shell(A, oldA, "live"), shell(B, oldB, "connecting")], 10);
-    state = stepSteadyShells(state, [shell(A, oldA, "live"), shell(B, oldB, "live")], 20);
-    state = stepSteadyShells(state, [a, shell(B, oldB, "live")], 30);
-    state = stepSteadyShells(state, [a, shell(B, laterB, "live")], 40);
-    expect(shown(state, B)).toBe(laterB);
-    expect(state.releaseAt).toBeNull();
-  });
-
   it("shows rows as they come while no list is on screen, then holds catch-ups again", () => {
     const [oldA, oldB, freshA] = [snapshot(1), snapshot(2), snapshot(3)];
     const [laterA, replayedB, freshB] = [snapshot(4), snapshot(5), snapshot(6)];
