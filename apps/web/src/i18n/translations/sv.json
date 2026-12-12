@@ -23251,5 +23251,12 @@
       }
     ],
     ")"
-  ]
+  ],
+  "7e575efdbedef7d7": "Använd systemets namnlist",
+  "7c6aadb714440c1f": "Använd skrivbordets fönsterram och knappar i stället för T3 Codes. Slå på om din fönsterhanterare lägger till en egen namnlist.",
+  "1d6958d44256a220": "Stänga av systemets namnlist?",
+  "841b98648941d776": "Slå på systemets namnlist?",
+  "7eee6fe31c92483b": "T3 Code startas om för att tillämpa ändringen. Alla agenter och terminaler som körs på den här datorn stoppas.",
+  "4c0fe26a3113568e": "Starta om nu",
+  "68731b52a6f89257": "fönsterram dekorationer inbyggd namnlist knappar kde kwin gnome linux"
 }

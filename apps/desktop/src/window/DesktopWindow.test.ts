@@ -291,6 +291,7 @@ function layerTest(input: {
     setWslOnly: () => Effect.die("unexpected WSL-only toggle"),
     setCustomFrontend: () => Effect.die("unexpected custom frontend change"),
     setLocalEnvironmentEnabled: () => Effect.die("unexpected local environment toggle"),
+    setSystemTitleBar: () => Effect.die("unexpected system title bar toggle"),
     applyWslWindowsFallback: Effect.die("unexpected WSL Windows fallback"),
     applyWslWindowsFallbackInMemory: Effect.die("unexpected WSL Windows fallback"),
   } satisfies DesktopAppSettings.DesktopAppSettings["Service"]);
@@ -1046,5 +1047,29 @@ describe("DesktopWindow", () => {
           assert.equal(overlay.height, expectedHeight);
         }
       }),
+  );
+
+  it.effect("uses the native frame on Linux when the system title bar is on", () =>
+    Effect.gen(function* () {
+      const fakeWindow = makeFakeBrowserWindow();
+      const createdWindowOptions: Array<Electron.BrowserWindowConstructorOptions> = [];
+      const layer = layerTest({
+        window: fakeWindow.window,
+        createCount: yield* Ref.make(0),
+        mainWindow: yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none()),
+        platform: "linux",
+        createdWindowOptions,
+        desktopSettings: { ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS, systemTitleBar: true },
+      });
+
+      yield* Effect.gen(function* () {
+        const desktopWindow = yield* DesktopWindow.DesktopWindow;
+        yield* desktopWindow.createMain;
+      }).pipe(Effect.provide(layer));
+
+      assert.equal(createdWindowOptions.length, 1);
+      assert.isUndefined(createdWindowOptions[0]?.titleBarStyle);
+      assert.isUndefined(createdWindowOptions[0]?.titleBarOverlay);
+    }),
   );
 });

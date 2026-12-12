@@ -23410,5 +23410,12 @@
       }
     ],
     ")"
-  ]
+  ],
+  "7e575efdbedef7d7": "Usar la barra de título del sistema",
+  "7c6aadb714440c1f": "Usa el marco de ventana y los botones de tu escritorio en lugar de los de T3 Code. Actívalo si tu gestor de ventanas añade su propia barra de título.",
+  "1d6958d44256a220": "¿Desactivar la barra de título del sistema?",
+  "841b98648941d776": "¿Activar la barra de título del sistema?",
+  "7eee6fe31c92483b": "T3 Code se reiniciará para aplicar este cambio. Se detendrán todos los agentes y terminales que se estén ejecutando en este equipo.",
+  "4c0fe26a3113568e": "Reiniciar ahora",
+  "68731b52a6f89257": "marco ventana decoraciones nativa barra de título botones kde kwin gnome linux"
 }

@@ -23480,5 +23480,12 @@
       }
     ],
     ")"
-  ]
+  ],
+  "7e575efdbedef7d7": "System-Titelleiste verwenden",
+  "7c6aadb714440c1f": "Verwendet den Fensterrahmen und die Schaltflächen deines Desktops statt der von T3 Code. Aktiviere dies, wenn dein Fenstermanager eine eigene Titelleiste hinzufügt.",
+  "1d6958d44256a220": "System-Titelleiste deaktivieren?",
+  "841b98648941d776": "System-Titelleiste aktivieren?",
+  "7eee6fe31c92483b": "T3 Code wird neu gestartet, um diese Änderung zu übernehmen. Alle Agenten und Terminals, die auf diesem Computer laufen, werden beendet.",
+  "4c0fe26a3113568e": "Jetzt neu starten",
+  "68731b52a6f89257": "Fensterrahmen Dekorationen nativ Titelleiste Schaltflächen kde kwin gnome linux"
 }

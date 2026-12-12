@@ -345,7 +345,13 @@ function concealPendingQuitWindow(
 function getWindowTitleBarOptions(
   shouldUseDarkColors: boolean,
   platform: NodeJS.Platform,
+  systemTitleBar: boolean,
 ): WindowTitleBarOptions {
+  // Window managers can force their own decorations onto a frameless window (KWin rules),
+  // which would duplicate the overlay's controls, so let the user opt into the OS frame.
+  if (platform === "linux" && systemTitleBar) {
+    return {};
+  }
   if (platform === "darwin") {
     return {
       titleBarStyle: "hiddenInset",
@@ -358,11 +364,18 @@ function getWindowTitleBarOptions(
 
   return {
     titleBarStyle: "hidden",
-    titleBarOverlay: {
-      color: TITLEBAR_COLOR,
-      height: platform === "win32" ? WINDOWS_TITLEBAR_HEIGHT : WORKSPACE_TOPBAR_HEIGHT,
-      symbolColor: shouldUseDarkColors ? TITLEBAR_DARK_SYMBOL_COLOR : TITLEBAR_LIGHT_SYMBOL_COLOR,
-    },
+    titleBarOverlay: getTitleBarOverlay(shouldUseDarkColors, platform),
+  };
+}
+
+function getTitleBarOverlay(
+  shouldUseDarkColors: boolean,
+  platform: NodeJS.Platform,
+): Electron.TitleBarOverlay {
+  return {
+    color: TITLEBAR_COLOR,
+    height: platform === "win32" ? WINDOWS_TITLEBAR_HEIGHT : WORKSPACE_TOPBAR_HEIGHT,
+    symbolColor: shouldUseDarkColors ? TITLEBAR_DARK_SYMBOL_COLOR : TITLEBAR_LIGHT_SYMBOL_COLOR,
   };
 }
 
@@ -378,9 +391,8 @@ function syncWindowAppearance(
     }
 
     window.setBackgroundColor(getInitialWindowBackgroundColor(shouldUseDarkColors));
-    const { titleBarOverlay } = getWindowTitleBarOptions(shouldUseDarkColors, platform);
-    if (hasTitleBarOverlay && typeof titleBarOverlay === "object") {
-      window.setTitleBarOverlay(titleBarOverlay);
+    if (hasTitleBarOverlay) {
+      window.setTitleBarOverlay(getTitleBarOverlay(shouldUseDarkColors, platform));
     }
   });
 }
@@ -436,6 +448,7 @@ export const make = Effect.gen(function* () {
   // process and state. One IPC call from the app's top frame buys one window with that name.
   const allowedThreadPopoutNames = new Set<string>();
   const threadPopouts = new Map<string, Electron.BrowserWindow>();
+  let threadPopoutsHaveTitleBarOverlay = false;
   // The theme as of the last sync, for the title bar of a pop-out opened after it.
   let shouldUseDarkColors = false;
 
@@ -519,7 +532,11 @@ export const make = Effect.gen(function* () {
       backgroundColor: getInitialWindowBackgroundColor(shouldUseDarkColors),
       ...iconOption,
       title: environment.displayName,
-      ...getWindowTitleBarOptions(shouldUseDarkColors, environment.platform),
+      ...getWindowTitleBarOptions(
+        shouldUseDarkColors,
+        environment.platform,
+        persistedSettings.systemTitleBar,
+      ),
       webPreferences: {
         preload: environment.preloadPath,
         // Hidden-renderer throttling stalls first paint; re-enable it after the first reveal.
@@ -823,6 +840,13 @@ export const make = Effect.gen(function* () {
         return openWebLink(details);
       }
       const { workAreaSize } = Electron.screen.getDisplayMatching(window.getBounds());
+      // The chat draws its own header, like the main window.
+      const titleBarOptions = getWindowTitleBarOptions(
+        shouldUseDarkColors,
+        environment.platform,
+        persistedSettings.systemTitleBar,
+      );
+      threadPopoutsHaveTitleBarOverlay = titleBarOptions.titleBarOverlay !== undefined;
       return {
         action: "allow",
         overrideBrowserWindowOptions: {
@@ -833,8 +857,7 @@ export const make = Effect.gen(function* () {
           autoHideMenuBar: true,
           backgroundColor: window.getBackgroundColor(),
           ...iconOption,
-          // The chat draws its own header, like the main window.
-          ...getWindowTitleBarOptions(shouldUseDarkColors, environment.platform),
+          ...titleBarOptions,
         },
       };
     });
@@ -1461,7 +1484,12 @@ export const make = Effect.gen(function* () {
       );
       // Chromium makes a pop-out's window, so ElectronWindow does not know it has an overlay.
       for (const popout of threadPopouts.values()) {
-        yield* syncWindowAppearance(popout, true, shouldUseDarkColors, environment.platform);
+        yield* syncWindowAppearance(
+          popout,
+          threadPopoutsHaveTitleBarOverlay,
+          shouldUseDarkColors,
+          environment.platform,
+        );
       }
     }).pipe(Effect.withSpan("desktop.window.syncAppearance")),
   });
