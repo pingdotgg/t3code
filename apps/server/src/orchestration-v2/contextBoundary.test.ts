@@ -22,8 +22,12 @@ const run = (ordinal: number, providerThreadId: ProviderThreadId, freshContext?:
     userMessageId: MessageId.make(`message-${ordinal}`),
     ...(freshContext === undefined ? {} : { freshContext }),
   }) as unknown as Projection["runs"][number];
-const message = (ordinal: number, createdBy: "user" | "agent") =>
-  ({ id: MessageId.make(`message-${ordinal}`), createdBy }) as Projection["messages"][number];
+const message = (ordinal: number, createdBy: "user" | "agent", scheduled?: true) =>
+  ({
+    id: MessageId.make(`message-${ordinal}`),
+    createdBy,
+    ...(scheduled === undefined ? {} : { scheduledTaskId: ScheduledTaskId.make("schedule") }),
+  }) as Projection["messages"][number];
 const scheduledPrompt = {
   type: "user_message",
   runId: "run-2",
@@ -51,10 +55,12 @@ describe("scheduled sessions", () => {
     expect(mixed.runs.map(inScheduledSession)).toEqual([false, true, false]);
   });
 
-  it("keeps a scheduled session apart when only a wake or an unread run continued it", () => {
+  it("keeps a scheduled session apart when only a wake, a schedule or an unread run continued it", () => {
     const woken = projection([message(3, "agent")]);
     expect(scheduledSideSessionPredicate(woken)(providerThread(2, 3))).toBe(true);
     expect(woken.runs.map(scheduledSessionRunPredicate(woken))).toEqual([false, true, true]);
     expect(scheduledSideSessionPredicate(projection([]))(providerThread(2, 3))).toBe(true);
+    const scheduledAgain = projection([message(3, "user", true)]);
+    expect(scheduledSideSessionPredicate(scheduledAgain)(providerThread(2, 3))).toBe(true);
   });
 });

@@ -68,14 +68,16 @@ export function turnItemsSinceContextBoundary(
   };
 }
 
-/** A user's own turn: not a wake or a delegated completion. Unknown when its message was not read. */
+/** A user's own turn: not a wake, a schedule or a delegated completion. Unknown when its message was not read. */
 function isUserRun(
   run: OrchestrationV2Run,
   messages: OrchestrationV2ThreadProjection["messages"],
 ): boolean | undefined {
   if (run.delegatedCompletion !== undefined) return false;
   const message = messages.find((candidate) => candidate.id === run.userMessageId);
-  return message === undefined ? undefined : message.createdBy === "user";
+  return message === undefined
+    ? undefined
+    : message.createdBy === "user" && message.scheduledTaskId === undefined;
 }
 
 /**
