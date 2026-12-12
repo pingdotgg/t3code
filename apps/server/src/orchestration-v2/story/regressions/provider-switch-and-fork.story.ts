@@ -86,6 +86,34 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
   );
 
   it.effect(
+    "[#54519] a restart onto another provider leaves an unread steer for its own follow-up turn",
+    () => {
+      const t1 = Thread.ref("switch-restart-keeps-unread-steer");
+      return story(
+        Story.runningTurn(t1, "first"),
+        Story.when(Thread.steer(t1, "update one")),
+        Story.call(codex.steerTurn, { threadId: t1, text: "update one" }),
+        Story.succeed(codex.steerTurn),
+        Story.emit(Provider.steerUpdated(t1, { status: "pending" })),
+
+        Story.when(Thread.restart(t1, "replacement", { modelSelection: claudeModel })),
+        Story.turnInterrupts(t1),
+        Story.call(codex.unloadThread, { threadId: t1 }),
+        Story.succeed(codex.unloadThread),
+        Story.turnStarts(t1, /replacement$/, { provider: claude }),
+        Story.emit(Provider.turnCompleted(t1)),
+
+        // The steer keeps the selection it was sent with.
+        Story.call(claude.unloadThread, { threadId: t1 }),
+        Story.succeed(claude.unloadThread),
+        Story.turnStarts(t1, /update one$/, { provider: codex }),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.runs(t1, ["completed", "completed"]),
+      );
+    },
+  );
+
+  it.effect(
     "[#22748] does not corrupt an active run when provider.switch is sent while a turn is running",
     () => {
       const t1 = Thread.ref("switch-while-running");

@@ -1141,6 +1141,52 @@ export const layer: Layer.Layer<
           ? projection.messages.find((source) => source.id === resumeSource.userMessageId)
           : undefined;
       const providerMessage = unsentResumeMessage ?? message;
+      // A steer still pending when a restart interrupted its turn was never read, so the
+      // replacement's prompt carries it. A steer sent to another provider instance or thread stays
+      // pending and is requeued after the run, as is everything when a command must lead the prompt.
+      const leadsWithSlash = (text: string) => text.trimStart().startsWith("/");
+      const unreadRestartSteers =
+        attempt.reason !== "steering_restart" || leadsWithSlash(providerMessage.text)
+          ? []
+          : projection.turnItems.flatMap((item) => {
+              if (
+                item.type !== "user_message" ||
+                item.status !== "pending" ||
+                (item.inputIntent !== "steer" && item.inputIntent !== "promoted_queued_to_steer") ||
+                item.messageId === message.id ||
+                leadsWithSlash(item.text)
+              ) {
+                return [];
+              }
+              const origin = projection.attempts.find(
+                (candidate) => candidate.runId === run.id && candidate.rootNodeId === item.nodeId,
+              );
+              return origin?.providerInstanceId === attempt.providerInstanceId &&
+                origin.providerThreadId === attempt.providerThreadId
+                ? [
+                    {
+                      item,
+                      text: withMessageSenderNote(
+                        item,
+                        projectComposerContextForProvider({
+                          text: item.text,
+                          records: item.context?.records ?? [],
+                        }),
+                      ),
+                    },
+                  ]
+                : [];
+            });
+      const carriedSteers =
+        expandAssistantCitationsForProvider(
+          [...unreadRestartSteers.map((steer) => steer.text), providerMessage.text].join("\n\n"),
+        ).length > PROVIDER_SEND_TURN_MAX_INPUT_CHARS
+          ? []
+          : unreadRestartSteers;
+      const promptAttachments = [
+        ...carriedSteers.flatMap((steer) => steer.item.attachments),
+        ...providerMessage.attachments,
+      ];
       const settleStartFailure = Effect.fn("ProviderTurnStartService.settleStartFailure")(
         function* (failed: {
           readonly signal: string;
@@ -1741,13 +1787,16 @@ export const layer: Layer.Layer<
       });
       let effectiveHandoffs = handoffs;
       let resumeFellBack = false;
-      const messageText = withMessageSenderNote(
-        providerMessage,
-        projectComposerContextForProvider({
-          text: providerMessage.text,
-          records: providerMessage.context?.records ?? [],
-        }),
-      );
+      const messageText = [
+        ...carriedSteers.map((steer) => steer.text),
+        withMessageSenderNote(
+          providerMessage,
+          projectComposerContextForProvider({
+            text: providerMessage.text,
+            records: providerMessage.context?.records ?? [],
+          }),
+        ),
+      ].join("\n\n");
       const slashCommand = isSlashCommandMessage(providerMessage);
       const goalDriver =
         session.driver === "codex" ||
@@ -1961,7 +2010,7 @@ export const layer: Layer.Layer<
               tokenCap,
               modelContextWindow,
               userText: restartNote === "" ? userText : `${restartNote}\n\n${userText}`,
-              attachments: providerMessage.attachments,
+              attachments: promptAttachments,
               providerThread: budgetProviderThread,
               nativeContextEstimate:
                 budgetProviderThread.contextUsage?.usedTokens === undefined
@@ -2897,6 +2946,18 @@ export const layer: Layer.Layer<
           occurredAt: now,
           payload: runningRootNode,
         },
+        ...(yield* Effect.forEach(carriedSteers, ({ item }) =>
+          Effect.map(idAllocator.allocate.event({ threadId: projection.thread.id }), (id) => ({
+            id,
+            type: "turn-item.updated" as const,
+            threadId: projection.thread.id,
+            runId: run.id,
+            ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
+            providerInstanceId: run.providerInstanceId,
+            occurredAt: now,
+            payload: { ...item, status: "completed" as const, completedAt: now, updatedAt: now },
+          })),
+        )),
       ];
       if (rewoundHandoff !== undefined) {
         const prior = yield* projectionStore.getTurnItem({
@@ -3300,7 +3361,7 @@ export const layer: Layer.Layer<
         message: {
           messageId: message.id,
           text: userText,
-          attachments: providerMessage.attachments,
+          attachments: promptAttachments,
           createdBy: message.createdBy,
           creationSource: message.creationSource,
           ...(message.scheduledTaskId === undefined
