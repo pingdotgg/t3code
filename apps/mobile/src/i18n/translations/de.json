@@ -7550,9 +7550,7 @@
   "78ae0b1006dcefe8": "Keine Projekte gefunden",
   "f5fc4bc69775b43d": "Die verbundene Umgebung hat keine Projekte gemeldet.",
   "7c2012f984145017": "Erstelle eine Aufgabe, um eine neue Coding-Laufzeit in einem deiner verbundenen Projekte zu starten.",
-  "c690eb4cecfe1ee0": "Threads aus allen Umgebungen anzeigen",
   "e5680bbaf9f83c44": "Projekt",
-  "95777969dc4e701b": "Threads aus allen Projekten anzeigen",
   "a71dbfe78544267d": [["title"], " löschen"],
   "3f60320bf9dc8087": "Löschen",
   "c9490daa2b447b64": "Entwurf verwerfen?",
@@ -14211,5 +14209,13 @@
     ")"
   ],
   "c868b348e6b2f4b0": "Aus Warteschlange entfernen",
-  "a8edc9a3b31cf829": "Aus Warteschlange entfernen?"
+  "a8edc9a3b31cf829": "Aus Warteschlange entfernen?",
+  "bfe8496c33b2169d": "Komprimierung im Hintergrund",
+  "7f077a6f7a5a8548": [
+    "Kontext vorbereiten, während der Agent mit ",
+    ["providers"],
+    " arbeitet. In Codex-Tests sanken Pausen von 7–8 Sekunden auf etwa 20 ms. Codex benötigt Remote-Kompaktierung v2 und übernimmt Änderungen im nächsten Zug."
+  ],
+  "356b52cd742988fa": "komprimierung im hintergrund",
+  "675ace56292fd9f2": "Nach Projekt filtern"
 }

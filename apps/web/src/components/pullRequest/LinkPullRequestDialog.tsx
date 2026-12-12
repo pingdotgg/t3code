@@ -20,8 +20,10 @@ import { linkedPullRequestDetailAtom } from "~/state/pullRequests";
 import { useDebouncedValue } from "~/state/queries";
 import { useEnvironmentQuery } from "~/state/query";
 import { usePullRequestLinking } from "~/hooks/usePullRequestLinking";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
-import { registerThreadOverlay } from "../chat/threadOverlayRetention";
+import { threadPopoutWindow } from "~/threadPopoutStore";
+import { registerChatOverlay } from "../chat/threadOverlayRetention";
 import { Atom } from "effect/reactivity";
 import { SubmitKbd } from "../SubmitKbd";
 import { Badge } from "../ui/badge";
@@ -38,9 +40,9 @@ const linkPullRequestDialogThreadAtom = Atom.make<ScopedThreadRef | null>(null).
   Atom.withLabel("pull-requests:link-dialog-thread"),
 );
 
-registerThreadOverlay((threadKey) => {
+registerChatOverlay((shown) => {
   const current = appAtomRegistry.get(linkPullRequestDialogThreadAtom);
-  if (current !== null && scopedThreadKey(current) !== threadKey) {
+  if (current !== null && !shown(scopedThreadKey(current))) {
     appAtomRegistry.set(linkPullRequestDialogThreadAtom, null);
   }
 });
@@ -62,6 +64,7 @@ export function LinkPullRequestDialogHost({ hostThreadRef }: { hostThreadRef?: S
   const threadRef = useAtomValue(linkPullRequestDialogThreadAtom);
   const thread = useThreadShell(threadRef);
   const linking = usePullRequestLinking(threadRef?.environmentId);
+  const view = useOwnerWindow();
   if (threadRef === null || linking.mode === "unsupported") return null;
   // Retained chat views share the dialog atom; only its thread owns the overlay.
   if (
@@ -70,6 +73,8 @@ export function LinkPullRequestDialogHost({ hostThreadRef }: { hostThreadRef?: S
       hostThreadRef.threadId !== threadRef.threadId)
   )
     return null;
+  // Every chat view hosts this dialog; only the window that shows the thread opens it.
+  if ((threadPopoutWindow(threadRef) ?? window) !== view) return null;
   return (
     <LinkPullRequestDialog
       open

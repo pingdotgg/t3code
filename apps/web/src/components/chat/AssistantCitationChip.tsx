@@ -20,9 +20,10 @@ import {
   type AssistantCitationSourceAnchor,
 } from "~/lib/assistantTextSelection";
 import {
-  assistantCitationNavigation,
   assistantCitationRoute,
+  openAssistantCitation,
 } from "../../lib/assistantCitationNavigation";
+import { useOwnerWindow } from "../../lib/ownerWindow";
 import { cn } from "~/lib/utils";
 import { useQuietThreadShell } from "~/state/entities";
 import { ContextChip, ContextChipAction, ContextChipLabel } from "../ContextChip";
@@ -50,7 +51,7 @@ function useCitationSourceLinkProps(citation: AssistantCitation) {
         return;
       }
       event.preventDefault();
-      void navigate(assistantCitationNavigation(citation, sourceThread));
+      openAssistantCitation(navigate, citation, sourceThread);
     },
   };
 }
@@ -205,6 +206,7 @@ export function AssistantCitationChip({
   const sourceThread = useQuietThreadShell(
     scopeThreadRef(citation.environmentId, citation.threadId),
   );
+  const view = useOwnerWindow();
   const sourceLinkProps = useCitationSourceLinkProps(citation);
   const commentInputRef = useRef<HTMLTextAreaElement>(null);
   const commentPopupRef = useRef<HTMLDivElement>(null);
@@ -249,7 +251,7 @@ export function AssistantCitationChip({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observes the cited DOM source while the comment editor is open and reacts when it disappears
   useEffect(() => {
     if (!commentOpen || sourceAnchor === unavailableSourceAnchor) return;
-    const anchor = sourceAnchor ?? findAssistantCitationSourceAnchor(document, citation);
+    const anchor = sourceAnchor ?? findAssistantCitationSourceAnchor(view.document, citation);
     if (!anchor) return;
     const stopObserving = observeAssistantCitationCommentSource({
       anchor,
@@ -271,7 +273,7 @@ export function AssistantCitationChip({
       viewport.removeEventListener("scroll", checkInView, { capture: true });
       stopObserving();
     };
-  }, [citation, commentOpen, sourceAnchor, unavailableSourceAnchor]);
+  }, [citation, commentOpen, sourceAnchor, unavailableSourceAnchor, view]);
   // In the composer the editor sits above the tray, left-aligned with it like the composer's
   // menus, so it reads as editing this chip rather than floating over the cited passage.
   const popupAnchor = () =>
@@ -363,7 +365,7 @@ export function AssistantCitationChip({
                 speechTarget={commentEditor.speechTarget}
                 onVoiceSetupOpenChange={setVoiceSetupOpen}
                 onViewSource={() => {
-                  void navigate(assistantCitationNavigation(citation, sourceThread));
+                  openAssistantCitation(navigate, citation, sourceThread);
                 }}
                 onDraftChange={(comment) => {
                   draftCommentRef.current = comment;

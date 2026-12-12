@@ -8378,9 +8378,7 @@
   "78ae0b1006dcefe8": "Nie znaleziono projektów",
   "f5fc4bc69775b43d": "Połączone środowisko nie zgłosiło żadnych projektów.",
   "7c2012f984145017": "Utwórz zadanie, aby rozpocząć nową sesję kodowania w jednym z Twoich połączonych projektów.",
-  "c690eb4cecfe1ee0": "Pokazuj wątki z każdego środowiska",
   "e5680bbaf9f83c44": "Projekt",
-  "95777969dc4e701b": "Pokazuj wątki z każdego projektu",
   "a71dbfe78544267d": ["Usuń ", ["title"]],
   "3f60320bf9dc8087": "Usuń",
   "c9490daa2b447b64": "Odrzucić szkic?",
@@ -15258,5 +15256,13 @@
     ")"
   ],
   "c868b348e6b2f4b0": "Usuń z kolejki",
-  "a8edc9a3b31cf829": "Usuń z kolejki?"
+  "a8edc9a3b31cf829": "Usuń z kolejki?",
+  "bfe8496c33b2169d": "Kompaktowanie w tle",
+  "7f077a6f7a5a8548": [
+    "Przygotowuj kontekst, gdy agent pracuje z ",
+    ["providers"],
+    ". W testach Codex przerwy skróciły się z 7–8 sekund do około 20 ms. Codex wymaga zdalnej kompakcji v2 i stosuje zmiany od następnej tury."
+  ],
+  "356b52cd742988fa": "kompaktowanie w tle",
+  "675ace56292fd9f2": "Filtruj według projektu"
 }
