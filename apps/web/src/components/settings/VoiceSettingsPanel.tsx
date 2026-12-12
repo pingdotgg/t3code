@@ -1089,6 +1089,40 @@ function AdvancedGroup(props: { title: string; id?: string; children: ReactNode 
   );
 }
 
+function SpeechModelsPlaceholder() {
+  const gt = useGT();
+  return (
+    <SettingsRow
+      title={gt`Models`}
+      status={
+        <div aria-hidden className="max-w-2xl">
+          <div className="flex h-4.5 items-center">
+            <Skeleton className="h-3 w-full" />
+          </div>
+          <div className="flex h-4.5 items-center">
+            <Skeleton className="h-3 w-2/5" />
+          </div>
+        </div>
+      }
+    >
+      <div role="status" aria-label={gt`Loading…`}>
+        <div aria-hidden>
+          <Skeleton shape="card" className="mt-3 h-9 sm:h-8" />
+          <div className="mt-2 mb-2 h-96 divide-y divide-border/60 overflow-hidden rounded-lg border border-border/60">
+            {Array.from({ length: 5 }, (_, index) => (
+              <div key={index} className="space-y-2 px-3 py-3.5">
+                <Skeleton className="h-4 w-48" />
+                <Skeleton className="h-3 w-64" />
+                <Skeleton className="h-3 w-80" />
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </SettingsRow>
+  );
+}
+
 function SpeechModelBrowser(props: {
   prepared: PreparedConnection;
   catalog: VoiceModels;
@@ -1101,7 +1135,7 @@ function SpeechModelBrowser(props: {
   const locale = useLocale();
   const {
     prepared,
-    catalog: { status, models, run, controlsDisabled, canCancel, requestedDownload },
+    catalog: { status, loading, models, run, controlsDisabled, canCancel, requestedDownload },
   } = props;
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState<SpeechModelSort>("recommended");
@@ -1141,7 +1175,7 @@ function SpeechModelBrowser(props: {
       ? [activeModel, ...sortedModels]
       : sortedModels;
 
-  if (!status) return null;
+  if (!status) return loading ? <SpeechModelsPlaceholder /> : null;
   if (!status.supported)
     return (
       <SettingsRow

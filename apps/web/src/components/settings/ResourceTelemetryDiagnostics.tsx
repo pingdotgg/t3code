@@ -52,6 +52,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { useRelativeTimeState } from "../../hooks/useRelativeTimeState";
 import { Button } from "../ui/button";
 import { ScrollArea } from "../ui/scroll-area";
+import { Skeleton } from "../ui/skeleton";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { toastManager } from "../ui/toast";
 import {
@@ -76,6 +77,44 @@ const HISTORY_WINDOWS = [
   { windowMs: 30 * 60_000, bucketMs: 60_000 },
   { windowMs: 60 * 60_000, bucketMs: 2 * 60_000 },
 ] as const;
+
+const PROCESS_PLACEHOLDER_ROWS = 7;
+const ATTRIBUTION_PLACEHOLDER_ROWS = 2;
+
+function PlaceholderRows({
+  rows,
+  columns,
+  tall = false,
+}: {
+  rows: number;
+  columns: number;
+  tall?: boolean;
+}) {
+  const gt = useGT();
+  return (
+    <>
+      <tr role="status" className="sr-only">
+        <td colSpan={columns}>{gt`Loading…`}</td>
+      </tr>
+      {Array.from({ length: rows }, (_, row) => (
+        <tr key={row} aria-hidden>
+          <td className="px-4 py-2 sm:pl-5">
+            {tall ? <Skeleton className="h-5 w-3/5" /> : <Skeleton className="h-4 w-3/5" />}
+          </td>
+          {Array.from({ length: columns - 1 }, (_, column) => (
+            <td key={column} className="px-3 py-2">
+              {column === 0 ? (
+                <Skeleton className="h-4 w-1/2" />
+              ) : (
+                <Skeleton className="ml-auto h-4 w-1/2" />
+              )}
+            </td>
+          ))}
+        </tr>
+      ))}
+    </>
+  );
+}
 
 function formatRate(value: number): string {
   return `${formatBytes(value)}/s`;
@@ -400,8 +439,10 @@ function HistoryWindowSelector({
 
 function ResourceHistoryChart({
   buckets,
+  loading,
 }: {
   buckets: ReadonlyArray<ResourceTelemetryHistoryBucket>;
+  loading: boolean;
 }) {
   const gt = useGT();
   const maxCpu = resourceHistoryCpuScaleMax(buckets);
@@ -421,6 +462,7 @@ function ResourceHistoryChart({
         </span>
       </div>
       <div className="flex h-32 items-end gap-1 overflow-hidden rounded-lg border border-border/40 bg-muted/8 px-2 pt-3 pb-2">
+        {loading ? <Skeleton aria-hidden className="size-full" /> : null}
         {buckets.map((bucket) => {
           const cpuHeight = resourceHistoryBarHeight({
             value: bucket.avgCpuPercent,
@@ -551,11 +593,15 @@ function ProcessActions({
 
 function ProcessTable({
   processes,
+  loading,
+  error,
   canMaintainEnvironment,
   signalingKeys,
   onSignal,
 }: {
   processes: ReadonlyArray<ResourceTelemetryProcess>;
+  loading: boolean;
+  error: string | null;
   canMaintainEnvironment: boolean;
   signalingKeys: ReadonlySet<string>;
   onSignal: (process: ResourceTelemetryProcess, signal: ServerProcessSignal) => void;
@@ -636,7 +682,15 @@ function ProcessTable({
             </tr>
           </thead>
           <tbody className="divide-y divide-border/50">
-            {visible.length === 0 ? (
+            {loading ? (
+              <PlaceholderRows rows={PROCESS_PLACEHOLDER_ROWS} columns={11} tall />
+            ) : error !== null ? (
+              <tr>
+                <td colSpan={11} className="px-4 py-5 text-xs text-destructive sm:px-5">
+                  {error}
+                </td>
+              </tr>
+            ) : visible.length === 0 ? (
               <tr>
                 <td colSpan={11} className="px-4 py-5 text-xs text-muted-foreground sm:px-5">
                   <T>Waiting for the native process monitor.</T>
@@ -701,8 +755,10 @@ function ProcessTable({
 
 function HistoryProcessTable({
   processes,
+  loading,
 }: {
   processes: ReadonlyArray<ResourceTelemetryProcessSummary>;
+  loading: boolean;
 }) {
   const messages = useMessages();
   return (
@@ -757,7 +813,9 @@ function HistoryProcessTable({
             </tr>
           </thead>
           <tbody className="divide-y divide-border/50">
-            {processes.length === 0 ? (
+            {loading ? (
+              <PlaceholderRows rows={PROCESS_PLACEHOLDER_ROWS} columns={9} />
+            ) : processes.length === 0 ? (
               <tr>
                 <td colSpan={9} className="px-4 py-5 text-xs text-muted-foreground sm:px-5">
                   <T>No retained process samples in this window.</T>
@@ -810,7 +868,15 @@ function HistoryProcessTable({
   );
 }
 
-function AttributionTable({ entries }: { entries: ReadonlyArray<ResourceAttributionEntry> }) {
+function AttributionTable({
+  entries,
+  loading,
+  error,
+}: {
+  entries: ReadonlyArray<ResourceAttributionEntry>;
+  loading: boolean;
+  error: string | null;
+}) {
   return (
     <div className="overflow-x-auto border-t border-border/60">
       <table className="w-full min-w-[720px] table-fixed text-left text-xs">
@@ -845,7 +911,15 @@ function AttributionTable({ entries }: { entries: ReadonlyArray<ResourceAttribut
           </tr>
         </thead>
         <tbody className="divide-y divide-border/50">
-          {entries.length === 0 ? (
+          {loading ? (
+            <PlaceholderRows rows={ATTRIBUTION_PLACEHOLDER_ROWS} columns={6} />
+          ) : error !== null ? (
+            <tr>
+              <td colSpan={6} className="px-4 py-5 text-xs text-destructive sm:px-5">
+                {error}
+              </td>
+            </tr>
+          ) : entries.length === 0 ? (
             <tr>
               <td colSpan={6} className="px-4 py-5 text-xs text-muted-foreground sm:px-5">
                 <T>No instrumented application I/O has been recorded yet.</T>
@@ -916,6 +990,8 @@ function ResourceTelemetryDiagnosticsBody({
   const [isRetrying, setIsRetrying] = useState(false);
   const snapshot = telemetry.data;
   const allT3 = snapshot?.groups.allT3;
+  const telemetryLoading = environmentId !== null && snapshot === null && telemetry.error === null;
+  const historyLoading = environmentId !== null && history.data === null && history.error === null;
 
   const signalProcess = async (process: ResourceTelemetryProcess, signal: ServerProcessSignal) => {
     const targetEnvironmentId = environmentId;
@@ -1380,8 +1456,18 @@ function ResourceTelemetryDiagnosticsBody({
               <span>{history.error}</span>
             </div>
           ) : null}
-          <ResourceHistoryChart buckets={history.data?.buckets ?? []} />
-          <HistoryProcessTable processes={history.data?.topProcesses ?? []} />
+          {history.data !== null || historyLoading ? (
+            <>
+              <ResourceHistoryChart
+                buckets={history.data?.buckets ?? []}
+                loading={historyLoading}
+              />
+              <HistoryProcessTable
+                processes={history.data?.topProcesses ?? []}
+                loading={historyLoading}
+              />
+            </>
+          ) : null}
         </div>
       </SettingsSection>
 
@@ -1401,6 +1487,8 @@ function ResourceTelemetryDiagnosticsBody({
         <div className="overflow-hidden rounded-[inherit]">
           <ProcessTable
             processes={snapshot?.processes ?? []}
+            loading={telemetryLoading}
+            error={snapshot === null ? telemetry.error : null}
             canMaintainEnvironment={canMaintainEnvironment}
             signalingKeys={signalingKeys}
             onSignal={signalProcess}
@@ -1425,7 +1513,11 @@ function ResourceTelemetryDiagnosticsBody({
               specific persistence and logging paths.
             </T>
           </div>
-          <AttributionTable entries={snapshot?.attribution.entries ?? []} />
+          <AttributionTable
+            entries={snapshot?.attribution.entries ?? []}
+            loading={telemetryLoading}
+            error={snapshot === null ? telemetry.error : null}
+          />
         </div>
       </SettingsSection>
     </>
