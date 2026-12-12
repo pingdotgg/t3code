@@ -2650,7 +2650,7 @@
   "dc07aa37cbf0c321": "Grupowanie projektów",
   "8350874538c8d96b": "Used by Settings → Projects.",
   "6274c9c302ffafc6": "Pasek boczny",
-  "b7b0662e634f2b0f": "Fold working and monitoring threads into a Working section. They return to the top of the list when they need you. While this is on, active threads are ordered by time and cannot be moved.",
+  "152bdecc24ca3420": "Składaj wątki robocze i monitorujące do Sekcji roboczej i sortuj sekcję Aktywne według ostatniej aktywności. Gdy to jest wyłączone, sam układasz sekcję Aktywne, a odpowiedzi nie przesuwają wątków.",
   "557a6e22489fb58d": "Sekcja robocza",
   "bd96d1be6b0a3e4e": "Nowe wątki",
   "9b342b6e545956b2": "Używaj ostatniego projektu",
@@ -13211,7 +13211,7 @@
   "2c1b72057929c0eb": ["Usuń: ", ["item"]],
   "c8c52fccfab3ed12": "Dni bezczynności",
   "bd1801b4c1402c9f": "Domyślne automatyczne dokańczanie różni się",
-  "a39859173ceced06": "Składaj wątki robocze i monitorujące do Sekcji roboczej. Wracają na górę listy, gdy Cię potrzebują. Gdy to jest włączone, aktywne wątki są uporządkowane według czasu i nie można ich przenosić.",
+  "66e99ff589a9d5bf": "Składaj wątki robocze i monitorujące do Sekcji roboczej i sortuj sekcję Aktywne według ostatniej aktywności. Gdy to jest wyłączone, sam układasz sekcję Aktywne, a odpowiedzi nie przesuwają wątków.",
   "3a260203f2c67208": "Raporty trafiają do zespołu T3. Raport, o który poprosisz, jest najpierw pokazywany Tobie w karcie, wraz ze zarysami ostatnich tur. Włącz tam Dołącz rozmowę, aby dodać wiadomości tur, których dotyczy raport.",
   "dd96626316161779": ["Pobrać ", ["model"], "?"],
   "99efdf5c165f63db": [
