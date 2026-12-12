@@ -438,6 +438,30 @@ export const showContextMenu = DesktopIpc.makeIpcMethod({
   }),
 });
 
+export const showPasswordAutofillMenu = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.PASSWORD_AUTOFILL_MENU_CHANNEL,
+  payload: ContextMenuPosition,
+  result: Schema.Void,
+  handler: Effect.fn("desktop.ipc.window.showPasswordAutofillMenu")(function* (position, event) {
+    if ((yield* HostProcess.Platform) !== "darwin") return;
+    const window = yield* (yield* ElectronWindow.ElectronWindow).main;
+    if (Option.isNone(window) || window.value.isDestroyed()) return;
+    const contents = window.value.webContents;
+    if (contents.id !== event?.sender.id || contents.isDestroyed() || !contents.isFocused()) return;
+    const frame = contents.focusedFrame;
+    if (frame === null || frame !== contents.mainFrame || frame !== event.senderFrame) return;
+
+    const menu = yield* ElectronMenu.ElectronMenu;
+    yield* menu.popupTemplate({
+      window: window.value,
+      template: [{ role: "paste", label: m(msg({ context: "Edit menu item" })`Paste`) }],
+      frame,
+      position,
+      source: Option.none(),
+    });
+  }),
+});
+
 export const openExternal = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.OPEN_EXTERNAL_CHANNEL,
   payload: Schema.String,

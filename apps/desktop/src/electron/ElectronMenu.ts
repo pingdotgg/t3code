@@ -24,6 +24,7 @@ export interface ElectronMenuTemplateInput {
   readonly window: Electron.BrowserWindow;
   readonly template: readonly Electron.MenuItemConstructorOptions[];
   readonly frame?: Electron.WebFrameMain;
+  readonly position?: ElectronMenuPosition;
   readonly source: Option.Option<NonNullable<Electron.PopupOptions["sourceType"]>>;
 }
 
@@ -243,6 +244,14 @@ export const make = Effect.gen(function* () {
               Electron.Menu.buildFromTemplate([...input.template]).popup({
                 window: input.window,
                 ...(input.frame ? { frame: input.frame } : {}),
+                ...(input.position === undefined
+                  ? {}
+                  : Option.getOrUndefined(
+                      normalizePosition(
+                        Option.some(input.position),
+                        input.window.webContents.getZoomFactor(),
+                      ),
+                    )),
                 ...(Option.isSome(input.source) ? { sourceType: input.source.value } : {}),
               }),
             catch: (cause) =>

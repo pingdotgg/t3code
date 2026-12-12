@@ -47,6 +47,8 @@ try {
 
 // oxlint-disable-next-line t3code/no-global-process-runtime -- Electron exposes the client platform in its sandboxed preload process.
 const clientPlatform = process.platform;
+const supportsPasswordAutofillMenu =
+  clientPlatform === "darwin" && Number.parseInt(process.getSystemVersion(), 10) >= 14;
 
 if (clientPlatform === "darwin") {
   // Native buttons ignore Chromium zoom; reserve native points even after reload.
@@ -276,6 +278,12 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       ...(position === undefined ? {} : { position }),
       ...(source === undefined ? {} : { source }),
     }),
+  ...(supportsPasswordAutofillMenu
+    ? {
+        showPasswordAutofillMenu: (position) =>
+          ipcRenderer.invoke(IpcChannels.PASSWORD_AUTOFILL_MENU_CHANNEL, position),
+      }
+    : {}),
   receiveProviderAuthCallback: (url: string) =>
     ipcRenderer.invoke(IpcChannels.RECEIVE_PROVIDER_AUTH_CALLBACK_CHANNEL, url),
   cancelProviderAuthCallback: (url: string) =>
