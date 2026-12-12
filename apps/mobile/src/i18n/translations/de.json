@@ -3620,7 +3620,10 @@
   "c2c58c0234355f79": "Subagent",
   "19706e06b349f9c3": "Frühere Schritte werden nicht angezeigt.",
   "31534e5a9b2104e4": "Noch kein Transkript.",
-  "13ab80ef96f9c2ad": [["statusLabel"], " · Läuft eigenständig"],
+  "80495e728ff94d05": [
+    ["statusLabel"],
+    ". Er läuft eigenständig und kann keine Nachrichten empfangen."
+  ],
   "5de8bd442d1af980": "Arbeit",
   "43d4ed1d0f0b2b36": "Übergeordnetes Element öffnen",
   "79439ef13d052933": "Warteschlange pausiert",
@@ -12654,13 +12657,6 @@
     "-Subagent, ",
     ["statusLabel"],
     ". Er läuft eigenständig und kann keine Nachrichten empfangen."
-  ],
-  "438a7cae358e3219": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " · Läuft eigenständig"
   ],
   "3c7d6219554ab7dc": "Zu viele Anhänge.",
   "7a107d22578ec4fd": ["Referenz für ", ["label"], " in ", ["source"]],
