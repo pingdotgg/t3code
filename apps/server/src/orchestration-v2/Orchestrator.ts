@@ -5355,6 +5355,30 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           omitSettledSubagentRecords: true,
         })
         .pipe(mapDispatchError(command));
+      // A turn in a session this mode change replaces would end with it; a turn elsewhere runs on.
+      if (
+        command.type === "thread.runtime-mode.set" &&
+        (yield* loadProjectionForCommand(command, ["runs"], { turnItemTypes: [] })).runs.some(
+          (run) => {
+            if (run.status !== "starting" && run.status !== "running") return false;
+            const providerSessionId = providerThreads.find(
+              (providerThread) => providerThread.id === run.providerThreadId,
+            )?.providerSessionId;
+            return liveSessions.some((session) =>
+              providerSessionId == null
+                ? session.providerInstanceId === run.providerInstanceId
+                : session.id === providerSessionId,
+            );
+          },
+        )
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause:
+            "This change would end the current turn. Wait for it to finish, or press Stop, then try again.",
+        });
+      }
       for (const session of liveSessions) {
         if (yield* sessionHasBackgroundWork(session, providerThreads)) {
           return yield* new OrchestratorDispatchError({

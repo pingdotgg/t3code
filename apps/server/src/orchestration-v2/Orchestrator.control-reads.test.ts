@@ -506,6 +506,147 @@ it.effect("a change to a thread's tool overrides waits for its work and replaces
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("a runtime mode change spares a running turn and replaces only an idle session", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const threadId = ThreadId.make("thread:mode-detach");
+    const now = yield* DateTime.now;
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-mode-detach"),
+      threadId,
+      projectId: ProjectId.make("project:mode-detach"),
+      title: "Mode",
+      modelSelection,
+      runtimeMode: "approval-required",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    // No runtime is registered for either session, so the background-work probe answers false.
+    const seed = Effect.fn("test.seedModeDetachSession")(function* (
+      name: "restarts" | "switches",
+      ordinal: number,
+    ) {
+      const sessionId = ProviderSessionId.make(`session:mode-detach:${name}`);
+      const providerThreadId = ProviderThreadId.make(`provider-thread:mode-detach:${name}`);
+      yield* projections.apply({
+        id: EventId.make(`mode-detach:session:${name}`),
+        type: "provider-session.attached",
+        threadId,
+        occurredAt: now,
+        payload: {
+          id: sessionId,
+          driver: adapter.driver,
+          providerInstanceId: instanceId,
+          status: "ready",
+          cwd: "/repo",
+          model: modelSelection.model,
+          capabilities: {
+            ...CodexProviderCapabilitiesV2,
+            sessions: {
+              ...CodexProviderCapabilitiesV2.sessions,
+              supportsRuntimeModeSwitchInSession: name === "switches",
+            },
+          },
+          createdAt: now,
+          updatedAt: now,
+          lastError: null,
+        },
+      });
+      yield* projections.apply({
+        id: EventId.make(`mode-detach:provider-thread:${name}`),
+        type: "provider-thread.updated",
+        threadId,
+        occurredAt: now,
+        payload: {
+          id: providerThreadId,
+          driver: adapter.driver,
+          providerInstanceId: instanceId,
+          providerSessionId: sessionId,
+          appThreadId: threadId,
+          ownerNodeId: null,
+          nativeThreadRef: null,
+          nativeConversationHeadRef: null,
+          status: "idle",
+          firstRunOrdinal: ordinal,
+          lastRunOrdinal: ordinal,
+          handoffIds: [],
+          forkedFrom: null,
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+      const run = (status: "running" | "completed"): OrchestrationV2Run => ({
+        id: RunId.make(`run:mode-detach:${name}`),
+        threadId,
+        ordinal,
+        providerInstanceId: instanceId,
+        modelSelection,
+        providerThreadId,
+        userMessageId: MessageId.make(`message:mode-detach:${name}`),
+        rootNodeId: null,
+        activeAttemptId: null,
+        status,
+        requestedAt: now,
+        startedAt: now,
+        completedAt: status === "completed" ? now : null,
+        checkpointId: null,
+        contextHandoffId: null,
+      });
+      yield* projections.apply({
+        id: EventId.make(`mode-detach:run:${name}`),
+        type: "run.created",
+        threadId,
+        occurredAt: now,
+        payload: run("running"),
+      });
+      return {
+        sessionId,
+        complete: projections.apply({
+          id: EventId.make(`mode-detach:run:${name}:completed`),
+          type: "run.updated",
+          threadId,
+          occurredAt: now,
+          payload: run("completed"),
+        }),
+      };
+    });
+    const setMode = (commandId: CommandId, runtimeMode: "auto" | "full-access") =>
+      orchestrator.dispatch({ type: "thread.runtime-mode.set", commandId, threadId, runtimeMode });
+    const runtimeMode = Effect.map(
+      projections.getThreadProjection(threadId),
+      (projection) => projection.thread.runtimeMode,
+    );
+
+    const restarts = yield* seed("restarts", 1);
+    const busy = CommandId.make("mode-detach:busy");
+    assert.isTrue(Result.isFailure(yield* setMode(busy, "auto").pipe(Effect.result)));
+    assert.deepEqual(yield* outbox.listByCommandId(busy), []);
+    assert.equal(yield* runtimeMode, "approval-required");
+
+    yield* restarts.complete;
+    yield* seed("switches", 2);
+    const changed = CommandId.make("mode-detach:changed");
+    yield* setMode(changed, "auto");
+    assert.equal(yield* runtimeMode, "auto");
+    assert.deepEqual(
+      (yield* outbox.listByCommandId(changed)).map((effect) => effect.request),
+      [
+        {
+          type: "provider-session.detach",
+          providerSessionId: restarts.sessionId,
+          detail: "Runtime mode changed.",
+        },
+      ],
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("marks a never-visited thread's first completion unread", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
