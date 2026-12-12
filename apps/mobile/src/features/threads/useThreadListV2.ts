@@ -186,6 +186,7 @@ export function useThreadListV2(input: {
   readonly workingShelfEnabled: boolean;
   readonly workingShelfExpanded: boolean;
   readonly projectFolders?: ThreadListV2ProjectFolders | null;
+  readonly folderRowsMultiline?: boolean;
   readonly snoozedShelfExpanded: boolean;
   readonly settledShelfExpanded: boolean;
   readonly selectedThreadKey: string | null;
@@ -322,6 +323,7 @@ export function useThreadListV2(input: {
         workingShelfEnabled,
         workingShelfExpanded: input.workingShelfExpanded,
         projectFolders,
+        folderRowsMultiline: input.folderRowsMultiline === true,
         inboxReturnAt: inbox.returnedAt,
         isWorking: inbox.isWorking,
         snoozedShelfExpanded: input.snoozedShelfExpanded,
@@ -357,6 +359,7 @@ export function useThreadListV2(input: {
       workingShelfEnabled,
       input.workingShelfExpanded,
       projectFolders,
+      input.folderRowsMultiline,
       inbox.returnedAt,
       inbox.isWorking,
       input.snoozedShelfExpanded,

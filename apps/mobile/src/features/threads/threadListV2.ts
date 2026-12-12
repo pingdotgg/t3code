@@ -682,6 +682,8 @@ export function buildThreadListV2Items(input: {
   readonly workingShelfEnabled?: boolean;
   readonly workingShelfExpanded?: boolean;
   readonly projectFolders?: ThreadListV2ProjectFolders | null;
+  /** Folder rows show the thread card's line items under the title, as web's two-line folder rows do. */
+  readonly folderRowsMultiline?: boolean;
   readonly isWorking?: (thread: EnvironmentThreadShell) => boolean;
   readonly inboxReturnAt?: (thread: EnvironmentThreadShell) => number | undefined;
   readonly snoozedShelfExpanded?: boolean;
@@ -834,7 +836,11 @@ export function buildThreadListV2Items(input: {
     items.push({
       thread,
       outline: orderedActiveGroups?.get(thread),
-      variant: builtFolders ? "folder" : "card",
+      variant: builtFolders
+        ? input.folderRowsMultiline === true
+          ? "folder-multiline"
+          : "folder"
+        : "card",
       snoozed: false,
       pinned: thread.pinnedAt != null,
       wokeAt: resolveThreadListV2WokeAt(thread, { now }),

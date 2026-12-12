@@ -202,6 +202,7 @@ const SETTINGS_SEARCH_TERMS = {
   SettingsLabs: [
     msg({ context: "settings search keyword" })`beta`,
     msg({ context: "settings search keyword" })`boring sidebar`,
+    msg({ context: "settings search keyword" })`two-line folder rows`,
     msg({ context: "settings search keyword" })`group by project`,
     msg({ context: "settings search keyword" })`project folders`,
     msg({ context: "settings search keyword" })`fast worktree checkout`,
