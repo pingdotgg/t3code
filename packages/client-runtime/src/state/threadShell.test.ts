@@ -280,7 +280,7 @@ describe("v2 thread shell lists", () => {
     registry.dispose();
   });
 
-  it("keeps navigation stable on hidden subagent updates and retains user forks", () => {
+  it("publishes whole families and keeps only the parent and forks in navigation", () => {
     const { registry, threads, snapshotAtom } = makeHarness();
     const root = v2ThreadShell;
     const child = {
@@ -297,8 +297,13 @@ describe("v2 thread shell lists", () => {
       id: ThreadId.make("fork"),
       lineage: { ...child.lineage, relationshipToParent: "fork" as const },
     };
+    const lists: ThreadId[][] = [];
+    const stop = registry.subscribe(threads.quietThreadShellsAtom, (rows) => {
+      lists.push(rows.map((row) => row.id));
+    });
     const snapshot = { ...v2ShellSnapshot, threads: [root, child, fork] };
     registry.set(snapshotAtom(environmentId), snapshot);
+    expect(lists).toEqual([[root.id, child.id, fork.id]]);
     const dispose = registry.mount(threads.navigationThreadShellsAtom);
     const before = registry.get(threads.navigationThreadShellsAtom);
     expect(before.map((thread) => thread.id)).toEqual([root.id, fork.id]);
@@ -308,6 +313,10 @@ describe("v2 thread shell lists", () => {
     });
     expect(registry.get(threads.navigationThreadShellsAtom)).toBe(before);
     expect(registry.get(threads.threadShellsAtom)).toHaveLength(3);
+    lists.length = 0;
+    registry.set(snapshotAtom(environmentId), v2ShellSnapshot);
+    expect(lists).toEqual([[root.id]]);
+    stop();
     dispose();
     registry.dispose();
   });
