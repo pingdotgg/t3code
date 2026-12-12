@@ -22,16 +22,14 @@ async function loadEngine(locale: string) {
   if (!engine || engineLocale !== locale) {
     engineLocale = locale;
     engine = (async () => {
-      // The system module, not the package index, which loads the command line and its Node probes.
-      const [sre, { Engine }] = await Promise.all([
-        import("speech-rule-engine/mjs/common/system.js"),
-        import("speech-rule-engine/mjs/common/engine.js"),
-      ]);
+      // Importing system starts rule loading immediately, so install the bundled loader first.
+      const { Engine } = await import("speech-rule-engine/mjs/common/engine.js");
       Engine.getInstance().setCustomLoader(async (name: string) => {
         const load = RULES[name];
         if (!load) throw new Error(`No math speech rules for ${name}.`);
         return (await load()).default;
       });
+      const sre = await import("speech-rule-engine/mjs/common/system.js");
       await sre.setupEngine({ locale, domain: "clearspeak", modality: "speech" });
       await sre.engineReady();
       return sre;
