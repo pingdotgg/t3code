@@ -28,18 +28,11 @@ import type {
   PreviewAutomationLoadError,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { matchesKeybindingShortcut } from "@t3tools/shared/keybindings";
 import { normalizePreviewUrl } from "@t3tools/shared/preview";
-import {
-  BrowserWindow,
-  ClipboardItem,
-  app,
-  type Session,
-  clipboard,
-  nativeImage,
-  shell,
-  webContents,
-} from "electron";
+import { BrowserWindow, app, type Session, nativeImage, shell, webContents } from "electron";
+import * as ClipboardPng from "../electron/ClipboardPng.ts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -3689,21 +3682,43 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     artifactPath: string,
   ) {
     const resolvedPath = yield* resolveArtifactPath(artifactPath);
-    const image = yield* attempt(
-      { operation: "copyArtifactToClipboard.load", artifactPath: resolvedPath },
-      () => nativeImage.createFromPath(resolvedPath),
+    const copiedDirect = yield* attemptPromise(
+      { operation: "copyArtifactToClipboard.write", artifactPath: resolvedPath },
+      () =>
+        ClipboardPng.writeClipboardPngFile(resolvedPath, {
+          platform: hostPlatform,
+        }),
     );
-    if (image.isEmpty()) {
-      return yield* new PreviewArtifactImageLoadError({ artifactPath: resolvedPath });
+    if (copiedDirect) return;
+    const bytes = yield* fileSystem.readFile(resolvedPath).pipe(
+      Effect.mapError(
+        (cause) =>
+          new PreviewOperationError({
+            operation: "copyArtifactToClipboard.load",
+            artifactPath: resolvedPath,
+            cause,
+          }),
+      ),
+    );
+    let png: Uint8Array;
+    if (imageMimeTypeFromBytes(bytes) === "image/png") {
+      png = bytes;
+    } else {
+      const image = yield* attempt(
+        { operation: "copyArtifactToClipboard.load", artifactPath: resolvedPath },
+        () => nativeImage.createFromBuffer(Buffer.from(bytes)),
+      );
+      if (image.isEmpty()) {
+        return yield* new PreviewArtifactImageLoadError({ artifactPath: resolvedPath });
+      }
+      png = image.toPNG();
     }
     yield* attemptPromise(
       { operation: "copyArtifactToClipboard.write", artifactPath: resolvedPath },
       () =>
-        clipboard.write([
-          new ClipboardItem({
-            "image/png": new Blob([Uint8Array.from(image.toPNG())], { type: "image/png" }),
-          }),
-        ]),
+        ClipboardPng.writeClipboardPng(png, {
+          platform: hostPlatform,
+        }),
     );
   });
 

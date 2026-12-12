@@ -43,6 +43,7 @@ import * as DesktopWslBackend from "../../wsl/DesktopWslBackend.ts";
 import * as DesktopWslEnvironment from "../../wsl/DesktopWslEnvironment.ts";
 import * as ElectronApp from "../../electron/ElectronApp.ts";
 import * as ElectronAudio from "../../electron/ElectronAudio.ts";
+import * as ClipboardPng from "../../electron/ClipboardPng.ts";
 import * as ElectronDialog from "../../electron/ElectronDialog.ts";
 import * as ElectronMenu from "../../electron/ElectronMenu.ts";
 import * as ElectronShell from "../../electron/ElectronShell.ts";
@@ -57,6 +58,7 @@ import { m } from "../../i18n/messages.ts";
 import { pickCustomFrontend } from "../../window/DesktopFrontendPicker.ts";
 import * as IpcChannels from "../channels.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";
+import { getHostEnvironmentId } from "./localEnvironment.ts";
 import {
   extractDistroFromUncPath,
   resolveWslPickFolderDefaultPath,
@@ -522,17 +524,49 @@ export const readMedia = DesktopIpc.makeIpcMethod({
   }),
 });
 
+const WriteClipboardPngPayloadSchema = Schema.Union([
+  Schema.Uint8Array,
+  Schema.Struct({
+    png: Schema.Uint8Array,
+    text: Schema.optional(Schema.String),
+    html: Schema.optional(Schema.String),
+  }),
+]);
+
 export const writeClipboardPng = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.WRITE_CLIPBOARD_PNG_CHANNEL,
-  payload: Schema.Uint8Array,
+  payload: WriteClipboardPngPayloadSchema,
   result: Schema.Void,
-  handler: Effect.fn("desktop.ipc.window.writeClipboardPng")(function* (png) {
+  handler: Effect.fn("desktop.ipc.window.writeClipboardPng")(function* (input) {
+    const environment = yield* DesktopEnvironment.DesktopEnvironment;
+    const png = input instanceof Uint8Array ? input : input.png;
+    const text = input instanceof Uint8Array ? undefined : input.text;
+    const html = input instanceof Uint8Array ? undefined : input.html;
     yield* Effect.promise(() =>
-      Electron.clipboard.write([
-        new Electron.ClipboardItem({
-          "image/png": new Blob([Uint8Array.from(png)], { type: "image/png" }),
-        }),
-      ]),
+      ClipboardPng.writeClipboardPng(png, {
+        platform: environment.platform,
+        ...(text !== undefined ? { text } : {}),
+        ...(html !== undefined ? { html } : {}),
+      }),
+    );
+  }),
+});
+
+export const writeClipboardImageFile = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.WRITE_CLIPBOARD_IMAGE_FILE_CHANNEL,
+  payload: Schema.Struct({ environmentId: Schema.String, path: Schema.String }),
+  result: Schema.Boolean,
+  handler: Effect.fn("desktop.ipc.window.writeClipboardImageFile")(function* (input, event) {
+    const environment = yield* DesktopEnvironment.DesktopEnvironment;
+    if (!environment.path.isAbsolute(input.path)) return false;
+    const hostEnvironmentId = yield* getHostEnvironmentId.handler(undefined);
+    if (hostEnvironmentId === null || input.environmentId !== hostEnvironmentId) return false;
+    const window = yield* (yield* ElectronWindow.ElectronWindow).main;
+    if (Option.isNone(window) || event?.sender.id !== window.value.webContents.id) return false;
+    return yield* Effect.promise(() =>
+      ClipboardPng.writeClipboardPngFile(input.path, {
+        platform: environment.platform,
+      }).catch(() => false),
     );
   }),
 });

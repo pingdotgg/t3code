@@ -10,15 +10,24 @@ import { readMediaPng } from "../media/mediaContent";
 import { focusedClipboard } from "../../threadPopoutStore";
 
 export async function copySnapshot(src: string, text: string, fragment: string): Promise<void> {
+  const html = encodeComposerContextClipboardHtml(text, fragment);
+  const desktop = typeof window === "undefined" ? undefined : window.desktopBridge;
+  if (desktop?.writeClipboardRichPng) {
+    const png = await readMediaPng(src);
+    await desktop.writeClipboardRichPng({
+      png: new Uint8Array(await png.arrayBuffer()),
+      text,
+      html,
+    });
+    return;
+  }
   if (!focusedClipboard()?.write || typeof ClipboardItem === "undefined") {
     throw new Error(m(msg("Snapshot copying requires a secure browser connection.")));
   }
   const formats = {
     "image/png": readMediaPng(src),
     "text/plain": new Blob([text], { type: "text/plain" }),
-    "text/html": new Blob([encodeComposerContextClipboardHtml(text, fragment)], {
-      type: "text/html",
-    }),
+    "text/html": new Blob([html], { type: "text/html" }),
   };
   // Start writing within the click gesture, before the image fetch or decode completes.
   try {

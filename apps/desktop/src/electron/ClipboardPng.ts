@@ -1,0 +1,88 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Reads local PNG files at the desktop boundary.
+import * as NodeFS from "node:fs";
+import * as NodeFSP from "node:fs/promises";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
+import * as Electron from "electron";
+
+export const LINUX_RAW_PNG_CLIPBOARD_FORMAT = 'electron application/osclipboard;format="image/png"';
+
+const MAX_CLIPBOARD_PNG_FILE_BYTES = 256 * 1024 * 1024;
+
+export interface WriteClipboardPngOptions {
+  readonly platform?: NodeJS.Platform;
+  readonly text?: string;
+  readonly html?: string;
+}
+
+function toBlobPart(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
+  return bytes.buffer instanceof ArrayBuffer
+    ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+    : Uint8Array.from(bytes);
+}
+
+export async function writeClipboardPng(
+  png: Uint8Array,
+  options: WriteClipboardPngOptions = {},
+): Promise<void> {
+  const platform = options.platform ?? HostProcess.Platform.defaultValue();
+  const isPng = imageMimeTypeFromBytes(png) === "image/png";
+
+  const blob = new Blob([toBlobPart(png)], { type: "image/png" });
+  const extraFormats: Record<string, Blob> = {};
+  if (options.text !== undefined) {
+    extraFormats["text/plain"] = new Blob([options.text], { type: "text/plain" });
+  }
+  if (options.html !== undefined) {
+    extraFormats["text/html"] = new Blob([options.html], { type: "text/html" });
+  }
+
+  // On Linux, Chromium's standard "image/png" write decodes to a bitmap and re-encodes PNG on
+  // the main thread; osclipboard writes the PNG bytes directly to the X11/Wayland target.
+  if (platform === "linux" && isPng) {
+    try {
+      await Electron.clipboard.write([
+        new Electron.ClipboardItem({ [LINUX_RAW_PNG_CLIPBOARD_FORMAT]: blob, ...extraFormats }),
+      ]);
+      return;
+    } catch {
+      // Fall back to the standard image/png representation if raw OS clipboard writing fails.
+    }
+  }
+  await Electron.clipboard.write([
+    new Electron.ClipboardItem({ "image/png": blob, ...extraFormats }),
+  ]);
+}
+
+export async function writeClipboardPngFile(
+  filePath: string,
+  options: Pick<WriteClipboardPngOptions, "platform"> = {},
+): Promise<boolean> {
+  const platform = options.platform ?? HostProcess.Platform.defaultValue();
+
+  // Read the bytes now: the clipboard must hold the image as copied, even if the file changes later.
+  let handle: NodeFSP.FileHandle;
+  try {
+    const openFlags =
+      platform === "win32" ? "r" : NodeFS.constants.O_RDONLY | NodeFS.constants.O_NONBLOCK;
+    handle = await NodeFSP.open(filePath, openFlags);
+  } catch {
+    return false;
+  }
+  try {
+    const stat = await handle.stat();
+    if (!stat.isFile() || stat.size < 8 || stat.size > MAX_CLIPBOARD_PNG_FILE_BYTES) {
+      return false;
+    }
+    const header = new Uint8Array(8);
+    const { bytesRead } = await handle.read(header, 0, 8, 0);
+    if (bytesRead < 8 || imageMimeTypeFromBytes(header) !== "image/png") {
+      return false;
+    }
+    const bytes = await handle.readFile();
+    await writeClipboardPng(bytes, { platform });
+    return true;
+  } finally {
+    await handle.close();
+  }
+}

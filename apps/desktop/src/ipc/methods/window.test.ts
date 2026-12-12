@@ -12,11 +12,19 @@ import * as Stream from "effect/Stream";
 import { vi } from "vite-plus/test";
 import type * as Electron from "electron";
 
-const { focusedWebContents, ownerWindow } = vi.hoisted(() => ({
+const { clipboardWrite, focusedWebContents, ownerWindow } = vi.hoisted(() => ({
+  clipboardWrite: vi.fn(),
   focusedWebContents: vi.fn(),
   ownerWindow: vi.fn(),
 }));
 vi.mock("electron", () => ({
+  clipboard: { write: clipboardWrite },
+  ClipboardItem: class {
+    readonly items: Record<string, Blob>;
+    constructor(items: Record<string, Blob>) {
+      this.items = items;
+    }
+  },
   webContents: { getFocusedWebContents: focusedWebContents },
   BrowserWindow: { fromWebContents: ownerWindow },
 }));
@@ -31,6 +39,7 @@ import * as DesktopManagedPolicy from "../../app/DesktopManagedPolicy.ts";
 import * as DesktopWslEnvironment from "../../wsl/DesktopWslEnvironment.ts";
 import * as ElectronDialog from "../../electron/ElectronDialog.ts";
 import * as ElectronWindow from "../../electron/ElectronWindow.ts";
+import { LINUX_RAW_PNG_CLIPBOARD_FORMAT } from "../../electron/ClipboardPng.ts";
 import * as IpcChannels from "../channels.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";
 import {
@@ -41,6 +50,8 @@ import {
   readMedia,
   syncHtmlFullscreen,
   toLocalBackendPath,
+  writeClipboardImageFile,
+  writeClipboardPng,
 } from "./window.ts";
 
 const readyWslConfig: DesktopBackendManager.DesktopBackendStartConfig = {
@@ -516,3 +527,124 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
       assert.include(editors, "webstorm");
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
+
+describe("writeClipboardPng", () => {
+  const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+  const platformEnv = (platform: NodeJS.Platform) =>
+    ({
+      platform,
+      path: { isAbsolute: (p: string) => p.startsWith("/") },
+    }) as unknown as DesktopEnvironment.DesktopEnvironment["Service"];
+
+  it.effect("uses raw osclipboard image/png on Linux and falls back when rejected", () =>
+    Effect.gen(function* () {
+      clipboardWrite.mockReset().mockResolvedValueOnce(undefined);
+      yield* writeClipboardPng
+        .handler(pngBytes)
+        .pipe(Effect.provideService(DesktopEnvironment.DesktopEnvironment, platformEnv("linux")));
+      const linuxItem = clipboardWrite.mock.calls[0]?.[0]?.[0] as { items: Record<string, Blob> };
+      assert.deepEqual(Object.keys(linuxItem.items), [LINUX_RAW_PNG_CLIPBOARD_FORMAT]);
+      assert.deepEqual(
+        new Uint8Array(
+          yield* Effect.promise(() =>
+            linuxItem.items[LINUX_RAW_PNG_CLIPBOARD_FORMAT]!.arrayBuffer(),
+          ),
+        ),
+        pngBytes,
+      );
+
+      clipboardWrite
+        .mockReset()
+        .mockRejectedValueOnce(new Error("unsupported"))
+        .mockResolvedValueOnce(undefined);
+      yield* writeClipboardPng
+        .handler(pngBytes)
+        .pipe(Effect.provideService(DesktopEnvironment.DesktopEnvironment, platformEnv("linux")));
+      const fallbackItem = clipboardWrite.mock.calls[1]?.[0]?.[0] as {
+        items: Record<string, Blob>;
+      };
+      assert.deepEqual(Object.keys(fallbackItem.items), ["image/png"]);
+    }),
+  );
+
+  it.effect("writes optional text and html alongside raw osclipboard PNG on Linux", () =>
+    Effect.gen(function* () {
+      clipboardWrite.mockReset().mockResolvedValueOnce(undefined);
+      yield* writeClipboardPng
+        .handler({ png: pngBytes, text: "Snapshot", html: "<span>Snapshot</span>" })
+        .pipe(Effect.provideService(DesktopEnvironment.DesktopEnvironment, platformEnv("linux")));
+      const item = clipboardWrite.mock.calls[0]?.[0]?.[0] as { items: Record<string, Blob> };
+      assert.deepEqual(Object.keys(item.items).toSorted(), [
+        LINUX_RAW_PNG_CLIPBOARD_FORMAT,
+        "text/html",
+        "text/plain",
+      ]);
+      assert.equal(yield* Effect.promise(() => item.items["text/plain"]!.text()), "Snapshot");
+      assert.equal(
+        yield* Effect.promise(() => item.items["text/html"]!.text()),
+        "<span>Snapshot</span>",
+      );
+    }),
+  );
+
+  it.effect("uses standard image/png outside Linux", () =>
+    Effect.gen(function* () {
+      clipboardWrite.mockReset().mockResolvedValueOnce(undefined);
+      yield* writeClipboardPng
+        .handler(pngBytes)
+        .pipe(Effect.provideService(DesktopEnvironment.DesktopEnvironment, platformEnv("darwin")));
+      const macItem = clipboardWrite.mock.calls[0]?.[0]?.[0] as { items: Record<string, Blob> };
+      assert.deepEqual(Object.keys(macItem.items), ["image/png"]);
+    }),
+  );
+
+  it.effect("copies a local PNG file directly and returns false for non-PNG files", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-clipboard-png-" });
+      const pngPath = path.join(dir, "shot.png");
+      const jpgPath = path.join(dir, "photo.jpg");
+      yield* fs.writeFile(pngPath, pngBytes);
+      yield* fs.writeFile(jpgPath, new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 16, 74, 70]));
+      yield* fs.writeFileString(path.join(dir, "environment-id"), "env-local\n");
+
+      const run = (targetPath: string) =>
+        writeClipboardImageFile
+          .handler({ environmentId: "env-local", path: targetPath }, { sender: { id: 7 } })
+          .pipe(
+            Effect.provide(
+              Layer.mergeAll(
+                Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
+                  platform: "linux",
+                  path,
+                  stateDir: dir,
+                } as DesktopEnvironment.DesktopEnvironment["Service"]),
+                Layer.mock(ElectronWindow.ElectronWindow)({
+                  main: Effect.succeedSome({
+                    webContents: { id: 7 },
+                  } as Electron.BrowserWindow),
+                }),
+              ),
+            ),
+          );
+
+      clipboardWrite.mockReset().mockResolvedValueOnce(undefined);
+      assert.equal(yield* run(pngPath), true);
+      const item = clipboardWrite.mock.calls[0]?.[0]?.[0] as { items: Record<string, Blob> };
+      assert.deepEqual(Object.keys(item.items), [LINUX_RAW_PNG_CLIPBOARD_FORMAT]);
+      // Regenerating the file after Copy must not change what a later paste receives.
+      yield* fs.writeFile(pngPath, new Uint8Array([...pngBytes.subarray(0, 8), 9]));
+      assert.deepEqual(
+        new Uint8Array(
+          yield* Effect.promise(() => item.items[LINUX_RAW_PNG_CLIPBOARD_FORMAT]!.arrayBuffer()),
+        ),
+        pngBytes,
+      );
+
+      clipboardWrite.mockReset();
+      assert.equal(yield* run(jpgPath), false);
+      assert.equal(clipboardWrite.mock.calls.length, 0);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+});

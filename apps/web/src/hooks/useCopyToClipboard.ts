@@ -222,6 +222,16 @@ export async function writePngToClipboard(
   png: () => Promise<Blob>,
   target?: ClipboardTarget,
 ): Promise<boolean> {
+  const desktop = typeof window === "undefined" ? undefined : window.desktopBridge;
+  if (desktop?.writeClipboardPng) {
+    try {
+      const image = await png();
+      await desktop.writeClipboardPng(new Uint8Array(await image.arrayBuffer()));
+      return true;
+    } catch (cause) {
+      throw new ClipboardWriteError({ ...clipboardTargetFields(target, "failure"), cause });
+    }
+  }
   if (
     typeof navigator === "undefined" ||
     !focusedClipboard()?.write ||
