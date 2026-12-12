@@ -283,10 +283,12 @@ private final class MarkdownRenderer {
             header.minimumLineHeight = max(44, font.lineHeight + 12)
             let name = String((language ?? "").prefix(32))
             let label = marker + (name.isEmpty ? String(localized: "Code") : name)
+            let shell = ["sh", "shell", "bash", "zsh", "fish"].contains(name.lowercased())
+            let command = shell ? TerminalInput.canInsert(code) : name.isEmpty && TerminalInput.isInlineCommand(code)
             content.insert(NSAttributedString(string: label + "\n", attributes: [
                 .font: font, .foregroundColor: UIColor.secondaryLabel, .paragraphStyle: header,
                 .baselineOffset: (header.minimumLineHeight - font.lineHeight) / 2,
-                .chatAccessory: true, .chatCodeSurface: true,
+                .chatAccessory: true, .chatCodeSurface: true, .chatTerminalCommand: command,
             ]), at: 0)
         } else if !marker.isEmpty {
             content.insert(NSAttributedString(string: marker, attributes: [.font: body, .foregroundColor: UIColor.secondaryLabel]), at: 0)

@@ -32,6 +32,8 @@ final class TerminalViewController: UIViewController {
     private var pendingScript: TerminalScriptRun?
     private var hasSessionList = false
     var isReviewingCommand: Bool { command != nil || pendingScript != nil || delivery?.state == .sending }
+    static let insertionChanged = Notification.Name("TerminalViewController.insertionChanged")
+    private var lastReviewingCommand = false
     private var acceptsInput: Bool {
         command == nil && pendingScript == nil && !(deliveryHere && delivery?.state == .sending)
     }
@@ -693,6 +695,10 @@ final class TerminalViewController: UIViewController {
     }
 
     private func updateControls() {
+        if lastReviewingCommand != isReviewingCommand {
+            lastReviewingCommand = isReviewingCommand
+            NotificationCenter.default.post(name: Self.insertionChanged, object: self)
+        }
         refreshReview()
         surface.isWritable = writer != nil && acceptsInput
         keyboard.isEnabled = surface.isWritable

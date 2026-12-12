@@ -5,11 +5,14 @@ struct MarkdownAccessory: Hashable {
 
     let index: Int
     let image: URL?
+    let isCommand: Bool
 
     static func collect(in text: NSAttributedString) -> [Self] {
         var result: [Self] = []
         text.enumerateAttribute(.chatAccessory, in: NSRange(location: 0, length: text.length)) { value, range, _ in
-            if value != nil { result.append(Self(index: range.location, image: value as? URL)) }
+            guard let value else { return }
+            let command = text.attribute(.chatTerminalCommand, at: range.location, effectiveRange: nil) as? Bool
+            result.append(Self(index: range.location, image: value as? URL, isCommand: command == true))
         }
         return result
     }

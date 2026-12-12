@@ -1129,7 +1129,10 @@ final class ChatController: UIViewController {
         let changed = connectionMessage != message
         connectionMessage = message
         guard isViewLoaded else { return }
-        if changed { timeline.refreshReplyActions() }
+        if changed {
+            timeline.refreshReplyActions()
+            NotificationCenter.default.post(name: TerminalViewController.insertionChanged, object: self)
+        }
         updateBanner()
         refreshComposer()
     }

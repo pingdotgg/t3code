@@ -5,6 +5,7 @@ extension NSAttributedString.Key {
     static let chatInlineCode = Self("t3.inlineCode")
     static let chatCodeSurface = Self("t3.codeSurface")
     static let chatAccessory = Self("t3.markdownAccessory")
+    static let chatTerminalCommand = Self("t3.terminalCommand")
 }
 
 enum ChatCode {

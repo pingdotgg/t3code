@@ -45,19 +45,24 @@ extension ChatController {
         workspace?.environment.permissions.contains("terminal:operate") == true ? checkoutSocket : nil
     }
 
-    static func terminalInsertion(from reply: UIView, code: String, isCurrent: @escaping () -> Bool = { true }) -> UIAction? {
-        guard reply.window != nil, TerminalInput.canInsert(code) else { return nil }
+    static func terminalTarget(from reply: UIView) -> (ChatController, Int)? {
+        guard reply.window != nil else { return nil }
         var responder: UIResponder? = reply
         while responder != nil && !(responder is TimelineViewController) { responder = responder?.next }
         guard let timeline = responder as? TimelineViewController, let chat = timeline.parent as? ChatController,
               chat.timeline === timeline, let socket = chat.terminalSocket,
               chat.threadTools?.isReviewingCommand != true
         else { return nil }
+        return (chat, socket)
+    }
+
+    static func terminalInsertion(from reply: UIView, code: String, isCurrent: @escaping () -> Bool = { true }) -> UIAction? {
+        guard TerminalInput.canInsert(code), let (chat, socket) = terminalTarget(from: reply) else { return nil }
         let directory = chat.cwd
         let thread = chat.threadID
         let title = String(localized: "Insert in Terminal…") + "\n" + chat.checkoutLabel
-        return UIAction(title: title) { [weak chat, weak timeline] _ in
-            guard let chat, let timeline, chat.timeline === timeline, timeline.parent === chat,
+        return UIAction(title: title) { [weak chat] _ in
+            guard let chat, chat.timeline.parent === chat,
                   chat.threadID == thread, chat.terminalSocket == socket, chat.cwd.utf8.elementsEqual(directory.utf8),
                   chat.threadTools?.isReviewingCommand != true, isCurrent() else { return }
             chat.terminal()
