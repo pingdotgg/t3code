@@ -8,6 +8,7 @@ let firstWritePending = false;
 
 /** Alternating atomic live regions allow repeated user actions to be announced, as in VS Code aria.ts. */
 function announcePolite(message: string) {
+  if (typeof document === "undefined") return;
   latestMessage = message;
   if (firstWritePending) return;
   let container = document.getElementById("workspace-visibility-alerts");
@@ -52,4 +53,24 @@ const SIDEBAR_MODE_ANNOUNCEMENTS = {
 
 export function announceSidebarMode(mode: AppSection) {
   announcePolite(m(SIDEBAR_MODE_ANNOUNCEMENTS[mode]));
+}
+
+export function announceSplitPaneOpened(title: string, paneNumber: number, totalPanes: number) {
+  announcePolite(m(msg`Opened ${{ title }} in pane ${{ paneNumber }} of ${{ totalPanes }}`));
+}
+
+export function announceSplitPaneFocused(paneNumber: number, title: string) {
+  announcePolite(m(msg`Focused pane ${{ paneNumber }}: ${{ title }}`));
+}
+
+export function announceSplitPaneMaximized(paneNumber: number, hiddenCount: number) {
+  announcePolite(m(msg`Maximized pane ${{ paneNumber }}; ${{ hiddenCount }} other panes hidden`));
+}
+
+export function announceSplitPaneRestored(totalPanes: number) {
+  announcePolite(m(msg`Restored ${{ totalPanes }} split panes`));
+}
+
+export function announceSplitPaneClosed(paneNumber: number, nextTitle: string) {
+  announcePolite(m(msg`Closed pane ${{ paneNumber }}; focus moved to ${{ nextTitle }}`));
 }

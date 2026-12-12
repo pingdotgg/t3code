@@ -23,8 +23,15 @@ import {
 import { useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
+import { flattenSplitPanes, paneCurrentTarget, useSplitViewStore } from "~/splitViewStore";
 import { useEnvironmentQuery } from "~/state/query";
 import { teamRelayEnvironment } from "~/state/teamRelay";
+import {
+  handleSplitAltClick,
+  handleSplitAuxClick,
+  showSplitContextMenu,
+} from "../split/openInSplit";
+import { paneTargetKey, type PaneTarget } from "../split/paneTargets";
 import { Button } from "../ui/button";
 import type { MessagingDialog } from "./messagingDialog";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
@@ -97,6 +104,19 @@ export function TeamRelayConversationList({
     teamRelayEnvironment.chatLive({ environmentId, input: { conversation: selected } }),
   );
   const selectedKey = selected ? teamRelayConversationKey(selected) : null;
+  const splitColumns = useSplitViewStore((state) => state.columns);
+  const focusedPaneId = useSplitViewStore((state) => state.focusedPaneId);
+  const splitPaneIndexByConvKey = new Map<string, number>();
+  const allSplitPanes = flattenSplitPanes(splitColumns);
+  if (allSplitPanes.length > 1) {
+    allSplitPanes.forEach((pane, idx) => {
+      if (pane.id === focusedPaneId) return;
+      const target = paneCurrentTarget(pane);
+      if (target?.kind === "messaging-chat" && target.conversationKey) {
+        splitPaneIndexByConvKey.set(target.conversationKey, idx + 1);
+      }
+    });
+  }
   const pings = live.data?.pings ?? {};
   const trimmedQuery = searchQuery.trim();
   const needle = trimmedQuery.toLowerCase();
@@ -174,26 +194,35 @@ export function TeamRelayConversationList({
               </SidebarMenu>
             ) : null}
             <SidebarMenu>
-              {rows.map(({ channel, key, unread }) => (
-                <ConversationLink
-                  key={key}
-                  conversationKey={key}
-                  active={key === selectedKey}
-                  unread={unread}
-                  direct={channel.kind === "dm"}
-                  icon={
-                    channel.kind === "dm" ? (
-                      dmIconForChannel(channel, overview)
-                    ) : channel.kind === "private" ? (
-                      <LockIcon aria-hidden />
-                    ) : (
-                      <HashIcon aria-hidden />
-                    )
-                  }
-                  label={channelTitle(channel, overview)}
-                  onClick={onSelect}
-                />
-              ))}
+              {rows.map(({ channel, key, unread }) => {
+                const splitTarget: PaneTarget = {
+                  kind: "messaging-chat",
+                  environmentId,
+                  conversationKey: key,
+                };
+                return (
+                  <ConversationLink
+                    key={key}
+                    conversationKey={key}
+                    active={key === selectedKey}
+                    splitPaneNumber={splitPaneIndexByConvKey.get(key) ?? null}
+                    splitTarget={splitTarget}
+                    unread={unread}
+                    direct={channel.kind === "dm"}
+                    icon={
+                      channel.kind === "dm" ? (
+                        dmIconForChannel(channel, overview)
+                      ) : channel.kind === "private" ? (
+                        <LockIcon aria-hidden />
+                      ) : (
+                        <HashIcon aria-hidden />
+                      )
+                    }
+                    label={channelTitle(channel, overview)}
+                    onClick={onSelect}
+                  />
+                );
+              })}
             </SidebarMenu>
           </ConversationSection>
         );
@@ -204,11 +233,18 @@ export function TeamRelayConversationList({
           <SidebarMenu>
             {confidentialPeers.map((peer) => {
               const key = teamRelayConversationKey({ _tag: "confidential", peer: peer.peer });
+              const splitTarget: PaneTarget = {
+                kind: "messaging-chat",
+                environmentId,
+                conversationKey: key,
+              };
               return (
                 <ConversationLink
                   key={key}
                   conversationKey={key}
                   active={key === selectedKey}
+                  splitPaneNumber={splitPaneIndexByConvKey.get(key) ?? null}
+                  splitTarget={splitTarget}
                   direct
                   unread={unreadOf(
                     { lastActivityAt: peer.lastActivityAt },
@@ -233,6 +269,15 @@ export function TeamRelayConversationList({
                 groupId: archivedOpen.groupId,
               })}
               active
+              splitPaneNumber={null}
+              splitTarget={{
+                kind: "messaging-chat",
+                environmentId,
+                conversationKey: teamRelayConversationKey({
+                  _tag: "group",
+                  groupId: archivedOpen.groupId,
+                }),
+              }}
               unread={{ count: 0, mentions: 0, dot: false }}
               icon={<ArchiveIcon aria-hidden />}
               label={archivedOpen.name}
@@ -366,6 +411,8 @@ function CountPill({ label, value }: { readonly label: string; readonly value: n
 function ConversationLink({
   conversationKey,
   active,
+  splitPaneNumber,
+  splitTarget,
   unread,
   direct = false,
   icon,
@@ -374,6 +421,8 @@ function ConversationLink({
 }: {
   readonly conversationKey: string;
   readonly active: boolean;
+  readonly splitPaneNumber: number | null;
+  readonly splitTarget: PaneTarget;
   readonly unread: ReturnType<typeof unreadOf>;
   /** A DM or group DM, which counts every unread message, not only mentions. */
   readonly direct?: boolean;
@@ -383,20 +432,50 @@ function ConversationLink({
 }) {
   const gt = useGT();
   const { bold, pill } = conversationBadge(unread, direct);
+  const inUnfocusedSplit = !active && splitPaneNumber !== null;
   return (
     <SidebarMenuItem>
       <SidebarMenuButton
         data-conversation
         data-sidebar-row={`conv:${conversationKey}`}
+        data-in-split-pane={inUnfocusedSplit ? "true" : undefined}
+        data-pane-target-key={paneTargetKey(splitTarget)}
         data-unread={bold || undefined}
+        aria-description={
+          inUnfocusedSplit ? gt`Open in split pane ${{ number: splitPaneNumber }}` : undefined
+        }
         variant="tinted"
         isActive={active}
-        render={<Link to="/messaging/chat" search={{ c: conversationKey }} onClick={onClick} />}
+        className={inUnfocusedSplit ? "bg-sidebar-row-selected/55" : undefined}
+        render={
+          <Link
+            to="/messaging/chat"
+            search={{ c: conversationKey }}
+            onClick={(event) => {
+              if (handleSplitAltClick(event, splitTarget)) return;
+              onClick();
+            }}
+            onAuxClick={(event) => {
+              handleSplitAuxClick(event, splitTarget);
+            }}
+            onContextMenu={(event) => {
+              void showSplitContextMenu(event, splitTarget);
+            }}
+          />
+        }
       >
         {icon}
         <span className={cn("flex-1 truncate", bold && "font-semibold text-sidebar-foreground")}>
           {label}
         </span>
+        {inUnfocusedSplit ? (
+          <span
+            aria-hidden
+            className="rounded bg-sidebar-border/70 px-1 text-2xs tabular-nums text-sidebar-foreground"
+          >
+            {splitPaneNumber}
+          </span>
+        ) : null}
         {pill ? (
           <CountPill
             value={pill.value}

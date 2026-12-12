@@ -5,29 +5,21 @@ import { threadErrorText, visibilityParentKey } from "@t3tools/client-runtime/st
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { Link, Navigate, useNavigate, useRouterState } from "@tanstack/react-router";
-import { T, useMessages } from "gt-react";
-import { Fragment, useEffect, useRef, useState } from "react";
+import { T, useGT, useMessages } from "gt-react";
+import { useContext, useEffect, useState } from "react";
 
 import ChatView from "./ChatView";
 import { PoppedOutThreadState } from "./ThreadPopoutHost";
-import { SplitPaneDivider } from "./split/SplitPaneDivider";
-import { SplitThreadPane } from "./split/SplitThreadPane";
-import { SplitViewActiveContext } from "./split/splitViewContext";
+import {
+  SplitViewActiveContext,
+  WorkspacePaneContext,
+  type WorkspacePaneContextValue,
+} from "./split/splitViewContext";
 import { BackgroundThreadContext, HiddenThreadContext } from "./chat/backgroundThread";
 import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
 import { SidebarInset } from "./ui/sidebar";
 import { useComposerDraftStore } from "../composerDraftStore";
-import { useMediaQuery } from "../hooks/useMediaQuery";
-import { observeResize } from "../lib/observeResize";
-import { selectThreadRightPanelState, useRightPanelStore } from "../rightPanelStore";
-import {
-  fittingPaneCount,
-  normalizeRatios,
-  resizeRatios,
-  useSplitViewStore,
-  visiblePaneRefs,
-} from "../splitViewStore";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
 import { useThreadPopout } from "../threadPopoutStore";
 import { useAnyEnvironmentHiding, useQuietThreadShell } from "../state/entities";
@@ -85,19 +77,22 @@ export function useThreadLoadFailure(
 }
 
 /**
- * Unkeyed so navigating between server threads reuses one ChatView. Rendered by the `_chat`
- * layout, since an element only survives a route swap when the same parent renders it. Draft
- * promotion runs in the draft store; this only follows the redirect it leaves behind.
- * `background` keeps the thread mounted, inert and in place under Settings or Usage.
+ * Renders a primary Code server thread or draft. When rendered inside `WorkspaceSplitHost`
+ * (`hosted = true`), omits `<SidebarInset>` and shows inline recovery instead of redirecting
+ * away from sibling panes when the thread is unavailable or deleted.
  */
 export function ThreadRouteView({
   target,
   background = false,
+  hosted = false,
 }: {
   target: ThreadRouteTarget;
   background?: boolean;
+  hosted?: boolean;
 }) {
   const navigate = useNavigate();
+  const pane = useContext(WorkspacePaneContext);
+  const inSplit = pane?.isSplit === true;
   // Matches still name the thread being left while a navigation away from it loads.
   const navigating = useRouterState({ select: (state) => state.isLoading });
   const draftId = target.kind === "draft" ? target.draftId : null;
@@ -139,9 +134,6 @@ export function ThreadRouteView({
   if (nextHandoffKey !== handoffKey) {
     setHandoffKey(nextHandoffKey);
   }
-  // Until the shell lists the thread, its own load (HTTP, then the socket)
-  // decides whether it exists. Read only then: once listed, ChatView keeps
-  // this stream open and its updates need not re-render the route.
   const unlistedThreadRef =
     target.kind === "server" && serverThreadShell === null && draftThread === null
       ? target.threadRef
@@ -163,8 +155,6 @@ export function ThreadRouteView({
   const hidingAnywhere = useAnyEnvironmentHiding();
   const draftRedirectShell = useQuietThreadShell(draftRedirect ?? null);
   const hiddenByTagFilter = serverThreadRef !== null && hiddenKeys.has(threadKey(serverThreadRef));
-  // Cached detail can predate a tag or an archive, so while hiding an off-shell thread opens only
-  // as the child of a loaded, visible parent (lineage never changes); anything else stays closed.
   const offShellBlocked =
     hidingAnywhere &&
     unlistedThreadRef !== null &&
@@ -187,7 +177,7 @@ export function ThreadRouteView({
     unlistedThreadDetail.error,
   );
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears pending file drops and navigates the router home once a server thread is confirmed missing
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears pending file drops and navigates home only in single-pane mode once a server thread is confirmed missing
   useEffect(() => {
     if (target.kind !== "server" || !bootstrapComplete) {
       return;
@@ -195,12 +185,24 @@ export function ThreadRouteView({
     if (renderState === "missing") {
       const { clearPendingFileDropsForThread } = useSidebarPendingFileDropStore.getState();
       clearPendingFileDropsForThread(target.threadRef);
-      // A navigation under way, such as archive opening the project's draft, is not replaced.
-      if (!background && !navigating) {
+      if (!inSplit && !background && !navigating) {
         void navigate({ to: "/", replace: true });
       }
     }
-  }, [background, bootstrapComplete, navigate, navigating, renderState, target]);
+  }, [background, bootstrapComplete, inSplit, navigate, navigating, renderState, target]);
+
+  // Promote draft to live thread inside its own pane when split is active.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- promotes a draft pane target to its server thread once finalized
+  useEffect(() => {
+    if (!inSplit || !pane || target.kind !== "draft" || draftSession !== null || !draftRedirect) {
+      return;
+    }
+    pane.onNavigateInPane({
+      kind: "thread",
+      environmentId: draftRedirect.environmentId,
+      threadId: draftRedirect.threadId,
+    });
+  }, [draftRedirect, draftSession, inSplit, pane, target.kind]);
 
   let view: React.ReactNode = null;
   let redirect: React.ReactNode = null;
@@ -211,8 +213,8 @@ export function ThreadRouteView({
         threadKey({ environmentId: draftSession.environmentId, threadId: draftSession.threadId }),
       )
     ) {
-      // A draft whose thread is already live and hidden (mid-promotion): never mount it.
-      redirect = <Navigate to="/" replace />;
+      if (inSplit) view = <InlineDeletedThreadState pane={pane} />;
+      else redirect = <Navigate to="/" replace />;
     } else if (draftSession) {
       view = (
         <ChatView
@@ -225,19 +227,19 @@ export function ThreadRouteView({
         />
       );
     } else if (draftRedirect && hiddenKeys.has(threadKey(draftRedirect))) {
-      // Back to a promoted draft whose thread is now hidden: never mount it.
-      redirect = <Navigate to="/" replace />;
+      if (inSplit) view = <InlineDeletedThreadState pane={pane} />;
+      else redirect = <Navigate to="/" replace />;
     } else if (draftRedirect && hidingAnywhere && draftRedirectShell === null) {
-      // While hiding, a thread outside the live list is judged by the server route, unmounted here.
-      redirect = (
-        <Navigate
-          to="/$environmentId/$threadId"
-          params={buildThreadRouteParams(draftRedirect)}
-          replace
-        />
-      );
+      if (!inSplit) {
+        redirect = (
+          <Navigate
+            to="/$environmentId/$threadId"
+            params={buildThreadRouteParams(draftRedirect)}
+            replace
+          />
+        );
+      }
     } else if (draftRedirect) {
-      // Same slot and key as the server route renders, so the swap keeps this instance.
       view = (
         <ChatView
           key={target.draftId}
@@ -246,25 +248,32 @@ export function ThreadRouteView({
           routeKind="server"
         />
       );
-      redirect = (
-        <Navigate
-          to="/$environmentId/$threadId"
-          params={buildThreadRouteParams(draftRedirect)}
-          replace
-        />
-      );
+      if (!inSplit) {
+        redirect = (
+          <Navigate
+            to="/$environmentId/$threadId"
+            params={buildThreadRouteParams(draftRedirect)}
+            replace
+          />
+        );
+      }
+    } else if (inSplit) {
+      view = <InlineDeletedThreadState pane={pane} />;
     } else {
       redirect = <Navigate to="/" replace />;
     }
   } else if (renderState === "unreachable") {
-    view = <UnreachableEnvironmentState />;
-  } else if (hiddenByTagFilter) {
-    redirect = <Navigate to="/" replace />;
+    view = <UnreachableEnvironmentState pane={inSplit ? pane : null} />;
+  } else if (renderState === "missing" || hiddenByTagFilter) {
+    if (inSplit) view = <InlineDeletedThreadState pane={pane} />;
+    else if (hiddenByTagFilter) redirect = <Navigate to="/" replace />;
   } else if (loadFailure !== null) {
     view = <ThreadLoadFailedState error={loadFailure} />;
   } else if (offShellBlocked) {
-    // Before the shell bootstraps, a listed visible thread can still look off-shell.
-    if (bootstrapComplete && unlistedThread !== null) redirect = <Navigate to="/" replace />;
+    if (bootstrapComplete && unlistedThread !== null) {
+      if (inSplit) view = <InlineDeletedThreadState pane={pane} />;
+      else redirect = <Navigate to="/" replace />;
+    }
   } else if (poppedOut) {
     view = <PoppedOutThreadState threadRef={target.threadRef} />;
   } else if (renderState === "ready" || (renderState === "loading" && serverThreadShell !== null)) {
@@ -278,17 +287,27 @@ export function ThreadRouteView({
     );
   }
 
+  const body = (
+    <>
+      <SplitViewActiveContext value={inSplit}>
+        <BackgroundThreadContext value={background}>
+          <HiddenThreadContext value={background}>{view}</HiddenThreadContext>
+        </BackgroundThreadContext>
+      </SplitViewActiveContext>
+      {background ? null : redirect}
+    </>
+  );
+
+  if (hosted) {
+    return <div className="flex min-h-0 min-w-0 flex-1 flex-col">{body}</div>;
+  }
+
   return (
     <SidebarInset
       className="h-svh min-h-0 overflow-hidden overscroll-y-none md:h-dvh"
       inert={background}
     >
-      <SplitThreadRow primaryRef={view === null ? null : serverThreadRef}>
-        <BackgroundThreadContext value={background}>
-          <HiddenThreadContext value={background}>{view}</HiddenThreadContext>
-        </BackgroundThreadContext>
-      </SplitThreadRow>
-      {background ? null : redirect}
+      {body}
     </SidebarInset>
   );
 }
@@ -307,100 +326,7 @@ function ThreadLoadFailedState({ error }: { error: string }) {
   );
 }
 
-/**
- * The routed thread with any split panes to its right. The routed thread keeps the same parent and
- * slot whether or not panes are open, so opening or closing one never remounts it.
- */
-function SplitThreadRow(props: {
-  readonly primaryRef: ScopedThreadRef | null;
-  readonly children: React.ReactNode;
-}) {
-  const { primaryRef } = props;
-  const navigate = useNavigate();
-  // Columns under 1024px would each be too narrow to read; panes stay stored for a wider window.
-  const wideEnough = useMediaQuery("lg");
-  const paneKeys = useSplitViewStore((state) => state.paneKeys);
-  const storedRatios = useSplitViewStore((state) => state.ratios);
-  const primaryKey = primaryRef === null ? null : scopedThreadKey(primaryRef);
-  const primaryPanelOpen = useRightPanelStore(
-    (state) => selectThreadRightPanelState(state.byThreadKey, primaryRef).isOpen,
-  );
-  const [row, setRow] = useState<HTMLDivElement | null>(null);
-  const [rowWidth, setRowWidth] = useState<number | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the row so panes that would be too narrow to read hide instead of crushing every column
-  useEffect(() => {
-    if (row === null) return;
-    // A ResizeObserver reports the size it starts with, so this also takes the first width.
-    return observeResize(row, (entries) => {
-      const width = entries.at(-1)?.contentRect.width;
-      if (width !== undefined) setRowWidth(width);
-    });
-  }, [row]);
-  // Filtered here rather than in the store: a thread mounts once, and a pane whose thread was
-  // navigated to comes back when the main view moves on. Panes past what fits stay stored.
-  const storedPanes = wideEnough ? visiblePaneRefs(paneKeys, primaryKey) : [];
-  const panes = storedPanes.slice(
-    0,
-    fittingPaneCount(rowWidth, primaryPanelOpen, storedPanes.length),
-  );
-  const splitActive = panes.length > 0;
-  const ratios = normalizeRatios(storedRatios, panes.length + 1);
-  const dragStart = useRef<number[]>(ratios);
-
-  const moveToMain = (paneRef: ScopedThreadRef) => {
-    const store = useSplitViewStore.getState();
-    // The thread leaving the main view takes the pane's place, so nothing closes.
-    if (primaryRef === null) store.closePane(paneRef);
-    else store.replacePane(paneRef, primaryRef);
-    void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(paneRef) });
-  };
-
-  return (
-    <div
-      ref={setRow}
-      className="flex min-h-0 min-w-0 flex-1"
-      data-split-view-row={splitActive || undefined}
-    >
-      <div
-        // With its right panel open, the main view needs room for both; the panes give it up.
-        className="flex min-h-0 min-w-0 flex-col has-[[data-split-right-panel-open]]:min-w-[min(820px,65%)]"
-        style={{ flex: splitActive ? `${ratios[0]} 1 0px` : "1 1 0px" }}
-      >
-        <SplitViewActiveContext value={splitActive}>{props.children}</SplitViewActiveContext>
-      </div>
-      {panes.map((paneRef, index) => (
-        <Fragment key={scopedThreadKey(paneRef)}>
-          <SplitPaneDivider
-            valueNow={ratios.slice(0, index + 1).reduce((sum, ratio) => sum + ratio, 0)}
-            onResizeStart={() => {
-              dragStart.current = ratios;
-            }}
-            onResize={(delta) =>
-              useSplitViewStore.getState().setRatios(resizeRatios(dragStart.current, index, delta))
-            }
-            onStep={(delta) =>
-              useSplitViewStore.getState().setRatios(resizeRatios(ratios, index, delta))
-            }
-            onReset={() => useSplitViewStore.getState().setRatios([])}
-          />
-          <div
-            className="flex min-h-0 min-w-0 flex-col"
-            style={{ flex: `${ratios[index + 1]} 1 0px` }}
-          >
-            <SplitThreadPane
-              threadRef={paneRef}
-              lastColumn={index === panes.length - 1}
-              onMoveToMain={() => moveToMain(paneRef)}
-              onClose={() => useSplitViewStore.getState().closePane(paneRef)}
-            />
-          </div>
-        </Fragment>
-      ))}
-    </div>
-  );
-}
-
-function UnreachableEnvironmentState() {
+function InlineDeletedThreadState({ pane }: { readonly pane: WorkspacePaneContextValue | null }) {
   return (
     <Empty className="flex-1">
       <EmptyHeader>
@@ -408,13 +334,54 @@ function UnreachableEnvironmentState() {
           <T>Thread unavailable</T>
         </EmptyTitle>
         <EmptyDescription>
+          <T>This thread is no longer available.</T>
+        </EmptyDescription>
+      </EmptyHeader>
+      {pane ? (
+        <EmptyContent>
+          <div className="flex items-center gap-2">
+            {pane.canGoBackInPane ? (
+              <Button size="sm" variant="outline" onClick={pane.onGoBackInPane}>
+                <T>Back</T>
+              </Button>
+            ) : null}
+            <Button size="sm" variant="outline" onClick={pane.onClosePane}>
+              <T>Close pane</T>
+            </Button>
+          </div>
+        </EmptyContent>
+      ) : null}
+    </Empty>
+  );
+}
+
+function UnreachableEnvironmentState({
+  pane,
+}: {
+  readonly pane: WorkspacePaneContextValue | null;
+}) {
+  const gt = useGT();
+  return (
+    <Empty className="flex-1">
+      <EmptyHeader>
+        <EmptyTitle>
+          <T>Environment offline</T>
+        </EmptyTitle>
+        <EmptyDescription>
           <T>This thread is on an environment this app is not connected to.</T>
         </EmptyDescription>
       </EmptyHeader>
       <EmptyContent>
-        <Button render={<Link to="/settings/connections" />} size="sm">
-          <T>Open Environments</T>
-        </Button>
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          <Button render={<Link to="/settings/connections" />} size="sm">
+            {gt`Choose environment`}
+          </Button>
+          {pane?.isSplit ? (
+            <Button size="sm" variant="outline" onClick={pane.onClosePane}>
+              <T>Close pane</T>
+            </Button>
+          ) : null}
+        </div>
       </EmptyContent>
     </Empty>
   );

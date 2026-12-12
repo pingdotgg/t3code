@@ -7,6 +7,8 @@ import { ThreadTerminalStatusButton } from "../ThreadStatusIndicators";
 import { discardComposerDraft } from "../../lib/discardComposerDraft";
 import { formatWorktreePathForDisplay } from "../../worktreeCleanup";
 import { contextMenuSourceOf } from "../../contextMenuSource";
+import { isSplitPaneThread } from "../../splitViewStore";
+import { handleSplitAuxClick } from "../split/openInSplit";
 import { requestCustomSnooze } from "../customSnoozeDialogStore";
 import { useSupportsMultiplePullRequests } from "~/hooks/useSupportsMultiplePullRequests";
 import { useDeadlinePassed } from "~/hooks/useDeadline";
@@ -1844,6 +1846,15 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 outline ? "ps-3" : inFolder && "ps-9",
               )}
               onClick={handleClick}
+              onAuxClick={(event) => {
+                if (isSplitPaneThread(thread)) {
+                  handleSplitAuxClick(event, {
+                    kind: "thread",
+                    environmentId: threadRef.environmentId,
+                    threadId: threadRef.threadId,
+                  });
+                }
+              }}
               onPointerEnter={intentPrefetch.onPointerEnter}
               onPointerLeave={intentPrefetch.onPointerLeave}
               onPointerDown={intentPrefetch.onPointerDown}
@@ -2099,6 +2110,15 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             aria-busy={isRegeneratingTitle || undefined}
             className={rowSurfaceClassName}
             onClick={handleClick}
+            onAuxClick={(event) => {
+              if (isSplitPaneThread(thread)) {
+                handleSplitAuxClick(event, {
+                  kind: "thread",
+                  environmentId: threadRef.environmentId,
+                  threadId: threadRef.threadId,
+                });
+              }
+            }}
             onPointerEnter={intentPrefetch.onPointerEnter}
             onPointerLeave={intentPrefetch.onPointerLeave}
             onPointerDown={intentPrefetch.onPointerDown}

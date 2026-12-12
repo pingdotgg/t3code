@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { BotId, EnvironmentId } from "@t3tools/contracts";
 import { Link, Navigate, Outlet, useNavigate } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { ArrowUpRightIcon, BotIcon, PlusIcon } from "lucide-react";
@@ -164,7 +164,15 @@ function BotsIndexBody({
 }
 
 /** `/bots/new`: dedicated creation flow that drops straight into the new bot's hub on save. */
-export function BotCreatePage() {
+export function BotCreatePage({
+  embedded = false,
+  onCreated,
+  onCancel,
+}: {
+  readonly embedded?: boolean;
+  readonly onCreated?: (environmentId: EnvironmentId, botId: BotId) => void;
+  readonly onCancel?: () => void;
+} = {}) {
   const gt = useGT();
   const navigate = useNavigate();
   const environmentIds = useBotsEnabledEnvironmentIds();
@@ -179,25 +187,44 @@ export function BotCreatePage() {
       : (environmentIds[0] ?? null);
 
   if (environmentId === null) {
+    if (embedded) {
+      return (
+        <Empty className="flex-1">
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <BotIcon />
+            </EmptyMedia>
+            <EmptyTitle>
+              <T>Bots are turned off</T>
+            </EmptyTitle>
+            <EmptyDescription>
+              <T>Enable Bots in Settings to create a bot on this server.</T>
+            </EmptyDescription>
+          </EmptyHeader>
+        </Empty>
+      );
+    }
     return <Navigate to="/bots" replace />;
   }
 
   return (
     <>
-      <WorkspacePageHeader electron={isElectron} className="relative bg-background">
-        <WorkspaceBreadcrumb ariaLabel={gt`Bots breadcrumb`}>
-          <WorkspaceBreadcrumbItem>
-            <Link to="/bots" className="hover:text-foreground">
-              <T>Bots</T>
-            </Link>
-          </WorkspaceBreadcrumbItem>
-          <WorkspaceBreadcrumbItem current>
-            <h1 className="truncate">
-              <T>New bot</T>
-            </h1>
-          </WorkspaceBreadcrumbItem>
-        </WorkspaceBreadcrumb>
-      </WorkspacePageHeader>
+      {!embedded ? (
+        <WorkspacePageHeader electron={isElectron} className="relative bg-background">
+          <WorkspaceBreadcrumb ariaLabel={gt`Bots breadcrumb`}>
+            <WorkspaceBreadcrumbItem>
+              <Link to="/bots" className="hover:text-foreground">
+                <T>Bots</T>
+              </Link>
+            </WorkspaceBreadcrumbItem>
+            <WorkspaceBreadcrumbItem current>
+              <h1 className="truncate">
+                <T>New bot</T>
+              </h1>
+            </WorkspaceBreadcrumbItem>
+          </WorkspaceBreadcrumb>
+        </WorkspacePageHeader>
+      ) : null}
       <div className="topbar-scroll-fade flex-1 overflow-y-auto">
         <WorkspacePageContainer className="gap-8">
           <div className="space-y-1 px-3 sm:px-4">
@@ -223,13 +250,15 @@ export function BotCreatePage() {
               />
             }
             saveLabel={gt`Create bot`}
-            onClose={() => void navigate({ to: "/bots" })}
+            onClose={() => (onCancel ? onCancel() : void navigate({ to: "/bots" }))}
             onSaved={(bot) =>
-              void navigate({
-                to: "/bots/$environmentId/$botId",
-                params: buildBotRouteParams(environmentId, bot.id),
-                replace: true,
-              })
+              onCreated
+                ? onCreated(environmentId, bot.id)
+                : void navigate({
+                    to: "/bots/$environmentId/$botId",
+                    params: buildBotRouteParams(environmentId, bot.id),
+                    replace: true,
+                  })
             }
           />
         </WorkspacePageContainer>

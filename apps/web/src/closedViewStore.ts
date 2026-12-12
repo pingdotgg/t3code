@@ -5,14 +5,34 @@ import {
   PreviewSessionSnapshot,
   ScopedThreadRef,
 } from "@t3tools/contracts";
+import * as Hex from "effect/encoding/Hex";
 import * as Schema from "effect/Schema";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
+import {
+  isPaneHistoryEntry,
+  isPaneTarget,
+  paneTargetKey,
+  type PaneHistoryEntry,
+  type PaneTarget,
+} from "./components/split/paneTargets";
 import { decodeLinkedThreadSurface } from "./linkedThreadSurface";
 import { createMemoryStorage, resolveStorage } from "./lib/storage";
-import { randomUUID } from "./lib/utils";
 import { decodeThreadSurface, type RightPanelSurface } from "./rightPanelStore";
+
+let closedViewIdCounter = 0;
+function nextClosedViewId(): string {
+  if (typeof globalThis.crypto?.getRandomValues === "function") {
+    const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
+    bytes[6] = (bytes[6]! & 0x0f) | 0x40;
+    bytes[8] = (bytes[8]! & 0x3f) | 0x80;
+    const hex = Hex.encode(bytes);
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+  }
+  closedViewIdCounter += 1;
+  return `closed-${Date.now()}-${closedViewIdCounter}`;
+}
 
 export type ClosedView =
   | {
@@ -20,7 +40,15 @@ export type ClosedView =
       threadRef: ScopedThreadRef;
       surface: Exclude<RightPanelSurface, { kind: "terminal" }>;
     }
-  | { kind: "browser"; threadRef: ScopedThreadRef; snapshot: PreviewSessionSnapshot };
+  | { kind: "browser"; threadRef: ScopedThreadRef; snapshot: PreviewSessionSnapshot }
+  | {
+      kind: "split-pane";
+      target: PaneTarget;
+      history: ReadonlyArray<PaneHistoryEntry>;
+      historyIndex: number;
+      columnIndex: number;
+      rowIndex: number;
+    };
 
 export type ClosedViewEntry = ClosedView & { id: string };
 
@@ -33,10 +61,12 @@ interface ClosedViewStoreState {
 }
 
 const sameTarget = (entry: ClosedViewEntry, view: ClosedView): boolean => {
-  if (
-    entry.kind !== view.kind ||
-    scopedThreadKey(entry.threadRef) !== scopedThreadKey(view.threadRef)
-  ) {
+  if (entry.kind !== view.kind) return false;
+  if (entry.kind === "split-pane" && view.kind === "split-pane") {
+    return paneTargetKey(entry.target) === paneTargetKey(view.target);
+  }
+  if (entry.kind === "split-pane" || view.kind === "split-pane") return false;
+  if (scopedThreadKey(entry.threadRef) !== scopedThreadKey(view.threadRef)) {
     return false;
   }
   switch (entry.kind) {
@@ -56,7 +86,23 @@ const isAttachment = Schema.is(ChatFileAttachment);
 
 const isClosedViewEntry = (entry: unknown): entry is ClosedViewEntry => {
   const view = entry as ClosedViewEntry | null;
-  if (!view || typeof view.id !== "string" || !isThreadRef(view.threadRef)) return false;
+  if (!view || typeof view.id !== "string") return false;
+  if (view.kind === "split-pane") {
+    return (
+      isPaneTarget(view.target) &&
+      Array.isArray(view.history) &&
+      view.history.length > 0 &&
+      view.history.every(isPaneHistoryEntry) &&
+      Number.isSafeInteger(view.historyIndex) &&
+      view.historyIndex >= 0 &&
+      view.historyIndex < view.history.length &&
+      Number.isSafeInteger(view.columnIndex) &&
+      view.columnIndex >= 0 &&
+      Number.isSafeInteger(view.rowIndex) &&
+      view.rowIndex >= 0
+    );
+  }
+  if (!isThreadRef(view.threadRef)) return false;
   if (view.kind === "browser") return isSnapshot(view.snapshot);
   if (view.kind !== "panel-tab") return false;
   const surface = view.surface;
@@ -136,7 +182,7 @@ export const useClosedViewStore = create<ClosedViewStoreState>()(
     (set) => ({
       entries: [],
       remember: (view) => {
-        const id = randomUUID();
+        const id = nextClosedViewId();
         set((state) => ({
           entries: [
             { ...view, id },
@@ -169,7 +215,7 @@ export const useClosedViewStore = create<ClosedViewStoreState>()(
           return createMemoryStorage();
         }
       }),
-      version: 3,
+      version: 4,
       migrate: (persisted) => {
         const entries = (persisted as Partial<Pick<ClosedViewStoreState, "entries">> | null)
           ?.entries;

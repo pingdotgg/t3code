@@ -67,6 +67,7 @@ import {
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { registerCommands, registerMenuAction } from "../shortcuts/dispatcher";
 import { registerSidebarOpenHandler } from "../sidebarModeStore";
+import { useSplitViewStore } from "../splitViewStore";
 import { resolveThreadRouteRef } from "../threadRoutes";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
@@ -158,12 +159,16 @@ function registerNavigationHistoryCommands(router: AnyRouter): () => void {
       "navigation.back": (event) => {
         event.preventDefault();
         event.stopPropagation();
-        window.history.back();
+        if (!useSplitViewStore.getState().goBack()) {
+          window.history.back();
+        }
       },
       "navigation.forward": (event) => {
         event.preventDefault();
         event.stopPropagation();
-        window.history.forward();
+        if (!useSplitViewStore.getState().goForward()) {
+          window.history.forward();
+        }
       },
     },
     {

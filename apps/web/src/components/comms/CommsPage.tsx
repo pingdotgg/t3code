@@ -5,7 +5,10 @@ import { createContext, useContext, type ReactNode } from "react";
 
 import { isElectron } from "~/env";
 import { workspaceAreaProps } from "~/lib/workspaceFocus";
+import { WorkspacePaneContext } from "../split/splitViewContext";
 import { SettingsScopeProvider } from "../settings/SettingsScopeContext";
+import { Button } from "../ui/button";
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "../ui/empty";
 import { SidebarInset } from "../ui/sidebar";
 import { Skeleton } from "../ui/skeleton";
 import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "../WorkspaceBreadcrumb";
@@ -63,10 +66,12 @@ export function CommsLayout() {
 function CommsBody({
   environmentId,
   header = "messaging",
+  embedded = false,
   children,
 }: {
   readonly environmentId: EnvironmentId;
   readonly header?: "messaging" | "org-bots";
+  readonly embedded?: boolean;
   readonly children: ReactNode;
 }) {
   const { status, statusSettled, tabs } = useCommsTabs(environmentId);
@@ -74,10 +79,12 @@ function CommsBody({
   const signedOut = status?.state === "unbound" || status?.state === "not-configured";
   return (
     <CommsContext value={{ environmentId, status, statusSettled, tabs }}>
-      {header === "org-bots" ? (
-        <OrgBotsHeader />
-      ) : signedOut || !onChat ? (
-        <MessagingHeader hideTitle={signedOut} />
+      {!embedded ? (
+        header === "org-bots" ? (
+          <OrgBotsHeader />
+        ) : signedOut || !onChat ? (
+          <MessagingHeader hideTitle={signedOut} />
+        ) : null
       ) : null}
       {signedOut ? (
         <SignInEmptyState />
@@ -95,19 +102,56 @@ function CommsBody({
   );
 }
 
+/** Embedded Messaging host used inside WorkspaceSplitHost without a duplicate SidebarInset. */
+export function CommsEmbeddedHost({
+  environmentId,
+  embedded = false,
+  children,
+}: {
+  readonly environmentId: EnvironmentId | null;
+  readonly embedded?: boolean;
+  readonly children: ReactNode;
+}) {
+  return (
+    <div className="flex min-h-0 flex-1 flex-col bg-background">
+      {environmentId === null ? (
+        <>
+          {!embedded ? <MessagingHeader hideTitle /> : null}
+          <SignInEmptyState />
+        </>
+      ) : (
+        <CommsBody key={environmentId} environmentId={environmentId} embedded={embedded}>
+          {children}
+        </CommsBody>
+      )}
+    </div>
+  );
+}
+
 /** `/bots/org`: the relay's team bots and approvals, inside the Bots workspace. */
-export function OrgBotsPage({ children }: { readonly children: ReactNode }) {
+export function OrgBotsPage({
+  embedded = false,
+  children,
+}: {
+  readonly embedded?: boolean;
+  readonly children: ReactNode;
+}) {
   const environmentId = useTeamRelayChatEnvironmentId();
   if (environmentId === null) {
     return (
       <>
-        <OrgBotsHeader />
+        {!embedded ? <OrgBotsHeader /> : null}
         <SignInEmptyState />
       </>
     );
   }
   return (
-    <CommsBody key={environmentId} environmentId={environmentId} header="org-bots">
+    <CommsBody
+      key={environmentId}
+      environmentId={environmentId}
+      header="org-bots"
+      embedded={embedded}
+    >
       {children}
     </CommsBody>
   );
@@ -155,8 +199,35 @@ export function CommsTabPage({
   readonly children: (context: CommsContextValue) => ReactNode;
 }) {
   const context = useComms();
+  const pane = useContext(WorkspacePaneContext);
   if (!context.tabs.includes(tab)) {
     if (!context.statusSettled && tab !== "bots") return <CommsTabSkeleton />;
+    if (pane?.isSplit) {
+      return (
+        <Empty className="flex-1">
+          <EmptyHeader>
+            <EmptyTitle>
+              <T>Access unavailable</T>
+            </EmptyTitle>
+            <EmptyDescription>
+              <T>You no longer have access to this item.</T>
+            </EmptyDescription>
+          </EmptyHeader>
+          <EmptyContent>
+            <div className="flex items-center gap-2">
+              {pane.canGoBackInPane ? (
+                <Button size="sm" variant="outline" onClick={pane.onGoBackInPane}>
+                  <T>Back</T>
+                </Button>
+              ) : null}
+              <Button size="sm" variant="outline" onClick={pane.onClosePane}>
+                <T>Close pane</T>
+              </Button>
+            </div>
+          </EmptyContent>
+        </Empty>
+      );
+    }
     return <Navigate to="/messaging/chat" replace />;
   }
   return (

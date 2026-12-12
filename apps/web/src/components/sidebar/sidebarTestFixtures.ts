@@ -394,6 +394,25 @@ export function createSidebarTestRegistry(
   overrideProp(stack, environmentProjects, "projectConfigsReadyAtom", Atom.make(true));
 
   const presentedThreads = rawThreads.map((thread) => presentThreadShell(TEST_ENV_ID, thread));
+  const presentedThreadByKey = new Map<string, (typeof presentedThreads)[number]>(
+    presentedThreads.map((thread) => [`${thread.environmentId}:${thread.id}`, thread] as const),
+  );
+  const quietShellAtomCache = new Map<
+    string,
+    ReturnType<typeof Atom.make<(typeof presentedThreads)[number] | null>>
+  >();
+  overrideProp(stack, environmentThreadShells, "quietThreadShellAtom", ((ref: {
+    readonly environmentId: string;
+    readonly threadId: string;
+  }) => {
+    const key = `${ref.environmentId}:${ref.threadId}`;
+    let atom = quietShellAtomCache.get(key);
+    if (!atom) {
+      atom = Atom.make(presentedThreadByKey.get(key) ?? null);
+      quietShellAtomCache.set(key, atom);
+    }
+    return atom;
+  }) as never);
   overrideProp(
     stack,
     environmentThreadShells,
@@ -435,8 +454,12 @@ export function createSidebarTestRegistry(
   overrideProp(stack, serverEnvironment, "scheduledTasksLive", (() => tasksAtom) as never);
   overrideProp(stack, serverEnvironment, "configValueAtom", (() => configAtom) as never);
   overrideProp(stack, environmentSession, "initialConfigValueAtom", (() => configAtom) as never);
+  const liveShellStatusAtom = Atom.make("live" as const);
+  const disconnectedShellStatusAtom = Atom.make("disconnected" as const);
   overrideProp(stack, environmentShell, "stateAtom", (() => shellStateAtom) as never);
   overrideProp(stack, environmentShell, "stateValueAtom", (() => shellValueAtom) as never);
+  overrideProp(stack, environmentShell, "statusAtom", ((envId: string) =>
+    envId === TEST_ENV_ID ? liveShellStatusAtom : disconnectedShellStatusAtom) as never);
 
   const registry = stack.adopt(
     AtomRegistry.make({

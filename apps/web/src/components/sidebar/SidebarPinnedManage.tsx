@@ -15,6 +15,12 @@ import { useEnvironmentQuery } from "~/state/query";
 import { teamRelayEnvironment } from "~/state/teamRelay";
 import { COMMS_TAB_PATHS, isRelayAdminRole } from "../comms/comms.logic";
 import { useCommsTabs } from "../comms/useCommsTabs";
+import {
+  handleSplitAltClick,
+  handleSplitAuxClick,
+  showSplitContextMenu,
+} from "../split/openInSplit";
+import type { PaneTarget } from "../split/paneTargets";
 import { useTeamRelayChatEnvironmentId } from "../teamRelay/teamRelayAvailability";
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "../ui/sidebar";
 import type { AppSection } from "./mainAppLocation";
@@ -25,6 +31,7 @@ interface PinnedManageEntry {
   readonly icon: LucideIcon;
   readonly to: "/messaging/people" | "/messaging/org" | "/messaging/compliance" | "/bots/org";
   readonly search?: { readonly tab?: "approvals" };
+  readonly target: PaneTarget;
   readonly isActive: boolean;
   readonly trailing?: ReactNode;
 }
@@ -51,7 +58,7 @@ function MessagingPinnedManage({ onNavigate }: { readonly onNavigate: () => void
   const { status, tabs } = useCommsTabs(environmentId);
   const pathname = useLocation({ select: (location) => location.pathname });
 
-  if (status?.state !== "connected") return null;
+  if (status?.state !== "connected" || environmentId === null) return null;
   const isAdmin = isRelayAdminRole(status.identity?.orgRole ?? null);
   const complianceActive = status.complianceSession !== null;
 
@@ -64,6 +71,7 @@ function MessagingPinnedManage({ onNavigate }: { readonly onNavigate: () => void
         : gt({ context: "Messaging sidebar entry" })`Invite requests`,
       icon: UsersIcon,
       to: COMMS_TAB_PATHS.people,
+      target: { kind: "messaging-manage", environmentId, tab: "people" },
       isActive: pathname === COMMS_TAB_PATHS.people,
     });
   }
@@ -73,6 +81,7 @@ function MessagingPinnedManage({ onNavigate }: { readonly onNavigate: () => void
       label: gt({ context: "Messaging sidebar entry" })`Org & migration`,
       icon: BuildingIcon,
       to: COMMS_TAB_PATHS.org,
+      target: { kind: "messaging-manage", environmentId, tab: "org" },
       isActive: pathname === COMMS_TAB_PATHS.org,
     });
   }
@@ -82,6 +91,7 @@ function MessagingPinnedManage({ onNavigate }: { readonly onNavigate: () => void
       label: gt({ context: "Messaging sidebar entry" })`Compliance`,
       icon: ShieldIcon,
       to: COMMS_TAB_PATHS.compliance,
+      target: { kind: "messaging-manage", environmentId, tab: "compliance" },
       isActive: pathname === COMMS_TAB_PATHS.compliance,
       trailing: complianceActive ? (
         <span
@@ -138,6 +148,7 @@ function BotsPinnedManageConnected({
       icon: ClipboardCheckIcon,
       to: COMMS_TAB_PATHS.bots,
       search: { tab: "approvals" },
+      target: { kind: "bot-org", tab: "approvals" },
       isActive: onBotsOrg && search.tab === "approvals",
       trailing:
         pendingApprovals > 0 ? (
@@ -157,6 +168,7 @@ function BotsPinnedManageConnected({
       icon: SlidersHorizontalIcon,
       to: COMMS_TAB_PATHS.bots,
       search: {},
+      target: { kind: "bot-org", tab: "fleet" },
       isActive: onBotsOrg && search.tab !== "approvals",
     });
   }
@@ -187,16 +199,34 @@ function PinnedManageTray({
       <SidebarMenu aria-label={ariaLabel}>
         {entries.map((entry) => {
           const Icon = entry.icon;
+          const handleClick = (event: React.MouseEvent<HTMLAnchorElement>) => {
+            if (handleSplitAltClick(event, entry.target)) return;
+            onNavigate();
+          };
+          const handleAuxClick = (event: React.MouseEvent<HTMLAnchorElement>) => {
+            handleSplitAuxClick(event, entry.target);
+          };
+          const handleContextMenu = (event: React.MouseEvent<HTMLAnchorElement>) => {
+            void showSplitContextMenu(event, entry.target);
+          };
           const link =
             entry.to === "/bots/org" ? (
               <Link
                 to="/bots/org"
                 search={entry.search ?? {}}
-                onClick={onNavigate}
+                onClick={handleClick}
+                onAuxClick={handleAuxClick}
+                onContextMenu={handleContextMenu}
                 data-sidebar-row={`manage:${entry.key}`}
               />
             ) : (
-              <Link to={entry.to} onClick={onNavigate} data-sidebar-row={`manage:${entry.key}`} />
+              <Link
+                to={entry.to}
+                onClick={handleClick}
+                onAuxClick={handleAuxClick}
+                onContextMenu={handleContextMenu}
+                data-sidebar-row={`manage:${entry.key}`}
+              />
             );
           return (
             <SidebarMenuItem key={entry.key}>

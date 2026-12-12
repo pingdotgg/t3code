@@ -10,12 +10,14 @@ import { Link } from "@tanstack/react-router";
 import { EyeIcon, EyeOffIcon, HandIcon, MonitorIcon, ShieldIcon } from "lucide-react";
 import * as Schema from "effect/Schema";
 import { T, Var, msg, useGT, useLocale, useMessages } from "gt-react";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useContext, useEffect, useEffectEvent, useId, useRef, useState } from "react";
 
 import { requestConfirmDialog } from "~/confirmDialog";
 import { isElectron } from "~/env";
+import { useSplitViewStore } from "~/splitViewStore";
 import { useServerConfigs } from "~/state/entities";
 import { usePrimaryEnvironmentId } from "~/state/environments";
+import { WorkspacePaneContext } from "../split/splitViewContext";
 import {
   AlertDialog,
   AlertDialogClose,
@@ -111,7 +113,7 @@ const AUDIENCE_LABELS = {
   users: msg({ context: "who may watch a bot computer" })`everyone in your org`,
 } as const satisfies Record<BotComputerAudience["who"], unknown>;
 
-type StreamNotice = ScreenCloseReason | "unsupported";
+type StreamNotice = ScreenCloseReason | "unsupported" | "movedToAnotherPane";
 
 const STREAM_NOTICES = {
   interrupted: msg`The screen stream kept dropping. Try watching again.`,
@@ -123,6 +125,7 @@ const STREAM_NOTICES = {
   privateSetup: msg`Someone is in private setup. Try again when they finish.`,
   closed: msg`The screen closed.`,
   unsupported: msg`TruSphere's screen stream doesn't match this version of TruCode.`,
+  movedToAnotherPane: msg`Stream moved to another pane.`,
 } as const satisfies Record<StreamNotice, unknown>;
 
 const isRequestError = Schema.is(BotComputerRequestError);
@@ -182,24 +185,32 @@ function useTruSphereUrl(): string {
 }
 
 /** `/bots/trusphere/:botId/computer`, until the Bot Hub's Computer tab hosts the same panel. */
-export function BotComputerPage({ trusphereBotId }: { readonly trusphereBotId: string }) {
+export function BotComputerPage({
+  trusphereBotId,
+  embedded = false,
+}: {
+  readonly trusphereBotId: string;
+  readonly embedded?: boolean;
+}) {
   const gt = useGT();
   return (
     <>
-      <WorkspacePageHeader electron={isElectron} className="relative bg-background">
-        <WorkspaceBreadcrumb ariaLabel={gt`Bots breadcrumb`}>
-          <WorkspaceBreadcrumbItem>
-            <Link to="/bots" className="hover:text-foreground">
-              <T>Bots</T>
-            </Link>
-          </WorkspaceBreadcrumbItem>
-          <WorkspaceBreadcrumbItem current>
-            <h1 className="truncate">
-              <T>Computer</T>
-            </h1>
-          </WorkspaceBreadcrumbItem>
-        </WorkspaceBreadcrumb>
-      </WorkspacePageHeader>
+      {!embedded ? (
+        <WorkspacePageHeader electron={isElectron} className="relative bg-background">
+          <WorkspaceBreadcrumb ariaLabel={gt`Bots breadcrumb`}>
+            <WorkspaceBreadcrumbItem>
+              <Link to="/bots" className="hover:text-foreground">
+                <T>Bots</T>
+              </Link>
+            </WorkspaceBreadcrumbItem>
+            <WorkspaceBreadcrumbItem current>
+              <h1 className="truncate">
+                <T>Computer</T>
+              </h1>
+            </WorkspaceBreadcrumbItem>
+          </WorkspaceBreadcrumb>
+        </WorkspacePageHeader>
+      ) : null}
       <div className="topbar-scroll-fade flex-1 overflow-y-auto">
         <WorkspacePageContainer>
           <BotComputerTab trusphereBotId={trusphereBotId} />
@@ -257,6 +268,10 @@ function BotComputerPanel({
   const gt = useGT();
   const messages = useMessages();
   const locale = useLocale();
+  const pane = useContext(WorkspacePaneContext);
+  const fallbackStreamId = useId();
+  const streamOwnerId = pane?.paneId ?? `bot-computer:${fallbackStreamId}`;
+  const activeNoVncPaneId = useSplitViewStore((state) => state.activeNoVncPaneId);
   const client = makeBotComputerClient(truSphereUrl, trusphereBotId);
 
   const [snapshot, setSnapshot] = useState<BotComputerStatusResponse | null>(null);
@@ -318,27 +333,52 @@ function BotComputerPanel({
     return () => clearInterval(interval);
   }, [truSphereUrl, trusphereBotId, held]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hands control back and cancels reconnects when the tab goes away
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hands control back, releases noVNC claim, and cancels reconnects when the tab goes away
   useEffect(
     () => () => {
       if (backoffTimer.current !== null) clearTimeout(backoffTimer.current);
+      if (useSplitViewStore.getState().activeNoVncPaneId === streamOwnerId) {
+        useSplitViewStore.getState().claimNoVncStream(null);
+      }
       const lease = heldRef.current;
       if (lease === null) return;
       void makeBotComputerClient(truSphereUrl, trusphereBotId)
         .handBack(lease)
         .catch(() => undefined);
     },
-    [truSphereUrl, trusphereBotId],
+    [truSphereUrl, trusphereBotId, streamOwnerId],
   );
 
   const stopWatching = useEffectEvent(() => {
     setWatching(false);
+    if (useSplitViewStore.getState().activeNoVncPaneId === streamOwnerId) {
+      useSplitViewStore.getState().claimNoVncStream(null);
+    }
     const lease = heldRef.current;
     if (lease !== null) {
       setHeld(null);
       void client.handBack(lease).catch(() => undefined);
     }
   });
+
+  const streamClaimedElsewhere =
+    watching && activeNoVncPaneId !== null && activeNoVncPaneId !== streamOwnerId;
+  const effectiveWatching = watching && !streamClaimedElsewhere;
+  const effectiveNotice: StreamNotice | null = streamClaimedElsewhere
+    ? "movedToAnotherPane"
+    : notice;
+
+  // Release any held control lease externally when another pane claims the single noVNC stream.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases the remote TruSphere control lease when another pane takes over the single noVNC stream
+  useEffect(() => {
+    if (!streamClaimedElsewhere) return;
+    const lease = heldRef.current;
+    if (lease === null) return;
+    heldRef.current = null;
+    void makeBotComputerClient(truSphereUrl, trusphereBotId)
+      .handBack(lease)
+      .catch(() => undefined);
+  }, [streamClaimedElsewhere, truSphereUrl, trusphereBotId]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a hidden page must not keep streaming the screen
   useEffect(() => {
@@ -395,6 +435,7 @@ function BotComputerPanel({
         (lease) => {
           setHeld(lease);
           setNotice(null);
+          useSplitViewStore.getState().claimNoVncStream(streamOwnerId);
           setWatching(true);
         },
         (error: unknown) => failed(gt`Could not take control`, error),
@@ -568,16 +609,16 @@ function BotComputerPanel({
             onPrivateSetup={setPrivateSetup}
           />
         )}
-        {notice !== null && (
+        {effectiveNotice !== null && (
           <p className="text-muted-foreground text-sm" role="status">
-            {messages(STREAM_NOTICES[notice])}
+            {messages(STREAM_NOTICES[effectiveNotice])}
           </p>
         )}
         {!awake ? (
           <div className="flex aspect-video w-full items-center justify-center rounded-lg border border-dashed p-6 text-center text-muted-foreground text-sm">
             <T>The screen is available while the computer is awake.</T>
           </div>
-        ) : watching ? (
+        ) : effectiveWatching ? (
           <>
             <BotComputerViewer
               key={`${screenUrl(truSphereUrl, trusphereBotId, held)}#${streamAttempt}`}
@@ -607,11 +648,12 @@ function BotComputerPanel({
                 size="sm"
                 onClick={() => {
                   setNotice(null);
+                  useSplitViewStore.getState().claimNoVncStream(streamOwnerId);
                   setWatching(true);
                 }}
               >
                 <EyeIcon />
-                <T>Watch screen</T>
+                {effectiveNotice === "movedToAnotherPane" ? <T>Watch here</T> : <T>Watch screen</T>}
               </Button>
             )}
           </div>

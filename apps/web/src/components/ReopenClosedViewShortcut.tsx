@@ -41,6 +41,7 @@ import {
   selectThreadRightPanelState,
   useRightPanelStore,
 } from "../rightPanelStore";
+import { useSplitViewStore } from "../splitViewStore";
 import { blockConfirmationShortcut } from "../shortcuts/dispatcher";
 import { serverEnvironment } from "../state/server";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -223,6 +224,7 @@ export function ReopenClosedViewShortcut() {
     let plan = planReopen(requested, workflowRunIds, ownerFamilies);
     while (plan.restore) {
       const restore = plan.restore;
+      if (restore.kind === "split-pane") break;
       // Only a workflow run about to be restored needs its environment's run list.
       if (restore.kind === "panel-tab" && restore.surface.kind === "workflow-run") {
         const id = EnvironmentId.make(restore.surface.environmentId);
@@ -251,6 +253,11 @@ export function ReopenClosedViewShortcut() {
       if ([...workflowRunIds.values(), ...ownerFamilies.values()].includes(null)) {
         toastManager.add({ type: "error", title: gt`Could not reopen view` });
       }
+      return;
+    }
+    if (restore.kind === "split-pane") {
+      useSplitViewStore.getState().restoreClosedPane(restore);
+      useClosedViewStore.getState().remove(restore.id);
       return;
     }
     const drafts = useComposerDraftStore.getState();
