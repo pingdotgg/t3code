@@ -407,7 +407,7 @@ describe("issue toolkit handlers", () => {
     }),
   );
 
-  it.effect("links and unlinks external issues by URL and key without a tracker", () =>
+  it.effect("unlinks an external issue by URL and key after its host gains a tracker", () =>
     Effect.gen(function* () {
       const issueLayer = IssueService.layer.pipe(
         Layer.provide(
@@ -425,7 +425,7 @@ describe("issue toolkit handlers", () => {
         ),
       );
       const harness = yield* makeHarness([], issueLayer);
-      const url = "https://Tasks.Example.com:8443/work/OPS-12?view=full#details";
+      const url = "https://Tasks.Example.com:8443/acme/api/issues/12?view=full#details";
       const key = "OPS-12";
       const ref = {
         projectId: PROJECT_ID,
@@ -445,11 +445,23 @@ describe("issue toolkit handlers", () => {
 
       const linked = yield* makeHarness(
         [{ ...ref, url, title: key, displayKey: key, source: "agent", linkedAt: detail.createdAt }],
-        issueLayer,
+        Layer.mock(IssueService.IssueService)({
+          resolveUrl: () =>
+            Effect.succeed({
+              ...ref,
+              tracker: GITHUB,
+              scope: "acme/api",
+              key: "12",
+              writable: true,
+            }),
+        }),
       );
       expect(
-        yield* linked.call("unlink_issue", { url: "https://tasks.example.com:8443/OPS-12", key }),
-      ).toMatchObject({ url, wasLinked: true });
+        yield* linked.call("unlink_issue", {
+          url: "https://tasks.example.com:8443/acme/api/issues/12",
+          key,
+        }),
+      ).toMatchObject({ ...ref, url, wasLinked: true });
 
       for (const params of [{ url }, { url: "file:///OPS-12", key }]) {
         expect(yield* harness.call("link_issue", params).pipe(Effect.flip)).toMatchObject({

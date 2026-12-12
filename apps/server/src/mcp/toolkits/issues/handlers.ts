@@ -1,6 +1,7 @@
 import {
   EXTERNAL_ISSUE_TRACKER,
   IssueOperationError,
+  parseExternalIssueUrl,
   threadIssueKeysEqual,
   type IssueDetail,
   type IssueRef,
@@ -135,7 +136,7 @@ const make = Effect.gen(function* () {
   });
 
   /** Without a URL when the issue was named by key and never read: an empty one is not reusable. */
-  const identityOf = (target: ResolvedTarget) => ({
+  const identityOf = (target: Omit<ResolvedTarget, "writable" | "issue">) => ({
     projectId: target.projectId,
     tracker: target.tracker,
     host: target.host,
@@ -308,11 +309,27 @@ const make = Effect.gen(function* () {
     unlink_issue: writesThread((input) =>
       Effect.gen(function* () {
         const thread = yield* requireThread(input.threadId);
-        const target = yield* resolveTarget(
-          { ...input, projectId: input.projectId ?? thread.projectId },
-          true,
-        );
-        const existing = (thread.issues ?? []).find((link) => threadIssueKeysEqual(link, target));
+        const links = thread.issues ?? [];
+        const { url, key } = input;
+        const host = url === undefined ? undefined : parseExternalIssueUrl(url)?.host;
+        const external =
+          host === undefined || key === undefined
+            ? undefined
+            : links.find((link) =>
+                threadIssueKeysEqual(link, {
+                  tracker: EXTERNAL_ISSUE_TRACKER,
+                  host,
+                  scope: host,
+                  key,
+                }),
+              );
+        const target =
+          external ??
+          (yield* resolveTarget(
+            { ...input, projectId: input.projectId ?? thread.projectId },
+            true,
+          ));
+        const existing = external ?? links.find((link) => threadIssueKeysEqual(link, target));
         if (existing === undefined) return { ...identityOf(target), wasLinked: false };
         const { wasLinked } = yield* threadIssues
           .unlink({ threadId: thread.id, key: target })
