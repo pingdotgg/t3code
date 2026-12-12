@@ -5,6 +5,7 @@ import * as Dialog from "../../components/ui/Dialog";
 import type { ThreadRowProviderInstance } from "./thread-provider-instance";
 import {
   THREAD_LIST_V2_FOLDER_ROW_CONTENT_CLASS_NAME,
+  THREAD_LIST_V2_GROUP_INSETS,
   THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME,
   THREAD_LIST_V2_ROW_DIVIDERS,
   THREAD_LIST_V2_SIDEBAR_FOLDER_ROW_CONTENT_CLASS_NAME,
@@ -655,7 +656,7 @@ function ThreadGroupRail(props: {
       pointerEvents="none"
       importantForAccessibility="no-hide-descendants"
       accessibilityElementsHidden
-      className={props.sidebarPane ? undefined : "left-5 android:left-3"}
+      className={props.sidebarPane ? undefined : THREAD_LIST_V2_GROUP_INSETS.railClassName}
       style={{
         position: "absolute",
         ...(props.sidebarPane ? { left: THREAD_LIST_V2_SIDEBAR_ROW_STYLE.paddingHorizontal } : {}),
@@ -757,10 +758,12 @@ export const ThreadListV2GroupHeader = memo(function ThreadListV2GroupHeader(pro
   ].join(", ");
   return (
     <View
-      className={cn("mt-1 flex-row items-center pr-1", !sidebarPane && "pl-5 android:pl-3")}
-      // Android rows sit in an 8 pt inset container; the chevron lines up with the rows' connector.
+      className={cn(
+        "mt-1 flex-row items-center pr-1",
+        !sidebarPane && THREAD_LIST_V2_GROUP_INSETS.headingClassName,
+      )}
       style={{
-        marginLeft: Platform.OS === "android" ? 8 : 0,
+        marginLeft: THREAD_LIST_V2_GROUP_INSETS.marginLeft,
         ...(sidebarPane ? { paddingLeft: THREAD_LIST_V2_SIDEBAR_ROW_STYLE.paddingHorizontal } : {}),
       }}
     >
