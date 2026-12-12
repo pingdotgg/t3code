@@ -248,3 +248,40 @@ it("zooms on a trackpad pinch, which Chromium sends as a ctrl wheel", async () =
     URL.revokeObjectURL(url);
   }
 });
+
+it("zooms on a Safari trackpad pinch, which arrives as gesture events", async () => {
+  const url = URL.createObjectURL(testPdf());
+  try {
+    const container = document.createElement("div");
+    container.style.cssText = "display:flex;width:500px;height:600px";
+    await using screen = await render(<PdfViewer src={url} title="Gesture PDF" />, { container });
+    await expect.element(screen.getByText("1 / 2 pages"), { timeout: 10_000 }).toBeVisible();
+    const region = screen.container.querySelector<HTMLElement>('[role="region"]')!;
+    const page = await vi.waitFor(() => {
+      const canvas = region.querySelector<HTMLCanvasElement>('canvas[aria-label="Page 1"]')!;
+      expect(canvas.getBoundingClientRect().width).toBe(region.clientWidth - 32);
+      return canvas;
+    });
+    const fitted = page.getBoundingClientRect().width;
+    const { left, top } = page.getBoundingClientRect();
+    const gesture = (type: string, scale: number) => {
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      Object.assign(event, { scale, clientX: left + 20, clientY: top + 20 });
+      page.dispatchEvent(event);
+      return event;
+    };
+
+    expect(gesture("gesturestart", 1).defaultPrevented).toBe(true);
+    expect(gesture("gesturechange", 1.2).defaultPrevented).toBe(true);
+    await expect
+      .element(screen.getByRole("button", { name: "Fit width" }))
+      .not.toHaveTextContent("Fit width");
+    await vi.waitFor(() =>
+      expect(
+        region.querySelector('canvas[aria-label="Page 1"]')!.getBoundingClientRect().width,
+      ).toBeGreaterThan(fitted),
+    );
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+});

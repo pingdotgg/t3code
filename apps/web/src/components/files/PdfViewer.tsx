@@ -488,14 +488,13 @@ export default function PdfViewer(props: {
     };
     setZoom(value);
   };
-  const pinchZoom = useEffectEvent((event: WheelEvent, node: HTMLDivElement) => {
-    if (!event.ctrlKey || !pdf) return;
-    event.preventDefault();
-    // Several wheel events can arrive before React commits the previous zoom.
+  const zoomBy = (factor: number, clientX: number, clientY: number) => {
+    const node = scroll.current;
+    if (!pdf || !node) return;
+    // Several pinch events can arrive before React commits the previous zoom.
     const pending = zoomAnchor.current;
     const from = pending?.zoom ?? scale;
-    const delta = Math.max(-25, Math.min(25, event.deltaY));
-    const next = Math.min(PDF_MAX_ZOOM, Math.max(PDF_MIN_ZOOM, from * Math.exp(-delta / 100)));
+    const next = Math.min(PDF_MAX_ZOOM, Math.max(PDF_MIN_ZOOM, from * factor));
     if (next === from) return;
     if (pending) {
       pending.zoom = next;
@@ -503,15 +502,44 @@ export default function PdfViewer(props: {
       return;
     }
     const rect = node.getBoundingClientRect();
-    changeZoom(next, { x: event.clientX - rect.left, y: event.clientY - rect.top });
+    changeZoom(next, { x: clientX - rect.left, y: clientY - rect.top });
+  };
+  const wheelZoom = useEffectEvent((event: WheelEvent) => {
+    if (!event.ctrlKey || !pdf) return;
+    event.preventDefault();
+    const delta = Math.max(-25, Math.min(25, event.deltaY));
+    zoomBy(Math.exp(-delta / 100), event.clientX, event.clientY);
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- React wheel listeners are passive, so only a native listener can stop a ctrl-wheel pinch from zooming the page.
+  // Safari reports a trackpad pinch as gesture events with a cumulative scale instead of a ctrl wheel.
+  const gestureScale = useRef(1);
+  const gestureZoom = useEffectEvent((event: Event) => {
+    if (!pdf) return;
+    event.preventDefault();
+    const gesture = event as Event & { scale?: number; clientX?: number; clientY?: number };
+    const next = gesture.scale;
+    if (typeof next !== "number" || !Number.isFinite(next) || next <= 0) return;
+    if (event.type === "gesturestart") {
+      gestureScale.current = next;
+      return;
+    }
+    const factor = next / gestureScale.current;
+    gestureScale.current = next;
+    zoomBy(factor, gesture.clientX ?? 0, gesture.clientY ?? 0);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- React wheel listeners are passive and React has no gesture events, so only native listeners can stop a pinch from zooming the page.
   useEffect(() => {
     const node = scroll.current;
     if (!node) return;
-    const onWheel = (event: WheelEvent) => pinchZoom(event, node);
+    const onWheel = (event: WheelEvent) => wheelZoom(event);
+    const onGesture = (event: Event) => gestureZoom(event);
     node.addEventListener("wheel", onWheel, { passive: false });
-    return () => node.removeEventListener("wheel", onWheel);
+    node.addEventListener("gesturestart", onGesture, { passive: false });
+    node.addEventListener("gesturechange", onGesture, { passive: false });
+    return () => {
+      node.removeEventListener("wheel", onWheel);
+      node.removeEventListener("gesturestart", onGesture);
+      node.removeEventListener("gesturechange", onGesture);
+    };
   }, []);
   const stepZoom = (direction: -1 | 1) => {
     const next = stepPdfZoom(scale, direction);
