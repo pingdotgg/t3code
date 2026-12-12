@@ -265,6 +265,10 @@ export const make = Effect.gen(function* () {
 
     getIssue: Effect.fn("GitHubIssueTracker.getIssue")(function* (input) {
       const { owner, name, number } = yield* issue(input, "getIssue");
+      yield* Effect.annotateCurrentSpan({
+        "github.issue.scope": `${owner}/${name}`,
+        "github.issue.number": number,
+      });
       const legacy = client.IssueDetail({ owner, name, number }).pipe(
         graphql(input.host, "getIssue"),
         Effect.map((result) => ({ result, statusRead: null })),

@@ -1774,9 +1774,22 @@ export const make = Effect.gen(function* () {
 
   const listWorkflowRunsRequiringApproval: GitHubPullRequestApi["Service"]["listWorkflowRunsRequiringApproval"] =
     (input) =>
-      Effect.all(
-        [
-          listHeadsByBranch(input).pipe(
+      listActionRequiredRuns(input).pipe(
+        Effect.filterOrFail(
+          (runs) => !(runs.length > workflowApprovalLimit),
+          (runs) =>
+            new GitHubWorkflowApprovalRefusedError({
+              cwd: input.cwd,
+              number: input.number,
+              reason: "run-list-truncated",
+              observedCount: runs.length,
+              limit: workflowApprovalLimit,
+            }),
+        ),
+        Effect.flatMap((runs) => {
+          // Most PRs have no runs waiting on maintainer approval; skip the GraphQL heads check when empty.
+          if (runs.length === 0) return Effect.succeed([]);
+          return listHeadsByBranch(input).pipe(
             Effect.flatMap(
               ({
                 heads,
@@ -1817,39 +1830,24 @@ export const make = Effect.gen(function* () {
                 return Effect.succeed(exactHeads[0]);
               },
             ),
-          ),
-          listActionRequiredRuns(input).pipe(
-            Effect.filterOrFail(
-              (runs) => !(runs.length > workflowApprovalLimit),
-              (runs) =>
-                new GitHubWorkflowApprovalRefusedError({
-                  cwd: input.cwd,
-                  number: input.number,
-                  reason: "run-list-truncated",
-                  observedCount: runs.length,
-                  limit: workflowApprovalLimit,
-                }),
+            Effect.flatMap(() =>
+              !input.isCrossRepository && runs.some((run) => run.pullRequestNumbers.length === 0)
+                ? Effect.fail(
+                    workflowApprovalReadError(
+                      input.cwd,
+                      new Error("GitHub omitted workflow run pull-request associations."),
+                    ),
+                  )
+                : Effect.succeed(
+                    runs.filter((run) =>
+                      run.pullRequestNumbers.length === 0
+                        ? input.isCrossRepository
+                        : run.pullRequestNumbers.includes(input.number),
+                    ),
+                  ),
             ),
-          ),
-        ],
-        { concurrency: 2 },
-      ).pipe(
-        Effect.flatMap(([, runs]) =>
-          !input.isCrossRepository && runs.some((run) => run.pullRequestNumbers.length === 0)
-            ? Effect.fail(
-                workflowApprovalReadError(
-                  input.cwd,
-                  new Error("GitHub omitted workflow run pull-request associations."),
-                ),
-              )
-            : Effect.succeed(
-                runs.filter((run) =>
-                  run.pullRequestNumbers.length === 0
-                    ? input.isCrossRepository
-                    : run.pullRequestNumbers.includes(input.number),
-                ),
-              ),
-        ),
+          );
+        }),
       );
 
   const simpleActionMutations = {

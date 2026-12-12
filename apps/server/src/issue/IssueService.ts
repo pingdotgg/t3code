@@ -63,8 +63,10 @@ import * as IssueTrackerRegistry from "./IssueTrackerRegistry.ts";
 
 const DEFAULT_LIST_LIMIT = 50;
 const SCOPE_CONCURRENCY = 4;
-// Every client polls linked issues; one shared read per window keeps them off the tracker's quota.
-const DETAIL_CACHE_TTL = Duration.seconds(30);
+// Every client polls linked issues, so they share one read per window; writes and explicit refresh
+// invalidate it. Closed issues rarely change and stay cached longer.
+const DETAIL_CACHE_TTL = Duration.minutes(5);
+const DETAIL_CLOSED_CACHE_TTL = Duration.minutes(30);
 const DETAIL_CACHE_CAPACITY = 512;
 
 /** Equal by `key` alone, so the cache can run the read it carries on a miss. */
@@ -246,7 +248,12 @@ const make = Effect.gen(function* () {
   const bindings = yield* IssueTrackerBindings.IssueTrackerBindingsRepository;
   const details = yield* Cache.makeWith((read: DetailRead) => read.lookup, {
     capacity: DETAIL_CACHE_CAPACITY,
-    timeToLive: (exit) => (Exit.isSuccess(exit) ? DETAIL_CACHE_TTL : Duration.zero),
+    timeToLive: (exit) =>
+      Exit.isSuccess(exit)
+        ? exit.value.state.category === "closed"
+          ? DETAIL_CLOSED_CACHE_TTL
+          : DETAIL_CACHE_TTL
+        : Duration.zero,
   });
   /** After a write, the next read must see it. */
   const invalidateDetail = (project: ProjectTrackerBinding, key: string) =>
@@ -662,7 +669,12 @@ const make = Effect.gen(function* () {
                 scope: project.scope,
                 key: input.key,
               })
-              .pipe(Effect.mapError(toIssueError("detail"))),
+              .pipe(
+                Effect.mapError(toIssueError("detail")),
+                input.refresh === true
+                  ? Effect.provideService(SourceControlRateLimit.Interactive, true)
+                  : (effect) => effect,
+              ),
           ),
         ).pipe(Effect.map((issue) => toDetail(project, issue))),
       ),

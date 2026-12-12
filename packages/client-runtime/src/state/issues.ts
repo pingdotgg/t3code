@@ -279,7 +279,7 @@ export function createIssueEnvironmentAtoms<R, E>(
   type DetailRequest = ReturnType<typeof request<typeof WS_METHODS.issuesDetail>>;
   const detail = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:issues:detail",
-    staleTimeMs: 30_000,
+    staleTimeMs: 300_000,
     execute: Effect.fnUntraced(function* (
       input: IssueRef,
     ): Effect.fn.Return<

@@ -2393,7 +2393,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
       workflowApprovalRoutes(
         () => workflowApprovalDetail("abc123", isCrossRepository),
         heads([7, 8], isCrossRepository),
-        workflowRuns([]),
+        workflowRuns([10]),
       );
       const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
 
@@ -2418,6 +2418,29 @@ layer("GitHubPullRequestApi.layer", (it) => {
         limit: 1_000,
       });
       expect(error.message).toContain("instead of uniquely matching #7");
+    }),
+  );
+
+  it.effect("skips the GraphQL heads check when no workflow run requires approval", () =>
+    Effect.gen(function* () {
+      workflowApprovalRoutes(
+        () => workflowApprovalDetail("abc123", false),
+        heads([7], false),
+        workflowRuns([]),
+      );
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const runs = yield* cli.listWorkflowRunsRequiringApproval({
+        cwd: "/w",
+        repository: "acme/web",
+        host: "github.com",
+        number: 7,
+        headSha: "abc123",
+        headBranch: "feat/page",
+        headRepositoryOwner: "acme",
+        isCrossRepository: false,
+      });
+      expect(runs).toEqual([]);
+      expect(variablesOf("PullRequestHeads")).toEqual([]);
     }),
   );
 
