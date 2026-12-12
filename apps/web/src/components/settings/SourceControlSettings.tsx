@@ -1,5 +1,4 @@
 import { RefreshIcon } from "~/components/ui/refresh-icon";
-import { ChevronDownIcon } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
 import * as Option from "effect/Option";
 import { useState, type ReactNode } from "react";
@@ -43,6 +42,7 @@ import { SourceControlTokenSettings } from "./SourceControlTokenSettings";
 import { RedactedSensitiveText } from "./RedactedSensitiveText";
 import { SourceControlWritingSettingsSection } from "./SourceControlWritingSettings";
 import {
+  SettingsDisclosureTrigger,
   SettingsPageContainer,
   SettingsSearchTarget,
   SettingsSection,
@@ -101,6 +101,7 @@ function RedactedAccount(props: { readonly account: string | null }) {
   const gt = useGT();
   return (
     <RedactedSensitiveText
+      className="relative z-10"
       value={props.account}
       ariaLabel={gt`Toggle source control account visibility`}
       revealTooltip={gt`Click to reveal account`}
@@ -298,12 +299,12 @@ function DiscoveryItemRow({
   return (
     <div
       className={cn(
-        "first:rounded-t-xl last:rounded-b-xl transition-colors hover:bg-muted/20",
+        "overflow-hidden first:rounded-t-xl last:rounded-b-xl",
         isVcsNotReady(item) && "opacity-80",
       )}
     >
-      <div className="px-3 py-3 sm:px-4">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <Collapsible open={isExpanded} onOpenChange={setIsExpanded}>
+        <div className="relative isolate flex flex-col gap-3 px-3 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-4">
           <div className="min-w-0 flex-1 space-y-1">
             <div className="flex min-w-0 flex-wrap items-center gap-2">
               <SourceControlItemMark item={item} />
@@ -326,34 +327,26 @@ function DiscoveryItemRow({
           </div>
           <div className="flex w-full shrink-0 items-center gap-2 sm:w-auto sm:justify-end">
             {hasDetails ? (
-              <Button
-                size="icon-xs"
-                variant="ghost-muted"
-                onClick={() => setIsExpanded((open) => !open)}
-                aria-expanded={isExpanded}
-                aria-label={gt`Toggle ${{ label: item.label }} details`}
-              >
-                <ChevronDownIcon
-                  className={cn("size-3.5 transition-transform", isExpanded && "rotate-180")}
-                />
-              </Button>
+              <SettingsDisclosureTrigger label={gt`Toggle ${{ label: item.label }} details`} />
             ) : null}
             {offered ? (
-              <SharedTooltipTrigger
-                render={
-                  <Switch
-                    checked={offered.checked}
-                    disabled={offered.disabled}
-                    onCheckedChange={offered.onChange}
-                    aria-label={gt`Offer ${{ label: item.label }} when adding or publishing a project`}
-                  />
-                }
-                label={
-                  <>
-                    <T>Offer when adding or publishing a project</T>
-                  </>
-                }
-              />
+              <div className="relative z-10 flex">
+                <SharedTooltipTrigger
+                  render={
+                    <Switch
+                      checked={offered.checked}
+                      disabled={offered.disabled}
+                      onCheckedChange={offered.onChange}
+                      aria-label={gt`Offer ${{ label: item.label }} when adding or publishing a project`}
+                    />
+                  }
+                  label={
+                    <>
+                      <T>Offer when adding or publishing a project</T>
+                    </>
+                  }
+                />
+              </div>
             ) : !isVcsNotReady(item) ? (
               <Switch
                 checked={item.status === "available"}
@@ -363,15 +356,13 @@ function DiscoveryItemRow({
             ) : null}
           </div>
         </div>
-      </div>
 
-      {hasDetails ? (
-        <Collapsible open={isExpanded} onOpenChange={setIsExpanded}>
+        {hasDetails ? (
           <CollapsibleContent>
             <div className="px-3 pb-4 pt-1 sm:px-4">{children}</div>
           </CollapsibleContent>
-        </Collapsible>
-      ) : null}
+        ) : null}
+      </Collapsible>
     </div>
   );
 }

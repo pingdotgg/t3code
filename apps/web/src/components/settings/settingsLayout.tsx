@@ -3,7 +3,7 @@ import { AuthSettingsWriteScope } from "@t3tools/contracts";
 import { usePrimaryEnvironmentId, usePrimaryEnvironment } from "../../state/environments";
 import { useEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
 import { useServerConfigs } from "../../state/entities";
-import { InfoIcon, Undo2Icon } from "lucide-react";
+import { ChevronDownIcon, InfoIcon, Undo2Icon } from "lucide-react";
 import { isManagedSettingPath, type ServerSettings } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
@@ -16,6 +16,7 @@ import {
 import { cn } from "../../lib/utils";
 import { WorkspacePageContainer, type WorkspacePageWidth } from "../WorkspacePageContainer";
 import { Button } from "../ui/button";
+import { CollapsibleTrigger } from "../ui/collapsible";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { useOptionalSettingsScope } from "./SettingsScopeContext";
@@ -188,6 +189,21 @@ export function SettingsSearchTarget({
 // Settings pickers reuse composer controls but match the bordered selects beside them.
 export const SETTINGS_PICKER_TRIGGER_CLASSNAME =
   "min-w-0 max-w-none shrink-0 border-input bg-background font-normal text-foreground shadow-xs/5 hover:bg-accent/50 dark:bg-input/32 [&_svg[data-composer-control-chevron]]:stroke-[1.75] [&_svg[data-composer-control-chevron]]:opacity-70";
+
+/** Stretch the chevron's hit target to its positioned header. Keep sibling controls above it. */
+export function SettingsDisclosureTrigger({ label }: { readonly label: string }) {
+  return (
+    <CollapsibleTrigger
+      aria-label={label}
+      className="group flex size-6 shrink-0 items-center justify-center text-muted-foreground outline-none after:absolute after:inset-0 after:rounded-[inherit] hover:after:bg-muted/20 focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-ring"
+    >
+      <ChevronDownIcon
+        aria-hidden
+        className="size-3.5 transition-transform group-data-panel-open:rotate-180"
+      />
+    </CollapsibleTrigger>
+  );
+}
 
 export function PolicyTooltip({ children }: { readonly children: string }) {
   const gt = useGT();
