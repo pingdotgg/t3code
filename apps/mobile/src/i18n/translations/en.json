@@ -13898,5 +13898,10 @@
   ],
   "c868b348e6b2f4b0": "Remove from queue",
   "a8edc9a3b31cf829": "Remove from queue?",
-  "eaf3beb8101eccd9": "None selected"
+  "eaf3beb8101eccd9": "None selected",
+  "34c4efcb32381974": "Transcribe",
+  "fb3692e31c480e22": "Record audio",
+  "81a8a5c96f72c08e": "Finish recording",
+  "14392977eaabf32d": "Dictate text",
+  "dec43353c03a5112": "Long press to switch between dictation and recording"
 }

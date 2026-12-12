@@ -208,6 +208,32 @@ export function encodeSpeechPcm16(pcm: Float32Array): Uint8Array<ArrayBuffer> {
   return new Uint8Array(samples.buffer);
 }
 
+export const SPEECH_WAV_HEADER_BYTES = 44;
+const SPEECH_WAV_SAMPLE_RATE = 16_000;
+
+export function speechWav(samples: Float32Array | Uint8Array) {
+  const pcm = samples instanceof Float32Array ? encodeSpeechPcm16(samples) : samples;
+  const buffer = new ArrayBuffer(SPEECH_WAV_HEADER_BYTES + pcm.byteLength);
+  const view = new DataView(buffer);
+  const tag = (at: number, value: string) =>
+    new Uint8Array(buffer, at, 4).set(new TextEncoder().encode(value));
+  tag(0, "RIFF");
+  view.setUint32(4, buffer.byteLength - 8, true);
+  tag(8, "WAVE");
+  tag(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, SPEECH_WAV_SAMPLE_RATE, true);
+  view.setUint32(28, SPEECH_WAV_SAMPLE_RATE * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  tag(36, "data");
+  view.setUint32(40, buffer.byteLength - SPEECH_WAV_HEADER_BYTES, true);
+  new Uint8Array(buffer, SPEECH_WAV_HEADER_BYTES).set(pcm);
+  return buffer;
+}
+
 /** 16 kHz mono PCM: Float32 bytes, or the 16-bit samples a phone records. */
 export type SpeechPcm = Uint8Array | { readonly s16le: Uint8Array };
 

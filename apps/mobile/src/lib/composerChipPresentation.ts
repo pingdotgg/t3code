@@ -132,6 +132,7 @@ export function contextChipPresentation(
     readonly kind?: string;
     readonly name?: string;
     readonly mimeType?: string;
+    readonly nativeAudio?: boolean;
     readonly sectionId?: string;
     readonly pullRequest?: {
       readonly state?: string;
@@ -139,6 +140,7 @@ export function contextChipPresentation(
     };
   },
 ): ContextChipPresentation {
+  if (kind === "file" && record?.nativeAudio) return { icon: "audio-lines" };
   const presentationKind =
     kind === "file" &&
     videoMimeType({

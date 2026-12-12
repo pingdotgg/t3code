@@ -1,5 +1,5 @@
 import * as Dialog from "../../components/ui/Dialog";
-import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
+import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import {
   clampFileAttachmentUploadBytes,
@@ -9,6 +9,8 @@ import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
 import { View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { Button } from "../../components/ui/Button";
 
 import { AppBar, type AppBarMenu } from "../../components/ui/AppBar";
 import { m } from "../../i18n/messages";
@@ -20,10 +22,58 @@ import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { removeComposerDraftAttachment, useComposerDraft } from "../../state/use-composer-drafts";
 import { useEnvironmentServerConfig } from "../../state/entities";
 import { useRefreshAssetUrl } from "../../state/assets";
+import { rootNavigationRef } from "../../lib/rootNavigation";
+import { isNewTaskDraftKey } from "../../state/new-task-draft-key";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { isZipFile, ZipArchiveView } from "./ZipArchiveView";
+import { transcribeComposerRecording } from "../voice-input/composerRecording";
+import { useGlobalVoiceInput } from "../voice-input/VoiceInputProvider";
 import { AttachmentDocumentBody, nativeViewerKind } from "./AttachmentDocumentBody";
+
+function TranscribeRecording(props: {
+  draftKey: string;
+  params: AttachmentFileRouteParams;
+  uri: string;
+}) {
+  const gt = useGT();
+  const insets = useSafeAreaInsets();
+  const navigation = useNavigation();
+  const voice = useGlobalVoiceInput();
+  return (
+    <View className="px-5" style={{ paddingBottom: insets.bottom + 16 }}>
+      <Button
+        label={gt`Transcribe`}
+        tone="primary"
+        fullWidth
+        disabled={voice.isBusy}
+        onPress={() => {
+          if (!voice.isAvailable) {
+            navigation.navigate("SettingsVoice");
+            return;
+          }
+          const { draftKey, params, uri } = props;
+          const { environmentId, threadId } = params;
+          transcribeComposerRecording(voice.session, draftKey, params.attachmentId, uri, {
+            label: params.draftLabel ?? params.name,
+            open: () => {
+              if (isNewTaskDraftKey(draftKey)) {
+                rootNavigationRef.dispatch(
+                  StackActions.push("Thread", { draft: { draftId: draftKey } }),
+                );
+              } else if (environmentId && threadId) {
+                rootNavigationRef.dispatch(
+                  StackActions.push("Thread", { environmentId, threadId }),
+                );
+              }
+            },
+          });
+          navigation.goBack();
+        }}
+      />
+    </View>
+  );
+}
 
 export type AttachmentFileRouteParams = {
   readonly environmentId?: string;
@@ -33,6 +83,7 @@ export type AttachmentFileRouteParams = {
   readonly mimeType: string;
   readonly sizeBytes: string;
   readonly draftKey?: string;
+  readonly draftLabel?: string;
   readonly htmlRender?: "1";
 };
 
@@ -271,6 +322,9 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
           setNativeOpen(true);
         }}
       />
+      {draftKey && localAttachment?.type === "file" && localAttachment.nativeAudio && uri ? (
+        <TranscribeRecording draftKey={draftKey} params={params} uri={uri} />
+      ) : null}
       {nativeOpen && nativeSource ? (
         <FilePreviewModal
           source={nativeSource}

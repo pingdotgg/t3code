@@ -140,6 +140,10 @@ vi.mock("./SourceFileSurface", () => ({
   SourceFileSurface: (props: { readonly contents: string }) => <pre>{props.contents}</pre>,
 }));
 vi.mock("./AudioFilePreview", () => ({ AudioFilePreview: () => null }));
+vi.mock("react-native-safe-area-context", () => ({}));
+vi.mock("../../lib/rootNavigation", () => ({}));
+vi.mock("../voice-input/composerRecording", () => ({}));
+vi.mock("../voice-input/VoiceInputProvider", () => ({}));
 vi.mock("./EpubFilePreview", () => ({ EpubFilePreview: () => null }));
 vi.mock("./FileMarkdownPreview", () => ({ FileMarkdownPreview: () => null }));
 vi.mock("./WorkspaceFileWebPreview", () => ({ WorkspaceFileWebPreview: () => null }));

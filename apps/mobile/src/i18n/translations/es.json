@@ -14125,5 +14125,10 @@
   ],
   "c868b348e6b2f4b0": "Quitar de la cola",
   "a8edc9a3b31cf829": "¿Quitar de la cola?",
-  "eaf3beb8101eccd9": "Ninguna opción seleccionada"
+  "eaf3beb8101eccd9": "Ninguna opción seleccionada",
+  "34c4efcb32381974": "Transcribir",
+  "fb3692e31c480e22": "Grabar audio",
+  "81a8a5c96f72c08e": "Finalizar grabación",
+  "14392977eaabf32d": "Dictar texto",
+  "dec43353c03a5112": "Mantén pulsado para alternar entre dictado y grabación"
 }

@@ -39,6 +39,7 @@ import { createComposerContextHistory, referencedComposerContext } from "../lib/
 import { isQueuedEditDraftKey } from "./queued-edit-draft-key";
 import {
   collectComposerContextReferences,
+  contextInsertionPoint,
   formatComposerContextReference,
   sanitizeComposerContextLabel,
   replaceComposerContextReferences,
@@ -680,7 +681,13 @@ function attachmentContextRecord(
   // Document pickers label images as files; promote the record so every client can open them as images.
   return isImageDraftAttachment(attachment)
     ? { ...common, kind: "image" as const }
-    : { ...common, kind: "file" as const };
+    : {
+        ...common,
+        kind: "file" as const,
+        ...(attachment.type === "file" && attachment.nativeAudio
+          ? { nativeAudio: true as const }
+          : {}),
+      };
 }
 
 function restoreMissingComposerFileReferences(
@@ -1482,6 +1489,8 @@ export function appendComposerDraftText(draftKey: string, value: string): void {
 
 // Pasted images all share one name, so an image's bytes decide whether it is a repeat.
 function isSameAttachment(a: DraftComposerAttachment, b: DraftComposerAttachment): boolean {
+  if ((a.type === "file" && a.nativeAudio) || (b.type === "file" && b.nativeAudio))
+    return a.id === b.id;
   if (a.mimeType !== b.mimeType || a.sizeBytes !== b.sizeBytes || a.name !== b.name) return false;
   if (a.type !== "image" || b.type !== "image") return true;
   if (a.contentDigest !== undefined && b.contentDigest !== undefined) {
@@ -1555,8 +1564,15 @@ export function appendComposerDraftAttachments(
       }
       return { unique, accepted };
     };
+    // A recording inserts at the end of the selection and frees no attachment slots.
+    const recording = incoming.some((file) => file.type === "file" && file.nativeAudio);
     let planned = incoming.some(needsReference)
-      ? plan(draftWithoutInsertionSelection(draftKey, existing, options?.insertion), true)
+      ? plan(
+          recording
+            ? existing
+            : draftWithoutInsertionSelection(draftKey, existing, options?.insertion),
+          true,
+        )
       : undefined;
     if (!planned?.accepted.some(needsReference)) {
       planned = plan(existing, false);
@@ -1571,6 +1587,13 @@ export function appendComposerDraftAttachments(
     const referenced = accepted.filter(needsReference);
     if (referenced.length > 0) {
       const records = referenced.map((attachment) => attachmentContextRecord(attachment));
+      let insertion = options?.insertion;
+      if (recording) {
+        const { end } = contextInsertionRange(draftKey, draft, insertion);
+        const { prompt, cursor } = contextInsertionPoint(draft.text, end);
+        draft = { ...draft, text: prompt };
+        insertion = { text: prompt, start: cursor, end: cursor };
+      }
       const inserted = draftWithInsertedContext(
         draftKey,
         draft,
@@ -1578,7 +1601,7 @@ export function appendComposerDraftAttachments(
           text: records.map(formatComposerContextReference).join(" "),
           context: { version: 1, records },
         },
-        options?.insertion,
+        insertion,
         options?.restore ? Infinity : COMPOSER_CONTEXT_MAX_RECORDS,
       );
       if (!inserted) {

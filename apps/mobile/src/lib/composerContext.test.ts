@@ -217,17 +217,41 @@ describe("mobile composer context", () => {
 });
 
 describe("host context compatibility", () => {
+  it("sends recordings in spoken prompt order without including clip-only markup", () => {
+    const clip = (id: string) => ({
+      ...image,
+      kind: "file" as const,
+      nativeAudio: true as const,
+      name: "recording.wav",
+      mimeType: "audio/wav",
+      contextId: ComposerContextId.make(id),
+      attachmentId: id,
+    });
+    const a = clip("first");
+    const b = clip("second");
+    const input = [b, a, b].map(formatComposerContextReference).join(" ");
+    const message = serializeComposerMessageForServer(input, { version: 1, records: [a, b] }, [
+      { id: "first" },
+      { id: "photo" },
+      { id: "second" },
+    ]);
+    expect(message.attachments.map((file) => file.id)).toEqual(["second", "photo", "first"]);
+    expect(message.text).toBe(ATTACHMENT_ONLY_BOOTSTRAP_PROMPT);
+  });
+
   it("sends an image-only prompt as the attachment-only prompt and keeps the image", () => {
     const context: OrchestrationMessageContext = { version: 1, records: [image] };
     const reference = formatComposerContextReference(image);
-    expect(serializeComposerMessageForServer(reference, context)).toEqual({
+    expect(serializeComposerMessageForServer(reference, context, [])).toEqual({
       text: ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
       context,
+      attachments: [],
     });
     const withProse = `${reference} what is this?`;
-    expect(serializeComposerMessageForServer(withProse, context)).toEqual({
+    expect(serializeComposerMessageForServer(withProse, context, [])).toEqual({
       text: withProse,
       context,
+      attachments: [],
     });
   });
 
