@@ -166,7 +166,12 @@ export function restoreComposerDraft(
   records: ReadonlyArray<ComposerContextRecord>,
 ): void {
   update(key, (draft) => ({
-    text: draft.text === "" || draft.text === text ? text : `${text}\n\n${draft.text}`,
+    text:
+      text === "" || draft.text === text
+        ? draft.text
+        : draft.text === ""
+          ? text
+          : `${text}\n\n${draft.text}`,
     records: [
       ...records,
       ...draft.records.filter(
