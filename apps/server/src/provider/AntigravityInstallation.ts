@@ -870,6 +870,15 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     return yield* resolveOverrideUnlocked(override, processEnvironment);
   });
 
+  // Snap's `home` interface hides top-level dot-directories, so a snap `agy` cannot read T3's
+  // provider state and fails with `installation_id: permission denied`. `/snap/bin` apps link to
+  // the `snap` launcher.
+  const isSnapConfinedLinuxBinary = (candidate: string, realExecutablePath: string) =>
+    platform === "linux" &&
+    (candidate.startsWith("/snap/") ||
+      realExecutablePath.startsWith("/snap/") ||
+      path.basename(realExecutablePath) === "snap");
+
   const resolvePath = Effect.fn("AntigravityInstallation.resolvePath")(function* (
     processEnvironment: NodeJS.ProcessEnv,
   ) {
@@ -881,6 +890,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
       if (Option.isNone(resolved)) continue;
       const realExecutablePath = resolved.value;
       if (yield* isInsideManagedDirectory(realExecutablePath)) continue;
+      if (isSnapConfinedLinuxBinary(candidate, realExecutablePath)) continue;
       if (!isAntigravityCli(candidate, realExecutablePath)) continue;
       const probed = yield* probeExternalVersion(candidate, realExecutablePath, processEnvironment);
       if (probed === null) {
