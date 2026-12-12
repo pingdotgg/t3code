@@ -105,7 +105,7 @@ function AccessScopeSummary({
           <button
             type="button"
             aria-label={gt`${{ label }}: show ${{ scopes: scopeCountLabel }}`}
-            className="cursor-help underline decoration-border underline-offset-2 outline-hidden hover:text-foreground focus-visible:text-foreground"
+            className="cursor-help underline decoration-border underline-offset-2 focus-visible:outline-hidden hover:text-foreground focus-visible:text-foreground"
           />
         }
       >
