@@ -776,6 +776,18 @@ it.layer(
       latestVersion: "1.1.0",
     },
     {
+      case: "the eligible release beside an outdated nested copy",
+      outdated: {
+        "@example/package-tool": [
+          { current: "0.9.0", wanted: "0.9.0", latest: "1.1.0", dependent: "other-tool" },
+          { current: "1.0.0", wanted: "1.1.0", latest: "1.1.0", dependent: "lib" },
+        ],
+      },
+      exitCode: 1,
+      status: "behind_latest",
+      latestVersion: "1.1.0",
+    },
+    {
       case: "no update during cooldown",
       outdated: {},
       exitCode: 0,
