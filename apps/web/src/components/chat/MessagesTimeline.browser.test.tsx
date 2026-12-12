@@ -768,6 +768,54 @@ describe("MessagesTimeline work rows", () => {
     await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
     expect(consoleError).not.toHaveBeenCalled();
   });
+
+  it("animates an active running tool label with compositor transforms", async () => {
+    setup();
+    const runId = RunId.make("run-live-shine");
+    const props = baseProps();
+    const timeline = (completed: boolean) => (
+      <MessagesTimeline
+        {...props}
+        isWorking={!completed}
+        latestRun={{
+          runId,
+          status: completed ? "completed" : "running",
+          startedAt: CREATED_AT,
+          completedAt: completed ? CREATED_AT : null,
+        }}
+        timelineEntries={[
+          work("cmd-1", {
+            runId,
+            label: "Ran command",
+            tone: "tool",
+            itemType: "command_execution",
+            command: "pnpm test",
+            toolLifecycleStatus: completed ? "completed" : "inProgress",
+          }),
+        ]}
+      />
+    );
+    await using screen = await renderElement(timeline(false));
+    const liveRow = screen.container.querySelector<HTMLElement>(
+      '[data-timeline-row-kind="work-live"]',
+    );
+    expect(liveRow).not.toBeNull();
+
+    await vi.waitFor(() => {
+      const animations = liveRow!
+        .getAnimations({ subtree: true })
+        .filter((animation): animation is CSSAnimation => animation instanceof CSSAnimation);
+      expect(animations.map((animation) => animation.animationName).toSorted()).toEqual([
+        "live-activity-focus",
+        "live-activity-focus-counter",
+      ]);
+    });
+
+    await screen.rerender(timeline(true));
+    await vi.waitFor(() => {
+      expect(screen.container.querySelector(".live-activity-focus")).toBeNull();
+    });
+  });
 });
 
 describe("MessagesTimeline messages", () => {
