@@ -1325,7 +1325,10 @@ function ChatsContent() {
   // avoiding re-renders at cold launch and on every navigation-bar collapse frame while scrolling.
   const mightFitShelves =
     items.length * SHELF_MIN_HEIGHT < height &&
-    (layout.workingCount > 0 || layout.snoozedCount > 0 || layout.settledCount > 0);
+    (layout.workingCount > 0 ||
+      layout.waitingCount > 0 ||
+      layout.snoozedCount > 0 ||
+      layout.settledCount > 0);
   const verticalInsets = useSafeArea(
     ...(Platform.OS === "android"
       ? (["bottom"] as const)
