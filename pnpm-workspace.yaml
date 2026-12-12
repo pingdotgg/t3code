@@ -149,6 +149,7 @@ overrides:
   electron-updater: 6.8.9
   "@opencode-ai/sdk": 1.15.13
   expo-modules-core: 58.1.0
+  expo-updates: 58.0.22
   # Keep jsdom's optional peer consistent so Vite+ has one test-runner instance.
   "@exodus/bytes>@noble/hashes": "1.8.0"
   # Earlier React Navigation declarations create a circular type alias in TypeScript 7.
@@ -307,6 +308,9 @@ patchedDependencies:
   react-native-svg@15.16.1: patches/react-native-svg@15.16.1.patch
   # Android: double-tap zoom no longer cancels itself, and taps near a link open it.
   react-native-pdf-jsi@6.1.0: patches/react-native-pdf-jsi@6.1.0.patch
+  # Error recovery applies a roll-back-to-embedded directive before relaunching, as other loads
+  # do; otherwise the relaunch picks the crashing update again.
+  expo-updates@58.0.22: patches/expo-updates@58.0.22.patch
   # The MCP Events extension (SEP-3415) on effect/ai, until Effect ships it.
   effect@4.2.0: patches/effect@4.2.0.patch
   # A browser test's first tester socket can close before opening on a busy runner; the

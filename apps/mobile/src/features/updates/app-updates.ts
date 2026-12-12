@@ -13,6 +13,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 
 import { m } from "../../i18n/messages";
+import { whenLaunchSettled } from "../../lib/launchSettled";
 
 export type AppUpdateCheckState =
   | "idle"
@@ -493,15 +494,21 @@ function shouldRecheckAppUpdateOnForeground(
 }
 
 /**
- * App-lifetime update checks: one at launch, then again when the app returns
- * from a long stay in the background.
+ * App-lifetime update checks: one once the launch splash hides, then again when the app
+ * returns from a long stay in the background. This is the only launch check: native
+ * checkAutomatically is ON_ERROR_RECOVERY, so expo-updates checks on its own only to
+ * recover from an update that crashes before its first render.
  */
 export function installAppUpdateChecks(
   client: AppUpdateClient = Updates,
   deferral: AppUpdateDeferral = appUpdateDeferral,
+  launchSettled: Promise<void> = whenLaunchSettled(),
 ): () => void {
   if (!isAppUpdateCheckAvailable(client)) return () => undefined;
-  void runAppUpdateCheck({ client, deferral });
+  let disposed = false;
+  void launchSettled.then(() => {
+    if (!disposed) void runAppUpdateCheck({ client, deferral });
+  });
   let backgroundedAtMs: number | null = null;
   const subscription = AppState.addEventListener("change", (state) => {
     if (state === "background") {
@@ -517,5 +524,8 @@ export function installAppUpdateChecks(
     backgroundedAtMs = null;
     if (shouldCheck) void runAppUpdateCheck({ client, deferral });
   });
-  return () => subscription.remove();
+  return () => {
+    disposed = true;
+    subscription.remove();
+  };
 }

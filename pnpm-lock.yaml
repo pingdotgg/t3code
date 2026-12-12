@@ -374,6 +374,7 @@ overrides:
   electron-updater: 6.8.9
   '@opencode-ai/sdk': 1.15.13
   expo-modules-core: 58.1.0
+  expo-updates: 58.0.22
   '@exodus/bytes>@noble/hashes': 1.8.0
   '@react-navigation/core': 7.24.0
   unenv: 2.0.0-rc.24
@@ -463,6 +464,7 @@ patchedDependencies:
   expo-modules-core@58.1.0: 664c5922b030643a22ce05bb70f7b24565a100a9fdb3881f8693affbe0ba3d99
   expo-network@58.0.5: 159c2d760d1cd5102e95df51c20600111e7a72096ef0daea8215d50cae48bd98
   expo-sharing@58.0.23: e886a75e866008d250bcbab91b8e7ea430a47fd53fbcb9acfec9d6fb47bc4728
+  expo-updates@58.0.22: 3e51312fe8e800959b3260f37fee4129aae03cb968d7adc52c8a9fc3e5878afb
   expo-video@58.0.14: d0bd281ebef17c69ab0bb15248c0ade62ef524b9b87ad1cc29bc62085a6bd6a5
   expo-widgets@58.0.29: 0a40438807232976d995357bfe457613d93157e824738fe7d4b4d50139768b92
   knip@6.53.0: a9a009edfd3012c3b03d723c66f16009a24835d9558fafdcd8d0817b97e224a7
@@ -834,8 +836,8 @@ importers:
         specifier: ~58.0.5
         version: 58.0.5(97f33acf0df5e053d74c9ba8c786ad30)
       expo-updates:
-        specifier: ~58.0.22
-        version: 58.0.22(6388ab3c49417bb9ced3c0885ff42750)
+        specifier: 58.0.22
+        version: 58.0.22(patch_hash=3e51312fe8e800959b3260f37fee4129aae03cb968d7adc52c8a9fc3e5878afb)(6388ab3c49417bb9ced3c0885ff42750)
       expo-video:
         specifier: 58.0.14
         version: 58.0.14(patch_hash=d0bd281ebef17c69ab0bb15248c0ade62ef524b9b87ad1cc29bc62085a6bd6a5)(12503aa6a87574a36af5c410483c6fdb)
@@ -11284,6 +11286,7 @@ packages:
   glob@13.0.7:
     resolution: {integrity: sha512-wfsFgXQ8A3SEI9XGf7Nl3Y9l7ffSrGh7SUCT7vU/2CzYPep9kjxAn1S40F9OPKxAMGCVl7HtNlJhrCJUeUq83g==}
     engines: {node: 18 || 20 || >=22}
+    deprecated: Old versions of glob are not supported, and contain widely publicized security vulnerabilities, which have been fixed in the current version. Please update. Support for old versions may be purchased (at exorbitant rates) by contacting i@izs.me
 
   glob@14.0.7:
     resolution: {integrity: sha512-ob8P0VbyEjcLG2ycNYmzYhZj65kkcN5b7tt5moGhTq3rkXtuU8MB+i0GIzPtLnSHVF2DkK4M+nQRojDvsOGVJw==}
@@ -23010,7 +23013,7 @@ snapshots:
       - react-native-webview
       - react-native-worklets
 
-  expo-updates@58.0.22(6388ab3c49417bb9ced3c0885ff42750):
+  expo-updates@58.0.22(patch_hash=3e51312fe8e800959b3260f37fee4129aae03cb968d7adc52c8a9fc3e5878afb)(6388ab3c49417bb9ced3c0885ff42750):
     dependencies:
       '@expo/code-signing-certificates': 0.0.7
       '@expo/env': 2.6.0(supports-color@8.1.1)

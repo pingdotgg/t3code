@@ -163,12 +163,20 @@ describe("runAppUpdateCheck", () => {
 });
 
 describe("installAppUpdateChecks", () => {
-  it("checks once at launch and stops listening for foregrounds when disposed", () => {
+  it("checks once after the launch settles and stops listening for foregrounds when disposed", async () => {
     const remove = vi.fn();
     vi.mocked(AppState.addEventListener).mockReturnValueOnce({ remove });
     const client = makeUpdateClient();
+    let settle: () => void = () => {};
+    const launchSettled = new Promise<void>((resolve) => {
+      settle = resolve;
+    });
 
-    const dispose = installAppUpdateChecks(client);
+    const dispose = installAppUpdateChecks(client, undefined, launchSettled);
+    expect(client.checkForUpdateAsync).not.toHaveBeenCalled();
+    settle();
+    await launchSettled;
+    await Promise.resolve();
     expect(client.checkForUpdateAsync).toHaveBeenCalledOnce();
     dispose();
 
