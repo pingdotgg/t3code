@@ -2,6 +2,7 @@ import { de } from "./de";
 import { en, type Messages } from "./en";
 import { es } from "./es";
 import { fr } from "./fr";
+import { gl } from "./gl";
 import { ja } from "./ja";
 import { ko } from "./ko";
 import { pl } from "./pl";
@@ -13,6 +14,7 @@ import { zh } from "./zh";
 const MESSAGES: Record<Locale, Messages> = {
   en,
   es,
+  gl,
   "zh-Hans": zh,
   "pt-BR": ptBR,
   fr,
