@@ -473,12 +473,15 @@ export function QueuedRunsControl({
                 moveControls={moves.map(({ id, title, beforeRunId }) => (
                   <SharedTooltipTrigger
                     key={id}
+                    disabled={busyRunId !== null || beforeRunId === undefined}
                     render={
                       <Button
                         size="icon-xs"
                         variant="ghost-muted"
                         aria-label={title}
-                        disabled={busyRunId !== null || beforeRunId === undefined}
+                        className="aria-disabled:pointer-events-none"
+                        aria-disabled={busyRunId !== null || beforeRunId === undefined}
+                        tabIndex={busyRunId !== null || beforeRunId === undefined ? -1 : 0}
                         onClick={() => {
                           if (item.runId === null || beforeRunId === undefined) return;
                           void move(item.runId, beforeRunId, id === "moveDown" && lastCollapsedRow);
