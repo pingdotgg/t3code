@@ -3,6 +3,7 @@ import {
   type OrchestrationV2UserInputQuestion,
   type UserInputAttachmentAnswerPayload,
 } from "@t3tools/contracts";
+import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
 import { composerContextProviderTextForDisplay } from "@t3tools/shared/composerContextReferences";
 import { mFallback, msg, type M } from "gt-i18n";
 
@@ -21,21 +22,24 @@ export function userInputRequestQuestions(item: OrchestrationV2TurnItem | undefi
 export function getQuestionAnswerText(
   value: unknown,
   question?: Pick<AnsweredQuestion, "options">,
+  options?: { preserveCitations?: boolean },
 ): string {
   if (typeof value === "string") {
     // Options with an explicit value were submitted as that value, not their label.
     const option = question?.options.find((candidate) => candidate.value === value);
+    if (option) return option.label;
     // Answers holding context chips are stored in provider form.
-    return option ? option.label : composerContextProviderTextForDisplay(value);
+    const text = composerContextProviderTextForDisplay(value);
+    return options?.preserveCitations ? text : assistantCitationsToPlainText(text);
   }
   if (Array.isArray(value)) {
     return value
-      .map((entry) => getQuestionAnswerText(entry, question))
+      .map((entry) => getQuestionAnswerText(entry, question, options))
       .filter(Boolean)
       .join(", ");
   }
   const nested = record(value);
-  return nested ? getQuestionAnswerText(nested.answers, question) : "";
+  return nested ? getQuestionAnswerText(nested.answers, question, options) : "";
 }
 
 export function getQuestionAnswerHistory(
