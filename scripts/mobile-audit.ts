@@ -24,6 +24,7 @@ import {
   AuditPlatformSchema,
   RawSnapshotDataSchema,
   buildOverlayBoxes,
+  describeFinding,
   diffAuditCaptures,
   findingTag,
   isPlatformNoise,
@@ -191,7 +192,7 @@ const runCapture = Effect.fn("mobileAudit.capture")(function* (input: {
   );
   for (const finding of capture.findings) {
     yield* Console.log(
-      `  [${finding.kind}] ${finding.role} ${findingTag(finding, capture.pixelDensity, unit)} ${finding.label ? `"${finding.label}"` : "(unnamed)"}`,
+      `  ${describeFinding(finding)} · ${findingTag(finding, capture.pixelDensity, unit)}`,
     );
   }
 });
@@ -360,6 +361,7 @@ const runReport = Effect.fn("mobileAudit.report")(function* (input: {
   yield* fs.makeDirectory(outDir, { recursive: true });
 
   const screens = yield* listCapturedScreens(dir);
+  const unlocated: string[] = [];
   const lines: string[] = [
     "### Mobile accessibility audit report (`agent-device audit`)",
     "",
@@ -374,6 +376,10 @@ const runReport = Effect.fn("mobileAudit.report")(function* (input: {
       (f) => !isPlatformNoise(f, capture.platform, viewport),
     );
     lines.push(`| ${entry.platform} | \`${entry.screen}\` | ${findings.length} |`);
+    for (const finding of findings) {
+      if (!finding.rect)
+        unlocated.push(`- ${entry.platform} · \`${entry.screen}\` · ${describeFinding(finding)}`);
+    }
 
     if (findings.length > 0 && (yield* fs.exists(pngPath))) {
       const unit = unitForPlatform(entry.platform);
@@ -396,6 +402,7 @@ const runReport = Effect.fn("mobileAudit.report")(function* (input: {
     }
   }
 
+  if (unlocated.length) lines.push("", "#### Findings without a location", "", ...unlocated);
   const markdown = `${lines.join("\n")}\n`;
   yield* fs.writeFileString(path.join(outDir, "report.md"), markdown);
   yield* Console.log(markdown.trimEnd());

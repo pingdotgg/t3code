@@ -29,16 +29,27 @@ const AmbiguousNameDetailSchema = Schema.Struct({
   count: Schema.Number,
 });
 
-const AuditFindingSchema = Schema.Struct({
-  ref: Schema.String,
-  kind: Schema.String,
+const findingFields = {
   severity: Schema.optional(Schema.String),
-  role: Schema.String,
+  source: Schema.optional(Schema.String),
+  auditType: Schema.optional(Schema.String),
+  description: Schema.optional(Schema.String),
   label: Schema.optional(Schema.String),
   identifier: Schema.optional(Schema.String),
   rect: Schema.optional(AuditRectSchema),
   detail: Schema.optional(Schema.Unknown),
-});
+};
+const AuditFindingSchema = Schema.Union([
+  Schema.Struct({ ...findingFields, kind: Schema.String, ref: Schema.String, role: Schema.String }),
+  // Native audits can flag text that has no node in the accessibility tree.
+  Schema.Struct({
+    ...findingFields,
+    kind: Schema.Literal("native"),
+    description: Schema.String,
+    ref: Schema.optional(Schema.String),
+    role: Schema.optional(Schema.String),
+  }),
+]);
 export type AuditFinding = typeof AuditFindingSchema.Type;
 
 const RawSnapshotNodeSchema = Schema.Struct({
@@ -193,18 +204,21 @@ export function isPlatformNoise(
 
 /** Stable identity key for matching findings across before/after runs. */
 export function findingSignature(finding: AuditFinding): string {
+  const kind = finding.auditType ? `${finding.kind}:${finding.auditType}` : finding.kind;
+  const role = finding.role ?? "";
   const name = (
     finding.label ??
     (isAmbiguousNameDetail(finding.detail) ? finding.detail.name : undefined) ??
     finding.identifier ??
+    finding.description ??
     ""
   )
     .trim()
     .toLowerCase();
-  if (name) return `${finding.kind}|${finding.role}|${name}`;
+  if (name) return `${kind}|${role}|${name}`;
   const rx = finding.rect ? Math.round(finding.rect.x / 20) * 20 : -1;
   const ry = finding.rect ? Math.round(finding.rect.y / 20) * 20 : -1;
-  return `${finding.kind}|${finding.role}|@${rx},${ry}`;
+  return `${kind}|${role}|@${rx},${ry}`;
 }
 
 function roleMatchesNode(role: string, node: RawSnapshotNode): boolean {
@@ -231,13 +245,14 @@ function findMatchingAfterNode(
   finding: AuditFinding,
   afterRaw?: RawSnapshotData,
 ): RawSnapshotNode | undefined {
-  if (!afterRaw) return undefined;
+  const role = finding.role;
+  if (!afterRaw || !role) return undefined;
   const targetLabel = (
     finding.label ?? (isAmbiguousNameDetail(finding.detail) ? finding.detail.name : undefined)
   )?.trim();
   const candidates = afterRaw.nodes.filter((node) => {
     if (!node.rect || node.rect.width <= 0 || node.rect.height <= 0) return false;
-    if (!roleMatchesNode(finding.role, node)) return false;
+    if (!roleMatchesNode(role, node)) return false;
     if (targetLabel) {
       return (
         node.label?.trim() === targetLabel ||
@@ -407,6 +422,12 @@ export function buildOverlayBoxes(
   };
 }
 
+export function describeFinding(finding: AuditFinding): string {
+  const title = finding.auditType ?? finding.kind;
+  const name = finding.label ? `\`${finding.label}\`` : (finding.description ?? "(unnamed)");
+  return `\`${title}\` (${finding.role ?? "unlocated"}) ${name}`;
+}
+
 export function renderMarkdownReport(
   diffs: ReadonlyArray<ScreenDiff & { readonly imagePath?: string }>,
 ): string {
@@ -434,16 +455,14 @@ export function renderMarkdownReport(
       lines.push("", "**Regressions:**");
       for (const r of d.regressions) {
         lines.push(
-          `- \`${r.kind}\` (${r.role}) ${r.label ? `\`${r.label}\`` : "(unnamed)"} — ${findingTag(r, d.pixelDensity || 1, unitForPlatform(d.platform))}`,
+          `- ${describeFinding(r)} — ${findingTag(r, d.pixelDensity || 1, unitForPlatform(d.platform))}`,
         );
       }
     }
     if (d.fixed.length > 0) {
       lines.push("", "**Fixed:**");
       for (const f of d.fixed) {
-        lines.push(
-          `- \`${f.before.kind}\` (${f.before.role}) ${f.before.label ? `\`${f.before.label}\`` : "(unnamed)"} → ${f.afterMeasurement ?? "fixed"}`,
-        );
+        lines.push(`- ${describeFinding(f.before)} → ${f.afterMeasurement ?? "fixed"}`);
       }
     }
     if (d.imagePath) {
