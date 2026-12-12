@@ -1,3 +1,5 @@
+import { GlobalDictationPermissionSetup } from "./GlobalDictationPermissionSetup";
+import { isElectron } from "~/env";
 import { ReadAloudSettingsSection } from "./ReadAloudSettingsSection";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
@@ -64,7 +66,7 @@ import { msg, T, useGT, useLocale, useMessages, Var, plural, part, type Msg } fr
 
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { supportsAppleSpeechLocale, useAppleSpeechLocales } from "../../speech/appleSpeech";
-import { cn } from "~/lib/utils";
+import { cn, isMacPlatform } from "~/lib/utils";
 import {
   listAudioInputs,
   updateMicrophoneOrder,
@@ -1494,6 +1496,7 @@ export function VoiceSettingsPanel() {
     "voice-microphone",
     "microphone-test",
     "dictation-shortcut-mode",
+    "global-dictation",
     "speech-silence-filtering",
     "remove-filler-words",
     "speech-streaming",
@@ -1859,6 +1862,24 @@ export function VoiceSettingsPanel() {
                 </Select>
               }
             />
+            {isElectron && isMacPlatform(navigator.platform) && (
+              <SettingsRow
+                {...setting("global-dictation")}
+                title={gt`Dictate in other Mac apps`}
+                description={gt`With T3 open, hold Right Option to dictate into a supported text field in another app. Release to finish. Requires macOS Accessibility and Input Monitoring permissions.`}
+                control={
+                  <Switch
+                    aria-label={gt`Dictate in other Mac apps`}
+                    checked={settings.globalDictationEnabled}
+                    onCheckedChange={(checked) =>
+                      void updateClientSettings({ globalDictationEnabled: checked })
+                    }
+                  />
+                }
+              >
+                {settings.globalDictationEnabled && <GlobalDictationPermissionSetup />}
+              </SettingsRow>
+            )}
           </AdvancedGroup>
           <AdvancedGroup title={gt`Recognition`}>
             {model?.supportsTranslation ? (

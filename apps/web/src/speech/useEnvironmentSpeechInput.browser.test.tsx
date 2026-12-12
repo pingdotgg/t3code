@@ -8,6 +8,7 @@ import {
   DEFAULT_CLIENT_SETTINGS,
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
+  type DesktopGlobalDictationEvent,
   type EnvironmentSpeechModel,
   type ProjectId,
   type SpeechCustomWords,
@@ -16,6 +17,12 @@ import {
 } from "@t3tools/contracts";
 
 import { act, render, stubGlobal } from "../../test/render";
+import {
+  useGlobalDictationPermissions,
+  retryGlobalDictationPermissions,
+} from "./globalDictationPermissions";
+import { GlobalDictationCoordinator } from "./GlobalDictationCoordinator";
+import { toastManager } from "../components/ui/toast";
 import { GlobalVoiceInputIndicator } from "../components/chat/GlobalVoiceInputIndicator";
 import { VoiceInputSetup } from "../components/chat/VoiceInputSetup";
 import type { createBrowserVoiceInputPlatform } from "./browserVoiceInput";
@@ -703,3 +710,146 @@ it("cancels a persistent recording immediately on owner switch when the stored d
   await vi.waitFor(() => expect(mocks.voice.state.phase).toBe("idle"));
   expect(mocks.transcribeCalls).toEqual([]);
 });
+
+function setupGlobalDictation(destination: string | null = "env-a") {
+  setup({ destination });
+  mocks.settings.globalDictationEnabled = true;
+  let listener: ((event: DesktopGlobalDictationEvent) => void) | undefined;
+  const bridge = {
+    ...window.desktopBridge,
+    setGlobalDictationEnabled: vi.fn(async () => {}),
+    finishGlobalDictation: vi.fn(async (_id: string, _text: string | null) => {}),
+    onGlobalDictationEvent: (callback: typeof listener) => {
+      listener = callback;
+      return () => {
+        listener = undefined;
+      };
+    },
+  };
+  return {
+    bridge,
+    emit: (event: DesktopGlobalDictationEvent) => listener?.(event),
+    send: (type: "start" | "stop", id = "external") => listener?.({ type, id }),
+  };
+}
+
+it("reports permissions and retries on focus only while a permission is missing", async () => {
+  const { bridge, emit } = setupGlobalDictation();
+  using _bridge = stubGlobal("desktopBridge", bridge);
+  function Permissions() {
+    const value = useGlobalDictationPermissions();
+    return <output>{JSON.stringify(value)}</output>;
+  }
+  await using screen = await render(
+    <>
+      <GlobalDictationCoordinator />
+      <Permissions />
+    </>,
+  );
+  await act(async () => emit({ type: "permissions", accessibility: false, inputMonitoring: true }));
+  expect(document.querySelector("output")?.textContent).toBe(
+    '{"accessibility":false,"inputMonitoring":true}',
+  );
+  expect(bridge.finishGlobalDictation).not.toHaveBeenCalled();
+  await act(async () => {
+    window.dispatchEvent(new Event("focus"));
+    retryGlobalDictationPermissions();
+  });
+  expect(bridge.setGlobalDictationEnabled).toHaveBeenCalledTimes(2);
+  await act(async () => emit({ type: "permissions", accessibility: true, inputMonitoring: true }));
+  window.dispatchEvent(new Event("focus"));
+  expect(bridge.setGlobalDictationEnabled).toHaveBeenCalledTimes(2);
+  await screen.rerender(<Permissions />);
+  retryGlobalDictationPermissions();
+  window.dispatchEvent(new Event("focus"));
+  expect(bridge.setGlobalDictationEnabled.mock.calls).toEqual([[true], [true], [false]]);
+  expect(document.querySelector("output")?.textContent).toBe("null");
+});
+
+it("dictates into an external draft through the configured destination while T3 is in the background", async () => {
+  const { bridge, send } = setupGlobalDictation();
+  using _bridge = stubGlobal("desktopBridge", bridge);
+  await using screen = await render(
+    <>
+      <GlobalDictationCoordinator />
+      <Probe persistent />
+    </>,
+  );
+  expect(bridge.setGlobalDictationEnabled).toHaveBeenCalledWith(true);
+  await act(async () => {
+    send("start");
+  });
+  using _hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  using _visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+  window.dispatchEvent(new Event("blur"));
+  document.dispatchEvent(new Event("visibilitychange"));
+  await act(async () => {
+    send("stop", "stale");
+    send("stop");
+  });
+  await vi.waitFor(() =>
+    expect(bridge.finishGlobalDictation).toHaveBeenCalledExactlyOnceWith("external", "dictated"),
+  );
+  expect(mocks.transcribeCalls).toEqual(["env-a"]);
+  expect(mocks.committed).not.toHaveBeenCalled();
+  expect(mocks.storedDraft).toBe("");
+  await screen.rerender(<Probe />);
+  expect(bridge.setGlobalDictationEnabled).toHaveBeenLastCalledWith(false);
+});
+
+it("cancels a release during preparation and cancels an active recording at teardown", async () => {
+  const { bridge, send } = setupGlobalDictation();
+  using _bridge = stubGlobal("desktopBridge", bridge);
+  await using screen = await render(<GlobalDictationCoordinator />);
+  await act(async () => {
+    send("start");
+    send("stop");
+  });
+  expect(bridge.finishGlobalDictation).toHaveBeenCalledExactlyOnceWith("external", null);
+  expect(mocks.microphoneRequests).toEqual([]);
+  await act(async () => {
+    send("start", "second");
+  });
+  await screen.rerender(<></>);
+  expect(bridge.finishGlobalDictation).toHaveBeenLastCalledWith("second", null);
+  expect(mocks.transcribeCalls).toEqual([]);
+});
+
+it("refuses a global press while the composer owns the microphone", async () => {
+  const { bridge, send } = setupGlobalDictation();
+  using _bridge = stubGlobal("desktopBridge", bridge);
+  await using _screen = await render(
+    <>
+      <GlobalDictationCoordinator />
+      <Probe />
+    </>,
+  );
+  await act(() => mocks.voice.start());
+  send("start");
+  expect(bridge.finishGlobalDictation).toHaveBeenCalledExactlyOnceWith("external", null);
+  expect(mocks.voice.state.phase).toBe("recording");
+  await act(() => mocks.voice.stop());
+  expect(mocks.committed).toHaveBeenCalledExactlyOnceWith("dictated", expect.anything());
+});
+
+it.each([true, false])(
+  "reports an unavailable grant or failed transcription (grant present: %s)",
+  async (granted) => {
+    const { bridge, send } = setupGlobalDictation(granted ? "env-a" : null);
+    using _bridge = stubGlobal("desktopBridge", bridge);
+    await using _screen = await render(<GlobalDictationCoordinator />);
+    vi.mocked(toastManager.add).mockClear();
+    mocks.transcripts.push(new Error("failed"));
+    await act(async () => {
+      send("start");
+    });
+    await act(async () => {
+      send("stop");
+    });
+    await vi.waitFor(() =>
+      expect(bridge.finishGlobalDictation).toHaveBeenCalledExactlyOnceWith("external", null),
+    );
+    expect(toastManager.add).toHaveBeenCalledWith(expect.objectContaining({ type: "error" }));
+    expect(mocks.microphoneRequests).toEqual(granted ? ["env-a"] : []);
+  },
+);

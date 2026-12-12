@@ -736,6 +736,18 @@ export const pickThemeFiles = DesktopIpc.makeIpcMethod({
   }),
 });
 
+export const getRunningAppBundleName = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.RUNNING_APP_BUNDLE_NAME,
+  payload: Schema.Void,
+  result: Schema.NullOr(Schema.String),
+  handler: Effect.fn("desktop.ipc.window.getRunningAppBundleName")(function* () {
+    const environment = yield* DesktopEnvironment.DesktopEnvironment;
+    return environment.platform === "darwin"
+      ? (/\/([^/]+\.app)\/Contents\/Resources$/.exec(environment.resourcesPath)?.[1] ?? null)
+      : null;
+  }),
+});
+
 export const checkSystemPermission = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.CHECK_SYSTEM_PERMISSION_CHANNEL,
   payload: SystemSettingsPaneSchema,

@@ -6,7 +6,7 @@ import { m } from "../i18n/messages.ts";
 import { MAC_PERMISSION_HELPER_CHANNEL } from "../ipc/channels.ts";
 
 import {
-  settingsHelperBounds,
+  settingsHelperPlacement,
   watchMacSettingsWindow,
   type SettingsWindow,
 } from "./MacSettingsWindow.ts";
@@ -41,7 +41,7 @@ const escapeHtml = (value: string) =>
     }
   });
 
-function helperHtml(permission: MacPermission, icon: string) {
+function helperHtml(permission: MacPermission, icon: string, bundle: string) {
   const title = escapeHtml(m(MAC_PERMISSION_SETUP_TITLES[permission]));
   return `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">
@@ -52,18 +52,18 @@ function helperHtml(permission: MacPermission, icon: string) {
 html { background: transparent; }
 body { margin: 0; background: transparent; color: var(--text); font: 15px/22px -apple-system, BlinkMacSystemFont, sans-serif; user-select: none; }
 #panel { position: relative; margin: 2px; padding: 20px; height: 136px; border: 1px solid var(--line); border-radius: 24px; background: var(--base); }
-header { font-weight: 600; white-space: nowrap; }
+header { font-weight: 600; line-height: 19px; }
 button { font: inherit; color: inherit; }
 button:focus-visible { outline: 2px solid #007aff; outline-offset: -2px; }
 #close { position: absolute; right: 8px; top: 6px; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%; background: var(--base); font-size: 18px; cursor: pointer; opacity: 0; }
 #panel:hover #close, #close:focus-visible { opacity: 1; }
-#app { display: flex; align-items: center; gap: 12px; width: 100%; height: 52px; margin-top: 20px; padding: 8px 12px; border: 0; border-radius: 10px; background: var(--row); cursor: grab; text-align: left; font-size: 16px; font-weight: 600; }
+#app { display: flex; align-items: center; gap: 12px; width: 100%; height: 52px; margin-top: 10px; padding: 8px 12px; border: 0; border-radius: 10px; background: var(--row); cursor: grab; text-align: left; font-size: 16px; font-weight: 600; }
 #app:active { cursor: grabbing; }
 img { width: 32px; height: 32px; pointer-events: none; }
 </style></head><body><main id="panel">
 <button id="close" aria-label="${escapeHtml(m(msg("Close permission helper")))}">×</button>
-<header>${escapeHtml(m(msg("↑ Drag T3 Code into the list above")))}</header>
-<button id="app" draggable="true" aria-label="${escapeHtml(m(msg("Drag T3 Code to System Settings, or click to reveal in Finder")))}"><img src="${escapeHtml(icon)}" alt="" draggable="false">T3 Code</button>
+<header><span id="direction" aria-hidden="true"></span>${escapeHtml(m(msg("Drag T3 Code into the Settings list")))}</header>
+<button id="app" draggable="true" aria-label="${escapeHtml(m(msg("Drag T3 Code to System Settings, or click to reveal in Finder")))}"><img src="${escapeHtml(icon)}" alt="" draggable="false">${escapeHtml(bundle.slice(bundle.lastIndexOf("/") + 1, -".app".length))}</button>
 </main></body></html>`;
 }
 
@@ -152,6 +152,7 @@ export class MacPermissionHelper {
     let settingsWindow: SettingsWindow = null;
     let foundSettings = false;
     let trackingAvailable = true;
+    let displayedArrow = "";
     const syncPosition = () => {
       if (window.isDestroyed()) return;
       if (!trackingAvailable) {
@@ -166,7 +167,16 @@ export class MacPermissionHelper {
         window.hide();
         return;
       }
-      const bounds = settingsHelperBounds(settingsWindow);
+      const display = Electron.screen.getDisplayMatching(settingsWindow);
+      const { bounds, arrow } = settingsHelperPlacement(settingsWindow, display.workArea);
+      if (arrow !== displayedArrow) {
+        displayedArrow = arrow;
+        void window.webContents
+          .executeJavaScript(
+            `document.getElementById("direction").textContent = ${JSON.stringify(arrow && arrow + " ")}`,
+          )
+          .catch(() => {});
+      }
       const current = window.getBounds();
       if (
         current.x !== bounds.x ||
@@ -180,12 +190,14 @@ export class MacPermissionHelper {
     };
     let stopTracking = () => {};
     window.on("blur", syncPosition);
+    Electron.screen.on("display-metrics-changed", syncPosition);
     const onOwnerClosed = () => window.destroy();
     Electron.ipcMain.on(MAC_PERMISSION_HELPER_CHANNEL, onMessage);
     const timer = setInterval(check, 1_000);
     owner?.once("closed", onOwnerClosed);
     window.once("closed", () => {
       clearInterval(timer);
+      Electron.screen.removeListener("display-metrics-changed", syncPosition);
       stopTracking();
       Electron.ipcMain.removeListener(MAC_PERMISSION_HELPER_CHANNEL, onMessage);
       owner?.removeListener("closed", onOwnerClosed);
@@ -195,7 +207,7 @@ export class MacPermissionHelper {
     window.webContents.on("will-navigate", (event) => event.preventDefault());
     try {
       await window.loadURL(
-        `data:text/html;charset=utf-8,${encodeURIComponent(helperHtml(permission, icon.toDataURL()))}`,
+        `data:text/html;charset=utf-8,${encodeURIComponent(helperHtml(permission, icon.toDataURL(), bundle))}`,
       );
       if (!window.isDestroyed()) {
         stopTracking = watchMacSettingsWindow(

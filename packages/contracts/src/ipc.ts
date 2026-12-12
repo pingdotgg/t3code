@@ -1123,7 +1123,19 @@ export const DesktopAppleSpeechTranscribeInputSchema = Schema.Struct({
 export const SystemSettingsPaneSchema = Schema.Literals(["full-disk-access"]);
 export type SystemSettingsPane = typeof SystemSettingsPaneSchema.Type;
 
+export type GlobalDictationPermission = "accessibility" | "inputMonitoring";
+
+export type DesktopGlobalDictationEvent =
+  | { type: "permissions"; accessibility: boolean; inputMonitoring: boolean }
+  | { type: "start" | "stop"; id: string }
+  | { type: "error"; message: string };
+
 export interface DesktopBridge {
+  setGlobalDictationEnabled?: (enabled: boolean) => Promise<void>;
+  getRunningAppBundleName?: () => Promise<string | null>;
+  openGlobalDictationPermission?: (permission: GlobalDictationPermission) => Promise<void>;
+  finishGlobalDictation?: (id: string, text: string | null) => Promise<void>;
+  onGlobalDictationEvent?: (listener: (event: DesktopGlobalDictationEvent) => void) => () => void;
   isCustomFrontend?: () => boolean;
   restoreBundledFrontend?: () => Promise<void>;
   chooseCustomFrontend?: () => Promise<void>;

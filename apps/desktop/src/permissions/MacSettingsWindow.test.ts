@@ -1,6 +1,6 @@
 import * as NodeEvents from "node:events";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
-import { watchMacSettingsWindow } from "./MacSettingsWindow.ts";
+import { settingsHelperPlacement, watchMacSettingsWindow } from "./MacSettingsWindow.ts";
 
 const mocks = vi.hoisted(() => ({ spawn: vi.fn() }));
 vi.mock("node:child_process", () => ({ spawn: mocks.spawn }));
@@ -30,3 +30,24 @@ it("decodes partial updates and stops the one watcher process on disposal", () =
   child.emit("exit", 0);
   expect(changed).toHaveBeenCalledTimes(2);
 });
+
+it.each([
+  [0, 100, 1300, 800, "←", 708, 330],
+  [550, 100, 1300, 800, "→", 182, 330],
+  [0, 24, 800, 900, "↑", 170, 632],
+  [0, 220, 800, 900, "↓", 170, 72],
+  [-40, -80, 650, 500, "", 0, 360],
+])(
+  "places the guide for Settings at (%i, %i) in a %i × %i work area",
+  (x, y, width, height, arrow, gx, gy) => {
+    const origin = -1400;
+    const placement = settingsHelperPlacement(
+      { x: origin + Number(x), y: Number(y), width: 700, height: 600, frontmost: true },
+      { x: origin, y: 0, width: Number(width), height: Number(height) },
+    );
+    expect(placement).toEqual({
+      arrow,
+      bounds: { x: origin + Number(gx), y: gy, width: 360, height: 140 },
+    });
+  },
+);

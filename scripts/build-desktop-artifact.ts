@@ -997,6 +997,7 @@ export const DESKTOP_FILE_EXCLUSIONS = [
   "!apps/desktop/resources/browser-secret/**/*",
   "!apps/desktop/prod-resources/browser-secret",
   "!apps/desktop/prod-resources/browser-secret/**/*",
+  "!apps/desktop/prod-resources/t3-global-dictation",
   "!apps/desktop/prod-resources/apple-speech",
   "!apps/desktop/prod-resources/apple-speech/**/*",
   "!apps/desktop/prod-resources/windows-server",
@@ -1128,6 +1129,7 @@ export const LINUX_REQUIRED_RESOURCE_EXECUTABLES = [
   "browser-secret/t3-browser-secret",
 ] as const;
 export const MAC_APPLE_SPEECH_EXTRA_RESOURCES = [
+  { from: "apps/desktop/prod-resources/t3-global-dictation", to: "t3-global-dictation" },
   { from: "apps/desktop/prod-resources/apple-speech", to: "apple-speech" },
 ] as const;
 
@@ -2525,6 +2527,8 @@ export const stageAppleSpeech = Effect.fn("stageAppleSpeech")(function* (input: 
         input.arch,
         "--output",
         path.join(input.stageResourcesDir, "apple-speech", "t3-apple-speech"),
+        "--global-output",
+        path.join(input.stageResourcesDir, "t3-global-dictation"),
       ],
       { cwd: input.repoRoot },
     ),

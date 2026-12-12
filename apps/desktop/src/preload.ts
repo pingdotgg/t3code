@@ -1,5 +1,6 @@
 import type {
   DesktopBridge,
+  DesktopGlobalDictationEvent,
   DesktopPreviewAnnotationVoiceEvent,
   DesktopPreviewFindResultEvent,
   DesktopPreviewOpenLinkEvent,
@@ -287,6 +288,21 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     ipcRenderer.invoke(IpcChannels.WRITE_CLIPBOARD_PNG_CHANNEL, png),
   checkSystemPermission: (pane: string) =>
     ipcRenderer.invoke(IpcChannels.CHECK_SYSTEM_PERMISSION_CHANNEL, pane),
+  setGlobalDictationEnabled: (enabled) =>
+    ipcRenderer.invoke(IpcChannels.GLOBAL_DICTATION_ENABLE, enabled),
+  getRunningAppBundleName: () => ipcRenderer.invoke(IpcChannels.RUNNING_APP_BUNDLE_NAME),
+  openGlobalDictationPermission: (permission) =>
+    ipcRenderer.invoke(IpcChannels.GLOBAL_DICTATION_OPEN_PERMISSION, permission),
+  finishGlobalDictation: (id, text) =>
+    ipcRenderer.invoke(IpcChannels.GLOBAL_DICTATION_FINISH, { id, text }),
+  onGlobalDictationEvent: (listener) => {
+    const receive = (_event: Electron.IpcRendererEvent, value: DesktopGlobalDictationEvent) =>
+      listener(value);
+    ipcRenderer.on(IpcChannels.GLOBAL_DICTATION_EVENT, receive);
+    return () => {
+      ipcRenderer.removeListener(IpcChannels.GLOBAL_DICTATION_EVENT, receive);
+    };
+  },
   appleSpeech: {
     supportedLocales: () =>
       ipcRenderer.invoke(IpcChannels.APPLE_SPEECH_AVAILABLE_CHANNEL, undefined),

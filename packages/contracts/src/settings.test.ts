@@ -37,6 +37,12 @@ const encodeServerSettings = Schema.encodeSync(ServerSettings);
 const encodeServerSettingsPatch = Schema.encodeSync(ServerSettingsPatch);
 const decodeClaudeSettings = Schema.decodeUnknownSync(ClaudeSettings);
 
+it("enables dictation in other Mac apps only after opting in", () => {
+  expect(decodeClientSettings({}).globalDictationEnabled).toBe(false);
+  const enabled = decodeClientSettings({ globalDictationEnabled: true });
+  expect(encodeClientSettings(enabled).globalDictationEnabled).toBe(true);
+});
+
 describe("storage cleanup settings", () => {
   it("keeps cleanup disabled for existing installations", () => {
     expect(decodeServerSettings({}).worktreeCleanup).toBeNull();

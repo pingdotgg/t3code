@@ -699,6 +699,14 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("speech voice keyboard hotkey hold toggle auto")],
   },
   {
+    id: "global-dictation",
+    title: msg("Dictate in other Mac apps"),
+    to: "/settings/voice",
+    desktopOnly: true,
+    macOnly: true,
+    searchTerms: [msg("global dictation background voice right option microphone")],
+  },
+  {
     id: "speech-language",
     title: msg("Transcription language"),
     to: "/settings/voice",
