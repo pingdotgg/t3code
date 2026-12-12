@@ -103,17 +103,19 @@ describe("recordSessionSample", () => {
     );
   });
 
-  it("detects a quota spike after a quiet stretch", () => {
+  it("averages over the 45-minute window and ignores duplicate reading timestamps", () => {
     const book = makePlacementBook();
     for (const [offset, used] of [
       [0, 18],
+      [20, 24],
       [20, 24],
       [27, 49],
       [34, 68],
     ] as const) {
       recordSessionSample(book, "k", { at: offset * minute, used, running: 2 });
     }
-    expect(book.burn.get("k")).toBeCloseTo((44 * 60) / (14 * 2));
+    expect(book.samples.get("k")).toHaveLength(4);
+    expect(book.burn.get("k")).toBeCloseTo((50 * 60) / (34 * 2));
   });
 
   it("starts over when the window resets", () => {
@@ -235,6 +237,26 @@ const provider: ServerProvider = {
 
 const david = claude("claude-david/claude-opus-5-5");
 const one = claude("claude-1/claude-opus-5-5");
+const codexSelection = {
+  instanceId: ProviderInstanceId.make("codex"),
+  model: "make/gpt-6.2-sol",
+};
+/** A second provider instance, for moves that cross providers. */
+const codexProvider: ServerProvider = {
+  ...provider,
+  instanceId: codexSelection.instanceId,
+  driver: ProviderDriverKind.make("codex"),
+  displayName: "Codex",
+  models: [
+    {
+      slug: codexSelection.model,
+      name: codexSelection.model,
+      isCustom: false,
+      supportsTextGeneration: true,
+      capabilities: null,
+    },
+  ],
+};
 
 const codingSettings = (davidEnabled = true): ServerSettings => ({
   ...DEFAULT_SERVER_SETTINGS,
@@ -277,6 +299,7 @@ const harness = (input: {
   /** More threads in the shell next to `thread`. */
   readonly others?: ReadonlyArray<OrchestrationV2ThreadShell>;
   readonly settings: ServerSettings;
+  readonly providers?: ReadonlyArray<ServerProvider>;
   readonly nowMs: () => number;
   readonly queued?: ReadonlyArray<{ readonly id: string; readonly userMessageId: string }>;
   readonly sources?: ReadonlyArray<UsageLimitSourceSnapshot>;
@@ -307,7 +330,7 @@ const harness = (input: {
     const layer = Layer.mergeAll(
       ServerSettingsService.layerTest(input.settings),
       Layer.succeed(ProviderRegistry.ProviderRegistry, {
-        getProviders: Effect.succeed([provider]),
+        getProviders: Effect.succeed(input.providers ?? [provider]),
       } as unknown as ProviderRegistry.ProviderRegistry["Service"]),
       Layer.succeed(UsageLimitSources.UsageLimitSources, {
         current: Effect.succeed(input.sources ?? []),
@@ -842,7 +865,7 @@ describe("local placement worker", () => {
             label: "Coding",
             entries: [
               { selection: one, enabled: true },
-              { selection: david, enabled: true },
+              { selection: codexSelection, enabled: true },
             ],
           },
         },
@@ -873,12 +896,13 @@ describe("local placement worker", () => {
           },
         ],
       });
-      const moves = (davidWeekly: number) =>
+      const moves = (codexWeekly: number) =>
         Effect.gen(function* () {
           const { book, worker, dispatched } = yield* harness({
             thread: onOne(1),
             others: [onOne(2), onOne(3)],
             settings,
+            providers: [provider, codexProvider],
             nowMs: () => now,
             sources: [
               {
@@ -891,32 +915,185 @@ describe("local placement worker", () => {
                     id: "claude-1",
                     driver: ProviderDriverKind.make("claudeAgent"),
                     models: [one.model],
-                    usageLimits: usage(50, 45),
+                    usageLimits: usage(75, 45),
                   },
                   {
-                    id: "claude-david",
-                    driver: ProviderDriverKind.make("claudeAgent"),
-                    models: [david.model],
-                    usageLimits: usage(10, davidWeekly),
+                    id: "codex-make",
+                    driver: ProviderDriverKind.make("codex"),
+                    models: [codexSelection.model],
+                    usageLimits: usage(10, codexWeekly),
                   },
                 ],
               },
             ],
           });
-          // Three threads at 80% an hour each spend the 50% left in 12.5 minutes; two in 18.75.
+          // Three threads at 80%/h need 3 + 24 = 27% reserve (25% left triggers); two need 19% (25% stays).
           book.burn.set(placementEntryKey(one), 80);
-          book.weeklyBurn.set(placementEntryKey(one), 6);
+          book.weeklyBurn.set(placementEntryKey(codexSelection), 6);
           yield* worker.sweep();
           return dispatched.filter(
             (cmd) =>
               cmd.type === "message.dispatch" &&
-              (cmd.modelSelection as typeof david | undefined)?.model === david.model,
+              (cmd.modelSelection as typeof codexSelection | undefined)?.model ===
+                codexSelection.model,
           ).length;
         });
       expect(yield* moves(20)).toBe(1);
       // 5% of the week left lasts 50 minutes at the moved work's pace, too short to move onto.
       expect(yield* moves(95)).toBe(0);
     }),
+  );
+
+  it.effect(
+    "lets a same-instance over-threshold thread run to the limit instead of preempting",
+    () =>
+      Effect.gen(function* () {
+        const now = Date.parse("2026-11-21T18:00:00.000Z");
+        const { worker, dispatched } = yield* harness({
+          thread: profileThread({}),
+          settings: codingSettings(),
+          nowMs: () => now,
+          sources: [
+            {
+              id: UsageLimitSourceId.make("hub"),
+              kind: "cliproxy",
+              label: "hub",
+              checkedAt: "2026-11-21T17:59:00.000Z",
+              accounts: [
+                {
+                  id: "claude-david",
+                  driver: ProviderDriverKind.make("claudeAgent"),
+                  models: [david.model],
+                  usageLimits: {
+                    checkedAt: "2026-11-21T17:59:00.000Z",
+                    windows: [
+                      {
+                        id: "five_hour",
+                        kind: "session",
+                        label: "Session",
+                        usedPercent: 97,
+                        resetsAt: "2026-11-21T22:00:00.000Z",
+                      },
+                    ],
+                  },
+                },
+                {
+                  id: "claude-1",
+                  driver: ProviderDriverKind.make("claudeAgent"),
+                  models: [one.model],
+                  usageLimits: {
+                    checkedAt: "2026-11-21T17:59:00.000Z",
+                    windows: [
+                      {
+                        id: "five_hour",
+                        kind: "session",
+                        label: "Session",
+                        usedPercent: 10,
+                        resetsAt: "2026-11-21T22:00:00.000Z",
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          ],
+        });
+        yield* worker.sweep();
+        expect(dispatched).toEqual([]);
+      }),
+  );
+
+  it.effect(
+    "compacts the last thread in place before a weekly limit to switch providers cheaply",
+    () =>
+      Effect.gen(function* () {
+        const now = Date.parse("2026-11-21T18:00:00.000Z");
+        const settings: ServerSettings = {
+          ...DEFAULT_SERVER_SETTINGS,
+          placementProfiles: {
+            coding: {
+              label: "Coding",
+              entries: [
+                { selection: david, enabled: true },
+                { selection: codexSelection, enabled: true },
+              ],
+            },
+          },
+        };
+        const { book, worker, dispatched } = yield* harness({
+          thread: profileThread({}),
+          settings,
+          providers: [provider, codexProvider],
+          nowMs: () => now,
+          sources: [
+            {
+              id: UsageLimitSourceId.make("hub"),
+              kind: "cliproxy",
+              label: "hub",
+              checkedAt: "2026-11-21T17:59:00.000Z",
+              accounts: [
+                {
+                  id: "claude-david",
+                  driver: ProviderDriverKind.make("claudeAgent"),
+                  models: [david.model],
+                  usageLimits: {
+                    checkedAt: "2026-11-21T17:59:00.000Z",
+                    windows: [
+                      {
+                        id: "five_hour",
+                        kind: "session",
+                        label: "Session",
+                        usedPercent: 20,
+                        resetsAt: "2026-11-21T22:00:00.000Z",
+                      },
+                      {
+                        id: "seven_day",
+                        kind: "weekly",
+                        label: "Weekly",
+                        usedPercent: 97,
+                        resetsAt: "2026-11-24T10:00:00.000Z",
+                      },
+                    ],
+                  },
+                },
+                {
+                  id: "codex-make",
+                  driver: ProviderDriverKind.make("codex"),
+                  models: [codexSelection.model],
+                  usageLimits: {
+                    checkedAt: "2026-11-21T17:59:00.000Z",
+                    windows: [
+                      {
+                        id: "five_hour",
+                        kind: "session",
+                        label: "Session",
+                        usedPercent: 10,
+                        resetsAt: "2026-11-21T22:00:00.000Z",
+                      },
+                      {
+                        id: "seven_day",
+                        kind: "weekly",
+                        label: "Weekly",
+                        usedPercent: 10,
+                        resetsAt: "2026-11-24T10:00:00.000Z",
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          ],
+        });
+        book.weeklyBurn.set(placementEntryKey(david), 5);
+        yield* worker.sweep();
+        expect(dispatched.map((cmd) => cmd.type)).toEqual([
+          "message.dispatch",
+          "message.dispatch",
+          "run.interrupt",
+        ]);
+        expect(dispatched[0]).toMatchObject({ text: "/compact", modelSelection: david });
+        expect(dispatched[1]).toMatchObject({ modelSelection: david });
+      }),
   );
 
   it.effect(
