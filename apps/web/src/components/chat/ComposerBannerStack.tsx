@@ -5,6 +5,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { ComposerBanner, type ComposerBannerVariant } from "./ComposerBanner";
+import { ComposerBannerDrawer } from "./ComposerBannerDrawer";
 import { observeResize } from "~/lib/observeResize";
 
 /**
@@ -53,11 +54,29 @@ export function ComposerBannerStack({
       </div>
     ));
   }
-  return ordered.map((item) => (
-    <ComposerBanner.Attachment key={item.id} data-composer-banner-stack="true" className={FADE_IN}>
-      <NoticeCard item={item} />
-    </ComposerBanner.Attachment>
-  ));
+  if (ordered.length === 0) return null;
+  return (
+    <ComposerBannerDrawer
+      alertText={ordered
+        .flatMap((item) =>
+          item.variant === "warning" || item.variant === "error"
+            ? [item.title, item.description]
+            : [],
+        )
+        .filter((text) => typeof text === "string")
+        .join(". ")}
+    >
+      {ordered.map((item) => (
+        <ComposerBanner.Attachment
+          key={item.id}
+          data-composer-banner-stack="true"
+          className={FADE_IN}
+        >
+          <NoticeCard item={item} />
+        </ComposerBanner.Attachment>
+      ))}
+    </ComposerBannerDrawer>
+  );
 }
 
 const SUBPIXEL_ROUNDING = 0.001;
