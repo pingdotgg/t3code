@@ -58,20 +58,25 @@ import { OptionRadio } from "./chat/ComposerPendingUserInputPanel";
 import { requestCustomSnooze } from "./customSnoozeDialogStore";
 import {
   buildForkBotCards,
+  buildForkBotDepartments,
   createForkBotAnswerBatcher,
+  filterByForkBotDepartment,
   type ForkBotCard,
   forkBotAskQuestion,
   type ForkBotDraftChoice,
   forkBotDraftChoice,
   forkBotDraftKey,
   forkBotItemAnswer,
+  forkBotItemDismiss,
   forkBotItemKey,
+  forkBotPickerDismissAnswers,
   forkBotRequestKey,
   holdForkBotCardOrder,
   markForkBotDraftsSubmitted,
   markForkBotItemSending,
   markForkBotQuestionAnswered,
   recommendedFirst,
+  resolveForkBotDepartment,
   returnForkBotDrafts,
   setForkBotDraftChoice,
   settleForkBotItem,
@@ -102,6 +107,7 @@ type Card = ForkBotCard<
   Draft
 >;
 type ItemCard = Extract<Card, { readonly kind: "item" }>;
+type PickerCard = Extract<Card, { readonly kind: "picker" }>;
 type QueueEntry = ForkBotQueueEntry & { readonly environmentId: EnvironmentId };
 
 /** How long the view holds an answer to a logged ask, so answers to one bot go as one message. */
@@ -118,11 +124,13 @@ const cardKey = (card: Card) =>
 /** Fork: one place to answer every bot's questions, live pickers and logged asks alike. */
 export function ForkBotQuestionsPage() {
   const gt = useGT();
-  const { pending, questions, drafts, items, sidebarOrder } = useForkBotQuestions();
+  const { pending, questions, drafts, items, bots, sidebarOrder } = useForkBotQuestions();
   const { answeredBots, answeredRequests, answeredItems, sendingItems, answeredDrafts } =
     useForkBotQuestionsSession();
   // The minute tick is a UTC time with its `Z` cut off.
   const nowMinute = `${useNowMinute()}Z`;
+  const [shown, setShown] = useState<readonly string[]>([]);
+  const [selectedDepartment, setSelectedDepartment] = useState<string | null>(null);
   const built = buildForkBotCards(
     questions.filter((question) => !answeredRequests.has(forkBotRequestKey(question))),
     items,
@@ -134,8 +142,7 @@ export function ForkBotQuestionsPage() {
       nowMs: Date.parse(nowMinute),
     },
   );
-  const [shown, setShown] = useState<readonly string[]>([]);
-  const { order, groups } = holdForkBotCardOrder(
+  const { order, groups: allGroups } = holdForkBotCardOrder(
     pending ? [] : shown,
     built.groups.flat(),
     cardKey,
@@ -143,10 +150,21 @@ export function ForkBotQuestionsPage() {
   if (!pending && (order.length !== shown.length || order.some((k, i) => k !== shown[i]))) {
     setShown(order);
   }
-  const { olderAsks, snoozed } = built;
-  const cardCount = groups.reduce((sum, cards) => sum + cards.length, 0);
+  const totalCardCount = allGroups.reduce((sum, cards) => sum + cards.length, 0);
+  const activeDepartment = totalCardCount > 0 ? selectedDepartment : null;
+  const departments = buildForkBotDepartments(allGroups.flat(), bots, activeDepartment);
+  const visibleGroups =
+    activeDepartment === null
+      ? allGroups
+      : allGroups.filter(
+          (cards) => resolveForkBotDepartment(cards[0]!, bots).id === activeDepartment,
+        );
+  const olderAsks = filterByForkBotDepartment(built.olderAsks, bots, activeDepartment);
+  const snoozed = filterByForkBotDepartment(built.snoozed, bots, activeDepartment);
+  const selectedDepartmentLabel =
+    departments.find((department) => department.id === activeDepartment)?.label ?? "";
   const panelThread = useForkBotQuestionsPanel(
-    groups.map((cards) =>
+    allGroups.map((cards) =>
       scopeThreadRef(cards[0]!.environmentId, ThreadId.make(cards[0]!.threadId)),
     ),
   );
@@ -155,21 +173,90 @@ export function ForkBotQuestionsPage() {
       <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
         <WorkspacePageHeader electron={isElectron} className="border-b">
           <h1 className="min-w-0 flex-1 truncate text-sm font-medium">{gt`Bot questions`}</h1>
-          {cardCount > 0 ? (
-            <span className="text-xs text-muted-foreground tabular-nums">{cardCount}</span>
+          {totalCardCount > 0 ? (
+            <span className="text-xs text-muted-foreground tabular-nums">{totalCardCount}</span>
           ) : null}
         </WorkspacePageHeader>
         <ScrollArea className="min-h-0 flex-1" observeContent>
           <WorkspacePageContainer className="gap-6 px-3 sm:px-6">
-            {cardCount === 0 ? (
+            {totalCardCount > 0 ? (
+              <div
+                data-testid="fork-bot-department-filters"
+                role="group"
+                aria-label={gt`Filter by department`}
+                className="flex flex-wrap items-center gap-1.5"
+              >
+                <Button
+                  size="compact"
+                  variant={activeDepartment === null ? "default" : "outline"}
+                  aria-pressed={activeDepartment === null}
+                  data-testid="fork-bot-department-tab"
+                  data-department-id="all"
+                  onClick={() => setSelectedDepartment(null)}
+                >
+                  <T context="department filter, all departments">All</T>
+                  <span
+                    className={cn(
+                      "tabular-nums",
+                      activeDepartment === null ? "opacity-80" : "text-muted-foreground",
+                    )}
+                  >
+                    {totalCardCount}
+                  </span>
+                </Button>
+                {departments.map((department) => (
+                  <Button
+                    key={department.id}
+                    size="compact"
+                    variant={activeDepartment === department.id ? "default" : "outline"}
+                    aria-pressed={activeDepartment === department.id}
+                    data-testid="fork-bot-department-tab"
+                    data-department-id={department.id}
+                    onClick={() => setSelectedDepartment(department.id)}
+                  >
+                    <ForkBotIcon
+                      bot={
+                        department.iconBotKey === null
+                          ? null
+                          : (bots.get(department.iconBotKey) ?? null)
+                      }
+                      className={cn(
+                        "size-3.5",
+                        activeDepartment === department.id && "text-primary-foreground",
+                      )}
+                    />
+                    <span>{department.label}</span>
+                    <span
+                      className={cn(
+                        "tabular-nums",
+                        activeDepartment === department.id ? "opacity-80" : "text-muted-foreground",
+                      )}
+                    >
+                      {department.count}
+                    </span>
+                  </Button>
+                ))}
+              </div>
+            ) : null}
+            {totalCardCount === 0 ? (
               <p className="flex items-center gap-2 text-sm text-muted-foreground">
                 {pending ? <Spinner size="xs" /> : null}
                 {pending
                   ? gt`Loading bot questions…`
                   : gt`No bot is waiting on an answer. New questions appear here as bots ask them.`}
               </p>
+            ) : visibleGroups.length === 0 ? (
+              <div
+                data-testid="fork-bot-department-empty"
+                className="flex items-center gap-3 text-sm text-muted-foreground"
+              >
+                <p>{gt`No open questions in ${{ department: selectedDepartmentLabel }}.`}</p>
+                <Button size="xs" variant="outline" onClick={() => setSelectedDepartment(null)}>
+                  <T>Show all</T>
+                </Button>
+              </div>
             ) : (
-              groups.map((cards) => (
+              visibleGroups.map((cards) => (
                 <section
                   key={cardKey(cards[0]!)}
                   data-testid="fork-bot-question-group"
@@ -265,6 +352,13 @@ function ForkBotQuestionCard(props: { readonly card: Card }) {
       : card.kind === "item"
         ? canOperate && thread !== null
         : true);
+  const showDismiss = card.kind === "item" || (card.kind === "picker" && card.drafts.length === 0);
+  const dismissable =
+    card.kind === "item"
+      ? canOperate && thread !== null
+      : card.kind === "picker" && card.drafts.length === 0
+        ? canOperate && card.responseCapability !== "not_resumable"
+        : false;
 
   const setDraft = (questionId: string, next: PendingUserInputDraftAnswer) =>
     usePendingUserInputAnswers.setState((state) => ({
@@ -323,35 +417,58 @@ function ForkBotQuestionCard(props: { readonly card: Card }) {
     if (target.kind === "picker") await submitPicker(target);
   };
 
-  const submitPicker = async (picker: Extract<Card, { readonly kind: "picker" }>) => {
-    if (answers === null) return;
+  const submitPickerAnswers = async (
+    picker: PickerCard,
+    pickerAnswers: NonNullable<typeof answers>,
+    options?: { readonly followUp?: boolean },
+  ) => {
     markForkBotQuestionAnswered(picker);
     const result = await respond({
       environmentId: picker.environmentId,
-      input: { threadId: picker.threadId, requestId: picker.requestId, answers },
+      input: { threadId: picker.threadId, requestId: picker.requestId, answers: pickerAnswers },
     });
     settleForkBotQuestion(
       picker,
       result._tag === "Success" || isAtomCommandInterrupted(result) ? null : failureMessage(result),
+      options,
     );
   };
 
-  const submitItem = (item: ItemCard) => {
-    const answer = answers?.[item.item.id];
-    if (!ready || answer === undefined || thread === null) return;
+  const submitPicker = async (picker: PickerCard) => {
+    if (answers === null) return;
+    await submitPickerAnswers(picker, answers);
+  };
+
+  const dismissPicker = async (picker: PickerCard) => {
+    await submitPickerAnswers(picker, forkBotPickerDismissAnswers(picker.questions), {
+      followUp: false,
+    });
+  };
+
+  const sendItemAnswer = (
+    item: ItemCard,
+    text: string,
+    options?: { readonly followUp?: boolean },
+  ) => {
+    if (thread === null) return;
     markForkBotItemSending(item);
     queueItemAnswer(
       `${item.environmentId}\n${item.threadId}`,
       {
-        text: forkBotItemAnswer(item.item.id, answer),
-        settle: (error) => settleForkBotItem(item, error),
+        text,
+        settle: (error) => settleForkBotItem(item, error, options),
       },
-      async (text) => {
+      async (batchedText) => {
         const result = await startTurn({
           environmentId: item.environmentId,
           input: {
             threadId: thread.id,
-            message: { messageId: newMessageId(), role: "user", text, attachments: [] },
+            message: {
+              messageId: newMessageId(),
+              role: "user",
+              text: batchedText,
+              attachments: [],
+            },
             runtimeMode: thread.runtimeMode,
             interactionMode: thread.interactionMode,
             dispatchMode: "auto",
@@ -361,6 +478,16 @@ function ForkBotQuestionCard(props: { readonly card: Card }) {
         return failureMessage(result);
       },
     );
+  };
+
+  const submitItem = (item: ItemCard) => {
+    const answer = answers?.[item.item.id];
+    if (!ready || answer === undefined) return;
+    sendItemAnswer(item, forkBotItemAnswer(item.item.id, answer));
+  };
+
+  const dismissItem = (item: ItemCard) => {
+    sendItemAnswer(item, forkBotItemDismiss(item.item.id), { followUp: false });
   };
 
   return (
@@ -437,6 +564,20 @@ function ForkBotQuestionCard(props: { readonly card: Card }) {
           <p className="me-auto text-xs text-muted-foreground">
             {gt`This question can no longer be answered here. Open the thread.`}
           </p>
+        ) : null}
+        {showDismiss ? (
+          <Button
+            size="sm"
+            variant="ghost-muted"
+            data-testid="fork-bot-question-dismiss"
+            disabled={!dismissable}
+            onClick={() => {
+              if (card.kind === "item") dismissItem(card);
+              else if (card.kind === "picker") void dismissPicker(card);
+            }}
+          >
+            <T context="verb, drop a bot question without answering">Dismiss</T>
+          </Button>
         ) : null}
         {/* A live picker has an agent blocked on it, so only a logged ask can wait. */}
         {card.kind === "item" ? <SnoozeMenu entry={card} disabled={!canOperate} /> : null}

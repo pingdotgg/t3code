@@ -3,14 +3,23 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
   buildForkBotCards,
+  buildForkBotDepartments,
   createForkBotAnswerBatcher,
+  filterByForkBotDepartment,
+  FORK_BOT_DISMISS_TEXT,
   forkBotAskQuestion,
+  type ForkBotDepartmentBot,
   forkBotItemAnswer,
+  forkBotItemDismiss,
   forkBotItemKey,
+  forkBotPickerDismissAnswers,
   holdForkBotCardOrder,
+  markForkBotItemSending,
   markForkBotQuestionAnswered,
   pickerNamesItem,
   recommendedFirst,
+  resolveForkBotDepartment,
+  settleForkBotItem,
   settleForkBotQuestion,
   useForkBotQuestionsSession,
 } from "./ForkBotQuestions.logic";
@@ -319,5 +328,167 @@ describe("recommendedFirst", () => {
         (option) => option.label,
       ),
     ).toEqual(["C (Recommended)", "A", "B"]);
+  });
+});
+
+describe("department grouping and filtering", () => {
+  const bots = new Map<string, ForkBotDepartmentBot>([
+    ["env\ncos", { id: "cos", name: "Chief of Staff", group: "Ops", lead: true }],
+    ["env\nads", { id: "ads", name: "Ads", group: "Ops" }],
+    ["env\nemail", { id: "email", name: "Email", group: "Comms" }],
+    ["env\ncfo", { id: "cfo", name: "CFO" }],
+  ]);
+
+  it("uses the group's lead name even when the lead has no open cards, group name without a lead, and bot name or id when ungrouped", () => {
+    expect(resolveForkBotDepartment({ environmentId: "env", botId: "ads" }, bots)).toEqual({
+      id: "group:Ops",
+      label: "Chief of Staff",
+      iconBotKey: "env\ncos",
+    });
+    expect(resolveForkBotDepartment({ environmentId: "env", botId: "email" }, bots)).toEqual({
+      id: "group:Comms",
+      label: "Comms",
+      iconBotKey: "env\nemail",
+    });
+    expect(resolveForkBotDepartment({ environmentId: "env", botId: "cfo" }, bots)).toEqual({
+      id: "bot:cfo",
+      label: "CFO",
+      iconBotKey: "env\ncfo",
+    });
+    expect(resolveForkBotDepartment({ environmentId: "env", botId: "unknown" }, bots)).toEqual({
+      id: "bot:unknown",
+      label: "unknown",
+      iconBotKey: "env\nunknown",
+    });
+  });
+
+  it("counts open cards per department sorted by label and keeps an emptied selected department visible", () => {
+    const cards = [
+      item("email", "t-email", "EM-1"),
+      item("ads", "t-ads", "ADS-1"),
+      item("ads", "t-ads", "ADS-2"),
+      item("cfo", "t-cfo", "CFO-1"),
+    ];
+    expect(buildForkBotDepartments(cards, bots)).toEqual([
+      { id: "bot:cfo", label: "CFO", iconBotKey: "env\ncfo", count: 1 },
+      { id: "group:Ops", label: "Chief of Staff", iconBotKey: "env\ncos", count: 2 },
+      { id: "group:Comms", label: "Comms", iconBotKey: "env\nemail", count: 1 },
+    ]);
+
+    const afterLastOpsCleared = cards.filter((entry) => entry.botId !== "ads");
+    expect(buildForkBotDepartments(afterLastOpsCleared, bots, "group:Ops")).toEqual([
+      { id: "bot:cfo", label: "CFO", iconBotKey: "env\ncfo", count: 1 },
+      { id: "group:Ops", label: "Chief of Staff", iconBotKey: "env\ncos", count: 0 },
+      { id: "group:Comms", label: "Comms", iconBotKey: "env\nemail", count: 1 },
+    ]);
+  });
+
+  it("filters entries by department and passes everything through when none is selected", () => {
+    const entries = [
+      item("ads", "t-ads", "ADS-1"),
+      item("email", "t-email", "EM-1"),
+      item("cfo", "t-cfo", "CFO-1"),
+    ];
+    expect(filterByForkBotDepartment(entries, bots, null).map((entry) => entry.item.id)).toEqual([
+      "ADS-1",
+      "EM-1",
+      "CFO-1",
+    ]);
+    expect(
+      filterByForkBotDepartment(entries, bots, "group:Ops").map((entry) => entry.item.id),
+    ).toEqual(["ADS-1"]);
+    expect(
+      filterByForkBotDepartment(entries, bots, "bot:cfo").map((entry) => entry.item.id),
+    ).toEqual(["CFO-1"]);
+  });
+});
+
+describe("dismissing a question", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    useForkBotQuestionsSession.setState(useForkBotQuestionsSession.getInitialState());
+  });
+
+  it("formats item and picker dismiss payloads with the dismiss text", () => {
+    expect(forkBotItemDismiss("GD-2")).toBe(
+      "GD-2: Dismissed (user chose not to answer; drop this item)",
+    );
+    expect(forkBotPickerDismissAnswers([{ id: "q1" }, { id: "q2" }])).toEqual({
+      q1: FORK_BOT_DISMISS_TEXT,
+      q2: FORK_BOT_DISMISS_TEXT,
+    });
+  });
+
+  it("batches dismisses with answers in the 4s window, hides while sending, skips followUp, and restores on failure", async () => {
+    vi.useFakeTimers();
+    const queue = createForkBotAnswerBatcher(4_000);
+    const first = item("ads", "t-ads", "ADS-1");
+    const second = item("ads", "t-ads", "ADS-2");
+    const failed = item("cfo", "t-cfo", "CFO-1");
+    const sent: string[] = [];
+    const send = (text: string) => {
+      sent.push(text);
+      return Promise.resolve(text.startsWith("CFO-1:") ? "Offline" : null);
+    };
+
+    markForkBotItemSending(first);
+    markForkBotItemSending(second);
+    markForkBotItemSending(failed);
+    expect(useForkBotQuestionsSession.getState().sendingItems.has(forkBotItemKey(first))).toBe(
+      true,
+    );
+
+    queue(
+      "env\nt-ads",
+      {
+        text: forkBotItemDismiss(first.item.id),
+        settle: (error) => settleForkBotItem(first, error, { followUp: false }),
+      },
+      send,
+    );
+    await vi.advanceTimersByTimeAsync(2_000);
+    queue(
+      "env\nt-ads",
+      {
+        text: forkBotItemAnswer(second.item.id, "A"),
+        settle: (error) => settleForkBotItem(second, error, { followUp: false }),
+      },
+      send,
+    );
+    queue(
+      "env\nt-cfo",
+      {
+        text: forkBotItemDismiss(failed.item.id),
+        settle: (error) => settleForkBotItem(failed, error, { followUp: false }),
+      },
+      send,
+    );
+    await vi.advanceTimersByTimeAsync(4_000);
+
+    expect(sent).toEqual([
+      `ADS-1: ${FORK_BOT_DISMISS_TEXT}\nADS-2: A`,
+      `CFO-1: ${FORK_BOT_DISMISS_TEXT}`,
+    ]);
+    const state = useForkBotQuestionsSession.getState();
+    expect(state.sendingItems.size).toBe(0);
+    expect(state.answeredItems.has(forkBotItemKey(first))).toBe(true);
+    expect(state.answeredItems.has(forkBotItemKey(second))).toBe(true);
+    expect(state.answeredItems.has(forkBotItemKey(failed))).toBe(false);
+    expect(state.errors.get(forkBotItemKey(failed))).toBe("Offline");
+    expect(state.answeredBots.size).toBe(0);
+  });
+
+  it("does not mark a bot as answered when dismissing a picker with followUp: false", () => {
+    const question = {
+      environmentId: "env",
+      botId: "ads",
+      requestId: "r-dismiss",
+      questions: [{ header: "ADS-1" }],
+    };
+    markForkBotQuestionAnswered(question);
+    settleForkBotQuestion(question, null, { followUp: false });
+    const state = useForkBotQuestionsSession.getState();
+    expect(state.answeredRequests.has("env\nr-dismiss")).toBe(true);
+    expect(state.answeredBots.size).toBe(0);
   });
 });

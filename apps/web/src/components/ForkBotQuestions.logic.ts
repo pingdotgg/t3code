@@ -230,9 +230,136 @@ export function forkBotAskQuestion(item: ForkBotAskItem): OrchestrationV2UserInp
   };
 }
 
+/** Text sent to a bot when the user drops a question from the questions view without answering. */
+export const FORK_BOT_DISMISS_TEXT = "Dismissed (user chose not to answer; drop this item)";
+
 /** The line that answers a logged ask: the bot reads which item it settles from the id. */
 export function forkBotItemAnswer(id: string, answer: string | readonly string[]) {
   return `${id}: ${typeof answer === "string" ? answer.trim() : answer.join(", ")}`;
+}
+
+/** The line that dismisses a logged ask without answering it. */
+export function forkBotItemDismiss(id: string) {
+  return forkBotItemAnswer(id, FORK_BOT_DISMISS_TEXT);
+}
+
+/** Dismiss answers for every question in a live picker card. */
+export function forkBotPickerDismissAnswers(
+  questions: ReadonlyArray<{ readonly id: string }>,
+): Record<string, string> {
+  return Object.fromEntries(questions.map((question) => [question.id, FORK_BOT_DISMISS_TEXT]));
+}
+
+export interface ForkBotDepartmentBot {
+  readonly id: string;
+  readonly name: string;
+  readonly group?: string | undefined;
+  readonly lead?: boolean | undefined;
+}
+
+export interface ForkBotDepartment {
+  readonly id: string;
+  readonly label: string;
+  readonly iconBotKey: string | null;
+  readonly count: number;
+}
+
+function findGroupLead(
+  group: string,
+  bots: ReadonlyMap<string, ForkBotDepartmentBot>,
+  preferredEnvironmentId?: string,
+): { readonly botKey: string; readonly bot: ForkBotDepartmentBot } | null {
+  let fallback: { readonly botKey: string; readonly bot: ForkBotDepartmentBot } | null = null;
+  const prefix = preferredEnvironmentId === undefined ? null : `${preferredEnvironmentId}\n`;
+  for (const [botKey, candidate] of bots) {
+    if (candidate.group !== group || candidate.lead !== true) continue;
+    if (prefix !== null && botKey.startsWith(prefix)) return { botKey, bot: candidate };
+    fallback ??= { botKey, bot: candidate };
+  }
+  return fallback;
+}
+
+/** Department a card belongs to, matching the sidebar's lead-or-group / ungrouped-bot grouping. */
+export function resolveForkBotDepartment(
+  source: Pick<CardSource, "environmentId" | "botId">,
+  bots: ReadonlyMap<string, ForkBotDepartmentBot>,
+): Omit<ForkBotDepartment, "count"> {
+  const botKey = key(source.environmentId, source.botId);
+  const bot = bots.get(botKey);
+  if (bot?.group !== undefined) {
+    const lead = findGroupLead(bot.group, bots, source.environmentId);
+    return {
+      id: `group:${bot.group}`,
+      label: lead?.bot.name || bot.group,
+      iconBotKey: lead?.botKey ?? botKey,
+    };
+  }
+  return {
+    id: `bot:${source.botId}`,
+    label: bot?.name ?? source.botId,
+    iconBotKey: botKey,
+  };
+}
+
+function resolveEmptyDepartment(
+  selectedId: string,
+  bots: ReadonlyMap<string, ForkBotDepartmentBot>,
+): ForkBotDepartment {
+  if (selectedId.startsWith("group:")) {
+    const group = selectedId.slice("group:".length);
+    const lead = findGroupLead(group, bots);
+    if (lead !== null) {
+      return { id: selectedId, label: lead.bot.name || group, iconBotKey: lead.botKey, count: 0 };
+    }
+    for (const [botKey, candidate] of bots) {
+      if (candidate.group === group) {
+        return { id: selectedId, label: group, iconBotKey: botKey, count: 0 };
+      }
+    }
+    return { id: selectedId, label: group, iconBotKey: null, count: 0 };
+  }
+  if (selectedId.startsWith("bot:")) {
+    const botId = selectedId.slice("bot:".length);
+    for (const [botKey, candidate] of bots) {
+      if (candidate.id === botId) {
+        return { id: selectedId, label: candidate.name, iconBotKey: botKey, count: 0 };
+      }
+    }
+    return { id: selectedId, label: botId, iconBotKey: null, count: 0 };
+  }
+  return { id: selectedId, label: selectedId, iconBotKey: null, count: 0 };
+}
+
+/** Departments with open cards, sorted by label, keeping an emptied selected tab visible at 0. */
+export function buildForkBotDepartments<C extends Pick<CardSource, "environmentId" | "botId">>(
+  cards: readonly C[],
+  bots: ReadonlyMap<string, ForkBotDepartmentBot>,
+  selectedId: string | null = null,
+): ForkBotDepartment[] {
+  const byId = new Map<string, ForkBotDepartment>();
+  for (const card of cards) {
+    const department = resolveForkBotDepartment(card, bots);
+    const existing = byId.get(department.id);
+    byId.set(
+      department.id,
+      existing === undefined
+        ? { ...department, count: 1 }
+        : { ...existing, count: existing.count + 1 },
+    );
+  }
+  if (selectedId !== null && !byId.has(selectedId)) {
+    byId.set(selectedId, resolveEmptyDepartment(selectedId, bots));
+  }
+  return [...byId.values()].toSorted((left, right) => left.label.localeCompare(right.label));
+}
+
+export function filterByForkBotDepartment<T extends Pick<CardSource, "environmentId" | "botId">>(
+  entries: readonly T[],
+  bots: ReadonlyMap<string, ForkBotDepartmentBot>,
+  selectedId: string | null,
+): T[] {
+  if (selectedId === null) return [...entries];
+  return entries.filter((entry) => resolveForkBotDepartment(entry, bots).id === selectedId);
 }
 
 interface BatchedAnswer {
@@ -325,22 +452,31 @@ export function markForkBotQuestionAnswered(question: PickerAnswer) {
   }));
 }
 
+interface SettleOptions {
+  readonly followUp?: boolean;
+}
+
 /** The answer landed, so the bot's next picker reads as a follow-up; or it failed and the card returns. */
-export function settleForkBotQuestion(question: PickerAnswer, error: string | null) {
+export function settleForkBotQuestion(
+  question: PickerAnswer,
+  error: string | null,
+  options?: SettleOptions,
+) {
   const requestKey = forkBotRequestKey(question);
-  useForkBotQuestionsSession.setState((state) =>
-    error === null
-      ? {
-          answeredBots: new Map(state.answeredBots).set(
-            key(question.environmentId, question.botId),
-            { header: question.questions[0]?.header ?? "" },
-          ),
-        }
-      : {
-          answeredRequests: withoutMember(state.answeredRequests, requestKey),
-          errors: new Map(state.errors).set(requestKey, error),
-        },
-  );
+  useForkBotQuestionsSession.setState((state) => {
+    if (error !== null) {
+      return {
+        answeredRequests: withoutMember(state.answeredRequests, requestKey),
+        errors: new Map(state.errors).set(requestKey, error),
+      };
+    }
+    if (options?.followUp === false) return {};
+    return {
+      answeredBots: new Map(state.answeredBots).set(key(question.environmentId, question.botId), {
+        header: question.questions[0]?.header ?? "",
+      }),
+    };
+  });
 }
 
 export function markForkBotItemSending(entry: ForkBotLoggedItem) {
@@ -352,7 +488,11 @@ export function markForkBotItemSending(entry: ForkBotLoggedItem) {
 }
 
 /** The batch carrying this answer went out, or failed and hands the card back with the error. */
-export function settleForkBotItem(entry: ForkBotLoggedItem, error: string | null) {
+export function settleForkBotItem(
+  entry: ForkBotLoggedItem,
+  error: string | null,
+  options?: SettleOptions,
+) {
   const itemKey = forkBotItemKey(entry);
   useForkBotQuestionsSession.setState((state) => {
     const sendingItems = withoutMember(state.sendingItems, itemKey);
@@ -361,9 +501,13 @@ export function settleForkBotItem(entry: ForkBotLoggedItem, error: string | null
     }
     return {
       sendingItems,
-      answeredBots: new Map(state.answeredBots).set(key(entry.environmentId, entry.botId), {
-        header: entry.item.id,
-      }),
+      ...(options?.followUp === false
+        ? {}
+        : {
+            answeredBots: new Map(state.answeredBots).set(key(entry.environmentId, entry.botId), {
+              header: entry.item.id,
+            }),
+          }),
       answeredItems: new Set(state.answeredItems).add(itemKey),
     };
   });

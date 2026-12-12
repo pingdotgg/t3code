@@ -166,11 +166,13 @@ export function refreshForkBotQuestions(environmentId: EnvironmentId) {
   appAtomRegistry.refresh(forkBotsEnvironment.questions({ environmentId, input: {} }));
 }
 
-/** Every open picker and draft on the bots' threads, every item their reports log, and sidebar order. */
+/** Every open picker and draft on the bots' threads, every item their reports log, bot metadata, and sidebar order. */
 export function useForkBotQuestions() {
-  const data = useAtomValue(botQuestionsAtom(useAtomValue(botEnvironmentIdsAtom)));
+  const environmentIds = useAtomValue(botEnvironmentIdsAtom);
+  const data = useAtomValue(botQuestionsAtom(environmentIds));
+  const bots = useAtomValue(botsLookupAtom(environmentIds));
   const sidebarOrder = useAtomValue(botSidebarOrderAtom);
-  return { ...data, sidebarOrder: sidebarOrder.split(",").filter(Boolean) };
+  return { ...data, bots, sidebarOrder: sidebarOrder.split(",").filter(Boolean) };
 }
 
 const botsListAtom = (environmentId: EnvironmentId) =>
