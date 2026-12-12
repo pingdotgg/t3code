@@ -8,7 +8,10 @@ import {
   type ActiveTurnComposerAction,
   composerRunsDraftLocally,
 } from "@t3tools/client-runtime/state/composer-dispatch";
-import type { ThreadPendingApproval } from "@t3tools/client-runtime/state/thread-requests";
+import type {
+  ThreadPendingApproval,
+  ThreadPendingUserInput,
+} from "@t3tools/client-runtime/state/thread-requests";
 import { parseCodexFeedbackCommand } from "@t3tools/client-runtime/state/threads";
 import {
   pastedTextDisposition,
@@ -148,6 +151,7 @@ import {
 import { resolveComposerSendPresentation } from "./sendPresentation.ts";
 import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { useThreadContentInsets } from "./embedWidth.ts";
+import { PendingUserInputCard, StopOverlay } from "./RequestCards.tsx";
 
 // apps/mobile's composer: a 44 pt row in a pill (48 pt on phone, 62 pt / r31 on iPad split).
 const BUTTON = 44;
@@ -563,6 +567,7 @@ export function Composer(props: {
   /** An existing thread's run: Stop, Resume, the send-mode menu and approvals a send declines. */
   readonly run?: {
     readonly controls: ThreadRunControls;
+    readonly userInput: ThreadPendingUserInput | null;
     /** Approvals a send declines first (none while a question is open). */
     readonly approvals: ReadonlyArray<ThreadPendingApproval>;
     readonly onStop: () => void;
@@ -696,7 +701,7 @@ export function Composer(props: {
   // Restore records before replacing the draft so chip sync resolves them instead of marking them unavailable.
   const restoreDraft = (text: string, records: ReadonlyArray<ComposerContextRecord>) => {
     restoreComposerDraft(composerKey, text, records);
-    replaceDraft(text);
+    replaceDraft(readComposerDraft(composerKey).text);
   };
 
   const latestMenuEdit = useRef<ComposerMenuEdit>(() => {});
@@ -824,7 +829,8 @@ export function Composer(props: {
     m,
   );
   const empty = !hasContent;
-  const showStop = empty && controls?.interruptibleRunId != null && queuedEdit === null;
+  const onStop = props.run?.controls.interruptibleRunId != null ? props.run.onStop : null;
+  const showStop = empty && onStop !== null && queuedEdit === null && !dictating;
   const showResume =
     empty && !showStop && !workspaceBlocked && queuedEdit === null && controls?.canResume === true;
   const compaction = useCompactBeforeSend(props.threadRef, composerKey, {
@@ -932,7 +938,7 @@ export function Composer(props: {
       restoreDraftAttachments(composerKey, environmentId, sending);
     };
     if (queuedEdit !== null) {
-      const failure = await saveQueuedRunEdit(props.threadRef, text, references);
+      const failure = await saveQueuedRunEdit(props.threadRef, text, references, records);
       if (failure === null) clearDraft();
       settle(failure, false);
       return;
@@ -1072,7 +1078,7 @@ export function Composer(props: {
       ? m(msg("Send feedback to decline this request"))
       : m(msg("Send a message to decline and redirect the agent"))
     : (props.placeholder ?? m(msg("Ask anything")));
-  const message = dictation.state.error ?? error ?? attachmentBlock;
+  const message = error ?? attachmentBlock;
   const compatibility = local.provider?.compatibilityAdvisory;
   const advisory =
     compatibility?.message &&
@@ -1276,10 +1282,12 @@ export function Composer(props: {
       ) : showStop ? (
         <RoundButton
           icon="stop.fill"
-          onPress={() => props.run?.onStop()}
+          onPress={onStop}
+          enabled={canOperate}
           filled
           large={usesLargeControls}
           tone="danger"
+          menu={canOperate ? <StopOverlay onStop={onStop} /> : null}
         />
       ) : showResume ? (
         <RoundButton
@@ -1328,6 +1336,16 @@ export function Composer(props: {
       />
       {levelFloats ? <DictationLevelPill levels={dictation.levels} /> : null}
       {props.accessory}
+      {props.run?.userInput ? (
+        <PendingUserInputCard
+          key={props.run.userInput.requestId}
+          threadRef={props.threadRef}
+          request={props.run.userInput}
+          canOperate={canOperate}
+          onStop={onStop}
+          composerShowsStop={showStop}
+        />
+      ) : null}
       {queuedEdit === null ? null : (
         <View
           layout={{
@@ -1406,7 +1424,14 @@ export function Composer(props: {
         />
       )}
       <ComposerFeedback composerKey={composerKey} />
-      {message === null ? null : (
+      {dictation.state.error !== null ? (
+        <ComposerNotice
+          icon="exclamationmark.circle"
+          text={dictation.state.error}
+          tone="danger"
+          onDismiss={dictation.dismissError}
+        />
+      ) : message === null ? null : (
         <Text
           fontSize={13}
           color={theme.danger}
