@@ -939,6 +939,22 @@ describe("ChatMarkdown copy", () => {
     expect(chatMarkdownClipboardPayload(selection)?.text).toBe(copy);
   });
 
+  it("copies a compact raw HTML definition list with each term and definition on its own line", async () => {
+    setup();
+    await using screen = await renderText(
+      "<dl><dt>Term</dt><dd>Meaning</dd><dt>Other</dt><dd>Second</dd></dl>",
+    );
+    expect(screen.container.querySelector("dl dt + dd")).not.toBeNull();
+    const range = document.createRange();
+    range.selectNodeContents(screen.container);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    expect(chatMarkdownClipboardPayload(selection)?.text).toBe(
+      "Term\n\nMeaning\n\nOther\n\nSecond",
+    );
+  });
+
   it.each([
     ["<blockquote>Lead<ul><li>Item</li></ul></blockquote>", "> Lead\n>\n> - Item"],
     ["<blockquote>Lead<p>Details</p></blockquote>", "> Lead\n>\n> Details"],

@@ -466,8 +466,20 @@ function escapeTablePipes(text: string, inTableCell: boolean): string {
 }
 
 // Blocks whose Markdown must start on its own line. Compact raw HTML such as
-// `<li>a<ul>` puts one right after text, with no line break between them.
-const LINE_START_TAGS = new Set(["BLOCKQUOTE", "HR", "OL", "P", "PRE", "TABLE", "UL"]);
+// `<li>a<ul>` puts one right after text, with no line break between them, and
+// `<dl><dt>a</dt><dd>b</dd>` puts each definition right after its term.
+const LINE_START_TAGS = new Set([
+  "BLOCKQUOTE",
+  "DD",
+  "DL",
+  "DT",
+  "HR",
+  "OL",
+  "P",
+  "PRE",
+  "TABLE",
+  "UL",
+]);
 const startsLine = (node: Node) =>
   node.nodeType === Node.ELEMENT_NODE &&
   (LINE_START_TAGS.has(node.nodeName) || /^H[1-6]$/.test(node.nodeName));
