@@ -1877,6 +1877,28 @@ const make = Effect.gen(function* () {
     );
   };
 
+  /** The selections a thread the user starts in this project would take: the project default, then the global one. */
+  const newThreadDefaultTargets = Effect.fn("OrchestratorMcpService.newThreadDefaultTargets")(
+    function* (projectId: ProjectId) {
+      const settings = yield* serverSettings.getSettings.pipe(Effect.option);
+      if (Option.isNone(settings)) return [];
+      const project = yield* projects.getById(projectId).pipe(
+        Effect.map(Option.getOrNull),
+        Effect.orElseSucceed(() => null),
+      );
+      return [
+        resolveProjectSettings(settings.value, projectId, project).settings.defaultModelSelection,
+        settings.value.defaultModelSelection,
+      ]
+        .filter((selection): selection is ModelSelection => selection != null)
+        .map((selection) => ({
+          providerInstanceId: selection.instanceId,
+          model: selection.model,
+          ...(selection.options === undefined ? {} : { options: selection.options }),
+        }));
+    },
+  );
+
   /**
    * The user's top starred model on this instance, else their top visible model. With every model
    * hidden it falls back to the provider's first model, as before, rather than refusing the call.
@@ -1908,6 +1930,10 @@ const make = Effect.gen(function* () {
     readonly skipProjectEnablementFilter?: boolean;
     /** A retry replays its accepted command; refusing it here would lose that replay. */
     readonly skipAgentModeRefusal?: boolean;
+    /** A saved default is a whole selection, so its options replace the caller's. */
+    readonly exactOptions?: boolean;
+    /** A retry's committed model, used only when the catalog being resolved offers none. */
+    readonly fallbackModel?: string;
   }): Effect.fn.Return<ResolvedTarget, OrchestratorMcpFailure> {
     const requestedInstanceId = input.target?.providerInstanceId;
     const requestedDriver = input.target?.driverKind;
@@ -1995,7 +2021,8 @@ const make = Effect.gen(function* () {
         : input.skipProjectEnablementFilter === true
           ? // A retry only replays its accepted command, so it resolves as before preferences.
             provider.models[0]?.slug
-          : yield* instanceDefaultModel(provider));
+          : yield* instanceDefaultModel(provider)) ??
+      input.fallbackModel;
     if (model === undefined) {
       return yield* failure(
         "model_unavailable",
@@ -2043,12 +2070,15 @@ const make = Effect.gen(function* () {
           descriptors,
         )
       : undefined;
-    if (requestedOptions !== undefined || antigravityTarget !== undefined) {
+    if (
+      requestedOptions !== undefined ||
+      antigravityTarget !== undefined ||
+      input.exactOptions === true
+    ) {
       const selections = new Map(
-        (requestedOptions?.length === 0 ? [] : (options ?? [])).map((selection) => [
-          selection.id,
-          selection,
-        ]),
+        (requestedOptions?.length === 0 || input.exactOptions === true ? [] : (options ?? [])).map(
+          (selection) => [selection.id, selection],
+        ),
       );
       if (antigravityTarget !== undefined && requestedOptions?.length !== 0) {
         selections.set(antigravityTarget.thinking.id, antigravityTarget.thinking);
@@ -3643,6 +3673,10 @@ const make = Effect.gen(function* () {
         const providers = yield* loadProviders;
         const cwd = yield* parentWorkspaceCwd(parent);
         const key = yield* requestKey(input.clientRequestId);
+        // A call that names no target starts its thread where the user would start one.
+        const defaultTargets = input.threads.some((request) => request.target === undefined)
+          ? yield* newThreadDefaultTargets(parent.thread.projectId)
+          : [];
         const created = yield* Effect.forEach(
           input.threads,
           (request, index) =>
@@ -3664,30 +3698,54 @@ const make = Effect.gen(function* () {
                     .getThreadShell(threadId)
                     .pipe(Effect.mapError(threadManagementFailure))
                 : null;
-              const target = yield* resolveTargetRechecking({
-                parent,
-                target:
+              const prepare = Effect.fn("OrchestratorMcpService.createThreads.prepare")(function* (
+                requested: OrchestratorMcpTarget | undefined,
+                exactOptions: boolean,
+              ) {
+                const target = yield* resolveTargetRechecking({
+                  parent,
+                  target: requested,
+                  providers,
+                  cwd,
+                  skipProjectEnablementFilter: isRetryOfAcceptedCreation,
+                  skipAgentModeRefusal: isRetryOfAcceptedCreation,
+                  exactOptions,
+                  ...(committedThread === null
+                    ? {}
+                    : { fallbackModel: committedThread.modelSelection.model }),
+                });
+                const runtimeMode = yield* resolveRuntimeMode(
+                  parent.thread.runtimeMode,
+                  request.runtimeMode,
+                  target,
+                );
+                const interactionMode = yield* resolveInteractionMode(
+                  parent.thread.interactionMode,
+                  request.interactionMode,
+                );
+                yield* assertTargetEnabledForProject(parent, commandId, target);
+                return { target, runtimeMode, interactionMode };
+              });
+              // A default is used only if this thread could start on it; otherwise the next one, then the caller's.
+              const onDefault = Effect.gen(function* () {
+                if (committedThread !== null || request.target !== undefined) return undefined;
+                for (const candidate of defaultTargets) {
+                  const attempt = yield* Effect.option(prepare(candidate, true));
+                  if (Option.isSome(attempt)) return attempt.value;
+                }
+                return undefined;
+              });
+              const { target, runtimeMode, interactionMode } =
+                (yield* onDefault) ??
+                (yield* prepare(
                   committedThread === null
                     ? request.target
                     : {
                         ...request.target,
                         providerInstanceId: committedThread.modelSelection.instanceId,
                       },
-                providers,
-                cwd,
-                skipProjectEnablementFilter: isRetryOfAcceptedCreation,
-                skipAgentModeRefusal: isRetryOfAcceptedCreation,
-              });
-              const runtimeMode = yield* resolveRuntimeMode(
-                parent.thread.runtimeMode,
-                request.runtimeMode,
-                target,
-              );
-              const interactionMode = yield* resolveInteractionMode(
-                parent.thread.interactionMode,
-                request.interactionMode,
-              );
-              yield* assertTargetEnabledForProject(parent, commandId, target);
+                  false,
+                ));
               const title = threadTitle({
                 parentTitle: parent.thread.title,
                 prompt: request.prompt,

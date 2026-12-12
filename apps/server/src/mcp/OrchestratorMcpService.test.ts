@@ -1254,6 +1254,7 @@ describe("OrchestratorMcpService provider resolution", () => {
     Layer.mock(ProviderRegistry.ProviderRegistry)({
       getProviders: Effect.succeed(providers),
       refreshInstance: () => Effect.succeed(providers),
+      refreshWorkspaceSnapshot: () => Effect.succeed(providers),
     });
 
   const adapterRegistryLayer = (instanceIds: ReadonlyArray<ProviderInstanceId>) =>
@@ -2732,12 +2733,21 @@ describe("OrchestratorMcpService provider resolution", () => {
     ({ parentEnabled, model }) =>
       Effect.gen(function* () {
         const altInstanceId = ProviderInstanceId.make("codex-alt");
+        const agyInstanceId = ProviderInstanceId.make("agy");
+        const unlistedInstanceId = ProviderInstanceId.make("codex-unlisted");
         const driver = ProviderDriverKind.make("codex");
+        const agyDriver = ProviderDriverKind.make("antigravity");
+        const unlistedDriver = ProviderDriverKind.make("opencode");
         const cwd = yield* checkpointWorkspace("mcp-create-retry");
         const layerRegistry = ProviderAdapterRegistry.layerFromAdapters(
-          [codexInstanceId, altInstanceId].map((instanceId) => ({
+          [codexInstanceId, altInstanceId, agyInstanceId, unlistedInstanceId].map((instanceId) => ({
             instanceId,
-            driver,
+            driver:
+              instanceId === agyInstanceId
+                ? agyDriver
+                : instanceId === unlistedInstanceId
+                  ? unlistedDriver
+                  : driver,
             getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
             planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
             openSession: () =>
@@ -2754,6 +2764,8 @@ describe("OrchestratorMcpService provider resolution", () => {
           providerInstances: {
             [codexInstanceId]: { driver: "codex", enabled: true },
             [altInstanceId]: { driver: "codex", enabled: true },
+            [agyInstanceId]: { driver: "antigravity", enabled: true },
+            [unlistedInstanceId]: { driver: "opencode", enabled: true },
           },
           projectSettingsOverrides: {
             [projectId]: { providerInstances: { [codexInstanceId]: { enabled: parentEnabled } } },
@@ -2780,9 +2792,60 @@ describe("OrchestratorMcpService provider resolution", () => {
               layerSettings,
               providerRegistryLayer([
                 providerSnapshot({ instanceId: codexInstanceId, driver, model: "gpt-5.4" }),
-                providerSnapshot({ instanceId: altInstanceId, driver, model: "gpt-5.5" }),
+                {
+                  ...providerSnapshot({ instanceId: agyInstanceId, driver: agyDriver }),
+                  models: [
+                    {
+                      slug: "gemini-4-neon",
+                      name: "Gemini 4 Neon",
+                      isCustom: false,
+                      capabilities: {
+                        optionDescriptors: [
+                          {
+                            id: "thought_level",
+                            role: "reasoning",
+                            label: "Thinking",
+                            type: "select",
+                            options: [
+                              { id: "low", label: "Low" },
+                              { id: "high", label: "High" },
+                            ],
+                          },
+                        ],
+                      },
+                    },
+                  ],
+                },
+                {
+                  ...providerSnapshot({ instanceId: altInstanceId, driver, model: "gpt-5.5" }),
+                  supportedRuntimeModes: ["full-access"],
+                  models: [
+                    {
+                      slug: "gpt-5.5",
+                      name: "gpt-5.5",
+                      isCustom: false,
+                      capabilities: {
+                        optionDescriptors: [
+                          {
+                            id: "reasoningEffort",
+                            label: "Reasoning",
+                            type: "select",
+                            options: [{ id: "high", label: "High" }],
+                          },
+                        ],
+                      },
+                    },
+                  ],
+                },
+                {
+                  ...providerSnapshot({ instanceId: unlistedInstanceId, driver: unlistedDriver }),
+                  models: [],
+                },
               ]),
-              Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
+              Layer.mock(ProjectService.ProjectService)({
+                getById: () => Effect.succeedNone,
+                workspaceScanDirectory: (scanCwd) => Effect.succeed(scanCwd),
+              }),
               Layer.mock(SecretRequests.SecretRequests)({}),
               Layer.mock(RemoteDelegation.RemoteDelegation)({}),
               Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
@@ -2928,6 +2991,140 @@ describe("OrchestratorMcpService provider resolution", () => {
               created.threads[0]!.threadId,
             );
             assert.equal(projection.thread.title, titleCase.expected);
+          }
+
+          // A thread created with no model starts on the new-thread default, not the caller's model.
+          yield* settings.updateSettings({
+            defaultModelSelection: { instanceId: altInstanceId, model: "gpt-5.5" },
+          });
+          const defaulted = yield* service.createThreads(scope, {
+            threads: [{ prompt: "Start on the default." }],
+            clientRequestId: "new-thread-default",
+          });
+          assert.equal(defaulted.threads[0]?.providerInstanceId, altInstanceId);
+          assert.equal(defaulted.threads[0]?.model, "gpt-5.5");
+          if (parentEnabled) {
+            // A default on an instance this project disabled is skipped, not forced on the call.
+            yield* settings.updateSettings({
+              projectSettingsOverrides: {
+                [projectId]: {
+                  providerInstances: {
+                    [codexInstanceId]: { enabled: true },
+                    [altInstanceId]: { enabled: false },
+                  },
+                },
+              },
+            });
+            const skipped = yield* service.createThreads(scope, {
+              threads: [{ prompt: "Skip the disabled default." }],
+              clientRequestId: "disabled-default",
+            });
+            assert.equal(skipped.threads[0]?.providerInstanceId, codexInstanceId);
+            yield* settings.updateSettings({
+              projectSettingsOverrides: {
+                [projectId]: { providerInstances: { [codexInstanceId]: { enabled: true } } },
+              },
+            });
+            // A default saved before its catalog split thinking into an option keeps that thinking level.
+            yield* settings.updateSettings({
+              defaultModelSelection: { instanceId: agyInstanceId, model: "gemini-4-neon-high" },
+            });
+            const legacy = yield* service.createThreads(scope, {
+              threads: [{ prompt: "Think hard." }],
+              clientRequestId: "legacy-suffix-default",
+            });
+            const legacyThread = yield* orchestrator.getThreadProjection(
+              legacy.threads[0]!.threadId,
+            );
+            assert.deepEqual(legacyThread.thread.modelSelection, {
+              instanceId: agyInstanceId,
+              model: "gemini-4-neon",
+              options: [{ id: "thought_level", value: "high" }],
+            });
+            // A retry replays on the model the thread was created with, even where its instance lists none.
+            yield* settings.updateSettings({
+              defaultModelSelection: { instanceId: unlistedInstanceId, model: "gpt-5.5" },
+            });
+            const unlisted = {
+              threads: [{ prompt: "Start where nothing is listed." }],
+              clientRequestId: "unlisted-default",
+            };
+            const unlistedFirst = yield* service.createThreads(scope, unlisted);
+            assert.equal(unlistedFirst.threads[0]?.providerInstanceId, unlistedInstanceId);
+            assert.deepEqual(yield* service.createThreads(scope, unlisted), unlistedFirst);
+            // So is one that would not resolve now, such as a saved effort its model dropped.
+            yield* settings.updateSettings({
+              defaultModelSelection: {
+                instanceId: altInstanceId,
+                model: "gpt-5.5",
+                options: [{ id: "reasoningEffort", value: "low" }],
+              },
+            });
+            const stale = yield* service.createThreads(scope, {
+              threads: [{ prompt: "Skip the stale default." }],
+              clientRequestId: "stale-default",
+            });
+            assert.equal(stale.threads[0]?.providerInstanceId, codexInstanceId);
+            // And one this thread could not start on, such as a runtime mode its provider doesn't offer.
+            yield* settings.updateSettings({
+              defaultModelSelection: { instanceId: altInstanceId, model: "gpt-5.5" },
+            });
+            const unsupportedMode = yield* service.createThreads(scope, {
+              threads: [{ prompt: "Keep my runtime mode.", runtimeMode: "approval-required" }],
+              clientRequestId: "unsupported-mode-default",
+            });
+            assert.equal(unsupportedMode.threads[0]?.providerInstanceId, codexInstanceId);
+            // A default is a whole selection: its options replace the caller's instead of merging.
+            const callerSelection = {
+              instanceId: codexInstanceId,
+              model: "gpt-5.4",
+              options: [{ id: "reasoningEffort", value: "high" }],
+            };
+            yield* orchestrator.dispatch({
+              type: "thread.model-selection.set",
+              commandId: CommandId.make("parent:effort-high"),
+              threadId: parentThreadId,
+              modelSelection: callerSelection,
+            });
+            const fastDefault = {
+              instanceId: codexInstanceId,
+              model: "gpt-5.4",
+              options: [{ id: "serviceTier", value: "fast" }],
+            };
+            yield* settings.updateSettings({ defaultModelSelection: fastDefault });
+            const exact = yield* service.createThreads(scope, {
+              threads: [{ prompt: "Fast, with no effort set." }],
+              clientRequestId: "exact-default",
+            });
+            const exactThread = yield* orchestrator.getThreadProjection(exact.threads[0]!.threadId);
+            assert.deepEqual(exactThread.thread.modelSelection, fastDefault);
+            // A default saved with no options starts with none, not with the caller's effort.
+            yield* settings.updateSettings({
+              defaultModelSelection: { instanceId: codexInstanceId, model: "gpt-5.4" },
+            });
+            const bare = yield* service.createThreads(scope, {
+              threads: [{ prompt: "Default effort." }],
+              clientRequestId: "bare-default",
+            });
+            const bareThread = yield* orchestrator.getThreadProjection(bare.threads[0]!.threadId);
+            assert.deepEqual(bareThread.thread.modelSelection, {
+              instanceId: codexInstanceId,
+              model: "gpt-5.4",
+              options: [],
+            });
+            // Naming an instance keeps the caller's selection there; only a call with no target takes the default.
+            const named = yield* service.createThreads(scope, {
+              threads: [{ target: { providerInstanceId: codexInstanceId }, prompt: "Stay put." }],
+              clientRequestId: "instance-only",
+            });
+            const namedThread = yield* orchestrator.getThreadProjection(named.threads[0]!.threadId);
+            assert.deepEqual(namedThread.thread.modelSelection, callerSelection);
+            yield* orchestrator.dispatch({
+              type: "thread.model-selection.set",
+              commandId: CommandId.make("parent:effort-reset"),
+              threadId: parentThreadId,
+              modelSelection: { instanceId: codexInstanceId, model: "gpt-5.4" },
+            });
           }
 
           yield* settings.updateSettings({
