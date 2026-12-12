@@ -542,7 +542,7 @@ export const ComposerModel = Schema.Struct({
   reattach: Schema.Array(StoredDraftFile),
   /** Attachments that are an annotation's screenshot, by id: no tile and no reference. */
   screenshots: Schema.Record(Schema.String, Schema.String),
-  /** Byte keys of the draft's images, by attachment id, so a repeat is dropped. */
+  /** Byte keys of the draft's images and files, by attachment id, so a repeat is dropped. */
   imageKeys: Schema.Record(Schema.String, Schema.String),
   uploadError: Schema.NullOr(Schema.String),
   /** A send key waiting for the editor to answer with the text it shows (`seq` matches). */

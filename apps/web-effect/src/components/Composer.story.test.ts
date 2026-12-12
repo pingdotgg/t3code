@@ -2585,6 +2585,81 @@ describe("pasting copied context", () => {
     });
   });
 
+  it("a re-pasted file with the held file's bytes points its chip at the held one, as apps/web (#52922)", () => {
+    const heldFile = {
+      type: "file" as const,
+      id: ChatAttachmentId.make("att-notes"),
+      name: "notes.txt",
+      mimeType: "text/plain",
+      sizeBytes: 5,
+    };
+    const chip = (id: string) =>
+      formatComposerContextReference({
+        kind: "file",
+        contextId: ComposerContextId.make(id),
+        label: "notes.txt",
+      });
+    const s = Story.start(ComposerNoDeps, props)
+      .shared(DraftReviewComments, [])
+      .shared(CodexFeedbackSubmissions, [])
+      .shared(HeldSendFailures, [])
+      .shared(DraftUploads, {})
+      .given((model) => ({
+        ...model,
+        attachments: [heldFile],
+        imageKeys: { "att-notes": "notes-bytes" },
+        draft: `See ${chip("file_same")} and ${chip("file_edit")}`,
+      }))
+      .loaded("catalog", MEMORY_COMPOSER_CATALOG);
+    const settle = () => {
+      for (const pending of s.current.pending) s.keepPending(pending.command);
+    };
+    settle();
+    s.keepPending("settings").keepPending("notices");
+    for (const contextId of ["file_same", "file_edit"]) {
+      s.send(
+        ComposerMessage.ReceivedPastedAttachment({
+          contextId,
+          annotation: null,
+          file: new File(["hello"], "notes.txt", { type: "text/plain" }),
+        }),
+      );
+      settle();
+    }
+    const [same, edit] = s.current.model.pending;
+    assert.isDefined(same);
+    assert.isDefined(edit);
+    s.send(
+      ComposerMessage.SucceededUploadFile({
+        attachment: { ...heldFile, id: ChatAttachmentId.make("att-same") },
+        previewUrl: null,
+        pendingId: same.id,
+        dedupKey: "notes-bytes",
+      }),
+    );
+    settle();
+    s.send(
+      ComposerMessage.SucceededUploadFile({
+        attachment: { ...heldFile, id: ChatAttachmentId.make("att-edit") },
+        previewUrl: null,
+        pendingId: edit.id,
+        dedupKey: "edited-bytes",
+      }),
+    );
+    settle();
+    assert.deepStrictEqual(
+      s.current.model.attachments.map((attachment) => attachment.id),
+      ["att-notes", "att-edit"],
+    );
+    assert.deepStrictEqual(
+      collectComposerContextReferences(s.current.model.draft).map((ref) => ref.contextId),
+      [
+        toKindScopedComposerContextId("file", "att-notes"),
+        toKindScopedComposerContextId("file", "att-edit"),
+      ],
+    );
+  });
+
   it("a re-pasted image's chip points at the copy the draft holds, as apps/web (#52456)", () => {
     const s = pasted({ holdsImage: true });
     for (const pending of s.current.pending) s.keepPending(pending.command);

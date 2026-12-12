@@ -557,13 +557,19 @@ class UploadFile extends Command.Service<UploadFile>()("t3/ComposerUploadFile", 
               })),
               Effect.flatMap((attachment) =>
                 attachment.type !== "image"
-                  ? Effect.succeed(
-                      ComposerMessage.SucceededUploadFile({
-                        attachment,
-                        previewUrl: null,
-                        ...(snapShotId === undefined ? {} : { snapShotId }),
-                        ...(pendingId === undefined ? {} : { pendingId }),
-                      }),
+                  ? // apps/web compares a re-pasted file's bytes with the one the draft holds.
+                    HtmlFiles.readAsBytes(file).pipe(
+                      Effect.map((bytes) => imageDedupKey(file, bytes)),
+                      Effect.orElseSucceed(() => null),
+                      Effect.map((dedupKey) =>
+                        ComposerMessage.SucceededUploadFile({
+                          attachment,
+                          previewUrl: null,
+                          ...(snapShotId === undefined ? {} : { snapShotId }),
+                          ...(pendingId === undefined ? {} : { pendingId }),
+                          ...(dedupKey === null ? {} : { dedupKey }),
+                        }),
+                      ),
                     )
                   : Effect.all([
                       HtmlFiles.readAsBytes(file).pipe(
@@ -6019,7 +6025,8 @@ const flushPending = (
     }),
   );
   const duplicates: Array<string> = [];
-  // apps/web points a re-pasted image's chip at the image the draft holds, so both chips work.
+  // apps/web points a re-pasted image's or file's chip at the one the draft holds, so both
+  // chips work; a same-size edit has other bytes and lands as its own copy.
   const repoint = new Map<string, string>();
   for (const entry of pending) {
     if (entry.status === "failed") continue;
@@ -8476,7 +8483,7 @@ export const ComposerNoDeps = ComposerDef.make({
             messagesFor($.reads.i18n.locale),
             [file],
             // apps/web compares a pasted file's bytes with a held one of its name, type and
-            // size; a held upload keeps no bytes here, so the paste keeps its own copy.
+            // size: it uploads, and lands as a repeat of the held one when the bytes match.
             annotation === null
               ? { replaces: [[contextId]], allowDuplicates: true }
               : { annotation, allowDuplicates: true },
