@@ -17,6 +17,8 @@ import {
   PreviewAutomationNavigateInput,
   PreviewAutomationWaitForInput,
   OrchestratorMcpFailure,
+  type PreviewAutomationAction,
+  type PreviewAutomationActBatchStep,
   type PreviewAutomationCompactSnapshot,
   type ToolActivityIcon,
   type ThreadId,
@@ -539,6 +541,100 @@ const resolveExternalNavigateInput = Effect.fn("PreviewToolkit.resolveExternalNa
   },
 );
 
+const invalidAction = (cause: Schema.SchemaError) =>
+  new OrchestratorMcpFailure({ code: "invalid_request", message: cause.message });
+
+const invokeAction = Effect.fnUntraced(function* (
+  action: PreviewAutomationAction,
+  input: Omit<PreviewAutomationActBatchStep, "action"> & {
+    readonly tabId?: PreviewTabId | undefined;
+  },
+) {
+  // The flat schema offers modifiers to every action; decoding would silently drop them.
+  if (
+    input.modifiers !== undefined &&
+    !("modifiers" in PreviewAutomationActInputs[action].fields)
+  ) {
+    return yield* new OrchestratorMcpFailure({
+      code: "invalid_request",
+      message: `${action} does not take modifiers; only press does.`,
+    });
+  }
+  const decoded = yield* decodeActInput[action](input).pipe(Effect.mapError(invalidAction));
+  const timeoutMs = "timeoutMs" in decoded ? decoded.timeoutMs : undefined;
+  return yield* invokeTargeted<Record<string, unknown>>(
+    action,
+    decoded,
+    timeoutMs ?? (action === "handoff" ? 300_000 : undefined),
+  );
+});
+
+const runBatchStep = Effect.fnUntraced(function* (
+  { action, ...fields }: PreviewAutomationActBatchStep,
+  tabId: PreviewTabId | undefined,
+  index: number,
+) {
+  const input = { ...fields, ...(tabId === undefined ? {} : { tabId }) };
+  switch (action) {
+    case "navigate": {
+      const decoded = yield* decodeNavigateInput(input).pipe(Effect.mapError(invalidAction));
+      const target = yield* resolveExternalNavigateInput(decoded);
+      const { toolIcon } = yield* invokeTargeted<PreviewAutomationStatus>(
+        "navigate",
+        target,
+        target.timeoutMs,
+      );
+      return { toolIcon };
+    }
+    case "waitFor": {
+      const decoded = yield* decodeWaitForInput(input).pipe(Effect.mapError(invalidAction));
+      const { toolIcon } = yield* invokeTargeted<object>("waitFor", decoded, decoded.timeoutMs);
+      return { toolIcon };
+    }
+    case "evaluate": {
+      const { tabId: target, ...body } = yield* decodeEvaluateInput(input).pipe(
+        Effect.mapError(invalidAction),
+      );
+      const { result, toolIcon } = yield* invoke<unknown>("evaluate", body, undefined, target);
+      return { toolIcon, entry: { index, action, value: boundEvaluateValue(result) } };
+    }
+    default: {
+      const result = yield* invokeAction(action, input);
+      const { toolIcon } = result;
+      if (action === "select") {
+        const selectedValues = result.selected ?? result.selectedValues;
+        if (selectedValues !== undefined)
+          return { toolIcon, entry: { index, action, selectedValues } };
+      }
+      if (action === "handoff") {
+        return {
+          toolIcon,
+          entry: { index, action, ...result },
+          paused: result.handedOff === true && result.resumed !== true,
+        };
+      }
+      return { toolIcon };
+    }
+  }
+});
+
+const finishAct = Effect.fnUntraced(function* (
+  tabId: PreviewTabId | undefined,
+  snapshot: boolean | undefined,
+  close: boolean | undefined,
+) {
+  const compact = snapshot ? yield* captureCompactSnapshot(tabId) : undefined;
+  const closed =
+    close &&
+    (yield* invokeTargeted<object>("close", tabId === undefined ? {} : { tabId }).pipe(
+      Effect.isSuccess,
+    ));
+  return {
+    ...(compact ? { snapshot: compact } : {}),
+    ...(closed ? { closed: true } : {}),
+  };
+});
+
 const UploadedRecordingArtifact = Schema.Struct({
   ...PreviewAutomationRecordingArtifact.fields,
   uploadedAttachmentId: Schema.optional(Schema.String),
@@ -892,220 +988,54 @@ const handlers = {
   }),
   preview_act: McpToolAccess.actsAsCaller(({ action, actions, snapshot, close, ...input }) =>
     Effect.gen(function* () {
-      if (actions !== undefined) {
-        const tabId = input.tabId;
-        const results: Array<unknown> = [];
-        let toolIcon: ToolActivityIcon | undefined;
-
-        for (let index = 0; index < actions.length; index += 1) {
-          const step = actions[index]!;
-          const { action: stepAction, ...stepRest } = step;
-          const stepInput = {
-            ...stepRest,
-            ...(tabId !== undefined ? { tabId } : {}),
-          };
-
-          const execStep = Effect.gen(function* () {
-            if (stepAction === "navigate") {
-              const decoded = yield* decodeNavigateInput(stepInput).pipe(
-                Effect.mapError(
-                  (cause) =>
-                    new OrchestratorMcpFailure({
-                      code: "invalid_request",
-                      message: cause.message,
-                    }),
-                ),
-              );
-              const nextNav = yield* resolveExternalNavigateInput(decoded);
-              const navRes = yield* invokeTargeted<PreviewAutomationStatus>(
-                "navigate",
-                nextNav,
-                nextNav.timeoutMs,
-              );
-              if (navRes && "toolIcon" in navRes && navRes.toolIcon) {
-                toolIcon = navRes.toolIcon as ToolActivityIcon;
-              }
-              return { kind: "ok" as const };
-            }
-
-            if (stepAction === "waitFor") {
-              const decoded = yield* decodeWaitForInput(stepInput).pipe(
-                Effect.mapError(
-                  (cause) =>
-                    new OrchestratorMcpFailure({
-                      code: "invalid_request",
-                      message: cause.message,
-                    }),
-                ),
-              );
-              const waitRes = yield* invokeTargeted<object>("waitFor", decoded, decoded.timeoutMs);
-              if (waitRes && "toolIcon" in waitRes && waitRes.toolIcon) {
-                toolIcon = waitRes.toolIcon as ToolActivityIcon;
-              }
-              return { kind: "ok" as const };
-            }
-
-            if (stepAction === "evaluate") {
-              const decoded = yield* decodeEvaluateInput(stepInput).pipe(
-                Effect.mapError(
-                  (cause) =>
-                    new OrchestratorMcpFailure({
-                      code: "invalid_request",
-                      message: cause.message,
-                    }),
-                ),
-              );
-              const { tabId: evalTabId, ...evalBody } = decoded;
-              const evalRes = yield* invoke<unknown>("evaluate", evalBody, undefined, evalTabId);
-              if (evalRes.toolIcon) toolIcon = evalRes.toolIcon;
-              results.push({
-                index,
-                action: "evaluate",
-                value: boundEvaluateValue(evalRes.result),
-              });
-              return { kind: "ok" as const };
-            }
-
-            if (
-              stepInput.modifiers !== undefined &&
-              !("modifiers" in PreviewAutomationActInputs[stepAction].fields)
-            ) {
-              return yield* new OrchestratorMcpFailure({
-                code: "invalid_request",
-                message: `${stepAction} does not take modifiers; only press does.`,
-              });
-            }
-            const decoded = yield* decodeActInput[stepAction](stepInput).pipe(
-              Effect.mapError(
-                (cause) =>
-                  new OrchestratorMcpFailure({
-                    code: "invalid_request",
-                    message: cause.message,
-                  }),
-              ),
-            );
-            const stepRes = yield* invokeTargeted<Record<string, unknown>>(
-              stepAction,
-              decoded,
-              "timeoutMs" in decoded && decoded.timeoutMs !== undefined
-                ? decoded.timeoutMs
-                : stepAction === "handoff"
-                  ? 300_000
-                  : undefined,
-            );
-            if (typeof stepRes.toolIcon === "string") {
-              toolIcon = stepRes.toolIcon as ToolActivityIcon;
-            }
-            if (stepAction === "select" && "selectedValues" in stepRes) {
-              results.push({
-                index,
-                action: "select",
-                selectedValues: stepRes.selectedValues,
-              });
-            } else if (stepAction === "handoff") {
-              results.push({ index, action: "handoff", ...stepRes });
-              if (stepRes.handedOff === true && stepRes.resumed !== true) {
-                return { kind: "handoff-paused" as const };
-              }
-            }
-            return { kind: "ok" as const };
-          });
-
-          const outcome = yield* Effect.result(execStep);
-          if (Result.isFailure(outcome)) {
-            const err = outcome.failure;
-            const errMsg =
-              "message" in err && typeof err.message === "string" ? err.message : String(err);
-            const snap = snapshot === true ? yield* captureCompactSnapshot(tabId) : undefined;
-            return {
-              ok: false,
-              completedCount: index,
-              failedIndex: index,
-              failedAction: stepAction,
-              error: errMsg,
-              ...(results.length > 0 ? { results } : {}),
-              ...(snap !== undefined ? { snapshot: snap } : {}),
-              ...(toolIcon ? { toolIcon } : {}),
-            };
-          }
-          if (outcome.success.kind === "handoff-paused") {
-            return {
-              ok: false,
-              completedCount: index + 1,
-              failedIndex: index,
-              failedAction: "handoff",
-              error: "Paused for user handoff.",
-              ...(results.length > 0 ? { results } : {}),
-              ...(toolIcon ? { toolIcon } : {}),
-            };
-          }
-        }
-
-        const snap = snapshot === true ? yield* captureCompactSnapshot(tabId) : undefined;
-        const closed =
-          close === true
-            ? yield* invokeTargeted<object>("close", tabId !== undefined ? { tabId } : {}).pipe(
-                Effect.as(true),
-                Effect.orElseSucceed(() => false),
-              )
-            : false;
-        return {
-          ok: true,
-          completedCount: actions.length,
-          ...(results.length > 0 ? { results } : {}),
-          ...(snap !== undefined ? { snapshot: snap } : {}),
-          ...(closed ? { closed: true } : {}),
-          ...(toolIcon ? { toolIcon } : {}),
-        };
+      const { tabId } = input;
+      if (action !== undefined) {
+        const result = yield* invokeAction(action, input);
+        return { ...result, ...(yield* finishAct(tabId, snapshot, close)) };
       }
-
-      if (action === undefined) {
+      if (!actions) {
         return yield* new OrchestratorMcpFailure({
           code: "invalid_request",
           message: "Provide either `action` or `actions`.",
         });
       }
 
-      // The flat schema offers modifiers to every action; decoding would silently drop them.
-      if (
-        input.modifiers !== undefined &&
-        !("modifiers" in PreviewAutomationActInputs[action].fields)
-      ) {
-        return yield* new OrchestratorMcpFailure({
-          code: "invalid_request",
-          message: `${action} does not take modifiers; only press does.`,
-        });
+      const results: unknown[] = [];
+      let toolIcon: ToolActivityIcon | undefined;
+      const progress = (completedCount: number) => ({
+        completedCount,
+        ...(results.length > 0 ? { results } : {}),
+        ...(toolIcon ? { toolIcon } : {}),
+      });
+      for (const [index, step] of actions.entries()) {
+        const outcome = yield* Effect.result(runBatchStep(step, tabId, index));
+        if (Result.isFailure(outcome)) {
+          return {
+            ok: false,
+            ...progress(index),
+            failedIndex: index,
+            failedAction: step.action,
+            error: outcome.failure.message,
+            ...(yield* finishAct(tabId, snapshot, false)),
+          };
+        }
+        const value = outcome.success;
+        toolIcon = value.toolIcon ?? toolIcon;
+        if ("entry" in value) results.push(value.entry);
+        if ("paused" in value && value.paused) {
+          return {
+            ok: false,
+            ...progress(index + 1),
+            failedIndex: index,
+            failedAction: step.action,
+            error: "Paused for user handoff.",
+          };
+        }
       }
-      const decoded = yield* decodeActInput[action](input).pipe(
-        Effect.mapError(
-          (cause) =>
-            new OrchestratorMcpFailure({ code: "invalid_request", message: cause.message }),
-        ),
-      );
-      const result = yield* invokeTargeted<object>(
-        action,
-        decoded,
-        "timeoutMs" in decoded && decoded.timeoutMs !== undefined
-          ? decoded.timeoutMs
-          : action === "handoff"
-            ? 300_000
-            : undefined,
-      );
-      const snap = snapshot === true ? yield* captureCompactSnapshot(input.tabId) : undefined;
-      const closed =
-        close === true
-          ? yield* invokeTargeted<object>(
-              "close",
-              input.tabId !== undefined ? { tabId: input.tabId } : {},
-            ).pipe(
-              Effect.as(true),
-              Effect.orElseSucceed(() => false),
-            )
-          : false;
       return {
-        ...result,
-        ...(snap !== undefined ? { snapshot: snap } : {}),
-        ...(closed ? { closed: true } : {}),
+        ok: true,
+        ...progress(actions.length),
+        ...(yield* finishAct(tabId, snapshot, close)),
       };
     }),
   ),

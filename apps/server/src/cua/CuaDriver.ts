@@ -508,7 +508,7 @@ export const makeStandaloneHostFactory = Effect.fn("CuaDriver.standaloneHostFact
         catch: (cause) => new CuaDriverHostCreateError({ binaryPath, cause }),
       });
       occupied = true;
-      // @effect-diagnostics-next-line abortControllerInEffect:off - Stopping the host aborts its start and exit monitor independently of the starting fiber.
+      // oxlint-disable-next-line effecttsgo/abort-controller-in-effect -- Stopping the host aborts its start and exit monitor independently of the starting fiber.
       const abort = new AbortController();
       let starting: Promise<EmbeddedDriverConnection> | undefined;
       let monitoring: Promise<unknown> | undefined;

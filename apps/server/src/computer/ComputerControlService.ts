@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- persistent xdotool stdin pipe for sub-millisecond Linux X11 human input.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- persistent xdotool stdin pipe for sub-millisecond Linux X11 human input.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeModule from "node:module";
 import * as NodeZlib from "node:zlib";
@@ -1199,14 +1199,13 @@ const make = Effect.fn("ComputerControlService.make")(function* (
         }).pipe(
           Effect.timeoutOption(SDK_CALL_TIMEOUT),
           Effect.flatMap((option) =>
-            Effect.fromOption(option).pipe(
-              Effect.mapError(
-                () =>
-                  new ComputerControlError({
-                    code: "timeout",
-                    detail: "Cua Driver operation timed out.",
-                  }),
-              ),
+            Effect.fromOption(
+              option,
+              () =>
+                new ComputerControlError({
+                  code: "timeout",
+                  detail: "Cua Driver operation timed out.",
+                }),
             ),
           ),
           Effect.result,
@@ -1396,6 +1395,7 @@ const make = Effect.fn("ComputerControlService.make")(function* (
       },
     ): Effect.fn.Return<ComputerWindow | undefined, ComputerControlError> {
       const liveWindows = yield* listLiveWindowsOrFail().pipe(
+        Effect.tapError((cause) => Effect.logDebug("Live window verification failed", cause)),
         Effect.mapError(
           () =>
             new ComputerControlError({

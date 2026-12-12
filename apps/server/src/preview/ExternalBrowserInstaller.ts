@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Uses node:zlib/node:os/node:child_process for zero-dependency ZIP assembly and local extension install.
+// oxlint-disable effecttsgo/node-builtin-import -- Uses node:zlib/node:os/node:child_process for zero-dependency ZIP assembly and local extension install.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeOS from "node:os";
 import * as NodeURL from "node:url";

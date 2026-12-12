@@ -16,7 +16,8 @@ import {
   launchInPageAnnotator,
   type ExtensionAnnotationDraft,
 } from "./annotator.ts";
-import { CdpEngine, type CdpEngineCallbacks } from "./cdpEngine.ts";
+import type { EngineCallbacks } from "./browserTabEngine.ts";
+import { CdpEngine } from "./cdpEngine.ts";
 import { DomEngine } from "./domEngine.ts";
 import {
   getConnectSnapshot,
@@ -195,7 +196,7 @@ const pushStateToEnvironment = (environmentId: string): void => {
   updateBadge();
 };
 
-const engineCallbacks: CdpEngineCallbacks = {
+const engineCallbacks: EngineCallbacks = {
   getBlockedOrigins,
   getEnvPolicy: (environmentId) => {
     const rt = envRuntimes.get(environmentId);
@@ -754,7 +755,7 @@ const queryActiveBrowserTab = async (explicitTabId?: number): Promise<chrome.tab
 };
 
 // Register all WebExtension listeners synchronously at the top level of the MV3 background script.
-if (hasCdpDebugger) {
+if (engine instanceof CdpEngine) {
   chrome.debugger.onEvent.addListener((source, method, params) => {
     engine.handleDebuggerEvent(source, method, (params ?? {}) as Record<string, unknown>);
   });

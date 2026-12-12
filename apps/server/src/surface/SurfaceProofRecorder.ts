@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Uses Node fs/child_process for ffmpeg MP4 encoding in scoped temp dirs.
+// oxlint-disable effecttsgo/node-builtin-import -- Uses Node fs/child_process for ffmpeg MP4 encoding in scoped temp dirs.
 import {
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   SURFACE_MEDIA_ENVELOPE_HEADER_BYTES,

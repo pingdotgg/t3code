@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Creates an executable fake ffmpeg shim in a temp dir so CI tests do not require libx264.
+// oxlint-disable effecttsgo/node-builtin-import -- Creates an executable fake ffmpeg shim in a temp dir so CI tests do not require libx264.
 import { describe, expect, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ThreadId } from "@t3tools/contracts";

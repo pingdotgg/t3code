@@ -1,4 +1,10 @@
 import {
+  BrowserTabEngine,
+  type EngineTab,
+  type EngineRequest,
+  type EngineResponse,
+} from "./browserTabEngine.ts";
+import {
   buildPreviewAnnotationPayload,
   cropPngBase64ToDataUrl,
   launchInPageAnnotator,
@@ -10,12 +16,10 @@ import {
   downscaleImageBase64,
   findTargetWindowId,
   FOCUS_CREDENTIAL_FIELD_EXPRESSION,
-  getTabStorageArea,
   isOriginAllowedByLists,
   makeOpError,
   MAX_SCREENSHOT_WIDTH,
   MAX_SNAPSHOT_CHARS,
-  OWNED_TABS_SESSION_KEY,
   sanitizeDataUrls,
   SHARED_HANDOVER_THREAD_ID,
   type AuthFormState,
@@ -26,7 +30,6 @@ import {
   buildHudVisibilityExpression,
   HUD_BINDING_NAME,
   HUD_WORLD_NAME,
-  type HudHistoryEntry,
   type HudRect,
   type HudUpdate,
 } from "./hud.ts";
@@ -36,63 +39,13 @@ import {
   parseNavigableOrigin,
   syncTabLoopbackBlockRule,
 } from "./security.ts";
-import { type OwnedTabRecord, type PendingOriginApprovalRecord } from "./types.ts";
+import { type OwnedTabRecord } from "./types.ts";
 
 const DIAGNOSTIC_LIMIT = 200;
 const CURSOR_ACTIVE_MS = 700;
-const CURSOR_GLIDE_STEPS = 8;
-const CURSOR_GLIDE_STEP_MS = 18;
 const SCREENCAST_MIN_ACK_MS = 200; // ≤5 fps cap for relay/T3 Connect wire budget
 const IDLE_DETACH_MS = 90_000;
 const POPUP_ADOPT_WINDOW_MS = 1_500;
-
-export interface ExternalPointerPayload {
-  readonly environmentId: string;
-  readonly threadId: string;
-  readonly tabId: string;
-  readonly phase: "move" | "click";
-  readonly x: number;
-  readonly y: number;
-  readonly viewportWidth: number;
-  readonly viewportHeight: number;
-  readonly targetLabel?: string;
-}
-
-export interface ExternalFramePayload {
-  readonly environmentId: string;
-  readonly threadId: string;
-  readonly tabId: string;
-  readonly dataBase64: string;
-  readonly width: number;
-  readonly height: number;
-  readonly viewportWidth: number;
-  readonly viewportHeight: number;
-  readonly stale?: boolean;
-}
-
-export interface CdpEngineCallbacks {
-  readonly getBlockedOrigins: () => ReadonlySet<string>;
-  readonly getEnvPolicy: (environmentId: string) => {
-    readonly envLabel: string;
-    readonly loopbackShared: boolean;
-    readonly allowedOrigins: ReadonlySet<string>;
-    readonly allowAllOrigins: boolean;
-    readonly paused: boolean;
-    readonly incognito: boolean;
-  };
-  readonly addAlwaysAllowedOrigin: (environmentId: string, origin: string) => Promise<void>;
-  readonly onStateChanged: (environmentId: string) => void;
-  readonly onPointer: (payload: ExternalPointerPayload) => void;
-  readonly onFrame: (payload: ExternalFramePayload) => void;
-  readonly onAnnotation: (payload: {
-    readonly environmentId: string;
-    readonly threadId: string | null;
-    readonly tabId: string | null;
-    readonly annotation: ReturnType<typeof buildPreviewAnnotationPayload>;
-    readonly submission: "attach" | "send";
-  }) => void;
-  readonly onProfilePausedByUser: () => void;
-}
 
 interface RefTarget {
   readonly backendDOMNodeId: number;
@@ -107,8 +60,7 @@ interface PendingDialogState {
   readonly defaultValue: string;
 }
 
-interface TabRuntime {
-  record: OwnedTabRecord;
+interface TabRuntime extends EngineTab {
   attached: boolean;
   attachPromise: Promise<void> | null;
   activeOps: number;
@@ -123,12 +75,8 @@ interface TabRuntime {
   queue: Promise<unknown>;
   topFrameId: string;
   loaderId: string;
-  loading: boolean;
   hudWorldId: number | null;
   pendingDialog: PendingDialogState | null;
-  assignedGroupId: number | null;
-  suppressGroupDetachUntilMs: number;
-  generation: number;
   refs: Map<string, RefTarget>;
   consoleEntries: Array<{ level: string; text: string; timestamp: string }>;
   networkEntries: Array<{
@@ -147,10 +95,6 @@ interface TabRuntime {
   handoffWaiter: {
     readonly resolve: (outcome: "user-hand-back" | "auto-login-detected" | "cancelled") => void;
   } | null;
-  autoAllowOrigins: boolean;
-  lastCursor: { x: number; y: number } | null;
-  hudNonce: string;
-  recentActions: Array<HudHistoryEntry>;
 }
 
 const HIGHLIGHT_CONFIG = {
@@ -162,9 +106,6 @@ const HIGHLIGHT_CONFIG = {
   paddingColor: { r: 68, g: 114, b: 255, a: 0.06 },
   borderColor: { r: 68, g: 114, b: 255, a: 0.92 },
 };
-
-const POINTER_QUAD_COLOR = { r: 68, g: 114, b: 255, a: 0.98 };
-const POINTER_QUAD_OUTLINE = { r: 255, g: 255, b: 255, a: 0.98 };
 
 const MAC_EDIT_COMMANDS: Record<string, string> = {
   a: "selectAll",
@@ -306,37 +247,7 @@ const LANDMARK_ROLES = new Set([
   "StaticText",
 ]);
 
-export class CdpEngine {
-  private readonly callbacks: CdpEngineCallbacks;
-  private readonly tabsByExternalId = new Map<string, TabRuntime>();
-  private readonly tabsByChromeId = new Map<number, TabRuntime>();
-  private readonly approvals = new Map<string, PendingOriginApprovalRecord>();
-  private readonly refNamespace = crypto.randomUUID().slice(0, 6);
-  private snapshotCounter = 0;
-  private platformOs: string = "linux";
-
-  private readonly activeTabByWindow = new Map<number, { current: number; previous?: number }>();
-
-  constructor(callbacks: CdpEngineCallbacks) {
-    this.callbacks = callbacks;
-    void chrome.runtime
-      .getPlatformInfo()
-      .then((info) => {
-        this.platformOs = info.os;
-      })
-      .catch(() => {});
-  }
-
-  handleChromeTabActivated(tabId: number, windowId: number): void {
-    const entry = this.activeTabByWindow.get(windowId);
-    if (entry?.current !== tabId) {
-      this.activeTabByWindow.set(windowId, {
-        current: tabId,
-        ...(entry ? { previous: entry.current } : {}),
-      });
-    }
-  }
-
+export class CdpEngine extends BrowserTabEngine<TabRuntime> {
   handleChromeTabGroupChanged(chromeTabId: number, newGroupId: number): void {
     const rt = this.tabsByChromeId.get(chromeTabId);
     if (!rt) return;
@@ -416,38 +327,7 @@ export class CdpEngine {
     }
   }
 
-  private getTabStorage(): chrome.storage.StorageArea {
-    return getTabStorageArea();
-  }
-
-  async restoreFromSession(): Promise<void> {
-    const stored = (await this.getTabStorage().get(OWNED_TABS_SESSION_KEY))[
-      OWNED_TABS_SESSION_KEY
-    ] as ReadonlyArray<OwnedTabRecord> | undefined;
-    if (!Array.isArray(stored)) return;
-    for (const record of stored) {
-      const exists = await chrome.tabs.get(record.chromeTabId).catch(() => null);
-      if (!exists) continue;
-      const refreshed: OwnedTabRecord = {
-        ...record,
-        url: exists.url ?? record.url,
-        title: exists.title ?? record.title,
-      };
-      const runtime = this.createRuntime(refreshed);
-      this.tabsByExternalId.set(refreshed.externalTabId, runtime);
-      this.tabsByChromeId.set(refreshed.chromeTabId, runtime);
-    }
-    await this.persistOwnedTabs();
-  }
-
-  private async persistOwnedTabs(): Promise<void> {
-    const records = Array.from(this.tabsByExternalId.values(), (rt) => rt.record);
-    await this.getTabStorage()
-      .set({ [OWNED_TABS_SESSION_KEY]: records })
-      .catch(() => {});
-  }
-
-  private createRuntime(record: OwnedTabRecord): TabRuntime {
+  protected createRuntime(record: OwnedTabRecord): TabRuntime {
     return {
       record,
       attached: false,
@@ -477,92 +357,9 @@ export class CdpEngine {
       pendingApprovalWaiters: new Map(),
       handoffWaiter: null,
       autoAllowOrigins: false,
-      lastCursor: null,
       hudNonce: crypto.randomUUID(),
       recentActions: [],
     };
-  }
-
-  listTabs(environmentId?: string): Array<OwnedTabRecord> {
-    const out: Array<OwnedTabRecord> = [];
-    for (const rt of this.tabsByExternalId.values()) {
-      if (environmentId && rt.record.environmentId !== environmentId) continue;
-      out.push(rt.record);
-    }
-    return out;
-  }
-
-  listPendingApprovals(environmentId?: string): Array<PendingOriginApprovalRecord> {
-    const out: Array<PendingOriginApprovalRecord> = [];
-    for (const approval of this.approvals.values()) {
-      if (environmentId && approval.environmentId !== environmentId) continue;
-      out.push(approval);
-    }
-    return out;
-  }
-
-  hasActiveWork(): boolean {
-    for (const rt of this.tabsByExternalId.values()) {
-      if (rt.attached || rt.activeOps > 0 || rt.screencastEnabled) return true;
-    }
-    return false;
-  }
-
-  private async findTargetWindowId(incognito: boolean): Promise<number | undefined> {
-    return findTargetWindowId(incognito);
-  }
-
-  private async findExistingGroupId(
-    windowId: number,
-    paused: boolean,
-    excludeTab: TabRuntime,
-  ): Promise<number | undefined> {
-    for (const rt of this.tabsByExternalId.values()) {
-      if (rt === excludeTab || rt.record.windowId !== windowId || rt.record.paused !== paused)
-        continue;
-      try {
-        const tab = await chrome.tabs.get(rt.record.chromeTabId);
-        if (typeof tab.groupId === "number" && tab.groupId >= 0) {
-          return tab.groupId;
-        }
-      } catch {
-        // ignore stale tab
-      }
-    }
-    return undefined;
-  }
-
-  private async syncTabGroupVisual(rt: TabRuntime): Promise<void> {
-    if (!chrome.tabs.group) return;
-    // Chrome delivers tabs.onUpdated(groupId=-1) asynchronously when moving tabs between groups.
-    rt.suppressGroupDetachUntilMs = Date.now() + 1_200;
-    try {
-      const paused = rt.record.paused;
-      const existingGroupId = await this.findExistingGroupId(rt.record.windowId, paused, rt);
-      const groupId =
-        existingGroupId !== undefined
-          ? await chrome.tabs.group({
-              tabIds: [rt.record.chromeTabId],
-              groupId: existingGroupId,
-            })
-          : await chrome.tabs.group({ tabIds: [rt.record.chromeTabId] });
-      rt.assignedGroupId = typeof groupId === "number" && groupId >= 0 ? groupId : null;
-      if (chrome.tabGroups?.update) {
-        await chrome.tabGroups.update(groupId, {
-          title: paused ? "T3 · Yours" : "T3 Agent",
-          color: paused ? "yellow" : "blue",
-        });
-      }
-    } catch {
-      // Ignore on Chromium forks that disable or remap tabGroups.
-      rt.assignedGroupId = null;
-    } finally {
-      rt.suppressGroupDetachUntilMs = Date.now() + 1_200;
-    }
-  }
-
-  getTabByChromeId(chromeTabId: number): OwnedTabRecord | null {
-    return this.tabsByChromeId.get(chromeTabId)?.record ?? null;
   }
 
   async startAnnotationByChromeTabId(chromeTabId: number): Promise<boolean> {
@@ -676,8 +473,7 @@ export class CdpEngine {
       handedOverByUser: true,
     };
     const runtime = this.createRuntime(record);
-    this.tabsByExternalId.set(externalTabId, runtime);
-    this.tabsByChromeId.set(chromeTabId, runtime);
+    this.registerTab(runtime);
     await chrome.tabs.update(chromeTabId, { autoDiscardable: false }).catch(() => {});
     await this.syncTabGroupVisual(runtime);
     await syncTabLoopbackBlockRule(chromeTabId, !policy.loopbackShared);
@@ -751,8 +547,7 @@ export class CdpEngine {
       await detachDebugger(rt.record.chromeTabId);
     }
     await syncTabLoopbackBlockRule(rt.record.chromeTabId, false);
-    this.tabsByExternalId.delete(rt.record.externalTabId);
-    this.tabsByChromeId.delete(rt.record.chromeTabId);
+    this.forgetTab(rt);
     rt.suppressGroupDetachUntilMs = Date.now() + 1_200;
     rt.assignedGroupId = null;
     await chrome.tabs.ungroup?.([rt.record.chromeTabId]).catch(() => {});
@@ -777,7 +572,7 @@ export class CdpEngine {
   }): Promise<TabRuntime> {
     // Open agent tabs inside the user's active browser window (without stealing focus) rather than
     // spawning extra browser windows; fall back to creating one window only when none exists.
-    const targetWindowId = await this.findTargetWindowId(input.incognito);
+    const targetWindowId = await findTargetWindowId(input.incognito);
 
     let chromeTab: chrome.tabs.Tab;
     let windowId: number;
@@ -832,8 +627,7 @@ export class CdpEngine {
     };
     const runtime = this.createRuntime(record);
     runtime.autoAllowOrigins = input.autoAllowOrigins;
-    this.tabsByExternalId.set(externalTabId, runtime);
-    this.tabsByChromeId.set(chromeTab.id!, runtime);
+    this.registerTab(runtime);
     await chrome.tabs
       .update(chromeTab.id!, { autoDiscardable: false, muted: true })
       .catch(() => {});
@@ -1195,8 +989,7 @@ export class CdpEngine {
       await detachDebugger(rt.record.chromeTabId);
     }
     await syncTabLoopbackBlockRule(rt.record.chromeTabId, false);
-    this.tabsByExternalId.delete(rt.record.externalTabId);
-    this.tabsByChromeId.delete(rt.record.chromeTabId);
+    this.forgetTab(rt);
     await chrome.tabs.remove(rt.record.chromeTabId).catch(() => {});
     await this.persistOwnedTabs();
     this.callbacks.onStateChanged(rt.record.environmentId);
@@ -1235,8 +1028,7 @@ export class CdpEngine {
       waiter.resolve("cancelled");
     }
     void syncTabLoopbackBlockRule(chromeTabId, false);
-    this.tabsByExternalId.delete(rt.record.externalTabId);
-    this.tabsByChromeId.delete(chromeTabId);
+    this.forgetTab(rt);
     void this.persistOwnedTabs();
     this.callbacks.onStateChanged(rt.record.environmentId);
   }
@@ -1298,8 +1090,7 @@ export class CdpEngine {
     };
     const runtime = this.createRuntime(record);
     runtime.autoAllowOrigins = opener.autoAllowOrigins;
-    this.tabsByExternalId.set(externalTabId, runtime);
-    this.tabsByChromeId.set(tab.id, runtime);
+    this.registerTab(runtime);
     void chrome.tabs.update(tab.id, { autoDiscardable: false, muted: true }).catch(() => {});
     // Restore user's previous active tab if the agent popup stole focus in that window.
     if (tab.active) {
@@ -1615,29 +1406,8 @@ export class CdpEngine {
   }
 
   private async updateHud(rt: TabRuntime, update: HudUpdate): Promise<void> {
-    if (update.status) {
-      rt.record = { ...rt.record, lastAction: update.status };
-      const latest = rt.recentActions[0];
-      if (!latest || latest.text !== update.status) {
-        rt.recentActions.unshift({ text: update.status, atMs: Date.now() });
-        if (rt.recentActions.length > 6) rt.recentActions.length = 6;
-      } else {
-        rt.recentActions[0] = { text: update.status, atMs: Date.now() };
-      }
-    }
+    const enriched = this.hudUpdate(rt, update);
     if (!rt.attached) return;
-    const policy = this.callbacks.getEnvPolicy(rt.record.environmentId);
-    const enriched: HudUpdate = {
-      ...update,
-      meta: {
-        envLabel: policy.envLabel,
-        autoAllowOrigins: rt.autoAllowOrigins,
-        handedOverByUser: rt.record.handedOverByUser === true,
-        handoffReason: rt.record.handoffReason ?? null,
-        nonce: rt.hudNonce,
-        history: rt.recentActions,
-      },
-    };
     const contextId = await this.ensureHudWorld(rt);
     await sendCdp(
       rt.record.chromeTabId,
@@ -1695,57 +1465,6 @@ export class CdpEngine {
     }, CURSOR_ACTIVE_MS);
   }
 
-  private async highlightPointerQuad(rt: TabRuntime, x: number, y: number): Promise<void> {
-    if (rt.overlayClearTimer) clearTimeout(rt.overlayClearTimer);
-    // Crisp arrow pointer quad in CSS pixels (zero DOM injection).
-    const quad = [x, y, x + 15, y + 7, x + 8, y + 9, x + 5, y + 17];
-    await sendCdp(rt.record.chromeTabId, "Overlay.highlightQuad", {
-      quad,
-      color: POINTER_QUAD_COLOR,
-      outlineColor: POINTER_QUAD_OUTLINE,
-    }).catch(() => {});
-    rt.overlayClearTimer = setTimeout(() => {
-      rt.overlayClearTimer = null;
-      if (rt.attached) {
-        void sendCdp(rt.record.chromeTabId, "Overlay.hideHighlight").catch(() => {});
-      }
-    }, CURSOR_ACTIVE_MS);
-  }
-
-  private async glideCursorTo(rt: TabRuntime, targetX: number, targetY: number): Promise<void> {
-    if (rt.overlayClearTimer) clearTimeout(rt.overlayClearTimer);
-    const start = rt.lastCursor ?? {
-      x: Math.max(24, targetX - 96),
-      y: Math.max(24, targetY - 64),
-    };
-    const dx = targetX - start.x;
-    const dy = targetY - start.y;
-    const distance = Math.hypot(dx, dy);
-    const steps = distance < 24 ? 2 : CURSOR_GLIDE_STEPS;
-    for (let i = 1; i <= steps; i++) {
-      const t = i / steps;
-      const eased = 1 - (1 - t) ** 3;
-      const cx = start.x + dx * eased;
-      const cy = start.y + dy * eased;
-      const quad = [cx, cy, cx + 15, cy + 7, cx + 8, cy + 9, cx + 5, cy + 17];
-      await sendCdp(rt.record.chromeTabId, "Overlay.highlightQuad", {
-        quad,
-        color: POINTER_QUAD_COLOR,
-        outlineColor: POINTER_QUAD_OUTLINE,
-      }).catch(() => {});
-      if (i < steps) {
-        await new Promise((resolve) => setTimeout(resolve, CURSOR_GLIDE_STEP_MS));
-      }
-    }
-    rt.lastCursor = { x: targetX, y: targetY };
-    rt.overlayClearTimer = setTimeout(() => {
-      rt.overlayClearTimer = null;
-      if (rt.attached) {
-        void sendCdp(rt.record.chromeTabId, "Overlay.hideHighlight").catch(() => {});
-      }
-    }, CURSOR_ACTIVE_MS);
-  }
-
   private async getViewportMetrics(
     rt: TabRuntime,
   ): Promise<{ width: number; height: number; dpr: number }> {
@@ -1760,52 +1479,6 @@ export class CdpEngine {
       metrics?.cssLayoutViewport?.clientHeight ?? metrics?.cssVisualViewport?.clientHeight ?? 800,
     );
     return { width: Math.max(1, width), height: Math.max(1, height), dpr: 1 };
-  }
-
-  private resolveThreadTab(
-    environmentId: string,
-    threadId: string,
-    tabId?: string,
-    claimHandover = true,
-  ): TabRuntime | null {
-    if (tabId) {
-      const rt = this.tabsByExternalId.get(tabId);
-      if (!rt || rt.record.environmentId !== environmentId) return null;
-      if (rt.record.threadId === SHARED_HANDOVER_THREAD_ID) {
-        if (!claimHandover) return rt;
-        rt.record = { ...rt.record, threadId };
-        void this.persistOwnedTabs();
-        this.callbacks.onStateChanged(environmentId);
-        return rt;
-      }
-      if (rt.record.threadId !== threadId) return null;
-      return rt;
-    }
-    const owned = Array.from(this.tabsByExternalId.values()).filter(
-      (rt) => rt.record.environmentId === environmentId && rt.record.threadId === threadId,
-    );
-    if (owned.length === 1) return owned[0]!;
-    if (owned.length > 1) {
-      throw makeOpError(
-        "PreviewAutomationExecutionError",
-        `This thread owns ${owned.length} external browser tabs (${owned.map((t) => t.record.externalTabId).join(", ")}). Pass tabId explicitly.`,
-      );
-    }
-    // Adopt a tab the user explicitly handed over to this environment when the thread has none yet.
-    const shared = Array.from(this.tabsByExternalId.values()).find(
-      (rt) =>
-        rt.record.environmentId === environmentId &&
-        rt.record.threadId === SHARED_HANDOVER_THREAD_ID &&
-        !rt.record.paused,
-    );
-    if (shared) {
-      if (!claimHandover) return shared;
-      shared.record = { ...shared.record, threadId };
-      void this.persistOwnedTabs();
-      this.callbacks.onStateChanged(environmentId);
-      return shared;
-    }
-    return null;
   }
 
   private async resolveTargetPoint(
@@ -1952,31 +1625,7 @@ export class CdpEngine {
     return next;
   }
 
-  private async buildStatus(
-    environmentId: string,
-    threadId: string,
-    rt: TabRuntime | null,
-  ): Promise<Record<string, unknown>> {
-    const threadTabs = Array.from(this.tabsByExternalId.values()).filter(
-      (item) => item.record.environmentId === environmentId && item.record.threadId === threadId,
-    );
-    if (!rt) {
-      return {
-        available: true,
-        visible: false,
-        tabId: null,
-        url: null,
-        title: null,
-        loading: false,
-        tabs: threadTabs.map((item) => ({
-          tabId: item.record.externalTabId,
-          url: item.record.url,
-          owner: item.record.paused ? "human" : "agent",
-          ownedByCaller: !item.record.paused,
-          visible: item.record.visible,
-        })),
-      };
-    }
+  protected async refreshPage(rt: TabRuntime) {
     const viewport = rt.attached ? await this.getViewportMetrics(rt) : { width: 1280, height: 800 };
     const titleRes = rt.attached
       ? await sendCdp<{ result?: { value?: string } }>(
@@ -1992,26 +1641,8 @@ export class CdpEngine {
     const title = titleRes?.result?.value ?? rt.record.title ?? "";
     rt.record = { ...rt.record, title };
     return {
-      available: true,
-      visible: rt.record.visible,
-      tabId: rt.record.externalTabId,
-      url: rt.record.url,
-      title,
-      loading: rt.loading,
-      ...(rt.pendingDialog ? { dialog: rt.pendingDialog } : {}),
-      control: {
-        owner: rt.record.paused ? "human" : "agent",
-        ownedByCaller: !rt.record.paused,
-        generation: rt.generation,
-      },
       viewport: { width: viewport.width, height: viewport.height },
-      tabs: threadTabs.map((item) => ({
-        tabId: item.record.externalTabId,
-        url: item.record.url,
-        owner: item.record.paused ? "human" : "agent",
-        ownedByCaller: !item.record.paused,
-        visible: item.record.visible,
-      })),
+      ...(rt.pendingDialog ? { dialog: rt.pendingDialog } : {}),
     };
   }
 
@@ -2320,23 +1951,7 @@ export class CdpEngine {
     return { key: rawKey, modifierMask: mask, ...(commands ? { commands } : {}) };
   }
 
-  async executeRequest(input: {
-    readonly environmentId: string;
-    readonly request: {
-      readonly requestId: string;
-      readonly threadId: string;
-      readonly tabId?: string;
-      readonly agentSessionId?: string;
-      readonly autoAllowOrigins?: boolean;
-      readonly operation: string;
-      readonly input: Record<string, unknown>;
-      readonly timeoutMs: number;
-    };
-    readonly threadTitle?: string;
-  }): Promise<
-    | { readonly ok: true; readonly result: unknown; readonly url?: string }
-    | { readonly ok: false; readonly error: { _tag: string; message: string; detail?: unknown } }
-  > {
+  async executeRequest(input: EngineRequest): Promise<EngineResponse> {
     const { environmentId, request, threadTitle } = input;
     try {
       const op = request.operation;
@@ -2359,13 +1974,14 @@ export class CdpEngine {
             "humanControl",
           );
         }
-        const reuseExisting = request.input["reuseExistingTab"] !== false;
-        let rt = reuseExisting
-          ? this.resolveThreadTab(environmentId, request.threadId, request.tabId)
-          : null;
+        const existing =
+          request.input["reuseExistingTab"] !== false
+            ? this.resolveThreadTab(environmentId, request.threadId, request.tabId)
+            : null;
         const effectiveAutoAllow = policy.allowAllOrigins && request.autoAllowOrigins === true;
-        if (!rt) {
-          rt = await this.allocateTab({
+        const rt =
+          existing ??
+          (await this.allocateTab({
             environmentId,
             threadId: request.threadId,
             agentSessionId: request.agentSessionId ?? null,
@@ -2373,15 +1989,14 @@ export class CdpEngine {
             loopbackShared: policy.loopbackShared,
             autoAllowOrigins: effectiveAutoAllow,
             ...(threadTitle ? { threadTitle } : {}),
-          });
-        }
+          }));
         rt.autoAllowOrigins = effectiveAutoAllow;
         const url = typeof request.input["url"] === "string" ? request.input["url"] : undefined;
         const result = await this.runOnTab(
           rt,
           async () => {
-            if (url) await this.navigateTab(rt!, url);
-            return this.buildStatus(environmentId, request.threadId, rt!);
+            if (url) await this.navigateTab(rt, url);
+            return this.buildStatus(environmentId, request.threadId, rt);
           },
           { skipOriginCheck: Boolean(url) },
         );

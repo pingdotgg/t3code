@@ -103,7 +103,7 @@ const sleepAbortable = (ms: number, signal: AbortSignal): Promise<void> =>
       resolve();
       return;
     }
-    // @effect-diagnostics-next-line globalTimers:off -- Browser reconnect backoff outside Effect runtime.
+    // oxlint-disable-next-line effecttsgo/global-timers -- Browser reconnect backoff outside Effect runtime.
     const timer = setTimeout(() => {
       signal.removeEventListener("abort", onAbort);
       resolve();
@@ -221,7 +221,7 @@ export function connectSurfaceMediaStream(
       controller.signal.addEventListener("abort", forwardAbort, { once: true });
       let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
       try {
-        // @effect-diagnostics-next-line globalFetch:off -- Browser streaming ReadableStream reader outside Effect runtime.
+        // oxlint-disable-next-line effecttsgo/global-fetch -- Browser streaming ReadableStream reader outside Effect runtime.
         const response = await fetch(url, {
           method: "GET",
           credentials: options?.credentials ?? "omit",
@@ -339,7 +339,7 @@ export function openSurfaceMediaInputChannel(
       }
       const delay = retryDelayMs;
       retryDelayMs = Math.min(RECONNECT_MAX_MS, retryDelayMs * 2);
-      // @effect-diagnostics-next-line globalTimers:off -- Browser WebSocket reconnect backoff outside Effect runtime.
+      // oxlint-disable-next-line effecttsgo/global-timers -- Browser WebSocket reconnect backoff outside Effect runtime.
       reconnectTimer = setTimeout(() => {
         reconnectTimer = null;
         connect();

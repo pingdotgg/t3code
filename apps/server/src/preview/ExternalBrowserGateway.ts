@@ -265,7 +265,7 @@ export class ExternalBrowserGateway extends Context.Service<
 
 const make = Effect.gen(function* ExternalBrowserGatewayMake() {
   const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
-  const environment = yield* ServerEnvironment.ServerEnvironment;
+  const environment = yield* ServerEnvironment.ServerEnvironmentIdentity;
   const random = yield* SecureRandom.SecureRandom;
   const helloLock = yield* Semaphore.make(1);
   const environmentId = yield* environment.getEnvironmentId;

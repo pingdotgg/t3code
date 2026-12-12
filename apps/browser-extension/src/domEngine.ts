@@ -1,17 +1,20 @@
+import {
+  BrowserTabEngine,
+  type EngineTab,
+  type EngineRequest,
+  type EngineResponse,
+} from "./browserTabEngine.ts";
 import { launchInPageAnnotator } from "./annotator.ts";
-import type { CdpEngineCallbacks } from "./cdpEngine.ts";
 import {
   DEFAULT_SCREENCAST_LEASE_MS,
   downscaleImageBase64,
   findTargetWindowId,
   focusCredentialFieldInPage,
-  getTabStorageArea,
   inspectAuthFormInPage,
   isOriginAllowedByLists,
   makeOpError,
   MAX_SCREENSHOT_WIDTH,
   MAX_SNAPSHOT_CHARS,
-  OWNED_TABS_SESSION_KEY,
   safeTabUpdate,
   sanitizeDataUrls,
   SHARED_HANDOVER_THREAD_ID,
@@ -21,7 +24,6 @@ import {
   applyHudUpdateInPage,
   removeHudInPage,
   setHudVisibilityInPage,
-  type HudHistoryEntry,
   type HudRect,
   type HudUpdate,
 } from "./hud.ts";
@@ -31,7 +33,7 @@ import {
   parseNavigableOrigin,
   syncTabLoopbackBlockRule,
 } from "./security.ts";
-import type { OwnedTabRecord, PendingOriginApprovalRecord } from "./types.ts";
+import type { OwnedTabRecord } from "./types.ts";
 
 const SCREENCAST_INTERVAL_MS = 800;
 const POPUP_ADOPT_WINDOW_MS = 2_000;
@@ -42,8 +44,7 @@ interface DomRefMeta {
   readonly navVersion: number;
 }
 
-interface DomTabRuntime {
-  record: OwnedTabRecord;
+interface DomTabRuntime extends EngineTab {
   activeOps: number;
   lastOpEndedMs: number;
   screencastEnabled: boolean;
@@ -52,19 +53,12 @@ interface DomTabRuntime {
   screencastInFlight: boolean;
   annotating: boolean;
   queue: Promise<unknown>;
-  loading: boolean;
   navVersion: number;
-  generation: number;
-  assignedGroupId: number | null;
-  suppressGroupDetachUntilMs: number;
   refs: Map<string, DomRefMeta>;
   pendingApprovalWaiters: Map<string, { resolve: (allowed: boolean) => void; url: string }>;
   handoffWaiter: {
     readonly resolve: (outcome: "user-hand-back" | "auto-login-detected" | "cancelled") => void;
   } | null;
-  autoAllowOrigins: boolean;
-  hudNonce: string;
-  recentActions: Array<HudHistoryEntry>;
 }
 
 const tabsUpdateRaw = (tabId: number, props: Record<string, unknown>): Promise<chrome.tabs.Tab> =>
@@ -1014,62 +1008,12 @@ function performSelectInPage(input: {
   return { ok: true, selected };
 }
 
-export class DomEngine {
-  private readonly callbacks: CdpEngineCallbacks;
-  private readonly tabsByExternalId = new Map<string, DomTabRuntime>();
-  private readonly tabsByChromeId = new Map<number, DomTabRuntime>();
-  private readonly approvals = new Map<string, PendingOriginApprovalRecord>();
+export class DomEngine extends BrowserTabEngine<DomTabRuntime> {
   private readonly annotatorNonces = new Map<
     number,
     { readonly nonce: string; readonly expiresAtMs: number }
   >();
-  private readonly refNamespace = crypto.randomUUID().slice(0, 6);
-  private snapshotCounter = 0;
-  private platformOs = "linux";
-  private readonly activeTabByWindow = new Map<number, { current: number; previous?: number }>();
-
-  constructor(callbacks: CdpEngineCallbacks) {
-    this.callbacks = callbacks;
-    void chrome.runtime
-      .getPlatformInfo()
-      .then((info) => {
-        this.platformOs = info.os;
-      })
-      .catch(() => {});
-  }
-
-  private getTabStorage(): chrome.storage.StorageArea {
-    return getTabStorageArea();
-  }
-
-  async restoreFromSession(): Promise<void> {
-    const stored = (await this.getTabStorage().get(OWNED_TABS_SESSION_KEY))[
-      OWNED_TABS_SESSION_KEY
-    ] as ReadonlyArray<OwnedTabRecord> | undefined;
-    if (!Array.isArray(stored)) return;
-    for (const record of stored) {
-      const exists = await chrome.tabs.get(record.chromeTabId).catch(() => null);
-      if (!exists) continue;
-      const refreshed: OwnedTabRecord = {
-        ...record,
-        url: exists.url ?? record.url,
-        title: exists.title ?? record.title,
-      };
-      const runtime = this.createRuntime(refreshed);
-      this.tabsByExternalId.set(refreshed.externalTabId, runtime);
-      this.tabsByChromeId.set(refreshed.chromeTabId, runtime);
-    }
-    await this.persistOwnedTabs();
-  }
-
-  private async persistOwnedTabs(): Promise<void> {
-    const records = Array.from(this.tabsByExternalId.values(), (rt) => rt.record);
-    await this.getTabStorage()
-      .set({ [OWNED_TABS_SESSION_KEY]: records })
-      .catch(() => {});
-  }
-
-  private createRuntime(record: OwnedTabRecord): DomTabRuntime {
+  protected createRuntime(record: OwnedTabRecord): DomTabRuntime {
     return {
       record,
       activeOps: 0,
@@ -1092,57 +1036,6 @@ export class DomEngine {
       hudNonce: crypto.randomUUID(),
       recentActions: [],
     };
-  }
-
-  listTabs(environmentId?: string): Array<OwnedTabRecord> {
-    const out: Array<OwnedTabRecord> = [];
-    for (const rt of this.tabsByExternalId.values()) {
-      if (environmentId && rt.record.environmentId !== environmentId) continue;
-      out.push(rt.record);
-    }
-    return out;
-  }
-
-  listPendingApprovals(environmentId?: string): Array<PendingOriginApprovalRecord> {
-    const out: Array<PendingOriginApprovalRecord> = [];
-    for (const approval of this.approvals.values()) {
-      if (environmentId && approval.environmentId !== environmentId) continue;
-      out.push(approval);
-    }
-    return out;
-  }
-
-  hasActiveWork(): boolean {
-    for (const rt of this.tabsByExternalId.values()) {
-      if (rt.activeOps > 0 || rt.screencastEnabled || rt.annotating) return true;
-    }
-    return false;
-  }
-
-  getTabByChromeId(chromeTabId: number): OwnedTabRecord | null {
-    return this.tabsByChromeId.get(chromeTabId)?.record ?? null;
-  }
-
-  handleDebuggerEvent(
-    _source: { readonly tabId?: number },
-    _method: string,
-    _params: Record<string, unknown>,
-  ): void {
-    // No-op in DOM WebExtension engine.
-  }
-
-  handleDebuggerDetach(_source: { readonly tabId?: number }, _reason: string): void {
-    // No-op in DOM WebExtension engine.
-  }
-
-  handleChromeTabActivated(tabId: number, windowId: number): void {
-    const entry = this.activeTabByWindow.get(windowId);
-    if (entry?.current !== tabId) {
-      this.activeTabByWindow.set(windowId, {
-        current: tabId,
-        ...(entry ? { previous: entry.current } : {}),
-      });
-    }
   }
 
   handleChromeTabUpdated(
@@ -1209,13 +1102,6 @@ export class DomEngine {
     }
   }
 
-  handleExternalTabUpdated(
-    chromeTabId: number,
-    changeInfo: { readonly groupId?: number; readonly url?: string; readonly title?: string },
-  ): void {
-    this.handleChromeTabUpdated(chromeTabId, changeInfo);
-  }
-
   handleChromeTabRemoved(chromeTabId: number): void {
     const rt = this.tabsByChromeId.get(chromeTabId);
     if (!rt) return;
@@ -1230,8 +1116,7 @@ export class DomEngine {
       rt.handoffWaiter = null;
       waiter.resolve("cancelled");
     }
-    this.tabsByExternalId.delete(rt.record.externalTabId);
-    this.tabsByChromeId.delete(chromeTabId);
+    this.forgetTab(rt);
     void this.persistOwnedTabs();
     this.callbacks.onStateChanged(rt.record.environmentId);
   }
@@ -1271,8 +1156,7 @@ export class DomEngine {
     };
     const runtime = this.createRuntime(record);
     runtime.autoAllowOrigins = opener.autoAllowOrigins;
-    this.tabsByExternalId.set(externalTabId, runtime);
-    this.tabsByChromeId.set(tab.id, runtime);
+    this.registerTab(runtime);
     void chrome.tabs.update(tab.id, { muted: true }).catch(() => {});
     if (tab.active) {
       const entry = this.activeTabByWindow.get(windowId);
@@ -1330,28 +1214,7 @@ export class DomEngine {
   }
 
   private async updateHud(rt: DomTabRuntime, update: HudUpdate): Promise<void> {
-    if (update.status) {
-      rt.record = { ...rt.record, lastAction: update.status };
-      const latest = rt.recentActions[0];
-      if (!latest || latest.text !== update.status) {
-        rt.recentActions.unshift({ text: update.status, atMs: Date.now() });
-        if (rt.recentActions.length > 6) rt.recentActions.length = 6;
-      } else {
-        rt.recentActions[0] = { text: update.status, atMs: Date.now() };
-      }
-    }
-    const policy = this.callbacks.getEnvPolicy(rt.record.environmentId);
-    const enriched: HudUpdate = {
-      ...update,
-      meta: {
-        envLabel: policy.envLabel,
-        autoAllowOrigins: rt.autoAllowOrigins,
-        handedOverByUser: rt.record.handedOverByUser === true,
-        handoffReason: rt.record.handoffReason ?? null,
-        nonce: rt.hudNonce,
-        history: rt.recentActions,
-      },
-    };
+    const enriched = this.hudUpdate(rt, update);
     await execInTab(rt.record.chromeTabId, applyHudUpdateInPage, [enriched, "runtime"]).catch(
       () => {},
     );
@@ -1363,57 +1226,6 @@ export class DomEngine {
 
   private async removeHud(rt: DomTabRuntime): Promise<void> {
     await execInTab(rt.record.chromeTabId, removeHudInPage, []).catch(() => {});
-  }
-
-  private async findTargetWindowId(incognito: boolean): Promise<number | undefined> {
-    return findTargetWindowId(incognito);
-  }
-
-  private async findExistingGroupId(
-    windowId: number,
-    paused: boolean,
-    excludeTab: DomTabRuntime,
-  ): Promise<number | undefined> {
-    for (const rt of this.tabsByExternalId.values()) {
-      if (rt === excludeTab || rt.record.windowId !== windowId || rt.record.paused !== paused)
-        continue;
-      try {
-        const tab = await chrome.tabs.get(rt.record.chromeTabId);
-        if (typeof tab.groupId === "number" && tab.groupId >= 0) {
-          return tab.groupId;
-        }
-      } catch {
-        // ignore stale tab
-      }
-    }
-    return undefined;
-  }
-
-  private async syncTabGroupVisual(rt: DomTabRuntime): Promise<void> {
-    if (typeof chrome.tabs.group !== "function") return;
-    rt.suppressGroupDetachUntilMs = Date.now() + 1_200;
-    try {
-      const paused = rt.record.paused;
-      const existingGroupId = await this.findExistingGroupId(rt.record.windowId, paused, rt);
-      const groupId =
-        existingGroupId !== undefined
-          ? await chrome.tabs.group({
-              tabIds: [rt.record.chromeTabId],
-              groupId: existingGroupId,
-            })
-          : await chrome.tabs.group({ tabIds: [rt.record.chromeTabId] });
-      rt.assignedGroupId = typeof groupId === "number" && groupId >= 0 ? groupId : null;
-      if (typeof chrome.tabGroups?.update === "function") {
-        await chrome.tabGroups.update(groupId, {
-          title: paused ? "T3 · Yours" : "T3 Agent",
-          color: paused ? "yellow" : "blue",
-        });
-      }
-    } catch {
-      rt.assignedGroupId = null;
-    } finally {
-      rt.suppressGroupDetachUntilMs = Date.now() + 1_200;
-    }
   }
 
   async startAnnotationByChromeTabId(chromeTabId: number): Promise<boolean> {
@@ -1499,8 +1311,7 @@ export class DomEngine {
     };
     const runtime = this.createRuntime(record);
     runtime.autoAllowOrigins = false;
-    this.tabsByExternalId.set(externalTabId, runtime);
-    this.tabsByChromeId.set(chromeTabId, runtime);
+    this.registerTab(runtime);
     await safeTabUpdate(chromeTabId, { autoDiscardable: false });
     await this.syncTabGroupVisual(runtime);
     await syncTabLoopbackBlockRule(chromeTabId, !policy.loopbackShared);
@@ -1569,8 +1380,7 @@ export class DomEngine {
       waiter.resolve("cancelled");
     }
     await this.removeHud(rt);
-    this.tabsByExternalId.delete(rt.record.externalTabId);
-    this.tabsByChromeId.delete(rt.record.chromeTabId);
+    this.forgetTab(rt);
     this.annotatorNonces.delete(rt.record.chromeTabId);
     await syncTabLoopbackBlockRule(rt.record.chromeTabId, false);
     rt.suppressGroupDetachUntilMs = Date.now() + 1_200;
@@ -1598,8 +1408,7 @@ export class DomEngine {
       rt.handoffWaiter = null;
       waiter.resolve("cancelled");
     }
-    this.tabsByExternalId.delete(rt.record.externalTabId);
-    this.tabsByChromeId.delete(rt.record.chromeTabId);
+    this.forgetTab(rt);
     this.annotatorNonces.delete(rt.record.chromeTabId);
     await syncTabLoopbackBlockRule(rt.record.chromeTabId, false);
     await chrome.tabs.remove(rt.record.chromeTabId).catch(() => {});
@@ -1625,7 +1434,7 @@ export class DomEngine {
     readonly incognito: boolean;
     readonly autoAllowOrigins: boolean;
   }): Promise<DomTabRuntime> {
-    const targetWindowId = await this.findTargetWindowId(input.incognito);
+    const targetWindowId = await findTargetWindowId(input.incognito);
     let chromeTab: chrome.tabs.Tab;
     let windowId: number;
     if (targetWindowId !== undefined) {
@@ -1679,8 +1488,7 @@ export class DomEngine {
     };
     const runtime = this.createRuntime(record);
     runtime.autoAllowOrigins = input.autoAllowOrigins;
-    this.tabsByExternalId.set(externalTabId, runtime);
-    this.tabsByChromeId.set(chromeTab.id!, runtime);
+    this.registerTab(runtime);
     // Keep separate try/catch calls because Firefox throws synchronously on unsupported properties.
     await safeTabUpdate(chromeTab.id!, { muted: true });
     await safeTabUpdate(chromeTab.id!, { autoDiscardable: false });
@@ -1940,51 +1748,6 @@ export class DomEngine {
     return res ?? { width: 1280, height: 800 };
   }
 
-  private resolveThreadTab(
-    environmentId: string,
-    threadId: string,
-    tabId?: string,
-    claimHandover = true,
-  ): DomTabRuntime | null {
-    if (tabId) {
-      const rt = this.tabsByExternalId.get(tabId);
-      if (!rt || rt.record.environmentId !== environmentId) return null;
-      if (rt.record.threadId === SHARED_HANDOVER_THREAD_ID) {
-        if (!claimHandover) return rt;
-        rt.record = { ...rt.record, threadId };
-        void this.persistOwnedTabs();
-        this.callbacks.onStateChanged(environmentId);
-        return rt;
-      }
-      if (rt.record.threadId !== threadId) return null;
-      return rt;
-    }
-    const owned = Array.from(this.tabsByExternalId.values()).filter(
-      (rt) => rt.record.environmentId === environmentId && rt.record.threadId === threadId,
-    );
-    if (owned.length === 1) return owned[0]!;
-    if (owned.length > 1) {
-      throw makeOpError(
-        "PreviewAutomationExecutionError",
-        `This thread owns ${owned.length} external browser tabs (${owned.map((t) => t.record.externalTabId).join(", ")}). Pass tabId explicitly.`,
-      );
-    }
-    const shared = Array.from(this.tabsByExternalId.values()).find(
-      (rt) =>
-        rt.record.environmentId === environmentId &&
-        rt.record.threadId === SHARED_HANDOVER_THREAD_ID &&
-        !rt.record.paused,
-    );
-    if (shared) {
-      if (!claimHandover) return shared;
-      shared.record = { ...shared.record, threadId };
-      void this.persistOwnedTabs();
-      this.callbacks.onStateChanged(environmentId);
-      return shared;
-    }
-    return null;
-  }
-
   private async runOnTab<T>(
     rt: DomTabRuntime,
     fn: () => Promise<T>,
@@ -2049,31 +1812,7 @@ export class DomEngine {
     return next;
   }
 
-  private async buildStatus(
-    environmentId: string,
-    threadId: string,
-    rt: DomTabRuntime | null,
-  ): Promise<Record<string, unknown>> {
-    const threadTabs = Array.from(this.tabsByExternalId.values()).filter(
-      (item) => item.record.environmentId === environmentId && item.record.threadId === threadId,
-    );
-    if (!rt) {
-      return {
-        available: true,
-        visible: false,
-        tabId: null,
-        url: null,
-        title: null,
-        loading: false,
-        tabs: threadTabs.map((item) => ({
-          tabId: item.record.externalTabId,
-          url: item.record.url,
-          owner: item.record.paused ? "human" : "agent",
-          ownedByCaller: !item.record.paused,
-          visible: item.record.visible,
-        })),
-      };
-    }
+  protected async refreshPage(rt: DomTabRuntime) {
     const liveTab = await chrome.tabs.get(rt.record.chromeTabId).catch(() => null);
     const viewport = await this.getViewportMetrics(rt);
     const title = liveTab?.title ?? rt.record.title ?? "";
@@ -2083,27 +1822,7 @@ export class DomEngine {
       title,
       ...(url ? { url, origin: parseNavigableOrigin(url)?.origin ?? rt.record.origin } : {}),
     };
-    return {
-      available: true,
-      visible: rt.record.visible,
-      tabId: rt.record.externalTabId,
-      url: rt.record.url,
-      title,
-      loading: rt.loading,
-      control: {
-        owner: rt.record.paused ? "human" : "agent",
-        ownedByCaller: !rt.record.paused,
-        generation: rt.generation,
-      },
-      viewport: { width: viewport.width, height: viewport.height },
-      tabs: threadTabs.map((item) => ({
-        tabId: item.record.externalTabId,
-        url: item.record.url,
-        owner: item.record.paused ? "human" : "agent",
-        ownedByCaller: !item.record.paused,
-        visible: item.record.visible,
-      })),
-    };
+    return { viewport };
   }
 
   private async navigateTab(rt: DomTabRuntime, rawUrl: string): Promise<void> {
@@ -2410,40 +2129,7 @@ export class DomEngine {
     return pt !== null && pt !== undefined;
   }
 
-  async handleRequest(input: {
-    readonly environmentId: string;
-    readonly request: {
-      readonly requestId: string;
-      readonly threadId: string;
-      readonly tabId?: string;
-      readonly agentSessionId?: string;
-      readonly autoAllowOrigins?: boolean;
-      readonly operation: string;
-      readonly input: Record<string, unknown>;
-      readonly timeoutMs: number;
-    };
-    readonly threadTitle?: string;
-  }) {
-    return this.executeRequest(input);
-  }
-
-  async executeRequest(input: {
-    readonly environmentId: string;
-    readonly request: {
-      readonly requestId: string;
-      readonly threadId: string;
-      readonly tabId?: string;
-      readonly agentSessionId?: string;
-      readonly autoAllowOrigins?: boolean;
-      readonly operation: string;
-      readonly input: Record<string, unknown>;
-      readonly timeoutMs: number;
-    };
-    readonly threadTitle?: string;
-  }): Promise<
-    | { readonly ok: true; readonly result: unknown; readonly url?: string }
-    | { readonly ok: false; readonly error: { _tag: string; message: string; detail?: unknown } }
-  > {
+  async executeRequest(input: EngineRequest): Promise<EngineResponse> {
     const { environmentId, request } = input;
     try {
       const op = request.operation;
@@ -2466,27 +2152,27 @@ export class DomEngine {
             "humanControl",
           );
         }
-        const reuseExisting = request.input["reuseExistingTab"] !== false;
-        let rt = reuseExisting
-          ? this.resolveThreadTab(environmentId, request.threadId, request.tabId)
-          : null;
+        const existing =
+          request.input["reuseExistingTab"] !== false
+            ? this.resolveThreadTab(environmentId, request.threadId, request.tabId)
+            : null;
         const effectiveAutoAllow = policy.allowAllOrigins && request.autoAllowOrigins === true;
-        if (!rt) {
-          rt = await this.allocateTab({
+        const rt =
+          existing ??
+          (await this.allocateTab({
             environmentId,
             threadId: request.threadId,
             agentSessionId: request.agentSessionId ?? null,
             incognito: policy.incognito,
             autoAllowOrigins: effectiveAutoAllow,
-          });
-        }
+          }));
         rt.autoAllowOrigins = effectiveAutoAllow;
         const url = typeof request.input["url"] === "string" ? request.input["url"] : undefined;
         const result = await this.runOnTab(
           rt,
           async () => {
-            if (url) await this.navigateTab(rt!, url);
-            return this.buildStatus(environmentId, request.threadId, rt!);
+            if (url) await this.navigateTab(rt, url);
+            return this.buildStatus(environmentId, request.threadId, rt);
           },
           { skipOriginCheck: Boolean(url) },
         );

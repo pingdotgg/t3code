@@ -550,13 +550,26 @@ export default defineConfig({
       },
       {
         // The clients have no Effect platform layer to supply these.
-        files: ["apps/web/**", "apps/mobile/**", "apps/mobile-nitro/**"],
+        files: [
+          "apps/web/**",
+          "apps/mobile/**",
+          "apps/mobile-nitro/**",
+          "apps/browser-extension/src/**",
+        ],
         rules: {
           "effecttsgo/global-console": "off",
           "effecttsgo/global-date": "off",
           "effecttsgo/global-fetch": "off",
           "effecttsgo/global-random": "off",
           "effecttsgo/global-timers": "off",
+        },
+      },
+      {
+        // The standalone WebExtension uses native Web Crypto and errors without an Effect dependency.
+        files: ["apps/browser-extension/src/**"],
+        rules: {
+          "effecttsgo/crypto-random-uuid": "off",
+          "effecttsgo/extends-native-error": "off",
         },
       },
       {

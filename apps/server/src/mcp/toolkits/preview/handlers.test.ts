@@ -7,12 +7,14 @@ import {
   PREVIEW_AUTOMATION_SERVER_OPERATIONS,
   PreviewTabId,
   ProviderInstanceId,
-  RunId,
+  CommandId,
+  ProjectId,
   ScheduledTaskId,
   ThreadId,
   type PreviewAutomationOperation,
   type PreviewAutomationRequest,
 } from "@t3tools/contracts";
+import * as Quiescence from "@t3tools/shared/Quiescence";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -29,25 +31,33 @@ import * as ServerConfig from "../../../config.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import { liveThreadShell, liveThreadsLayer } from "../../McpToolAccess.testkit.ts";
+import { liveThreadsLayer } from "../../McpToolAccess.testkit.ts";
+import * as CommandReceiptStore from "../../../orchestration-v2/CommandReceiptStore.ts";
+import * as Calls from "../../../orchestration-v2/story/Calls.ts";
+import * as StubAdapter from "../../../orchestration-v2/story/StubAdapter.ts";
+import * as ProviderReplayHarness from "../../../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import * as ProviderAdapterRegistry from "../../../orchestration-v2/ProviderAdapterRegistry.ts";
+import * as SqlitePersistence from "../../../persistence/Sqlite.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as PreviewAutomationBroker from "../../PreviewAutomationBroker.ts";
 import { claimPreviewRecording, layerStandard } from "./handlers.ts";
 import { PreviewStandardToolkit } from "./tools.ts";
 
+const withInvocation = Effect.provideService(McpInvocationContext.McpInvocationContext, {
+  environmentId: EnvironmentId.make("environment-1"),
+  requestNamespace: "provider-session-1",
+  thread: {
+    threadId: ThreadId.make("thread-1"),
+    providerSessionId: "provider-session-1",
+    providerInstanceId: ProviderInstanceId.make("codex"),
+  },
+  client: undefined,
+  capabilities: new Set(["preview"] as const),
+  issuedAt: 1,
+});
+
 const withPreviewScope = flow(
-  Effect.provideService(McpInvocationContext.McpInvocationContext, {
-    environmentId: EnvironmentId.make("environment-1"),
-    requestNamespace: "provider-session-1",
-    thread: {
-      threadId: ThreadId.make("thread-1"),
-      providerSessionId: "provider-session-1",
-      providerInstanceId: ProviderInstanceId.make("codex"),
-    },
-    client: undefined,
-    capabilities: new Set(["preview"] as const),
-    issuedAt: 1,
-  }),
+  withInvocation,
   Effect.provide(
     Layer.mergeAll(
       PreviewAutomationBroker.layer,
@@ -170,42 +180,73 @@ const externalHostOptions = {
   },
 } satisfies PreviewAutomationBroker.PreviewAutomationConnectOptions;
 
-// Threads whose active run was started by `scheduledTaskId`, or by a person when undefined.
+// Commit a real run without starting a provider. The gateway must distinguish a
+// scheduled user message from an interactive one using the persisted projection.
+const database = SqlitePersistence.layerMemory;
+const previewThreads = ThreadManagementService.layer.pipe(
+  Layer.provide(CommandReceiptStore.layer.pipe(Layer.provide(database))),
+  Layer.provide(
+    ProviderReplayHarness.layerWithRegistry(
+      { name: "preview-origin" },
+      ProviderAdapterRegistry.layerSingle(
+        StubAdapter.make({
+          key: "codex",
+          config: {},
+          calls: Calls.make(Quiescence.makeController().tracker),
+          turns: new Map(),
+        }),
+      ),
+      { databaseLayer: database, runEffectWorker: false },
+    ),
+  ),
+);
 const withThreadRun = (
   scheduledTaskId: ScheduledTaskId | undefined,
   runtimeMode: "full-access" | "approval-required" = "full-access",
 ) =>
   flow(
-    Effect.provideService(McpInvocationContext.McpInvocationContext, {
-      environmentId: EnvironmentId.make("environment-1"),
-      requestNamespace: "provider-session-1",
-      thread: {
-        threadId: ThreadId.make("thread-1"),
-        providerSessionId: "provider-session-1",
-        providerInstanceId: ProviderInstanceId.make("codex"),
-      },
-      client: undefined,
-      capabilities: new Set(["preview"] as const),
-      issuedAt: 1,
-    }),
     Effect.provide(
-      Layer.mergeAll(
+      Layer.merge(
         PreviewAutomationBroker.layer,
-        ServerSettings.ServerSettingsService.layerTest(),
-        Layer.mock(ThreadManagementService.ThreadManagementService)({
-          getThreadShell: (threadId) =>
-            Effect.succeed(
-              liveThreadShell(threadId, { activeRunId: RunId.make("run-1"), runtimeMode }),
-            ),
-          getThreadRecords: () =>
-            Effect.succeed({
-              runs: [{ id: RunId.make("run-1"), userMessageId: MessageId.make("message-1") }],
-            } as never),
-          getMessagesById: () =>
-            Effect.succeed(new Map([[MessageId.make("message-1"), { scheduledTaskId }]]) as never),
-        }),
-      ).pipe(Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+        Layer.effectDiscard(
+          Effect.gen(function* () {
+            const threads = yield* ThreadManagementService.ThreadManagementService;
+            const threadId = ThreadId.make("thread-1");
+            yield* threads.dispatch({
+              type: "thread.create",
+              commandId: CommandId.make("create"),
+              threadId,
+              projectId: ProjectId.make("preview"),
+              title: "Preview",
+              modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+              runtimeMode,
+              interactionMode: "default",
+              branch: null,
+              worktreePath: null,
+              createdBy: "user",
+              creationSource: "web",
+            });
+            yield* threads.dispatch({
+              type: "message.dispatch",
+              commandId: CommandId.make("send"),
+              threadId,
+              messageId: MessageId.make("message-1"),
+              text: "Open the preview",
+              attachments: [],
+              dispatchMode: { type: "start_immediately" },
+              createdBy: "user",
+              creationSource: "web",
+              ...(scheduledTaskId === undefined ? {} : { scheduledTaskId }),
+            });
+          }),
+        ),
+      ).pipe(
+        Layer.provideMerge(previewThreads),
+        Layer.provideMerge(ServerSettings.layerTest()),
+        Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      ),
     ),
+    withInvocation,
   );
 
 it.effect("a thread bound to an offline browser names it instead of using the built-in one", () =>
@@ -424,46 +465,48 @@ it.effect(
         if (event.type === "connected") return Deferred.succeed(connected, undefined);
         ops.push(event.request.operation);
         const result =
-          event.request.operation === "snapshot"
-            ? {
-                url: "https://example.com/done",
-                title: "Done",
-                loading: false,
-                visibleText: "Duplicate visible text",
-                accessibilityTree: '- button "Submit" [ref=t3-1-e1] [cursor=pointer]',
-                consoleEntries: [
-                  { level: "log", text: "noisy info", timestamp: "t1" },
-                  { level: "error", text: "real error", timestamp: "t2" },
-                ],
-                networkEntries: [
-                  {
-                    url: "https://example.com/app.js",
-                    method: "GET",
-                    status: 200,
-                    failed: false,
-                    timestamp: "t1",
-                  },
-                  {
-                    url: "https://example.com/api",
-                    method: "POST",
-                    status: 500,
-                    failed: true,
-                    timestamp: "t2",
-                  },
-                ],
-                actionTimeline: [],
-                screenshot: { width: 1280, height: 800 },
-              }
-            : event.request.operation === "evaluate"
-              ? { total: 111 }
-              : {
-                  available: true,
-                  visible: true,
-                  tabId: PreviewTabId.make("tab-1"),
-                  url: "https://example.com/",
-                  title: "Example",
+          event.request.operation === "select"
+            ? { selected: ["pro"] }
+            : event.request.operation === "snapshot"
+              ? {
+                  url: "https://example.com/done",
+                  title: "Done",
                   loading: false,
-                };
+                  visibleText: "Duplicate visible text",
+                  accessibilityTree: '- button "Submit" [ref=t3-1-e1] [cursor=pointer]',
+                  consoleEntries: [
+                    { level: "log", text: "noisy info", timestamp: "t1" },
+                    { level: "error", text: "real error", timestamp: "t2" },
+                  ],
+                  networkEntries: [
+                    {
+                      url: "https://example.com/app.js",
+                      method: "GET",
+                      status: 200,
+                      failed: false,
+                      timestamp: "t1",
+                    },
+                    {
+                      url: "https://example.com/api",
+                      method: "POST",
+                      status: 500,
+                      failed: true,
+                      timestamp: "t2",
+                    },
+                  ],
+                  actionTimeline: [],
+                  screenshot: { width: 1280, height: 800 },
+                }
+              : event.request.operation === "evaluate"
+                ? { total: 111 }
+                : {
+                    available: true,
+                    visible: true,
+                    tabId: PreviewTabId.make("tab-1"),
+                    url: "https://example.com/",
+                    title: "Example",
+                    loading: false,
+                  };
         return broker.respond({
           clientId: "client-batch",
           connectionId: event.connectionId,
@@ -478,18 +521,34 @@ it.effect(
       const opened = yield* toolkit
         .handle("preview_open", { url: "https://example.com", snapshot: true })
         .pipe(Stream.unwrap, Stream.runCollect);
-      const openRes = opened.at(-1)?.result as {
-        snapshot?: {
-          accessibilityTree?: string;
-          visibleText?: string;
-          consoleErrors?: ReadonlyArray<{ text: string }>;
-          failedRequests?: ReadonlyArray<{ status: number | null }>;
-        };
-      };
-      expect(openRes.snapshot?.accessibilityTree).toBe('- button "Submit" [ref=t3-1-e1]');
-      expect(openRes.snapshot?.visibleText).toBeUndefined();
-      expect(openRes.snapshot?.consoleErrors).toHaveLength(1);
-      expect(openRes.snapshot?.failedRequests).toHaveLength(1);
+      expect(opened.at(-1)?.result).toMatchObject({
+        snapshot: {
+          accessibilityTree: '- button "Submit" [ref=t3-1-e1]',
+          consoleErrors: [{ text: "real error" }],
+          failedRequests: [{ status: 500 }],
+        },
+      });
+      expect(opened.at(-1)?.result).not.toHaveProperty("snapshot.visibleText");
+
+      const interrupted = yield* toolkit
+        .handle("preview_act", {
+          actions: [
+            { action: "select", locator: "aria-ref=t3-1-e1", values: ["pro"] },
+            { action: "click", locator: "aria-ref=t3-1-e1", modifiers: ["Shift"] },
+            { action: "press", key: "Enter" },
+          ],
+          close: true,
+        })
+        .pipe(Stream.unwrap, Stream.runCollect);
+      expect(interrupted.at(-1)?.result).toMatchObject({
+        ok: false,
+        completedCount: 1,
+        failedIndex: 1,
+        failedAction: "click",
+        results: [{ index: 0, action: "select", selectedValues: ["pro"] }],
+      });
+      expect(ops.filter((op) => op !== "status")).toEqual(["open", "snapshot", "select"]);
+      ops.length = 0;
 
       const acted = yield* toolkit
         .handle("preview_act", {
@@ -503,21 +562,14 @@ it.effect(
           close: true,
         })
         .pipe(Stream.unwrap, Stream.runCollect);
-      const actRes = acted.at(-1)?.result as {
-        ok: boolean;
-        completedCount: number;
-        results?: ReadonlyArray<{ action: string; value?: unknown }>;
-        snapshot?: { url: string };
-        closed?: boolean;
-      };
-      expect(actRes.ok).toBe(true);
-      expect(actRes.completedCount).toBe(4);
-      expect(actRes.results).toEqual([{ index: 3, action: "evaluate", value: { total: 111 } }]);
-      expect(actRes.snapshot?.url).toBe("https://example.com/done");
-      expect(actRes.closed).toBe(true);
+      expect(acted.at(-1)?.result).toMatchObject({
+        ok: true,
+        completedCount: 4,
+        results: [{ index: 3, action: "evaluate", value: { total: 111 } }],
+        snapshot: { url: "https://example.com/done" },
+        closed: true,
+      });
       expect(ops.filter((op) => op !== "status")).toEqual([
-        "open",
-        "snapshot",
         "type",
         "click",
         "waitFor",
@@ -603,15 +655,12 @@ it.effect(
           close: true,
         })
         .pipe(Stream.unwrap, Stream.runCollect);
-      const actRes = acted.at(-1)?.result as {
-        ok: boolean;
-        completedCount: number;
-        snapshot?: { accessibilityTree?: string };
-        closed?: boolean;
-      };
-      expect(actRes).toMatchObject({ ok: true, completedCount: 2, closed: true });
-      expect(actRes.snapshot?.accessibilityTree).toBe('- button "Place Order" [ref=ext-1]');
-      expect(actRes.closed).toBe(true);
+      expect(acted.at(-1)?.result).toMatchObject({
+        ok: true,
+        completedCount: 2,
+        closed: true,
+        snapshot: { accessibilityTree: '- button "Place Order" [ref=ext-1]' },
+      });
       const navReq = received.find((req) => req.operation === "navigate");
       expect(navReq?.input).toMatchObject({ url: "http://localhost:4891/checkout" });
     }).pipe(withThreadRun(undefined)),

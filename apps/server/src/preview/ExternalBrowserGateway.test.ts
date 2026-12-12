@@ -3,7 +3,6 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   EXTERNAL_BROWSER_PROTOCOL_VERSION,
-  EnvironmentId,
   PreviewTabId,
   ThreadId,
   type ExternalBrowserEvent,
@@ -30,12 +29,12 @@ const threadId = ThreadId.make("thread-1");
 const tabId = PreviewTabId.make("ext:tab-1");
 
 const layerDependencies = Layer.mergeAll(
-  ServerConfig.layerTest(process.cwd(), { prefix: "t3-external-browser-" }),
-  Layer.mock(ServerEnvironment.ServerEnvironment)({
-    getEnvironmentId: Effect.succeed(EnvironmentId.make("environment-1")),
-  }),
+  ServerEnvironment.layerIdentity,
   SurfaceMediaHub.layer,
-).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
+).pipe(
+  Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-external-browser-" })),
+  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+);
 
 /** Starts a gateway in its own scope, so closing that scope stands in for a server restart. */
 const startGateway = Effect.fn(function* (scope: Scope.Scope) {

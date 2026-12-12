@@ -1,42 +1,9 @@
 // Shared helpers and in-page probes reused by both CdpEngine (Chromium) and DomEngine (Firefox/Safari).
 
-export const OWNED_TABS_SESSION_KEY = "t3_owned_tabs_v1";
 export const SHARED_HANDOVER_THREAD_ID = "__t3_shared__";
 export const MAX_SNAPSHOT_CHARS = 20_000;
 export const MAX_SCREENSHOT_WIDTH = 1280;
 export const DEFAULT_SCREENCAST_LEASE_MS = 30_000;
-
-export const INTERACTIVE_ROLES = new Set([
-  "button",
-  "link",
-  "textbox",
-  "searchbox",
-  "combobox",
-  "checkbox",
-  "radio",
-  "switch",
-  "tab",
-  "menuitem",
-  "menuitemcheckbox",
-  "menuitemradio",
-  "option",
-  "slider",
-  "spinbutton",
-  "treeitem",
-]);
-
-export const LANDMARK_ROLES = new Set([
-  "heading",
-  "navigation",
-  "main",
-  "banner",
-  "contentinfo",
-  "dialog",
-  "alertdialog",
-  "form",
-  "region",
-  "search",
-]);
 
 export const sanitizeDataUrls = (text: string): string =>
   text.replace(/data:[^;\s"')]+;base64,[A-Za-z0-9+/=]{32,}/g, "data:<redacted>");
@@ -61,9 +28,6 @@ export const safeTabUpdate = async (
     // Firefox throws synchronously on unsupported properties like autoDiscardable.
   }
 };
-
-export const getTabStorageArea = (): chrome.storage.StorageArea =>
-  chrome.storage.session ?? chrome.storage.local;
 
 export const downscaleImageBase64 = async (
   dataBase64: string,
