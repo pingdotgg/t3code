@@ -55,7 +55,14 @@ function planLabel(link: RelayT3ChatLink): ReactNode {
 
 /** Links a T3 Chat account so paid subscribers get more tunnels. */
 export function T3ChatUserProfilePage() {
-  const { linkState, pending, linkUrl, link: handleLink, unlink: handleUnlink } = useT3ChatLink();
+  const {
+    linkState,
+    pending,
+    linkUrl,
+    link: handleLink,
+    unlink: handleUnlink,
+    forgetExpiredLink,
+  } = useT3ChatLink();
   const usage = useManagedTunnelUsage();
   const gt = useGT();
 
@@ -70,7 +77,10 @@ export function T3ChatUserProfilePage() {
         <ClerkUserProfileRefreshButton
           disabled={pending !== null}
           isPending={linkState.isPending}
-          onClick={usage.refresh}
+          onClick={() => {
+            forgetExpiredLink();
+            usage.refresh();
+          }}
         />
       }
     >
