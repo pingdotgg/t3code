@@ -44,6 +44,7 @@ import {
   type ProviderInstanceId,
   type RunId,
   type RuntimeRequestId,
+  type ServerProviderUsageLimits,
   ThreadId,
 } from "@t3tools/contracts";
 import type * as Cause from "effect/Cause";
@@ -116,6 +117,7 @@ import {
   openCodeToolTurnItem,
   stripOpenCodeReturnedSentMessage,
 } from "../toolItems.ts";
+import { openCodeGoLimitResetAt } from "../usageLimits.ts";
 
 const NativeGoal = Schema.NullOr(
   Schema.Struct({
@@ -289,6 +291,8 @@ interface ActiveTurn {
   readonly takenPages: Set<string>;
   readonly takenSentMessages: Map<string, string | null>;
   heldEnd: TurnTerminal | undefined;
+  /** Set while a failed Go turn reads its reset time off the event lock; a new execution clears it. */
+  limitRead: object | undefined;
   awaitingStart: boolean;
   /** Scope child tool IDs because model-generated IDs can repeat parent IDs. */
   readonly scope: string;
@@ -761,6 +765,7 @@ const LOST_BACKGROUND =
 const INVENTORY_TIMEOUT = "5 seconds";
 const MCP_TOOL_RELOAD_SETTLE = "250 millis";
 const ACTIVE_CHECK_TIMEOUT = "5 seconds";
+const USAGE_READ_TIMEOUT = "10 seconds";
 // Other failures may still have admitted the prompt.
 const CLEAR_PROMPT_REJECTIONS: ReadonlySet<string> = new Set([
   "InvalidRequestError",
@@ -878,7 +883,13 @@ const stepTokenUsage = (step: Tokens, maxTokens: number | undefined, updatedAt: 
   updatedAt: DateTime.formatIso(updatedAt),
 });
 
-export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: ProviderInstanceId) {
+export const make = Effect.fn("OpenCode2Adapter.make")(function* (
+  instanceId: ProviderInstanceId,
+  options?: {
+    /** OpenCode Go's usage windows, which carry the reset times its limit errors omit. */
+    readonly readUsageLimits?: (directory: string) => Effect.Effect<ServerProviderUsageLimits>;
+  },
+) {
   const server = yield* OpenCode2Server.OpenCode2Server;
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const host = yield* ProviderHost.ProviderHost;
@@ -1879,6 +1890,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       takenPages: new Set(),
       takenSentMessages: new Map(),
       heldEnd: undefined,
+      limitRead: undefined,
       awaitingStart: options.awaitingStart,
       scope: options.scope,
       usedSubagents: false,
@@ -2542,6 +2554,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       state: ThreadState,
       terminal: TurnTerminal,
       threadDisposition: "reusable" | "broken" = "reusable",
+      // When OpenCode ended the execution, if that was before this finish.
+      endedAt?: DateTime.Utc,
     ) {
       const turn = state.active;
       if (turn === undefined) return;
@@ -2576,7 +2590,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           yield* settleRequest(entry, "cancelled");
         }
       }
-      const completedAt = yield* DateTime.now;
+      const completedAt = endedAt ?? (yield* DateTime.now);
       for (const open of turn.texts.values()) {
         yield* emitText(state, turn, open.block, open.kind, (text) => text, true);
       }
@@ -3231,6 +3245,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           return yield* updateRetry(state, turn, event.data, event.data.at - event.created);
         case "session.execution.started":
           turn.heldEnd = undefined;
+          turn.limitRead = undefined;
           return;
         case "session.execution.succeeded":
           return yield* endExecution(state, turn, {
@@ -3240,15 +3255,60 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           return yield* endExecution(state, turn, { status: "interrupted" });
         case "session.execution.failed": {
           const { type, message, status, response } = event.data.error;
-          return yield* endExecution(state, turn, {
+          const claudeLimit = claudeUsageLimit(message);
+          // Newer OpenCode builds report a spent Go window as provider.go-limit;
+          // older ones sent provider.quota with a GoUsageLimitError body.
+          const goLimit =
+            (type === "provider.go-limit" && status !== 402) ||
+            (type === "provider.quota" &&
+              status === 429 &&
+              response?.body.includes("GoUsageLimitError") === true);
+          const usageLimit = goLimit || isUsageLimit(event.data.error);
+          const failed = (resetAt: string | null): TurnTerminal => ({
             status: "failed",
             failure: makeProviderFailure({
               message: readableProviderErrorMessage(message, status, response?.body),
               code: type,
-              class: isUsageLimit(event.data.error) ? "usage_limit" : "provider_error",
-              resetAt: claudeUsageLimit(message)?.resetAt ?? null,
+              class: usageLimit ? "usage_limit" : "provider_error",
+              resetAt,
             }),
           });
+          const readUsageLimits = options?.readUsageLimits;
+          if (claudeLimit !== undefined || !goLimit || readUsageLimits === undefined) {
+            return yield* endExecution(state, turn, failed(claudeLimit?.resetAt ?? null));
+          }
+          // Go errors omit the reset time, so it comes from Go's usage windows. That read
+          // is a network call, so the turn ends after it, off the lock all threads share.
+          const read = {};
+          turn.limitRead = read;
+          // The lookup is not provider work, so the turn completes when its execution failed.
+          const failedAt = yield* DateTime.now;
+          const endAfterRead = (resetAt: string | null) =>
+            lock.withPermit(
+              Effect.suspend(() => {
+                if (state.active !== turn || turn.limitRead !== read) return Effect.void;
+                turn.limitRead = undefined;
+                // A Stop sent during the read wins, so the stopped thread does not resume at the reset.
+                const end = turn.interrupted ? { status: "interrupted" as const } : failed(resetAt);
+                return endExecution(state, turn, end, failedAt).pipe(
+                  Effect.andThen(syncRosterAncestors(state)),
+                );
+              }),
+            );
+          yield* Effect.forkIn(
+            // The session's registered directory: a resumed session keeps OpenCode's location.
+            readUsageLimits(state.directory).pipe(
+              Effect.timeout(USAGE_READ_TIMEOUT),
+              Effect.exit,
+              Effect.flatMap((exit) =>
+                endAfterRead(
+                  Exit.isSuccess(exit) ? openCodeGoLimitResetAt(message, exit.value) : null,
+                ),
+              ),
+            ),
+            sessionScope,
+          );
+          return;
         }
         default:
           return;
@@ -3512,6 +3572,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       state: ThreadState,
       turn: ActiveTurn,
       end: TurnTerminal,
+      endedAt?: DateTime.Utc,
     ) {
       if (end.status === "completed" && (turn.steers.size > 0 || goalHoldsTurn(state))) {
         turn.heldEnd = end;
@@ -3520,7 +3581,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         if (goalHoldsTurn(state) && !state.goalRefreshing) yield* refreshGoal(state);
         return;
       }
-      yield* finishTurn(state, end);
+      yield* finishTurn(state, end, "reusable", endedAt);
     });
 
     const endIfSettled = (state: ThreadState, turn: ActiveTurn) =>
@@ -3682,6 +3743,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         if (turn !== undefined) {
           turn.awaitingStart = false;
           turn.heldEnd = undefined;
+          turn.limitRead = undefined;
           return;
         }
       }
@@ -4007,7 +4069,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       for (const childId of strays.keys()) if (!(childId in active)) strays.delete(childId);
       for (const [sessionId, state] of running) {
         const turn = state.active;
-        if (turn === undefined) continue;
+        // Its end already arrived; the pending usage read finishes it.
+        if (turn === undefined || turn.limitRead !== undefined) continue;
         turn.missedEvents = true;
         const ended = yield* backfill(sessionId, state);
         if (ended?.outcome === "missing") {
@@ -5570,7 +5633,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             state === undefined ||
             turn === undefined ||
             turn.providerTurn.id !== steerInput.providerTurnId ||
-            turn.interrupted
+            turn.interrupted ||
+            // Its execution already failed; the usage read is only finding when it resets.
+            turn.limitRead !== undefined
           ) {
             return yield* new ProviderAdapter.ProviderAdapterProtocolError({
               driver: OPENCODE_PROVIDER,
@@ -5607,7 +5672,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               ),
             ),
           );
-          if (state.active !== turn || turn.interrupted) {
+          if (state.active !== turn || turn.interrupted || turn.limitRead !== undefined) {
             yield* lock.withPermit(
               Effect.gen(function* () {
                 turn.steers.delete(inboxID);
@@ -5669,12 +5734,16 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           const state = threads.get(sessionId);
           if (state === undefined) return;
           const turn = state.active;
+          if (turn !== undefined && turn.providerTurn.id === interruptInput.providerTurnId) {
+            turn.interrupted = true;
+          }
           // User Stop must end background children and their report execution; steering leaves them running.
           if (interruptInput.requestRuntimeRestart === true) yield* stopBackground(state);
           if (turn === undefined || turn.providerTurn.id !== interruptInput.providerTurnId) {
             return;
           }
-          turn.interrupted = true;
+          // The turn can finish during background shutdown; a session interrupt would then reach its replacement.
+          if (state.active !== turn) return;
           const reply = yield* client.session
             .interrupt({ sessionID: Session.ID.make(sessionId) })
             .pipe(
@@ -5711,8 +5780,39 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             yield* lock.withPermit(finishTurn(state, { status: "interrupted" }));
             return yield* cancelStrandedSteers(state);
           }
-          if (!reply.value.interrupted && state.active === turn && turn.unsent) {
-            return yield* lock.withPermit(finishTurn(state, { status: "interrupted" }));
+          if (
+            !reply.value.interrupted &&
+            state.active === turn &&
+            (turn.unsent || turn.limitRead !== undefined)
+          ) {
+            const started = yield* lock.withPermit(
+              Effect.gen(function* () {
+                if (state.active !== turn) return false;
+                // An execution can start while Stop waits for the lock; it is running, not ended.
+                if (!turn.unsent && turn.limitRead === undefined) return true;
+                yield* finishTurn(state, { status: "interrupted" });
+                return false;
+              }),
+            );
+            if (!started) return;
+            // Stop still applies to that execution; its end reports the turn interrupted.
+            const again = yield* client.session
+              .interrupt({ sessionID: Session.ID.make(sessionId) })
+              .pipe(
+                Effect.timeoutOption(INTERRUPT_TIMEOUT),
+                Effect.tapError(() =>
+                  Effect.sync(() => {
+                    turn.interrupted = false;
+                  }),
+                ),
+              );
+            if (again._tag === "Some" || state.active !== turn) return;
+            return yield* new ProviderAdapter.ProviderAdapterInterruptTimeoutError({
+              driver: OPENCODE_PROVIDER,
+              providerThreadId: interruptInput.providerThread.id,
+              providerTurnId: interruptInput.providerTurnId,
+              timeoutMs: INTERRUPT_TIMEOUT,
+            });
           }
           if (!reply.value.interrupted && state.active === turn) {
             turn.interrupted = false;

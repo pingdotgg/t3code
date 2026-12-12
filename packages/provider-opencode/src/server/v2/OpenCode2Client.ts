@@ -98,6 +98,7 @@ export interface OpenCode2Api {
   readonly client: OpenCodeClient;
   readonly usageLimits: (
     directory: string | undefined,
+    options?: { readonly goOnly?: boolean },
   ) => Effect.Effect<import("@t3tools/contracts").ServerProviderUsageLimits | undefined>;
   readonly shellJobs?: (
     sessionID: string,
@@ -288,8 +289,8 @@ export const make = Effect.gen(function* () {
         Effect.provideService(HttpClient.HttpClient, fillCompactionRecents(authenticated)),
         Effect.map((client) => ({
           client,
-          usageLimits: (directory) =>
-            readServerUsageLimits(directory).pipe(
+          usageLimits: (directory, options) =>
+            readServerUsageLimits(directory, options).pipe(
               Effect.provideService(
                 HttpClient.HttpClient,
                 HttpClient.mapRequest(authenticated, HttpClientRequest.prependUrl(baseUrl)),

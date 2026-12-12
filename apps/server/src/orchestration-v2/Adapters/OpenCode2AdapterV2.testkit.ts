@@ -6,6 +6,7 @@ import {
   ProviderSessionId,
   ThreadId,
   type ProviderReplayTranscript,
+  type ServerProviderUsageLimits,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -290,13 +291,26 @@ const makeReplayAdapter = (
     readonly onPrompt?: (input: unknown) => void;
     readonly replayGate?: ProviderReplayGate;
     readonly borrowers?: { current: number };
+    readonly readUsageLimits?: Effect.Effect<ServerProviderUsageLimits>;
+    /** Collects the directory of each usage read. */
+    readonly usageDirectories?: Array<string>;
   },
 ) =>
   Effect.gen(function* () {
     const server = yield* replayServer(transcript, options);
-    return yield* OpenCode2Adapter.make(ProviderInstanceId.make("opencode")).pipe(
-      Effect.provideService(OpenCode2Server.OpenCode2Server, server),
-    );
+    const readUsageLimits = options?.readUsageLimits;
+    return yield* OpenCode2Adapter.make(
+      ProviderInstanceId.make("opencode"),
+      readUsageLimits === undefined
+        ? undefined
+        : {
+            readUsageLimits: (directory) =>
+              Effect.suspend(() => {
+                options?.usageDirectories?.push(directory);
+                return readUsageLimits;
+              }),
+          },
+    ).pipe(Effect.provideService(OpenCode2Server.OpenCode2Server, server));
   });
 
 const layerReplayHost = TestProviderHost.layer().pipe(
@@ -351,6 +365,8 @@ export const openCode2ReplayRuntime = (
     readonly attachmentsDir?: string;
     readonly resolveExtractedTextPath?: (path: string) => Effect.Effect<string | undefined>;
     readonly fileSystem?: FileSystem.FileSystem;
+    readonly readUsageLimits?: Effect.Effect<ServerProviderUsageLimits>;
+    readonly usageDirectories?: Array<string>;
   },
 ) =>
   Effect.gen(function* () {

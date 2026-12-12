@@ -306,4 +306,64 @@ describe("OpenCode2Client usage limits", () => {
       assert.strictEqual((yield* api.usageLimits("/remote/project"))?.externalUsage?.url, usageURL);
     }),
   );
+
+  // regression: a stalled provider lookup for a Console budget hid Go's reset from limit recovery
+  it.effect("reads only Go windows without waiting for Console budget providers", () =>
+    Effect.gen(function* () {
+      let providerReads = 0;
+      const transport = HttpClient.make((request) => {
+        if (request.url === "https://remote.example/api/provider") {
+          providerReads += 1;
+          return Effect.never;
+        }
+        return Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            Response.json({
+              location: { directory: "/remote" },
+              data: {
+                workspace: { id: "wrk_go", usageURL: "https://opencode.ai/console/wrk_go" },
+                go: {
+                  rolling: { percent: 100, limited: true, resetsAt: 1793491200000 },
+                  weekly: { percent: 40, limited: false, resetsAt: 1793491200000 },
+                  monthly: { percent: 12, limited: false, resetsAt: 1793491200000 },
+                },
+                budgets: [
+                  {
+                    id: "all",
+                    limit: 20,
+                    spent: 20,
+                    scope: "combined",
+                    per: "set",
+                    coverage: "all",
+                    models: [],
+                    shared: true,
+                    resetsAt: 1793491200000,
+                  },
+                ],
+              },
+            }),
+          ),
+        );
+      });
+      const opencode = yield* OpenCode2Client.make.pipe(
+        Effect.provideService(HttpClient.HttpClient, transport),
+      );
+      const api = yield* opencode.connect({
+        baseUrl: "https://remote.example",
+        password: "secret",
+      });
+      const limits = yield* api.usageLimits("/remote", { goOnly: true });
+      assert.strictEqual(providerReads, 0);
+      assert.isUndefined(limits?.unavailable);
+      assert.deepStrictEqual(
+        limits?.windows.map((window) => [window.id, window.usedPercent]),
+        [
+          ["go_rolling", 100],
+          ["go_weekly", 40],
+          ["go_monthly", 12],
+        ],
+      );
+    }),
+  );
 });
