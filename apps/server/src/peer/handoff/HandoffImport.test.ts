@@ -102,21 +102,22 @@ it.effect("uses the project worktree override for handoff imports and tracks own
               const path = yield* Path.Path;
               const config = yield* ServerConfig.ServerConfig;
               const adminDir = path.join(config.baseDir, "repo", ".git", "worktrees", "handoff");
+              const apply: HandoffGit.HandoffGit["Service"]["apply"] = (input) =>
+                Effect.gen(function* () {
+                  yield* fileSystem.makeDirectory(input.worktreePath, { recursive: true });
+                  yield* fileSystem.writeFileString(
+                    path.join(input.worktreePath, ".git"),
+                    `gitdir: ${adminDir}\n`,
+                  );
+                  return {
+                    branch: input.branch,
+                    undo: fileSystem
+                      .remove(input.worktreePath, { recursive: true, force: true })
+                      .pipe(Effect.ignore),
+                  };
+                }).pipe(Effect.orDie);
               return Layer.succeed(HandoffGit.HandoffGit, {
-                apply: (input) =>
-                  Effect.gen(function* () {
-                    yield* fileSystem.makeDirectory(input.worktreePath, { recursive: true });
-                    yield* fileSystem.writeFileString(
-                      path.join(input.worktreePath, ".git"),
-                      `gitdir: ${adminDir}\n`,
-                    );
-                    return {
-                      branch: input.branch,
-                      undo: fileSystem
-                        .remove(input.worktreePath, { recursive: true, force: true })
-                        .pipe(Effect.ignore),
-                    };
-                  }).pipe(Effect.orDie),
+                apply,
               } as unknown as HandoffGit.HandoffGit["Service"]);
             }),
           ),
