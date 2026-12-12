@@ -728,6 +728,13 @@ export const makeProviderInstanceRegistry = Effect.fn(
         (rawInstanceId) => instanceId === undefined || rawInstanceId === instanceId,
         undefined,
       ).pipe(Effect.asVoid);
+  const retryUnavailable: ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutatorShape["retryUnavailable"] =
+    semaphore.withPermits(1)(
+      Ref.get(configMapRef).pipe(
+        Effect.flatMap((configMap) => reconcileWithR(configMap)),
+        Effect.provideContext(driverContext),
+      ),
+    );
   const rebuild: ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutatorShape["rebuild"] = (
     instanceIds,
   ) =>
@@ -796,6 +803,7 @@ export const makeProviderInstanceRegistry = Effect.fn(
   const mutator: ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutatorShape = {
     reconcile,
     reloadSecrets,
+    retryUnavailable,
     rebuild,
     applySecret,
   };

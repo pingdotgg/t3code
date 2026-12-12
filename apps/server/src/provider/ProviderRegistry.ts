@@ -59,6 +59,11 @@ import type { ProviderSnapshotSource } from "./builtInProviderCatalog.ts";
 
 export type ProviderMaintenanceActionKind = "update";
 
+export interface RefreshOptions {
+  /** A manual refresh also retries instances that failed to build, such as after a fixed file conflict. */
+  readonly retryUnavailable?: boolean;
+}
+
 export class ProviderRegistry extends Context.Service<
   ProviderRegistry,
   {
@@ -66,11 +71,13 @@ export class ProviderRegistry extends Context.Service<
 
     readonly refresh: (
       provider?: ProviderDriverKind,
+      options?: RefreshOptions,
     ) => Effect.Effect<ReadonlyArray<ServerProvider>>;
 
     /** Unknown instance ids return the cached list without error. */
     readonly refreshInstance: (
       instanceId: ProviderInstanceId,
+      options?: RefreshOptions,
     ) => Effect.Effect<ReadonlyArray<ServerProvider>>;
 
     /** Re-reads secret-backed environments first, so a fixed secret applies without a restart. */
@@ -939,17 +946,23 @@ export const layer = Layer.effect(
       }
     });
 
-    const refresh = Effect.fn("refresh")(function* (provider?: ProviderDriverKind) {
+    const refresh = Effect.fn("refresh")(function* (
+      provider?: ProviderDriverKind,
+      options?: RefreshOptions,
+    ) {
       if (provider === undefined) {
+        if (options?.retryUnavailable === true) yield* instanceRegistryMutator.retryUnavailable;
         return yield* refreshAll();
       }
-      return yield* refreshInstance(defaultInstanceIdForDriver(provider));
+      return yield* refreshInstance(defaultInstanceIdForDriver(provider), options);
     });
 
     const refreshInstance = Effect.fn("refreshInstance")(function* (
       instanceId: ProviderInstanceId,
+      options?: RefreshOptions,
     ) {
       yield* refreshHostPath;
+      if (options?.retryUnavailable === true) yield* instanceRegistryMutator.retryUnavailable;
       yield* syncLiveSourcesAndContinue;
       const instance = (yield* Ref.get(liveSubsRef)).get(instanceId);
       if (!instance) {
@@ -962,7 +975,10 @@ export const layer = Layer.effect(
       instanceId?: ProviderInstanceId,
     ) {
       yield* instanceRegistryMutator.reloadSecrets(instanceId);
-      return yield* instanceId === undefined ? refresh() : refreshInstance(instanceId);
+      const options = { retryUnavailable: true };
+      return yield* instanceId === undefined
+        ? refresh(undefined, options)
+        : refreshInstance(instanceId, options);
     });
 
     // Only instances whose CLI was not found are rebuilt; installed ones may have live sessions.
@@ -999,7 +1015,7 @@ export const layer = Layer.effect(
       value: string,
     ) {
       const instanceIds = yield* instanceRegistryMutator.applySecret(reference, value);
-      yield* Effect.forEach(instanceIds, refreshInstance, { discard: true });
+      yield* Effect.forEach(instanceIds, (id) => refreshInstance(id), { discard: true });
       return yield* Ref.get(providersRef);
     });
 
@@ -1622,10 +1638,10 @@ export const layer = Layer.effect(
 
     return {
       getProviders: Ref.get(providersRef),
-      refresh: (provider?: ProviderDriverKind) =>
-        refresh(provider).pipe(Effect.catchCause(recoverRefreshFailure)),
-      refreshInstance: (instanceId: ProviderInstanceId) =>
-        refreshInstance(instanceId).pipe(Effect.catchCause(recoverRefreshFailure)),
+      refresh: (provider?: ProviderDriverKind, options?: RefreshOptions) =>
+        refresh(provider, options).pipe(Effect.catchCause(recoverRefreshFailure)),
+      refreshInstance: (instanceId: ProviderInstanceId, options?: RefreshOptions) =>
+        refreshInstance(instanceId, options).pipe(Effect.catchCause(recoverRefreshFailure)),
       reloadSecretsAndRefresh: (instanceId?: ProviderInstanceId) =>
         reloadSecretsAndRefresh(instanceId).pipe(Effect.catchCause(recoverRefreshFailure)),
       rebuildMissingAndRefresh: rebuildMissingAndRefresh().pipe(

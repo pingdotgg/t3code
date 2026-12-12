@@ -11,6 +11,11 @@ export interface ProviderInstanceRegistryMutatorShape {
   readonly reconcile: (configMap: ProviderInstanceConfigMap) => Effect.Effect<void>;
   /** Re-reads the secrets of every instance, or one, and rebuilds those whose secrets changed. */
   readonly reloadSecrets: (instanceId?: ProviderInstanceId) => Effect.Effect<void>;
+  /**
+   * Builds every unavailable instance again, as a settings write does. Live instances and
+   * those parked on an unreadable secret are left as they are.
+   */
+  readonly retryUnavailable: Effect.Effect<void>;
   /** Rebuilds these live instances from their current configuration and the host environment. */
   readonly rebuild: (instanceIds: ReadonlyArray<ProviderInstanceId>) => Effect.Effect<void>;
   /**

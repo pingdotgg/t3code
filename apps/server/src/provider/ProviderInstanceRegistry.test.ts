@@ -1026,3 +1026,80 @@ describe("ProviderInstanceRegistry secret environment", () => {
     });
   });
 });
+
+describe("ProviderInstanceRegistry retryUnavailable", () => {
+  const driverKind = ProviderDriverKind.make("fake");
+  const liveId = ProviderInstanceId.make("live-one");
+  const brokenId = ProviderInstanceId.make("broken");
+  const parkedId = ProviderInstanceId.make("parked-secret");
+  const secret: SecretReference = {
+    provider: SecretProviderId.make("personal"),
+    reference: "op://Private/Vault/key",
+  };
+
+  it.effect("rebuilds failed instances, leaving live and secret-parked ones alone", () =>
+    Effect.gen(function* () {
+      let createFails = true;
+      const createAttempts: Array<ProviderInstanceId> = [];
+      let secretReads = 0;
+
+      const driver: AnyProviderDriver = {
+        driverKind,
+        metadata: { displayName: "Fake" },
+        configSchema: Schema.Unknown,
+        defaultConfig: () => ({}),
+        create: (input) =>
+          Effect.gen(function* () {
+            createAttempts.push(input.instanceId);
+            if (input.instanceId === brokenId && createFails) {
+              return yield* new ProviderDriverError({
+                driver: driverKind,
+                instanceId: input.instanceId,
+                detail: "shadow home entry already exists",
+              });
+            }
+            return { instanceId: input.instanceId, enabled: input.enabled } as ProviderInstance;
+          }),
+      };
+
+      const resolver = Layer.succeed(SecretResolver.SecretResolver, {
+        label: (provider) => Effect.succeed(provider),
+        read: (references) =>
+          Effect.sync(() => {
+            secretReads++;
+            return references.map(() => undefined);
+          }),
+        invalidate: () => Effect.void,
+      });
+
+      const { registry, mutator } = yield* makeProviderInstanceRegistry({
+        drivers: [driver],
+        configMap: {
+          [liveId]: { driver: driverKind, config: {} },
+          [brokenId]: { driver: driverKind, config: {} },
+          [parkedId]: {
+            driver: driverKind,
+            config: {},
+            environment: [{ name: "API_KEY", value: secret, sensitive: true }],
+          },
+        },
+      }).pipe(Effect.provide(resolver));
+
+      // Startup reads secrets in the background and parks the unreadable instance.
+      const changes = yield* registry.subscribeChanges;
+      yield* PubSub.take(changes);
+      const live = yield* registry.getInstance(liveId);
+      const readsBeforeRetry = secretReads;
+
+      createFails = false;
+      createAttempts.length = 0;
+      yield* mutator.retryUnavailable;
+
+      expect(createAttempts).toEqual([brokenId]);
+      expect(secretReads).toBe(readsBeforeRetry);
+      expect(yield* registry.getInstance(liveId)).toBe(live);
+      expect((yield* registry.listInstances).map((i) => i.instanceId)).toEqual([liveId, brokenId]);
+      expect((yield* registry.listUnavailable).map((u) => u.instanceId)).toEqual([parkedId]);
+    }),
+  );
+});

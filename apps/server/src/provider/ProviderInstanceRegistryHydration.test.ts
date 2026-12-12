@@ -76,6 +76,7 @@ describe("layerSettingsWatcher", () => {
       const mutator = Layer.succeed(ProviderInstanceRegistryMutator, {
         reconcile: () => Queue.offer(reconciled, undefined),
         reloadSecrets: () => Effect.sync(() => void reloads++),
+        retryUnavailable: Effect.void,
         rebuild: () => Effect.void,
         applySecret: () => Effect.succeed([]),
       });
