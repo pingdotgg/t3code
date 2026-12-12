@@ -24,6 +24,7 @@ import * as Result from "effect/Result";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import * as Tracer from "effect/Tracer";
 import * as Clock from "effect/Clock";
 import { ChildProcessSpawner } from "effect/process";
 import { expect } from "vite-plus/test";
@@ -85,6 +86,32 @@ import {
   workspaceFixture,
   workspaceThreadFixture,
 } from "../orchestration-v2/testkit/workspaceFixtures.ts";
+
+function makeRoutineSpanRecorder() {
+  const ended: Array<Tracer.NativeSpan> = [];
+  const tracer = Tracer.make({
+    span: (options) => {
+      const span = new Tracer.NativeSpan(options);
+      const end = span.end.bind(span);
+      span.end = (endTime, exit) => {
+        end(endTime, exit);
+        ended.push(span);
+      };
+      return span;
+    },
+  });
+  const expectRoutine = (names: ReadonlyArray<string>) => {
+    for (const name of names) {
+      const matching = ended.filter((span) => span.name === name);
+      expect(matching.length, `expected span ${name}`).toBeGreaterThan(0);
+      expect(
+        matching.every((span) => span.attributes.get("t3.trace.routine") === true),
+        `expected routine attribute on ${name}`,
+      ).toBe(true);
+    }
+  };
+  return { tracer, expectRoutine };
+}
 
 /** A change request the fake host reports. Omitted fields read as an open, undated request. */
 type FakeChangeRequest = Omit<ChangeRequestForCheckout, "provider" | "state" | "updatedAt"> & {
@@ -1405,12 +1432,21 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           prListOtherwise: [pullRequest(2, "open")],
         },
       });
+      const { tracer, expectRoutine } = makeRoutineSpanRecorder();
       const lookup = manager.branchPullRequest({ cwd: repoDir, branch: "feature/settled" });
       const freshLookups = () => gitCommands.filter((args) => args === "remote").length;
 
-      expect((yield* lookup)?.state).toBe("merged");
+      expect((yield* lookup.pipe(Effect.withTracer(tracer)))?.state).toBe("merged");
       gitCommands.length = 0;
-      expect((yield* lookup)?.state).toBe("merged");
+      expect((yield* lookup.pipe(Effect.withTracer(tracer)))?.state).toBe("merged");
+      expectRoutine([
+        "branchPullRequest",
+        "lookupBranchPullRequest",
+        "GitManager.branchPullRequest.remotes",
+        "GitManager.branchPullRequest.branchRef",
+        "GitManager.branchPullRequest.remoteUrls",
+        "GitManager.readRemoteUrl",
+      ]);
       expect((yield* lookup)?.state).toBe("merged");
       expect(gitCommands.map((args) => args.split(" ", 1)[0]).toSorted()).toEqual([
         "config",
@@ -1541,10 +1577,13 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         },
       });
 
-      const pullRequest = yield* manager.branchPullRequest({
-        cwd: repoDir,
-        branch: "feature/deleted-local-branch",
-      });
+      const { tracer, expectRoutine } = makeRoutineSpanRecorder();
+      const pullRequest = yield* manager
+        .branchPullRequest({
+          cwd: repoDir,
+          branch: "feature/deleted-local-branch",
+        })
+        .pipe(Effect.withTracer(tracer));
 
       expect(pullRequest).toMatchObject({
         state: "merged",
@@ -1553,6 +1592,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         updatedAt: "2026-04-04T15:00:00.000Z",
       });
       expect(listedSelectors(providerCalls).includes("feature/deleted-local-branch")).toBe(true);
+      expectRoutine(["GitManager.branchPullRequest.remoteTrackingRefs"]);
     }),
   );
 
@@ -2638,18 +2678,32 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         },
       });
 
-      const unpublished = yield* manager.branchPullRequest({
-        cwd: repoDir,
-        branch: "t3code/new-thread",
-      });
+      const { tracer, expectRoutine } = makeRoutineSpanRecorder();
+      const unpublished = yield* manager
+        .branchPullRequest({
+          cwd: repoDir,
+          branch: "t3code/new-thread",
+        })
+        .pipe(Effect.withTracer(tracer));
       expect(unpublished).toBeNull();
       expect(listedSelectors(calls)).toEqual([]);
 
-      const published = yield* manager.branchPullRequest({
-        cwd: repoDir,
-        branch: "feature/published",
-      });
+      const published = yield* manager
+        .branchPullRequest({
+          cwd: repoDir,
+          branch: "feature/published",
+        })
+        .pipe(Effect.withTracer(tracer));
       expect(published?.number).toBe(224);
+      expectRoutine([
+        "branchPullRequest",
+        "lookupBranchPullRequest",
+        "resolveLookupHeadContext",
+        "resolveBranchHeadContext",
+        "findRemoteTrackingRemote",
+        "GitManager.findRemoteTrackingRemote.remotes",
+        "GitManager.findRemoteTrackingRemote.refs",
+      ]);
 
       const pullRequestWorktree = yield* manager.branchPullRequest({
         cwd: repoDir,
@@ -2796,8 +2850,16 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         },
       });
 
-      const status = yield* manager.status({ cwd: repoDir });
+      const { tracer, expectRoutine } = makeRoutineSpanRecorder();
+      const status = yield* manager.status({ cwd: repoDir }).pipe(Effect.withTracer(tracer));
       expect(status.refName).toBe("feature/status-open-over-merged");
+      expectRoutine([
+        "findPublishedBranchRemote",
+        "GitManager.findPublishedBranchRemote.remotes",
+        "GitManager.findPublishedBranchRemote",
+        "isUnpublishedBranch",
+        "GitManager.isUnpublishedBranch",
+      ]);
       expect(status.pr).toEqual({
         number: 46,
         title: "Open PR",
