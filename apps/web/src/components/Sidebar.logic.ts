@@ -770,13 +770,16 @@ export function isSidebarNestedLinkClick(target: EventTarget | null): boolean {
   return nodeClosest(parent, "a[href]") !== null;
 }
 
-/** The "New thread in" picker opens unless there is one open project or none; then the current context decides. */
+/** The "New thread in" picker opens whenever companies exist or multiple projects are open; Shift+click uses current context. */
 export function shouldCreateNewThreadInCurrentProject(
   shiftKey: boolean,
   openProjectGroupCount: number,
   projectGroupCount: number,
+  hasCompanies = false,
 ): boolean {
-  return shiftKey || openProjectGroupCount === 1 || projectGroupCount === 0;
+  if (shiftKey) return true;
+  if (hasCompanies) return false;
+  return openProjectGroupCount === 1 || projectGroupCount === 0;
 }
 
 /**

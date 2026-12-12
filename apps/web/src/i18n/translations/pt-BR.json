@@ -6545,6 +6545,22 @@
   "864582083b8105a8": "Pesquisar no conteúdo do projeto",
   "80cd3498537b75c5": "Paleta de comandos",
   "302a342c960809a4": "Esta conexão não pode navegar pelas pastas do host.",
+  "10a2f4fedfa0cb67": "No specific project",
+  "dff1f1cd9087d704": ["General thread in ", ["company"]],
+  "b6af1a8e88f1c34f": "Codebase",
+  "2efc3a752cd1f1d3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " projeto"],
+        "other": [["count"], " projetos"]
+      }
+    ]
+  ],
+  "fa8b82a342f63f95": "Current",
+  "cd854aa428e06e06": "General company workspace",
+  "4cca21ce4428645d": "Companies",
   "49d1fea9aeb4b81f": "Pasta local",
   "ea32f6cc2405afb2": "Procurar uma pasta no disco",
   "feb51d2aa0bc4416": "Novo projeto",
@@ -6618,6 +6634,8 @@
   "6e384a750c45e36f": ["Criar repositório privado no ", ["host"]],
   "8fba2e6a4e322633": ["Sua conta do ", ["host"]],
   "e7bd97e7e42f893c": "Escolher uma pasta de trabalho",
+  "3608b159098d8f85": ["Choose a project in ", ["company"], "…"],
+  "f4abe04fb1260c7d": "Choose a company…",
   "39db243430e8a76e": "Usar pasta",
   "afeb64b247fd2852": "Criar e clonar",
   "5af4328e261126f1": "Clonar",
@@ -12046,17 +12064,6 @@
   ],
   "b6daa8593fbb2c42": ["In ", ["codebase"]],
   "bee691c88bf48b61": ["Show all ", ["count"], " threads"],
-  "4cca21ce4428645d": "Companies",
-  "2efc3a752cd1f1d3": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " projeto"],
-        "other": [["count"], " projetos"]
-      }
-    ]
-  ],
   "4c01af26d9968d75": "Companies",
   "896b193ddddb0aab": "Company not found",
   "c5e4f7e0d6193e19": "This company may have been archived or removed.",

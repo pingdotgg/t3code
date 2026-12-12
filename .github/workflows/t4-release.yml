@@ -25,7 +25,7 @@ jobs:
   prepare:
     name: Prepare release version
     if: github.repository != 'pingdotgg/t3code'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
       version: ${{ steps.meta.outputs.version }}
@@ -78,7 +78,7 @@ jobs:
     name: Build JS bundle
     needs: [prepare]
     if: needs.prepare.result == 'success'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       - name: Checkout
@@ -142,19 +142,19 @@ jobs:
       matrix:
         include:
           - label: macOS arm64
-            runner: macos-15
+            runner: macos-26
             platform: mac
             target: dmg
             arch: arm64
             rust_target: aarch64-apple-darwin
           - label: Windows x64
-            runner: windows-latest
+            runner: ubuntu-24.04
             platform: win
             target: nsis
             arch: x64
             rust_target: x86_64-pc-windows-msvc
           - label: Linux x64
-            runner: ubuntu-latest
+            runner: ubuntu-24.04
             platform: linux
             target: AppImage
             arch: x64
@@ -202,6 +202,17 @@ jobs:
           toolchain: stable
           targets: ${{ matrix.rust_target }}
 
+      - name: Install cargo-xwin
+        if: matrix.platform == 'win' && steps.resource_monitor_cache.outputs.cache-hit != 'true'
+        uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+        with:
+          tool: cargo-xwin@0.23.1
+
+      - name: Build resource monitor
+        if: steps.resource_monitor_cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: cargo ${{ matrix.platform == 'win' && 'xwin build' || 'build' }} --locked --release --manifest-path native/resource-monitor/Cargo.toml --target "${{ matrix.rust_target }}"
+
       - name: Align package versions and public config
         shell: bash
         run: |
@@ -237,7 +248,7 @@ jobs:
         shell: bash
         env:
           T3CODE_DESKTOP_UPDATE_REPOSITORY: ${{ github.repository }}
-          T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR: ${{ steps.resource_monitor_cache.outputs.cache-hit == 'true' }}
+          T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR: "true"
           T3CODE_DESKTOP_REUSE_LINUX_CAPTURE_HELPERS: ${{ steps.capture_helper_cache.outputs.cache-hit == 'true' }}
         run: |
           set -euo pipefail
@@ -280,7 +291,7 @@ jobs:
     name: Publish GitHub Release
     needs: [prepare, build_desktop]
     if: needs.prepare.result == 'success' && needs.build_desktop.result == 'success'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: write

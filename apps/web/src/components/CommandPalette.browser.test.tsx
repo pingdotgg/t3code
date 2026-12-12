@@ -384,4 +384,53 @@ describe("CommandPalette open intents", () => {
     await userEvent.keyboard("{Escape}");
     await expect.element(palette).not.toBeInTheDocument();
   });
+
+  it("asks for a company first and lets you choose a specific project or no specific project", async () => {
+    const codebase = makeProject("Struvia App");
+    const struvia = {
+      ...makeProject("Struvia"),
+      isCompany: true,
+      codebaseProjectId: codebase.id,
+    };
+    const marketing = {
+      ...makeProject("Marketing"),
+      companyProjectId: struvia.id,
+    };
+    const acme = {
+      ...makeProject("Acme"),
+      isCompany: true,
+    };
+
+    setup({ projects: [struvia, codebase, marketing, acme] });
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+
+    // Step 1: pick company -> choose "No specific project" (company-wide thread)
+    openCommandPalette({ open: "new-thread-in" });
+    await expect.element(page.getByPlaceholder("Choose a company…")).toBeVisible();
+    await page.getByRole("option", { name: /Struvia/ }).click();
+
+    await expect.element(page.getByPlaceholder("Choose a project in Struvia…")).toBeVisible();
+    await expect.element(page.getByRole("option", { name: /No specific project/ })).toBeVisible();
+    await expect.element(page.getByRole("option", { name: /Struvia App/ })).toBeVisible();
+    await expect.element(page.getByRole("option", { name: /Marketing/ })).toBeVisible();
+
+    await page.getByRole("option", { name: /No specific project/ }).click();
+    await vi.waitFor(() =>
+      expect(entities.handleNewThread).toHaveBeenLastCalledWith({
+        environmentId: struvia.environmentId,
+        projectId: struvia.id,
+      }),
+    );
+
+    // Step 2: pick company -> choose a specific project under that company
+    openCommandPalette({ open: "new-thread-in" });
+    await page.getByRole("option", { name: /Struvia/ }).click();
+    await page.getByRole("option", { name: /Marketing/ }).click();
+    await vi.waitFor(() =>
+      expect(entities.handleNewThread).toHaveBeenLastCalledWith({
+        environmentId: marketing.environmentId,
+        projectId: marketing.id,
+      }),
+    );
+  });
 });

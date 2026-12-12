@@ -1,5 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { msg, part, plural, T, useGT, useMessages, Var } from "gt-react";
 import { m, type MessageResolver } from "../i18n/messages";
 import { ThreadContextDragGhost } from "./chat/ThreadContextDragGhost";
 import { threadPullRequestLinkMode } from "@t3tools/client-runtime/thread-pull-request-compatibility";
@@ -67,6 +67,7 @@ import {
   BugIcon,
   BuildingIcon,
   ChartNoAxesColumnIcon,
+  Code2Icon,
   InboxIcon,
   CheckIcon,
   ChevronRightIcon,
@@ -142,7 +143,11 @@ import { useWorkflowEnvironmentIds } from "./workflows/useWorkflowEnvironmentIds
 import { useStartTriage } from "../hooks/useStartTriage";
 import { pickTriageEnvironment } from "../lib/triageTarget";
 import { useNewProject } from "../hooks/useNewProject";
-import { resolveCompanyHierarchy, useActiveCompanyKey } from "../companyWorkspace";
+import {
+  resolveCompanyHierarchy,
+  useActiveCompanyKey,
+  type CompanyWorkspaceEntry,
+} from "../companyWorkspace";
 import { connectedBridgeAgents } from "./companyHub/companyHub.logic";
 import { readHandOff, useHandOffThread } from "./companyHub/useHandOffThread";
 import { useStartWorkThread } from "./companyHub/useStartWorkThread";
@@ -281,6 +286,7 @@ import {
   scrollCommandPaletteRowIntoView,
 } from "./CommandPaletteResults";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
+import { ProjectFavicon } from "./ProjectFavicon";
 import { Checkbox } from "./ui/checkbox";
 import { ProjectFilePicker } from "./files/ProjectFilePicker";
 import { openLinkPullRequestDialog } from "./pullRequest/LinkPullRequestDialog";
@@ -315,6 +321,9 @@ const NEW_COMPANY_SEARCH_TERMS = ["new company", "create company", "business", "
 const NEW_COMPANY_DESCRIPTION =
   "A folder for a company's agents, brain, and channels. No GitHub needed.";
 const NEW_THREAD_IN_GROUP = "projects";
+const NEW_THREAD_STANDALONE_GROUP = "new-thread-standalone";
+const NEW_THREAD_COMPANY_GROUP_PREFIX = "new-thread-company:";
+const NEW_THREAD_COMPANY_PROJECTS_GROUP_PREFIX = "new-thread-company-projects:";
 const latestProjectOpen = new Map<DraftId | null, symbol>();
 
 /** The submenu an open intent starts in; its groups resolve while rendering. */
@@ -1019,40 +1028,55 @@ function OpenCommandPaletteDialog(props: {
     true,
   );
 
+  const runNewThreadForProject = async (project: CommandPaletteProject) => {
+    const group = projectGroupByTargetKey.get(`${project.environmentId}:${project.id}`);
+    const contextualProjectIsEligible =
+      contextualProjectRef !== null &&
+      group?.memberProjects.some(
+        (member) =>
+          member.environmentId === contextualProjectRef.environmentId &&
+          member.id === contextualProjectRef.projectId &&
+          isPickableProjectMember(member),
+      );
+    await handleNewThread(
+      contextualProjectIsEligible
+        ? contextualProjectRef
+        : scopeProjectRef(project.environmentId, project.id),
+    );
+  };
+
+  const currentPickerEntry =
+    currentProjectId === null ? undefined : projectPickerEntries.find((entry) => entry.isPreferred);
+  const currentPickerProjectKey = currentPickerEntry
+    ? `${currentPickerEntry.targetProject.environmentId}:${currentPickerEntry.targetProject.id}`
+    : null;
+
+  const noProjectActionItem =
+    scratchTargetEnvironmentId !== null
+      ? {
+          kind: "action" as const,
+          value: NEW_THREAD_NO_PROJECT_VALUE,
+          searchTerms: ["no project", "without project", "no company", "none"],
+          title: gt`No project`,
+          icon: <MessageSquareDashedIcon className={ITEM_ICON_CLASS} />,
+          shortcutCommand: "chat.newWithoutProject" as const,
+          run: () => startScratchThread(scratchTargetEnvironmentId),
+        }
+      : null;
+
   const openingOrderThreadItems = useOrderWhileOpen(
     (() => {
       const isScratch = (project: CommandPaletteProject) =>
         isScratchProject(project, scratchWorkspaceRootFor(project.environmentId));
-      const currentEntry =
-        currentProjectId === null
-          ? undefined
-          : projectPickerEntries.find((entry) => entry.isPreferred);
       const projectItems = buildNewThreadInProjectItems({
         projects: pickerProjects.filter((project) => !isScratch(project)),
-        currentProjectKey: currentEntry
-          ? `${currentEntry.targetProject.environmentId}:${currentEntry.targetProject.id}`
-          : null,
+        currentProjectKey: currentPickerProjectKey,
         projectGroupByTargetKey,
         locationByEnvironmentId: projectEnvironmentLocationById,
         pin: projectPin,
-        runProject: async (project) => {
-          const group = projectGroupByTargetKey.get(`${project.environmentId}:${project.id}`);
-          const contextualProjectIsEligible =
-            contextualProjectRef !== null &&
-            group?.memberProjects.some(
-              (member) =>
-                member.environmentId === contextualProjectRef.environmentId &&
-                member.id === contextualProjectRef.projectId &&
-                isPickableProjectMember(member),
-            );
-          await handleNewThread(
-            contextualProjectIsEligible
-              ? contextualProjectRef
-              : scopeProjectRef(project.environmentId, project.id),
-          );
-        },
+        runProject: runNewThreadForProject,
       });
-      if (scratchTargetEnvironmentId === null) return projectItems;
+      if (noProjectActionItem === null) return projectItems;
 
       const noProjectIndex = newThreadNoProjectIndex(
         projectPickerEntries.map(({ group, targetProject, isPreferred }) => ({
@@ -1066,15 +1090,7 @@ function OpenCommandPaletteDialog(props: {
       );
       return [
         ...projectItems.slice(0, noProjectIndex),
-        {
-          kind: "action" as const,
-          value: NEW_THREAD_NO_PROJECT_VALUE,
-          searchTerms: ["no project", "without project", "none"],
-          title: gt`No project`,
-          icon: <MessageSquareDashedIcon className={ITEM_ICON_CLASS} />,
-          shortcutCommand: "chat.newWithoutProject" as const,
-          run: () => startScratchThread(scratchTargetEnvironmentId),
-        },
+        noProjectActionItem,
         ...projectItems.slice(noProjectIndex),
       ];
     })(),
@@ -1090,6 +1106,219 @@ function OpenCommandPaletteDialog(props: {
   const projectThreadItems = openingOrderThreadItems.map(
     (item) => projectJumpItems.get(item.value) ?? item,
   );
+
+  const pickableGroups = pickableProjectGroups(projectGroups);
+  const newThreadCompanyHierarchy = resolveCompanyHierarchy(pickableGroups);
+  const hasNewThreadCompanies = newThreadCompanyHierarchy.companies.length > 0;
+  const pickerEntryByGroupKey = new Map(
+    projectPickerEntries.map((entry) => [entry.group.projectKey, entry]),
+  );
+
+  const pickerProjectForGroup = (
+    group: (typeof pickableGroups)[number],
+  ): CommandPaletteProject | null => {
+    const entry = pickerEntryByGroupKey.get(group.projectKey);
+    if (entry) {
+      return { ...entry.targetProject, displayName: group.displayName };
+    }
+    const fallback = group.memberProjects[0];
+    return fallback ? { ...fallback, displayName: group.displayName } : null;
+  };
+
+  const buildCompanyNewThreadGroups = (entry: CompanyWorkspaceEntry): CommandPaletteGroup[] => {
+    const companyTarget = pickerProjectForGroup(entry.company);
+    const generalItems: CommandPaletteActionItem[] = [];
+
+    if (companyTarget) {
+      generalItems.push({
+        kind: "action",
+        value: `new-thread-company-general:${entry.company.projectKey}`,
+        searchTerms: [
+          "no specific project",
+          "no project",
+          "general",
+          "company",
+          entry.company.displayName,
+        ],
+        title: gt`No specific project`,
+        description: gt`General thread in ${{ company: entry.company.displayName }}`,
+        icon: <BuildingIcon className={ITEM_ICON_CLASS} />,
+        run: () => runNewThreadForProject(companyTarget),
+      });
+    }
+
+    if (entry.codebase) {
+      const codebaseTarget = pickerProjectForGroup(entry.codebase);
+      if (codebaseTarget) {
+        const location = projectEnvironmentLocationById.get(codebaseTarget.environmentId);
+        generalItems.push({
+          kind: "action",
+          value: `new-thread-in:${codebaseTarget.environmentId}:${codebaseTarget.id}`,
+          searchTerms: [
+            "codebase",
+            "code",
+            "repo",
+            entry.codebase.displayName,
+            ...entry.codebase.memberProjects.flatMap((member) => [
+              member.title,
+              member.workspaceRoot,
+            ]),
+            ...(location ? [location.label] : []),
+          ],
+          title: entry.codebase.displayName,
+          description: gt`Codebase`,
+          icon: <Code2Icon className={ITEM_ICON_CLASS} />,
+          run: () => runNewThreadForProject(codebaseTarget),
+        });
+      }
+    }
+
+    const childProjects = entry.projects
+      .map(pickerProjectForGroup)
+      .filter((project): project is CommandPaletteProject => project !== null);
+    const childProjectItems = buildNewThreadInProjectItems({
+      projects: childProjects,
+      currentProjectKey: currentPickerProjectKey,
+      projectGroupByTargetKey,
+      locationByEnvironmentId: projectEnvironmentLocationById,
+      pin: projectPin,
+      runProject: runNewThreadForProject,
+    });
+
+    const groups: CommandPaletteGroup[] = [];
+    if (generalItems.length > 0) {
+      groups.push({
+        value: `${NEW_THREAD_COMPANY_GROUP_PREFIX}${entry.company.projectKey}`,
+        label: entry.company.displayName,
+        items: generalItems,
+      });
+    }
+    if (childProjectItems.length > 0) {
+      groups.push({
+        value: `${NEW_THREAD_COMPANY_PROJECTS_GROUP_PREFIX}${entry.company.projectKey}`,
+        label: gt`Projects`,
+        items: childProjectItems,
+      });
+    }
+    return groups;
+  };
+
+  const buildNewThreadInGroups = (
+    emptyFallback?: CommandPaletteActionItem,
+  ): CommandPaletteGroup[] => {
+    if (!hasNewThreadCompanies) {
+      return [
+        {
+          value: NEW_THREAD_IN_GROUP,
+          label: gt`Projects`,
+          // Every project archived and no "No project" home leaves only adding one.
+          items:
+            projectThreadItems.length > 0
+              ? projectThreadItems
+              : emptyFallback
+                ? [emptyFallback]
+                : [],
+        },
+      ];
+    }
+
+    const contextualCompanyKey = contextualProjectRef
+      ? (newThreadCompanyHierarchy.ownerByProjectKey.get(
+          projectGroupByTargetKey.get(
+            `${contextualProjectRef.environmentId}:${contextualProjectRef.projectId}`,
+          )?.projectKey ?? "",
+        )?.company.projectKey ?? null)
+      : null;
+
+    const orderedCompanies = [...newThreadCompanyHierarchy.companies].toSorted((left, right) => {
+      const rank = (companyKey: string) =>
+        companyKey === activeCompanyKey ? 0 : companyKey === contextualCompanyKey ? 1 : 2;
+      return rank(left.company.projectKey) - rank(right.company.projectKey);
+    });
+
+    const companyItems: CommandPaletteSubmenuItem[] = orderedCompanies.map((entry) => {
+      const isCurrentCompany =
+        entry.company.projectKey === activeCompanyKey ||
+        (activeCompanyKey === null && entry.company.projectKey === contextualCompanyKey);
+      const projectCountLabel =
+        entry.projects.length > 0
+          ? gt`${plural(
+              { count: entry.projects.length },
+              {
+                one: part`${{ count: entry.projects.length }} project`,
+                other: part`${{ count: entry.projects.length }} projects`,
+              },
+            )}`
+          : null;
+      const detailParts = [
+        ...(isCurrentCompany ? [gt`Current`] : []),
+        ...(entry.codebase ? [entry.codebase.displayName] : []),
+        ...(projectCountLabel ? [projectCountLabel] : []),
+      ];
+      return {
+        kind: "submenu",
+        value: `${NEW_THREAD_COMPANY_GROUP_PREFIX}${entry.company.projectKey}`,
+        searchTerms: [
+          entry.company.displayName,
+          "company",
+          ...(entry.codebase ? [entry.codebase.displayName, "codebase"] : []),
+          ...entry.projects.map((project) => project.displayName),
+        ],
+        title: entry.company.displayName,
+        description:
+          detailParts.length > 0 ? detailParts.join(" · ") : gt`General company workspace`,
+        icon: <ProjectFavicon project={entry.company} className={ITEM_ICON_CLASS} />,
+        addonIcon: <ProjectFavicon project={entry.company} className={ADDON_ICON_CLASS} />,
+        groups: buildCompanyNewThreadGroups(entry),
+      };
+    });
+
+    const groups: CommandPaletteGroup[] = [
+      {
+        value: NEW_THREAD_IN_GROUP,
+        label: gt`Companies`,
+        items: companyItems,
+      },
+    ];
+
+    const standaloneProjects = newThreadCompanyHierarchy.standaloneProjects
+      .map(pickerProjectForGroup)
+      .filter(
+        (project): project is CommandPaletteProject =>
+          project !== null &&
+          !isScratchProject(project, scratchWorkspaceRootFor(project.environmentId)),
+      );
+    const standaloneItems: Array<CommandPaletteActionItem> = [
+      ...buildNewThreadInProjectItems({
+        projects: standaloneProjects,
+        currentProjectKey: currentPickerProjectKey,
+        projectGroupByTargetKey,
+        locationByEnvironmentId: projectEnvironmentLocationById,
+        pin: projectPin,
+        runProject: runNewThreadForProject,
+      }),
+      ...(noProjectActionItem ? [noProjectActionItem] : []),
+    ];
+    if (standaloneItems.length > 0) {
+      groups.push({
+        value: NEW_THREAD_STANDALONE_GROUP,
+        label: gt`Other`,
+        items: standaloneItems,
+      });
+    }
+
+    return groups;
+  };
+
+  const activeNewThreadCompanyKey = currentView?.groups[0]?.value.startsWith(
+    NEW_THREAD_COMPANY_GROUP_PREFIX,
+  )
+    ? currentView.groups[0].value.slice(NEW_THREAD_COMPANY_GROUP_PREFIX.length)
+    : null;
+  const activeNewThreadCompany =
+    activeNewThreadCompanyKey !== null
+      ? (newThreadCompanyHierarchy.byCompanyKey.get(activeNewThreadCompanyKey) ?? null)
+      : null;
 
   const {
     threadItems: allThreadItems,
@@ -1529,11 +1758,11 @@ function OpenCommandPaletteDialog(props: {
     actionItems.push({
       kind: "submenu",
       value: "action:new-thread-in",
-      searchTerms: ["new thread", "project", "pick", "choose", "select"],
+      searchTerms: ["new thread", "company", "project", "pick", "choose", "select"],
       title: gt`New thread in...`,
       icon: <SquarePenIcon className={ITEM_ICON_CLASS} />,
       addonIcon: <SquarePenIcon className={ADDON_ICON_CLASS} />,
-      groups: [{ value: NEW_THREAD_IN_GROUP, label: gt`Projects`, items: projectThreadItems }],
+      groups: buildNewThreadInGroups(),
     });
   }
 
@@ -2113,21 +2342,16 @@ function OpenCommandPaletteDialog(props: {
       : currentView?.groups[0]?.value === ADD_PROJECT_ENTRY_GROUP
         ? addProjectEntryGroups()
         : currentView?.groups[0]?.value === NEW_THREAD_IN_GROUP
-          ? [
-              {
-                value: NEW_THREAD_IN_GROUP,
-                label: gt`Projects`,
-                // Every project archived and no "No project" home leaves only adding one.
-                items: projectThreadItems.length > 0 ? projectThreadItems : [addProjectAction],
-              },
-            ]
-          : currentView?.groups[0]?.value.startsWith(PORT_FORWARD_GROUP_PREFIX) && portForwardItem
-            ? portForwardItem.groups
-            : currentView?.groups[0]?.value === "themes"
-              ? changeThemeItem.groups
-              : currentView?.groups[0]?.value === "appearance"
-                ? changeAppearanceItem.groups
-                : (currentView?.groups ?? rootGroups);
+          ? buildNewThreadInGroups(addProjectAction)
+          : activeNewThreadCompany !== null
+            ? buildCompanyNewThreadGroups(activeNewThreadCompany)
+            : currentView?.groups[0]?.value.startsWith(PORT_FORWARD_GROUP_PREFIX) && portForwardItem
+              ? portForwardItem.groups
+              : currentView?.groups[0]?.value === "themes"
+                ? changeThemeItem.groups
+                : currentView?.groups[0]?.value === "appearance"
+                  ? changeAppearanceItem.groups
+                  : (currentView?.groups ?? rootGroups);
 
   const isLinkedThreadSearch =
     linkedThreadSearch?.linkedThreads !== undefined && deferredQuery === linkedThreadSearch.query;
@@ -2970,8 +3194,12 @@ function OpenCommandPaletteDialog(props: {
       ? gt`Choose a workspace folder`
       : newProjectFlow !== null
         ? gt`Project name`
-        : (remoteProjectInputPlaceholder(addProjectCloneFlow, messages) ??
-          getCommandPaletteInputPlaceholder(paletteMode, messages));
+        : activeNewThreadCompany !== null
+          ? gt`Choose a project in ${{ company: activeNewThreadCompany.company.displayName }}…`
+          : currentView?.groups[0]?.value === NEW_THREAD_IN_GROUP && hasNewThreadCompanies
+            ? gt`Choose a company…`
+            : (remoteProjectInputPlaceholder(addProjectCloneFlow, messages) ??
+              getCommandPaletteInputPlaceholder(paletteMode, messages));
   const isSubmenu = paletteMode === "submenu" || paletteMode === "submenu-browse";
   const hasHighlightedBrowseItem = highlightedItemValue?.startsWith("browse:") ?? false;
   const canWriteSourceControl = useEnvironmentScope(

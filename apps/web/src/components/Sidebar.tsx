@@ -3230,6 +3230,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       )
     : null;
 
+  const hasCompanies = companyHierarchy.companies.length > 0;
   const handleNewThreadClick = (event?: ReactMouseEvent) => {
     const scopedProjectRef = resolveScopedNewThreadProjectRef({
       shiftKey: event?.shiftKey ?? false,
@@ -3247,6 +3248,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         event?.shiftKey ?? false,
         scopeGroups.length,
         projectGroups.length,
+        hasCompanies,
       )
     ) {
       if (isMobile) setOpenMobile(false);
@@ -3267,7 +3269,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
 
   const newThreadShortcutLabel =
     shortcutLabelForCommand(keybindings, "chat.new") ??
-    (shouldCreateNewThreadInCurrentProject(false, scopeGroups.length, projectGroups.length)
+    (shouldCreateNewThreadInCurrentProject(
+      false,
+      scopeGroups.length,
+      projectGroups.length,
+      hasCompanies,
+    )
       ? shortcutLabelForCommand(keybindings, "chat.newLocal")
       : undefined);
   const newThreadInProjectShortcutLabel = shortcutLabelForCommand(keybindings, "chat.newLocal");
@@ -3537,6 +3544,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     false,
                     scopeGroups.length,
                     projectGroups.length,
+                    hasCompanies,
                   )
                 }
                 searchInputRef={threadSearchInputRef}

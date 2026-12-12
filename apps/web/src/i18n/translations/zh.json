@@ -5917,6 +5917,21 @@
   "864582083b8105a8": "搜索项目内容",
   "80cd3498537b75c5": "命令面板",
   "302a342c960809a4": "此连接无法浏览主机文件夹。",
+  "10a2f4fedfa0cb67": "No specific project",
+  "dff1f1cd9087d704": ["General thread in ", ["company"]],
+  "b6af1a8e88f1c34f": "Codebase",
+  "2efc3a752cd1f1d3": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " 个项目"]
+      }
+    ]
+  ],
+  "fa8b82a342f63f95": "Current",
+  "cd854aa428e06e06": "General company workspace",
+  "4cca21ce4428645d": "Companies",
   "49d1fea9aeb4b81f": "本地文件夹",
   "ea32f6cc2405afb2": "浏览磁盘上的文件夹",
   "feb51d2aa0bc4416": "新建项目",
@@ -5990,6 +6005,8 @@
   "6e384a750c45e36f": ["在 ", ["host"], " 上创建私有仓库"],
   "8fba2e6a4e322633": ["你的 ", ["host"], " 账户"],
   "e7bd97e7e42f893c": "选择工作区文件夹",
+  "3608b159098d8f85": ["Choose a project in ", ["company"], "…"],
+  "f4abe04fb1260c7d": "Choose a company…",
   "39db243430e8a76e": "使用此文件夹",
   "afeb64b247fd2852": "创建并克隆",
   "5af4328e261126f1": "克隆",
@@ -11094,16 +11111,6 @@
   ],
   "b6daa8593fbb2c42": ["In ", ["codebase"]],
   "bee691c88bf48b61": ["Show all ", ["count"], " threads"],
-  "4cca21ce4428645d": "Companies",
-  "2efc3a752cd1f1d3": [
-    [
-      "count",
-      "plural",
-      {
-        "other": [["count"], " 个项目"]
-      }
-    ]
-  ],
   "4c01af26d9968d75": "Companies",
   "896b193ddddb0aab": "Company not found",
   "c5e4f7e0d6193e19": "This company may have been archived or removed.",
