@@ -229,6 +229,8 @@ import { matchInlineSkills } from "@t3tools/shared/inlineSkills";
 import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
 import { splitMarkdownBlocks } from "./chat/markdownStreamBlocks";
 import { MarkdownMermaidCodeBlock } from "./chat/MarkdownMermaidCodeBlock";
+import { MarkdownStackedBar } from "./chat/MarkdownStackedBar";
+import { parseStackedBar } from "./chat/MarkdownStackedBar.logic";
 import { MarkdownTable } from "./chat/MarkdownTable";
 import { MarkdownDetails } from "./chat/MarkdownDetails";
 import {
@@ -2040,6 +2042,13 @@ const CHAT_MARKDOWN_COMPONENTS = {
     }
 
     const language = extractFenceLanguage(codeBlock.className);
+    if (
+      language === "stacked-bar" &&
+      (!isStreaming || isClosedCodeFence(node, text, codeBlock.code))
+    ) {
+      const segments = parseStackedBar(codeBlock.code);
+      if (segments) return <MarkdownStackedBar segments={segments} />;
+    }
     const fenceTitle = extractFenceTitle(extractPreCodeMeta(node));
     const highlightedCode = (
       <RenderErrorBoundary
