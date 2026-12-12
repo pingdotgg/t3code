@@ -229,3 +229,18 @@ describe("preview file tab context menu", () => {
     expect(keptItems.some((item) => item.id === "keep-open")).toBe(false);
   });
 });
+
+describe("titlebar drag clearance", () => {
+  it("keeps the tab scroll list vertically compact so top and bottom titlebar strips remain draggable", async () => {
+    await using screen = await render(panel(BROWSER_SURFACE));
+    const tabbar = screen.container.querySelector("[data-right-panel-tabbar]")!;
+    const tabList = screen.container.querySelector("[data-right-panel-tab-list]")!;
+    const tabbarRect = tabbar.getBoundingClientRect();
+    const tabListRect = tabList.getBoundingClientRect();
+
+    expect(tabbarRect.height).toBeGreaterThanOrEqual(40);
+    expect(tabListRect.height).toBeLessThan(tabbarRect.height);
+    expect(tabListRect.top).toBeGreaterThan(tabbarRect.top);
+    expect(tabListRect.bottom).toBeLessThan(tabbarRect.bottom);
+  });
+});
