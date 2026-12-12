@@ -5441,13 +5441,17 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
-    it.effect(
-      "compares an unrecorded branch in a fork with upstream, not the fork's stale main",
-      () =>
+    it.effect.each([
+      { stale: "origin", base: "upstream/main" },
+      { stale: "upstream", base: "origin/main" },
+    ] as const)(
+      "compares an unrecorded branch in a fork with $base when $stale is stale",
+      ({ stale, base }) =>
         Effect.gen(function* () {
           const cwd = yield* makeTmpDir();
           const fork = yield* makeTmpDir();
           const upstream = yield* makeTmpDir();
+          const fresh = stale === "origin" ? "upstream" : "origin";
           yield* initRepoWithCommit(cwd);
           const driver = yield* GitVcsDriver.GitVcsDriver;
           yield* git(cwd, ["branch", "-M", "main"]);
@@ -5456,13 +5460,16 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           yield* git(cwd, ["remote", "add", "origin", fork]);
           yield* git(cwd, ["remote", "add", "upstream", upstream]);
           yield* git(cwd, ["push", "origin", "main"]);
-          yield* writeTextFile(cwd, "upstream.txt", "upstream work the fork never synced\n");
-          yield* git(cwd, ["add", "upstream.txt"]);
-          yield* git(cwd, ["commit", "-m", "upstream work"]);
           yield* git(cwd, ["push", "upstream", "main"]);
           yield* git(cwd, ["remote", "set-head", "origin", "main"]);
           yield* git(cwd, ["remote", "set-head", "upstream", "main"]);
           yield* git(cwd, ["checkout", "-b", "feature"]);
+          // Caches the base while both copies match, so the push below must change the answer.
+          yield* driver.getReviewDiffPreview({ cwd });
+          yield* writeTextFile(cwd, "merged.txt", "work only one remote copy has\n");
+          yield* git(cwd, ["add", "merged.txt"]);
+          yield* git(cwd, ["commit", "-m", "merged work"]);
+          yield* git(cwd, ["push", fresh, "feature:main"]);
           yield* writeTextFile(cwd, "feature.txt", "intended branch change\n");
           yield* git(cwd, ["add", "feature.txt"]);
           yield* git(cwd, ["commit", "-m", "feature work"]);
@@ -5470,14 +5477,14 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
 
           const preview = yield* driver.getReviewDiffPreview({ cwd });
           const changes = preview.sources.find((source) => source.kind === "branch-range")!;
-          assert.strictEqual(changes.baseRef, "upstream/main");
+          assert.strictEqual(changes.baseRef, base);
           assert.deepStrictEqual(
             changes.files?.map((file) => file.path),
             ["feature.txt"],
           );
           const status = yield* driver.statusDetailsLocal(cwd, { includeBranchChanges: true });
           assert.deepStrictEqual(status.branchChanges, {
-            baseRef: "upstream/main",
+            baseRef: base,
             insertions: 1,
             deletions: 0,
           });
