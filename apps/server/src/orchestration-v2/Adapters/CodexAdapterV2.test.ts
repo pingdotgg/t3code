@@ -5149,6 +5149,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
 
   it.effect.each([
     "recover",
+    "restart-numbering",
     "late-interrupt",
     "stalled-interrupt",
     "repeated-interrupt",
@@ -5185,6 +5186,25 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               message: "Selected model is at capacity. Please try a different model.",
               codexErrorInfo: "serverOverloaded",
             };
+      const capacityNotice = (
+        turn: number,
+        attempt: number,
+      ): CodexReplay.CodexAppServerReplayEntry => ({
+        type: "emit_inbound",
+        frame: {
+          method: "error",
+          params: {
+            threadId: nativeThreadId,
+            turnId: nativeTurnId(turn),
+            willRetry: true,
+            error: {
+              message: `Reconnecting... ${attempt}/5`,
+              additionalDetails: "Selected model is at capacity. Please try a different model.",
+              codexErrorInfo: "serverOverloaded",
+            },
+          },
+        },
+      });
       const failureEntries = (attempt: number): Array<CodexReplay.CodexAppServerReplayEntry> => [
         ...(isInterrupt(attempt)
           ? [
@@ -5213,6 +5233,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           : []),
         {
           type: "emit_inbound",
+          afterMs: outcome === "restart-numbering" ? 340_000 : 0,
           frame: {
             method: "error",
             params: {
@@ -5258,6 +5279,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           { type: "emit_inbound", frame: { id: 4, result: {} } },
         );
       }
+      if (outcome === "restart-numbering") entries.push(capacityNotice(0, 5));
       entries.push(
         ...(outcome === "completion-only" ? failureEntries(0).slice(1) : failureEntries(0)),
       );
@@ -5397,7 +5419,9 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         }
         if (outcome === "exhaust" || outcome === "repeated-interrupt")
           entries.push(...failureEntries(attempt));
+        if (outcome === "restart-numbering") entries.push(capacityNotice(attempt, 1));
         if (
+          outcome === "restart-numbering" ||
           outcome === "recover" ||
           outcome === "late-interrupt" ||
           outcome === "keep-changed-tier" ||
@@ -5407,6 +5431,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         ) {
           entries.push({
             type: "emit_inbound",
+            afterMs: outcome === "restart-numbering" ? 352_000 : 0,
             frame: {
               method: "turn/completed",
               params: {
@@ -5509,6 +5534,10 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           }) ?? Effect.void
         );
       }
+      if (outcome === "restart-numbering") {
+        yield* Queue.take(milestones);
+        yield* TestClock.adjust("340 seconds");
+      }
       for (let attempt = 1; attempt <= Math.max(retries, 1); attempt++) {
         const milestone = yield* Queue.take(milestones);
         assert.equal(milestone.type, "turn_item.updated");
@@ -5581,6 +5610,9 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           }
         }
       }
+      if (outcome === "restart-numbering") {
+        yield* TestClock.adjust("352 seconds");
+      }
       yield* harness.awaitTerminal(1);
       if (outcome === "new-run") {
         assert.equal((yield* Queue.take(milestones)).type, "turn.terminal");
@@ -5598,7 +5630,8 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       const terminal = harness.terminalEvents()[0];
       assert.equal(
         terminal?.status,
-        outcome === "recover" ||
+        outcome === "restart-numbering" ||
+          outcome === "recover" ||
           outcome === "late-interrupt" ||
           outcome === "keep-changed-tier" ||
           outcome === "completion-only" ||
@@ -6035,6 +6068,107 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         "Auto-review denied this command: Deletes a directory of unknown contents.",
       );
     }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each(["recovers", "stalls"] as const)(
+    "keeps a Codex turn alive while capacity attempts advance, then %s",
+    (outcome) =>
+      Effect.gen(function* () {
+        const scenario = `codex-capacity-backoff-${outcome}`;
+        const recovered = outcome === "recovers";
+        const nativeThreadId = `native-${scenario}-thread`;
+        const nativeTurnId = `native-${scenario}-turn`;
+        const prompt = "Continue.";
+        const transcript = makeCodexReplayTranscript({
+          scenario,
+          entries: [
+            ...codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt }),
+            ...(recovered ? [1, 2, 3, 4, 5] : [1, 2, 2]).map((attempt, index) => ({
+              type: "emit_inbound" as const,
+              label: `capacity-${index}`,
+              afterMs: attempt === 1 ? 0 : 340_000,
+              frame: {
+                method: "error",
+                params: {
+                  threadId: nativeThreadId,
+                  turnId: nativeTurnId,
+                  willRetry: true,
+                  error: {
+                    message: `Reconnecting... ${attempt}/5`,
+                    additionalDetails:
+                      "Selected model is at capacity. Please try a different model.",
+                    codexErrorInfo:
+                      attempt === 1
+                        ? "serverOverloaded"
+                        : {
+                            responseStreamDisconnected: { httpStatusCode: null },
+                          },
+                  },
+                },
+              },
+            })),
+            ...(recovered
+              ? []
+              : [
+                  {
+                    type: "expect_outbound" as const,
+                    label: "turn/interrupt",
+                    frame: {
+                      id: 4,
+                      method: "turn/interrupt",
+                      params: { threadId: nativeThreadId, turnId: nativeTurnId },
+                    },
+                  },
+                  {
+                    type: "emit_inbound" as const,
+                    label: "turn/interrupt",
+                    frame: { id: 4, result: {} },
+                  },
+                ]),
+            {
+              type: "emit_inbound",
+              label: "turn/completed",
+              afterMs: recovered ? 352_000 : 0,
+              frame: {
+                method: "turn/completed",
+                params: {
+                  threadId: nativeThreadId,
+                  turn: makeCodexReplayTurn({
+                    id: nativeTurnId,
+                    status: recovered ? "completed" : "interrupted",
+                  }),
+                },
+              },
+            },
+          ],
+        });
+        const retryShown = yield* Deferred.make<void>();
+        const harness = yield* makeCodexReplayHarness(transcript, (event) =>
+          event.type === "turn_item.updated" && event.turnItem.type === "error"
+            ? Deferred.succeed(retryShown, undefined)
+            : Effect.void,
+        );
+        yield* harness.runtime.startTurn(
+          makeCodexTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make(scenario),
+            text: prompt,
+          }),
+        );
+        yield* Deferred.await(retryShown);
+        yield* TestClock.adjust("10 minutes");
+        assert.isEmpty(harness.terminalEvents());
+        // A duplicate 2/5 at 680s must not renew the deadline from the real 2/5 at 340s.
+        yield* TestClock.adjust(recovered ? "19 minutes" : "340 seconds");
+        assert.lengthOf(harness.terminalEvents(), 1);
+        yield* harness.firstTerminal;
+        assert.deepEqual(
+          harness.terminalEvents().map((event) => event.status),
+          [recovered ? "completed" : "failed"],
+        );
+      }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   it.effect("fails a stalled 429 provider retry as a usage limit and stops the Codex turn", () =>
