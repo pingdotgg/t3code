@@ -8337,8 +8337,10 @@ describe("AcpAdapterV2", () => {
       assert.isFalse(yield* pendingWork);
       yield* runtime.startTurn(turnInput(1));
       const firstPrompt = yield* Queue.take(prompts);
+      assert.isFalse(yield* pendingWork, "the handoff caller is foreground work");
       assert.isDefined(reportForegroundWork);
       yield* reportForegroundWork!({ sessionId: "mock-session-1", state: "running" });
+      assert.isFalse(yield* pendingWork, "reported foreground work must not block handoff");
       yield* reportForegroundWork!({ sessionId: "mock-session-1", state: "idle" });
       assert.equal((yield* terminal).status, "completed");
       assert.isTrue(yield* pendingWork, "foreground idle must retain the outstanding wire call");
@@ -8350,6 +8352,7 @@ describe("AcpAdapterV2", () => {
 
       yield* runtime.startTurn(turnInput(2));
       const secondPrompt = yield* Queue.take(prompts);
+      assert.isTrue(yield* pendingWork, "the first prompt still outlives its turn");
       yield* Deferred.fail(
         secondPrompt,
         new EffectAcpErrors.AcpRequestError({ code: -32603, errorMessage: "Prompt rejected" }),

@@ -2991,7 +2991,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
         const activeTurn = yield* Ref.make<ActiveAcpTurn | null>(null);
         // Foreground completion releases the turn while its prompt RPC can remain open.
-        const pendingWirePrompts = new Set<object>();
+        const pendingWirePrompts = new Set<{ context: ActiveAcpTurn; sequence: number }>();
         // Keyed by the agent's steer id; an injection can arrive before its send returns.
         const steerInjections = new Map<string, Deferred.Deferred<void>>();
         const steerInjection = (steerId: string) => {
@@ -11825,7 +11825,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           };
           return Effect.acquireUseRelease(
             Effect.sync(() => {
-              const pending = {};
+              const pending = { context, sequence };
               pendingWirePrompts.add(pending);
               return pending;
             }),
@@ -12996,7 +12996,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         );
 
         const sessionHasPendingBackgroundWork = Effect.gen(function* () {
-          if (pendingWirePrompts.size > 0) return true;
+          const active = yield* Ref.get(activeTurn);
+          for (const { context, sequence } of pendingWirePrompts) {
+            if (context !== active || context.finalized || sequence !== context.promptSequence) {
+              return true;
+            }
+          }
           if (!postSettleContinuationEnabled && !followsAgentWorkState) return false;
           const rootSessionId = yield* Ref.get(activeSessionId);
           if (
@@ -13007,9 +13012,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             return true;
           if (
             followsAgentWorkState &&
-            (agentWork?.state === "running" ||
-              agentWork?.state === "requires_action" ||
-              agentRequests.size > 0)
+            (agentRequests.size > 0 ||
+              ((active === null || active.finalized) &&
+                (agentWork?.state === "running" || agentWork?.state === "requires_action")))
           )
             return true;
           if ((yield* Ref.get(wakeBuffer)).length > 0) return true;
@@ -13017,7 +13022,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if (yield* Ref.get(continuationRequested)) return true;
           if ((yield* Ref.get(runningBackgroundTaskIds)).size > 0) return true;
           if (yield* hasRunningDetachedOutlivingCommands(rootSessionId)) return true;
-          const active = yield* Ref.get(activeTurn);
           if (
             active !== null &&
             [...active.subagents.values()].some(acpSubagentHasPendingBackgroundWork)
