@@ -3643,6 +3643,63 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           assert.deepEqual(steerEvents(run), [[steerId, "pending", false]]);
         }).pipe(Effect.provide(layerSession)),
     );
+
+    it.effect(
+      "does not defer a steer sent after usage_update when the prior reply is already finalized",
+      () =>
+        Effect.gen(function* () {
+          const opened = yield* openSessionWithRunningCommand(
+            {},
+            undefined,
+            { agentVersion: "1.5.11", holdsFirstPrompt: true },
+            { initialToolCalls: [], skipInitialReply: true, skipInitialUsage: true },
+          );
+          const { session, providerThread, usage, send, startTurn, until } = opened;
+          const steer1 = MessageId.make("message-antigravity-after-usage-1");
+          const steer2 = MessageId.make("message-antigravity-after-usage-2");
+
+          yield* startTurn(1, false);
+          yield* send({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Completed reply before steer." },
+          });
+          yield* send(usage);
+          const beforeSteer = yield* until(
+            (event) =>
+              event.type === "turn_item.updated" && event.turnItem.type === "assistant_message",
+          );
+          const providerTurnId = beforeSteer.flatMap((event) =>
+            event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+          )[0]!;
+
+          // First steer finalizes the prior reply in place without deferring.
+          yield* session.steerTurn({
+            threadId: ThreadId.make("thread-antigravity-wake"),
+            runId: RunId.make("run-antigravity-wake-1"),
+            providerThread,
+            providerTurnId,
+            message: makeSteerMessage(steer1, "First follow-up after usage_update"),
+          });
+          // Second steer while replyOpen is still false and prior reply already has finalAnswer=true
+          // must also not be deferred.
+          yield* session.steerTurn({
+            threadId: ThreadId.make("thread-antigravity-wake"),
+            runId: RunId.make("run-antigravity-wake-1"),
+            providerThread,
+            providerTurnId,
+            message: makeSteerMessage(steer2, "Second follow-up before next reply starts"),
+          });
+
+          yield* send({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Answered both follow-ups." },
+          });
+          yield* send(usage);
+          yield* opened.releaseSteer;
+          const afterSteer = yield* until((event) => event.type === "turn.terminal");
+          assert.deepEqual(steerEvents(afterSteer), []);
+        }).pipe(Effect.provide(layerSession)),
+    );
   });
 
   // Files as agy 1.5.12 wrote them: the launch sits in the child's inbox, and the child's report

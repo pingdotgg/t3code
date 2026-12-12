@@ -12729,9 +12729,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       previousPromptSettled: previousPromptSettled || wasPromptSettled,
                       hasPendingSteers: context.pendingPromptSteers.length > 0,
                       hasAssistantReply:
-                        existingReply !== null &&
-                        existingReply.finalAnswer !== true &&
-                        existingReply.text.trim().length > 0,
+                        existingReply !== null && existingReply.text.trim().length > 0,
                     });
                     if (decision === "finalize_prior_reply" && existingReply !== null) {
                       // Close and mark the finished prior reply before the steer prompt launches
