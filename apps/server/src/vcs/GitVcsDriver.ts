@@ -2425,6 +2425,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         operation,
         cwd: input.cwd,
         args: ["ls-files", "--cached", `--with-tree=${commitOid}`, "-z", "--", ...scope],
+        maxOutputBytes: 1,
+        outputMode: "truncate",
       });
       const config =
         tracked.stdout.length > 0
@@ -2634,29 +2636,41 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
 
       // A submodule without this ref was not captured, and restoring it to HEAD would lose edits.
       // The root is already restored, so a failing submodule must not hide that from the caller.
-      yield* listSubmodules(input.cwd).pipe(
-        Effect.flatMap((submodules) =>
-          Effect.forEach(
-            submodules,
-            (cwd) =>
-              checkpoints
-                .restoreCheckpoint({
-                  cwd,
-                  checkpointRef: input.checkpointRef,
-                  fallbackToHead: false,
-                })
-                .pipe(
-                  Effect.catch((cause) =>
-                    Effect.logWarning("submodule checkpoint restore failed", { cwd, cause }),
-                  ),
-                ),
-            { discard: true },
-          ),
-        ),
-        Effect.catch((cause) =>
-          Effect.logWarning("submodule checkpoint restore failed", { cwd: input.cwd, cause }),
-        ),
+      // A sparse checkout can leave .gitmodules out of the folder while its submodules stay.
+      const [isRepoRoot, hasGitmodules] = yield* Effect.all(
+        [
+          fileSystem.exists(path.join(input.cwd, ".git")).pipe(Effect.orElseSucceed(() => false)),
+          fileSystem
+            .exists(path.join(input.cwd, ".gitmodules"))
+            .pipe(Effect.orElseSucceed(() => true)),
+        ],
+        { concurrency: 2 },
       );
+      if (!isRepoRoot || hasGitmodules || config === null || sparseCheckout) {
+        yield* listSubmodules(input.cwd).pipe(
+          Effect.flatMap((submodules) =>
+            Effect.forEach(
+              submodules,
+              (cwd) =>
+                checkpoints
+                  .restoreCheckpoint({
+                    cwd,
+                    checkpointRef: input.checkpointRef,
+                    fallbackToHead: false,
+                  })
+                  .pipe(
+                    Effect.catch((cause) =>
+                      Effect.logWarning("submodule checkpoint restore failed", { cwd, cause }),
+                    ),
+                  ),
+              { discard: true },
+            ),
+          ),
+          Effect.catch((cause) =>
+            Effect.logWarning("submodule checkpoint restore failed", { cwd: input.cwd, cause }),
+          ),
+        );
+      }
 
       return true;
     }, Effect.scoped),
