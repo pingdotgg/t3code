@@ -2327,6 +2327,52 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
     }).pipe(Effect.provide(layerIsolatedOutbox)),
   );
 
+  it.effect("rewinds past a stopped provider switch while checkpoints are still capturing", () =>
+    Effect.gen(function* () {
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const threadId = ThreadId.make("thread:switch");
+      const scopeId = CheckpointScopeId.make("scope:switch");
+      const effect = (id: string, request: EffectOutbox.OrchestrationEffectRequestV2) => ({
+        id,
+        threadId,
+        commandId: CommandId.make(id),
+        request,
+      });
+      const capture = (id: string) =>
+        effect(id, { type: "checkpoint.capture", runId: RunId.make(id), scopeId });
+      const claim = (workerId: string) =>
+        outbox.claimNext({ workerId }).pipe(Effect.map(Option.getOrUndefined));
+
+      yield* outbox.enqueue([capture("first")]);
+      assert.equal((yield* claim("git"))?.id, "first");
+
+      // Stop cancels the new turn's start, leaving its capture and child stop in the queue.
+      yield* outbox.enqueue([
+        effect("detach", {
+          type: "provider-session.detach",
+          providerSessionId: ProviderSessionId.make("session:old"),
+        }),
+        capture("second"),
+        effect("stop", { type: "delegated-tasks.stop" }),
+        effect("rewind", {
+          type: "provider-thread.rollback",
+          providerThreadId: ProviderThreadId.make("provider-thread:switch"),
+          checkpointId: CheckpointId.make("checkpoint:before-switch"),
+          scopeId,
+          restoreFiles: false,
+        }),
+      ]);
+
+      for (const effectId of ["detach", "stop", "rewind"]) {
+        assert.equal((yield* claim("worker"))?.id, effectId);
+        assert.isUndefined(yield* claim("other"));
+        yield* outbox.succeed({ effectId, workerId: "worker" });
+      }
+      yield* outbox.succeed({ effectId: "first", workerId: "git" });
+      assert.equal((yield* claim("git"))?.id, "second");
+    }).pipe(Effect.provide(layerIsolatedOutbox)),
+  );
+
   it.effect("wakes claimers when cancellation unblocks same-thread work", () =>
     Effect.gen(function* () {
       const outbox = yield* EffectOutbox.EffectOutboxV2;
