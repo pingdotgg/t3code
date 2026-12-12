@@ -30,19 +30,19 @@ export const SIDEBAR_ROW_ITEMS = [
 ] as const;
 
 export type SidebarRowItemId = (typeof SIDEBAR_ROW_ITEMS)[number]["id"];
-export type SidebarRowItemForm = "wide" | "compact" | "truncate" | "wrap";
+export type SidebarRowItemForm = "wide" | "compact" | "short" | "truncate" | "wrap";
 
 /**
  * Items with more than one look; the first form is the default. Environment and branch show as
- * icon and name ("wide") or icon only ("compact"); a status shows with its name ("wide") or as its
- * icon and timer ("compact"); the title stays on one line ("truncate") or wraps onto a second
- * ("wrap").
+ * icon and name ("wide") or icon only ("compact"); a status shows with its name ("wide"), as its
+ * icon and timer ("compact"), or as its icon and a shorter timer such as 1.3h ("short"); the title
+ * stays on one line ("truncate") or wraps onto a second ("wrap").
  */
 const SIDEBAR_ROW_ITEM_FORMS: Partial<Record<SidebarRowItemId, ReadonlyArray<SidebarRowItemForm>>> =
   {
     environment: ["wide", "compact"],
     branch: ["wide", "compact"],
-    time: ["wide", "compact"],
+    time: ["wide", "compact", "short"],
     title: ["truncate", "wrap"],
   };
 

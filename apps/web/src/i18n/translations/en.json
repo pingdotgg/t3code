@@ -3399,6 +3399,7 @@
   "a338ec1b5745c745": [["count"], "s"],
   "416268289fa2ef0f": [["count"], "m"],
   "87bf9917a9349f91": [["hours"], "h ", ["minutes"], "m"],
+  "410d2dafa1c24692": [["hours"], "h"],
   "16fdda75ed209332": "The environment has no session.",
   "73697a9ce78c8797": "The source environment is not connected.",
   "a4737907fab5726a": "The folder for threads without a project has not reached this device yet. Try again.",
@@ -3742,7 +3743,6 @@
   "cba52a6b34d8905d": "Indefinitely",
   "2f6c81d757321d23": "now",
   "8d962e28492f3fd6": [["minutes"], "m"],
-  "410d2dafa1c24692": [["hours"], "h"],
   "82e06f1c9780e8ed": [["days"], "d"],
   "758efd84eae21704": [
     [
@@ -20413,6 +20413,7 @@
   "5e298163efa2b042": ["Dropped ", ["item"], "."],
   "cb332e8a6e430232": ["Move ", ["item"]],
   "de5051ec33b51922": "Icon and time",
+  "c9ac367497436798": "Icon and short time",
   "6bae69572cea7374": "Icon, status and time",
   "195f45e34fcbb18e": "Icon only",
   "410063bc7b926619": "Icon and name",

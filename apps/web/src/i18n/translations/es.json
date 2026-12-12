@@ -3488,6 +3488,7 @@
   "a338ec1b5745c745": [["count"], " s"],
   "416268289fa2ef0f": [["count"], " min"],
   "87bf9917a9349f91": [["hours"], " h ", ["minutes"], " min"],
+  "410d2dafa1c24692": [["hours"], " h"],
   "16fdda75ed209332": "El entorno no tiene sesión.",
   "73697a9ce78c8797": "El entorno de origen no está conectado.",
   "a4737907fab5726a": "La carpeta de hilos sin proyecto aún no ha llegado a este dispositivo. Inténtalo de nuevo.",
@@ -3831,7 +3832,6 @@
   "cba52a6b34d8905d": "Indefinidamente",
   "2f6c81d757321d23": "ahora",
   "8d962e28492f3fd6": [["minutes"], " min"],
-  "410d2dafa1c24692": [["hours"], " h"],
   "82e06f1c9780e8ed": [["days"], " d"],
   "758efd84eae21704": [
     [
@@ -20642,6 +20642,7 @@
   "5e298163efa2b042": [["item"], " soltado."],
   "cb332e8a6e430232": ["Mover ", ["item"]],
   "de5051ec33b51922": "Icono y tiempo",
+  "c9ac367497436798": "Icono y tiempo corto",
   "6bae69572cea7374": "Icono, estado y tiempo",
   "195f45e34fcbb18e": "Solo icono",
   "410063bc7b926619": "Icono y nombre",

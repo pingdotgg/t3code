@@ -540,6 +540,7 @@ function threadCardStatus(
 function Duration(props: {
   readonly environmentId: EnvironmentId;
   readonly startedAt: string | null;
+  readonly short?: boolean;
   readonly color: string;
   readonly style?: { readonly opacity: number };
 }) {
@@ -552,7 +553,7 @@ function Duration(props: {
   if (!active) return null;
   return (
     <Text fontSize={13} fontWeight="bold" color={props.color} style={props.style}>
-      {formatWorkingDurationLabel(shownMs, m)}
+      {formatWorkingDurationLabel(shownMs, m, props.short)}
     </Text>
   );
 }
@@ -760,9 +761,10 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
     tone.status ??
     (card.showsWoke ? theme.warningForeground : (card.entry?.color(theme) ?? tone.time));
   const layout = outline?.differences.layout ?? context.rowLayout;
-  const statusNameHidden = (["top", "middle", "bottom", "hidden"] as const).some((line) =>
-    layout[line].some((token) => token.id === "time" && token.form === "compact"),
-  );
+  const timeForm = (["top", "middle", "bottom", "hidden"] as const)
+    .flatMap((line) => layout[line])
+    .find((token) => token.id === "time")?.form;
+  const statusNameHidden = timeForm === "compact" || timeForm === "short";
   return (
     <ThreadRowLines
       layout={layout}
@@ -844,6 +846,7 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
                 <Duration
                   environmentId={thread.environmentId}
                   startedAt={card.timerStartedAt}
+                  short={timeForm === "short"}
                   color={statusColor}
                   style={fadeStyle}
                 />
