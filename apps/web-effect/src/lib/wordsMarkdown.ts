@@ -25,6 +25,10 @@ import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as Option from "effect/Option";
+import { EnvironmentThreads } from "@t3tools/client-runtime/state/threads";
+import { deriveThreadCheckpointSummaries } from "@t3tools/client-runtime/state/thread-checkpoints";
+import { resolveOpenInDiff } from "./markdown/openInDiff.ts";
 import { mFallback, msg } from "gt-i18n";
 import {
   Check,
@@ -2189,11 +2193,15 @@ export const ChatMarkdownEvents = UiSchema.TaggedEnum({
   /** With `editableTasks`: a task checkbox toggled; `markerOffset` is its `[ ]` in the markdown. */
   /** An HTML or PDF file opened in the thread's integrated browser; only with `canOpenInBrowser`. */
   RequestedOpenInBrowser: { path: Schema.String },
+  /** A file chip's file in the thread's Diff, in the turn that last changed it; only with `opensDiff`. */
+  RequestedOpenInDiff: { path: Schema.String, scope: Schema.String },
   /** A pressable context chip; `anchorId` is its element's, for a popover over it. */
   PressedContextChip: { contextId: Schema.String, anchorId: Schema.String },
   ToggledTask: { markerOffset: Schema.Number, checked: Schema.Boolean },
 });
 export type ChatMarkdownEvents = typeof ChatMarkdownEvents.Type;
+
+const DiffTarget = Schema.Struct({ path: Schema.String, scope: Schema.String });
 
 const ChatMarkdownMessage = UiSchema.TaggedEnum({
   ToggledTaskCheckbox: { markerOffset: Schema.Number, checked: Schema.Boolean },
@@ -2209,6 +2217,13 @@ const ChatMarkdownMessage = UiSchema.TaggedEnum({
     y: Schema.Number,
   },
   ClosedFileMenu: {},
+  /** A file chip's menu once the turn that changed its file, if any, is known. */
+  ResolvedFileMenu: {
+    target: FileChipTarget,
+    x: Schema.Number,
+    y: Schema.Number,
+    diff: Schema.NullOr(DiffTarget),
+  },
   PickedFileAction: { value: Schema.String },
   FailedDownloadFile: { message: Schema.String },
   PressedRunCommand: { command: Schema.String },
@@ -2474,6 +2489,61 @@ class PreviewMedia extends Command.Service<PreviewMedia>()("t3/markdown/PreviewM
 }
 
 /** apps/web useFileDownload: the file from the host, saved under its own name. */
+/**
+ * apps/web resolveOpenInDiff, read when a file chip's menu opens: the latest turn that changed the
+ * file, from the thread's checkpoints. None where the thread's state isn't loaded.
+ */
+class ResolveOpenInDiff extends Command.Service<ResolveOpenInDiff>()(
+  "t3/markdown/ResolveOpenInDiff",
+  {
+    args: {
+      environmentId: EnvironmentId,
+      threadId: ThreadId,
+      linkPath: Schema.String,
+      target: FileChipTarget,
+      x: Schema.Number,
+      y: Schema.Number,
+    },
+    success: ChatMarkdownMessage,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const threads = yield* Effect.serviceOption(EnvironmentThreads.EnvironmentThreads);
+      return ({ environmentId, threadId, linkPath, target, x, y }) => {
+        const menu = (diff: { readonly path: string; readonly scope: string } | null) =>
+          ChatMarkdownMessage.ResolvedFileMenu({ target, x, y, diff });
+        return Option.match(threads, {
+          onNone: () => Effect.succeed(menu(null)),
+          onSome: (service) =>
+            service.changes({ environmentId, threadId }).pipe(
+              Stream.runHead,
+              Effect.map((state) =>
+                menu(
+                  Option.match(
+                    Option.flatMap(state, (current) => current.data),
+                    {
+                      onNone: () => null,
+                      onSome: ({ checkpoints, checkpointScopes }) =>
+                        resolveOpenInDiff(
+                          deriveThreadCheckpointSummaries({
+                            checkpoints,
+                            checkpointScopes,
+                            messages: [],
+                          }),
+                          linkPath,
+                        ),
+                    },
+                  ),
+                ),
+              ),
+            ),
+        });
+      };
+    }),
+  );
+}
+
 class DownloadFile extends Command.Service<DownloadFile>()("t3/markdown/DownloadFile", {
   args: { cwd: Schema.String, path: Schema.String },
   success: Schema.Union([ChatMarkdownMessage, Component.Noop]),
@@ -2573,6 +2643,8 @@ export const ChatMarkdown = Html.component({
     editableTasks: Schema.optional(Schema.Boolean),
     /** The owner can show files in the thread's integrated browser, for `RequestedOpenInBrowser`. */
     canOpenInBrowser: Schema.optional(Schema.Boolean),
+    /** The owner shows this thread's Diff beside it, from its folder (`cwd`), for `RequestedOpenInDiff`. */
+    opensDiff: Schema.optional(Schema.Boolean),
     /** A sent message, which renders as apps/web's: see `MarkdownArgs.userMessage`. */
     userMessage: Schema.optional(Schema.Boolean),
     /** Single newlines break: see `MarkdownArgs.lineBreaks`. */
@@ -2592,6 +2664,8 @@ export const ChatMarkdown = Html.component({
     menu: Schema.NullOr(TableCopy),
     copied: Schema.NullOr(Schema.String),
     fileMenu: Schema.NullOr(FileChipTarget),
+    /** The open file menu's "Open diff" target. */
+    fileMenuDiff: Schema.NullOr(DiffTarget),
     images: ImageUrls,
     /**
      * The link whose hover card or URL tooltip shows, and whether the pointer is on it or the card.
@@ -2627,6 +2701,7 @@ export const ChatMarkdown = Html.component({
       menu: null,
       copied: null,
       fileMenu: null,
+      fileMenuDiff: null,
       images: {},
       linkCard: null,
       overLink: false,
@@ -2709,11 +2784,30 @@ export const ChatMarkdown = Html.component({
         $.model.copied === anchorId ? $.evolve({ copied: () => null }) : $,
       PressedFileChip: ($, { target, gesture, x, y }) => {
         if (gesture === "menu" || $.props.actions !== true) {
+          const { environmentId, threadId } = $.props;
+          if (
+            $.props.actions === true &&
+            $.props.opensDiff === true &&
+            environmentId !== undefined &&
+            threadId !== undefined &&
+            target.relativePath !== null
+          ) {
+            return $.run(
+              ResolveOpenInDiff.make({
+                environmentId,
+                threadId,
+                linkPath: target.relativePath,
+                target,
+                x,
+                y,
+              }),
+            );
+          }
           const items = fileMenuItems(
             target,
             fileMenuContext($.props, messagesFor($.reads.i18n.locale)),
           );
-          return $.evolve({ fileMenu: () => target }).run(
+          return $.evolve({ fileMenu: () => target, fileMenuDiff: () => null }).run(
             ...nativeMenu(
               items.map((item) => ({ id: item.value, label: item.label })),
               { x, y },
@@ -2730,11 +2824,39 @@ export const ChatMarkdown = Html.component({
             : openFileEvent(target),
         );
       },
-      ClosedFileMenu: ($) => $.evolve({ fileMenu: () => null }),
+      ResolvedFileMenu: ($, { target, x, y, diff }) => {
+        const m = messagesFor($.reads.i18n.locale);
+        const items = fileMenuItems(target, fileMenuContext($.props, m));
+        // apps/web: "Open diff" right after "Preview media", before the editor.
+        const at = items.findIndex((item) => item.value === "editor");
+        const withDiff =
+          diff === null
+            ? items
+            : [
+                ...items.slice(0, at === -1 ? 0 : at),
+                { value: "open-in-diff", label: m(msg("Open diff")) },
+                ...items.slice(at === -1 ? 0 : at),
+              ];
+        return $.evolve({ fileMenu: () => target, fileMenuDiff: () => diff }).run(
+          ...nativeMenu(
+            withDiff.map((item) => ({ id: item.value, label: item.label })),
+            { x, y },
+            (value) =>
+              value === null
+                ? ChatMarkdownMessage.ClosedFileMenu()
+                : ChatMarkdownMessage.PickedFileAction({ value }),
+          ),
+        );
+      },
+      ClosedFileMenu: ($) => $.evolve({ fileMenu: () => null, fileMenuDiff: () => null }),
       PickedFileAction: ($, { value }) => {
         const target = $.model.fileMenu;
         if (target === null) return $;
-        const closed = $.evolve({ fileMenu: () => null });
+        const diff = $.model.fileMenuDiff;
+        const closed = $.evolve({ fileMenu: () => null, fileMenuDiff: () => null });
+        if (value === "open-in-diff") {
+          return diff === null ? closed : closed.emit(ChatMarkdownEvents.RequestedOpenInDiff(diff));
+        }
         if (value === "open-in-browser") {
           return closed.emit(
             ChatMarkdownEvents.RequestedOpenInBrowser({
@@ -3087,6 +3209,7 @@ export const ChatMarkdown = Html.component({
       ResolveMarkdownImages.layer,
       PreviewMedia.layer,
       DownloadFile.layer,
+      ResolveOpenInDiff.layer,
       ShowNativeMenu.layer,
       ShowLightbox.layer,
       OpenLoopbackLink.layer,

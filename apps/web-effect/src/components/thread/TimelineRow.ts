@@ -282,6 +282,8 @@ export const TimelineRowProps = Schema.Struct({
   awaitingUser: Schema.optional(Schema.Boolean),
   /** The owner can show HTML and PDF files in the thread's integrated browser. */
   canOpenInBrowser: Schema.optional(Schema.Boolean),
+  /** The owner shows this thread's Diff beside it, which a file link's menu can open. */
+  opensDiff: Schema.optional(Schema.Boolean),
   /** The thread's host runs Windows, where bare commands run in cmd or PowerShell. */
   windowsHost: Schema.optional(Schema.Boolean),
   /** Model display names by slug, which a model divider names its models by. */
@@ -441,6 +443,8 @@ export const timelineRowEventFields = {
   RequestedOpenChangeRequest: { url: Schema.String },
   /** An HTML or PDF file link shown in the thread's integrated browser. */
   RequestedOpenInBrowser: { path: Schema.String },
+  /** A file link's file in the thread's Diff, in the turn (`scope`) that last changed it. */
+  RequestedOpenInDiff: { path: Schema.String, scope: Schema.String },
   /** A message an MCP app wrote and the user approved: the thread sends it as theirs. */
   RequestedSendAppMessage: { text: Schema.String },
   /** An app or page row entered or left full screen; the list keeps it rendered meanwhile. */
@@ -617,6 +621,7 @@ function markdown(
     | "readOnly"
     | "guestShareId"
     | "canOpenInBrowser"
+    | "opensDiff"
     | "environmentId"
   >,
   options: {
@@ -643,6 +648,7 @@ function markdown(
       ...(actions ? { threadId: row.threadId } : {}),
       ...(actions && row.environmentId !== undefined ? { environmentId: row.environmentId } : {}),
       ...(actions && row.canOpenInBrowser === true ? { canOpenInBrowser: true } : {}),
+      ...(actions && row.opensDiff === true ? { opensDiff: true } : {}),
       ...(options.userMessage === true ? { userMessage: true } : {}),
       ...(options.insights === true ? { insights: true } : {}),
       ...(options.contextChips && options.contextChips.length > 0
@@ -4711,6 +4717,8 @@ const timelineRowCommonUpdate = defineCommonUpdate({
         return $;
       case "RequestedOpenInBrowser":
         return $.emit(TimelineRowEvents.RequestedOpenInBrowser(event));
+      case "RequestedOpenInDiff":
+        return $.emit(TimelineRowEvents.RequestedOpenInDiff(event));
       case "PressedContextChip": {
         const row = $.props.row;
         const chip =

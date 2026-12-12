@@ -2005,6 +2005,8 @@ function onTimelineEvent(event: ThreadTimelineEvents): ThreadViewMessage | undef
       });
     case "RequestedOpenInBrowser":
       return ThreadViewMessage.RequestedOpenInBrowser({ path: event.path });
+    case "RequestedOpenInDiff":
+      return ThreadViewMessage.RequestedOpenInDiff({ path: event.path, scope: event.scope });
     case "RequestedSendAppMessage":
       return ThreadViewMessage.RequestedSendAppMessage({ text: event.text });
     // apps/web keeps a full-screen app's row rendered in the list; nothing above it changes.
@@ -2985,6 +2987,8 @@ const ThreadViewBase = Html.component({
               PanelAsk.OpenFile({ path, line, ...(directory === true ? { directory } : {}) }),
               $.props.diffPanelOpen,
             ),
+      RequestedOpenInDiff: ($, { path, scope }) =>
+        askPanel($, PanelAsk.RevealDiff({ path, scope }), $.props.diffPanelOpen),
       RequestedToolCallDiffInPanel: ($, { itemId, path }) =>
         askPanel(
           $,
@@ -4296,6 +4300,8 @@ const ThreadViewBase = Html.component({
                                               theme: h.props.theme,
                                               // The preview panel opens files here, as apps/web's.
                                               canOpenInBrowser: true,
+                                              // apps/web: the diff panel shows the route thread.
+                                              opensDiff: true,
                                               busy: busy || isWorking,
                                               findQuery: model.findOpen ? model.findQuery : "",
                                               readOnly: false,

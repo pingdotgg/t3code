@@ -250,6 +250,8 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   },
   RequestedOpenPreviewInPanel: { tabId: Schema.String },
   RequestedToolCallDiffInPanel: { itemId: Schema.String, path: Schema.String },
+  /** A chat file link's file in the Diff, in the turn that last changed it (apps/web "Open diff"). */
+  RequestedOpenInDiff: { path: Schema.String, scope: Schema.String },
   RequestedOpenAttachment: { attachment: AttachmentTarget },
   /** The right panel's pull request actions, which the app routes as the pull request page's. */
   ForwardedLaunchThread: {
