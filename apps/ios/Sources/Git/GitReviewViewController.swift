@@ -123,7 +123,8 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
         pendingRows = nil
         needsRefresh = false
         if allRows.isEmpty { contentUnavailableConfiguration = UIContentUnavailableConfiguration.loading() }
-        task = Task { [weak self, call, cwd, page, folder] in
+        let call: Call = self.call
+        task = Task { [weak self, cwd, page, folder] in
             defer { if !Task.isCancelled { self?.refreshIfNeeded() } }
             do {
                 let listing: Listing
