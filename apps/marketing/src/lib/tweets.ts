@@ -7,50 +7,29 @@ export type Tweet = {
 
 export const tweets = [
   {
-    handle: "QuinnyPig",
-    content:
-      "Of course @theo is gonna favor his own product.\n\nBut I don’t have a horse in this race, so believe me when I say T3 code is freaking transformational.",
-    excerpt:
-      "...I don’t have a horse in this race, so believe me when I say T3 code is freaking transformational.",
-    link: "https://x.com/QuinnyPig/status/2089581739887014376",
-  },
-  {
-    handle: "dhh",
-    content:
-      "Omarchy is going to ship with an installer for T3 Code because it's a cool project that a lot of people enjoy. Squashing beefs in the process is just bonus.",
-    excerpt:
-      "Omarchy is going to ship with an installer for T3 Code because it's a cool project...",
-    link: "https://x.com/dhh/status/2090332565966123041",
-  },
-  {
-    handle: "MichaelArnaldi",
-    content:
-      "Since I've started using T3 Code I no longer care which harness is used, I'd actually love to get rid of all of them and just use @tim_smart 's clanka",
-    excerpt: "Since I've started using T3 Code I no longer care which harness is used",
-    link: "https://x.com/MichaelArnaldi/status/2110290227021365720",
-  },
-  {
-    handle: "DavidKPiano",
-    content: "It's like Claude Code if they didn't vibe-code the entire thing",
-    link: "https://x.com/DavidKPiano/status/2054682983504719930",
-  },
-  {
     handle: "tannerlinsley",
-    content: "I would just use T3 Code at that point and contribute back.",
-    link: "https://x.com/tannerlinsley/status/2035067912659341399",
+    content:
+      "Sheesh. @t3dotcodes is so good. This is the 3rd time trying it (and I do so holistically each time) and this time I'm staying for good.",
+    excerpt: "Sheesh. @t3dotcodes is so good. ... this time I'm staying for good.",
+    link: "https://x.com/tannerlinsley/status/2131876105217097745",
   },
   {
-    handle: "RhysSullivan",
-    content:
-      "T3 Code is worth giving a try if you haven’t yet\n\nIt takes what I liked so much about codex’s remote setup and improves upon it, it’s a great UX using it on both desktop and mobile\n\nAlso is just nice to have all the official harnesses in one app",
-    excerpt: "It takes what I liked so much about codex’s remote setup and improves upon it",
-    link: "https://x.com/RhysSullivan/status/2089750636686643493",
+    handle: "shadcn",
+    content: "My 2027 @t3dotcodes prediction: drop the Code. Just T3.",
+    link: "https://x.com/shadcn/status/2118209162081640731",
   },
   {
-    handle: "Rasmic",
+    handle: "ryanflorence",
     content:
-      "I can't believe my favourite gui is built by a YouTuber and a Swedish guy named Julius",
-    link: "https://x.com/Rasmic/status/2113063390515995066",
+      "Got tired of bouncing between claude and codex and decided to give @t3dotcodes a shot, so far so good. I love being able to do art with astra and story with claude, etc.",
+    excerpt: "I love being able to do art with astra and story with claude, etc.",
+    link: "https://x.com/ryanflorence/status/2127263964145099204",
+  },
+  {
+    handle: "tenobrus",
+    content:
+      "it has the best and smoothest setup for remote and multi-computer / tailscale linking ...",
+    link: "https://x.com/tenobrus/status/2112215624852328782",
   },
   {
     handle: "AtharvaIngle7",
@@ -60,83 +39,51 @@ export const tweets = [
     link: "https://x.com/AtharvaIngle7/status/2114267747203039682",
   },
   {
-    handle: "appfactory",
+    handle: "tannerlinsley",
     content:
-      "This is a popular opinion now, but T3 Code is a pleasure to use.\n\nIt is the most sane version of an agent orchestrator that I've used: It has well thought out defaults and good performance.\n\nWell done T3 Team!",
-    excerpt: "It is the most sane version of an agent orchestrator that I've used",
-    link: "https://x.com/appfactory/status/2108498055074812393",
-  },
-  {
-    handle: "linuz90",
-    content:
-      "I’m at the gym and my own personal gym app misses some exercises.\n\nSo I launch a T3 Code thread and ship updates as I train.\n\nGolden age for makers or peak AI psychosis?",
+      "Switching models yet again! Which used to be a monthly existential crisis, but because of @t3dotcodes and @kodykoala now, so it's a fantastically boring workflow/infra operation. Model wars are the best.",
     excerpt:
-      "...gym app misses some exercises. So I launch a T3 Code thread and ship updates as I train.",
-    link: "https://x.com/linuz90/status/2110051011578745210",
+      "Switching models yet again! ... it's a fantastically boring workflow/infra operation.",
+    link: "https://x.com/tannerlinsley/status/2131481189408231718",
   },
   {
-    handle: "ex0t1clol",
-    content: "T3 Code is proof electron apps don't have to suck",
-    link: "https://x.com/ex0t1clol/status/2054666870008021197",
-  },
-  {
-    handle: "mweinbach",
-    content: "T3 Code with connect in just a web browser is so killer I love it so much",
-    link: "https://x.com/mweinbach/status/2077595624707395636",
-  },
-  {
-    handle: "ryanrhughes",
+    handle: "shadcn",
     content:
-      "I think I've finally found the one AI harness to steal me away from the terminal — @t3dotcodes.",
-    excerpt: "I think I've finally found the one AI harness to steal me away from the terminal",
-    link: "https://x.com/ryanrhughes/status/2093051703616573769",
+      "A voice-to-text dictation app, with live transcription and edits, custom HUD, running on my own models (AI Gateway) is really just T3 code + one prompt. Insane.",
+    excerpt: "A voice-to-text dictation app ... is really just T3 code + one prompt. Insane.",
+    link: "https://x.com/shadcn/status/2114972098515096036",
   },
   {
-    handle: "PavolRusnak",
+    handle: "gabefletcher",
     content:
-      "Super pleasantly surprised with @t3dotcodes\n\nSpent countless hours trying to get OpenClaw or Hermes Agent working for my use cases to no avail\n\nBut with t3 everything just works as expected and on my first try!",
-    excerpt: "...with t3 everything just works as expected and on my first try!",
-    link: "https://x.com/PavolRusnak/status/2114844388136267873",
-  },
-  {
-    handle: "amritwt",
-    content:
-      "I finally installed T3 Code and I am in awe about how it connects to a remote VM seamlessly with no Tailscale",
-    excerpt: "...I am in awe about how it connects to a remote VM seamlessly with no Tailscale",
-    link: "https://x.com/amritwt/status/2104046763418263999",
-  },
-  {
-    handle: "_winter_wonders",
-    content: "Heartbreaking: AI-hater has to admit T3 Code is really good.",
-    link: "https://x.com/_winter_wonders/status/2052350198764970434",
-  },
-  {
-    handle: "szdziedzic",
-    content:
-      "I became a T3 Code user recently - it’s great especially if you have many subs and many machines to manage. I recommend giving it a shot if you haven’t already 👏.",
-    excerpt: "...it’s great especially if you have many subs and many machines to manage.",
-    link: "https://x.com/szdziedzic/status/2103225721007005823",
-  },
-  {
-    handle: "JoshuaRileyDev",
-    content:
-      "Well I was 2,000 miles away on holiday and able to do iOS development from just my phone, T3 Code’s remote feature is a magical experience",
-    excerpt: "I was 2,000 miles away on holiday and able to do iOS development from just my phone",
-    link: "https://x.com/JoshuaRileyDev/status/2094379365408616837",
-  },
-  {
-    handle: "pcstyle53",
-    content:
-      "the fact that @theo's team got the terminal in t3 code so good that you can use advanced TUIs inside it is insane to me",
+      "t3code is cracked.\n\ni asked it to launch every model & compare what they come up with, and it just did it. \n\n8 sub agents running the same brief at once, fable, opus, astra, sol and 4x gemini\n\nidk another tool where that's one sentence.\n\nt3 code is winning agentic engineering.",
     excerpt:
-      "...got the terminal in t3 code so good that you can use advanced TUIs inside it is insane to me",
-    link: "https://x.com/pcstyle53/status/2080949310401757306",
+      "i asked it to launch every model & compare what they come up with, and it just did it.",
+    link: "https://x.com/gabefletcher/status/2124393045407797252",
   },
   {
     handle: "serhiyhvala",
     content:
-      "Now it’s the best app I’ve ever used. I can’t imagine my workday without it. I even cancelled my Cursor subscription. I just don’t need it anymore.\n\nIf you tried it once and bounced, give it a second chance.",
-    excerpt: "If you tried it once and bounced, give it a second chance.",
+      "Now it’s the best app I’ve ever used. I can’t imagine my workday without it. I even cancelled my Cursor subscription. I just don’t need it anymore.",
+    excerpt: "Now it’s the best app I’ve ever used. I can’t imagine my workday without it.",
     link: "https://x.com/serhiyhvala/status/2115375016061608018",
+  },
+  {
+    handle: "thecsguy",
+    content: "t3 code is the best designed coding ux i've used. ditched everything else",
+    link: "https://x.com/thecsguy/status/2120042269722161598",
+  },
+  {
+    handle: "calebfahlgren",
+    content:
+      "T3Code by @theo is by far the best harness out there right now!\n\n> immaculate mobile, remote control experience 📱\n> hot swap models, harnesses, etc ⇔\n> app config is json so agent can edit anything \n> really fast and performant 🏃‍➡️\n> open source!!\n> so easy to swap frontier <> open models\n\ngreat work @jullerino, @maria_rcks and team 👏",
+    excerpt: "T3Code by @theo is by far the best harness out there right now!",
+    link: "https://x.com/calebfahlgren/status/2114741441641513428",
+  },
+  {
+    handle: "leodev",
+    content:
+      "it's kind of insane t3 code still hasn't been around for 1 year but it's grown so much",
+    link: "https://x.com/leodev/status/2130347434014621741",
   },
 ] satisfies Tweet[];
