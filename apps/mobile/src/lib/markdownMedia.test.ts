@@ -83,6 +83,15 @@ describe("resolveMarkdownMediaPreview", () => {
     },
   );
 
+  it("asks the server to keep a copy of a message's image, not of a file preview's", () => {
+    const resource = (message: boolean) =>
+      resolveMarkdownMediaPreview("/tmp/chart.png", { ...input, imageEmbed: true, message })
+        ?.source;
+    expect(resource(true)).toMatchObject({ resource: { embedded: true } });
+    expect(resource(false)).toMatchObject({ resource: { _tag: "media-file" } });
+    expect(resource(false)).not.toHaveProperty("resource.embedded");
+  });
+
   it.each(["mp3"])("resolves audio embeds as audio rather than images: %s", (extension) => {
     expect(
       resolveMarkdownMediaPreview("/tmp/sound." + extension, { ...input, imageEmbed: true }),

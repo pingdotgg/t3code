@@ -566,7 +566,7 @@ const UserMessage = memo(function UserMessage(props: {
               ),
             )}
             {markdown !== null ? (
-              <MessageMarkdown threadRef={threadRef} text={markdown} variant="userBubble" />
+              <MessageMarkdown threadRef={threadRef} text={markdown} variant="userBubble" message />
             ) : text.length > 0 ? (
               <Text fontSize={16} lineHeight={22} color={theme.userBubbleForeground}>
                 {shown}
@@ -609,7 +609,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
   return (
     <View layout={props.showMeta ? ASSISTANT_OUTER_META : ASSISTANT_OUTER_COMPACT}>
       {hasText ? (
-        <MessageMarkdown threadRef={threadRef} text={text} streaming={message.streaming} />
+        <MessageMarkdown threadRef={threadRef} text={text} streaming={message.streaming} message />
       ) : null}
       {attachments.map((attachment) =>
         isImageAttachment(attachment) ? (
@@ -1631,7 +1631,7 @@ function SentMessageEntry(props: { readonly text: string }) {
   const { threadRef } = useActions();
   return (
     <View layout={SENT_MESSAGE_OUTER}>
-      <MessageMarkdown threadRef={threadRef} text={props.text} />
+      <MessageMarkdown threadRef={threadRef} text={props.text} message />
     </View>
   );
 }

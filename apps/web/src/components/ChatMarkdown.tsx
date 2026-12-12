@@ -290,6 +290,8 @@ interface ChatMarkdownProps {
   /** The change request's repository, when it can differ from the checkout at `cwd`. */
   sourceControlMediaRepository?: string | undefined;
   headingLevelOffset?: number | undefined;
+  /** A thread message, whose local images the server keeps a copy of; never a file preview. */
+  messageMedia?: boolean | undefined;
 }
 
 export interface ChatMarkdownContextReference {
@@ -622,6 +624,7 @@ function useChatMarkdownState(
     headingLevelOffset = 0,
     sourceControlMedia = false,
     sourceControlMediaRepository,
+    messageMedia = false,
   }: ChatMarkdownProps,
   streamingBlocks: ReadonlyArray<string> | null,
 ) {
@@ -697,6 +700,7 @@ function useChatMarkdownState(
       resolvedFilePath,
       cwd,
       threadRef,
+      message: messageMedia,
       // Read the connection on click; reconnect replaces it, and subscriptions would refresh every markdown
       // context.
       httpBaseUrl:
@@ -1204,6 +1208,7 @@ function useChatMarkdownState(
     headingLevelOffset,
     imageBaseDir,
     workspaceMutationId,
+    messageMedia,
     inlineCodeFileLinkMetaByText,
     inline,
     mathEnabled,
@@ -1814,6 +1819,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
       imageBaseDir,
       threadRef,
       workspaceMutationId,
+      messageMedia,
       renderContextReference,
       fileLinkChip,
       resolvedTheme,
@@ -1983,7 +1989,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
             threadId: threadRef.threadId,
             path: imageSource.path,
             ...(imageSource.relative ? { hostOnly: true as const } : {}),
-            embedded: true,
+            ...(messageMedia ? { embedded: true as const } : {}),
           }}
           alt={altText}
           kind={kind}

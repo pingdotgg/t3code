@@ -19,8 +19,10 @@ export function useMarkdownImageSource(props: {
   readonly threadId: ThreadId | null;
   readonly workspaceRoot: string | null;
   readonly captured?: boolean;
+  /** A thread message, whose images the server keeps a copy of; never a file preview. */
+  readonly message?: boolean;
 }): MarkdownImageSourceResolver {
-  const { environmentId, threadId, workspaceRoot, captured } = props;
+  const { environmentId, threadId, workspaceRoot, captured, message } = props;
   const connection = usePreparedConnection(environmentId);
   const environment = useEnvironmentPresentation(environmentId);
   const connectionPhase = environment.presentation?.connection.phase;
@@ -42,6 +44,7 @@ export function useMarkdownImageSource(props: {
         threadId: threadId ?? undefined,
         workspaceRoot,
         imageEmbed: true,
+        message,
       });
       if (media?.access === "direct") return { uri: normalizeNativeMarkdownUrl(media.uri) };
       if (
@@ -69,6 +72,7 @@ export function useMarkdownImageSource(props: {
       createUrl,
       environmentId,
       httpBaseUrl,
+      message,
       threadId,
       workspaceRoot,
     ],

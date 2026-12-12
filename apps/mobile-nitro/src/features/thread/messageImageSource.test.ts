@@ -8,9 +8,22 @@ const baseContext = {
   environmentId: EnvironmentId.make("env-1"),
   threadId: ThreadId.make("thread-1"),
   workspaceRoot: "/Users/julius/repo",
+  message: true,
 };
 
 describe("resolveMessageMedia", () => {
+  it("asks the server to keep a copy of a message's image, not of a file preview's", () => {
+    const path = "/tmp/chart.png";
+    expect(resolveMessageMedia(path, "", baseContext)).toMatchObject({
+      resource: { embedded: true },
+    });
+    expect(resolveMessageMedia(path, "", { ...baseContext, message: false })).toEqual(
+      expect.objectContaining({
+        resource: { _tag: "media-file", threadId: baseContext.threadId, path },
+      }),
+    );
+  });
+
   it("resolves absolute host paths outside the workspace, even when workspaceRoot is null", () => {
     const path = "/Users/julius/.t3/userdata/scratch/before.png";
     expect(

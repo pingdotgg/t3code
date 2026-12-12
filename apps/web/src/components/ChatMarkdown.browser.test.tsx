@@ -126,6 +126,20 @@ vi.mock(import("./chat/MermaidDiagram"), async (original) => {
   };
 });
 
+const assetImages = vi.hoisted(() => ({ record: false }));
+vi.mock(import("./chat/ChatMarkdownMedia"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    ChatMarkdownAssetImage: ((props: Parameters<typeof actual.ChatMarkdownAssetImage>[0]) =>
+      assetImages.record ? (
+        <span data-testid="asset-image" data-resource={JSON.stringify(props.resource)} />
+      ) : (
+        <actual.ChatMarkdownAssetImage {...props} />
+      )) as typeof actual.ChatMarkdownAssetImage,
+  };
+});
+
 const appearance = vi.hoisted(() => ({
   value: "light" as "light" | "dark",
   listeners: new Set<() => void>(),
@@ -502,6 +516,39 @@ it("loads a host image through the page's own route when there is no environment
   expect(new Set(hostImageUrl.mock.calls.map(([path]) => path))).toEqual(
     new Set(["/work/my shot.png"]),
   );
+});
+
+it("asks the server to keep a copy of a reply's image, not of the same image in a file", async () => {
+  setup();
+  assetImages.record = true;
+  onTestFinished(() => {
+    assetImages.record = false;
+  });
+  const threadRef = { environmentId: EnvironmentId.make("test"), threadId: ThreadId.make("test") };
+  const resourceOf = async (messageMedia: boolean) => {
+    await using screen = await render(
+      <ChatMarkdown
+        cwd="/repo"
+        threadRef={threadRef}
+        messageMedia={messageMedia}
+        text="![chart](/tmp/chart.png)"
+      />,
+    );
+    const image = screen.getByTestId("asset-image");
+    await expect.element(image).toBeInTheDocument();
+    return JSON.parse(image.element().getAttribute("data-resource") ?? "null");
+  };
+  expect(await resourceOf(true)).toEqual({
+    _tag: "media-file",
+    threadId: threadRef.threadId,
+    path: "/tmp/chart.png",
+    embedded: true,
+  });
+  expect(await resourceOf(false)).toEqual({
+    _tag: "media-file",
+    threadId: threadRef.threadId,
+    path: "/tmp/chart.png",
+  });
 });
 
 it("treats a thread link on the app's own origin as a thread, not a web page", async () => {

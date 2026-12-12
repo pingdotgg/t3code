@@ -19,6 +19,8 @@ export interface MessageImageContext {
   readonly threadId: ThreadId | undefined;
   readonly workspaceRoot: string | null;
   readonly directory?: string | null;
+  /** A thread message, whose images the server keeps a copy of; never a file preview. */
+  readonly message?: boolean;
 }
 
 export type ResolvedMessageMedia =
@@ -118,6 +120,7 @@ export function resolveMessageMedia(
     threadId: context.threadId,
     workspaceRoot: baseRoot,
     imageEmbed: true,
+    message: context.message,
   });
 
   if (classified._tag === "Direct") {

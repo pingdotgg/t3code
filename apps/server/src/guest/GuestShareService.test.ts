@@ -37,7 +37,6 @@ import {
   resolveAttachmentPathById,
   sweepStalePendingAttachments,
 } from "../attachmentStore.ts";
-import { captureMarkdownMediaSnapshot } from "../assets/MarkdownMediaSnapshot.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { CloudManagedEndpointRuntime } from "../cloud/ManagedEndpointRuntime.ts";
 import * as ServerConfig from "../config.ts";
@@ -1376,13 +1375,8 @@ it.effect(
         "unavailable",
       );
 
-      // Once the owner's view has kept a copy, the guest still sees the image after the file
-      // is deleted; an image the owner never showed stays unavailable.
-      yield* captureMarkdownMediaSnapshot({
-        threadId,
-        requestedPath: shot,
-        canonicalFile: yield* fileSystem.realPath(shot),
-      });
+      // The guest's own live view kept a copy, so the image still shows after the file is
+      // deleted; an image no one was shown stays unavailable.
       yield* fileSystem.remove(shot);
       const copy = yield* guestShares.media(session, shot);
       assert.notStrictEqual(copy.path, shot);

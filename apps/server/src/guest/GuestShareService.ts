@@ -44,7 +44,10 @@ import {
   resolveAttachmentPathById,
   threadHtmlRenderAttachmentIds,
 } from "../attachmentStore.ts";
-import { findMarkdownMediaSnapshot } from "../assets/MarkdownMediaSnapshot.ts";
+import {
+  captureMarkdownMediaSnapshot,
+  findMarkdownMediaSnapshot,
+} from "../assets/MarkdownMediaSnapshot.ts";
 import * as ServerConfig from "../config.ts";
 import { CloudManagedEndpointRuntime } from "../cloud/ManagedEndpointRuntime.ts";
 import * as CommandOutputHub from "../orchestration-v2/CommandOutputHub.ts";
@@ -828,16 +831,22 @@ const make = Effect.gen(function* () {
         Effect.scoped,
         Effect.option,
       );
-    let servedPath = path;
-    let header = yield* readHeader(path);
-    if (Option.isNone(header)) {
-      // The owner's view keeps a copy of a reply's image, for when the file itself is gone.
-      const snapshot = yield* findMarkdownMediaSnapshot(thread.id, pathService.resolve(path)).pipe(
+    const withSnapshotServices = <A, E>(
+      effect: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path | ServerConfig.ServerConfig>,
+    ) =>
+      effect.pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, pathService),
         Effect.provideService(ServerConfig.ServerConfig, config),
-        Effect.orElseSucceed(() => null),
       );
+    // The thread keeps a copy of a reply's image, for when the file itself is gone.
+    const requestedPath = pathService.resolve(path);
+    let servedPath = path;
+    let header = yield* readHeader(path);
+    if (Option.isNone(header)) {
+      const snapshot = yield* withSnapshotServices(
+        findMarkdownMediaSnapshot(thread.id, requestedPath),
+      ).pipe(Effect.orElseSucceed(() => null));
       if (snapshot === null) return yield* unavailable;
       servedPath = snapshot.path;
       header = yield* readHeader(snapshot.path);
@@ -846,6 +855,18 @@ const make = Effect.gen(function* () {
     const bytes = Option.flatten(header);
     if (Option.isNone(bytes) || !matchesImageSignature(mimeType, bytes.value)) {
       return yield* unavailable;
+    }
+    if (servedPath === path) {
+      yield* fileSystem.realPath(path).pipe(
+        Effect.flatMap((canonicalFile) =>
+          withSnapshotServices(
+            captureMarkdownMediaSnapshot({ threadId: thread.id, requestedPath, canonicalFile }),
+          ),
+        ),
+        Effect.catch((cause) =>
+          Effect.logWarning("Failed to snapshot a reply's image.", { path, cause }),
+        ),
+      );
     }
     return { path: servedPath, mimeType };
   });

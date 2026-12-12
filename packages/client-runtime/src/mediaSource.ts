@@ -48,6 +48,8 @@ export interface ResolveMediaSourceInput {
   readonly resolvedFilePath?: string | undefined;
   /** Image syntax can target an endpoint without a recognizable extension. */
   readonly imageEmbed?: boolean | undefined;
+  /** In a thread message, whose images the server keeps a copy of; never a file preview. */
+  readonly message?: boolean | undefined;
 }
 
 function classify(source: string, input: ResolveMediaSourceInput): MarkdownImageSource {
@@ -107,7 +109,7 @@ export function resolveMediaSource(
       threadId: input.threadId,
       path,
       ...(classified.relative ? { hostOnly: true as const } : {}),
-      embedded: true,
+      ...(input.message ? { embedded: true as const } : {}),
     },
   };
 }

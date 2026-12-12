@@ -41,6 +41,8 @@ export function resolveMarkdownMediaPreview(
     readonly workspaceRoot: string | null | undefined;
     readonly captured?: boolean;
     readonly imageEmbed?: boolean;
+    /** A thread message, whose images the server keeps a copy of; never a file preview. */
+    readonly message?: boolean;
   },
 ):
   | { readonly kind: "image"; readonly source: FilePreviewSource }

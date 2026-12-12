@@ -3690,6 +3690,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       threadId: props.threadId,
       workspaceRoot: props.workspaceRoot,
       imageEmbed,
+      message: true,
     });
     if (media && media.kind !== "file") {
       void Haptics.selectionAsync();
@@ -3761,6 +3762,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     environmentId: props.environmentId,
     threadId: props.threadId,
     workspaceRoot: props.workspaceRoot ?? null,
+    message: true,
   });
   const markdownLinkHandlers: MarkdownLinkHandlers = {
     fileEmbedLabel: (href, standalone) =>
@@ -3908,6 +3910,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       threadId: props.threadId,
       workspaceRoot: props.workspaceRoot,
       imageEmbed: true,
+      message: true,
     });
     if (media?.kind === "video") {
       return (

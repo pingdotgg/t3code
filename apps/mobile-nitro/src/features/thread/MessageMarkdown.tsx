@@ -645,6 +645,8 @@ interface MessageMarkdownProps {
   readonly directory?: string | null;
   /** Where the message is drawn, when not on the thread's canvas (a user bubble). */
   readonly variant?: MarkdownStyleVariant;
+  /** A thread message, whose images the server keeps a copy of; never a file preview. */
+  readonly message?: boolean;
 }
 
 /**
@@ -679,7 +681,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
     readonly mentionTarget?: (url: string) => MentionLinkTarget | null;
   },
 ) {
-  const { threadRef, directory = null, mentionTarget } = props;
+  const { threadRef, directory = null, mentionTarget, message = false } = props;
   const navigation = useNavigation<Navigation>();
   const m = useMessages();
   const workspaceRoot = useThreadWorkspaceRoot(threadRef);
@@ -717,8 +719,9 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
       threadId: threadRef.threadId,
       workspaceRoot,
       directory,
+      message,
     }),
-    [threadRef.environmentId, threadRef.threadId, workspaceRoot, directory],
+    [threadRef.environmentId, threadRef.threadId, workspaceRoot, directory, message],
   );
 
   const { gallery, inlineAssets } = useMemo(() => {

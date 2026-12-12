@@ -19,7 +19,11 @@ export function messageImageGallery(
     images.push(remoteAttachmentImageSource(context.environmentId, attachment.id, attachment));
   }
   for (const href of markdownImageSources(message.text)) {
-    const preview = resolveMarkdownMediaPreview(href, { ...context, imageEmbed: true });
+    const preview = resolveMarkdownMediaPreview(href, {
+      ...context,
+      imageEmbed: true,
+      message: true,
+    });
     if (preview?.kind === "image") images.push(preview.source);
   }
   return images;

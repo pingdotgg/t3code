@@ -61,7 +61,7 @@ describe("resolveMediaSource", () => {
           reference: { kind: "file", path },
           srcFragment: "",
           access: "environment",
-          resource: { _tag: "media-file", threadId, path, embedded: true },
+          resource: { _tag: "media-file", threadId, path },
         });
       },
     );
@@ -85,9 +85,22 @@ describe("resolveMediaSource", () => {
           threadId,
           path: "/repo/screens/logo.svg",
           hostOnly: true,
-          embedded: true,
         },
       });
+    });
+
+    it("asks the server to keep a copy only for an image in a message, not a file preview", () => {
+      const resource = (message: boolean) => {
+        const media = resolveMediaSource("/tmp/chart.png", { threadId, message });
+        return media?.access === "environment" ? media.resource : null;
+      };
+      expect(resource(true)).toEqual({
+        _tag: "media-file",
+        threadId,
+        path: "/tmp/chart.png",
+        embedded: true,
+      });
+      expect(resource(false)).toEqual({ _tag: "media-file", threadId, path: "/tmp/chart.png" });
     });
   });
 });

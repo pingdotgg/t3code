@@ -50,6 +50,7 @@ export async function resolveMarkdownMediaPreview(input: {
   resolvedFilePath?: string | undefined;
   cwd?: string | undefined;
   threadRef?: ScopedThreadRef | undefined;
+  message?: boolean | undefined;
   httpBaseUrl?: string | undefined;
   onOpenFile?: ((relativePath: string) => void) | undefined;
   createAssetUrl: (input: {
@@ -61,6 +62,7 @@ export async function resolveMarkdownMediaPreview(input: {
     threadId: input.threadRef?.threadId,
     workspaceRoot: input.cwd,
     resolvedFilePath: input.resolvedFilePath,
+    message: input.message,
   });
   if (media === null) return null;
   const { kind, name, reference } = media;
