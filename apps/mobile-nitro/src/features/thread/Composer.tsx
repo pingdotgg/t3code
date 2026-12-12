@@ -46,6 +46,7 @@ import {
   type ComposerTrigger,
   detectComposerTrigger,
   isClearComposerCommand,
+  isTriggerAtPromptStart,
   parseSideChatCommand,
   replaceTextRange,
 } from "@t3tools/shared/composerTrigger";
@@ -1331,6 +1332,7 @@ export function Composer(props: {
         threadRef={props.threadRef}
         draftKey={composerKey}
         trigger={dictating || !editable ? null : trigger}
+        atPromptStart={trigger !== null && isTriggerAtPromptStart(draft, trigger)}
         hasThread={props.run !== undefined}
         onEdit={menuEdit}
       />
