@@ -616,10 +616,12 @@ export const make = Effect.gen(function* () {
       // A restart between two deliveries must not pause an already released queue.
       // The recovery projection can omit the last completion when a later send is queued.
       const released = queuedRuns.find(isReleasedRestartRun);
+      const isReleasedLimitRun = (run: OrchestrationV2ThreadProjection["runs"][number]) =>
+        run.queueHeld === false && run.queueHoldOwner?.reason === "usage_limit";
       const keepDraining =
         restartHoldOfRunId === undefined &&
         retryableRuns.length === 0 &&
-        released !== undefined &&
+        (released !== undefined || queuedRuns.some(isReleasedLimitRun)) &&
         (yield* projections
           .getThreadRecords(projection.thread.id, ["runs"], {
             runStatuses: [],
@@ -649,10 +651,11 @@ export const make = Effect.gen(function* () {
           continue;
         }
         if (run.queueHeld === true && retryableRuns.length === 0) continue;
-        if (keepDraining && isReleasedRestartRun(run)) continue;
+        if (keepDraining && (isReleasedRestartRun(run) || isReleasedLimitRun(run))) continue;
         // A previous server could append a user message without copying the released owner.
         const joinsDrain =
           keepDraining &&
+          released !== undefined &&
           run.ordinal > released.ordinal &&
           run.queueHeld === undefined &&
           run.queueHoldOwner === undefined &&
