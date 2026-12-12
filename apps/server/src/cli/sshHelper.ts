@@ -1,9 +1,5 @@
-// oxlint-disable effecttsgo/node-builtin-import -- port probes are Promise helpers over raw node:net sockets and a node:http request
-// oxlint-disable effecttsgo/global-timers -- wait-ready polls in a plain async loop that sleeps between probes
-// oxlint-disable effecttsgo/global-date-in-effect -- the wait-ready deadline is tracked inside a plain async loop wrapped in Effect.promise
+// oxlint-disable effecttsgo/node-builtin-import -- keep-server reads the runtime file with node:fs
 import * as NodeFS from "node:fs";
-import * as NodeHttp from "node:http";
-import * as NodeNet from "node:net";
 
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -14,32 +10,7 @@ import packageJson from "../../package.json" with { type: "json" };
 import { compareExactServiceVersions, isExactServiceVersion } from "../cloud/serviceProtocol.ts";
 import * as DesktopUpdateMarker from "../desktopUpdate/DesktopUpdateMarker.ts";
 import { serviceLauncherIsServing, stateDirOwned } from "../serviceLauncher.ts";
-
-const canBind = (port: number) =>
-  new Promise<boolean>((resolve) => {
-    const server = NodeNet.createServer();
-    server.unref();
-    server.once("error", () => resolve(false));
-    server.listen(port, "127.0.0.1", () => {
-      server.close((error) => resolve(!error));
-    });
-  });
-
-// macOS permits this bind over a wildcard listener, so also check loopback connectivity.
-const answersOnLoopback = (port: number) =>
-  new Promise<boolean>((resolve) => {
-    const socket = NodeNet.connect({ port, host: "127.0.0.1" });
-    socket.setTimeout(1000);
-    socket.once("connect", () => {
-      socket.destroy();
-      resolve(true);
-    });
-    socket.once("timeout", () => {
-      socket.destroy();
-      resolve(true);
-    });
-    socket.once("error", () => resolve(false));
-  });
+import { pickSshPort, readSshRuntimePort, waitForSshServer } from "./sshProbe.ts";
 
 const pickPort = Command.make("pick-port", {
   portFile: Argument.String("port-file"),
@@ -48,41 +19,12 @@ const pickPort = Command.make("pick-port", {
 }).pipe(
   Command.withHandler(({ portFile, defaultPort, scanWindow }) =>
     Effect.promise(async () => {
-      const raw = NodeFS.existsSync(portFile) ? NodeFS.readFileSync(portFile, "utf8").trim() : "";
-      const preferred = Number.parseInt(raw, 10);
-      const start = Number.isInteger(preferred) ? preferred : defaultPort;
-      for (let port = start; port < start + scanWindow; port += 1) {
-        if ((await canBind(port)) && !(await answersOnLoopback(port))) {
-          process.stdout.write(String(port));
-          return;
-        }
-      }
-      process.exitCode = 1;
+      const port = await pickSshPort(portFile, defaultPort, scanWindow);
+      if (port === undefined) process.exitCode = 1;
+      else process.stdout.write(String(port));
     }),
   ),
 );
-
-export const probe = (port: number, probeTimeoutMs: number, host = "127.0.0.1") =>
-  new Promise<"ready" | "refused" | "not-ready">((resolve) => {
-    const request = NodeHttp.get(
-      { hostname: host, port, path: "/", timeout: probeTimeoutMs },
-      (response) => {
-        response.resume();
-        response.once("end", () => {
-          const status = response.statusCode ?? 0;
-          resolve(status >= 200 && status < 300 ? "ready" : "not-ready");
-        });
-        response.once("close", () => resolve("not-ready"));
-      },
-    );
-    request.once("timeout", () => {
-      request.destroy();
-      resolve("not-ready");
-    });
-    request.once("error", (error: NodeJS.ErrnoException) =>
-      resolve(error.code === "ECONNREFUSED" ? "refused" : "not-ready"),
-    );
-  });
 
 const waitReady = Command.make("wait-ready", {
   port: Argument.Int("port"),
@@ -92,16 +34,7 @@ const waitReady = Command.make("wait-ready", {
 }).pipe(
   Command.withHandler(({ port, timeoutMs, probeTimeoutMs, host }) =>
     Effect.promise(async () => {
-      const deadline = Date.now() + timeoutMs;
-      let refusedOnly = true;
-      while (Date.now() < deadline) {
-        const result = await probe(port, probeTimeoutMs, host);
-        if (result === "ready") return;
-        refusedOnly &&= result === "refused";
-        await new Promise((resolve) => setTimeout(resolve, 100));
-      }
-      // The launcher reads 2 as "nothing listens on this port".
-      process.exitCode = refusedOnly ? 2 : 1;
+      process.exitCode = await waitForSshServer(port, timeoutMs, probeTimeoutMs, host);
     }),
   ),
 );
@@ -112,35 +45,9 @@ const runtimePort = Command.make("runtime-port", {
 }).pipe(
   Command.withHandler(({ runtimeFile }) =>
     Effect.sync(() => {
-      try {
-        // oxlint-disable-next-line effecttsgo/global-json-in-effect -- mirrors the shell snippet's loose parse.
-        const runtime = JSON.parse(NodeFS.readFileSync(runtimeFile, "utf8")) as {
-          pid?: unknown;
-          port?: unknown;
-          origin?: unknown;
-        };
-        const pid = Number(runtime.pid);
-        const port = Number(runtime.port);
-        if (!Number.isInteger(pid) || pid <= 0 || !Number.isInteger(port)) {
-          process.exitCode = 1;
-          return;
-        }
-        const origin = new URL(String(runtime.origin ?? ""));
-        const host =
-          origin.hostname === "[::1]"
-            ? "::1"
-            : ["127.0.0.1", "localhost"].includes(origin.hostname)
-              ? "127.0.0.1"
-              : "";
-        if (origin.protocol !== "http:" || !host) {
-          process.exitCode = 1;
-          return;
-        }
-        process.kill(pid, 0);
-        process.stdout.write(`${pid} ${port} ${host}`);
-      } catch {
-        process.exitCode = 1;
-      }
+      const result = readSshRuntimePort(runtimeFile);
+      if (result === undefined) process.exitCode = 1;
+      else process.stdout.write(result);
     }),
   ),
 );
