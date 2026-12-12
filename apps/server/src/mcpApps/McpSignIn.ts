@@ -503,12 +503,16 @@ const make = Effect.gen(function* () {
   });
 
   const serverIcons = Effect.gen(function* () {
-    const { servers } = yield* environmentServers;
+    const { enabled, servers, switchedOn } = yield* environmentServers;
+    if (!enabled) return { icons: {} };
     const found = yield* Effect.forEach(
       servers,
       (server) =>
         Effect.gen(function* () {
+          const unavailable = unavailableReason(enabled, switchedOn, server);
+          if (unavailable === "turned-off") return [];
           const holds =
+            unavailable === undefined &&
             Option.isSome(oauth) &&
             server.transport.type === "http" &&
             (yield* oauth.value.holdsToken(server));
@@ -538,6 +542,7 @@ const make = Effect.gen(function* () {
             ? ("signedIn" as const)
             : Option.isNone(oauth) ||
                 unavailable === "runs-locally" ||
+                unavailable === "turned-off" ||
                 unavailable === "insecure-address"
               ? undefined
               : yield* oauth.value.status(server).pipe(
@@ -545,10 +550,14 @@ const make = Effect.gen(function* () {
                   // Too slow to answer reads the same as no answer.
                   Effect.map(Option.getOrElse(() => "unreachable" as const)),
                 );
-          const icon = yield* iconOf(server, holds);
+          const authenticatedIcon = unavailable === undefined && holds;
+          const icon =
+            unavailable === "turned-off" ? undefined : yield* iconOf(server, authenticatedIcon);
           // The icon's token refresh can find the grant revoked and drop it.
           const stillHolds =
-            holds && Option.isSome(oauth) ? yield* oauth.value.holdsToken(server) : holds;
+            authenticatedIcon && Option.isSome(oauth)
+              ? yield* oauth.value.holdsToken(server)
+              : holds;
           return {
             name: server.name,
             summary: summaries.get(server.name) ?? "",

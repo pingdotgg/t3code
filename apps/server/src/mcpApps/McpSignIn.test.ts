@@ -15,6 +15,7 @@ import * as Layer from "effect/Layer";
 
 import * as McpClientOAuth from "../mcp/McpClientOAuth.ts";
 import * as McpGateway from "../mcp/McpGateway.ts";
+import * as McpServerIcons from "../mcp/McpServerIcons.ts";
 import * as McpSignInNotices from "../mcp/McpSignInNotices.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
@@ -246,6 +247,7 @@ const toolsHarness = (
   enabled: boolean,
   options: {
     readonly signOutFails?: boolean;
+    readonly initiallySignedIn?: ReadonlyArray<string>;
     readonly extraServers?: Readonly<Record<string, McpServerConfig>>;
     readonly projectSettingsOverrides?: NonNullable<
       Parameters<typeof ServerSettings.ServerSettingsService.layerTest>[0]
@@ -256,9 +258,24 @@ const toolsHarness = (
   // Grants by server name and configured client, as the real store matches them.
   const grantOf = (server: ResolvedMcpServer) =>
     `${server.name}\n${server.transport.type === "http" ? (server.transport.oauth?.clientId ?? "") : ""}`;
-  const signedIn = new Set<string>(["old\n"]);
-  const calls = { serverChanged: [] as Array<string>, notices: [] as Array<string> };
+  const signedIn = new Set<string>(options.initiallySignedIn ?? ["old\n"]);
+  const calls = {
+    serverChanged: [] as Array<string>,
+    notices: [] as Array<string>,
+    status: [] as Array<string>,
+    accessToken: [] as Array<string>,
+    iconLookups: [] as Array<string>,
+  };
   const layer = McpSignIn.layer.pipe(
+    Layer.provide(
+      Layer.mock(McpServerIcons.McpServerIcons)({
+        iconFor: (url) =>
+          Effect.sync(() => {
+            calls.iconLookups.push(url);
+            return undefined;
+          }),
+      }),
+    ),
     Layer.provide(
       Layer.mock(McpSignInNotices.McpSignInNotices)({
         announce: (_thread, server, requested) =>
@@ -275,13 +292,19 @@ const toolsHarness = (
       Layer.mock(McpClientOAuth.McpClientOAuth)({
         // `old`'s token endpoint is down: its status can't be read, but the grant is kept.
         status: (server) =>
-          Effect.succeed(
-            server.name === "docs" || server.name === "old"
+          Effect.sync(() => {
+            calls.status.push(server.name);
+            return server.name === "docs" || server.name === "old"
               ? undefined
               : signedIn.has(grantOf(server))
                 ? ("signedIn" as const)
-                : ("signedOut" as const),
-          ),
+                : ("signedOut" as const);
+          }),
+        accessToken: (server) =>
+          Effect.sync(() => {
+            calls.accessToken.push(server.name);
+            return "test-access-token";
+          }),
         holdsToken: (server) => Effect.succeed(signedIn.has(grantOf(server))),
         start: () => Effect.succeed({ authorizationUrl: "https://logs.example/authorize" }),
         complete: (server) => Effect.sync(() => void signedIn.add(grantOf(server))),
@@ -366,7 +389,8 @@ const toolsHarness = (
 
 it.effect("lists the environment's servers for the gateway without a secret", () =>
   Effect.gen(function* () {
-    const service = yield* toolsHarness(true).signIn;
+    const { calls, signIn } = toolsHarness(true);
+    const service = yield* signIn;
     const listed = yield* service.gatewayServers;
     assert.deepStrictEqual(listed, {
       enabled: true,
@@ -391,6 +415,24 @@ it.effect("lists the environment's servers for the gateway without a secret", ()
     for (const secret of ["header-secret", "client-secret", "env-secret", "X-Api-Key"]) {
       assert.notInclude(JSON.stringify(listed), secret);
     }
+    // Turned-off servers are never contacted for discovery, token refresh, or icons.
+    assert.deepStrictEqual(calls.status.toSorted(), ["docs", "logs"]);
+    assert.deepStrictEqual(calls.accessToken, []);
+    assert.deepStrictEqual(calls.iconLookups.toSorted(), [
+      "http://plain.example/mcp",
+      "https://docs.example/mcp",
+      "https://logs.example/mcp",
+    ]);
+
+    calls.accessToken.length = 0;
+    calls.iconLookups.length = 0;
+    yield* service.serverIcons;
+    assert.deepStrictEqual(calls.accessToken, []);
+    assert.deepStrictEqual(calls.iconLookups.toSorted(), [
+      "http://plain.example/mcp",
+      "https://docs.example/mcp",
+      "https://logs.example/mcp",
+    ]);
   }),
 );
 
@@ -418,23 +460,46 @@ it.effect("signs a server in and out from Settings, and only while T3 can serve 
       );
       assert.include(error.detail, "can't sign");
     }
-    const off = yield* toolsHarness(false).signIn;
+    const offHarness = toolsHarness(false);
+    const off = yield* offHarness.signIn;
     assert.include((yield* Effect.flip(off.gatewaySignInStart(logs))).detail, "Turn on Labs");
     assert.strictEqual(
       (yield* off.gatewayServers).servers.find((s) => s.name === "logs")?.unavailable,
       "labs-off",
     );
+    assert.include(offHarness.calls.status, "logs");
+    assert.notInclude(offHarness.calls.status, "old");
+    assert.deepStrictEqual(offHarness.calls.accessToken, []);
+    assert.deepStrictEqual(offHarness.calls.iconLookups.toSorted(), [
+      "http://plain.example/mcp",
+      "https://docs.example/mcp",
+      "https://logs.example/mcp",
+    ]);
+    offHarness.calls.iconLookups.length = 0;
+    assert.deepStrictEqual(yield* off.serverIcons, { icons: {} });
+    assert.deepStrictEqual(offHarness.calls.accessToken, []);
+    assert.deepStrictEqual(offHarness.calls.iconLookups, []);
+
+    const heldOff = toolsHarness(false, { initiallySignedIn: ["logs\nclient"] });
+    const heldLogs = (yield* (yield* heldOff.signIn).gatewayServers).servers.find(
+      (s) => s.name === "logs",
+    );
+    assert.strictEqual(heldLogs?.signIn, "signed-in");
+    assert.strictEqual(heldLogs?.unavailable, "labs-off");
+    assert.deepStrictEqual(heldOff.calls.accessToken, []);
   }),
 );
 
 it.effect("signs a switched-off server out, and says when signing out fails", () =>
   Effect.gen(function* () {
-    const service = yield* toolsHarness(true).signIn;
+    const { calls, signIn } = toolsHarness(true);
+    const service = yield* signIn;
     const old = { server: McpServerName.make("old") };
     assert.include((yield* Effect.flip(service.gatewaySignInStart(old))).detail, "can't sign");
     yield* service.gatewaySignOut(old);
     const listed = (yield* service.gatewayServers).servers.find((s) => s.name === "old");
     assert.notStrictEqual(listed?.signIn, "signed-in");
+    assert.notInclude(calls.status, "old");
 
     const failing = yield* toolsHarness(true, { signOutFails: true }).signIn;
     const error = yield* Effect.flip(failing.gatewaySignOut(old));
