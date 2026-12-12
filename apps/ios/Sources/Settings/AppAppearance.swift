@@ -1,3 +1,4 @@
+import Synchronization
 import UIKit
 
 struct AppAppearance: UITraitDefinition, Equatable, Sendable {
@@ -77,7 +78,12 @@ struct AppAppearance: UITraitDefinition, Equatable, Sendable {
         (mode == .system ? traits.userInterfaceStyle : mode.style) == .dark
     }
 
-    static var current: Self {
+    // UIKit also resolves dynamic colors before a view inherits the window's
+    // traits. Keep those lookups out of UserDefaults, including off the main thread.
+    private static let saved = Mutex<Self>(readSettings())
+    static var current: Self { saved.withLock { $0 } }
+
+    private static func readSettings() -> Self {
         let defaults = UserDefaults.standard
         return Self(
             mode: defaults.string(forKey: "appearance.mode").flatMap(Mode.init(rawValue:)) ?? .dark,
@@ -88,6 +94,7 @@ struct AppAppearance: UITraitDefinition, Equatable, Sendable {
     @MainActor static func update(_ change: (inout Self) -> Void) {
         var appearance = current
         change(&appearance)
+        saved.withLock { $0 = appearance }
         let defaults = UserDefaults.standard
         defaults.set(appearance.mode.rawValue, forKey: "appearance.mode")
         defaults.set(appearance.light.rawValue, forKey: "appearance.light")
