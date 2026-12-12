@@ -643,6 +643,7 @@ export const make = Effect.fn("PortDiscovery.make")(function* (stateDir: string)
           args,
           timeout: Duration.millis(PS_TIMEOUT_MS),
           maxOutputBytes: PS_MAX_OUTPUT_BYTES,
+          routine: true,
         });
       const rows = parsePsEnvironmentRows(
         (yield* ps(["-E", "-ww", "-o", "pid=,ppid=,pgid=,command=", "-p", unread.join(",")]))
@@ -955,6 +956,7 @@ export const make = Effect.fn("PortDiscovery.make")(function* (stateDir: string)
         timeout: Duration.millis(LSOF_TIMEOUT_MS),
         // Partial output could hide another app's listener on an owned port.
         maxOutputBytes: 1024 * 1024,
+        routine: true,
       })
       .pipe(
         Effect.flatMap((result) =>
@@ -1010,6 +1012,7 @@ export const make = Effect.fn("PortDiscovery.make")(function* (stateDir: string)
         timeout: Duration.millis(LSOF_TIMEOUT_MS),
         // Partial output could hide another app's listener on an owned port.
         maxOutputBytes: 1024 * 1024,
+        routine: true,
       })
       .pipe(
         Effect.flatMap((result) =>
