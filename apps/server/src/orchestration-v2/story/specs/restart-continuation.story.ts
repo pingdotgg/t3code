@@ -108,6 +108,39 @@ describe("Spec: Server Restart Continuation & Recovery", () => {
     },
   );
 
+  it.effect("repeats a cut /compact, then sends only what the restart held", () => {
+    const t1 = Thread.ref("restart-compaction");
+    const compacts = [
+      Story.call(Provider.compactThread, { threadId: t1, text: "/compact" }),
+      Story.succeed(Provider.compactThread),
+      Story.emit(Provider.turnRunning(t1)),
+    ];
+    const restart = [Story.reconcile("startup"), ...compacts];
+    return autoContinueStory(
+      Story.runningTurn(t1, "first task"),
+      Story.when(Thread.queue(t1, "follow-up")),
+      Story.when(Thread.stop(t1)),
+      Story.turnInterrupts(t1),
+
+      // Stop held the follow-up, so an agent's repeated compaction leaves it held.
+      Story.when(Thread.send(t1, "/compact", { createdBy: "agent", creationSource: "mcp" })),
+      compacts,
+      restart,
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["interrupted", "queued:held", "cancelled", "completed"]),
+
+      // The user's own /compact resumes the queue; only the restarts hold it now.
+      Story.advance("1 second"),
+      Story.when(Thread.send(t1, "/compact")),
+      compacts,
+      restart,
+      Story.advance("1 second"),
+      restart,
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, /follow-up/),
+    );
+  });
+
   it.effect("does not continue a run the user already asked to stop before the restart", () => {
     const t1 = Thread.ref("restart-after-stop");
     return autoContinueStory(

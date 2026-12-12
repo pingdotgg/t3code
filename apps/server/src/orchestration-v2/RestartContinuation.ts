@@ -2,6 +2,9 @@ import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   CommandId,
+  IDLE_COMPACTION_TEXT,
+  idleCompactionOf,
+  isCompactionCommandMessage,
   isOrchestrationV2WorkActive,
   latestProviderTurnForAttempt,
   MessageId,
@@ -314,24 +317,26 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
       return;
     }
     if (yield* restartStopRequested(threads.getThreadRecords, projection.thread, source)) return;
-    const sourceMessage = (yield* threads.getThreadRecords(input.threadId, ["messages"], {
+    const { runs, providerTurns, attempts } = projection;
+    const compact = (yield* threads.getThreadRecords(input.threadId, ["messages"], {
       messageIds: [source.userMessageId],
-    })).messages.find((message) => message.id === source.userMessageId);
-    if (sourceMessage !== undefined && isNativeMaintenanceCommand(sourceMessage)) return;
-    const note = restartContinuationNote(
-      source,
-      projection.runs,
-      projection.providerTurns,
-      projection.attempts,
-    );
+    })).messages.find(isNativeMaintenanceCommand);
+    if (
+      compact &&
+      (!isCompactionCommandMessage(compact) || isRestartNoteSource(source, providerTurns))
+    )
+      return;
+    const note = compact
+      ? undefined
+      : restartContinuationNote(source, runs, providerTurns, attempts);
     const noteText =
-      note.work.length === 0
+      !note || note.work.length === 0
         ? undefined
         : restartCancelledBackgroundWorkNote(note.work, input.cause);
     const text =
       noteText === undefined
         ? CONTINUE_PROMPT
-        : note.settled
+        : note?.settled
           ? noteText
           : `${noteText}\n\n${CONTINUE_PROMPT}`;
     yield* threads
@@ -340,8 +345,9 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
         commandId: CommandId.make(`command:restart-continuation:${input.sourceRunId}`),
         threadId: input.threadId,
         messageId,
-        text,
-        notification: {
+        text: compact ? IDLE_COMPACTION_TEXT : text,
+        idleCompaction: compact?.idleCompaction,
+        notification: note && {
           source: { kind: "system" },
           outcome: "updated",
           summary:
@@ -355,7 +361,8 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
         attachments: [],
         modelSelection: source.modelSelection,
         dispatchMode: { type: "start_immediately" },
-        createdBy: "agent",
+        // An agent-created server /compact without an idle reason reads as automatic.
+        createdBy: compact ? (idleCompactionOf(compact) ? compact.createdBy : "user") : "agent",
         creationSource: "server",
         restartContinuationOfRunId: input.sourceRunId,
       })
