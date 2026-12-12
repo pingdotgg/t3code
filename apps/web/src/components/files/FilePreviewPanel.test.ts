@@ -395,6 +395,34 @@ describe("document preview contents", () => {
     ).toThrow(expect.objectContaining({ code: "notebook-unsupported" }));
   });
 
+  it("shows notebook images labeled image/jpg and skips oversized ones", () => {
+    const jpeg = btoa(
+      String.fromCharCode(0xff, 0xd8, 0xff, 0xc0, 0, 17, 8, 0, 90, 0, 160, 3, 1, 0x11, 0),
+    );
+    const result = openNotebook(
+      bytes(
+        JSON.stringify({
+          nbformat: 4,
+          cells: [
+            {
+              cell_type: "code",
+              source: "plot()",
+              outputs: [
+                { data: { "image/jpg": jpeg, "text/plain": "<Figure>" } },
+                { data: { "image/jpg": "A".repeat(4 * 1024 * 1024 + 4), "text/plain": "<Big>" } },
+              ],
+            },
+          ],
+        }),
+      ),
+    );
+    if (result.type !== "notebook") throw new Error("Expected notebook");
+    expect(result.cells[0]!.outputs).toEqual([
+      { kind: "image", text: `data:image/jpeg;base64,${jpeg}` },
+      { kind: "text", text: "<Big>" },
+    ]);
+  });
+
   it("bounds repeated OpenDocument spreadsheet cells and keeps sheet names and values", async () => {
     const archive = new JSZip().file(
       "content.xml",
