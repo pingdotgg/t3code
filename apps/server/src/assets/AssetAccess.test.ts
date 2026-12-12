@@ -432,6 +432,31 @@ describe("AssetAccess", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("previews a draft project icon from an .icns file as its embedded PNG", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-draft-icns-" });
+      const icns = new Uint8Array(16 + screenshotPng.length);
+      icns.set(new TextEncoder().encode("icns"));
+      new DataView(icns.buffer).setUint32(4, icns.length);
+      icns.set(new TextEncoder().encode("ic07"), 8);
+      new DataView(icns.buffer).setUint32(12, 8 + screenshotPng.length);
+      icns.set(screenshotPng, 16);
+      yield* fs.writeFile(`${root}/AppIcon.icns`, icns);
+
+      const result = yield* issueAssetUrl({
+        resource: { _tag: "draft-workspace-file", cwd: root, path: "AppIcon.icns" },
+        workspaceRoot: root,
+      });
+      const suffix = result.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
+      const separator = suffix.indexOf("/");
+      const asset = yield* resolveAsset(suffix.slice(0, separator), suffix.slice(separator + 1));
+      expect(asset).toMatchObject({ kind: "bytes", mimeType: "image/png" });
+      if (asset?.kind !== "bytes") throw new Error("Expected the embedded PNG");
+      expect([...asset.bytes]).toEqual([...screenshotPng]);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect(
     "rejects draft media escapes and disallowed types without enabling non-draft media",
     () =>

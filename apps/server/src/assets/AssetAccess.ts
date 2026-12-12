@@ -547,7 +547,17 @@ const finalizeWorkspaceFileAsset = Effect.fn("AssetAccess.finalizeWorkspaceFileA
       (input.resource.disposition === "attachment" ||
         isWorkspaceAudioPreviewPath(resolved.relativePath) ||
         isWorkspaceVideoPreviewPath(resolved.relativePath));
-    if (!isDraftMedia && !isWorkspacePreviewEntryPath(resolved.relativePath)) {
+    // Browsers cannot draw .icns, so a picked project icon is served like the project's favicon.
+    const isDraftProjectIcon =
+      input.resource._tag === "draft-workspace-file" &&
+      !isDraftMedia &&
+      isProjectFaviconPath(resolved.relativePath) &&
+      !isWorkspacePreviewEntryPath(resolved.relativePath);
+    if (
+      !isDraftMedia &&
+      !isDraftProjectIcon &&
+      !isWorkspacePreviewEntryPath(resolved.relativePath)
+    ) {
       return yield* new AssetPreviewTypeValidationError({
         resource: input.resource,
       });
@@ -590,7 +600,11 @@ const finalizeWorkspaceFileAsset = Effect.fn("AssetAccess.finalizeWorkspaceFileA
       });
     }
     // The response type follows the file a link points at, so that file must be previewable too.
-    if (!isWorkspacePreviewEntryPath(canonicalFile)) {
+    if (
+      !(isDraftProjectIcon
+        ? isProjectFaviconPath(canonicalFile)
+        : isWorkspacePreviewEntryPath(canonicalFile))
+    ) {
       return yield* new AssetPreviewTypeValidationError({
         resource: input.resource,
       });
@@ -604,6 +618,20 @@ const finalizeWorkspaceFileAsset = Effect.fn("AssetAccess.finalizeWorkspaceFileA
           }),
       ),
     );
+    if (isDraftProjectIcon) {
+      return {
+        claims: {
+          version: 1 as const,
+          kind: "project-favicon" as const,
+          workspaceRoot: canonicalWorkspaceRoot,
+          relativePath: resolved.relativePath,
+          expiresAt: input.expiresAt,
+        },
+        fileName: path.basename(resolved.relativePath),
+        imageDimensions: null,
+        fileRevision: undefined,
+      };
+    }
     const imageDimensions = HEADER_IMAGE_EXTENSIONS.has(
       path.extname(resolved.relativePath).toLowerCase(),
     )
