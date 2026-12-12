@@ -412,18 +412,20 @@ const chooseEnvironmentVoice = Effect.flatMap(SettingsCoreApi.SettingsCoreApi, (
 
 const dictationLevel = Locator.attr("data-chat-composer-dictation-level", "true");
 
-it.effect("the mic shares one capsule with Send, as apps/web", () =>
+it.effect("the mic sits apart from Send, which keeps its own fill, as apps/web (#53995)", () =>
   Effect.gen(function* () {
     yield* chooseEnvironmentVoice;
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
-    const joined = Locator.attr("data-composer-joined-actions", "true");
+    yield* play.expect(HtmlLocator.role("button", { name: "Start voice input" })).toExist();
+    yield* play.expect(Locator.attr("data-composer-joined-actions", "true")).toBeAbsent();
     yield* play
-      .expect(Locator.inside(joined, HtmlLocator.role("button", { name: "Start voice input" })))
-      .toExist();
-    // Send, the composer's primary button, carries the capsule's end.
-    yield* play
-      .expect(Locator.inside(joined, Locator.attr("data-slot", "button")))
-      .toHaveAttribute("type", "button");
+      .expect(
+        Locator.inside(
+          Locator.attr("data-chat-composer-actions", "right"),
+          Locator.attr("data-slot", "button"),
+        ),
+      )
+      .toHaveAttribute("class", /overflow-hidden rounded-full shadow-xs/);
   }).pipe(Effect.provide(composerLayers({}))),
 );
 

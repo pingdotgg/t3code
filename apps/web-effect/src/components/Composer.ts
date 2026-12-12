@@ -311,7 +311,6 @@ import {
 import {
   DictationControl,
   DictationNotice,
-  FILLED_PILL_SLOT,
   QUIET_NO_SPEECH_MS,
   VoiceLevelPill,
   VoiceLevelRow,
@@ -3103,59 +3102,20 @@ function ComposerFooter(
     disabled: voiceBlocked,
     download: voiceDownload,
   });
-  const mic = (className: string, filled: boolean) =>
-    DictationControl(h, {
-      voice: micVoice,
-      error: model.voiceError,
-      m,
-      shortcut: dictationShortcut,
-      // Another draft's recording dims this mic in place, so the footer keeps its width.
-      disabled: voiceBlocked || model.voiceTarget !== "prompt" || model.voiceBusyElsewhere,
-      buttonClass: className,
-      onStart: ComposerMessage.PressedVoice(),
-      onStop: ComposerMessage.PressedFinishVoice(),
-      download: voiceDownload,
-      filled,
-    });
-  // apps/web's ComposerJoinedActions: the mic shares one capsule with Send, its status floating
-  // above, so no dictation state moves the footer. Beside Stop it keeps its own button.
-  const joined = (action: View.Content<ComposerMessage, never>, filled: boolean) =>
-    !micShown
-      ? action
-      : filled
-        ? h.span
-            .key("joined-actions")
-            .attr("data-composer-joined-actions", "true")
-            .class("relative flex shrink-0")
-            .children(
-              voiceNotice,
-              h.span
-                .class(
-                  "relative isolate flex items-center overflow-hidden rounded-full shadow-xs",
-                  stage !== null
-                    ? "text-white shadow-black/24"
-                    : "bg-message-action text-message-action-foreground shadow-message-action/24",
-                )
-                .children(
-                  stage !== null &&
-                    h.span
-                      .attr("aria-hidden", "true")
-                      .class("pointer-events-none absolute inset-0 -z-10")
-                      .children(StageBackdrop(h, stage)),
-                  mic(FILLED_PILL_SLOT, true),
-                  action,
-                ),
-            )
-        : h.span
-            .key("joined-actions")
-            .attr("data-composer-joined-actions", "true")
-            // The gaps make this as wide as the filled pill, so a turn starting moves nothing.
-            .class("relative flex shrink-0 items-center gap-2 sm:gap-1")
-            .children(
-              voiceNotice,
-              mic(buttonClass({ variant: "ghost", size: "icon-sm-pill" }), false),
-              action,
-            );
+  // apps/web's ComposerSpeechControls: the mic sits apart from Send and Stop, its status
+  // floating above the actions, so no dictation state moves the footer.
+  const mic = DictationControl(h, {
+    voice: micVoice,
+    error: model.voiceError,
+    m,
+    shortcut: dictationShortcut,
+    // Another draft's recording dims this mic in place, so the footer keeps its width.
+    disabled: voiceBlocked || model.voiceTarget !== "prompt" || model.voiceBusyElsewhere,
+    buttonClass: buttonClass({ variant: "ghost", size: "icon-sm" }),
+    onStart: ComposerMessage.PressedVoice(),
+    onStop: ComposerMessage.PressedFinishVoice(),
+    download: voiceDownload,
+  });
   const runtimeModes = compatibleRuntimeModes(catalogProvider?.supportedRuntimeModes);
   const runtimeModeReasons = runtimeModeReasonsOf(props, runtimeModes, runtimeModeLimits, m);
   const providers = model.catalog?.providers ?? [];
@@ -3279,7 +3239,7 @@ function ComposerFooter(
             h.div.class("me-2").children(AttachButton(h, model, m)),
           h.div
             .attr("data-chat-composer-actions", "right")
-            .class("flex min-w-0 flex-1 flex-nowrap items-center justify-end gap-2")
+            .class("relative flex min-w-0 flex-1 flex-nowrap items-center justify-end gap-2")
             .children(
               h.div
                 .attr("data-chat-composer-controls", "footer")
@@ -3367,13 +3327,7 @@ function ComposerFooter(
                           h.span.class("text-muted-foreground").children(compactTokens),
                         ),
                     }),
-                  // apps/web: a pending question's Submit stays apart from the mic.
-                  asking &&
-                    micShown &&
-                    h.span
-                      .key("voice-control")
-                      .class("relative flex shrink-0")
-                      .children(voiceNotice, mic(COMPOSER_ICON_BUTTON, false)),
+                  micShown && [voiceNotice, mic],
                   asking
                     ? [
                         questionIndex > 0 &&
@@ -3406,58 +3360,47 @@ function ComposerFooter(
                         (props.isRunning || stopWaiting) && stopButton,
                       ]
                     : stopReplacesSend
-                      ? joined(stopButton, false)
-                      : joined(
-                          WithTooltip(h, {
-                            id: "send",
-                            label: sendTitle,
-                            element: h.button
-                              .attr("type", "button")
-                              .attr("data-slot", "button")
-                              .attr("aria-label", sendStatus ?? sendLabel)
-                              .attr("disabled", canSend ? undefined : "")
-                              .attr("aria-busy", sendBusy ? "true" : undefined)
-                              .class(
-                                ...(micShown
-                                  ? // Inside the shared pill, which carries the fill.
-                                    [
-                                      "relative flex h-9 w-9 items-center justify-center rounded-full text-current outline-none transition-colors duration-150 enabled:cursor-pointer enabled:hover:bg-white/16 focus-visible:ring-2 focus-visible:ring-white/70 focus-visible:ring-inset disabled:pointer-events-none disabled:opacity-50 sm:h-8 sm:w-8 [&_svg]:pointer-events-none",
-                                    ]
-                                  : [
-                                      "relative isolate flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full shadow-xs transition-all duration-150 enabled:cursor-pointer enabled:inset-shadow-[0_1px_rgb(255_255_255/16%)] hover:scale-105 active:inset-shadow-[0_1px_rgb(0_0_0/8%)] active:shadow-none disabled:pointer-events-none disabled:shadow-none disabled:hover:scale-100 sm:h-8 sm:w-8 [&_svg]:pointer-events-none",
-                                      stage !== null
-                                        ? "bg-transparent text-white enabled:shadow-black/24 enabled:hover:brightness-110 disabled:opacity-64"
-                                        : "bg-message-action text-message-action-foreground enabled:shadow-message-action/24 hover:bg-message-action-hover disabled:bg-foreground/12 disabled:text-muted-foreground",
-                                    ]),
-                              )
-                              .on("click", ({ meta, ctrl }) =>
-                                ComposerMessage.PressedSend({ alternate: meta || ctrl }),
-                              )
-                              .children(
-                                !micShown &&
-                                  stage !== null &&
-                                  h.span
-                                    .attr("aria-hidden", "true")
-                                    .class("pointer-events-none absolute inset-0 -z-10")
-                                    .children(StageBackdrop(h, stage)),
-                                sendBusy
-                                  ? Spinner(h, { size: 14, resolve: m }).attr("aria-hidden", "true")
-                                  : showResume
-                                    ? LucideIcon(h, Play, { size: 16 }).attr(
-                                        "class",
-                                        "size-4 fill-current",
-                                      )
-                                    : editingQueued
-                                      ? LucideIcon(h, Check, { size: 16 })
-                                      : queuing
-                                        ? LucideIcon(h, ListPlus, { size: 16 })
-                                        : props.isRunning
-                                          ? LucideIcon(h, CornerUpRight, { size: 16 })
-                                          : SendArrow(h),
-                              ),
-                          }),
-                          true,
-                        ),
+                      ? stopButton
+                      : WithTooltip(h, {
+                          id: "send",
+                          label: sendTitle,
+                          element: h.button
+                            .attr("type", "button")
+                            .attr("data-slot", "button")
+                            .attr("aria-label", sendStatus ?? sendLabel)
+                            .attr("disabled", canSend ? undefined : "")
+                            .attr("aria-busy", sendBusy ? "true" : undefined)
+                            .class(
+                              "relative isolate flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full shadow-xs transition-all duration-150 enabled:cursor-pointer enabled:inset-shadow-[0_1px_rgb(255_255_255/16%)] hover:scale-105 active:inset-shadow-[0_1px_rgb(0_0_0/8%)] active:shadow-none disabled:pointer-events-none disabled:shadow-none disabled:hover:scale-100 sm:h-8 sm:w-8 [&_svg]:pointer-events-none",
+                              stage !== null
+                                ? "bg-transparent text-white enabled:shadow-black/24 enabled:hover:brightness-110 disabled:opacity-64"
+                                : "bg-message-action text-message-action-foreground enabled:shadow-message-action/24 hover:bg-message-action-hover disabled:bg-foreground/12 disabled:text-muted-foreground",
+                            )
+                            .on("click", ({ meta, ctrl }) =>
+                              ComposerMessage.PressedSend({ alternate: meta || ctrl }),
+                            )
+                            .children(
+                              stage !== null &&
+                                h.span
+                                  .attr("aria-hidden", "true")
+                                  .class("pointer-events-none absolute inset-0 -z-10")
+                                  .children(StageBackdrop(h, stage)),
+                              sendBusy
+                                ? Spinner(h, { size: 14, resolve: m }).attr("aria-hidden", "true")
+                                : showResume
+                                  ? LucideIcon(h, Play, { size: 16 }).attr(
+                                      "class",
+                                      "size-4 fill-current",
+                                    )
+                                  : editingQueued
+                                    ? LucideIcon(h, Check, { size: 16 })
+                                    : queuing
+                                      ? LucideIcon(h, ListPlus, { size: 16 })
+                                      : props.isRunning
+                                        ? LucideIcon(h, CornerUpRight, { size: 16 })
+                                        : SendArrow(h),
+                            ),
+                        }),
                   // Keeps the clicked target at the right edge if typing changes the action.
                   !asking && !stopReplacesSend && stopWaiting && stopButton,
                 ),

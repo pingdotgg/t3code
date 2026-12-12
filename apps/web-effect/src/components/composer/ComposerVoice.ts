@@ -188,13 +188,6 @@ const downloadStatus = (download: VoiceDownload, m: M) =>
       );
 
 /**
- * apps/web's filled-pill slot: inside the capsule shared with Send, the mic has no fill of its
- * own, only the pill's text color and a hover wash.
- */
-export const FILLED_PILL_SLOT =
-  "flex size-9 shrink-0 items-center justify-center rounded-full text-current outline-none transition-colors duration-150 enabled:cursor-pointer enabled:hover:bg-white/16 focus-visible:ring-2 focus-visible:ring-white/70 focus-visible:ring-inset disabled:pointer-events-none disabled:opacity-50 aria-disabled:cursor-default aria-disabled:hover:bg-transparent sm:size-8 [&_svg]:pointer-events-none";
-
-/**
  * apps/web's ComposerSpeechButton: the one dictation control. A mic that becomes Stop while it
  * records, and a spinner while dictation starts or the transcript is on its way; it never moves.
  */
@@ -211,8 +204,6 @@ export const DictationControl = <Msg = ComposerMessage>(
     readonly onStop: Msg;
     /** A first-use model download beside the mic, which waits as a spinner until it ends. */
     readonly download?: VoiceDownload | null | undefined;
-    /** Inside the filled pill shared with Send, whose color the Stop square takes. */
-    readonly filled?: boolean | undefined;
   },
 ) => {
   const { voice, m } = options;
@@ -244,7 +235,7 @@ export const DictationControl = <Msg = ComposerMessage>(
       idle
         ? LucideIcon(h, Mic, { size: 16 }).attr("class", "pointer-events-none size-4 shrink-0")
         : recording
-          ? stopGlyph(h, options.filled === true ? "current" : "destructive")
+          ? stopGlyph(h)
           : Spinner(h, { size: 14, resolve: m }).attr("aria-hidden", "true"),
     );
   return Tooltip.Trigger(h, {
@@ -316,7 +307,7 @@ export const DictationNotice = (
     ? null
     : h.span
         .key("voice-notice")
-        .class("absolute end-0 bottom-full z-20 mb-2 w-max max-w-[min(22rem,calc(100vw-2rem))]")
+        .class("absolute end-0 bottom-full z-20 mb-2 w-max max-w-[min(22rem,100%)]")
         // The capsules are translucent; this backs them so text under the notice does not show.
         .children(h.div.class("rounded-full bg-popover shadow-lg").children(content));
 };
