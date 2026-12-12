@@ -214,6 +214,66 @@ describe("createCloudAccountService", () => {
     ]);
   });
 
+  async function failSwitchFromAToB(cleanUpFailures: number) {
+    const log: string[] = [];
+    const activated = Promise.withResolvers<void>();
+    const failed = Promise.withResolvers<void>();
+    const signedOut = Promise.withResolvers<void>();
+    let failures = cleanUpFailures;
+    const service = createCloudAccountService<CloudAccountSource>({
+      deactivate: () => log.push("deactivate"),
+      detach: () => log.push("detach"),
+      cleanUp: async ({ accountId, wasActive }) => {
+        log.push(`cleanUp:${accountId}:${wasActive}`);
+        if (failures-- > 0) {
+          queueMicrotask(failed.resolve);
+          throw new Error("cleanup failed");
+        }
+        if (service.getState()._tag === "SignedOut") signedOut.resolve();
+      },
+      activate: ({ accountId }) => {
+        log.push(`activate:${accountId}`);
+        activated.resolve();
+      },
+    });
+    const { source, emit } = makeSource();
+    service.attach(source);
+    emit({ id: "a" });
+    await activated.promise;
+    emit({ id: "b" });
+    await failed.promise;
+    expect(service.getState()).toMatchObject({ _tag: "Failed", accountId: "b" });
+    expect(log.splice(0)).toEqual(["activate:a", "deactivate", "cleanUp:a:true"]);
+    return { service, log, emit, signedOut: signedOut.promise };
+  }
+
+  it("signs out the previous account when switching away from it failed to clean up", async () => {
+    const { service, log, emit, signedOut } = await failSwitchFromAToB(1);
+    emit(null);
+    await signedOut;
+
+    expect(service.getState()).toEqual({ _tag: "SignedOut" });
+    expect(log).toEqual(["deactivate", "cleanUp:a:true"]);
+  });
+
+  it("signs out the previous account when a retried switch cleanup fails after sign-out", async () => {
+    const { log, emit, signedOut } = await failSwitchFromAToB(2);
+    emit({ id: "b" });
+    emit(null);
+    await signedOut;
+
+    expect(log).toEqual(["deactivate", "deactivate", "cleanUp:a:true", "cleanUp:a:true"]);
+  });
+
+  it("keeps the cleanup owed by an account the user returns to", async () => {
+    const { log, emit, signedOut } = await failSwitchFromAToB(1);
+    emit({ id: "a" });
+    emit(null);
+    await signedOut;
+
+    expect(log).toEqual(["deactivate", "deactivate", "cleanUp:a:true"]);
+  });
+
   it("releases credentials and stops observing when detached", async () => {
     const { service, log, nextActivation } = makeService();
     const { source, emit, isSubscribed } = makeSource();

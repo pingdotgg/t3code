@@ -125,6 +125,8 @@ export function createCloudAccountService<S extends CloudAccountSource>(
   // Bumped on every account change so a superseded activation never applies.
   let generation = 0;
   let tail: Promise<void> = Promise.resolve();
+  // Previous account whose cleanup failed; queued work reads it after earlier attempts settle.
+  let owedCleanup: { readonly accountId: string; readonly wasActive: boolean } | null = null;
 
   const enqueue = (label: string, operation: () => Promise<void>) => {
     const run = tail.then(operation, operation);
@@ -153,8 +155,16 @@ export function createCloudAccountService<S extends CloudAccountSource>(
     if (step.switchFromAccountId !== null) handlers.deactivate();
     enqueue("cloud account activation", async () => {
       try {
-        if (step.switchFromAccountId !== null) {
-          await handlers.cleanUp({ source, accountId: step.switchFromAccountId, wasActive });
+        const from =
+          owedCleanup ??
+          (step.switchFromAccountId === null
+            ? null
+            : { accountId: step.switchFromAccountId, wasActive });
+        // Returning to the account that owes cleanup skips the never-active one in between.
+        if (from && from.accountId !== step.accountId) {
+          owedCleanup = from;
+          await handlers.cleanUp({ source, ...from });
+          owedCleanup = null;
         }
         if (!isCurrent()) return;
         await handlers.prepare?.({ source, accountId: step.accountId, isCurrent });
@@ -163,6 +173,7 @@ export function createCloudAccountService<S extends CloudAccountSource>(
         throw error;
       }
       if (!isCurrent()) return;
+      owedCleanup = null;
       state = { _tag: "Active", accountId: step.accountId };
       handlers.activate({
         source,
@@ -188,9 +199,13 @@ export function createCloudAccountService<S extends CloudAccountSource>(
       state = { _tag: "SignedOut" };
       if (step.isAccountTransition) handlers.onSignOutTransition?.();
       handlers.deactivate();
-      enqueue("cloud account cleanup", () =>
-        handlers.cleanUp({ source, accountId: step.previousAccountId, wasActive }),
-      );
+      enqueue("cloud account cleanup", async () => {
+        await handlers.cleanUp({
+          source,
+          ...(owedCleanup ?? { accountId: step.previousAccountId, wasActive }),
+        });
+        owedCleanup = null;
+      });
       return;
     }
 
