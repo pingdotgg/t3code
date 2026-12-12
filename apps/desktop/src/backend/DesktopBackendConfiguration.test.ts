@@ -15,6 +15,7 @@ import * as Layer from "effect/Layer";
 import * as ManagedRuntime from "effect/ManagedRuntime";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import { ChildProcessSpawner } from "effect/process";
 
@@ -41,7 +42,7 @@ const layerShellEnvironment = (prepared = true) =>
 const layerBackendConfiguration = (prepared = true) =>
   DesktopBackendConfiguration.layer.pipe(
     Layer.provide(layerShellEnvironment(prepared)),
-    Layer.provide(DesktopState.layer),
+    Layer.provideMerge(DesktopState.layer),
   );
 
 const layerServerExposure = Layer.succeed(DesktopServerExposure.DesktopServerExposure, {
@@ -548,6 +549,23 @@ describe("DesktopBackendConfiguration", () => {
         );
         assert.isFalse(yield* laterProbe.accept(yield* answerWith(firstSecret!)));
         assert.isFalse(yield* probe.accept("{}"));
+      }),
+    ),
+  );
+
+  it.effect("resolveWsl lets the WSL backend offer remote desktop app updates", () =>
+    withHarness(
+      Effect.gen(function* () {
+        const desktopState = yield* DesktopState.DesktopState;
+        const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
+        yield* Ref.set(desktopState.canInstallUpdates, true);
+
+        const primary = yield* configuration.resolvePrimary;
+        const wsl = yield* configuration.resolveWsl({ port: 5000, distro: null });
+
+        assert.equal(primary.bootstrap.desktopAppUpdate, true);
+        // A WSL-only machine exposes only this backend, so without it no remote client can update the machine.
+        assert.equal(wsl.bootstrap.desktopAppUpdate, true);
       }),
     ),
   );
