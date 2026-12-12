@@ -5,6 +5,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
+import { restrictDatabaseFilePermissions } from "./databaseFilePermissions.ts";
+
 export class V2DatabaseImportError extends Schema.TaggedError<V2DatabaseImportError>()(
   "V2DatabaseImportError",
   { sourcePath: Schema.String, destinationPath: Schema.String, cause: Schema.Defect() },
@@ -72,6 +74,7 @@ export const initializeV2Database = Effect.fn("initializeV2Database")(function* 
   yield* Effect.gen(function* () {
     if (yield* fs.exists(destinationPath)) return;
     if (!(yield* fs.exists(sourcePath))) return;
+    yield* restrictDatabaseFilePermissions(fs, sourcePath);
     const temporaryDirectory = yield* fs.makeTempDirectoryScoped({
       directory,
       prefix: `.v2-import-${process.pid}-`,
@@ -91,6 +94,14 @@ export const initializeV2Database = Effect.fn("initializeV2Database")(function* 
       // Interruption waits for the worker to exit before the scope removes its directory.
       return Effect.promise(() => worker.terminate());
     });
+    yield* fs.chmod(snapshotPath, 0o600).pipe(
+      Effect.catch((cause) =>
+        Effect.logWarning("Could not restrict imported database file permissions.", {
+          path: snapshotPath,
+          cause,
+        }),
+      ),
+    );
     // Publish only a complete snapshot, without replacing an existing V2 database.
     yield* fs.link(snapshotPath, destinationPath).pipe(
       Effect.catchIf(

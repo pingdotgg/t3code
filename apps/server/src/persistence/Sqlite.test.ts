@@ -72,6 +72,41 @@ it.effect("upgrades an existing database on a read-write worker connection", () 
   );
 });
 
+it.effect("keeps database and WAL/SHM files owner-only (0600) on creation and reopen", () => {
+  const tempDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-sqlite-perms-"));
+  const dbPath = NodePath.join(tempDir, "fresh", "statev2.sqlite");
+
+  return Effect.gen(function* () {
+    if ((yield* HostProcess.Platform) === "win32") return;
+    const openAndAssertPrivate = (value: number) =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`CREATE TABLE IF NOT EXISTS perms_check (id INTEGER PRIMARY KEY)`;
+        yield* sql`INSERT INTO perms_check VALUES (${value})`;
+        for (const suffix of ["", "-wal", "-shm"]) {
+          const filePath = `${dbPath}${suffix}`;
+          assert.isTrue(NodeFS.existsSync(filePath), `expected ${filePath} to exist`);
+          assert.equal(NodeFS.statSync(filePath).mode & 0o777, 0o600);
+        }
+      }).pipe(
+        Effect.provide(
+          SqlitePersistence.layerFromPath(dbPath).pipe(Layer.provide(NodeServices.layer)),
+        ),
+      );
+
+    yield* openAndAssertPrivate(1);
+
+    for (const suffix of ["", "-wal", "-shm"]) {
+      const filePath = `${dbPath}${suffix}`;
+      if (!NodeFS.existsSync(filePath)) NodeFS.writeFileSync(filePath, "");
+      NodeFS.chmodSync(filePath, 0o644);
+    }
+    yield* openAndAssertPrivate(2);
+  }).pipe(
+    Effect.ensuring(Effect.sync(() => NodeFS.rmSync(tempDir, { recursive: true, force: true }))),
+  );
+});
+
 const ownT3Home = Effect.fn(function* () {
   const { serverRuntimeStatePath } = yield* ServerConfig.ServerConfig;
   // An empty home, so no boot service installed on this machine is read.
