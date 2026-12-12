@@ -11,6 +11,7 @@ import {
 import { Atom } from "effect/reactivity";
 
 import { deadlineStore } from "./clock.ts";
+import { getProviderClient } from "./providerClients.ts";
 import { type AtomCommand, runAtomCommand } from "./state/runtime.ts";
 
 export type ProviderSkillSourceKind = "app" | "repo" | "project" | "personal" | "system" | "other";
@@ -57,13 +58,19 @@ export function getProviderSkillsForSlashMenu(
     : [];
 }
 
+/**
+ * Claude Code lists each user-invocable skill as a native command too; those stay hidden even when skills are.
+ * Providers whose same-named commands run natively keep them, and `dedupeSlashMenuItems` drops the skill instead.
+ */
 export function getProviderSlashCommandsForSlashMenu(
   slashCommands: ReadonlyArray<ServerProviderSlashCommand>,
   skills: ReadonlyArray<ServerProviderSkill>,
   driver: ServerProvider["driver"],
   showSkillsInSlashMenu = true,
 ): ReadonlyArray<ServerProviderSlashCommand> {
-  if (driver === "antigravity" && showSkillsInSlashMenu) return slashCommands;
+  if (showSkillsInSlashMenu && getProviderClient(driver)?.nativeCommandsShadowSkills) {
+    return slashCommands;
+  }
 
   const skillNames = new Set(
     skills.filter(isProviderSkillUserInvocable).map((skill) => skill.name.trim().toLowerCase()),
