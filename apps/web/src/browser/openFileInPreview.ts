@@ -6,7 +6,6 @@ import type {
   PreviewSessionSnapshot,
   ScopedThreadRef,
 } from "@t3tools/contracts";
-import { mediaFileReference } from "@t3tools/client-runtime/media-reference";
 import {
   type AtomCommandResult,
   mapAtomCommandResult,
@@ -16,6 +15,7 @@ import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 
 import { resolveAssetUrl } from "~/assets/assetUrls";
+import { workspaceAssetResource } from "~/components/files/filePreviewMode";
 import { isPreviewAvailableFor, previewRuntimeFor } from "~/browser/previewRuntime";
 import {
   applyPreviewServerSnapshot,
@@ -114,6 +114,7 @@ export async function openFileInPreview<AssetError, PreviewError>(input: {
   readonly threadRef: ScopedThreadRef;
   readonly filePath: string;
   readonly workspaceRoot: string | undefined;
+  readonly draft?: boolean;
   readonly httpBaseUrl: string;
   readonly createAssetUrl: (input: {
     readonly environmentId: EnvironmentId;
@@ -136,17 +137,19 @@ export async function openFileInPreview<AssetError, PreviewError>(input: {
     );
   }
   const hostRef = rightPanelHostRef(input.threadRef);
-  const insideWorkspace =
-    mediaFileReference(input.filePath, input.workspaceRoot).relativePath !== undefined;
+  const resource: AssetResource =
+    input.workspaceRoot === undefined
+      ? { _tag: "media-file", threadId: input.threadRef.threadId, path: input.filePath }
+      : workspaceAssetResource({
+          kind: "workspace-file",
+          threadRef: input.threadRef,
+          draft: input.draft === true,
+          workspaceRoot: input.workspaceRoot,
+          absolutePath: input.filePath,
+        });
   const assetResult = await input.createAssetUrl({
     environmentId: input.threadRef.environmentId,
-    input: {
-      resource: {
-        _tag: insideWorkspace ? "workspace-file" : "media-file",
-        threadId: input.threadRef.threadId,
-        path: input.filePath,
-      },
-    },
+    input: { resource },
   });
   if (assetResult._tag === "Failure") {
     return AsyncResult.failure(assetResult.cause);

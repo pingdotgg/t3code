@@ -60,11 +60,15 @@ export function workspaceAssetResource(input: {
   readonly workspaceRoot: string;
   readonly absolutePath: string;
 }): AssetResource {
+  const relativePath = mediaFileReference(input.absolutePath, input.workspaceRoot).relativePath;
   if (input.draft) {
-    return { _tag: "draft-workspace-file", cwd: input.workspaceRoot, path: input.absolutePath };
+    return {
+      _tag: "draft-workspace-file",
+      cwd: input.workspaceRoot,
+      path: relativePath ?? input.absolutePath,
+    };
   }
-  const insideWorkspace =
-    mediaFileReference(input.absolutePath, input.workspaceRoot).relativePath !== undefined;
+  const insideWorkspace = relativePath !== undefined;
   return {
     _tag: insideWorkspace ? input.kind : "media-file",
     threadId: input.threadRef.threadId,
