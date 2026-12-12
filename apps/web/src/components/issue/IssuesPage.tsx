@@ -687,6 +687,7 @@ export function IssuesPage() {
                 <IssueRow
                   key={`${row.environmentId}:${issueEntryKey(row)}`}
                   entry={row}
+                  deferDecorations={group.rows.length > 100}
                   selected={row === panelListEntry}
                   showScope={showScope}
                   showTracker={showTracker}
