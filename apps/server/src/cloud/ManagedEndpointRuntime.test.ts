@@ -169,6 +169,7 @@ describe("CloudManagedEndpointRuntime", () => {
 
   it.effect("reads the public hostname and its origin from cloudflared's remote config", () =>
     Effect.gen(function* () {
+      let version = 1;
       let ingress: unknown = [
         { hostname: "env.example.t3.codes", service: "http://127.0.0.1:3773" },
         { service: "http_status:404" },
@@ -179,7 +180,7 @@ describe("CloudManagedEndpointRuntime", () => {
             request,
             Response.json(
               request.url.endsWith("/config")
-                ? { config: ingress === undefined ? {} : { ingress } }
+                ? { version, config: ingress === undefined ? {} : { ingress } }
                 : { readyConnections: 4 },
             ),
           ),
@@ -226,6 +227,14 @@ describe("CloudManagedEndpointRuntime", () => {
         ingress = missing;
         expect(yield* runtime.inspectConnector).toMatchObject({ hostname: null, origin: null });
       }
+      // The same holds while `/config` shows cloudflared's local config (version -1), such as
+      // the user's own ~/.cloudflared/config.yml for another tunnel.
+      version = -1;
+      ingress = [
+        { hostname: "personal.example.com", service: "http://127.0.0.1:8787" },
+        { service: "http_status:404" },
+      ];
+      expect(yield* runtime.inspectConnector).toMatchObject({ hostname: null, origin: null });
     }),
   );
 
