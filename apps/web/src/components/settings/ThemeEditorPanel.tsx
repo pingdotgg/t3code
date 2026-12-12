@@ -937,6 +937,7 @@ export function ThemeEditorPanel({
       <Input
         autoFocus
         size="sm"
+        dir="auto"
         onChange={(event) => {
           setName(event.currentTarget.value);
           setError(null);
