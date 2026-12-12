@@ -1164,6 +1164,17 @@ function hasRestartHold(run: OrchestrationV2Run) {
   );
 }
 
+function restartQueueSource(
+  run: OrchestrationV2Run | undefined,
+  runs: ReadonlyArray<OrchestrationV2Run>,
+) {
+  if (run === undefined) return;
+  if (run.restartContinuationOfRunId !== undefined) return run.restartContinuationOfRunId;
+  // An unattended prompt retried before acceptance keeps its own run id.
+  if (runs.some((queued) => hasRestartHold(queued) && queued.queueHoldOwner?.runId === run.id))
+    return run.id;
+}
+
 function nextQueuedRun(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
 ): OrchestrationV2Run | undefined {
@@ -2773,11 +2784,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
       // A new send can acquire the thread lock before the completion reaction does.
       const latest = latestExecutedRun(projection.runs);
-      if (
-        latest?.status === "completed" &&
-        latest.restartContinuationOfRunId !== undefined &&
-        projection.runs.some(hasRestartHold)
-      ) {
+      if (latest?.status === "completed" && projection.runs.some(hasRestartHold)) {
         yield* releaseCompletedHolds(threadId, latest.id);
         projection = yield* readCommandProjection(threadId, recentRuns);
       }
@@ -3822,12 +3829,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
     const now = yield* DateTime.now;
     const recovered = new Set<RunId>();
-    if (
-      latest.restartContinuationOfRunId !== undefined &&
-      !(yield* awaitsRestartContinuation(latest))
-    ) {
+    if (held.some(hasRestartHold) && !(yield* awaitsRestartContinuation(latest))) {
+      // A turn that lost background work still needs its separate continuation.
       const runs = new Map(projection.runs.map((run) => [run.id, run]));
-      let source: RunId | undefined = latest.restartContinuationOfRunId;
+      let source = latest.restartCancelledBackgroundWork?.length
+        ? latest.restartContinuationOfRunId
+        : restartQueueSource(latest, held);
       while (source !== undefined && !recovered.has(source)) {
         recovered.add(source);
         source = runs.get(source)?.restartContinuationOfRunId;
@@ -8957,8 +8964,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const restartHoldOfRunId =
       recoveringQueue && steerFollowUpSource?.status !== "cancelled"
         ? (pendingRestart?.id ??
-          activeRun?.restartContinuationOfRunId ??
-          steerFollowUpSource?.restartContinuationOfRunId)
+          restartQueueSource(activeRun ?? steerFollowUpSource, projection.runs))
         : undefined;
     const heldRunsToRelease =
       sentByUserFromClient &&
@@ -9139,7 +9145,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           queuedRunStop?.skipsHeldQueue !== true)
           ? {
               queueHeld: true,
-              ...(command.createdBy === "user" && restartHoldOfRunId !== undefined
+              ...(restartHoldOfRunId !== undefined
                 ? { queueHoldOwner: { reason: "restart" as const, runId: restartHoldOfRunId } }
                 : {}),
             }
@@ -19353,11 +19359,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           (threadId) =>
             Effect.gen(function* () {
               const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
-                runStatuses: [],
+                runStatuses: ["queued"],
                 includeLatestExecutedRun: true,
               });
               const latest = latestExecutedRun(runs);
-              if (latest?.status === "completed" && latest.restartContinuationOfRunId !== undefined)
+              if (latest?.status === "completed" && restartQueueSource(latest, runs) !== undefined)
                 yield* handleRunUpdate(latest);
             }),
           { discard: true },

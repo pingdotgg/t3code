@@ -590,7 +590,7 @@ export const make = Effect.gen(function* () {
           : undefined;
       // On an orderly shutdown the session is already closed. Its continuation was
       // committed before teardown, when we could still check provider liveness.
-      let restartHoldOfRunId = continuationRun?.id;
+      let restartHoldOfRunId = continuationRun?.id ?? resentRuns[0]?.id;
       if (trigger === "shutdown" && queuedRuns.some((run) => !run.queueHeld)) {
         const candidate = latestRestartCandidate(projection.runs);
         if (candidate !== undefined) {
@@ -634,12 +634,14 @@ export const make = Effect.gen(function* () {
             ...run,
             status: "queued",
             queueHeld: true,
-            ...(restartHoldOfRunId !== undefined &&
-            run.status === "queued" &&
-            !run.queueHeld &&
-            retryableMessageIds.has(run.userMessageId)
-              ? { queueHoldOwner: { reason: "restart", runId: restartHoldOfRunId } }
-              : {}),
+            // A prompt awaiting manual review goes first, even if its old queue was draining.
+            queueHoldOwner: run.queueHeld
+              ? run.queueHoldOwner
+              : retryableRuns.length > 0
+                ? undefined
+                : restartHoldOfRunId !== undefined
+                  ? { reason: "restart", runId: restartHoldOfRunId }
+                  : run.queueHoldOwner,
             ...(retryableRuns.length === 0 ? {} : { queuePosition: index + 1 }),
           },
         });
