@@ -1,4 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
+import { ScheduledTaskId } from "@t3tools/contracts";
 
 import { Provider, Story, Thread } from "../Story.ts";
 
@@ -31,6 +32,40 @@ describe("Spec: Delegated Completion Delivery", () => {
           assert.isDefined(task);
           assert.equal(task.status, "completed");
           assert.equal(task.completionDelivery?.state, "delivered");
+        }),
+      );
+    },
+  );
+
+  it.effect(
+    "holds an idle delegate's completion wake and reports the usage limit to its parent",
+    () => {
+      const parent = Thread.ref("parent");
+      const child = Thread.ref("limited");
+      const nested = Thread.ref("nested");
+      return story(
+        Story.runningTurn(parent, "delegate"),
+        Story.when(Thread.delegate(parent, "review", { as: child })),
+        Story.turnStarts(child, /review/),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.when(Thread.delegate(child, "check", { as: nested })),
+        Story.turnStarts(nested, /check/),
+        Story.when(
+          Thread.queue(child, "scheduled", { scheduledTaskId: ScheduledTaskId.make("check") }),
+        ),
+        Story.emit(
+          Provider.turnFailed(child, {
+            message: "Weekly usage limit reached",
+            class: "usage_limit",
+            resetInMs: 60_000,
+          }),
+        ),
+        Story.emit(Provider.turnCompleted(nested)),
+        Story.runs(child, ["failed", "queued:held", "queued:held"]),
+        Story.turnStarts(parent, /Weekly usage limit reached/),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.projection(parent, (p) => {
+          assert.equal(p.subagents[0]?.status, "failed");
         }),
       );
     },

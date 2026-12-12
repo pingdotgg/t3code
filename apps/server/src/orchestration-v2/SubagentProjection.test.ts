@@ -107,40 +107,38 @@ it("truncates long subagent titles at a grapheme boundary", () => {
 
 it("waits for nested work and retains the report across monitor acknowledgements", () => {
   const { projection, run } = taskFixture();
+  const nested = { runId: run.id };
   assert.equal(
-    delegatedTaskProgress({ ...projection, subagents: [{ status: "running" }] }).state,
+    delegatedTaskProgress({ ...projection, subagents: [{ ...nested, status: "running" }] }).state,
     "waiting_for_children",
   );
+  const completed = { ...nested, status: "completed" as const };
+  const idle = { ...nested, status: "idle" as const };
   assert.equal(
-    delegatedTaskProgress({ ...projection, subagents: [{ status: "completed" }] }).state,
+    delegatedTaskProgress({ ...projection, subagents: [completed] }).state,
     "result_available",
   );
   assert.equal(
-    delegatedTaskProgress({ ...projection, subagents: [{ status: "idle" }] }).state,
+    delegatedTaskProgress({ ...projection, subagents: [idle] }).state,
     "result_available",
   );
   for (const state of ["pending", "claimed"] as const) {
+    const completionDelivery = { state, observedByRunId: null };
     assert.equal(
-      delegatedTaskProgress({
-        ...projection,
-        subagents: [{ status: "idle", completionDelivery: { state, observedByRunId: null } }],
-      }).state,
+      delegatedTaskProgress({ ...projection, subagents: [{ ...idle, completionDelivery }] }).state,
       "result_available",
     );
     assert.equal(
-      delegatedTaskProgress({
-        ...projection,
-        subagents: [{ status: "completed", completionDelivery: { state, observedByRunId: null } }],
-      }).state,
+      delegatedTaskProgress({ ...projection, subagents: [{ ...completed, completionDelivery }] })
+        .state,
       "waiting_for_children",
     );
   }
   for (const state of ["acknowledged", "delivered", "disposed"] as const) {
+    const completionDelivery = { state, observedByRunId: null };
     assert.equal(
-      delegatedTaskProgress({
-        ...projection,
-        subagents: [{ status: "completed", completionDelivery: { state, observedByRunId: null } }],
-      }).state,
+      delegatedTaskProgress({ ...projection, subagents: [{ ...completed, completionDelivery }] })
+        .state,
       "result_available",
     );
   }
@@ -231,7 +229,7 @@ it("waits for nested work and retains the report across monitor acknowledgements
   });
   assert.equal(failed.state, "result_available");
   assert.equal(failed.resultRun?.id, monitor.id);
-  // A usage limit leaves later wakes queued without a hold, so a queued update holds nothing.
+  // A queued monitor update does not extend the wait, even without a hold.
   const queuedUpdate = {
     ...monitor,
     status: "queued" as const,

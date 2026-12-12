@@ -8062,6 +8062,21 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ${floor === undefined ? sql`` : sql`AND (completed_at IS NULL OR completed_at >= ${floorCompletedAt})`}`
             ).pipe(Effect.flatMap(decodeRows(decodeRunPayload, threadId)));
             const runs = new Map([...window, ...rest].map((run) => [run.id, run]));
+            // A quota-held wake may belong to a run older than the window. Progress needs that
+            // run's delivery id to distinguish the held wake from a result still in transit.
+            if (rest.some((run) => run.queueHoldOwner?.reason === "usage_limit")) {
+              const owners = records.subagents.flatMap((task) =>
+                task.completionDelivery?.state === "claimed" && task.runId && !runs.has(task.runId)
+                  ? [task.runId]
+                  : [],
+              );
+              if (owners.length > 0) {
+                const { runs: older } = yield* getThreadRecords(threadId, ["runs"], {
+                  runIds: owners,
+                });
+                for (const run of older) runs.set(run.id, run);
+              }
+            }
             const requested = new Set<RunId>();
             for (;;) {
               const wakeRunIds = [
