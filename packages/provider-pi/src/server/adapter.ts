@@ -3607,7 +3607,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           const alreadyOnResumeFile =
             resumeId != null &&
             liveSessionFile !== undefined &&
-            path.resolve(cwd, liveSessionFile) === path.resolve(cwd, resumeId);
+            liveSessionFile === path.resolve(cwd, resumeId);
           if (!alreadyOnResumeFile && (resumeId != null || needsNewSession)) {
             if (pendingWake !== null) {
               return yield* protocolError(
@@ -4667,10 +4667,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                       return yield* protocolError("A Pi extension cancelled the session switch");
                     }
                     const attached = stateSessionFile(yield* request({ type: "get_state" }));
-                    if (
-                      attached === undefined ||
-                      path.resolve(cwd, attached) !== path.resolve(cwd, switchedTo)
-                    ) {
+                    if (attached === undefined || attached !== path.resolve(cwd, switchedTo)) {
                       return yield* protocolError(
                         "Pi rollback did not attach the source session file",
                       );
