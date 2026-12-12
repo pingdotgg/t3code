@@ -1,6 +1,11 @@
 import { m } from "../i18n/messages";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { AuthProvidersManageScope, PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts";
+import {
+  AuthProvidersManageScope,
+  PROVIDER_DISPLAY_NAMES,
+  type EnvironmentId,
+  type ProviderInstanceId,
+} from "@t3tools/contracts";
 import {
   isAtomCommandInterrupted,
   settlePromise,
@@ -10,11 +15,13 @@ import { useRef, useState } from "react";
 import { T, useGT } from "gt-react";
 
 import { useAtomValue } from "@effect/atom-react";
+import { Atom } from "effect/reactivity";
 
 import { environmentAtomList, environmentIdsKey } from "~/state/environmentAtomList";
 import { useEnvironmentProviders, useEnvironments } from "~/state/environments";
 import { serverEnvironment } from "~/state/server";
 import { useEnvironmentsWithScope } from "~/state/session";
+import { environmentThreadShells } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
 import {
   canOneClickUpdateProviderCandidate,
@@ -79,6 +86,30 @@ const settingsListAtom = environmentAtomList(
   serverEnvironment.settingsValueAtom,
 );
 
+// A string so streaming thread updates that keep the same instances do not re-render.
+const usedProviderInstanceKeysAtom = Atom.make((get) =>
+  [
+    ...new Set(
+      get(environmentThreadShells.threadShellsAtom).map(
+        (thread) => `${thread.environmentId}\t${thread.providerInstanceId}`,
+      ),
+    ),
+  ]
+    .toSorted()
+    .join("\n"),
+).pipe(Atom.withLabel("provider-updates:used-instances"));
+
+function usedInstanceIdsFor(keys: string, environmentId: EnvironmentId) {
+  const prefix = `${environmentId}\t`;
+  return new Set(
+    keys
+      .split("\n")
+      .flatMap((key) =>
+        key.startsWith(prefix) ? [key.slice(prefix.length) as ProviderInstanceId] : [],
+      ),
+  );
+}
+
 export function useProviderUpdates() {
   const { environments } = useEnvironments();
   const manageableIds = useEnvironmentsWithScope(environments, AuthProvidersManageScope);
@@ -93,12 +124,13 @@ export function useProviderUpdates() {
   const settingsList = useAtomValue(
     settingsListAtom(environmentIdsKey(manageable.map(({ environmentId }) => environmentId))),
   );
+  const usedInstanceKeys = useAtomValue(usedProviderInstanceKeysAtom);
   const machines = manageable.flatMap((environment, index) => {
     const providers = providersByEnvironment.get(environment.environmentId) ?? [];
-    const candidates = collectProviderUpdateCandidates(
-      providers,
-      settingsList[index]?.providerInstances ?? {},
-    ).filter((candidate) => canOneClickUpdateProviderCandidate(candidate, providers));
+    const candidates = collectProviderUpdateCandidates(providers, {
+      providerInstances: settingsList[index]?.providerInstances ?? {},
+      usedInstanceIds: usedInstanceIdsFor(usedInstanceKeys, environment.environmentId),
+    }).filter((candidate) => canOneClickUpdateProviderCandidate(candidate, providers));
     return candidates.length > 0
       ? [{ environmentId: environment.environmentId, label: environment.label, candidates }]
       : [];

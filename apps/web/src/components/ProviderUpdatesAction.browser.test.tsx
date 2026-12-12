@@ -45,7 +45,7 @@ vi.mock(import("@t3tools/client-runtime/state/session"), async (original) => {
 });
 vi.mock(import("~/state/server"), async () => {
   const { Atom } = await import("effect/reactivity");
-  const settings = Atom.make({ providerInstances: { codex: { driver: "codex" } } });
+  const settings = Atom.make({ providerInstances: { codex: { driver: "codex", enabled: true } } });
   return {
     serverEnvironment: {
       updateProvider: "update",

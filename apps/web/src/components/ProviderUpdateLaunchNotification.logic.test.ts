@@ -73,7 +73,11 @@ describe("provider update launch notification logic", () => {
 
     expect(
       collectProviderUpdateCandidates([unconnectedClaude, signedInCodex], {
-        [instanceId("codex")]: { driver: driver("codex") },
+        // Declining usage access saves an entry for a default the user never set up.
+        providerInstances: {
+          [instanceId("claudeAgent")]: { driver: driver("claudeAgent"), usageAccess: "denied" },
+        },
+        usedInstanceIds: new Set([instanceId("codex")]),
       }).map((candidate) => candidate.driver),
     ).toEqual([driver("codex")]);
   });
@@ -86,7 +90,21 @@ describe("provider update launch notification logic", () => {
 
     expect(
       collectProviderUpdateCandidates([configuredClaude], {
-        [instanceId("claudeAgent")]: { driver: driver("claudeAgent") },
+        providerInstances: {
+          [instanceId("claudeAgent")]: { driver: driver("claudeAgent"), enabled: true },
+        },
+        usedInstanceIds: new Set(),
+      }).map((candidate) => candidate.driver),
+    ).toEqual([driver("claudeAgent")]);
+  });
+
+  it("keeps an unsaved default in Update all once a thread used it", () => {
+    const defaultClaude = provider({ driver: driver("claudeAgent") });
+
+    expect(
+      collectProviderUpdateCandidates([defaultClaude], {
+        providerInstances: {},
+        usedInstanceIds: new Set([instanceId("claudeAgent")]),
       }).map((candidate) => candidate.driver),
     ).toEqual([driver("claudeAgent")]);
   });

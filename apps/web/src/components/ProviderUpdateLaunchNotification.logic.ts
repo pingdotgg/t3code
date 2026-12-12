@@ -141,16 +141,32 @@ export function isProviderUpdateActive(provider: Pick<ServerProvider, "updateSta
   return provider.updateState?.status === "queued" || provider.updateState?.status === "running";
 }
 
-/** Claude and Codex defaults are enabled unconfigured, so only a saved instance shows the user set it up. */
+/** Evidence that the user set an instance up in T3 Code, since Claude and Codex defaults start enabled. */
+export interface ProviderSetupEvidence {
+  readonly providerInstances: ServerSettings["providerInstances"];
+  readonly usedInstanceIds: ReadonlySet<ProviderInstanceId>;
+}
+
+// A usage-access answer alone is saved for defaults the user never set up.
+function isProviderSetUp(provider: ServerProvider, evidence: ProviderSetupEvidence): boolean {
+  if (evidence.usedInstanceIds.has(provider.instanceId)) return true;
+  const instance = Object.hasOwn(evidence.providerInstances, provider.instanceId)
+    ? evidence.providerInstances[provider.instanceId]
+    : undefined;
+  return (
+    instance !== undefined &&
+    Object.keys(instance).some((key) => key !== "driver" && key !== "usageAccess")
+  );
+}
+
 export function collectProviderUpdateCandidates(
   providers: ReadonlyArray<ServerProvider>,
-  providerInstances: ServerSettings["providerInstances"],
+  evidence: ProviderSetupEvidence,
 ): ProviderUpdateCandidate[] {
   return dedupeProvidersByDriver(
     providers.filter(
       (provider): provider is ProviderUpdateCandidate =>
-        isProviderUpdateCandidate(provider) &&
-        Object.hasOwn(providerInstances, provider.instanceId),
+        isProviderUpdateCandidate(provider) && isProviderSetUp(provider, evidence),
     ),
   );
 }
