@@ -771,7 +771,6 @@ describe("RunLoopGuard", () => {
     assert.equal(fourthScheduled.limit, 3);
     assert.include(fourthScheduled.reason, "scheduled tool-call cap: 4/3");
 
-    // Interactive run stays well within its ceiling (1000 tool calls).
     assert.isNull(
       stepRunLoopGuard(interactive, {
         event: makeCommandItem({ id: "cmd:4", status: "completed", exitCode: 0 }),
@@ -822,6 +821,80 @@ describe("RunLoopGuard", () => {
     assert.equal(turnTripped.code, "turn_cap_exceeded");
     assert.equal(turnTripped.observedCount, 3);
     assert.equal(turnTripped.limit, 2);
+  });
+
+  it.each([
+    { name: "repeated successful polling", limit: 1_000, distinctThrough: 0 },
+    { name: "a repetitive tail after earlier progress", limit: 1_000, distinctThrough: 949 },
+    { name: "a stall after productive work", limit: 2_000, distinctThrough: 1_000 },
+    { name: "a configured hard limit", limit: 5, distinctThrough: 5, hardLimit: 5 },
+    {
+      name: "a hard limit just after renewal",
+      limit: 1_003,
+      distinctThrough: 950,
+      hardLimit: 1_003,
+    },
+    { name: "the default hard limit", limit: 10_000, distinctThrough: 10_000 },
+  ])(
+    "still stops interactive work at $limit calls for $name",
+    ({ limit, distinctThrough, hardLimit }) => {
+      const defaults = DEFAULT_RUN_LOOP_GUARD_SETTINGS;
+      const state = makeRunLoopGuardState({
+        role: "interactive",
+        settings:
+          hardLimit === undefined
+            ? defaults
+            : {
+                ...defaults,
+                limits: {
+                  ...defaults.limits,
+                  interactive: { ...defaults.limits.interactive, maxToolCalls: hardLimit },
+                },
+              },
+      });
+      const step = (index: number) =>
+        stepRunLoopGuard(state, {
+          event: makeCommandItem({
+            id: `tool:${index}`,
+            command: index <= distinctThrough ? `echo ${index}` : "git status",
+            exitCode: 0,
+          }),
+          attemptId,
+          rootThreadId: threadId,
+          rootProviderThreadId,
+        });
+      for (let index = 1; index <= limit; index++) assert.isNull(step(index));
+      const decision = step(limit + 1);
+      assert.isNotNull(decision);
+      assert.deepInclude(decision, {
+        code: "tool_call_cap_exceeded",
+        limit,
+        observedCount: limit + 1,
+      });
+    },
+  );
+
+  it("counts only distinct successful inputs in the last 100 launched calls", () => {
+    const state = makeRunLoopGuardState({ role: "interactive" });
+    const step = (event: ProviderAdapter.ProviderAdapterV2Event) =>
+      stepRunLoopGuard(state, { event, attemptId, rootThreadId: threadId, rootProviderThreadId });
+    for (let index = 1; index <= 1_000; index++) {
+      const id = `cmd:${index}`;
+      assert.isNull(step(makeCommandItem({ id, status: "running" })));
+      if (index > 900) {
+        const result = makeCommandItem({
+          id,
+          command: `echo ${index}`,
+          exitCode: index > 950 ? 1 : 0,
+        });
+        assert.isNull(step(result));
+        assert.isNull(step(result));
+      }
+    }
+    assert.isNull(step(makeCommandItem({ id: "cmd:1", command: "late result" })));
+    const stop = step(makeCommandItem({ id: "cmd:1001", status: "running" }));
+    assert.equal(stop?.code, "tool_call_cap_exceeded");
+    assert.include(stop?.reason, "50 of the last 100");
   });
 
   it("respects enabled and thrashBreakerEnabled toggles", () => {
@@ -929,7 +1002,7 @@ describe("RunLoopGuard", () => {
         }),
       );
     }
-    assert.strictEqual(state.seenToolCallIds.size, 0);
+    assert.strictEqual(state.toolCallPositions.size, 0);
     assert.strictEqual(state.failuresBySignature.size, 0);
   });
 

@@ -1688,6 +1688,10 @@ function withQueueHold(run: OrchestrationV2Run, queueHeld: boolean): Orchestrati
   };
 }
 
+function interruptedAtToolLimit(run: OrchestrationV2Run | null | undefined) {
+  return run?.status === "interrupted" && run.interruptedAtToolLimit === true;
+}
+
 function releasedForFailure(
   run: OrchestrationV2Run,
   failed: OrchestrationV2Run | null | undefined,
@@ -1709,7 +1713,7 @@ function releaseQueueByUser(
 ): OrchestrationV2Run {
   return {
     ...withQueueHold(run, false),
-    ...(latest?.status === "failed"
+    ...(latest && (latest.status === "failed" || interruptedAtToolLimit(latest))
       ? {
           queueReleasedForFailure: {
             runId: latest.id,
@@ -3902,7 +3906,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           failedRun?.providerInstanceId === originalRun.providerInstanceId;
         const hardHold =
           worktreeMissing || instanceDisabledForProject(originalRun.providerInstanceId);
-        const queueHeld = hardHold || providerFailed;
+        // Resume can only target the last executed run, including after a server restart.
+        const toolLimitHold =
+          options?.userStarted !== true &&
+          interruptedAtToolLimit(failedRun) &&
+          !releasedForFailure(originalRun, failedRun);
+        const queueHeld = hardHold || providerFailed || toolLimitHold;
         // A buffered wake is a turn the provider already started; held, it works with no run and
         // its tool calls are refused. So a hold judges each wake by its own provider: it starts the
         // first one that can run, and wakes on a provider turned off for the project end with the
@@ -11203,12 +11212,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     // A recovering thread drains its own queue. An independent cap wake would move it past
     // the failed turn that recovery still owes.
-    const queueForProviderRecovery =
+    const unattendedStart =
       queueBehindRun === undefined &&
       startsOrQueuesRun &&
       continuationSourceRunId === undefined &&
       !sentByUserFromClient &&
-      !isBufferedProviderNotification({ ...command, delegatedCompletion }) &&
+      !isBufferedProviderNotification({ ...command, delegatedCompletion });
+    const queueForToolLimit = unattendedStart && interruptedAtToolLimit(latestRun);
+    const queueForProviderRecovery =
+      unattendedStart &&
       latestRun?.status === "failed" &&
       projection.runs.some(
         (run) => run.status === "queued" && run.queueHeldByFailure === latestRun.id,
@@ -11221,6 +11233,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         command.threadId,
       ).pipe(mapDispatchError(command))).some((plan) => plan.heldQueue);
     const shouldQueue =
+      queueForToolLimit ||
       queueForProviderRecovery ||
       waitsForQueue ||
       (queueBehindRun !== undefined && startsOrQueuesRun) ||
@@ -11417,21 +11430,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.explicitQueue === true ? { explicitQueue: true as const } : {}),
         ...(steerWhenReadyRunId === undefined ? {} : { steerWhenReadyRunId }),
         // A restart cancels its run; nobody knows whether the provider read the steer, so a person decides.
-        ...(queueForProviderRecovery
-          ? { queueHeld: true, queueHeldByFailure: latestRun.id }
-          : joinsRepoCapQueue
-            ? { queueHeld: true, queueHeldByRepoCap: true }
-            : worktreeMissingRun !== undefined ||
-                stoppedSteerRun !== undefined ||
-                steerFollowUpSource?.status === "cancelled" ||
-                (heldRunsToRelease.length === 0 &&
-                  queueIsHeld &&
-                  !wakeSkipsHold &&
-                  queuedRunStop?.skipsHeldQueue !== true)
-              ? { queueHeld: true }
-              : updateDraining
-                ? { queueHeldByUpdateDrain: true }
-                : {}),
+        ...(queueForToolLimit
+          ? { queueHeld: true }
+          : queueForProviderRecovery
+            ? { queueHeld: true, queueHeldByFailure: latestRun.id }
+            : joinsRepoCapQueue
+              ? { queueHeld: true, queueHeldByRepoCap: true }
+              : worktreeMissingRun !== undefined ||
+                  stoppedSteerRun !== undefined ||
+                  steerFollowUpSource?.status === "cancelled" ||
+                  (heldRunsToRelease.length === 0 &&
+                    queueIsHeld &&
+                    !wakeSkipsHold &&
+                    queuedRunStop?.skipsHeldQueue !== true)
+                ? { queueHeld: true }
+                : updateDraining
+                  ? { queueHeldByUpdateDrain: true }
+                  : {}),
         queuePosition:
           redispatchedSteer || queuedRunStop !== undefined
             ? 1

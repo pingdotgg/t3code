@@ -849,6 +849,7 @@ export const layer: Layer.Layer<
         readonly restoredHandoffs?: ReadonlyArray<OrchestrationV2ContextHandoff>;
         readonly planFailureRecovery?: RunExecutionServiceV2StartRootRunInput["planFailureRecovery"];
         readonly terminal: ProviderTerminalEvent;
+        readonly guardAbort?: RunLoopAbortDecision | null;
         readonly completedAt?: DateTime.Utc;
         readonly failureItemPersisted: boolean;
         readonly refreshAfterTurn: Effect.Effect<void>;
@@ -953,6 +954,12 @@ export const layer: Layer.Layer<
         const finalizedRun: OrchestrationV2Run = {
           ...input.run,
           status: persistedStatus,
+          ...(persistedStatus === "interrupted" &&
+          input.guardAbort?.role === "interactive" &&
+          input.guardAbort.code === "tool_call_cap_exceeded" &&
+          reason === input.guardAbort.reason
+            ? { interruptedAtToolLimit: true as const }
+            : {}),
           completedAt,
         };
         const finalizedRootNode: OrchestrationV2ExecutionNode = {
@@ -1563,6 +1570,7 @@ export const layer: Layer.Layer<
                   : { abandonedTurnItems }),
                 ...(restoredHandoffs === undefined ? {} : { restoredHandoffs }),
                 terminal: settledTerminal,
+                guardAbort,
                 planFailureRecovery: input.planFailureRecovery,
                 completedAt,
                 failureItemPersisted: settledTerminal.status === "failed",
@@ -2665,6 +2673,7 @@ export const layer: Layer.Layer<
                     lostToolCalls,
                     completedAt,
                     terminal: recoveryTerminal,
+                    guardAbort,
                     failureItemPersisted: false,
                     refreshAfterTurn,
                   }).pipe(

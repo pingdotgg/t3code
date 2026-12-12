@@ -6371,141 +6371,130 @@ function runLoopGuardIntegrationScenario(input: {
   });
 }
 
-it.effect("aborts scheduled run hitting configured tool-call cap with structured reason", () =>
-  Effect.gen(function* () {
-    const now = yield* DateTime.now;
-    const { events, interruptCalls } = yield* runLoopGuardIntegrationScenario({
-      key: "loop-guard-scheduled-cap",
-      scheduledTaskId: ScheduledTaskId.make("sched:loop-guard"),
-      runLoopGuardSettings: {
-        limits: { scheduled: { maxTurns: 10, maxToolCalls: 2 } },
+function successfulCommands(
+  key: string,
+  now: DateTime.Utc,
+  count: number,
+  complete: boolean,
+): Parameters<typeof runLoopGuardIntegrationScenario>[0]["events"] {
+  return ({ threadId, runId, nodeId, providerThreadId, providerTurnId }) => [
+    {
+      type: "provider_turn.updated",
+      driver,
+      threadId,
+      providerTurn: {
+        id: providerTurnId,
+        providerThreadId,
+        nodeId,
+        runAttemptId: RunAttemptId.make(`attempt:${key}`),
+        nativeTurnRef: null,
+        ordinal: 1,
+        status: "running",
+        startedAt: now,
+        completedAt: null,
       },
-      waitForInterruptToCloseStream: true,
-      events: ({ threadId, runId, nodeId, providerThreadId, providerTurnId }) => [
-        {
-          type: "provider_turn.updated",
-          driver,
-          threadId,
-          providerTurn: {
-            id: providerTurnId,
-            providerThreadId,
-            nodeId,
-            runAttemptId: RunAttemptId.make("attempt:loop-guard-scheduled-cap"),
-            nativeTurnRef: null,
-            ordinal: 1,
-            status: "running",
-            startedAt: now,
-            completedAt: null,
-          },
-        },
-        ...[1, 2, 3].map((index): ProviderAdapter.ProviderAdapterV2Event => ({
-          type: "turn_item.updated",
-          driver,
-          turnItem: {
-            id: TurnItemId.make(`cmd:${index}`),
-            threadId,
-            runId,
-            nodeId,
+    },
+    ...Array.from({ length: count }, (_, index): ProviderAdapter.ProviderAdapterV2Event => ({
+      type: "turn_item.updated",
+      driver,
+      turnItem: {
+        id: TurnItemId.make(`cmd:${index}`),
+        threadId,
+        runId,
+        nodeId,
+        providerThreadId,
+        providerTurnId,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: index + 1,
+        status: "completed",
+        title: "Run check",
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+        type: "command_execution",
+        input: `echo ${index}`,
+        exitCode: 0,
+        output: "ok",
+      },
+    })),
+
+    ...(complete
+      ? [
+          {
+            type: "turn.terminal",
+            driver,
             providerThreadId,
             providerTurnId,
-            nativeItemRef: null,
-            parentItemId: null,
-            ordinal: index,
+            runOrdinal: 1,
             status: "completed",
-            title: "Run check",
-            startedAt: now,
-            completedAt: now,
-            updatedAt: now,
-            type: "command_execution",
-            input: `echo ${index}`,
-            exitCode: 0,
-            output: "ok",
-          },
-        })),
-      ],
-    });
+            failure: null,
+            threadDisposition: "reusable",
+          } as const,
+        ]
+      : []),
+  ];
+}
 
-    assert.lengthOf(interruptCalls, 1);
-    const runEvent = events.find((event) => event.type === "run.updated");
-    assert.isDefined(runEvent);
-    assert.equal(runEvent.payload.status, "interrupted");
-    const interruptResult = events.find(
-      (event) =>
-        event.type === "turn-item.updated" && event.payload.type === "run_interrupt_result",
-    );
-    assert.isDefined(interruptResult);
-    if (
-      interruptResult.type === "turn-item.updated" &&
-      interruptResult.payload.type === "run_interrupt_result"
-    ) {
-      assert.include(interruptResult.payload.message, "scheduled tool-call cap: 3/2");
-    }
-  }),
+it.effect.each(["scheduled", "interactive"] as const)(
+  "aborts %s run hitting configured tool-call cap with structured reason",
+  (role) =>
+    Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const key = `loop-guard-${role}-cap`;
+      const { events, interruptCalls } = yield* runLoopGuardIntegrationScenario({
+        key,
+        ...(role === "scheduled"
+          ? { scheduledTaskId: ScheduledTaskId.make("sched:loop-guard") }
+          : {}),
+        runLoopGuardSettings: {
+          limits: { [role]: { maxTurns: 10, maxToolCalls: 2 } },
+        },
+        waitForInterruptToCloseStream: true,
+        events: successfulCommands(key, now, 3, false),
+      });
+
+      assert.lengthOf(interruptCalls, 1);
+      const runEvent = events.find((event) => event.type === "run.updated");
+      assert.isDefined(runEvent);
+      assert.equal(runEvent.payload.status, "interrupted");
+      assert.equal(
+        runEvent.payload.interruptedAtToolLimit,
+        role === "interactive" ? true : undefined,
+      );
+      const interruptResult = events.find(
+        (event) =>
+          event.type === "turn-item.updated" && event.payload.type === "run_interrupt_result",
+      );
+      assert.isDefined(interruptResult);
+      if (
+        interruptResult.type === "turn-item.updated" &&
+        interruptResult.payload.type === "run_interrupt_result"
+      ) {
+        assert.include(interruptResult.payload.message, `${role} tool-call cap: 3/2`);
+      }
+    }),
 );
 
-it.effect("does not cut off interactive sessions under tight scheduled-task defaults", () =>
+it.effect("keeps a progressing interactive run alive past 1,000 calls", () =>
   Effect.gen(function* () {
     const now = yield* DateTime.now;
+    const key = "loop-guard-interactive-safe";
     const { events, interruptCalls } = yield* runLoopGuardIntegrationScenario({
-      key: "loop-guard-interactive-safe",
+      key,
       runLoopGuardSettings: {
         limits: { scheduled: { maxTurns: 1, maxToolCalls: 2 } },
       },
-      events: ({ threadId, runId, nodeId, providerThreadId, providerTurnId }) => [
-        {
-          type: "provider_turn.updated",
-          driver,
-          threadId,
-          providerTurn: {
-            id: providerTurnId,
-            providerThreadId,
-            nodeId,
-            runAttemptId: RunAttemptId.make("attempt:loop-guard-interactive-safe"),
-            nativeTurnRef: null,
-            ordinal: 1,
-            status: "running",
-            startedAt: now,
-            completedAt: null,
-          },
-        },
-        ...[1, 2, 3, 4].map((index): ProviderAdapter.ProviderAdapterV2Event => ({
-          type: "turn_item.updated",
-          driver,
-          turnItem: {
-            id: TurnItemId.make(`cmd:interactive:${index}`),
-            threadId,
-            runId,
-            nodeId,
-            providerThreadId,
-            providerTurnId,
-            nativeItemRef: null,
-            parentItemId: null,
-            ordinal: index,
-            status: "completed",
-            title: "Run check",
-            startedAt: now,
-            completedAt: now,
-            updatedAt: now,
-            type: "command_execution",
-            input: `echo ${index}`,
-            exitCode: 0,
-            output: "ok",
-          },
-        })),
-        {
-          type: "turn.terminal",
-          driver,
-          providerThreadId,
-          providerTurnId,
-          runOrdinal: 1,
-          status: "completed",
-          failure: null,
-          threadDisposition: "reusable",
-        },
-      ],
+      events: successfulCommands(key, now, 1_001, true),
     });
 
     assert.lengthOf(interruptCalls, 0);
+    assert.isFalse(
+      events.some(
+        (event) =>
+          event.type === "turn-item.updated" && event.payload.type === "run_interrupt_request",
+      ),
+    );
     const runEvent = events.find((event) => event.type === "run.updated");
     assert.isDefined(runEvent);
     assert.equal(runEvent.payload.status, "completed");

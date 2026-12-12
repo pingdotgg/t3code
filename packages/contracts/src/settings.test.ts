@@ -882,7 +882,7 @@ describe("runLoopGuard settings", () => {
       thrashBreakerEnabled: true,
       identicalErrorThreshold: 3,
       limits: {
-        interactive: { maxTurns: 100, maxToolCalls: 1000 },
+        interactive: { maxTurns: 100, maxToolCalls: 10_000 },
         scheduled: { maxTurns: 20, maxToolCalls: 150 },
         maintenance: { maxTurns: 5, maxToolCalls: 25 },
         delegated: { maxTurns: 25, maxToolCalls: 200 },

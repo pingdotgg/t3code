@@ -1158,6 +1158,8 @@ export const OrchestrationV2Run = Schema.Struct({
   rootNodeId: Schema.NullOr(NodeId),
   activeAttemptId: Schema.NullOr(RunAttemptId),
   status: OrchestrationV2RunStatus,
+  /** Keep an interactive tool-limit stop resumable ahead of unattended queue work. */
+  interruptedAtToolLimit: Schema.optional(Schema.Literal(true)),
   queuePosition: Schema.optional(Schema.NullOr(PositiveInt)),
   queueHeld: Schema.optional(Schema.Boolean),
   queueHeldByFailure: Schema.optional(RunId),

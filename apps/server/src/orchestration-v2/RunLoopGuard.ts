@@ -43,8 +43,9 @@ export interface RunLoopGuardState {
   readonly limits: RunLoopRoleLimit;
   readonly seenRootTurnIds: Set<ProviderTurnId>;
   readonly completedRootTurnIds: Set<ProviderTurnId>;
-  readonly seenToolCallIds: Set<TurnItemId>;
-  readonly settledToolCallIds: Set<TurnItemId>;
+  readonly toolCallPositions: Map<TurnItemId, number | "settled">;
+  readonly successfulInputs: Set<string>;
+  nextToolCheck: number;
   readonly failuresBySignature: Map<string, { count: number; stepIds: Set<string> }>;
   abortedDecision: RunLoopAbortDecision | null;
 }
@@ -61,6 +62,8 @@ const COUNTED_TOOL_CALL_TYPES: ReadonlySet<OrchestrationV2TurnItem["type"]> = ne
 const MAX_OUTPUT_SCAN_CHARS = 32_768;
 const MAX_SIGNATURE_DETAIL_CHARS = 200;
 const MAX_TRACKED_ERROR_SIGNATURES = 64;
+const INTERACTIVE_CHECK_INTERVAL = 1_000;
+const PROGRESS_SAMPLE_SIZE = 100;
 const ANSI_ESCAPE_RE = new RegExp(`${String.fromCharCode(0x1b)}\\[[0-9;]*[A-Za-z]`, "g");
 const ISO_TIMESTAMP_RE =
   /\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?\b/gi;
@@ -133,8 +136,12 @@ export function makeRunLoopGuardState(input: {
     limits: resolved.limits,
     seenRootTurnIds: new Set(),
     completedRootTurnIds: new Set(),
-    seenToolCallIds: new Set(),
-    settledToolCallIds: new Set(),
+    toolCallPositions: new Map(),
+    successfulInputs: new Set(),
+    nextToolCheck:
+      input.role === "interactive"
+        ? Math.min(INTERACTIVE_CHECK_INTERVAL, resolved.limits.maxToolCalls)
+        : resolved.limits.maxToolCalls,
     failuresBySignature: new Map(),
     abortedDecision: null,
   };
@@ -170,7 +177,7 @@ function normalizeToolErrorDetail(raw: string): string {
   return `${normalized.slice(0, MAX_SIGNATURE_DETAIL_CHARS - 3)}...`;
 }
 
-function digestErrorInput(input: unknown): string | undefined {
+function digestToolInput(input: unknown): string | undefined {
   if (input == null) return undefined;
   try {
     return NodeCrypto.createHash("sha256").update(stableStringify(input)).digest("hex");
@@ -185,7 +192,7 @@ function formatErrorSignature(
   detail: string,
   title: string | null,
 ): string {
-  const digest = digestErrorInput(input);
+  const digest = digestToolInput(input);
   let identity = "input=unreported";
   if (digest !== undefined) {
     identity = `input=${digest}`;
@@ -247,6 +254,37 @@ function collectDynamicToolErrorText(
   return tag;
 }
 
+function toolInput(item: OrchestrationV2TurnItem): unknown {
+  switch (item.type) {
+    case "command_execution":
+      return item.input.trim() ? item.input : undefined;
+    case "dynamic_tool":
+      return item.input;
+    case "file_change":
+      return [
+        item.fileName,
+        item.changes?.map(({ operation, path, oldPath }) => [operation, path, oldPath]),
+        item.diffStr,
+        item.oldStr,
+        item.newStr,
+      ];
+    case "file_search": {
+      const pattern = nonEmptyTrimmed(item.pattern);
+      return pattern === undefined ? undefined : [pattern, nonEmptyTrimmed(item.title)];
+    }
+    case "web_search": {
+      const patterns = item.patterns?.map((pattern) => pattern.trim()).filter(Boolean);
+      return patterns?.length ? patterns : undefined;
+    }
+    case "subagent":
+      return nonEmptyTrimmed(item.prompt) === undefined
+        ? undefined
+        : [item.driver, item.providerInstanceId, item.prompt];
+    default:
+      return undefined;
+  }
+}
+
 export function extractToolItemErrorSignature(item: OrchestrationV2TurnItem): string | undefined {
   switch (item.type) {
     case "command_execution": {
@@ -258,12 +296,7 @@ export function extractToolItemErrorSignature(item: OrchestrationV2TurnItem): st
           ? `command_execution(exit=${item.exitCode})`
           : "command_execution";
       const detail = nonEmptyTrimmed(outputHead) ?? nonEmptyTrimmed(item.title) ?? "command failed";
-      return formatErrorSignature(
-        prefix,
-        item.input.trim() ? item.input : undefined,
-        detail,
-        item.title,
-      );
+      return formatErrorSignature(prefix, toolInput(item), detail, item.title);
     }
     case "dynamic_tool": {
       const compact = item.output === undefined ? undefined : compactDynamicToolOutput(item.output);
@@ -274,56 +307,36 @@ export function extractToolItemErrorSignature(item: OrchestrationV2TurnItem): st
       const toolLabel = nonEmptyTrimmed(item.toolName) ?? "unknown";
       return formatErrorSignature(
         `dynamic_tool(${toolLabel})`,
-        item.input,
+        toolInput(item),
         extractedText ?? "tool failed",
         item.title,
       );
     }
     case "file_change": {
       if (item.status !== "failed") return undefined;
-      return formatErrorSignature(
-        "file_change",
-        [
-          item.fileName,
-          item.changes?.map(({ operation, path, oldPath }) => [operation, path, oldPath]),
-          item.diffStr,
-          item.oldStr,
-          item.newStr,
-        ],
-        "file change failed",
-        item.title,
-      );
+      return formatErrorSignature("file_change", toolInput(item), "file change failed", item.title);
     }
     case "file_search": {
       if (item.status !== "failed") return undefined;
       const preview = item.results
         ?.map((result) => nonEmptyTrimmed(result.preview))
         .find((value): value is string => value !== undefined);
-      const pattern = nonEmptyTrimmed(item.pattern);
       return formatErrorSignature(
         "file_search",
-        pattern === undefined ? undefined : [pattern, nonEmptyTrimmed(item.title)],
+        toolInput(item),
         preview ?? "file search failed",
         item.title,
       );
     }
     case "web_search": {
       if (item.status !== "failed") return undefined;
-      const patterns = item.patterns?.map((pattern) => pattern.trim()).filter(Boolean);
-      return formatErrorSignature(
-        "web_search",
-        patterns?.length ? patterns : undefined,
-        "web search failed",
-        item.title,
-      );
+      return formatErrorSignature("web_search", toolInput(item), "web search failed", item.title);
     }
     case "subagent": {
       if (item.status !== "failed") return undefined;
       return formatErrorSignature(
         "subagent",
-        nonEmptyTrimmed(item.prompt) === undefined
-          ? undefined
-          : [item.driver, item.providerInstanceId, item.prompt],
+        toolInput(item),
         nonEmptyTrimmed(item.result) ??
           nonEmptyTrimmed(item.progress) ??
           nonEmptyTrimmed(item.title) ??
@@ -402,31 +415,50 @@ export function stepRunLoopGuard(
     return null;
   }
 
-  if (!state.seenToolCallIds.has(item.id)) {
-    state.seenToolCallIds.add(item.id);
-    if (state.settings.enabled && state.seenToolCallIds.size > state.limits.maxToolCalls) {
-      return recordAbort(state, {
-        code: "tool_call_cap_exceeded",
-        role: state.role,
-        observedCount: state.seenToolCallIds.size,
-        limit: state.limits.maxToolCalls,
-        reason: `Run aborted by loop guard (${state.role} tool-call cap: ${state.seenToolCallIds.size}/${state.limits.maxToolCalls} tool calls).`,
-      });
+  let position = state.toolCallPositions.get(item.id);
+  if (position === "settled") return null;
+  if (position === undefined) {
+    position = state.toolCallPositions.size + 1;
+    state.toolCallPositions.set(item.id, position);
+    if (position > state.nextToolCheck) {
+      const limit = state.nextToolCheck;
+      const atHardLimit = limit === state.limits.maxToolCalls;
+      if (atHardLimit || state.successfulInputs.size <= PROGRESS_SAMPLE_SIZE / 2) {
+        return recordAbort(state, {
+          code: "tool_call_cap_exceeded",
+          role: state.role,
+          observedCount: position,
+          limit,
+          reason: atHardLimit
+            ? `Run aborted by loop guard (${state.role} tool-call cap: ${position}/${limit} tool calls).`
+            : `Run paused after ${limit} tool calls. Only ${state.successfulInputs.size} of the last ${PROGRESS_SAMPLE_SIZE} calls succeeded with distinct inputs.`,
+        });
+      }
+      state.successfulInputs.clear();
+      state.nextToolCheck = Math.min(limit + INTERACTIVE_CHECK_INTERVAL, state.limits.maxToolCalls);
     }
   }
 
   if (item.status !== "completed" && item.status !== "failed") {
     return null;
   }
-  if (state.settledToolCallIds.has(item.id)) {
-    return null;
-  }
-  state.settledToolCallIds.add(item.id);
+  state.toolCallPositions.set(item.id, "settled");
 
   const errorSignature = extractToolItemErrorSignature(item);
   const failures = state.failuresBySignature;
   if (errorSignature === undefined) {
     failures.clear();
+    // Sample by launch order so late results from a previous window cannot renew a polling loop.
+    if (
+      state.nextToolCheck < state.limits.maxToolCalls &&
+      position > state.nextToolCheck - PROGRESS_SAMPLE_SIZE
+    ) {
+      const digest = digestToolInput(toolInput(item));
+      if (digest !== undefined) {
+        const tool = item.type === "dynamic_tool" ? `dynamic_tool:${item.toolName}` : item.type;
+        state.successfulInputs.add(`${tool}:${digest}`);
+      }
+    }
     return null;
   }
   if (!state.settings.thrashBreakerEnabled) return null;

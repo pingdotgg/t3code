@@ -17980,6 +17980,7 @@ it.layer(layerSharedApplicationDataPlaneTest)("shared application data plane", (
 
 const RESUMABLE_STOPS = [
   "interrupted",
+  "interactive_tool_limit",
   "usage_limit",
   "transport_error",
   "overloaded",
@@ -18044,7 +18045,8 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           OrchestrationV2Run,
           OrchestrationV2Run,
         ];
-        // Hold the queue like user Stop so the terminal worker cannot start it before explicit resume.
+        const atToolLimit = reason === "interactive_tool_limit";
+        // Stop holds the queue up front. A guard interrupt has to protect Resume at admission.
         yield* events.write({
           events: [
             {
@@ -18052,7 +18054,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
               type: "run.updated",
               threadId,
               occurredAt: now,
-              payload: { ...queued, queueHeld: true },
+              payload: { ...queued, queueHeld: !atToolLimit },
             },
             {
               id: EventId.make(`manual-resume:stop:${reason}`),
@@ -18061,7 +18063,8 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
               occurredAt: now,
               payload: {
                 ...source,
-                status: reason === "interrupted" ? "interrupted" : "failed",
+                status: reason === "interrupted" || atToolLimit ? "interrupted" : "failed",
+                ...(atToolLimit ? { interruptedAtToolLimit: true as const } : {}),
                 completedAt: now,
               },
             },
@@ -18069,7 +18072,26 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         });
         let scheduledResume: ReturnType<typeof limitRecoveryCommand> = null;
         const resetAt = DateTime.formatIso(DateTime.add(now, { minutes: 1 }));
-        if (reason !== "interrupted") {
+        if (atToolLimit) {
+          yield* orchestrator.resumeQueuedRuns;
+          const held = yield* orchestrator.getThreadProjection(threadId);
+          assert.equal(held.runs[1]?.status, "queued");
+          assert.isTrue(held.runs[1]?.queueHeld);
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(`manual-resume:late:${reason}`),
+            threadId,
+            messageId: MessageId.make(`manual-resume:late:${reason}`),
+            text: "Background task finished.",
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+            createdBy: "agent",
+            creationSource: "server",
+          });
+          const late = (yield* orchestrator.getThreadProjection(threadId)).runs.at(-1);
+          assert.equal(late?.status, "queued");
+          assert.isTrue(late?.queueHeld);
+        } else if (reason !== "interrupted") {
           yield* events.write({
             events: [
               {
@@ -18153,10 +18175,11 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         });
         yield* orchestrator.dispatch(resume("first"));
         const after = yield* orchestrator.getThreadProjection(threadId);
-        assert.lengthOf(after.runs, 3);
+        assert.lengthOf(after.runs, atToolLimit ? 4 : 3);
         assert.equal(after.runs[1]?.status, "queued");
-        assert.equal(after.runs[2]?.status, "starting");
-        assert.equal(after.runs[2]?.manualContinuationOfRunId, source.id);
+        const resumed = after.runs.at(-1);
+        assert.equal(resumed?.status, "starting");
+        assert.equal(resumed?.manualContinuationOfRunId, source.id);
         const resumeMessage = after.messages.find(
           (message) => message.id === resume("first").messageId,
         );
@@ -18164,7 +18187,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         assert.equal(resumeMessage?.notification?.summary, "Resumed thread");
         assert.isFalse(
           after.turnItems.some(
-            (item) => item.runId === after.runs[2]?.id && item.type === "user_message",
+            (item) => item.runId === resumed?.id && item.type === "user_message",
           ),
         );
         assert.equal(
@@ -18175,7 +18198,10 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           yield* TestClock.adjust("1 minute");
           yield* orchestrator.dispatch(scheduledResume);
         }
-        assert.lengthOf((yield* orchestrator.getThreadProjection(threadId)).runs, 3);
+        assert.lengthOf(
+          (yield* orchestrator.getThreadProjection(threadId)).runs,
+          after.runs.length,
+        );
       }),
   );
 
