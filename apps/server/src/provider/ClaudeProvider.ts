@@ -930,8 +930,10 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
   const endpoint = customApiEndpoint ? URL.parse(baseUrl?.trim() ?? "")?.origin : undefined;
   if (!customApiEndpoint && claudeAuthStatus(capabilities) === "unauthenticated") {
     const path = yield* Path.Path;
+    const platform = yield* HostProcess.Platform;
     const configDir = (yield* makeClaudeEnvironment(claudeSettings, resolvedEnvironment))
       .CLAUDE_CONFIG_DIR;
+    const hasConfigDir = configDir !== undefined && configDir.trim().length > 0;
     return buildServerProvider({
       presentation: CLAUDE_PRESENTATION,
       enabled: claudeSettings.enabled,
@@ -945,10 +947,9 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
         version: parsedVersion,
         status: "error",
         auth: { status: "unauthenticated" },
-        message:
-          configDir === undefined
-            ? "Claude Code is not signed in. Sign in to Claude Code in this provider's settings, or run `claude auth login`, then try again."
-            : claudeSignedOutMessage({ configDir, cwd: path.resolve(cwd ?? ".") }),
+        message: hasConfigDir
+          ? claudeSignedOutMessage({ configDir, platform, cwd: path.resolve(cwd ?? ".") })
+          : "Claude Code is not signed in. Sign in to Claude Code in this provider's settings, or run `claude auth login`, then try again.",
       },
     });
   }

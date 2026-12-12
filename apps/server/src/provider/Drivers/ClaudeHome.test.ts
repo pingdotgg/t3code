@@ -7,6 +7,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
 import {
+  claudeSignedOutMessage,
   makeClaudeCapabilitiesCacheKey,
   makeClaudeContinuationGroupKey,
   makeClaudeEnvironment,
@@ -99,4 +100,66 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
         ).toBe("instance");
       }),
   );
+
+  describe("claudeSignedOutMessage", () => {
+    it("renders copyable per-shell login commands on Windows without doubling backslashes", () => {
+      const message = claudeSignedOutMessage({
+        configDir: String.raw`C:\Users\me\.claude-second`,
+        platform: "win32",
+        cwd: String.raw`C:\Users\me\.t3\userdata`,
+      });
+
+      expect(message).toBe(
+        [
+          "Claude could not authenticate. Sign in to Claude Code in this provider's settings, or run one of these commands on this environment's machine, then start a new thread:",
+          String.raw`PowerShell: $env:CLAUDE_CONFIG_DIR="C:\Users\me\.claude-second"; claude auth login`,
+          String.raw`Command Prompt: set "CLAUDE_CONFIG_DIR=C:\Users\me\.claude-second" && claude auth login`,
+          String.raw`Git Bash: CLAUDE_CONFIG_DIR='C:\Users\me\.claude-second' claude auth login`,
+          "For API-key authentication, check this instance's configured credentials.",
+        ].join("\n"),
+      );
+
+      const withExpansion = claudeSignedOutMessage({
+        configDir: String.raw`C:\Users\O'Leary\$work\100%TEMP%!x! & co`,
+        platform: "win32",
+      });
+      expect(withExpansion).toContain(
+        'PowerShell: $env:CLAUDE_CONFIG_DIR="C:\\Users\\O\'Leary\\`$work\\100%TEMP%!x! & co"; claude auth login',
+      );
+      expect(withExpansion).not.toContain("Command Prompt");
+      expect(withExpansion).toContain(
+        "Git Bash: CLAUDE_CONFIG_DIR='C:\\Users\\O'\\''Leary\\$work\\100%TEMP%!x! & co' claude auth login",
+      );
+    });
+
+    it("renders a single POSIX login command and names cwd only for relative paths", () => {
+      expect(
+        claudeSignedOutMessage({
+          configDir: "/Users/O'Leary/.claude-second",
+          platform: "darwin",
+          cwd: "/Users/O'Leary/repo",
+        }),
+      ).toBe(
+        [
+          "Claude could not authenticate. Sign in to Claude Code in this provider's settings, or run this command on this environment's machine, then start a new thread:",
+          "CLAUDE_CONFIG_DIR='/Users/O'\\''Leary/.claude-second' claude auth login",
+          "For API-key authentication, check this instance's configured credentials.",
+        ].join("\n"),
+      );
+
+      expect(
+        claudeSignedOutMessage({
+          configDir: ".claude-local",
+          platform: "darwin",
+          cwd: "/Users/me/repo",
+        }),
+      ).toBe(
+        [
+          "Claude could not authenticate. Sign in to Claude Code in this provider's settings, or run this command from /Users/me/repo on this environment's machine, then start a new thread:",
+          "CLAUDE_CONFIG_DIR='.claude-local' claude auth login",
+          "For API-key authentication, check this instance's configured credentials.",
+        ].join("\n"),
+      );
+    });
+  });
 });
