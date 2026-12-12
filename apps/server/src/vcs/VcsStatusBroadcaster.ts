@@ -313,6 +313,12 @@ function fingerprintStatusPart(status: unknown): string {
   return JSON.stringify(status);
 }
 
+const withRoutineSpans = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.updateService(effect, References.TracerSpanAnnotations, (annotations) => ({
+    ...annotations,
+    ...routineSpan,
+  }));
+
 function workingTreeFilesDigest(
   files: ReadonlyArray<VcsStatusLocalResult["workingTree"]["files"][number]>,
 ): string {
@@ -1090,11 +1096,7 @@ export const make = Effect.gen(function* () {
 
     pollerActivity.set(cwd, activity);
     // Each idle poll runs about ten fast Git processes; let the local trace file sample them.
-    return yield* Effect.updateService(
-      refreshRemoteStatusIfEnabled,
-      References.TracerSpanAnnotations,
-      (annotations) => ({ ...annotations, ...routineSpan }),
-    ).pipe(
+    return yield* withRoutineSpans(refreshRemoteStatusIfEnabled).pipe(
       Effect.repeat(
         Schedule.identity<Duration.Duration>().pipe(
           Schedule.addDelay(({ output: delay }) => Effect.succeed(delay)),
@@ -1465,10 +1467,14 @@ export const make = Effect.gen(function* () {
         ),
         // A rebase moves HEAD many times; refresh once for whatever arrived during a refresh.
         Stream.buffer({ capacity: 1, strategy: "sliding" }),
-        Stream.mapEffect(() => retryCheckedOutRef(cwd, publishCheckedOutRef(cwd))),
+        Stream.mapEffect(() =>
+          retryCheckedOutRef(cwd, withRoutineSpans(publishCheckedOutRef(cwd))),
+        ),
         // Detailed status waits behind its own reads; the branch keeps up on the stage above.
         Stream.buffer({ capacity: 1, strategy: "sliding" }),
-        Stream.runForEach(() => retryCheckedOutRef(cwd, reconcileCheckedOutRef(cwd))),
+        Stream.runForEach(() =>
+          retryCheckedOutRef(cwd, withRoutineSpans(reconcileCheckedOutRef(cwd))),
+        ),
       );
   });
 
