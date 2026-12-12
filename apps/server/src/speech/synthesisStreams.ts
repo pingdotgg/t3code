@@ -24,6 +24,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 
 import * as CloudSpeech from "./CloudSpeech.ts";
+import * as EdgeSpeechSynthesis from "./EdgeSpeechSynthesis.ts";
 import * as LocalSpeechSynthesis from "./LocalSpeechSynthesis.ts";
 import * as SpeechAligner from "./SpeechAligner.ts";
 import {
@@ -105,6 +106,7 @@ export class SpeechSynthesisStreams extends Context.Service<
 
 const make = Effect.gen(function* () {
   const cloud = yield* CloudSpeech.CloudSpeech;
+  const edge = yield* EdgeSpeechSynthesis.EdgeSpeechSynthesis;
   const local = yield* LocalSpeechSynthesis.LocalSpeechSynthesis;
   const aligner = yield* SpeechAligner.SpeechAligner;
   const random = yield* SecureRandom.SecureRandom;
@@ -129,7 +131,12 @@ const make = Effect.gen(function* () {
     const source: Stream.Stream<
       CloudSpeech.SpeechSynthesisPart,
       SpeechSynthesisError | ServerSettingsError
-    > = provider === "local" ? local.stream(request) : cloud.stream(provider, request);
+    > =
+      provider === "local"
+        ? local.stream(request)
+        : provider === "edge"
+          ? edge.stream(request)
+          : cloud.stream(provider, request);
     const first = yield* Deferred.make<void, SpeechSynthesisError | ServerSettingsError>();
     const job: Job = {
       chunks: [],

@@ -16,6 +16,7 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as CloudSpeech from "./CloudSpeech.ts";
+import * as EdgeSpeechSynthesis from "./EdgeSpeechSynthesis.ts";
 import * as LocalSpeechSynthesis from "./LocalSpeechSynthesis.ts";
 import * as SpeechAligner from "./SpeechAligner.ts";
 import * as SpeechSynthesisStreams from "./synthesisStreams.ts";
@@ -70,6 +71,15 @@ const withSource = (
       aligner
         ? Layer.succeed(SpeechAligner.SpeechAligner, SpeechAligner.SpeechAligner.of(aligner))
         : SpeechAligner.layer,
+    ),
+    Layer.provide(
+      Layer.succeed(
+        EdgeSpeechSynthesis.EdgeSpeechSynthesis,
+        EdgeSpeechSynthesis.EdgeSpeechSynthesis.of({
+          catalog: Effect.succeed(EMPTY_SPEECH_SYNTHESIS_CATALOG),
+          stream: () => source,
+        }),
+      ),
     ),
     Layer.provide(localLayer),
     Layer.provide(NodeCrypto.layerSecureRandom),
