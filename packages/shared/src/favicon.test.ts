@@ -1,12 +1,22 @@
 import { describe, expect, it } from "@effect/vitest";
 
-import { faviconUrlForOrigin, toolActivityFaviconUrl } from "./favicon.ts";
+import { faviconUrlForOrigin, faviconUrlsForOrigin, toolActivityFaviconUrl } from "./favicon.ts";
 
 describe("faviconUrlForOrigin", () => {
   it("sends only the public hostname and requested size, never the port", () => {
     expect(faviconUrlForOrigin("https://github.com:8443/pingdotgg/t3code?private=query", 64)).toBe(
       "https://www.google.com/s2/favicons?domain=github.com&sz=64",
     );
+  });
+});
+
+describe("faviconUrlsForOrigin", () => {
+  it("tries the linked origin's own favicon before Google's placeholder service", () => {
+    expect(faviconUrlsForOrigin("http://example.com:8080/docs/page?private=query")).toEqual([
+      "http://example.com:8080/favicon.ico",
+      "https://www.google.com/s2/favicons?domain=example.com&sz=32",
+    ]);
+    expect(faviconUrlsForOrigin("http://192.168.1.10:8080")).toEqual([]);
   });
 });
 

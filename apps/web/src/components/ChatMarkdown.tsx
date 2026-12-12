@@ -120,6 +120,7 @@ import {
 } from "./preview/fileExplorerLabel";
 import {
   resolveExternalWebLinkHost,
+  resolveExternalWebLinkOrigin,
   showExternalLinkContextMenu,
 } from "./chat/externalLinkContextMenu";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
@@ -1509,6 +1510,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
       : null;
     if (!fileLinkMeta) {
       const faviconHost = resolveExternalWebLinkHost(href);
+      const faviconOrigin = resolveExternalWebLinkOrigin(href);
       const hasText = hastHasText(node);
       const pullRequestAutolink = String(
         (props as Record<string, unknown>)["data-pull-request-autolink"] ?? "",
@@ -1736,8 +1738,8 @@ const CHAT_MARKDOWN_COMPONENTS = {
             });
           }}
         >
-          {faviconHost && hasText && !isPullRequestAutolink ? (
-            <MarkdownExternalLinkContent host={faviconHost} plainText={plainHastText(node)}>
+          {faviconOrigin && hasText && !isPullRequestAutolink ? (
+            <MarkdownExternalLinkContent origin={faviconOrigin} plainText={plainHastText(node)}>
               {linkChildren}
             </MarkdownExternalLinkContent>
           ) : (

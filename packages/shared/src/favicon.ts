@@ -71,6 +71,17 @@ export function toolActivityFaviconUrl(
   );
 }
 
+/**
+ * Favicon candidates for a page origin, best first: the site's own `/favicon.ico`,
+ * then Google's service, which answers sites it has not indexed with its own
+ * placeholder globe instead of failing. Empty for non-public hosts.
+ */
+export function faviconUrlsForOrigin(rawUrl: string | null | undefined, size = 32): string[] {
+  const googleUrl = faviconUrlForOrigin(rawUrl, size);
+  if (!rawUrl || googleUrl === null) return [];
+  return [new URL("/favicon.ico", rawUrl).href, googleUrl];
+}
+
 export function faviconUrlForOrigin(rawUrl: string | null | undefined, size = 32): string | null {
   if (!rawUrl) return null;
   try {
