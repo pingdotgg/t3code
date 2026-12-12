@@ -371,11 +371,17 @@ final class TimelineToolController: OutputReaderController {
                     self?.finalTail = final
                 }
                 var message = raw["exitCode"].int.map { String(localized: "Exit code \($0)") }
+                let status = raw["status"].string ?? item.status
+                if message == nil, item.raw["type"] == "command_execution", status == "failed" || status == "error" {
+                    message = String(localized: "Failed")
+                }
                 if capped, let first = raw["output"].string, let final, !final.text.isEmpty {
                     raw["output"] = .string([first, String(localized: "Recent lines only"), final.text].joined(separator: "\n\n"))
                 } else if let final, raw["output"] == .null, !final.text.isEmpty {
                     raw["output"] = .string(final.text)
-                    if final.truncated { message = String(localized: "Recent lines only") }
+                    if final.truncated {
+                        message = [message, String(localized: "Recent lines only")].compactMap { $0 }.joined(separator: " · ")
+                    }
                 } else if stream != nil, raw["output"] == .null, final == nil, let self, output != nil, !Task.isCancelled {
                     setMode(.paused, String(localized: "Output paused"))
                     copyOutput.isEnabled = true
