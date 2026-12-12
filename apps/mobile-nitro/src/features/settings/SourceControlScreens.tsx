@@ -273,11 +273,17 @@ function ActionLine(props: {
 export function SourceControlSections(props: {
   readonly target: SettingsTarget;
   readonly canWrite: boolean;
+  /** Several environments are selected; credentials live on one, so editing waits for a choice. */
+  readonly aggregate: boolean;
 }) {
   // One page block, so it spaces its own sections like SettingsPage does.
   return (
     <View layout={{ gap: 28 }}>
-      <EnvironmentProviders target={props.target} canWrite={props.canWrite} />
+      <EnvironmentProviders
+        target={props.target}
+        canWrite={props.canWrite}
+        aggregate={props.aggregate}
+      />
       {props.target.serverConfig.environment.capabilities.issues === true ? (
         <EnvironmentTrackers target={props.target} />
       ) : null}
@@ -288,6 +294,7 @@ export function SourceControlSections(props: {
 function EnvironmentProviders(props: {
   readonly target: SettingsTarget;
   readonly canWrite: boolean;
+  readonly aggregate: boolean;
 }) {
   const navigation = useNavigation<Navigation>();
   const m = useMessages();
@@ -297,7 +304,7 @@ function EnvironmentProviders(props: {
   const [failure, setFailure] = useState<string | null>(null);
   const items = discovery.data?.sourceControlProviders ?? [];
   const offered = props.target.serverConfig.settings.offeredSourceControlProviders;
-  const disabled = !props.canWrite || !canUpdate;
+  const disabled = !props.canWrite || !canUpdate || props.aggregate;
   if (items.length === 0) {
     return discovery.error ? (
       <GroupedSection title={m(msg("Source control providers"))} footer={discovery.error}>
@@ -325,7 +332,14 @@ function EnvironmentProviders(props: {
   };
   return (
     <>
-      <GroupedSection title={m(msg("Source control providers"))}>
+      <GroupedSection
+        title={m(msg("Source control providers"))}
+        footer={
+          props.aggregate
+            ? m(msg("Choose one environment to configure its source control providers."))
+            : undefined
+        }
+      >
         {items.map((item) => {
           const definition = sourceControlClients.find(item.kind);
           return (
@@ -336,7 +350,7 @@ function EnvironmentProviders(props: {
               detail={Option.getOrNull(item.version)}
               description={sourceControlProviderSummary(item, m)}
               ready={sourceControlProviderReady(item)}
-              {...(definition?.credentials || definition?.settings
+              {...(!props.aggregate && (definition?.credentials || definition?.settings)
                 ? {
                     onPress: () =>
                       navigation.push("SourceControlProvider", { environmentId, kind: item.kind }),

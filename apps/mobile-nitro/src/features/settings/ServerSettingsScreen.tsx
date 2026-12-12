@@ -805,7 +805,11 @@ export function ServerSettingsScreen() {
         {page === "source-control" ? (
           <>
             {!projectSelected && firstTarget !== null ? (
-              <SourceControlSections target={firstTarget} canWrite={canWrite} />
+              <SourceControlSections
+                target={firstTarget}
+                canWrite={canWrite}
+                aggregate={selectedTargets.length > 1}
+              />
             ) : null}
             <GroupedSection title={m(msg("Pull requests"))}>
               {toggle(

@@ -23506,5 +23506,10 @@
   "f706aecb14cff5d5": ["Eingabe: ", ["tokens"], ", ", ["cached"], " im Cache"],
   "4dfea773d58f15a8": ["Eingabe: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Ausgabe: ", ["tokens"]],
-  "eaf3beb8101eccd9": "Nichts ausgewählt"
+  "eaf3beb8101eccd9": "Nichts ausgewählt",
+  "ce1c13917c636aca": [
+    "Wähle eine Umgebung, um ihre ",
+    ["label"],
+    "-Anmeldedaten zu konfigurieren."
+  ]
 }

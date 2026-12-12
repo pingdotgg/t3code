@@ -36,6 +36,7 @@ import { m, type MessageResolver } from "../../i18n/messages";
 
 import { GitIcon, JujutsuIcon, type Icon } from "../Icons";
 import { IssueTrackerSettings } from "./IssueTrackerSettings";
+import { SettingsScopeNotice } from "./SettingsScopeNotice";
 import { SourceControlHostSettings } from "./SourceControlHostSettings";
 import { SourceControlAccountSettings } from "./SourceControlAccountSettings";
 import { SourceControlAppSignInSettings } from "./SourceControlAppSignInSettings";
@@ -501,6 +502,23 @@ export function SourceControlSettingsPanel() {
   const hostSettingsPanel = (item: SourceControlProviderDiscoveryItem) => {
     const definition = sourceControlClients.find(item.kind);
     if (!definition?.settings || environmentId === null) return undefined;
+    // Credentials live on one machine; under several environments a form would write to just one.
+    if (aggregate) {
+      return (
+        <SettingsSearchTarget id={sourceControlHostSettingsSearchId(item.kind)}>
+          <SettingsScopeNotice
+            inline
+            target="environment"
+            targetId={sourceControlHostSettingsSearchId(item.kind)}
+            eligibleEnvironmentIds={connectedEnvironments.map(
+              (connected) => connected.environmentId,
+            )}
+          >
+            {gt`Choose one environment to configure its ${{ label: definition.label }} credentials.`}
+          </SettingsScopeNotice>
+        </SettingsSearchTarget>
+      );
+    }
     const { credentials } = definition;
     if (credentials) {
       return (
@@ -593,9 +611,7 @@ export function SourceControlSettingsPanel() {
             title={`${gt`Version Control`}${environmentSuffix}`}
             headerAction={scanButton}
           />
-          <SourceControlSectionSkeleton
-            title={`${gt`Source control providers`}${environmentSuffix}`}
-          />
+          <SourceControlSectionSkeleton title={gt`Source control providers`} />
         </>
       ) : hasDiscoveryItems ? (
         <>
@@ -614,8 +630,11 @@ export function SourceControlSettingsPanel() {
           {result.sourceControlProviders.length > 0 ? (
             <SettingsSection
               id={hasVersionControlSystems ? undefined : searchableSetting("source-control").id}
-              // Its credential forms write to this one environment, so it names it too.
-              title={`${gt`Source control providers`}${environmentSuffix}`}
+              title={
+                hasVersionControlSystems
+                  ? gt`Source control providers`
+                  : `${gt`Source control providers`}${environmentSuffix}`
+              }
               headerAction={hasVersionControlSystems ? null : scanButton}
             >
               {result.sourceControlProviders.map((item) => (
@@ -624,7 +643,7 @@ export function SourceControlSettingsPanel() {
                   item={item}
                   offered={{
                     checked: isSourceControlProviderOffered(offeredProviders, item.kind),
-                    disabled: !canUpdateSettings,
+                    disabled: !canUpdateSettings || aggregate,
                     onChange: (checked) =>
                       void updateSettings({
                         environmentId,

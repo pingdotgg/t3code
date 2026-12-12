@@ -23277,5 +23277,10 @@
   "f706aecb14cff5d5": ["Indata: ", ["tokens"], ", ", ["cached"], " cachade"],
   "4dfea773d58f15a8": ["Indata: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Utdata: ", ["tokens"]],
-  "eaf3beb8101eccd9": "Inget valt"
+  "eaf3beb8101eccd9": "Inget valt",
+  "ce1c13917c636aca": [
+    "Välj en miljö för att konfigurera dess ",
+    ["label"],
+    "-inloggningsuppgifter."
+  ]
 }
