@@ -292,6 +292,12 @@ describe("ForkUpdaterService", () => {
           assert.equal((yield* service.check()).phase, "error");
           yield* service.restart({ stagedAction: "install", runId: "../../elsewhere" });
           assert.lengthOf(recording.launches, count);
+          // A legacy installation may have superseded this run's installed snapshot.
+          yield* fixture.git(["branch", "fork/A"]);
+          yield* snapshot({ status: "installed" });
+          yield* service.check();
+          assert.lengthOf(recording.launches, count + 1);
+          assert.deepEqual(recording.launches.at(-1)?.args, ["--prepare", "--local"]);
           assert.lengthOf(recording.bashCommands, 0);
         }).pipe(Effect.provide(layer));
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),

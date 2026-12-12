@@ -170,7 +170,7 @@ export function stagedController(
         args = ["--prepare", ...(local ? ["--local"] : []), "--retry"];
       else return yield* fail("Action not allowed for staged updater status");
     } else {
-      if (busy || same || candidate === installed) return next;
+      if (busy || candidate === installed || (same && status?.status !== "installed")) return next;
       args = ["--prepare", ...(local ? ["--local"] : [])];
     }
     if (pending) return next;
