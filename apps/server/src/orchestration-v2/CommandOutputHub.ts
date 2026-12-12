@@ -55,6 +55,9 @@ export interface CommandOutputHubShape {
   readonly append: (input: CommandOutputTarget & { readonly chunk: string }) => Effect.Effect<void>;
   /** Retains the tail briefly for settlements without output; otherwise rows use persisted output. */
   readonly finish: (input: CommandOutputTarget) => Effect.Effect<void>;
+  /** A background command keeps writing after its row settles; its output stays live until release. */
+  readonly hold: (input: CommandOutputTarget) => Effect.Effect<void>;
+  readonly release: (input: CommandOutputTarget) => Effect.Effect<void>;
   readonly subscribe: (
     input: CommandOutputTarget,
   ) => Stream.Stream<OrchestrationV2CommandOutputFrame, OrchestrationV2CommandOutputError>;
@@ -112,6 +115,9 @@ export const make = Effect.gen(function* () {
   const tails = new Map<string, TerminalOutputScreenState>();
   const finished = new Map<string, TerminalOutputScreenState>();
   const subscribers = new Map<string, Set<Subscriber>>();
+  const held = new Set<string>();
+  /** Released background output; its settled row holds only the launch acknowledgement. */
+  const released = new Map<string, TerminalOutputScreenState>();
 
   const wakeAll = (key: string, chunk: string) =>
     Effect.forEach(
@@ -151,10 +157,44 @@ export const make = Effect.gen(function* () {
   const finish: CommandOutputHubShape["finish"] = (target) =>
     Effect.sync(() => {
       const key = commandKey(target);
+      if (held.has(key)) return;
       const tail = tails.get(key);
       if (tail === undefined) return;
       tails.delete(key);
       setBounded(finished, key, tail, MAX_FINISHED_COMMANDS);
+    });
+
+  const resync = (key: string) =>
+    Effect.forEach(
+      subscribers.get(key) ?? [],
+      (subscriber) => {
+        subscriber.needsReplace = true;
+        subscriber.pendingAppend = "";
+        return Queue.offer(subscriber.wake, undefined);
+      },
+      { discard: true },
+    );
+
+  const hold: CommandOutputHubShape["hold"] = (target) =>
+    Effect.suspend(() => {
+      const key = commandKey(target);
+      held.add(key);
+      // The held command's tail rereads its output from the start.
+      tails.delete(key);
+      finished.delete(key);
+      released.delete(key);
+      return resync(key);
+    });
+
+  const release: CommandOutputHubShape["release"] = (target) =>
+    Effect.suspend(() => {
+      const key = commandKey(target);
+      if (!held.delete(key)) return Effect.void;
+      const tail = tails.get(key) ?? finished.get(key);
+      tails.delete(key);
+      finished.delete(key);
+      if (tail !== undefined) setBounded(released, key, tail, MAX_FINISHED_COMMANDS);
+      return resync(key);
     });
 
   const subscribe: CommandOutputHubShape["subscribe"] = (target) =>
@@ -256,9 +296,10 @@ export const make = Effect.gen(function* () {
           lastFrameAt = yield* Clock.currentTimeMillis;
           throttle = COMMAND_OUTPUT_FRAME_INTERVAL_MS;
           const tail = tails.get(key) ?? finished.get(key);
-          if (settled !== undefined) {
-            if (settled.output === undefined && tail !== undefined) {
-              const formatted = formatTerminalOutput(tail);
+          if (settled !== undefined && !held.has(key)) {
+            const final = released.get(key) ?? (settled.output === undefined ? tail : undefined);
+            if (final !== undefined) {
+              const formatted = formatTerminalOutput(final);
               return {
                 kind: "replace",
                 text: formatted.text,
@@ -309,7 +350,7 @@ export const make = Effect.gen(function* () {
       ),
     );
 
-  return CommandOutputHub.of({ append, finish, subscribe });
+  return CommandOutputHub.of({ append, finish, hold, release, subscribe });
 });
 
 export const layer: Layer.Layer<

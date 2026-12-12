@@ -4960,6 +4960,9 @@ function claudeFileChangeText(output: ClaudeNativeToolOutput): string {
       );
 }
 
+/** Background tails share the tool-call tail map; task ids never collide with `toolu_` ids under this prefix. */
+const backgroundTaskOutputTailKey = (taskId: string) => `task:${taskId}`;
+
 function claudeCommandOutputText(output: ClaudeNativeToolOutput): string {
   const value = claudeNativeToolOutputValue(output);
   if (typeof value === "object" && value !== null) {
@@ -7005,7 +7008,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         const activeTurn = yield* Ref.make<ActiveClaudeTurnContext | null>(null);
         const taskOutputTails = new Map<
           string,
-          { readonly fiber: Fiber.Fiber<void>; readonly stop: Deferred.Deferred<void> }
+          {
+            readonly fiber: Fiber.Fiber<void>;
+            readonly stop: Deferred.Deferred<void>;
+            readonly nativeThreadId: string;
+          }
         >();
         // Waits for the tail's last read so its output lands before the call settles.
         const stopTaskOutputTail = (toolUseId: string) =>
@@ -8420,6 +8427,15 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         const clearPendingBackgroundTasksForNativeThread =
           /* Provider events include streaming deltas; avoid a span for each update. */
           Effect.fnUntraced(function* (nativeThreadId: string) {
+            // An ended query never sends its tasks' notifications, and an empty roster can precede them.
+            for (const [key, tail] of taskOutputTails) {
+              if (
+                key.startsWith(backgroundTaskOutputTailKey("")) &&
+                tail.nativeThreadId === nativeThreadId
+              ) {
+                yield* stopTaskOutputTail(key);
+              }
+            }
             yield* Ref.update(pendingBackgroundTasksByNativeThread, (current) => {
               if (!current.has(nativeThreadId)) {
                 return current;
@@ -10167,6 +10183,141 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           context.toolCalls.get(nativeItemId) ?? subagentToolCalls.get(nativeItemId);
         const toolCallsFor = (context: ActiveClaudeTurnContext, toolCall: ActiveClaudeToolCall) =>
           toolCall.runId === null ? subagentToolCalls : context.toolCalls;
+
+        // The settled tool call of a tailed foreground command, should Claude move it to the background.
+        const foregroundTailCalls = new Map<string, ActiveClaudeToolCall>();
+        // Foreground tails end with the tool result; background ones with the task's notification.
+        const startTaskOutputTail = Effect.fnUntraced(function* (input: {
+          readonly root: string;
+          readonly nativeThreadId: string;
+          readonly sessionId: string;
+          readonly taskId: string;
+          readonly toolCall: ActiveClaudeToolCall;
+          readonly backgrounded: boolean;
+        }) {
+          const { toolCall, backgrounded } = input;
+          const tailKey = backgrounded
+            ? backgroundTaskOutputTailKey(input.taskId)
+            : toolCall.nativeItemId;
+          if (
+            toolCall.classification.itemType !== "command_execution" ||
+            taskOutputTails.has(tailKey)
+          ) {
+            return;
+          }
+          const target = {
+            driver: CLAUDE_PROVIDER,
+            threadId: toolCall.threadId,
+            itemId: idAllocator.derive.turnItemFromProviderItem({
+              driver: CLAUDE_PROVIDER,
+              nativeItemId: toolCall.nativeItemId,
+            }),
+          };
+          if (backgrounded) {
+            // A command moved to the background drops its foreground tail; the hold restarts its output from the file.
+            yield* stopTaskOutputTail(toolCall.nativeItemId);
+            yield* emitProviderEvent({
+              type: "command_output.background",
+              ...target,
+              running: true,
+            });
+          }
+          const stop = yield* Deferred.make<void>();
+          const fiber = yield* tailClaudeTaskOutput({
+            root: input.root,
+            sessionId: input.sessionId,
+            taskId: input.taskId,
+            stop,
+            onChunk: (chunk) =>
+              emitProviderEvent({ type: "command_output.delta", ...target, chunk }),
+          }).pipe(
+            Effect.ensuring(
+              backgrounded
+                ? emitProviderEvent({
+                    type: "command_output.background",
+                    ...target,
+                    running: false,
+                  }).pipe(Effect.ignore)
+                : Effect.void,
+            ),
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            Effect.provideService(Path.Path, path),
+            Effect.forkIn(sessionScope),
+          );
+          taskOutputTails.set(tailKey, { fiber, stop, nativeThreadId: input.nativeThreadId });
+          if (!backgrounded) {
+            foregroundTailCalls.set(input.taskId, toolCall);
+            for (const oldest of foregroundTailCalls.keys()) {
+              if (foregroundTailCalls.size <= 64) break;
+              foregroundTailCalls.delete(oldest);
+            }
+          }
+        });
+        // A foreground command Claude moved to the background keeps streaming until its notification.
+        const promoteForegroundTail = (input: {
+          readonly liveQuery: ClaudeLiveQueryContext;
+          readonly sessionId: string | undefined;
+          readonly taskId: unknown;
+        }) => {
+          const { sessionId, taskId } = input;
+          const { taskOutputRoot: root, nativeThreadId } = input.liveQuery;
+          const toolCall = typeof taskId === "string" ? foregroundTailCalls.get(taskId) : undefined;
+          return root === undefined ||
+            sessionId === undefined ||
+            typeof taskId !== "string" ||
+            toolCall === undefined
+            ? Effect.void
+            : startTaskOutputTail({
+                root,
+                nativeThreadId,
+                sessionId,
+                taskId,
+                toolCall,
+                backgrounded: true,
+              });
+        };
+        const promoteForegroundTailsInRoster = Effect.fnUntraced(function* (
+          liveQuery: ClaudeLiveQueryContext,
+          message: SDKMessage,
+        ) {
+          const roster = Reflect.get(message, "tasks");
+          for (const entry of Array.isArray(roster) ? roster : []) {
+            yield* promoteForegroundTail({
+              liveQuery,
+              sessionId: message.session_id,
+              taskId:
+                entry !== null && typeof entry === "object"
+                  ? Reflect.get(entry, "task_id")
+                  : undefined,
+            });
+          }
+        });
+
+        const tailStartedTask = Effect.fnUntraced(function* (
+          liveQuery: ClaudeLiveQueryContext,
+          message: SDKMessage,
+          context: ActiveClaudeTurnContext,
+        ) {
+          if (
+            message.type !== "system" ||
+            message.subtype !== "task_started" ||
+            message.task_type !== "local_bash" ||
+            message.tool_use_id === undefined ||
+            liveQuery.taskOutputRoot === undefined
+          ) {
+            return;
+          }
+          const toolCall = findToolCall(context, message.tool_use_id);
+          if (toolCall === undefined) return;
+          yield* startTaskOutputTail({
+            root: liveQuery.taskOutputRoot,
+            nativeThreadId: liveQuery.nativeThreadId,
+            sessionId: message.session_id,
+            taskId: message.task_id,
+            toolCall,
+            backgrounded: message.is_backgrounded === true,
+          });
+        });
 
         const ensureToolCallStarted = Effect.fnUntraced(function* (input: {
           readonly context: ActiveClaudeTurnContext;
@@ -12247,7 +12398,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           const launch =
             toolUseId === undefined
               ? undefined
-              : (activeContext?.toolCalls.get(toolUseId) ?? subagentToolCalls.get(toolUseId));
+              : (activeContext?.toolCalls.get(toolUseId) ??
+                subagentToolCalls.get(toolUseId) ??
+                // A command Claude moved to the background can settle before the roster lists it.
+                [...foregroundTailCalls.values()].find((call) => call.nativeItemId === toolUseId));
           const command =
             launch?.classification.itemType === "command_execution" ||
             launch?.toolName === "Monitor"
@@ -12351,6 +12505,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             });
             rosterChanged = true;
           } else if (message.type === "system" && message.subtype === "task_notification") {
+            yield* stopTaskOutputTail(backgroundTaskOutputTailKey(message.task_id));
+            foregroundTailCalls.delete(message.task_id);
             yield* endClaudeMonitorTasks((taskId) => taskId === message.task_id);
             yield* Ref.update(toolUseIdsByTaskId, (current) => {
               if (!current.has(message.task_id)) return current;
@@ -12660,6 +12816,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 message,
                 activeContext: null,
               });
+              if (isClaudeBackgroundTasksChangedMessage(message)) {
+                yield* promoteForegroundTailsInRoster(liveQuery, message);
+              }
+              // A subagent can start a command after the root turn settles.
+              const settled = settledTurnByNativeThread.get(liveQuery.nativeThreadId);
+              if (settled !== undefined) yield* tailStartedTask(liveQuery, message, settled);
               yield* bufferWakeMessage({
                 nativeThreadId: liveQuery.nativeThreadId,
                 source: liveQuery.query,
@@ -13362,53 +13524,19 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           }
 
           if (isClaudeBackgroundTasksChangedMessage(message)) {
+            // The roster reads a moved command's launch before its tail switch drops the retained call.
             yield* applyBackgroundTaskRosterMessage({
               nativeThreadId: liveQuery.nativeThreadId,
               message,
               activeContext: context,
             });
+            yield* promoteForegroundTailsInRoster(liveQuery, message);
             return;
           }
 
           if (message.type === "system" && message.subtype === "task_started") {
             if (isClaudeNonSubagentTask(message)) {
-              const tailedCall =
-                message.tool_use_id === undefined
-                  ? undefined
-                  : findToolCall(context, message.tool_use_id);
-              if (
-                liveQuery.taskOutputRoot !== undefined &&
-                message.task_type === "local_bash" &&
-                // Older Claude Code builds omit the flag on foreground calls.
-                message.is_backgrounded !== true &&
-                tailedCall?.classification.itemType === "command_execution" &&
-                !taskOutputTails.has(tailedCall.nativeItemId)
-              ) {
-                const itemId = idAllocator.derive.turnItemFromProviderItem({
-                  driver: CLAUDE_PROVIDER,
-                  nativeItemId: tailedCall.nativeItemId,
-                });
-                const stop = yield* Deferred.make<void>();
-                const fiber = yield* tailClaudeTaskOutput({
-                  root: liveQuery.taskOutputRoot,
-                  sessionId: message.session_id,
-                  taskId: message.task_id,
-                  stop,
-                  onChunk: (chunk) =>
-                    emitProviderEvent({
-                      type: "command_output.delta",
-                      driver: CLAUDE_PROVIDER,
-                      threadId: tailedCall.threadId,
-                      itemId,
-                      chunk,
-                    }),
-                }).pipe(
-                  Effect.provideService(FileSystem.FileSystem, fileSystem),
-                  Effect.provideService(Path.Path, path),
-                  Effect.forkIn(sessionScope),
-                );
-                taskOutputTails.set(tailedCall.nativeItemId, { fiber, stop });
-              }
+              yield* tailStartedTask(liveQuery, message, context);
               context.ignoredTaskIds.add(message.task_id);
               yield* applyBackgroundTaskRosterMessage({
                 nativeThreadId: liveQuery.nativeThreadId,
@@ -13758,6 +13886,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               !isClaudeToolResultError(toolResult)
                 ? yield* captureClaudeMcpApp({ liveQuery, toolCall, output })
                 : undefined;
+            // Hold a moved command's output before its row settles, so open views keep streaming.
+            if (message.type === "user") {
+              yield* promoteForegroundTail({
+                liveQuery,
+                sessionId: message.session_id,
+                taskId: Reflect.get(Object(message.tool_use_result), "backgroundTaskId"),
+              });
+            }
             yield* settleToolCall({
               context,
               toolCall,
