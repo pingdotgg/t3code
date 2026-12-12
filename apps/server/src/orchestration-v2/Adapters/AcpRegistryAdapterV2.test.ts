@@ -822,7 +822,7 @@ describe("AcpRegistryAdapterV2", () => {
         Effect.match({
           onFailure: (error) => {
             if (input.failsConfiguration === true) return;
-            assert.isDefined(input.rejectedModel);
+            if (input.rejectedModel === undefined) throw error;
             assert.equal(
               makeProviderFailure({ cause: error }).message,
               `The agent did not accept the model "${input.rejectedModel}". Choose another model for this provider, then retry.`,
@@ -852,6 +852,20 @@ describe("AcpRegistryAdapterV2", () => {
           outbound("session/set_mode", { sessionId: "agent-session", modeId: "autoEdit" }),
           answer("session/set_mode", {}),
         ],
+        storedModePick: "autoEdit",
+      }).pipe(Effect.provide(layerTest)),
+    );
+
+    it.effect("opens when a stored legacy mode is not offered by the mode config option", () =>
+      openWithStoredPicks({
+        setup: {
+          modes: {
+            currentModeId: "default",
+            availableModes: ["default", "autoEdit"].map((id) => ({ id, name: id })),
+          },
+          configOptions: [permissionModeOption("ask")],
+        },
+        pickFrames: [],
         storedModePick: "autoEdit",
       }).pipe(Effect.provide(layerTest)),
     );
