@@ -7,8 +7,6 @@ import {
   PullRequestOperationError,
   type OrchestrationProjectShell,
   type PullRequestActionInput,
-  type PullRequestDiffResult,
-  type PullRequestSubmitReviewInput,
   type PullRequestActivity,
   type PullRequestListInput,
   type PullRequestDetail,
@@ -41,6 +39,7 @@ import * as ProjectService from "../../../project/ProjectService.ts";
 import * as PullRequestWatchService from "../../../pullRequest/PullRequestWatchService.ts";
 import * as PullRequestReviewGuideService from "../../../pullRequest/PullRequestReviewGuideService.ts";
 import * as PullRequestService from "../../../pullRequest/PullRequestService.ts";
+import type { PullRequestLineReviewInput } from "../../../pullRequest/pullRequestLineReview.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as WorkspaceFolders from "../../../workspace/WorkspaceFolders.ts";
 import * as McpClientInput from "../../McpClientInput.ts";
@@ -1581,102 +1580,13 @@ describe("source control tools", () => {
     }),
   );
 
-  it.effect("places review comments by the diff page that shows their line", () =>
-    Effect.gen(function* () {
-      const reviews: Array<PullRequestSubmitReviewInput> = [];
-      const pages: Record<string, PullRequestDiffResult> = {
-        first: {
-          patch:
-            "diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1,2 +1,2 @@\n-old\n+new\n same\n",
-          truncated: false,
-          nextCursor: "second",
-        },
-        second: {
-          patch:
-            "diff --git a/b.ts b/b.ts\n--- a/b.ts\n+++ b/b.ts\n@@ -9,1 +9,2 @@\n kept\n+added\n" +
-            "diff --git a/old.ts b/renamed.ts\n--- a/old.ts\n+++ b/renamed.ts\n@@ -1,2 +1,2 @@\n kept\n-before\n+after\n",
-          truncated: false,
-          nextCursor: null,
-        },
-      };
-      const harness = yield* makeHarness({
-        thread: branchThread,
-        pullRequests: {
-          diff: (input) => Effect.succeed(pages[input.cursor ?? "first"]!),
-          submitReview: (input) => Effect.sync(() => void reviews.push(input)),
-        },
-      });
-      yield* harness.call("pull_request_review", {
-        verdict: "request-changes",
-        body: "Two things.",
-        comments: [
-          { path: "b.ts", line: 10, startLine: 9, body: "Why?" },
-          { path: "a.ts", line: 1, side: "old", body: "Keep this." },
-          { path: "renamed.ts", line: 2, startLine: 1, body: "Check rename." },
-        ],
-      });
-      expect(reviews).toMatchObject([
-        {
-          number: 42,
-          verdict: "request-changes",
-          body: "Two things.",
-          comments: [
-            {
-              path: "b.ts",
-              position: { kind: "added", newLine: 10 },
-              startPosition: { kind: "context", oldLine: 9, newLine: 9, side: "right" },
-            },
-            { path: "a.ts", position: { kind: "deleted", oldLine: 1 } },
-            {
-              path: "renamed.ts",
-              oldPath: "old.ts",
-              position: { kind: "added", newLine: 2 },
-              startPosition: { kind: "context", oldLine: 1, newLine: 1, side: "right" },
-            },
-          ],
-        },
-      ]);
-      expect(reviews[0]!.comments[0]).not.toHaveProperty("oldPath");
-      expect(reviews[0]!.comments[1]).not.toHaveProperty("oldPath");
-
-      // A line the diff never shows fails before anything is posted.
-      const error = yield* harness
-        .call("pull_request_review", {
-          verdict: "comment",
-          comments: [{ path: "a.ts", line: 40, body: "Here?" }],
-        })
-        .pipe(Effect.flip);
-      expect(error.message).toContain("a.ts line 40 (new side) is not in this PR's diff");
-      expect(reviews).toHaveLength(1);
-
-      // A range whose start the diff shows names its end, the line that is missing.
-      const rangeError = yield* harness
-        .call("pull_request_review", {
-          verdict: "comment",
-          comments: [{ path: "b.ts", line: 40, startLine: 9, body: "Here?" }],
-        })
-        .pipe(Effect.flip);
-      expect(rangeError.message).toContain("b.ts line 40 (new side) is not in this PR's diff");
-
-      // A range whose end the diff shows still names its start.
-      const startError = yield* harness
-        .call("pull_request_review", {
-          verdict: "comment",
-          comments: [{ path: "b.ts", line: 10, startLine: 2, body: "Here?" }],
-        })
-        .pipe(Effect.flip);
-      expect(startError.message).toContain("b.ts line 2 (new side) is not in this PR's diff");
-      expect(reviews).toHaveLength(1);
-    }),
-  );
-
   it.effect("pins a review to the head the caller read, and approves only with one", () =>
     Effect.gen(function* () {
-      const reviews: Array<PullRequestSubmitReviewInput> = [];
+      const reviews: Array<PullRequestLineReviewInput> = [];
       const harness = yield* makeHarness({
         thread: branchThread,
         pullRequests: {
-          submitReview: (input) => Effect.sync(() => void reviews.push(input)),
+          submitLineReview: (input) => Effect.sync(() => void reviews.push(input)),
         },
       });
       yield* harness.call("pull_request_review", {

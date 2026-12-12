@@ -1035,6 +1035,50 @@ it.effect("refuses a merge or review whose head moved past expectedHeadSha and p
   }),
 );
 
+it.effect("reads the diff to place line comments only for a host that does not check lines", () =>
+  Effect.gen(function* () {
+    for (const checksLines of [true, false]) {
+      let diffReads = 0;
+      const positions: Array<unknown> = [];
+      const service = yield* makeService({
+        projects: [
+          project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" }),
+        ],
+        providers: [
+          fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+            capabilities: {
+              ...fakePullRequestProvider("github").capabilities,
+              review: { ...FULL_REVIEW, checksLines },
+            },
+            getDiff: () =>
+              Effect.sync(() => {
+                diffReads += 1;
+                return {
+                  patch:
+                    "diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1,1 +1,1 @@\n-old\n+new\n",
+                  truncated: false,
+                  nextCursor: null,
+                };
+              }),
+            submitReview: (input) =>
+              Effect.sync(() => void positions.push(...input.comments.map((c) => c.position))),
+          }),
+        ],
+      });
+      yield* service.submitLineReview({
+        projectId: "p1" as ProjectId,
+        repository: "acme/web",
+        number: 1,
+        verdict: "comment",
+        body: "",
+        comments: [{ path: "a.ts", line: 1, body: "Why?" }],
+      });
+      assert.strictEqual(diffReads, checksLines ? 0 : 1, `checksLines: ${checksLines}`);
+      assert.lengthOf(positions, 1);
+    }
+  }),
+);
+
 it.effect("publishes a merge for immediate settlement only after host confirmation", () =>
   Effect.gen(function* () {
     const mergedAt = "2026-09-03T02:00:00.000Z";
