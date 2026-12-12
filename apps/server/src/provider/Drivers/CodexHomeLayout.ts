@@ -1,6 +1,7 @@
 import { ProviderDriverKind, type CodexSettings } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as PlatformError from "effect/PlatformError";
@@ -109,7 +110,15 @@ export class CodexShadowHomeFileSystemError extends Schema.TaggedError<CodexShad
   "CodexShadowHomeFileSystemError",
   {
     ...CodexShadowHomeContext,
-    operation: Schema.Literals(["readLink", "makeDirectory", "readDirectory", "remove", "symlink"]),
+    operation: Schema.Literals([
+      "lstat",
+      "realPath",
+      "readLink",
+      "makeDirectory",
+      "readDirectory",
+      "remove",
+      "symlink",
+    ]),
     path: Schema.String,
     targetPath: Schema.optional(Schema.String),
     entryName: Schema.optional(Schema.String),
@@ -150,7 +159,7 @@ export class CodexShadowHomeSqliteConflictError extends Schema.TaggedError<Codex
   { ...CodexShadowHomeContext, entryName: Schema.String },
 ) {
   override get message(): string {
-    return `Codex cannot safely open '${this.entryName}' in '${this.effectiveHomePath}'. A SQLite link or separate transaction file could split the database from its WAL. Stop Codex and back up this home and '${this.sharedHomePath}'. Recover any separate WAL or journal before removing old SQLite links or choosing a fresh shadow home. T3 left the SQLite files unchanged.`;
+    return `Codex cannot safely open '${this.entryName}' in '${this.effectiveHomePath}'. An SQLite link or separate transaction file could split the database from its WAL. Stop Codex and back up this home and '${this.sharedHomePath}'. Recover any separate WAL or journal before removing old SQLite links or choosing a fresh shadow home. T3 left the SQLite files unchanged.`;
   }
 }
 
@@ -237,41 +246,56 @@ export const inspectCodexShadowHome = Effect.fn("CodexHomeLayout.inspectCodexSha
     const path = yield* Path.Path;
     const windows = yield* HostProcess.isWindows;
     const homes = { sharedHomePath, effectiveHomePath };
-    const entries = yield* fileSystem.readDirectory(effectiveHomePath).pipe(
-      Effect.catchTags({
-        PlatformError: (cause) =>
-          cause.reason._tag === "NotFound"
-            ? Effect.succeed([])
-            : new CodexShadowHomeFileSystemError({
-                ...homes,
-                operation: "readDirectory",
-                path: effectiveHomePath,
-                cause,
-              }),
-      }),
+    // A provider terminal can precede setup, and SQLite can remove sidecars at any time.
+    const inspect = <A>(
+      operation: "readDirectory" | "lstat" | "realPath",
+      filePath: string,
+      read: Effect.Effect<A, PlatformError.PlatformError>,
+    ) =>
+      read.pipe(
+        Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined),
+        Effect.mapError(
+          (cause) =>
+            new CodexShadowHomeFileSystemError({ ...homes, operation, path: filePath, cause }),
+        ),
+      );
+    const entries = yield* inspect(
+      "readDirectory",
+      effectiveHomePath,
+      fileSystem.readDirectory(effectiveHomePath),
     );
+    if (!entries) return [];
 
     // POSIX SQLite resolves an existing database link before opening its sidecars. Windows
     // derives them from the supplied path, so even a lone legacy database link is unsafe.
+    let sharedDirectory: string | undefined;
     const databases = new Map<string, boolean>();
     const sidecars = [];
     for (const entryName of entries) {
       const database = SQLITE_ENTRY.exec(entryName)?.[1];
       if (!database) continue;
-      const state = yield* readLinkState({
-        fileSystem,
-        ...homes,
-        entryName,
-        linkPath: path.join(effectiveHomePath, entryName),
-      });
-      if (state._tag === "Missing") continue;
-      const linked = state._tag === "Symlink";
-      if (
-        linked &&
-        (windows ||
-          path.resolve(effectiveHomePath, state.target) !== path.join(sharedHomePath, entryName))
-      ) {
+      const entryPath = path.join(effectiveHomePath, entryName);
+      const info = yield* inspect("lstat", entryPath, fileSystem.lstat(entryPath));
+      if (!info) continue;
+      const linked = info.type === "SymbolicLink";
+      if ((linked && windows) || Option.getOrElse(info.nlink, () => 1n) > 1n) {
         return yield* new CodexShadowHomeSqliteConflictError({ ...homes, entryName });
+      }
+      if (linked) {
+        sharedDirectory ??= yield* inspect(
+          "realPath",
+          sharedHomePath,
+          fileSystem.realPath(sharedHomePath),
+        );
+        const target = yield* inspect("realPath", entryPath, fileSystem.realPath(entryPath));
+        if (
+          !sharedDirectory ||
+          (target === undefined
+            ? database === entryName
+            : target !== path.join(sharedDirectory, entryName))
+        ) {
+          return yield* new CodexShadowHomeSqliteConflictError({ ...homes, entryName });
+        }
       }
       const key = windows ? database.toLowerCase() : database;
       if (entryName === database) databases.set(key, linked);
