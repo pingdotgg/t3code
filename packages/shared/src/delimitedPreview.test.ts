@@ -8,6 +8,10 @@ describe("delimited file previews", () => {
     expect(filePreviewDelimiter({ name: "report.xls", mimeType })).toBeNull();
   });
 
+  it("reads a CSV labeled application/csv", () => {
+    expect(filePreviewDelimiter({ name: "report.csv", mimeType: "application/csv" })).toBe(",");
+  });
+
   it("preserves quoted separators, escaped quotes, blank cells and line breaks", () => {
     expect(
       parseDelimitedPreview('\ufeffname,notes,empty\r\n"A, B","say ""hi""\nagain",\r\n', ","),

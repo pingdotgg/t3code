@@ -590,11 +590,11 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
 // The worker has already booted, so agent shells can drop Electron's Node flag and the AppImage env.
 function scrubCursorWorkerEnvironment(env: NodeJS.ProcessEnv): void {
   delete env.ELECTRON_RUN_AS_NODE;
-  const scrubbed = stripAppImageRuntimeEnv(env);
-  for (const key of Object.keys(env)) {
-    if (!Object.hasOwn(scrubbed, key)) delete env[key];
+  // process.env stores an assigned undefined as the string "undefined", so removed keys are deleted.
+  for (const [key, value] of Object.entries(stripAppImageRuntimeEnv(env))) {
+    if (value === undefined) delete env[key];
+    else env[key] = value;
   }
-  Object.assign(env, scrubbed);
 }
 
 export async function runCursorSdkWorker(
