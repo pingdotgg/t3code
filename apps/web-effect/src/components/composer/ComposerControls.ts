@@ -1869,7 +1869,9 @@ export const StashDrawer = (
                   .attr("data-highlighted", highlighted ? "" : undefined)
                   .class(
                     "flex items-center gap-1 rounded-sm",
-                    highlighted ? "bg-accent text-accent-foreground" : "",
+                    highlighted
+                      ? "bg-accent text-accent-foreground forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
+                      : "",
                   )
                   .on("pointermove", () =>
                     highlighted ? undefined : ComposerMessage.HighlightedStash({ id: entry.id }),
