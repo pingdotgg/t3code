@@ -25079,7 +25079,22 @@
   "8938d69d147dbe3f": "Odrzuć",
   "f26a0fc98ac9d7e7": "Zatwierdź",
   "2ce25cbd97c6d683": "Odpowiedz",
+  "4033573666ce026e": ["Nie udało się przenieść wątku na ", ["machine"], "."],
+  "9d1ecd75bbd91fbb": [
+    "Wątek nie został jeszcze przeniesiony na ",
+    ["machine"],
+    ", więc nie utworzono linku. Udostępnij go stamtąd, gdy dotrze."
+  ],
+  "426f3f14a34512f0": [
+    "Wątek został przeniesiony na ",
+    ["machine"],
+    ", ale nie utworzono tam linku: ",
+    ["reason"]
+  ],
   "1cd397b6675e63cb": "Co może robić gość",
+  "470ebc87ea116893": "Komputer, na którym działa wątek",
+  "6d1f6c29e79f0bac": ["Przenoszenie na ", ["machine"], "..."],
+  "6e62df58af6088dc": "Przenieś i utwórz link",
   "7cabeda5bdf173f0": "Pełny dostęp",
   "e216f702052633c6": "Może wyświetlać",
   "776cfc95597953df": "Gość widzi wątek tak jak ty, w tym wyniki poleceń i rozumowanie agenta. Tylko ty możesz zmienić, komu go udostępniasz, lub zakończyć udostępnianie.",
@@ -25088,5 +25103,7 @@
   "2f7a70fc54b23f1b": "Ogląda wątek na żywo. Nie może wysyłać wiadomości ani nic w nim robić.",
   "d73021b221188fbb": "Pełny dostęp",
   "62bd46f4e242899c": "Wysyła wiadomości do agenta, zatrzymuje tury i odpowiada na pytania i prośby o zatwierdzenie agenta.",
-  "9893d8e5122260a3": "Gość uruchamia agenta na komputerze wątku z trybem uprawnień wątku, tak jak ty. Udostępniaj pełny dostęp tylko osobie, której powierzyłbyś ten komputer."
+  "9893d8e5122260a3": "Gość uruchamia agenta na komputerze wątku z trybem uprawnień wątku, tak jak ty. Udostępniaj pełny dostęp tylko osobie, której powierzyłbyś ten komputer.",
+  "190f8764dbd97b90": "Uruchom na",
+  "f78d7029c3349d72": "Wątek najpierw zostanie tam przeniesiony razem z kodem, a ta kopia stanie się tylko do odczytu. Link zostanie tam utworzony dopiero po udanym przeniesieniu."
 }

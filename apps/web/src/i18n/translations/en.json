@@ -23133,7 +23133,22 @@
   "8938d69d147dbe3f": "Decline",
   "f26a0fc98ac9d7e7": "Approve",
   "2ce25cbd97c6d683": "Answer",
+  "4033573666ce026e": ["Could not move the thread to ", ["machine"], "."],
+  "9d1ecd75bbd91fbb": [
+    "The thread has not finished moving to ",
+    ["machine"],
+    ", so no link was made. Share it from there once it arrives."
+  ],
+  "426f3f14a34512f0": [
+    "The thread moved to ",
+    ["machine"],
+    ", but no link was made there: ",
+    ["reason"]
+  ],
   "1cd397b6675e63cb": "What the guest can do",
+  "470ebc87ea116893": "Machine the thread runs on",
+  "6d1f6c29e79f0bac": ["Moving to ", ["machine"], "..."],
+  "6e62df58af6088dc": "Move and create link",
   "7cabeda5bdf173f0": "Full access",
   "e216f702052633c6": "Can view",
   "776cfc95597953df": "The guest sees the thread as you do, including command output and the agent's reasoning. Only you can change who it is shared with or stop sharing.",
@@ -23142,5 +23157,7 @@
   "2f7a70fc54b23f1b": "Watches the thread live. They cannot send messages or act on it.",
   "d73021b221188fbb": "Full access",
   "62bd46f4e242899c": "Sends messages to the agent, stops turns, and answers the agent's questions and approvals.",
-  "9893d8e5122260a3": "The guest runs the agent on the thread's machine with the thread's permission mode, as you would. Share full access only with someone you trust with that machine."
+  "9893d8e5122260a3": "The guest runs the agent on the thread's machine with the thread's permission mode, as you would. Share full access only with someone you trust with that machine.",
+  "190f8764dbd97b90": "Run on",
+  "f78d7029c3349d72": "The thread moves there first, with its code, and this copy becomes read-only. The link is made there only once the move succeeds."
 }

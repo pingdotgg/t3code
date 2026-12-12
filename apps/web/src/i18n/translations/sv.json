@@ -23274,7 +23274,22 @@
   "8938d69d147dbe3f": "Avböj",
   "f26a0fc98ac9d7e7": "Godkänn",
   "2ce25cbd97c6d683": "Svara",
+  "4033573666ce026e": ["Det gick inte att flytta tråden till ", ["machine"], "."],
+  "9d1ecd75bbd91fbb": [
+    "Tråden har inte flyttats klart till ",
+    ["machine"],
+    ", så ingen länk skapades. Dela den därifrån när den har kommit fram."
+  ],
+  "426f3f14a34512f0": [
+    "Tråden flyttades till ",
+    ["machine"],
+    ", men ingen länk skapades där: ",
+    ["reason"]
+  ],
   "1cd397b6675e63cb": "Vad gästen kan göra",
+  "470ebc87ea116893": "Dator som tråden körs på",
+  "6d1f6c29e79f0bac": ["Flyttar till ", ["machine"], "..."],
+  "6e62df58af6088dc": "Flytta och skapa länk",
   "7cabeda5bdf173f0": "Full åtkomst",
   "e216f702052633c6": "Kan visa",
   "776cfc95597953df": "Gästen ser tråden som du gör, inklusive kommandoutdata och agentens resonemang. Bara du kan ändra vem den delas med eller sluta dela.",
@@ -23283,5 +23298,7 @@
   "2f7a70fc54b23f1b": "Följer tråden live. Gästen kan inte skicka meddelanden eller göra något i den.",
   "d73021b221188fbb": "Full åtkomst",
   "62bd46f4e242899c": "Skickar meddelanden till agenten, stoppar turer och svarar på agentens frågor och godkännanden.",
-  "9893d8e5122260a3": "Gästen kör agenten på trådens dator med trådens behörighetsläge, precis som du. Dela full åtkomst bara med någon du litar på med den datorn."
+  "9893d8e5122260a3": "Gästen kör agenten på trådens dator med trådens behörighetsläge, precis som du. Dela full åtkomst bara med någon du litar på med den datorn.",
+  "190f8764dbd97b90": "Kör på",
+  "f78d7029c3349d72": "Tråden flyttas dit först, med sin kod, och den här kopian blir skrivskyddad. Länken skapas där först när flytten har lyckats."
 }
