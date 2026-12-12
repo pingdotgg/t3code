@@ -449,12 +449,16 @@ function ScheduledTaskEditor(props: {
       environmentId: props.initialEnvironmentId,
       draft: initialDraft,
     });
-    return () => {
+  }, [props.initialEnvironmentId, props.task, sessionKey]);
+  // Separate from the setup above: a live task update must not clear the draft being edited.
+  useEffect(
+    () => () => {
       if (readScheduledTaskEditorSession()?.key === sessionKey) {
         setScheduledTaskEditorSession(null);
       }
-    };
-  }, [props.initialEnvironmentId, props.task, sessionKey]);
+    },
+    [sessionKey],
+  );
 
   const activeSession = session !== null && session.key === sessionKey ? session : null;
   const environmentId = activeSession?.environmentId ?? props.initialEnvironmentId;
