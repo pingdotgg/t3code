@@ -18095,8 +18095,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 .getLatestLifecycle(parent.id, ["thread.archive"])
                 .pipe(mapDispatchError(command))
             : null;
+        const limit = yield* DispatchModeLimit;
+        let archivedTogether: Set<ThreadId> | undefined;
         for (const threadId of cascadeIds) {
-          const sideChatArchivedAt = (yield* findThread(threadId))?.archivedAt ?? null;
+          const sideChat = yield* findThread(threadId);
+          if (!sideChat || (limit && exceededDispatchModeLimit(limit, sideChat))) continue;
+          const sideChatArchivedAt = sideChat.archivedAt;
           let archiveCommandId: CommandId | undefined;
           if (command.type === "thread.archive") {
             if (sideChatArchivedAt !== null) continue;
@@ -18130,6 +18134,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               sideChatArchive.resultSequence > parentArchive.resultSequence
             )
               continue;
+            // A childless side chat has no generated receipt. Resolve tied timestamps from the
+            // parent batch because an older receipt can precede a separate restore.
+            if (
+              parentArchive !== null &&
+              sideChatArchive !== null &&
+              sideChatArchive.resultSequence < parentArchive.resultSequence &&
+              DateTime.toEpochMillis(sideChatArchivedAt) ===
+                DateTime.toEpochMillis(parentArchivedAt)
+            ) {
+              archivedTogether ??= yield* eventSink
+                .readByCommandId({ commandId: parentArchive.commandId })
+                .pipe(
+                  Stream.filter(({ event }) => event.type === "thread.archived"),
+                  Stream.map(({ event }) => event.threadId),
+                  Stream.runCollect,
+                  Effect.map((ids) => new Set(ids)),
+                  mapDispatchError(command),
+                );
+              if (!archivedTogether.has(threadId)) continue;
+            }
             archiveCommandId =
               parentArchive !== null &&
               sideChatArchive?.commandId ===

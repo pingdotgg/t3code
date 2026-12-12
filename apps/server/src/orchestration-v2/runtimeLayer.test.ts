@@ -5825,6 +5825,7 @@ describe("subagent lifecycle cascade", () => {
       const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
       const { withLock, withDeletionLock } = executor;
       const held = new Set<ThreadId>();
+      const acquired = new Set<ThreadId>();
       const late = ThreadId.make("late");
       const moved = ThreadId.make("moved");
       const nested = ThreadId.make("nested");
@@ -5851,6 +5852,7 @@ describe("subagent lifecycle cascade", () => {
                 Effect.sync(() => {
                   assert.isTrue(deleting, "a cascade thread lock requires the deletion lock");
                   held.add(id);
+                  acquired.add(id);
                 }),
                 () => effect,
                 () => Effect.sync(() => held.delete(id)),
@@ -5878,6 +5880,10 @@ describe("subagent lifecycle cascade", () => {
       using _lock = vi.spyOn(executor, "withLock").mockImplementation(lock);
       using _deletion = vi.spyOn(executor, "withDeletionLock").mockImplementation(deletion);
       yield* f.run("delete");
+      assert.includeMembers(
+        [...acquired],
+        [parent, app, native, grandchild, side, sideChild, late],
+      );
       yield* f.drain;
       assert.equal(yield* f.state("deletedAt", late, moved, nested), "100");
       assert.equal(
@@ -6066,13 +6072,27 @@ describe("subagent lifecycle cascade", () => {
       assert.isTrue(Option.isNone(yield* receipt("archive-deleted:subagent:native")));
     }).pipe(Effect.provide(layerTest)),
   );
-  it.effect("stops deletion at an intermediate above the caller's mode limit", () =>
+  it.effect("stops lifecycle changes at an intermediate above the caller's mode limit", () =>
     Effect.gen(function* () {
       const f = yield* fixture;
       const limit = { runtimeMode: "approval-required", interactionMode: "plan" } as const;
       for (const id of [parent, native, grandchild]) yield* f.set(id, limit);
+      const { side, child } = yield* f.sideChatWithChild();
+      const allowed = ThreadId.make("allowed");
+      yield* f.sideChat(parent, allowed);
+      yield* f.set(allowed, limit);
+      yield* f.run("archive").pipe(Effect.provideService(DispatchModeLimit, limit));
+      yield* f.drain;
+      assert.equal(yield* f.archived(parent, side, child, allowed), "1001");
+      yield* f.set(allowed, { interactionMode: "default" });
+      yield* f.run("unarchive").pipe(Effect.provideService(DispatchModeLimit, limit));
+      yield* f.drain;
+      assert.equal(yield* f.archived(parent, side, child, allowed), "0001");
       yield* f.run("delete").pipe(Effect.provideService(DispatchModeLimit, limit));
-      assert.equal(yield* f.state("deletedAt", parent, native, app, grandchild), "1100");
+      assert.equal(
+        yield* f.state("deletedAt", parent, native, app, grandchild, side, child),
+        "110000",
+      );
     }).pipe(Effect.provide(layerTest)),
   );
 
