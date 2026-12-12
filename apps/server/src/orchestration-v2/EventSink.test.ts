@@ -258,6 +258,26 @@ it.effect("keeps usage reported after a turn settled over the run's older snapsh
     yield* reportLast.settle;
     yield* reportLast.report;
     assert.equal(yield* reportLast.storedUsage, 22_521);
+
+    // A compaction resets usage in the closing snapshot, in the same tick as the run's last update.
+    const compacted = runTurn("compacted");
+    yield* compacted.closing;
+    yield* sink.write({
+      events: [
+        providerThreadUpdate(
+          "compacted-reset",
+          {
+            ...providerThread,
+            id: ProviderThreadId.make("compacted"),
+            contextUsage: null,
+            updatedAt: at(10),
+          },
+          true,
+        ),
+      ],
+    });
+    yield* compacted.settle;
+    assert.isUndefined(yield* compacted.storedUsage);
   }).pipe(Effect.provide(layer)),
 );
 

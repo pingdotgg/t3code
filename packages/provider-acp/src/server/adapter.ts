@@ -3647,10 +3647,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               null,
             // The server orders a late report against the turn's closing snapshot by this
             // stamp, and agents can send both within the same millisecond.
-            updatedAt: DateTime.max(
-              now,
-              DateTime.add(knownProviderThread.updatedAt, { milliseconds: 1 }),
-            ),
+            updatedAt:
+              context === null
+                ? DateTime.max(
+                    now,
+                    DateTime.add(knownProviderThread.updatedAt, { milliseconds: 1 }),
+                  )
+                : now,
           };
           yield* Ref.update(providerThreadByNativeSessionId, (current) =>
             new Map(current).set(sessionId, providerThread),
