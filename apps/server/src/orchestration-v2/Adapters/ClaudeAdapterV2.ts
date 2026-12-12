@@ -441,6 +441,88 @@ const CLAUDE_STDERR_DRAIN_TIMEOUT = Duration.seconds(1);
 const CLAUDE_DESCENDANT_POLL = "1 second";
 // Names one CLI in the environment of every process it starts, so a detached job is found by it.
 const CLAUDE_CLI_MARKER_ENV = "T3CODE_CLAUDE_CLI";
+/**
+ * macOS system Ruby: kills each `pid seconds micros beside` argument that is a job of the CLI, the
+ * first argument: the marker on stdin is one whole entry of its launch environment, or `beside` is
+ * 1 and the CLI leads its session, or one of those jobs still runs and leads its group. Every
+ * signal goes to one pid whose start time is the same before and after those reads.
+ */
+const CLAUDE_DARWIN_STOP_SCRIPT = [
+  'require "fiddle"',
+  "include Fiddle",
+  "CTL_KERN, KERN_ARGMAX, KERN_PROCARGS2, PROC_PIDTBSDINFO = 1, 8, 49, 3",
+  "marker = STDIN.read.b",
+  "# A server that died before it wrote the marker leaves an empty one, which the padding has.",
+  `exit 1 unless marker.match?(/\\A${CLAUDE_CLI_MARKER_ENV}=[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\\z/)`,
+  "sysctl = Function.new(",
+  '  Handle::DEFAULT["sysctl"],',
+  "  [TYPE_VOIDP, TYPE_INT, TYPE_VOIDP, TYPE_VOIDP, TYPE_VOIDP, TYPE_SIZE_T],",
+  "  TYPE_INT",
+  ")",
+  "pidinfo = Function.new(",
+  '  Handle::DEFAULT["proc_pidinfo"],',
+  "  [TYPE_INT, TYPE_INT, TYPE_LONG_LONG, TYPE_VOIDP, TYPE_INT],",
+  "  TYPE_INT",
+  ")",
+  "read = lambda do |mib, size|",
+  '  data = "\\0".b * size',
+  '  length = [size].pack("J")',
+  '  return unless sysctl.call(mib.pack("i*"), mib.size, data, length, nil, 0) == 0',
+  '  data.byteslice(0, length.unpack1("J"))',
+  "end",
+  "# A buffer smaller than the strings gets their end, so it has the largest size they can have.",
+  'argmax = read.call([CTL_KERN, KERN_ARGMAX], 4).unpack1("i")',
+  "# KERN_PROCARGS2 holds argc, the executable path, NUL padding, argc argv strings, then the",
+  "# environment entries, each ended by a NUL.",
+  "marked = lambda do |pid|",
+  '  argc, strings = read.call([CTL_KERN, KERN_PROCARGS2, pid], argmax).to_s.unpack("ia*")',
+  "  return false if argc.nil? || argc < 0",
+  '  entries = strings.partition("\\0").last.sub(/\\A\\0+/, "").split("\\0", -1)',
+  "  # What follows the last NUL is not a whole entry.",
+  "  entries.pop",
+  "  entries.drop(argc).include?(marker)",
+  "end",
+  "# The start, in microseconds from the epoch, and the group of the process now under `pid`. The",
+  "# 136 bytes of `struct proc_bsdinfo` have pbi_pid at 12, pbi_pgid at 100, and pbi_start_tvsec",
+  "# then pbi_start_tvusec at 120.",
+  "identity = lambda do |pid|",
+  '  info = "\\0".b * 136',
+  "  return unless pidinfo.call(pid, PROC_PIDTBSDINFO, 0, info, 136) == 136",
+  '  return unless info.unpack1("@12L") == pid',
+  '  seconds, micros = info.unpack("@120Q2")',
+  '  [seconds * 1_000_000 + micros, info.unpack1("@100L")]',
+  "end",
+  "cli, *rows = ARGV.map { |arg| Integer(arg) }",
+  "# Nothing is signalled until every row is read, so a row's leader runs whatever their order.",
+  "jobs = {}",
+  "rows.each_slice(4) do |pid, seconds, micros, beside|",
+  "  # A pid of 0 or below names a group.",
+  "  next unless pid > 1",
+  "  start, = identity.call(pid)",
+  "  # A `micros` of 0 is a start known only to the second.",
+  "  next unless start && start / 1_000_000 == seconds && (micros == 0 || micros == start)",
+  "  owned = (beside == 1 && Process.getsid(pid) == cli) || marked.call(pid)",
+  "  # No other process took the pid during those reads, so they were of the one bound here.",
+  "  now, group = identity.call(pid)",
+  "  jobs[pid] = [start, group, owned] if now == start",
+  "rescue StandardError",
+  "end",
+  "# A row in the group an owned row leads is the CLI's too: a group is in one session, and a",
+  "# session a job of the CLI is in has only what the CLI started. The leader is read after the",
+  "# row, so it ran while the row was in that group: a group whose leader exited keeps its id from",
+  "# every later process, and says nothing here.",
+  "stop = jobs.select do |pid, (start, group, owned)|",
+  "  next true if owned",
+  "  leader_start, leader_group, leader_owned = jobs[group]",
+  "  leader_owned && leader_group == group &&",
+  "    identity.call(pid) == [start, group] && identity.call(group) == [leader_start, group]",
+  "end",
+  "stop.each do |pid, (start, _)|",
+  "  # The process bound above still has the pid, so it is the one signalled.",
+  '  Process.kill("KILL", pid) if identity.call(pid)&.first == start',
+  "rescue StandardError",
+  "end",
+].join("\n");
 const CLAUDE_FORKED_SKILL_TRANSCRIPT_POLL = "1 second";
 // Claude Code's refusal of bypassPermissions as root, which it explains only on stderr.
 const CLAUDE_ROOT_REFUSAL =
@@ -607,30 +689,24 @@ function findProcessRootInTable(
 }
 
 /**
- * Selects macOS processes carrying `marker` in `ps -E` output, except LaunchServices-launched
- * `.app` bundles (`ppid === 1` with an executable under `.app/Contents/MacOS/`) and their
- * descendants in `rows`. A launchd root whose executable is unknown is spared too.
+ * `candidates` except LaunchServices-launched `.app` bundles (`ppid === 1` with an executable
+ * under `.app/Contents/MacOS/`) and their descendants in `rows`. A launchd root whose executable
+ * is unknown is spared too.
  */
-export function selectMarkedMacOsDescendants(
+function withoutMacOsAppBundles<R>(
+  candidates: ReadonlyArray<ClaudeProcessRow>,
   rows: ReadonlyArray<ClaudeProcessRow>,
-  psEnvOutput: string,
-  marker: string,
-  readExecutables: (pids: ReadonlyArray<number>) => Effect.Effect<string>,
-): Effect.Effect<ReadonlyArray<ClaudeProcessRow>> {
-  const marked = parseMarkedMacOsPsPids(psEnvOutput, marker);
+  readExecutables: (pids: ReadonlyArray<number>) => Effect.Effect<string, never, R>,
+): Effect.Effect<ReadonlyArray<ClaudeProcessRow>, never, R> {
   const byPid = new Map(rows.map((row) => [row.pid, row] as const));
-  const candidates = rows.flatMap((row) =>
-    marked.has(row.pid) ? [{ row, root: findProcessRootInTable(row, byPid) }] : [],
-  );
-  const launchdRoots = new Set(
-    candidates.flatMap(({ root }) => (root.ppid === 1 ? [root.pid] : [])),
-  );
-  if (launchdRoots.size === 0) return Effect.succeed(candidates.map(({ row }) => row));
+  const rooted = candidates.map((row) => ({ row, root: findProcessRootInTable(row, byPid) }));
+  const launchdRoots = new Set(rooted.flatMap(({ root }) => (root.ppid === 1 ? [root.pid] : [])));
+  if (launchdRoots.size === 0) return Effect.succeed(candidates);
   // `comm` is the executable path, never argv, so a CLI job passing a `.app` path is still stopped.
   return readExecutables([...launchdRoots]).pipe(
     Effect.map((psCommOutput) => {
       const executables = parsePsExecutablePaths(psCommOutput);
-      return candidates.flatMap(({ row, root }) => {
+      return rooted.flatMap(({ row, root }) => {
         if (root.ppid !== 1) return [row];
         const executable = executables.get(root.pid);
         return executable === undefined || MACOS_APP_BUNDLE_EXECUTABLE.test(executable)
@@ -640,6 +716,81 @@ export function selectMarkedMacOsDescendants(
     }),
   );
 }
+
+/** The `ps` executable path of each pid. A pid it does not print has an unknown executable. */
+const readPsExecutables = Effect.fn("ClaudeAdapterV2.readPsExecutables")(
+  function* (pids: ReadonlyArray<number>) {
+    const processRunner = yield* ProcessRunner.ProcessRunner;
+    const comm = yield* processRunner.run({
+      command: "ps",
+      args: ["-ww", "-o", "pid=,comm=", "-p", pids.join(",")],
+      timeout: "5 seconds",
+    });
+    // `ps -p` exits 1 when any pid has exited but still lists the rest.
+    return comm.stdout;
+  },
+  Effect.orElseSucceed(() => ""),
+);
+
+/**
+ * Selects the processes carrying `marker` in `ps -E` output, except what `withoutMacOsAppBundles`
+ * spares.
+ */
+export function selectMarkedMacOsDescendants<R>(
+  rows: ReadonlyArray<ClaudeProcessRow>,
+  psEnvOutput: string,
+  marker: string,
+  readExecutables: (pids: ReadonlyArray<number>) => Effect.Effect<string, never, R>,
+): Effect.Effect<ReadonlyArray<ClaudeProcessRow>, never, R> {
+  const marked = parseMarkedMacOsPsPids(psEnvOutput, marker);
+  return withoutMacOsAppBundles(
+    rows.filter((row) => marked.has(row.pid)),
+    rows,
+    readExecutables,
+  );
+}
+
+/**
+ * macOS: stops the rows that are the CLI's. A row is the CLI's when `marker` is a whole entry of
+ * its launch environment, which a job keeps through `setsid`. macOS hides the environment of its
+ * own binaries, so a row is also the CLI's in the group a running row of the CLI's leads, or in
+ * `besideCli` and the session `cliPid` leads: the CLI starts detached, and `setpgrp` keeps it.
+ */
+export const stopClaudeJobsOnMacOs = Effect.fn("ClaudeAdapterV2.stopClaudeJobsOnMacOs")(function* (
+  rows: ReadonlyArray<ClaudeProcessRow>,
+  besideCli: ReadonlySet<number>,
+  marker: string,
+  cliPid: number,
+) {
+  const processRunner = yield* ProcessRunner.ProcessRunner;
+  // The helper gets no row that `withoutMacOsAppBundles` spares, so none of its rules stops one.
+  const jobs = yield* withoutMacOsAppBundles(rows, rows, readPsExecutables);
+  if (jobs.length === 0) return;
+  // macOS `ps` prints no session id and joins the environment to the argv, so the system ruby
+  // reads both. It also signals, one pid at a time: a start time to the microsecond must be the
+  // same before and after those reads, so they were of the process the signal reaches. The marker
+  // goes in on stdin: an argv is public, and an entry would mark ruby.
+  yield* processRunner
+    .run({
+      command: "/usr/bin/ruby",
+      args: [
+        "--disable-gems",
+        "-e",
+        CLAUDE_DARWIN_STOP_SCRIPT,
+        String(cliPid),
+        ...jobs.flatMap((row) => [
+          String(row.pid),
+          String(row.startTimeSeconds),
+          String(row.startTimeMicros ?? 0),
+          besideCli.has(row.pid) ? "1" : "0",
+        ]),
+      ],
+      env: { RUBYOPT: "", RUBYLIB: "" },
+      stdin: marker,
+      timeout: "5 seconds",
+    })
+    .pipe(Effect.ignore);
+});
 
 function indexClaudeProcessTable(rows: ReadonlyArray<ClaudeProcessRow>) {
   return {
@@ -668,31 +819,48 @@ function claudeDescendants(
   return found;
 }
 
+/** Whether a later read lists the same process: a reused pid has another start time. */
+function isSameClaudeProcess(
+  row: ClaudeProcessRow,
+  current: ClaudeProcessRow | undefined,
+): current is ClaudeProcessRow {
+  return (
+    current?.startTimeSeconds === row.startTimeSeconds &&
+    (current.startTimeMicros === undefined ||
+      row.startTimeMicros === undefined ||
+      current.startTimeMicros === row.startTimeMicros)
+  );
+}
+
+/** `current` with the finer start time an earlier read had for it, lost to a `ps` fallback. */
+function withFinerStart(current: ClaudeProcessRow, earlier: ClaudeProcessRow): ClaudeProcessRow {
+  return current.startTimeMicros === undefined && earlier.startTimeMicros !== undefined
+    ? { ...current, startTimeMicros: earlier.startTimeMicros }
+    : current;
+}
+
 /** What one CLI started, validated by pid and start time on every successful read. */
 function makeClaudeDescendantTracker(cliPid: number) {
   const tracked = new Map<number, ClaudeProcessRow>();
   let cliStartSeconds: number | undefined;
-  const record = (table: ClaudeProcessTable, cliRunning: boolean) => {
+  // A session close's read that listed the running CLI, kept until the CLI exits. Its pid was in
+  // use then, so a session under that id is the CLI's own for every process this read lists.
+  let closeRead: ClaudeProcessTable["byPid"] | undefined;
+  const record = (table: ClaudeProcessTable, cliRunning: boolean, closing = false) => {
     // An empty table means the read failed. Keep the previous observations for a later read.
     if (table.byPid.size === 0) return;
-    if (cliRunning) cliStartSeconds ??= table.byPid.get(cliPid)?.startTimeSeconds;
+    if (cliRunning) {
+      const cli = table.byPid.get(cliPid);
+      cliStartSeconds ??= cli?.startTimeSeconds;
+      if (closing && cli !== undefined && cli.startTimeSeconds === cliStartSeconds)
+        closeRead = table.byPid;
+    }
     const roots = cliRunning ? [cliPid] : [];
     for (const [pid, row] of tracked) {
       const current = table.byPid.get(pid);
-      if (
-        current?.startTimeSeconds === row.startTimeSeconds &&
-        (current.startTimeMicros === undefined ||
-          row.startTimeMicros === undefined ||
-          current.startTimeMicros === row.startTimeMicros)
-      ) {
+      if (isSameClaudeProcess(row, current)) {
         roots.push(pid);
-        // Preserve the finer identity across an intervening ps fallback.
-        tracked.set(
-          pid,
-          current.startTimeMicros === undefined && row.startTimeMicros !== undefined
-            ? { ...current, startTimeMicros: row.startTimeMicros }
-            : current,
-        );
+        tracked.set(pid, withFinerStart(current, row));
       } else tracked.delete(pid);
     }
     for (const row of claudeDescendants(table, roots)) tracked.set(row.pid, row);
@@ -710,6 +878,22 @@ function makeClaudeDescendantTracker(cliPid: number) {
               !tracked.has(row.pid) &&
               row.startTimeSeconds >= cliStartSeconds!,
           ),
+    /**
+     * `rows` against the session close's read, which is then released: `besideCli` has the pids
+     * that read listed as the same processes, and their rows keep its finer start time.
+     */
+    againstCloseRead: (rows: ReadonlyArray<ClaudeProcessRow>) => {
+      const listed = closeRead;
+      closeRead = undefined;
+      const besideCli = new Set<number>();
+      const startedSince = rows.map((row) => {
+        const earlier = listed?.get(row.pid);
+        if (!isSameClaudeProcess(row, earlier)) return row;
+        besideCli.add(row.pid);
+        return withFinerStart(row, earlier);
+      });
+      return { startedSince, besideCli };
+    },
   };
 }
 
@@ -755,6 +939,8 @@ export function makeClaudeDescendantPoll(
       return {
         tracked: tracker.tracked,
         refresh,
+        /** `refresh` for a session close: the tracker keeps this read for `leftovers`. */
+        closing: read((rows) => void tracker.record(rows, !exited, true)),
         /** Polls this CLI from now until its turn settles. */
         work: () => {
           if (!exited) live.add(tracker);
@@ -766,6 +952,7 @@ export function makeClaudeDescendantPoll(
         /**
          * Reads the table after the CLI exited: what it left that is still the same process, and
          * what else started since the CLI did, which a job that left its tree may be among.
+         * `besideCli` has the pids of `startedSince` that a `closing` read listed beside the CLI.
          */
         leftovers: Effect.sync(() => {
           exited = true;
@@ -774,12 +961,11 @@ export function makeClaudeDescendantPoll(
           Effect.andThen(
             read((rows) => {
               tracker.record(rows, false);
-              return rows.byPid.size === 0
-                ? { tracked: [], startedSince: [] }
-                : {
-                    tracked: [...tracker.tracked.values()],
-                    startedSince: tracker.startedSince(rows),
-                  };
+              return {
+                // A failed read lists nothing, so it confirms nothing.
+                tracked: rows.byPid.size === 0 ? [] : [...tracker.tracked.values()],
+                ...tracker.againstCloseRead(tracker.startedSince(rows)),
+              };
             }),
           ),
         ),
@@ -1825,6 +2011,8 @@ export const layerQueryRunner: Layer.Layer<
     const hostEnvironment = yield* HostProcess.Environment;
     const portDiscovery = yield* PortScanner.PortDiscovery;
     const processRunner = yield* ProcessRunner.make();
+    // This layer owns its runner, so the process helpers get it where the layer calls them.
+    const provideProcessRunner = Effect.provideService(ProcessRunner.ProcessRunner, processRunner);
     const psProcessTable = processRunner
       .run({
         command: "ps",
@@ -1894,7 +2082,8 @@ export const layerQueryRunner: Layer.Layer<
           { concurrency: 16 },
         ).pipe(Effect.map((marked) => marked.flat()));
       }
-      // macOS `ps -E` appends each process's launch environment to its argv with spaces.
+      // Not macOS, which has `stopClaudeJobsOnMacOs`: `ps -E` appends each process's launch
+      // environment to its argv with spaces.
       return processRunner
         .run({
           command: "ps",
@@ -1904,20 +2093,9 @@ export const layerQueryRunner: Layer.Layer<
         })
         .pipe(
           Effect.flatMap((result) =>
-            selectMarkedMacOsDescendants(rows, result.stdout, marker, (pids) =>
-              processRunner
-                .run({
-                  command: "ps",
-                  args: ["-ww", "-o", "pid=,comm=", "-p", pids.join(",")],
-                  timeout: "5 seconds",
-                })
-                // `ps -p` exits 1 when any pid has exited but still lists the rest.
-                .pipe(
-                  Effect.map((comm) => comm.stdout),
-                  Effect.orElseSucceed(() => ""),
-                ),
-            ),
+            selectMarkedMacOsDescendants(rows, result.stdout, marker, readPsExecutables),
           ),
+          provideProcessRunner,
           Effect.orElseSucceed(() => []),
         );
     };
@@ -1931,15 +2109,26 @@ export const layerQueryRunner: Layer.Layer<
       // A detached job (`nohup … &`) can leave the tree before a poll sees it and sit in its dead
       // shell's group, so what started since the CLI is also checked for the CLI's marker.
       const stop = tracker.leftovers.pipe(
-        Effect.flatMap(({ tracked, startedSince }) => {
+        Effect.flatMap(({ tracked, startedSince, besideCli }) => {
           for (const row of tracked) killClaudeDescendant(row);
-          return withMarker(startedSince, marker);
-        }),
-        Effect.map((rows) => {
-          for (const row of rows) killClaudeDescendant(row);
+          return platform === "darwin"
+            ? stopClaudeJobsOnMacOs(startedSince, besideCli, marker, cliPid).pipe(
+                provideProcessRunner,
+              )
+            : withMarker(startedSince, marker).pipe(
+                Effect.map((rows) => {
+                  for (const row of rows) killClaudeDescendant(row);
+                }),
+              );
         }),
       );
-      return { refresh: tracker.refresh, work, settle: tracker.settle, stop };
+      return {
+        // Only macOS reads sessions, so only its close keeps the table it read.
+        closing: platform === "darwin" ? tracker.closing : tracker.refresh,
+        work,
+        settle: tracker.settle,
+        stop,
+      };
     };
 
     // The open span below is the tracing boundary for both attempts.
@@ -2478,7 +2667,7 @@ export const layerQueryRunner: Layer.Layer<
         ),
         // A job started since the last poll is recorded before the CLI is told to exit.
         close: Effect.suspend(() =>
-          processExited || descendants === undefined ? Effect.void : descendants.refresh,
+          processExited || descendants === undefined ? Effect.void : descendants.closing,
         ).pipe(
           Effect.andThen(Queue.shutdown(promptQueue)),
           Effect.andThen(closeClaudeQuery(queryRuntime)),
