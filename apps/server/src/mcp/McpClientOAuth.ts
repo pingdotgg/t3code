@@ -351,7 +351,8 @@ const make = Effect.gen(function* () {
     if (cached !== undefined && now - cached.at < DISCOVERY_TTL_MS) return cached.value;
     const resource = parseCredentialDestination(url);
     if (resource === undefined) return null;
-    const resourcePath = resource.pathname === "/" ? "" : resource.pathname;
+    // RFC 9728 §3.1 keeps the resource's query after the path: query-scoped servers differ by it.
+    const resourcePath = `${resource.pathname === "/" ? "" : resource.pathname}${resource.search}`;
     const protectedResource =
       (yield* metadata(`${resource.origin}/.well-known/oauth-protected-resource${resourcePath}`)) ??
       (yield* metadata(`${resource.origin}/.well-known/oauth-protected-resource`)) ??
