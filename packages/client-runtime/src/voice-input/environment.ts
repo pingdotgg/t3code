@@ -281,7 +281,10 @@ export const selectEnvironmentSpeechModel = (prepared: PreparedConnection, model
     prepared,
     method: "POST",
     path: (urls) => urls.selectModel(),
-    run: ({ client, headers }) => client.selectModel({ headers, payload: { modelId } }),
+    run: ({ client, headers }) => {
+      prewarms.delete(prepared);
+      return client.selectModel({ headers, payload: { modelId } });
+    },
   });
 
 export function getSpeechModelDownloadOutcome(
@@ -399,7 +402,10 @@ export const removeEnvironmentSpeechModel = (prepared: PreparedConnection, model
     prepared,
     method: "POST",
     path: (urls) => urls.removeModel(),
-    run: ({ client, headers }) => client.removeModel({ headers, payload: { modelId } }),
+    run: ({ client, headers }) => {
+      prewarms.delete(prepared);
+      return client.removeModel({ headers, payload: { modelId } });
+    },
   });
 
 const prewarmEnvironmentSpeechModel = Effect.fn(
