@@ -2,6 +2,8 @@ import { SourceControlProviderError, SourceControlProviderKind } from "@t3tools/
 import * as Definition from "@t3tools/source-control-core/shared/definition";
 import * as Discovery from "@t3tools/source-control-core/server/discovery";
 import * as Driver from "@t3tools/source-control-core/server/driver";
+import * as PullRequestChecks from "@t3tools/source-control-core/server/pullRequestChecks";
+import * as PullRequestProvider from "@t3tools/source-control-core/server/PullRequestProvider";
 import {
   defineSourceControlPlugin,
   SOURCE_CONTROL_PLUGIN_API_VERSION,
@@ -28,6 +30,8 @@ export const sourceControlPluginApi = {
   Definition,
   Discovery,
   Driver,
+  PullRequestChecks,
+  PullRequestProvider,
   SourceControlHost,
   SourceControlProvider,
   defineSourceControlPlugin,

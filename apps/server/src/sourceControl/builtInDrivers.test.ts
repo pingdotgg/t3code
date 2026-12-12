@@ -18,7 +18,9 @@ import * as Scope from "effect/Scope";
 import { FetchHttpClient } from "effect/http";
 
 import * as BuiltInDrivers from "./builtInDrivers.ts";
+import { sourceControlPluginApi } from "./pluginApi.ts";
 import {
+  installedSourceControlClientDefinitions,
   sourceControlDefinitions,
   useInstalledSourceControlDefinitions,
 } from "./sourceControlDefinitions.ts";
@@ -131,6 +133,10 @@ export default (t3) => {
     kind,
     label,
     pickerLabel: label,
+    publicHost: "git.example.test",
+    cliSignIn: { command: "example-cli login" },
+    changeRequestUrlPatterns: [{ host: "git.example.test", path: "/reviews/{repository}/{number}" }],
+    changeRequestUrlTemplate: "https://git.example.test/reviews/{repository}/{number}",
     recognizeRemote: (remote) =>
       remote.host === "git.example.test" ? { kind, name: label, baseUrl: "https://git.example.test" } : null,
   });
@@ -201,6 +207,28 @@ it.effect("loads an installed plugin from the server home like a bundled one", (
     assert.deepStrictEqual(drivers.kinds.slice(-2), [kind("azure-devops"), kind("example")]);
     const remoteUrl = "git@git.example.test:team/repo.git";
     assert.strictEqual(sourceControlDefinitions.recognizeRemote(remoteUrl)?.kind, "example");
+    assert.deepStrictEqual(
+      installedSourceControlClientDefinitions().map((entry) => ({
+        kind: entry.kind,
+        publicHost: entry.publicHost,
+        cliSignIn: entry.cliSignIn,
+        changeRequestUrlPatterns: entry.changeRequestUrlPatterns,
+        changeRequestUrlTemplate: entry.changeRequestUrlTemplate,
+      })),
+      [
+        {
+          kind: kind("example"),
+          publicHost: "git.example.test",
+          cliSignIn: { command: "example-cli login" },
+          changeRequestUrlPatterns: [
+            { host: "git.example.test", path: "/reviews/{repository}/{number}" },
+          ],
+          changeRequestUrlTemplate: "https://git.example.test/reviews/{repository}/{number}",
+        },
+      ],
+    );
+    assert.ok(sourceControlPluginApi.PullRequestProvider);
+    assert.ok(sourceControlPluginApi.PullRequestChecks);
 
     const plugin = yield* drivers.get(kind("example"));
     assert.ok(plugin);

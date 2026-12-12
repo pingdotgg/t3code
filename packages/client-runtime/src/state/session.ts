@@ -32,6 +32,7 @@ import type { RpcSession } from "../rpc/session.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import { executeAuthenticatedEnvironmentHttpRequest } from "./environmentHttpAuth.ts";
 import { followStreamInEnvironment } from "./environmentStreams.ts";
+import { syncEnvironmentSourceControlPlugins } from "../sourceControlClients.ts";
 
 /** @public Required to name the error in consumers' inferred session results. */
 export class SessionHttpClientUnavailable extends Schema.TaggedError<SessionHttpClientUnavailable>()(
@@ -139,7 +140,21 @@ function makeEnvironmentSessionAtoms<R, E>(
                 Stream.mapEffect(
                   Option.match({
                     onNone: () => Effect.succeed(Option.none<ServerConfig>()),
-                    onSome: (session) => initialConfigOption(session.initialConfig),
+                    onSome: (session) =>
+                      initialConfigOption(session.initialConfig).pipe(
+                        Effect.tap((config) => {
+                          if (
+                            Option.isSome(config) &&
+                            config.value.sourceControlPlugins !== undefined
+                          ) {
+                            syncEnvironmentSourceControlPlugins(
+                              environmentId,
+                              config.value.sourceControlPlugins,
+                            );
+                          }
+                          return Effect.void;
+                        }),
+                      ),
                   }),
                 ),
               ),

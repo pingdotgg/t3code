@@ -14123,5 +14123,8 @@
     ")"
   ],
   "c868b348e6b2f4b0": "Remover da fila",
-  "a8edc9a3b31cf829": "Remover da fila?"
+  "a8edc9a3b31cf829": "Remover da fila?",
+  "de84a064881edbb9": "A listagem de pull requests não está disponível aqui",
+  "27bb5f889a8c8212": "As integrações de host dos seus projetos selecionados ainda não listam pull requests. Pull requests vinculados a branches ou threads continuam funcionando.",
+  "67a10643fda05f80": ["Execute ", ["command"], " no servidor selecionado e escaneie novamente."]
 }

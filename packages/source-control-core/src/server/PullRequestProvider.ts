@@ -265,6 +265,7 @@ export interface ProviderChangeRequestStat {
   readonly number: number;
   readonly additions: number;
   readonly deletions: number;
+  readonly checksState?: PullRequestChecksState | null | undefined;
 }
 
 export interface ProviderChangeRequestDetail extends ProviderChangeRequest {

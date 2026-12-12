@@ -15867,7 +15867,16 @@
   "e05df18a60c4310e": "Delad policy",
   "1a242d5421628927": "Styr om bakgrundsarbete får köras efter att ett prenumererat intervall har utlösts.",
   "77fdf9a4e5c0285d": "Uppdatera status för fjärrgrenar i bakgrunden.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "sekund", "other": "sekunder" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "sekund",
+        "other": "sekunder"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervall för leverantörshälsa",
   "bae66b38e31db722": "Uppdatera leverantörernas tillgänglighet, versioner och autentiseringsstatus. Uppdateringar av modellkatalogen följer leverantörens uppdateringskontroller.",
   "4105164e21ea3baf": "Strömövervakning av värd",
@@ -23262,5 +23271,30 @@
   "020d18c320e5dd3f": "Flytta ned",
   "f706aecb14cff5d5": ["Indata: ", ["tokens"], ", ", ["cached"], " cachade"],
   "4dfea773d58f15a8": ["Indata: ", ["tokens"]],
-  "a9de1f058a7e1f55": ["Utdata: ", ["tokens"]]
+  "a9de1f058a7e1f55": ["Utdata: ", ["tokens"]],
+  "67a10643fda05f80": ["Kör ", ["command"], " på den valda servern och skanna sedan igen."],
+  "f7452fe9b7c8f6ec": "Listning av pull requests är inte tillgänglig här",
+  "9be213ce7e4f189f": [
+    "Värdintegrationen för ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " listar inte pull requests ännu. Pull requests länkade till grenar eller trådar fungerar fortfarande."
+  ],
+  "8f677c2868a57553": [
+    "Kör",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "på den valda servern och skanna sedan igen."
+  ],
+  "73c4774f4deab2f1": "Hämta token"
 }

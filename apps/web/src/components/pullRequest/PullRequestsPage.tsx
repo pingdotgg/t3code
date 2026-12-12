@@ -1,6 +1,10 @@
 import { heldPullRequestListEntriesAtom } from "@t3tools/client-runtime/state/pull-requests";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import {
+  getSourceControlClientsRevision,
+  sourceControlClients,
+  subscribeSourceControlClients,
+} from "@t3tools/client-runtime/source-control-clients";
 import {
   applyPullRequestFilterChange,
   pullRequestMenuFilters,
@@ -30,7 +34,14 @@ import { useNavigate, useSearch } from "@tanstack/react-router";
 import { ArrowDownUpIcon, LayersIcon, Plug2Icon } from "lucide-react";
 import { T, useGT, useMessages } from "gt-react";
 
-import { useEffect, useEffectEvent, useRef, useState, type ComponentProps } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ComponentProps,
+} from "react";
 
 import {
   collectPullRequestListFacets,
@@ -200,6 +211,7 @@ function usePendingListEntries(
 }
 
 export function PullRequestsPage() {
+  useSyncExternalStore(subscribeSourceControlClients, getSourceControlClientsRevision);
   const gt = useGT();
   const resolve = useMessages();
   const search = useSearch({ from: "/_chat/pull-requests" });
@@ -1356,6 +1368,12 @@ export function PullRequestsPage() {
     shownCount === 0 &&
     typedQuery.length === 0 &&
     (!querySettled || (showingCarried && listQuery.isPending));
+  const listingUnsupportedHosts =
+    listData !== null &&
+    listData.providers.length > 0 &&
+    listData.providers.every((provider) => provider.listsPullRequests === false)
+      ? listData.providers.map((provider) => pullRequestHostLabel(listData.providers, provider))
+      : [];
   const listBody = (
     <>
       {!capabilityKnown ? (
@@ -1378,6 +1396,7 @@ export function PullRequestsPage() {
       ) : shownCount === 0 ? (
         <PullRequestListEmptyState
           hasProjects={!projectsKnown || projects.length > 0}
+          listingUnsupportedHosts={listingUnsupportedHosts}
           refreshing={refreshing}
           onRefresh={() => void refreshFromHost()}
           query={typedQuery}

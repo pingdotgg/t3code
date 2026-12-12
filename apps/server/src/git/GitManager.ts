@@ -909,6 +909,11 @@ export const make = Effect.gen(function* () {
   const path = yield* Path.Path;
 
   const sourceControlProvider = (cwd: string) => sourceControlProviders.resolve({ cwd });
+  const isReviewPushProvider = (cwd: string) =>
+    sourceControlProvider(cwd).pipe(
+      Effect.map((provider) => provider.submitCommitForReview !== undefined),
+      Effect.orElseSucceed(() => false),
+    );
   // A pull request URL on a forge's own public host (a TanStack Source PR in a checkout whose
   // origin is GitHub) is read by that forge, not the one the checkout's remotes name.
   const changeRequestProvider = Effect.fn("GitManager.changeRequestProvider")(function* (
@@ -1781,6 +1786,7 @@ export const make = Effect.gen(function* () {
           if (
             details.localBranchExists &&
             (details.upstreamRef === null || headContext.remoteName === null) &&
+            !(yield* isReviewPushProvider(cwd)) &&
             (yield* isUnpublishedBranch(cwd, headContext))
           ) {
             return { latest: null, headContext };
@@ -3065,6 +3071,34 @@ export const make = Effect.gen(function* () {
         detail: "Cannot create a pull request from detached HEAD.",
       });
     }
+    if (provider.submitCommitForReview !== undefined) {
+      const headContext = yield* resolveBranchHeadContext(cwd, {
+        branch,
+        upstreamRef: details.upstreamRef,
+      });
+      const baseBranch =
+        requestedBase ??
+        (yield* resolvePrBase(cwd, branch, details.upstreamRef, headContext)).baseBranch;
+      yield* emit({
+        kind: "phase_started",
+        phase: "pr",
+        label: `Submitting ${terms.singular}...`,
+      });
+      const review = yield* provider.submitCommitForReview({
+        cwd,
+        branch,
+        baseBranch,
+        ...(draft ? { draft: true } : {}),
+      });
+      return {
+        status: review.status,
+        ...(review.url !== undefined ? { url: review.url } : {}),
+        ...(review.number !== undefined ? { number: review.number } : {}),
+        title: review.title ?? "",
+        baseBranch: review.baseBranch ?? baseBranch,
+        headBranch: review.headBranch ?? branch,
+      };
+    }
     if (!details.hasUpstream) {
       return yield* new GitManagerError({
         operation: "runPrStep",
@@ -3421,13 +3455,16 @@ export const make = Effect.gen(function* () {
   ) {
     const status = yield* gitCore.statusDetails(input.cwd);
     yield* requireHeadBranch(input, status.branch);
-    const needsPush = yield* createPrNeedsPush(input.cwd, status);
+    const reviewPush = yield* isReviewPushProvider(input.cwd);
+    const needsPush = reviewPush ? false : yield* createPrNeedsPush(input.cwd, status);
     if (needsPush && status.branch) {
       yield* ensurePrHeadIsNotBase(
         input.cwd,
         { ...status, branch: status.branch },
         (yield* changeRequestTermsFor(input.cwd)).shortLabelWithArticle,
       );
+      yield* requireApprovedPushHooks(input.cwd, status.branch);
+    } else if (reviewPush && status.branch) {
       yield* requireApprovedPushHooks(input.cwd, status.branch);
     }
     const push = needsPush
@@ -3467,7 +3504,9 @@ export const make = Effect.gen(function* () {
         () => Effect.succeed({ title: input.title, body: input.body }),
         input.headBranch,
       );
-      if (!status.branch || (push === null && !status.hasUpstream)) return yield* opened;
+      if (reviewPush || !status.branch || (push === null && !status.hasUpstream)) {
+        return yield* opened;
+      }
       return yield* opened.pipe(
         notOpenedAfter({
           cwd: input.cwd,
@@ -4735,13 +4774,16 @@ export const make = Effect.gen(function* () {
       > {
         const initialStatus = yield* gitCore.statusDetails(input.cwd);
         const wantsCommit = isCommitAction(input.action);
+        const wantsPr = input.action === "create_pr" || input.action === "commit_push_pr";
+        const reviewPush = wantsPr ? yield* isReviewPushProvider(input.cwd) : false;
         const wantsPush =
           input.action === "push" ||
           input.action === "commit_push" ||
-          input.action === "commit_push_pr" ||
-          (input.action === "create_pr" &&
-            (!initialStatus.hasUpstream || (yield* createPrNeedsPush(input.cwd, initialStatus))));
-        const wantsPr = input.action === "create_pr" || input.action === "commit_push_pr";
+          (!reviewPush &&
+            (input.action === "commit_push_pr" ||
+              (input.action === "create_pr" &&
+                (!initialStatus.hasUpstream ||
+                  (yield* createPrNeedsPush(input.cwd, initialStatus))))));
 
         if (input.featureBranch && !wantsCommit) {
           return yield* new GitManagerError({
@@ -4849,7 +4891,7 @@ export const make = Effect.gen(function* () {
         const changeRequestTerms = wantsPr ? yield* changeRequestTermsFor(input.cwd) : null;
         // A stale or missing origin/HEAD hides the default branch from status, so check here
         // before anything is committed or pushed to it.
-        if (changeRequestTerms && !input.featureBranch && initialStatus.branch) {
+        if (changeRequestTerms && !reviewPush && !input.featureBranch && initialStatus.branch) {
           yield* ensurePrHeadIsNotBase(
             input.cwd,
             { ...initialStatus, branch: initialStatus.branch },

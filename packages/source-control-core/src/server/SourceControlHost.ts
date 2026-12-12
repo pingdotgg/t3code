@@ -92,6 +92,8 @@ export class SourceControlHost extends Context.Service<
         readonly args: ReadonlyArray<string>;
         readonly maxOutputBytes?: number;
         readonly appendTruncationMarker?: boolean;
+        /** Set when the git command pushes to a remote, so push policy and hook checks apply. */
+        readonly pushes?: boolean;
       }) => Effect.Effect<SourceControlGitOutput, GitCommandError>;
       readonly resolveCommit: (input: {
         readonly cwd: string;

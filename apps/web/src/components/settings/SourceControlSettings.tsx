@@ -1,8 +1,8 @@
 import { RefreshIcon } from "~/components/ui/refresh-icon";
-import { ChevronDownIcon } from "lucide-react";
+import { ChevronDownIcon, ExternalLinkIcon } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
 import * as Option from "effect/Option";
-import { useState, type ReactNode } from "react";
+import { useState, useSyncExternalStore, type ReactNode } from "react";
 import type {
   SourceControlDiscoveryResult,
   SourceControlProviderAuth,
@@ -19,7 +19,7 @@ import { serverEnvironment } from "../../state/server";
 import { sourceControlEnvironment } from "../../state/sourceControl";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Badge } from "../ui/badge";
-import { Button } from "../ui/button";
+import { Button, InlineButton } from "../ui/button";
 import { Collapsible, CollapsibleContent } from "../ui/collapsible";
 import {
   Empty,
@@ -52,7 +52,12 @@ import { useSearchableSetting, sourceControlHostSettingsSearchId } from "./setti
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { sourceControlInstallHintText } from "@t3tools/client-runtime/contract-labels";
 import { isSourceControlProviderOffered } from "@t3tools/client-runtime/operations/projects";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import {
+  getSourceControlClientsRevision,
+  isSafeHttpUrl,
+  sourceControlClients,
+  subscribeSourceControlClients,
+} from "@t3tools/client-runtime/source-control-clients";
 import { sourceControlIcon } from "~/sourceControlPresentation";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -212,16 +217,6 @@ function itemSummary({
       );
     }
 
-    if (!item.executable && auth.status === "unauthenticated") {
-      return (
-        <span>
-          <T>
-            Available. <Var>{installHint}</Var>
-          </T>
-        </span>
-      );
-    }
-
     if (auth.status === "unauthenticated" && auth.accounts?.some((entry) => entry.authenticated)) {
       return (
         <span>
@@ -230,6 +225,46 @@ function itemSummary({
               Every <Var>{item.label}</Var> host is turned off.
             </T>
           )}
+        </span>
+      );
+    }
+
+    const cliSignIn = isProviderDiscoveryItem(item)
+      ? sourceControlClients.find(item.kind)?.cliSignIn
+      : undefined;
+    if (auth.status === "unauthenticated" && cliSignIn) {
+      const tokenUrl =
+        cliSignIn.tokenUrl && isSafeHttpUrl(cliSignIn.tokenUrl) ? cliSignIn.tokenUrl : null;
+      return (
+        <span>
+          <T>
+            Run{" "}
+            <code className="rounded bg-muted px-1 py-px text-2xs">
+              <Var>{cliSignIn.command}</Var>
+            </code>{" "}
+            on the selected server, then rescan.
+          </T>
+          {tokenUrl ? (
+            <>
+              {" "}
+              <InlineButton
+                render={<a href={tokenUrl} target="_blank" rel="noreferrer noopener" />}
+              >
+                <T>Get token</T>
+                <ExternalLinkIcon aria-hidden />
+              </InlineButton>
+            </>
+          ) : null}
+        </span>
+      );
+    }
+
+    if (!item.executable && auth.status === "unauthenticated") {
+      return (
+        <span>
+          <T>
+            Available. <Var>{installHint}</Var>
+          </T>
         </span>
       );
     }
@@ -455,6 +490,7 @@ function EmptySourceControlDiscovery({
 }
 
 export function SourceControlSettingsPanel() {
+  useSyncExternalStore(subscribeSourceControlClients, getSourceControlClientsRevision);
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
   const { scope, environment, connectedEnvironments } = useSettingsScope();

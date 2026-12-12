@@ -17,6 +17,7 @@ import {
   pullRequestListHead,
   pullRequestListInput,
   scopedPullRequestListKey,
+  withShownPullRequestStats,
 } from "./pullRequestList";
 
 function entry(number: number, patch: Partial<PullRequestListEntry> = {}): PullRequestListEntry {
@@ -151,6 +152,65 @@ describe("all-environment PR list", () => {
     expect(nextPullRequestListInput(second, { state: "open" })?.cursors).toEqual({
       repo: "mbp-next",
     });
+  });
+
+  it("reports allProvidersUnsupported only when every provider across environments sets listsPullRequests: false", () => {
+    const unsupportedProvider = {
+      host: "git.example.test",
+      kind: SourceControlProviderKind.make("review-hub"),
+      searchesOnHost: false,
+      listsPullRequests: false,
+      projectCount: 1,
+      configured: false,
+      detail: null,
+    };
+    const supportedProvider = {
+      host: "github.com",
+      kind: SourceControlProviderKind.make("github"),
+      searchesOnHost: true,
+      projectCount: 1,
+      configured: true,
+      detail: null,
+    };
+    const onlyUnsupported = mergeEnvironmentPullRequestPages([
+      {
+        environmentId: cups,
+        pages: pullRequestListHead(null, { ...page([]), providers: [unsupportedProvider] }),
+      },
+    ]);
+    expect(onlyUnsupported.allProvidersUnsupported).toBe(true);
+
+    const mixed = mergeEnvironmentPullRequestPages([
+      {
+        environmentId: cups,
+        pages: pullRequestListHead(null, { ...page([]), providers: [unsupportedProvider] }),
+      },
+      {
+        environmentId: mbp,
+        pages: pullRequestListHead(null, { ...page([]), providers: [supportedProvider] }),
+      },
+    ]);
+    expect(mixed.allProvidersUnsupported).toBe(false);
+  });
+
+  it("hydrates checksState from deferred stats even when additions and deletions are zero", () => {
+    const rows = [{ ...entry(7, { additions: 0, deletions: 0 }), environmentId: cups }];
+    const hydrated = withShownPullRequestStats(rows, [
+      {
+        environmentId: cups,
+        stats: [
+          {
+            projectId: "project" as PullRequestListEntry["projectId"],
+            repository: "org/repo",
+            number: 7,
+            additions: 0,
+            deletions: 0,
+            checksState: "passing",
+          },
+        ],
+      },
+    ]);
+    expect(hydrated[0]?.checksState).toBe("passing");
   });
 });
 

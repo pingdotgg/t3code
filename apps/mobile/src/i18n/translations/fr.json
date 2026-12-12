@@ -14184,5 +14184,12 @@
     ")"
   ],
   "c868b348e6b2f4b0": "Retirer de la file d’attente",
-  "a8edc9a3b31cf829": "Retirer de la file d’attente ?"
+  "a8edc9a3b31cf829": "Retirer de la file d’attente ?",
+  "de84a064881edbb9": "La liste des pull requests n’est pas disponible ici",
+  "27bb5f889a8c8212": "Les intégrations d’hôte de vos projets sélectionnés ne listent pas encore les pull requests. Les pull requests liées aux branches ou aux fils fonctionnent toujours.",
+  "67a10643fda05f80": [
+    "Exécutez ",
+    ["command"],
+    " sur le serveur sélectionné, puis relancez l’analyse."
+  ]
 }

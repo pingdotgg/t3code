@@ -231,6 +231,28 @@ export class SourceControlProvider extends Context.Service<
       /** Asked only of a provider with `privateChangeRequestRemote`, which holds the head. */
       readonly private?: boolean;
     }) => Effect.Effect<void, SourceControlProviderError>;
+    /**
+     * Pushes the checked-out commit directly to a review ref (such as Gerrit's `refs/for/<base>`),
+     * replacing both the normal upstream branch push and `createChangeRequest`. Absent on
+     * branch-based hosts.
+     */
+    readonly submitCommitForReview?: (input: {
+      readonly cwd: string;
+      readonly context?: SourceControlProviderContext;
+      readonly branch: string;
+      readonly baseBranch: string;
+      readonly draft?: boolean;
+    }) => Effect.Effect<
+      {
+        readonly status: "created" | "opened_existing";
+        readonly url?: string;
+        readonly number?: number;
+        readonly title?: string;
+        readonly baseBranch?: string;
+        readonly headBranch?: string;
+      },
+      SourceControlProviderError
+    >;
     readonly getRepositoryCloneUrls: (input: {
       readonly cwd: string;
       readonly context?: SourceControlProviderContext;

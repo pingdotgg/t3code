@@ -3996,3 +3996,87 @@ it.effect(
       assert.strictEqual(summaryReads, readsBeforeV3 + 1);
     }),
 );
+
+it.effect(
+  "marks hosts without a pull request provider as listsPullRequests: false and forwards checksState in listStats",
+  () =>
+    Effect.gen(function* () {
+      const reviewHub = SourceControlProviderKind.make("review-hub");
+      const github = SourceControlProviderKind.make("github");
+      const service = yield* makeService({
+        projects: [
+          project({
+            id: "p-unlisted",
+            title: "review-hub-repo",
+            workspaceRoot: "/ws/review-hub",
+            repository: "team/repo",
+            provider: reviewHub,
+            host: "git.example.test",
+          }),
+          project({
+            id: "p-gh",
+            title: "gh-repo",
+            workspaceRoot: "/ws/gh",
+            repository: "acme/web",
+            provider: github,
+            host: "github.com",
+          }),
+        ],
+        providers: [
+          fakePullRequestProvider(github, {
+            listChangeRequests: () =>
+              Effect.succeed({
+                items: [changeRequest(9, "2026-07-02T00:00:00Z")],
+                truncated: false,
+                continues: false,
+              }),
+            listChangeRequestStats: ({ changeRequests }) =>
+              Effect.succeed(
+                changeRequests.map(({ repository, number }) => ({
+                  repository,
+                  number,
+                  additions: 0,
+                  deletions: 0,
+                  checksState: "passing" as const,
+                })),
+              ),
+          }),
+        ],
+      });
+
+      const listed = yield* service.list({ state: "open" });
+      assert.deepStrictEqual(
+        listed.providers.find((provider) => provider.host === "git.example.test"),
+        {
+          host: "git.example.test",
+          kind: reviewHub,
+          searchesOnHost: false,
+          actions: [],
+          listsPullRequests: false,
+          projectCount: 1,
+          projectIds: undefined,
+          configured: false,
+          detail: "This host cannot be browsed here yet.",
+        },
+      );
+      assert.strictEqual(
+        listed.providers.find((provider) => provider.host === "github.com")?.listsPullRequests,
+        undefined,
+      );
+
+      const { stats } = yield* service.listStats({
+        refs: [{ projectId: "p-gh" as ProjectId, repository: "acme/web", number: 9 }],
+      });
+      assert.deepStrictEqual(stats, [
+        {
+          projectId: ProjectId.make("p-gh"),
+          host: "github.com",
+          repository: "acme/web",
+          number: 9,
+          additions: 0,
+          deletions: 0,
+          checksState: "passing",
+        },
+      ]);
+    }),
+);

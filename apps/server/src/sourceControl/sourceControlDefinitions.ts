@@ -1,5 +1,7 @@
+import { SourceControlClientDefinition } from "@t3tools/contracts";
 import {
   makeSourceControlDefinitionRegistry,
+  toClientSourceControlDefinition,
   type SourceControlDefinition,
   type SourceControlDefinitionRegistry,
 } from "@t3tools/source-control-core/shared/definition";
@@ -7,8 +9,12 @@ import {
   builtInSourceControlDefinitions,
   builtInSourceControlOrder,
 } from "@t3tools/source-control-definitions/registry";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
 let registry = builtInSourceControlDefinitions;
+let installedClientDefinitions: ReadonlyArray<SourceControlClientDefinition> = [];
+const decodeClientDefinition = Schema.decodeUnknownOption(SourceControlClientDefinition);
 
 /**
  * The bundled hosts plus the plugins installed on this server, which join at startup. Read it on
@@ -23,6 +29,10 @@ export function useInstalledSourceControlDefinitions(
   definitions: ReadonlyArray<SourceControlDefinition>,
 ) {
   const kinds = definitions.map(({ kind }) => kind);
+  installedClientDefinitions = definitions.flatMap((definition) => {
+    const decoded = decodeClientDefinition(toClientSourceControlDefinition(definition));
+    return Option.isSome(decoded) ? [decoded.value] : [];
+  });
   registry = makeSourceControlDefinitionRegistry(
     [...builtInSourceControlDefinitions.definitions, ...definitions],
     {
@@ -33,6 +43,11 @@ export function useInstalledSourceControlDefinitions(
       recognizeRemotesIn: [...kinds, ...builtInSourceControlOrder.recognizeRemotesIn],
     },
   );
+}
+
+/** Pure-data definitions for installed plugins, sent to connected clients in `ServerConfig`. */
+export function installedSourceControlClientDefinitions(): ReadonlyArray<SourceControlClientDefinition> {
+  return installedClientDefinitions;
 }
 
 /** A host CLI command that merges or closes a change request, such as `gh pr merge`. */

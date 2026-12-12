@@ -45,6 +45,7 @@ import {
   PullRequestRoutingPermissions,
   pullRequestRoutingConnectionKey,
 } from "./pullRequestRoutingPermissions.ts";
+import { removeEnvironmentSourceControlPlugins } from "../sourceControlClients.ts";
 import {
   connectionRouteId,
   connectionRoutes,
@@ -948,6 +949,7 @@ export const make = Effect.gen(function* () {
     const entry = yield* getEntry(environmentId);
 
     yield* pullRequestRoutingPermissions.forget(environmentId);
+    removeEnvironmentSourceControlPlugins(environmentId);
     yield* registrations.remove(environmentId);
     yield* Ref.update(persistedEnvironmentIds, (current) => {
       const next = new Set(current);

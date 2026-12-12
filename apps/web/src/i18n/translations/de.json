@@ -16011,7 +16011,16 @@
   "e05df18a60c4310e": "Gemeinsame Richtlinie",
   "1a242d5421628927": "Steuert, ob Hintergrundarbeit laufen darf, nachdem ein abonniertes Intervall ausgelöst wurde.",
   "77fdf9a4e5c0285d": "Status der Remote-Branches im Hintergrund aktualisieren.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "Sekunde", "other": "Sekunden" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Sekunde",
+        "other": "Sekunden"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervall für Anbieterzustand",
   "bae66b38e31db722": "Verfügbarkeit, Versionen und Anmeldestatus der Anbieter aktualisieren. Aktualisierungen des Modellkatalogs folgen den Update-Prüfungen der Anbieter.",
   "4105164e21ea3baf": "Energiemonitor des Hosts",
@@ -23491,5 +23500,34 @@
   "020d18c320e5dd3f": "Nach unten",
   "f706aecb14cff5d5": ["Eingabe: ", ["tokens"], ", ", ["cached"], " im Cache"],
   "4dfea773d58f15a8": ["Eingabe: ", ["tokens"]],
-  "a9de1f058a7e1f55": ["Ausgabe: ", ["tokens"]]
+  "a9de1f058a7e1f55": ["Ausgabe: ", ["tokens"]],
+  "67a10643fda05f80": [
+    "Führe ",
+    ["command"],
+    " auf dem ausgewählten Server aus und scanne dann erneut."
+  ],
+  "f7452fe9b7c8f6ec": "Pull-Request-Auflistung ist hier nicht verfügbar",
+  "9be213ce7e4f189f": [
+    "Die Host-Integration für ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " listet noch keine Pull Requests auf. Mit Branches oder Threads verknüpfte Pull Requests funktionieren weiterhin."
+  ],
+  "8f677c2868a57553": [
+    "Führe",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "auf dem ausgewählten Server aus und scanne dann erneut."
+  ],
+  "73c4774f4deab2f1": "Token abrufen"
 }

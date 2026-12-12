@@ -170,6 +170,16 @@ function bindProviderContext(
         context: input.context ?? context,
       });
     }),
+    ...(provider.submitCommitForReview === undefined
+      ? {}
+      : {
+          submitCommitForReview: Effect.fnUntraced(function* (input) {
+            return yield* provider.submitCommitForReview!({
+              ...input,
+              context: input.context ?? context,
+            });
+          }),
+        }),
     ...(provider.privateChangeRequestRemote === undefined
       ? {}
       : {

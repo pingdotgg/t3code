@@ -15942,7 +15942,16 @@
   "e05df18a60c4310e": "Política compartida",
   "1a242d5421628927": "Controla si el trabajo en segundo plano puede ejecutarse cuando vence un intervalo suscrito.",
   "77fdf9a4e5c0285d": "Actualiza en segundo plano el estado de las ramas remotas.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "segundo", "other": "segundos" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "segundo",
+        "other": "segundos"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervalo de estado de los proveedores",
   "bae66b38e31db722": "Actualiza la disponibilidad, las versiones y el estado de autenticación de los proveedores. Las actualizaciones del catálogo de modelos siguen a las comprobaciones de actualización de proveedores.",
   "4105164e21ea3baf": "Monitor de energía del host",
@@ -23421,5 +23430,34 @@
   "020d18c320e5dd3f": "Bajar",
   "f706aecb14cff5d5": ["Entrada: ", ["tokens"], ", ", ["cached"], " en caché"],
   "4dfea773d58f15a8": ["Entrada: ", ["tokens"]],
-  "a9de1f058a7e1f55": ["Salida: ", ["tokens"]]
+  "a9de1f058a7e1f55": ["Salida: ", ["tokens"]],
+  "67a10643fda05f80": [
+    "Ejecuta ",
+    ["command"],
+    " en el servidor seleccionado y vuelve a escanear."
+  ],
+  "f7452fe9b7c8f6ec": "El listado de pull requests no está disponible aquí",
+  "9be213ce7e4f189f": [
+    "La integración del host para ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " aún no lista pull requests. Los pull requests vinculados a ramas o hilos siguen funcionando."
+  ],
+  "8f677c2868a57553": [
+    "Ejecuta",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "en el servidor seleccionado y vuelve a escanear."
+  ],
+  "73c4774f4deab2f1": "Obtener token"
 }

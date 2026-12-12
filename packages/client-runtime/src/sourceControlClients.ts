@@ -1,9 +1,16 @@
-import { builtInSourceControlDefinitions } from "@t3tools/source-control-definitions/registry";
 import {
+  builtInSourceControlDefinitions,
+  builtInSourceControlOrder,
+} from "@t3tools/source-control-definitions/registry";
+import {
+  fromClientSourceControlDefinition,
   HostCredentialSettings,
+  makeSourceControlDefinitionRegistry,
   readSourceControlHostSettings,
   type SourceControlAppSignIn,
+  type SourceControlClientDefinition,
   type SourceControlDefinition,
+  type SourceControlDefinitionRegistry,
 } from "@t3tools/source-control-core/shared/definition";
 import type {
   ServerSettings,
@@ -16,9 +23,11 @@ import * as Schema from "effect/Schema";
 import { mFallback, msg, type M } from "gt-i18n";
 
 import { sourceControlInstallHintText } from "./contractLabels.ts";
+import { sameData } from "./state/sameData.ts";
 
 export {
   isMonochromeSourceControlIcon,
+  isSafeHttpUrl,
   UNKNOWN_SOURCE_CONTROL_CLIENT,
   type ChangeRequestLink,
   type ChangeRequestTerminology,
@@ -27,12 +36,100 @@ export {
   type ParsedChangeRequestUrl,
   type ReferenceAutolink,
   type SourceControlAppSignIn,
+  type SourceControlChangeRequestUrlPattern,
+  type SourceControlClientDefinition,
+  type SourceControlCliSignIn,
   type SourceControlDefinition,
   type SourceControlHostCredentials,
   type SourceControlIcon,
 } from "@t3tools/source-control-core/shared/definition";
 
-export const sourceControlClients = builtInSourceControlDefinitions;
+let clientRegistry: SourceControlDefinitionRegistry = builtInSourceControlDefinitions;
+let clientRevision = 0;
+const pluginsByEnvironment = new Map<string, ReadonlyArray<SourceControlClientDefinition>>();
+const listeners = new Set<() => void>();
+
+function rebuildClientRegistry() {
+  const installed: Array<SourceControlDefinition> = [];
+  const seenKinds = new Set<string>();
+  for (const definitions of pluginsByEnvironment.values()) {
+    for (const data of definitions) {
+      if (seenKinds.has(data.kind)) continue;
+      seenKinds.add(data.kind);
+      installed.push(fromClientSourceControlDefinition(data));
+    }
+  }
+  if (installed.length === 0) {
+    clientRegistry = builtInSourceControlDefinitions;
+  } else {
+    const installedKinds = installed.map(({ kind }) => kind);
+    clientRegistry = makeSourceControlDefinitionRegistry(
+      [...builtInSourceControlDefinitions.definitions, ...installed],
+      {
+        claimChangeRequestUrlsFirst: [
+          ...installedKinds,
+          ...builtInSourceControlOrder.claimChangeRequestUrlsFirst,
+        ],
+        recognizeRemotesIn: [...installedKinds, ...builtInSourceControlOrder.recognizeRemotesIn],
+      },
+    );
+  }
+  clientRevision += 1;
+  for (const listener of listeners) {
+    listener();
+  }
+}
+
+/**
+ * Bundled hosts plus pure-data plugin definitions received from connected servers. Read on use
+ * rather than capturing at import time so dynamically loaded server plugins appear live.
+ */
+export const sourceControlClients: SourceControlDefinitionRegistry = new Proxy(
+  builtInSourceControlDefinitions,
+  {
+    get: (_, key) => Reflect.get(clientRegistry, key),
+  },
+);
+
+export function subscribeSourceControlClients(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+export function getSourceControlClientsRevision(): number {
+  return clientRevision;
+}
+
+/**
+ * Registers or updates the installed plugin definitions reported by `environmentId`.
+ * Built-in kinds and `"unknown"` are ignored so plugins cannot shadow bundled hosts.
+ */
+export function syncEnvironmentSourceControlPlugins(
+  environmentId: string,
+  plugins: ReadonlyArray<SourceControlClientDefinition> | undefined,
+): void {
+  const valid = (plugins ?? []).filter(
+    (plugin) =>
+      plugin.kind !== "unknown" && builtInSourceControlDefinitions.find(plugin.kind) === undefined,
+  );
+  if (valid.length === 0) {
+    if (!pluginsByEnvironment.has(environmentId)) return;
+    pluginsByEnvironment.delete(environmentId);
+    rebuildClientRegistry();
+    return;
+  }
+  const previous = pluginsByEnvironment.get(environmentId);
+  if (previous !== undefined && sameData(previous, valid)) return;
+  pluginsByEnvironment.set(environmentId, valid);
+  rebuildClientRegistry();
+}
+
+export function removeEnvironmentSourceControlPlugins(environmentId: string): void {
+  if (!pluginsByEnvironment.delete(environmentId)) return;
+  rebuildClientRegistry();
+}
 
 /** The saved per-hostname accounts and tokens of a host whose definition has `credentials`. */
 export function readHostCredentialSettings(
@@ -95,9 +192,15 @@ export function sourceControlProviderSummary(
     return resolve(msg("Authenticated"));
   }
   if (auth.status === "unauthenticated") {
-    if (!item.executable) return resolve(msg`Available. ${{ hint: installHint }}`);
     if (auth.accounts?.some((entry) => entry.authenticated))
       return detail ?? resolve(msg`Every ${{ provider: item.label }} host is turned off.`);
+    const cliSignIn = sourceControlClients.find(item.kind)?.cliSignIn;
+    if (cliSignIn !== undefined) {
+      return resolve(
+        msg`Run ${{ command: cliSignIn.command }} on the selected server, then rescan.`,
+      );
+    }
+    if (!item.executable) return resolve(msg`Available. ${{ hint: installHint }}`);
     return resolve(
       msg`Not authenticated on this server. Sign in with the ${{ tool: item.executable }} tool on the server host, or save a token here.`,
     );

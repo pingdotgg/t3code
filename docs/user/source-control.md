@@ -100,7 +100,7 @@ Every host T3 Code supports is a source control plugin. The hosts above ship wit
 
 Put each plugin in its own directory under `~/.t3/plugins/source-control/` (or `<T3CODE_HOME>/plugins/source-control/` for a custom server home). Name the directory after the plugin's kind, and put a `plugin.mjs` file in it. Its default export is a function that receives T3 Code's plugin API, `t3`, and returns the plugin. Install only code you trust: it runs inside the server with the server account's permissions.
 
-This `review-hub/plugin.mjs` recognizes remotes on `git.example.com` and looks up the review for the current branch's commit from an internal service:
+This `review-hub/plugin.mjs` recognizes remotes on `git.example.com`, matches review URLs, and looks up the review for the current branch's commit from an internal service:
 
 ```js
 export default (t3) => {
@@ -112,6 +112,15 @@ export default (t3) => {
     kind,
     label,
     pickerLabel: label,
+    publicHost: "git.example.com",
+    changeRequestUrlPatterns: [
+      {
+        host: "reviews.example.com",
+        repositoryHost: "git.example.com",
+        path: "/c/{repository}/+/{number}",
+      },
+    ],
+    changeRequestUrlTemplate: "https://reviews.example.com/c/{repository}/+/{number}",
     recognizeRemote: (remote) =>
       remote.host === "git.example.com"
         ? { kind, name: label, baseUrl: "https://git.example.com" }
@@ -180,6 +189,10 @@ export default (t3) => {
 };
 ```
 
-`unsupportedProvider` answers every operation the plugin does not implement, so this one only reads reviews. Plugins have the same interface as the hosts T3 Code ships with, whose [source](https://github.com/pingdotgg/t3code/tree/main/source-control-plugins) shows how to create reviews, check them out, and more. Plugins cannot add host settings yet, so configure credentials on the server, for example in environment variables.
+`unsupportedProvider` answers every operation the plugin does not implement, so this one only reads reviews. The server shares each plugin's metadata (`label`, `icon`, `changeRequest`, `publicHost`, `cliSignIn`, `changeRequestUrlPatterns`, `changeRequestUrlTemplate`) with connected web, desktop, and mobile clients so icons, labels, sign-in instructions, and review links work without rebuilding clients.
+
+- **Pull requests page**: Setting `pullRequests: null` tells clients that the host does not list reviews on the **Pull requests** page while branch and linked reviews continue to work. Implement `pullRequests` (using `t3.PullRequestProvider` and `t3.PullRequestChecks`) to populate the page, returning `checksState` from `list` or deferred `listChangeRequestStats`.
+- **Review-ref hosts**: For Gerrit-style hosts that open reviews by pushing directly to a ref such as `refs/for/<base>` instead of a branch, implement `submitCommitForReview` on `sourceControl` (passing `pushes: true` to `git.execute` when pushing).
+- **Credentials and examples**: Plugins share the same interface as the hosts T3 Code ships with, whose [source](https://github.com/pingdotgg/t3code/tree/main/source-control-plugins) shows how to create reviews, check them out, and more. Plugins cannot add custom host settings yet, so configure credentials on the server (for example in environment variables or a host CLI; set `cliSignIn` on `definition` to show the login command and token URL in Settings).
 
 Restart the server to load the plugin. It appears in **Settings → Source control & issues** on every connected client, and checkouts whose remote it recognizes show their reviews. A plugin that fails to load is skipped and logged. To uninstall, remove its directory and restart the server.

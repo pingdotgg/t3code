@@ -21,6 +21,7 @@ import {
   pullRequestStatsBatches,
   pullRequestStatsKeysToRequest,
   mergePullRequestDiffStats,
+  withDiffStat,
   partitionPullRequestsWithPriority,
   pullRequestAuthorChoices,
   rankPullRequestMatches,
@@ -92,6 +93,29 @@ describe("visible pull request line-count targets", () => {
     expect(pullRequestStatsBatches(entriesByKey, keys)[0]?.input.refs).toEqual([
       { projectId: "project-1", host: "github.com", repository: "pingdotgg/t3code", number: 2 },
     ]);
+  });
+
+  it("applies deferred checksState even when additions and deletions are zero", () => {
+    const row = entry({ additions: 0, deletions: 0, number: 5 });
+    const stats = mergePullRequestDiffStats(new Map(), [
+      {
+        environmentId: ENV_1,
+        projectId: "project-1",
+        repository: "pingdotgg/t3code",
+        number: 5,
+        additions: 0,
+        deletions: 0,
+        checksState: "failing",
+      },
+    ]);
+    expect(withDiffStat(row, stats)).toMatchObject({
+      additions: 0,
+      deletions: 0,
+      checksState: "failing",
+    });
+
+    const alreadyChecked = entry({ additions: 3, deletions: 1, number: 5, checksState: "passing" });
+    expect(withDiffStat(alreadyChecked, stats)).toBe(alreadyChecked);
   });
 });
 
@@ -335,6 +359,35 @@ describe("merging the environments' own listings", () => {
       [ENV_1]: { "github.com acme/first": "cursor-1", "github.com acme/second": "cursor-2" },
     });
     expect(merged?.truncatedEnvironments).toEqual([ENV_1]);
+  });
+
+  it("preserves listsPullRequests: false only when every environment reports it for that host", () => {
+    const unsupported = {
+      host: "git.example.test",
+      kind: SourceControlProviderKind.make("review-hub"),
+      searchesOnHost: false,
+      listsPullRequests: false,
+      projectCount: 1,
+      configured: false,
+      detail: null,
+    };
+    const allUnsupported = mergePullRequestLists([
+      [ENV_1, answer({ providers: [unsupported] })],
+      [ENV_2, answer({ providers: [unsupported] })],
+    ]);
+    expect(allUnsupported?.providers[0]?.listsPullRequests).toBe(false);
+
+    const { listsPullRequests: _omitted, ...supported } = unsupported;
+    const supportedOnSecond = mergePullRequestLists([
+      [ENV_1, answer({ providers: [unsupported] })],
+      [
+        ENV_2,
+        answer({
+          providers: [{ ...supported, configured: true }],
+        }),
+      ],
+    ]);
+    expect(supportedOnSecond?.providers[0]?.listsPullRequests).toBeUndefined();
   });
 });
 

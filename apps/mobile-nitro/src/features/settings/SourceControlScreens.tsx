@@ -12,11 +12,14 @@ import {
 } from "@t3tools/client-runtime/state/issue-trackers";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
+  getSourceControlClientsRevision,
+  isSafeHttpUrl,
   readHostCredentialSettings,
   sourceControlClients,
   sourceControlHostSettingsFields,
   sourceControlProviderReady,
   sourceControlProviderSummary,
+  subscribeSourceControlClients,
   type SourceControlAppSignIn,
   type SourceControlDefinition,
   type SourceControlHostCredentials,
@@ -33,7 +36,7 @@ import {
 import * as Option from "effect/Option";
 import { AsyncResult, type Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
-import { type ReactNode, useRef, useState } from "react";
+import { type ReactNode, useRef, useState, useSyncExternalStore } from "react";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import { Image, Text, TextInput, View } from "nitro-ui-renderer";
@@ -289,6 +292,7 @@ function EnvironmentProviders(props: {
   readonly target: SettingsTarget;
   readonly canWrite: boolean;
 }) {
+  useSyncExternalStore(subscribeSourceControlClients, getSourceControlClientsRevision);
   const navigation = useNavigation<Navigation>();
   const m = useMessages();
   const { environmentId } = props.target;
@@ -341,7 +345,13 @@ function EnvironmentProviders(props: {
                     onPress: () =>
                       navigation.push("SourceControlProvider", { environmentId, kind: item.kind }),
                   }
-                : {})}
+                : item.auth.status === "unauthenticated" &&
+                    definition?.cliSignIn?.tokenUrl &&
+                    isSafeHttpUrl(definition.cliSignIn.tokenUrl)
+                  ? {
+                      onPress: () => void openUrl(definition.cliSignIn!.tokenUrl!),
+                    }
+                  : {})}
               toggle={{
                 value: isSourceControlProviderOffered(offered, item.kind),
                 disabled,
