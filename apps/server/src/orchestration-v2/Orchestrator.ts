@@ -974,6 +974,23 @@ function mayStartSubagentFollowup(
   );
 }
 
+/** Recovery resumes a limited run only on its own instance, so leaving it switches an armed resume off. */
+function withModelSelection(
+  thread: OrchestrationV2AppThread,
+  modelSelection: ModelSelection,
+  now: DateTime.Utc,
+): OrchestrationV2AppThread {
+  return {
+    ...thread,
+    providerInstanceId: modelSelection.instanceId,
+    modelSelection,
+    ...(thread.limitRecovery?.autoResume && thread.providerInstanceId !== modelSelection.instanceId
+      ? { limitRecovery: { ...thread.limitRecovery, autoResume: false } }
+      : {}),
+    updatedAt: now,
+  };
+}
+
 /** Waiting runs only drain post-terminal output; their agent turn is over and still needs a wake. */
 function isLiveRun(run: OrchestrationV2Run): boolean {
   return run.status === "preparing" || run.status === "starting" || run.status === "running";
@@ -3508,12 +3525,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   threadId,
                   providerInstanceId: queuedRun.providerInstanceId,
                   occurredAt: now,
-                  payload: {
-                    ...projection.thread,
-                    providerInstanceId: queuedRun.providerInstanceId,
-                    modelSelection: queuedRun.modelSelection,
-                    updatedAt: now,
-                  },
+                  payload: withModelSelection(projection.thread, queuedRun.modelSelection, now),
                 },
               ]
             : []),
@@ -5419,6 +5431,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: "The provider limit changed before recovery could be configured.",
         });
       }
+      if (
+        command.limitRecovery.autoResume === true &&
+        run.providerInstanceId !== thread.providerInstanceId
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause:
+            "This thread resumes only on the provider that hit the limit. Switch back to it first.",
+        });
+      }
     }
     let restoredUnsettledAt: DateTime.Utc | null | undefined;
     if (command.type === "thread.unsettle" && command.restoreUnsettledAt !== undefined) {
@@ -6132,12 +6155,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return { ...thread, interactionMode: command.interactionMode, updatedAt: now };
         case "thread.model-selection.set":
         case "provider.switch":
-          return {
-            ...thread,
-            providerInstanceId: command.modelSelection.instanceId,
-            modelSelection: command.modelSelection,
-            updatedAt: now,
-          };
+          return withModelSelection(thread, command.modelSelection, now);
       }
     })();
     if (command.type === "thread.pull-request-watch.checks-reopen") {
@@ -7463,12 +7481,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           threadId: input.command.threadId,
           providerInstanceId: input.modelSelection.instanceId,
           occurredAt: now,
-          payload: {
-            ...input.projection.thread,
-            providerInstanceId: input.modelSelection.instanceId,
-            modelSelection: input.modelSelection,
-            updatedAt: now,
-          },
+          payload: withModelSelection(input.projection.thread, input.modelSelection, now),
         });
       }
       // User steers unblock a waiting `request_secret` call; background wakes and scheduled runs leave the card open.
@@ -7814,12 +7827,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         threadId: input.command.threadId,
         providerInstanceId: input.modelSelection.instanceId,
         occurredAt: now,
-        payload: {
-          ...input.projection.thread,
-          providerInstanceId: input.modelSelection.instanceId,
-          modelSelection: input.modelSelection,
-          updatedAt: now,
-        },
+        payload: withModelSelection(input.projection.thread, input.modelSelection, now),
       });
     }
     if (requiresProviderThreadHandoff || requiresProviderSessionRestart) {
@@ -9329,12 +9337,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         threadId: command.threadId,
         providerInstanceId: modelSelection.instanceId,
         occurredAt: now,
-        payload: {
-          ...projection.thread,
-          providerInstanceId: modelSelection.instanceId,
-          modelSelection,
-          updatedAt: now,
-        },
+        payload: withModelSelection(projection.thread, modelSelection, now),
       });
     }
     if (

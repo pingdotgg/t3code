@@ -5101,6 +5101,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
     "archive",
     "stop",
     "manual-snooze",
+    "instance-switch",
     "auto-settle",
     "auto-settle-disabled",
   ] as const)("guards a scheduled usage-limit continuation against %s", (scenario) =>
@@ -5328,6 +5329,40 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           commandId: CommandId.make(`recovery:stop:${scenario}`),
           threadId,
         });
+      }
+      if (scenario === "instance-switch") {
+        yield* orchestrator.dispatch({
+          type: "thread.model-selection.set",
+          commandId: CommandId.make(`recovery:switch:${scenario}`),
+          threadId,
+          modelSelection: { instanceId: alternateInstanceId, model: "gpt-5.5" },
+        });
+        assert.deepInclude((yield* orchestrator.getThreadProjection(threadId)).thread, {
+          providerInstanceId: alternateInstanceId,
+          limitRecovery: { ...armedShell.limitRecovery!, autoResume: false },
+        });
+        const error = yield* orchestrator
+          .dispatch({
+            type: "thread.metadata.update",
+            commandId: CommandId.make(`recovery:rearm:${scenario}`),
+            threadId,
+            limitRecovery: { runId: run.id, resetAt, autoResume: true },
+          })
+          .pipe(Effect.flip);
+        assert(error._tag === "OrchestratorDispatchError");
+        assert.equal(
+          error.cause,
+          "This thread resumes only on the provider that hit the limit. Switch back to it first.",
+        );
+        yield* orchestrator.dispatch({
+          type: "thread.model-selection.set",
+          commandId: CommandId.make(`recovery:switch-back:${scenario}`),
+          threadId,
+          modelSelection,
+        });
+        assert.isFalse(
+          (yield* orchestrator.getThreadProjection(threadId)).thread.limitRecovery?.autoResume,
+        );
       }
       const before = yield* orchestrator.getThreadProjection(threadId);
       yield* orchestrator.dispatch(resume!);
