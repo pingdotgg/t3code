@@ -12,6 +12,7 @@ import * as Option from "effect/Option";
 
 import {
   emptyTelemetryCounters,
+  MAX_DELTA_INTERVAL_MS,
   mergeProcesses,
   processIdentityKey,
   type ProcessState,
@@ -51,6 +52,7 @@ export interface BuildResourceTelemetryHistoryInput {
   readonly readAt: DateTime.Utc;
   readonly windowMs: number;
   readonly bucketMs: number;
+  readonly sinceTimestamp?: number | undefined;
   readonly sampleIntervalMs: number;
   readonly serverPid: number;
   readonly sidecarPid: Option.Option<number>;
@@ -62,6 +64,10 @@ export interface BuildResourceTelemetryHistoryInput {
 export type ResourceTelemetryHistoryWithLegacyBuckets = ResourceTelemetryHistory & {
   readonly legacyBackendBuckets?: ReadonlyArray<ResourceTelemetryHistoryBucket>;
 };
+
+function alignedBucketStart(ms: number, bucketMs: number): number {
+  return Math.floor(ms / bucketMs) * bucketMs;
+}
 
 function summarizeProcesses(
   samples: ReadonlyArray<ProcessSample>,
@@ -114,13 +120,15 @@ function buildBuckets(input: {
   readonly nowMs: number;
   readonly windowMs: number;
   readonly bucketMs: number;
+  readonly startMs: number;
 }): ReadonlyArray<ResourceTelemetryHistoryBucket> {
-  const windowStartMs = input.nowMs - input.windowMs;
   const buckets: ResourceTelemetryHistoryBucket[] = [];
   // Samples arrive sorted by sampledAtMs, so one cursor walks them across all buckets.
   let index = 0;
-  for (let startedAtMs = windowStartMs; startedAtMs < input.nowMs; startedAtMs += input.bucketMs) {
-    const endedAtMs = Math.min(input.nowMs, startedAtMs + input.bucketMs);
+  let startedAtMs = input.startMs;
+  while (startedAtMs < input.nowMs) {
+    const nextGridMs = alignedBucketStart(startedAtMs, input.bucketMs) + input.bucketMs;
+    const endedAtMs = Math.min(input.nowMs, nextGridMs);
     const isLastBucket = endedAtMs === input.nowMs;
     while (index < input.samples.length && input.samples[index]!.sampledAtMs < startedAtMs) {
       index += 1;
@@ -156,6 +164,7 @@ function buildBuckets(input: {
       ioWriteBytes,
       maxProcessCount: count === 0 ? 0 : maxProcessCount,
     });
+    startedAtMs = endedAtMs;
   }
   return buckets;
 }
@@ -186,6 +195,27 @@ export function buildResourceTelemetryHistory(
   const previous = new Map<string, ProcessState>();
   const counters = emptyTelemetryCounters();
   let previousSnapshotAtMs: number | undefined;
+  const earliestSnapshotMs = snapshots[0]?.sampledAtUnixMs;
+  const latestSnapshotMs = snapshots[snapshots.length - 1]?.sampledAtUnixMs;
+  // Native history sequences are contiguous unless samples were pruned (e.g. clock rollback).
+  const hasSnapshotContinuity =
+    snapshotsInWindow.length > 0 &&
+    snapshots.every(
+      (snapshot, index) => index === 0 || snapshot.sequence === snapshots[index - 1]!.sequence + 1,
+    );
+  // Snapshots omitting externalProcesses fall back to the current desktop snapshot, so historical
+  // classification can change across reads without advancing sinceTimestamp.
+  const hasExplicitExternalProcesses = snapshots.every(
+    (snapshot) => snapshot.externalProcesses !== undefined,
+  );
+  const baselineHorizonMs = earliestSnapshotMs ?? windowStartMs;
+  const uncoveredPrefixEndSlotMs =
+    precedingSnapshot === undefined && earliestSnapshotMs !== undefined
+      ? alignedBucketStart(earliestSnapshotMs, bucketMs)
+      : undefined;
+  const latestSnapshotSlotMs =
+    latestSnapshotMs !== undefined ? alignedBucketStart(latestSnapshotMs, bucketMs) : undefined;
+  const recomputedSlotStarts = new Set<number>([alignedBucketStart(windowStartMs, bucketMs)]);
 
   for (const snapshot of snapshots) {
     const deltaWindowFraction =
@@ -221,6 +251,28 @@ export function buildResourceTelemetryHistory(
         process.startTimeMs === undefined ? [] : [[process.pid, process.startTimeMs] as const],
       ),
     );
+    const inWindow = snapshot.sampledAtUnixMs >= windowStartMs;
+    if (inWindow) {
+      const slotMs = alignedBucketStart(snapshot.sampledAtUnixMs, bucketMs);
+      if (deltaWindowFraction < 1) {
+        recomputedSlotStarts.add(slotMs);
+      } else {
+        for (const process of snapshot.processes) {
+          const identityKey = processIdentityKey(process.pid, process.startTimeMs);
+          const previousState = previous.get(identityKey);
+          if (
+            (previousState === undefined &&
+              snapshot.sampledAtUnixMs - baselineHorizonMs <= MAX_DELTA_INTERVAL_MS) ||
+            (electronRootPids.has(process.pid) &&
+              !electronRootStartTimes.has(process.pid) &&
+              previousState?.process.category !== "electron-main")
+          ) {
+            recomputedSlotStarts.add(slotMs);
+            break;
+          }
+        }
+      }
+    }
     const merged = mergeProcesses({
       serverPid: input.serverPid,
       sidecarPid: input.sidecarPid,
@@ -238,7 +290,7 @@ export function buildResourceTelemetryHistory(
     for (const [identityKey, state] of merged.previous) {
       previous.set(identityKey, state);
     }
-    if (snapshot.sampledAtUnixMs < windowStartMs) {
+    if (!inWindow) {
       continue;
     }
     const deltas =
@@ -290,20 +342,56 @@ export function buildResourceTelemetryHistory(
     }
   }
 
+  const incrementalRequested =
+    input.sinceTimestamp !== undefined &&
+    input.sinceTimestamp >= windowStartMs &&
+    input.sinceTimestamp <= readAtMs;
+  const tailStartMs = incrementalRequested
+    ? Math.max(windowStartMs, alignedBucketStart(input.sinceTimestamp!, bucketMs))
+    : windowStartMs;
+  const fullBuckets = buildBuckets({
+    samples: aggregateSamples,
+    nowMs: readAtMs,
+    windowMs,
+    bucketMs,
+    startMs: windowStartMs,
+  });
+  const fullLegacyBackendBuckets = buildBuckets({
+    samples: legacyBackendAggregateSamples,
+    nowMs: readAtMs,
+    windowMs,
+    bucketMs,
+    startMs: windowStartMs,
+  });
+  const sliceIncremental = (buckets: ReadonlyArray<ResourceTelemetryHistoryBucket>) =>
+    buckets.filter((bucket) => {
+      const startedAtMs = DateTime.toEpochMillis(bucket.startedAt);
+      const slotMs = alignedBucketStart(startedAtMs, bucketMs);
+      return (
+        (uncoveredPrefixEndSlotMs !== undefined && slotMs <= uncoveredPrefixEndSlotMs) ||
+        (latestSnapshotSlotMs !== undefined && slotMs >= latestSnapshotSlotMs) ||
+        recomputedSlotStarts.has(slotMs) ||
+        startedAtMs >= tailStartMs
+      );
+    });
+  const canSliceIncremental =
+    incrementalRequested && hasSnapshotContinuity && hasExplicitExternalProcesses;
+  const slicedBuckets = canSliceIncremental ? sliceIncremental(fullBuckets) : fullBuckets;
+  const isIncremental = canSliceIncremental && slicedBuckets.length < fullBuckets.length;
+  const slicedLegacyBackendBuckets = isIncremental
+    ? sliceIncremental(fullLegacyBackendBuckets)
+    : fullLegacyBackendBuckets;
+
   return {
     readAt: input.readAt,
     windowMs,
     bucketMs,
     sampleIntervalMs: input.sampleIntervalMs,
     retainedSampleCount: aggregateSamples.length + processSamples.length,
-    buckets: buildBuckets({ samples: aggregateSamples, nowMs: readAtMs, windowMs, bucketMs }),
-    legacyBackendBuckets: buildBuckets({
-      samples: legacyBackendAggregateSamples,
-      nowMs: readAtMs,
-      windowMs,
-      bucketMs,
-    }),
+    buckets: isIncremental ? slicedBuckets : fullBuckets,
+    legacyBackendBuckets: slicedLegacyBackendBuckets,
     topProcesses: summarizeProcesses(processSamples),
     health: input.health,
+    ...(isIncremental ? { incremental: true } : {}),
   };
 }

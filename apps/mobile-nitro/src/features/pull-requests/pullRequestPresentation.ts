@@ -29,13 +29,13 @@ export type Tone = "success" | "merged" | "danger" | "warning" | "muted";
 export function toneColor(theme: Theme, tone: Tone): string {
   switch (tone) {
     case "success":
-      return theme.done;
+      return theme.online;
     case "merged":
       return theme.merged;
     case "danger":
       return theme.danger;
     case "warning":
-      return theme.warning;
+      return theme.warningForeground;
     case "muted":
       return theme.secondary;
   }

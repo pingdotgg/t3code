@@ -217,3 +217,36 @@ it.effect(
       expect(named).toEqual(["t3 CLI"]);
     }),
 );
+
+it.effect("a paged list asks for one run more than its limit to say whether more follow", () =>
+  Effect.gen(function* () {
+    const asked: Array<unknown> = [];
+    const runs = ["r1", "r2", "r3"].map((runId) => ({
+      runId,
+      workflow: "review",
+      version: 1,
+      title: runId,
+      status: "completed" as const,
+      detail: null,
+      result: null,
+      pauses: 0,
+      retired: false,
+      resumesAt: null,
+      parentRunId: null,
+      parentStep: null,
+      startedAt: "2026-11-20T00:00:00.000Z",
+      updatedAt: "2026-11-20T00:00:00.000Z",
+      endedAt: "2026-11-20T00:00:00.000Z",
+    }));
+    const workflows = {
+      list: (filter?: { readonly limit?: number }) =>
+        Effect.sync(() => (asked.push(filter), runs.slice(0, filter?.limit))),
+    };
+    const listed = (input: Record<string, unknown>) =>
+      call({ action: "list", ...input }).pipe(Effect.provide(handlersWith(workflows)));
+    expect(yield* listed({ limit: 2 })).toEqual({ runs: runs.slice(0, 2), more: true });
+    expect(yield* listed({ limit: 3, before: "r0" })).toEqual({ runs, more: false });
+    expect(yield* listed({})).toEqual({ runs });
+    expect(asked).toEqual([{ limit: 3 }, { limit: 4, before: "r0" }, {}]);
+  }),
+);

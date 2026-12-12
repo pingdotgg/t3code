@@ -48,6 +48,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentSessionId } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { textDirection } from "../../textDirection";
 import { formatRelativeTimeLabel } from "../../timestampFormat";
 import ChatMarkdown from "../ChatMarkdown";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
@@ -226,7 +227,7 @@ const AnswerDrafts = createContext<{
 export function WorkflowRunFeed({
   environmentId,
   node,
-  parent,
+  parent: listedParent,
   shownTab,
   onSelect,
   onOpenThread,
@@ -269,6 +270,13 @@ export function WorkflowRunFeed({
   const detail = useEnvironmentQuery(
     serverEnvironment.workflowRun({ environmentId, input: { runId: run.runId } }),
   );
+  const parentId = listedParent === null ? run.parentRunId : null;
+  const parentDetail = useEnvironmentQuery(
+    parentId === null
+      ? null
+      : serverEnvironment.workflowRun({ environmentId, input: { runId: parentId } }),
+  );
+  const parent = listedParent ?? parentDetail.data?.run ?? null;
   const canResume = useAtomValue(serverEnvironment.resumeWorkflowRun.permissionAtom(environmentId));
   const canCancel = useAtomValue(serverEnvironment.cancelWorkflowRun.permissionAtom(environmentId));
   const resume = useAtomCommand(serverEnvironment.resumeWorkflowRun, { label: "workflow resume" });
@@ -521,7 +529,9 @@ export function WorkflowRunFeed({
             </button>
           )}
           <div className="flex items-center gap-2">
-            <h2 className="min-w-0 flex-1 text-base font-semibold break-words">{run.title}</h2>
+            <h2 className="min-w-0 flex-1 text-base font-semibold break-words">
+              <bdi dir={textDirection(run.title)}>{run.title}</bdi>
+            </h2>
             <WorkflowStateWord node={node} />
             {ended ? null : (
               <Button
@@ -1875,7 +1885,7 @@ function WorkflowPauseCard({
     : !Number.isFinite(resumes)
       ? gt`waits for you to resume it`
       : resumes > nowMs
-        ? gt`tries again by itself in ${{ duration: formatDuration(resumes - nowMs, m) }}`
+        ? gt`tries again by itself in ${{ duration: formatDuration(wholeSeconds(resumes - nowMs), m) }}`
         : gt`about to try again by itself`;
   return (
     <FeedCard tone="failed" label={gt`Why it paused`} reveal>

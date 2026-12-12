@@ -1,4 +1,5 @@
 import {
+  IssueOperationError,
   threadIssueKeysEqual,
   type IssueDetail,
   type IssueRef,
@@ -270,10 +271,16 @@ const make = Effect.gen(function* () {
     link_issue: writesThread((input) =>
       Effect.gen(function* () {
         const thread = yield* requireThread(input.threadId);
-        const target: ResolvedTarget = yield* resolveTarget({
-          ...input,
-          projectId: input.projectId ?? thread.projectId,
-        });
+        const projectId = input.projectId ?? thread.projectId;
+        const target: ResolvedTarget = yield* resolveTarget({ ...input, projectId });
+        // A project that only lent its tracker to read the issue does not own the link: the
+        // asked-for project's issues would never show it.
+        if (!target.writable && target.projectId !== projectId) {
+          return yield* new IssueOperationError({
+            operation: "link",
+            detail: `Project ${projectId} has no ${target.host} issue tracker for ${target.scope}.`,
+          });
+        }
         // Reading the issue proves it exists and names it for the thread's row.
         const issue = target.issue ?? (yield* issues.linkMetadata(refOf(target)));
         const url = target.url ?? issue.url;

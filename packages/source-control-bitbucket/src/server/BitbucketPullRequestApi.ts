@@ -883,7 +883,7 @@ export const make = Effect.gen(function* () {
             yield* bitbucket.request({
               method: "POST",
               url: `${pullRequest}/comments`,
-              // @effect-diagnostics-next-line globalJsonInEffect:off
+              // oxlint-disable-next-line effecttsgo/global-json-in-effect -- serializes a fixed literal request body from an already typed string
               body: JSON.stringify({ content: { raw: input.body } }),
             });
           }

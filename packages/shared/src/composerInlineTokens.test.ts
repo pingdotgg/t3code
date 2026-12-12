@@ -4,6 +4,7 @@ import {
   collectComposerInlineTokens as collectWithoutMath,
   type CollectComposerInlineTokensOptions,
   composerFileLinksToPlainText,
+  composerMathRanges,
   restoreTrailingTokenSpace,
 } from "./composerInlineTokens.ts";
 import { markdownMathRanges } from "./markdownMath.ts";
@@ -49,6 +50,33 @@ describe("collectComposerInlineTokens", () => {
     expect(collectComposerInlineTokens("Budget is $20k tomorrow")).toEqual([]);
     expect(collectComposerInlineTokens("Cost is $100M total")).toEqual([]);
     expect(collectComposerInlineTokens("Limit is $1e6 here")).toEqual([]);
+    expect(collectComposerInlineTokens("Raised $40mn and €40mn, then £1bn and $3tn now")).toEqual(
+      [],
+    );
+    expect(collectComposerInlineTokens("Budget is $50-100k, or $5k-10k now")).toEqual([]);
+    // A stashed or recalled prompt ending in a price range comes back without a stray space.
+    expect(restoreTrailingTokenSpace("Budget is $50-100k", collectComposerInlineTokens)).toBe(
+      "Budget is $50-100k",
+    );
+  });
+
+  it("reads skills after full-width punctuation or spaces as skills, not as a formula", () => {
+    const sources = (text: string) => collectComposerInlineTokens(text).map(({ source }) => source);
+    expect(sources("请用 $review，$council ")).toEqual(["$review", "$council"]);
+    expect(sources("请用（$review）和（$council） ")).toEqual(["$review", "$council"]);
+    expect(sources("预算$100，$review ")).toEqual(["$review"]);
+    expect(sources("请用 $review\u3000$council ")).toEqual(["$review", "$council"]);
+    const formulas = composerMathRanges(
+      "   （$a + b$）和（$c + d$），$x$，$y$，$（¥z）$",
+      markdownMathRanges,
+    );
+    expect(formulas.map(({ source }) => source)).toEqual([
+      "$a + b$",
+      "$c + d$",
+      "$x$",
+      "$y$",
+      "$（¥z）$",
+    ]);
   });
 
   it("does not convert incomplete trailing tokens", () => {
@@ -93,6 +121,201 @@ describe("collectComposerInlineTokens", () => {
           end: source.length,
         },
       ]);
+    },
+  );
+
+  it("drops trailing sentence punctuation from unquoted file mentions", () => {
+    expect(collectComposerInlineTokens("Read @AGENTS.md. Thanks")).toEqual([
+      {
+        type: "mention",
+        value: "AGENTS.md",
+        source: "@AGENTS.md",
+        start: 5,
+        end: 15,
+      },
+    ]);
+    expect(collectComposerInlineTokens("see @AGENTS.md, please")).toEqual([
+      {
+        type: "mention",
+        value: "AGENTS.md",
+        source: "@AGENTS.md",
+        start: 4,
+        end: 14,
+      },
+    ]);
+    expect(collectComposerInlineTokens("(see @AGENTS.md). Next")).toEqual([
+      {
+        type: "mention",
+        value: "AGENTS.md",
+        source: "@AGENTS.md",
+        start: 5,
+        end: 15,
+      },
+    ]);
+    expect(collectComposerInlineTokens("Check @dir/file(1). Next")).toEqual([
+      {
+        type: "mention",
+        value: "dir/file(1)",
+        source: "@dir/file(1)",
+        start: 6,
+        end: 18,
+      },
+    ]);
+    expect(collectComposerInlineTokens('Read @"AGENTS.md." Thanks')).toEqual([
+      {
+        type: "mention",
+        value: "AGENTS.md.",
+        source: '@"AGENTS.md."',
+        start: 5,
+        end: 18,
+      },
+    ]);
+    expect(collectComposerInlineTokens("Ignore @... and @expo/ui, next")).toEqual([]);
+    for (const [text, value, start] of [
+      ["看 @AGENTS.md。 谢谢", "AGENTS.md", 2],
+      ["（看 @AGENTS.md）。 谢谢", "AGENTS.md", 3],
+      ["See @AGENTS.md… then", "AGENTS.md", 4],
+      ["看 @文档（旧）。 谢谢", "文档（旧）", 2],
+      ["(see @foo（1) next", "foo（1", 5],
+    ] as const) {
+      const end = start + 1 + value.length;
+      expect(collectComposerInlineTokens(text)).toEqual([
+        { type: "mention", value, source: `@${value}`, start, end },
+      ]);
+    }
+  });
+
+  it("keeps a file link chip when sentence punctuation follows it", () => {
+    expect(collectComposerInlineTokens("Check [a.md](a.md). Thanks")).toEqual([
+      { type: "mention", value: "a.md", source: "[a.md](a.md)", start: 6, end: 18 },
+    ]);
+    expect(collectComposerInlineTokens("(see [a.md](a.md)), next")).toEqual([
+      { type: "mention", value: "a.md", source: "[a.md](a.md)", start: 5, end: 17 },
+    ]);
+    expect(collectComposerInlineTokens("Check [a.md](a.md).x next")).toEqual([]);
+    expect(collectComposerInlineTokens("看 [a.md](a.md)。谢谢")).toEqual([
+      { type: "mention", value: "a.md", source: "[a.md](a.md)", start: 2, end: 14 },
+    ]);
+    expect(collectComposerInlineTokens("看（[a.md](a.md)）谢谢")).toEqual([
+      { type: "mention", value: "a.md", source: "[a.md](a.md)", start: 2, end: 14 },
+    ]);
+    for (const mark of ["…", "’", "”", "»"]) {
+      expect(collectComposerInlineTokens(`See [a.md](a.md)${mark} then`)).toEqual([
+        { type: "mention", value: "a.md", source: "[a.md](a.md)", start: 4, end: 16 },
+      ]);
+    }
+  });
+
+  it("keeps raw full-width punctuation in file link paths", () => {
+    expect(collectComposerInlineTokens("[a.md](資料（[旧]/a.md) ")).toEqual([
+      {
+        type: "mention",
+        value: "資料（[旧]/a.md",
+        source: "[a.md](資料（[旧]/a.md)",
+        start: 0,
+        end: 19,
+      },
+    ]);
+    expect(collectComposerInlineTokens("[報告（~旧）.md](報告（~旧）.md) ")).toEqual([
+      {
+        type: "mention",
+        value: "報告（~旧）.md",
+        source: "[報告（~旧）.md](報告（~旧）.md)",
+        start: 0,
+        end: 22,
+      },
+    ]);
+  });
+
+  it("finds a file link after unclosed ones in full-width text", () => {
+    const unclosed = "（[a.md](aaaaaaaa".repeat(30_000);
+    expect(collectComposerInlineTokens(`${unclosed} （[b.md](b.md)）`)).toEqual([
+      {
+        type: "mention",
+        value: "b.md",
+        source: "[b.md](b.md)",
+        start: unclosed.length + 2,
+        end: unclosed.length + 14,
+      },
+    ]);
+  });
+
+  it("keeps a file link chip inside bold, italic or strikethrough markers", () => {
+    expect(collectComposerInlineTokens("Look **at [a.md](a.md)** now")).toEqual([
+      { type: "mention", value: "a.md", source: "[a.md](a.md)", start: 10, end: 22 },
+    ]);
+    expect(collectComposerInlineTokens("*[a.md](a.md) is new* now")).toEqual([
+      { type: "mention", value: "a.md", source: "[a.md](a.md)", start: 1, end: 13 },
+    ]);
+    expect(collectComposerInlineTokens("~~[a.md](a.md)~~ now")).toEqual([
+      { type: "mention", value: "a.md", source: "[a.md](a.md)", start: 2, end: 14 },
+    ]);
+  });
+
+  it("keeps a skill chip inside bold, italic or strikethrough markers", () => {
+    expect(collectComposerInlineTokens("Look **at $review** now")).toEqual([
+      { type: "skill", value: "review", source: "$review", start: 10, end: 17 },
+    ]);
+    expect(collectComposerInlineTokens("*$review is new* now")).toEqual([
+      { type: "skill", value: "review", source: "$review", start: 1, end: 8 },
+    ]);
+    expect(collectComposerInlineTokens("~~$review~~ now")).toEqual([
+      { type: "skill", value: "review", source: "$review", start: 2, end: 9 },
+    ]);
+  });
+
+  it("does not read an earlier skill through an emphasised one as a formula", () => {
+    for (const text of [
+      "Plain $review ok, italic *$review is new*, strike $review end",
+      "Plain $review ok, italic $review is new, strike ~~$review~~ end",
+    ]) {
+      expect(collectComposerInlineTokens(text).map((token) => token.source)).toEqual([
+        "$review",
+        "$review",
+        "$review",
+      ]);
+    }
+    expect(collectComposerInlineTokens("Sum **$a + b$** now")).toEqual([]);
+    expect(
+      collectComposerInlineTokens("Use $review on [a.md](a.md) and **$council").map(
+        (token) => token.source,
+      ),
+    ).toEqual(["$review", "[a.md](a.md)"]);
+    for (const text of ["Use $review and *$council", "Costs $10, try ~~$review"]) {
+      expect(composerMathRanges(text, markdownMathRanges)).toEqual([]);
+    }
+  });
+
+  it("reads math once however many emphasised skills follow a stray dollar", () => {
+    let parses = 0;
+    const text = `$review ${"*$review text ".repeat(750)}`;
+    const tokens = collectWithoutMath(text, {
+      findMath: (source) => {
+        parses += 1;
+        return markdownMathRanges(source);
+      },
+    });
+    expect(parses).toBe(1);
+    expect(tokens).toHaveLength(751);
+  });
+
+  it("keeps a file link chip wrapped in parentheses", () => {
+    expect(collectComposerInlineTokens("See ([a.md](a.md)) ")).toEqual([
+      { type: "mention", value: "a.md", source: "[a.md](a.md)", start: 5, end: 17 },
+    ]);
+    expect(composerFileLinksToPlainText("See ([a.md](a.md))")).toBe("See (a.md)");
+  });
+
+  it.each(['"', "'", "“”", "‘’", "«»", "»«", "„“", "‚‘", "‹›", "›‹"])(
+    "keeps a file link chip wrapped in %s quotes",
+    (quotes) => {
+      const [open = "", close = open] = [...quotes];
+      expect(collectComposerInlineTokens(`See ${open}[a.md](a.md)${close} `)).toEqual([
+        { type: "mention", value: "a.md", source: "[a.md](a.md)", start: 5, end: 17 },
+      ]);
+      expect(composerFileLinksToPlainText(`See ${open}[a.md](a.md)${close}`)).toBe(
+        `See ${open}a.md${close}`,
+      );
     },
   );
 
@@ -170,5 +393,20 @@ describe("restoreTrailingTokenSpace", () => {
       "use $ui-taste $ui-ux-pro-max ",
     );
     expect(restoreTrailingTokenSpace("look at @AGENTS.md", collect)).toBe("look at @AGENTS.md ");
+    expect(restoreTrailingTokenSpace("看 @AGENTS.md。", collect)).toBe("看 @AGENTS.md。 ");
+    expect(restoreTrailingTokenSpace("See @AGENTS.md…", collect)).toBe("See @AGENTS.md… ");
+    expect(restoreTrailingTokenSpace("See [a.md](a.md)…", collect)).toBe("See [a.md](a.md)… ");
+    expect(restoreTrailingTokenSpace("Review [package.json](package.json).", collect)).toBe(
+      "Review [package.json](package.json). ",
+    );
+    expect(restoreTrailingTokenSpace("Check **[a.md](a.md)**", collect)).toBe(
+      "Check **[a.md](a.md)** ",
+    );
+    expect(restoreTrailingTokenSpace("Check *[a.md](a.md)*", collect)).toBe(
+      "Check *[a.md](a.md)* ",
+    );
+    expect(restoreTrailingTokenSpace("Check ~~[a.md](a.md)~~", collect)).toBe(
+      "Check ~~[a.md](a.md)~~ ",
+    );
   });
 });

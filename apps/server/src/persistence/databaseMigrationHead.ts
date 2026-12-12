@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - read synchronously by the preflight subprocess and at startup.
+// oxlint-disable effecttsgo/node-builtin-import -- read synchronously by the preflight subprocess and at startup.
 import * as NodeFS from "node:fs";
 import * as NodeSqlite from "node:sqlite";
 

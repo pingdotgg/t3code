@@ -330,10 +330,19 @@ export function mcpAppFromToolItem(item: {
   readonly toolName: string | null | undefined;
   readonly output?: unknown;
 }): McpAppReference | undefined {
+  // Valid MCP app tool names always carry a server qualifier (`server.tool` or `mcp__server__tool`).
+  const toolName = item.toolName;
+  if (
+    item.output == null ||
+    !toolName ||
+    (!toolName.includes(".") && !toolName.startsWith("mcp__"))
+  ) {
+    return undefined;
+  }
   const app = compactDynamicToolOutput(item.output)?.[MCP_APP_OUTPUT_KEY];
   return app !== undefined &&
-    (item.toolName === `${app.server}.${app.tool}` ||
-      item.toolName === claudeMcpToolName(app.server, app.tool))
+    (toolName === `${app.server}.${app.tool}` ||
+      toolName === claudeMcpToolName(app.server, app.tool))
     ? app
     : undefined;
 }
@@ -363,9 +372,12 @@ export function commandIndicatesFailure(command: {
   readonly output?: string | undefined;
 }): boolean {
   if (command.exitCode !== undefined) return command.exitCode !== 0;
+  const output = command.output ?? "";
+  // Exit markers print last, so check the tail as well as the head.
   return (
     command.outputIndicatesFailure === true ||
-    (command.output !== undefined && toolOutputIndicatesFailure(command.output.slice(0, 32_768)))
+    toolOutputIndicatesFailure(output.slice(0, 32_768)) ||
+    (output.length > 32_768 && toolOutputIndicatesFailure(output.slice(-32_768)))
   );
 }
 
