@@ -82,7 +82,11 @@ function rehydrateEditorState(
   targetSchema: Schema,
   targetPlugins: readonly Plugin[],
 ): EditorState | null {
-  const cleanState = collapseDetachedMarkdownSource(savedState);
+  const collapsed = collapseDetachedMarkdownSource(savedState);
+  // Tiptap's appendTransaction hooks crash once the saved state's editor is destroyed.
+  const cleanState = collapsed.reconfigure({
+    plugins: collapsed.plugins.filter((plugin) => !plugin.spec.appendTransaction),
+  });
   const past: HistorySnapshot[] = [];
   const future: HistorySnapshot[] = [];
 
