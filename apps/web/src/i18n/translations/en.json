@@ -19944,6 +19944,7 @@
   "412ef0a0a8c7d228": "Turn on a cleanup rule to use this.",
   "78b926809086135f": "Deleting…",
   "13d078f8b571281a": "Delete now",
+  "db42d2fd07599cb2": "Run cleanup rules",
   "658e08b27c9e0eeb": "Last run",
   "4b2f52e1b5de48cb": "Update the selected environments to use storage cleanup, or choose a machine that supports it.",
   "322ac4ef68a717f0": "Mixed across selected machines",
