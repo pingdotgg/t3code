@@ -194,12 +194,12 @@ export function filterNitroLicenses(
   query: string,
   resolve: MessageResolver,
 ): ReadonlyArray<LicenseEntry> {
-  const needle = query.trim().toLocaleLowerCase();
+  const needle = query.trim().toLowerCase();
   if (!needle) return entries;
   return entries.filter((entry) => {
     const haystack = [entry.name, resolve(entry.version), entry.license, entry.source]
       .join(" ")
-      .toLocaleLowerCase();
+      .toLowerCase();
     return haystack.includes(needle);
   });
 }
