@@ -39,6 +39,11 @@ const projectOf = ({ environmentId, projectId }: PullRequestRefArgs) => ({
   projectId,
 });
 
+/** Drops surrounding blank lines but keeps leading spaces: four of them open an indented code block on the host. */
+export function trimCommentBody(body: string): string {
+  return body.replace(/^\s*\n/u, "").trimEnd();
+}
+
 export const PullRequestWrite = UiSchema.TaggedEnum({
   Action: {
     action: PullRequestAction,

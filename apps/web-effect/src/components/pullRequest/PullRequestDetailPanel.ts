@@ -106,6 +106,7 @@ import {
   PrefetchPullRequestActivity,
   PullRequestWrite,
   ReloadPullRequest,
+  trimCommentBody,
   WritePullRequest,
   writeFailure,
   writeNotice,
@@ -1136,14 +1137,14 @@ export const PullRequestDetailPanel = Html.component({
         return $.evolve({ pending: "comment", notice: null, writeError: null }).run(
           WritePullRequest.make({
             reference: $.props.reference,
-            write: PullRequestWrite.Comment({ body: $.model.commentDraft }),
+            write: PullRequestWrite.Comment({ body: trimCommentBody($.model.commentDraft) }),
           }),
         );
       },
       PressedCommentAndAction: ($, { action }) => {
         if ($.model.pending !== null) return $;
-        const body = $.model.commentDraft;
-        if (body.trim().length === 0) return $;
+        const body = trimCommentBody($.model.commentDraft);
+        if (body.length === 0) return $;
         if (action === "close" && $.model.armed !== "close") return $.evolve({ armed: "close" });
         return $.evolve({ pending: action, armed: null, notice: null, writeError: null }).run(
           WritePullRequest.make({
@@ -1232,7 +1233,7 @@ export const PullRequestDetailPanel = Html.component({
         return $.evolve({ pending: "reply" }).run(
           WritePullRequest.make({
             reference: $.props.reference,
-            write: PullRequestWrite.Reply({ threadId, body: $.model.replyDraft }),
+            write: PullRequestWrite.Reply({ threadId, body: trimCommentBody($.model.replyDraft) }),
           }),
         );
       },

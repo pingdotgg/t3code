@@ -9,7 +9,7 @@ import { Component, Query } from "effect/ui";
 import { SourceControlApi } from "../../services/SourceControlApi.ts";
 import * as SourceControlApiFixtures from "../../services/SourceControlApi.test-fixtures.ts";
 import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
-import { CheckPullRequestHead, PrefetchPullRequest } from "./pullRequestWrites.ts";
+import { CheckPullRequestHead, PrefetchPullRequest, trimCommentBody } from "./pullRequestWrites.ts";
 
 const reference = {
   environmentId: memoryEnvironmentId,
@@ -90,5 +90,12 @@ it.effect("a row the pointer rests on reads its detail but not its activity", ()
     Effect.provide(
       PrefetchPullRequest.layer.pipe(Layer.provideMerge(Layer.mergeAll(recorded, Query.layer()))),
     ),
+  );
+});
+
+it("a comment that opens with indented code keeps its indentation, as apps/web (#53889)", () => {
+  assert.strictEqual(
+    trimCommentBody("\n    const name = user.name;\n    return name;\n\n"),
+    "    const name = user.name;\n    return name;",
   );
 });
