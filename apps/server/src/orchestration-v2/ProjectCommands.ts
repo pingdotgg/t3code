@@ -136,17 +136,25 @@ export function planProjectCommand(input: {
           workspaceRoot,
           conflictingProjectId: state.workspaceOwner.projectId,
         });
-  const invalidScriptId = (
+  const validateScripts = (
     scripts: ReadonlyArray<ProjectScript> | undefined,
     existingIds?: ReadonlySet<string>,
   ) => {
     if (scripts === undefined) return undefined;
+    let hasSettleScript = false;
     for (const script of scripts) {
       if (!existingIds?.has(script.id) && !isScriptRunCommand(`script.${script.id}.run`)) {
         return invariant(
           `Script IDs must be 1-${MAX_SCRIPT_ID_LENGTH} lowercase letters, digits or hyphens, starting with a letter or digit (got ${script.id.length} characters).`,
         );
       }
+      if (!script.runOnSettle) continue;
+      if (hasSettleScript) {
+        return invariant(
+          "Only one project script can have runOnSettle enabled. Combine the commands in one script.",
+        );
+      }
+      hasSettleScript = true;
     }
     return undefined;
   };
@@ -169,7 +177,7 @@ export function planProjectCommand(input: {
           `Project '${command.projectId}' already exists and cannot be created twice.`,
         );
       }
-      const scriptError = invalidScriptId(command.scripts);
+      const scriptError = validateScripts(command.scripts);
       if (scriptError !== undefined) return scriptError;
       const conflict = requireWorkspaceAvailable(command.workspaceRoot);
       if (conflict !== undefined) return Result.fail(conflict);
@@ -204,7 +212,7 @@ export function planProjectCommand(input: {
       }
       if (command.scripts !== undefined) {
         // Allow editing or removing persisted invalid script ids, while rejecting new invalid ids.
-        const scriptError = invalidScriptId(
+        const scriptError = validateScripts(
           command.scripts,
           new Set(project.scripts.map((script) => script.id)),
         );
