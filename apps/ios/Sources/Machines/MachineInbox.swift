@@ -23,7 +23,7 @@ struct MachineInbox: Sendable {
     }
 
     enum Section: Hashable, Sendable {
-        case drafts, attention, pinned, working, recent, snoozed, settled, machines
+        case drafts, attention, pinned, working, recent, snoozed, settled, machines, matches
 
         case project(machine: String, id: String)
 
@@ -38,6 +38,7 @@ struct MachineInbox: Sendable {
             case .snoozed: String(localized: "Snoozed")
             case .settled: String(localized: "Settled")
             case .machines: String(localized: "Machines")
+            case .matches: String(localized: "Threads")
             }
         }
     }

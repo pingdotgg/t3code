@@ -21,6 +21,14 @@ private final class ThreadTableView: ReadingTableView {
 }
 
 class ThreadListViewController: UITableViewController {
+    private(set) var searchOnAppear = false
+    private(set) lazy var searchButton: UIBarButtonItem = {
+        let button = UIBarButtonItem(systemItem: .search, primaryAction: UIAction { [weak self] _ in self?.focusSearch() })
+        button.accessibilityLabel = String(localized: "Search threads")
+        button.accessibilityIdentifier = "sidebar.focusSearch"
+        button.isHidden = true
+        return button
+    }()
     private var returnInset: CGFloat = 0
     private var preview: Task<Void, Never>?
     private var highlightingRow = false
@@ -103,6 +111,30 @@ class ThreadListViewController: UITableViewController {
     }
 
     @objc func rowLayoutChanged() { refresh() }
+
+    override var keyCommands: [UIKeyCommand]? {
+        [UIKeyCommand(title: String(localized: "Search threads"), action: #selector(focusSearch),
+                      input: "f", modifierFlags: .command)]
+    }
+
+    @objc func focusSearch() {
+        pendingReveal = nil
+        guard viewIfLoaded?.window != nil, let header = tableView.tableHeaderView as? ThreadSearchHeader,
+              header.canFocus() else { searchOnAppear = true; return }
+        endSelection()
+        resetLayoutAnchor()
+        tableView.setContentOffset(CGPoint(x: 0, y: -tableView.adjustedContentInset.top), animated: false)
+        // Measuring the newly visible rows can shift the table by the change in estimated height.
+        tableView.layoutIfNeeded()
+        tableView.contentOffset.y = -tableView.adjustedContentInset.top
+        searchOnAppear = !header.field.becomeFirstResponder()
+    }
+
+    override func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard let header = (scrollView as? UITableView)?.tableHeaderView else { return }
+        let visible = scrollView.contentOffset.y + scrollView.adjustedContentInset.top < header.frame.maxY
+        if searchButton.isHidden != visible { searchButton.isHidden = visible }
+    }
 
     func threadRowsAction(filter: SidebarFilter = .init()) -> UIAction {
         UIAction(title: String(localized: "Thread rows"), image: UIImage(systemName: "list.bullet.rectangle")) { [weak self] _ in

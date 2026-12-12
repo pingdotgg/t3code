@@ -59,7 +59,6 @@ final class MachinesViewController: ThreadListViewController {
     private var filtered: Bool { project != nil || scope != .all || archived }
     private var listedMachines: [String] { project == nil ? machines : machines.filter { projectIDs[$0] != nil } }
     private var visible = false
-    private var searchOnAppear = false
     private var restoreTop = true
     private var pendingJump: Int?
     private var collapsed: Set<MachineInbox.Section> = [.snoozed, .settled]
@@ -218,7 +217,7 @@ final class MachinesViewController: ThreadListViewController {
         filterButton.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] complete in
             complete(self?.filters() ?? [])
         }])
-        navigationItem.rightBarButtonItems = [composeButton, filterButton]
+        navigationItem.rightBarButtonItems = [composeButton, filterButton, searchButton]
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (page: MachinesViewController, _) in
             page.displayedScope = nil
             page.updateFilterTitle()
@@ -510,20 +509,6 @@ final class MachinesViewController: ThreadListViewController {
         selectCurrent()
     }
 
-    override var keyCommands: [UIKeyCommand]? {
-        [UIKeyCommand(title: String(localized: "Search threads"), action: #selector(focusSearch),
-                      input: "f", modifierFlags: .command)]
-    }
-
-    @objc func focusSearch() {
-        pendingReveal = nil
-        searchOnAppear = !visible || viewIfLoaded?.window == nil
-        guard !searchOnAppear else { return }
-        endSelection()
-        tableView.setContentOffset(CGPoint(x: 0, y: -tableView.adjustedContentInset.top), animated: false)
-        searchOnAppear = !search.becomeFirstResponder()
-    }
-
     func jumpToThread(at index: Int) {
         pendingReveal = nil
         guard index >= 0 else { return }
@@ -598,8 +583,15 @@ final class MachinesViewController: ThreadListViewController {
         }
         var next = NSDiffableDataSourceSnapshot<MachineInbox.Section, Row>()
         var updates = changed.map(Row.thread)
+        let searching = !ThreadSearchQuery(query).terms.isEmpty
+        var matches: [Row] = []
         for section in fresh.order {
             guard let ids = fresh.sections[section] else { continue }
+            if searching {
+                matches.append(contentsOf: (fresh.draftIDs[section] ?? []).map(Row.draft))
+                matches.append(contentsOf: ids.map(Row.thread))
+                continue
+            }
             next.appendSections([section])
             if fresh.projects[section] != nil || section == .settled || section == .snoozed {
                 next.appendItems([.heading(section)], toSection: section)
@@ -618,6 +610,12 @@ final class MachinesViewController: ThreadListViewController {
             if section == .settled, !fresh.olderMachines.isEmpty {
                 next.appendItems([.older(loading: loading)], toSection: section)
             }
+        }
+        if !matches.isEmpty {
+            let previous = restoreTop ? [] : source.snapshot().itemIdentifiers
+            next.appendSections([.matches])
+            next.appendItems(ThreadSearchQuery.keepingOrder(matches, after: previous))
+            updates += fresh.drafts.compactMap { id, draft in display.drafts[id] == draft ? nil : .draft(id) }
         }
         if !status.isEmpty {
             next.appendSections([.machines])
@@ -798,7 +796,7 @@ final class MachinesViewController: ThreadListViewController {
         if !selecting {
             displayedScope = nil
             updateFilterTitle()
-            navigationItem.rightBarButtonItems = [composeButton, filterButton]
+            navigationItem.rightBarButtonItems = [composeButton, filterButton, searchButton]
         }
         updateToolbar()
     }

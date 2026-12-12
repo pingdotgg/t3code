@@ -119,7 +119,6 @@ final class SidebarViewController: ThreadListViewController {
     private var visible = false
     private var newerShell = false
     private var restoreTop = false
-    private var searchOnAppear = false
     private var triageTask: Task<Void, Never>?
     private var queued: [QueuedTriage] = []
     private var dismissUndo: [String: () -> Void] = [:]
@@ -541,25 +540,11 @@ final class SidebarViewController: ThreadListViewController {
         options.title = String(localized: "Filter and organize threads")
         options.accessibilityLabel = options.title
         guard canDraft else {
-            navigationItem.rightBarButtonItems = [options]
+            navigationItem.rightBarButtonItems = [options, searchButton]
             return
         }
         let compose = WorkspaceBrand.compose { [weak self] in self?.newThread() }
-        navigationItem.rightBarButtonItems = [compose, options]
-    }
-
-    override var keyCommands: [UIKeyCommand]? {
-        [UIKeyCommand(title: String(localized: "Search threads"), action: #selector(focusSearch),
-                      input: "f", modifierFlags: .command)]
-    }
-
-    @objc func focusSearch() {
-        pendingReveal = nil
-        searchOnAppear = !visible || viewIfLoaded?.window == nil
-        guard !searchOnAppear else { return }
-        endSelection()
-        tableView.setContentOffset(CGPoint(x: 0, y: -tableView.adjustedContentInset.top), animated: false)
-        searchOnAppear = !search.becomeFirstResponder()
+        navigationItem.rightBarButtonItems = [compose, options, searchButton]
     }
 
     func jumpToThread(at index: Int) {
@@ -567,9 +552,11 @@ final class SidebarViewController: ThreadListViewController {
         jumpTask?.cancel()
         guard !waitingForTags else { return }
         if !visible, shell != nil {
+            let previous = restoreTop ? [] : list.rows
             jumpTask = Task { [weak self, filter, matches, tagVisibility, shell = displayedShell, scratchWorkspaceRoot, drafts, environmentName] in
                 let latest = await SidebarList.build(shell: shell, filter: filter, matches: matches, now: Date(), tags: tagVisibility,
-                                                     drafts: drafts, scratchRoot: scratchWorkspaceRoot, environmentLabel: environmentName)
+                                                     drafts: drafts, scratchRoot: scratchWorkspaceRoot, environmentLabel: environmentName,
+                                                     previousRows: previous)
                 if !Task.isCancelled, let thread = latest.thread(at: index) { self?.open(thread, in: latest) }
             }
         } else if let thread = list.thread(at: index) {
@@ -654,9 +641,11 @@ final class SidebarViewController: ThreadListViewController {
         let snapshot = displayedShell
         var filter = self.filter
         filter.rowLayout = ThreadRowLayout.current
+        let previous = restoreTop ? [] : list.rows
         renderTask = Task { [weak self, filter, matches = waitingForTags ? [] : matches, list, tagVisibility, drafts, scratchWorkspaceRoot, environmentName] in
             let result = await SidebarList.build(shell: snapshot, filter: filter, matches: matches, now: Date(), tags: tagVisibility,
-                                                 drafts: drafts, scratchRoot: scratchWorkspaceRoot, environmentLabel: environmentName)
+                                                 drafts: drafts, scratchRoot: scratchWorkspaceRoot, environmentLabel: environmentName,
+                                                 previousRows: previous)
             let changed = await result.changedRows(from: list)
             guard !Task.isCancelled, let self else { return }
             renderTask = nil

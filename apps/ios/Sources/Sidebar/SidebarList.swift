@@ -223,7 +223,7 @@ struct SidebarList: Sendable {
     static func build(
         shell: ShellSnapshot, filter: SidebarFilter, matches: [ThreadSummary], now: Date,
         tags: SidebarTags = SidebarTags(environmentID: "", hidden: []),
-        drafts: [SidebarDraft] = [], scratchRoot: String? = nil, environmentLabel: String = ""
+        drafts: [SidebarDraft] = [], scratchRoot: String? = nil, environmentLabel: String = "", previousRows: [Row] = []
     ) async -> Self {
         var list = Self()
         list.collapsed = filter.collapsed
@@ -442,6 +442,7 @@ struct SidebarList: Sendable {
         if more && (filter.grouping != .status || !filter.collapsed.contains(.settled)) {
             list.rows.append(.older(loading: false))
         }
+        if !words.isEmpty { list.rows = ThreadSearchQuery.keepingOrder(list.rows, after: previousRows) }
         return list
     }
 

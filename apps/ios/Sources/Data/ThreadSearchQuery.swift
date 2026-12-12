@@ -23,6 +23,15 @@ struct ThreadSearchQuery {
         terms = exact && !words.isEmpty ? [findText] : words
     }
 
+    // Activity can change the rank of a result between reading it and tapping it.
+    // Keep surviving matches in place and append late hits in their ranked order.
+    static func keepingOrder<ID: Hashable>(_ results: [ID], after previous: [ID]) -> [ID] {
+        guard !previous.isEmpty, previous != results else { return results }
+        var remaining = Set(results)
+        let existing = previous.filter { remaining.remove($0) != nil }
+        return existing + results.filter(remaining.contains)
+    }
+
     private var searchMessages: Bool {
         findText.split(separator: " ").contains { word in
             let scalars = word.precomposedStringWithCanonicalMapping.lowercased().unicodeScalars
