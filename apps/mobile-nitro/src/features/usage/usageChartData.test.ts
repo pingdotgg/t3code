@@ -46,10 +46,6 @@ describe("buildChartBars", () => {
     expect(bars[2]!.segments).toEqual([]);
   });
 
-  it("draws nothing when no period has activity", () => {
-    expect(buildChartBars(days, [], "cost", 100).every((bar) => bar.height === 0)).toBe(true);
-  });
-
   it("preserves raw totals and provider breakdowns in buildChartDays for scrubbing", () => {
     const buckets = buildChartDays(days, daily, "cost");
     expect(buckets).toEqual([

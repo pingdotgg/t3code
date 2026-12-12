@@ -1,3 +1,9 @@
+import {
+  adjacentGroupMembers,
+  threadGroupRows,
+  groupRowsEqual,
+  type ThreadGroupRow,
+} from "@t3tools/client-runtime/state/thread-groups";
 import { msg, plural, part as gtPart } from "gt-react-native";
 import {
   canSnooze,
@@ -23,6 +29,7 @@ import {
   createMemoizedSettledThreadSorter,
   deriveThreadListShelves,
   filterVisibleThreadListThreads,
+  layoutThreadListV2RowMenuActions,
   partitionThreadList,
   projectFolderListItemsAreEqual,
   resolveThreadListSection,
@@ -50,7 +57,6 @@ import {
 } from "@t3tools/client-runtime/state/thread-sort";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
-import type { MenuAction } from "@react-native-menu/menu";
 
 import type { ThreadListProvider } from "../../state/thread-list-environments";
 import type { ThreadMoveAvailability } from "./threadOrder";
@@ -173,44 +179,7 @@ export function resolveThreadListV2SwipeActions(input: {
   };
 }
 
-// Nested keeps iOS menus short: UIKit scrolls a taller menu, and that scroll
-// cancels press-drag-release selection.
-export function layoutThreadListV2RowMenuActions(
-  input: {
-    readonly nested: boolean;
-    readonly direct: readonly MenuAction[];
-    readonly reorder: readonly MenuAction[];
-    readonly pin: readonly MenuAction[];
-    readonly secondary: readonly MenuAction[];
-  },
-  resolve: MessageResolver = m,
-): MenuAction[] {
-  if (!input.nested) {
-    return [...input.direct, ...input.reorder, ...input.pin, ...input.secondary];
-  }
-  return [
-    ...input.direct,
-    ...input.pin,
-    {
-      id: "more",
-      title: resolve(msg({ context: "menu that holds more thread actions" })`More`),
-      image: "ellipsis.circle",
-      subactions: [
-        ...(input.reorder.length > 1
-          ? [
-              {
-                id: "arrange-menu",
-                title: resolve(msg({ context: "submenu for reordering threads" })`Arrange`),
-                image: "arrow.up.arrow.down",
-                subactions: [...input.reorder],
-              },
-            ]
-          : input.reorder),
-        ...input.secondary,
-      ],
-    },
-  ];
-}
+export { layoutThreadListV2RowMenuActions };
 
 export function resolveThreadListV2SnoozeGateExpiryMs(
   thread: Pick<
@@ -324,6 +293,7 @@ export function threadListV2RowAccessibilityLabel(
       : input.woke
         ? resolve(msg({ context: "thread came back from snooze" })`Woke`)
         : (input.statusLabel ?? input.timeLabel);
+  // Leaves out empty parts, such as a ready row's time label while its Done is hidden.
   return [
     input.title,
     meta,
@@ -331,7 +301,7 @@ export function threadListV2RowAccessibilityLabel(
     input.hasQueuedMessages ? resolve(msg("messages queued to send")) : null,
     input.regeneratingTitle ? resolve(msg("regenerating title")) : null,
   ]
-    .filter((part) => part !== null)
+    .filter(Boolean)
     .join(", ");
 }
 
@@ -367,15 +337,22 @@ export function getThreadListV2OrderedSection(input: {
   const ordered =
     input.section === "pinned"
       ? sortPinnedThreadsByOrderKey(threads)
-      : sortActiveThreadsByOrderKey(threads);
+      : sortActiveThreadsByOrderKey(threads, undefined, visible);
   const pending =
     input.pendingOrder?.section === input.section
       ? reconcilePendingThreadOrder(input.pendingOrder, ordered)
       : null;
-  return applyPendingThreadOrder(ordered, input.section, pending);
+  // Moves plan against the visible order, which keeps group members together.
+  return [
+    ...adjacentGroupMembers(
+      applyPendingThreadOrder(ordered, input.section, pending),
+      input.section !== "pinned",
+    ),
+  ];
 }
 
 export interface ThreadListV2Item {
+  readonly outline?: ThreadGroupRow | undefined;
   readonly thread: EnvironmentThreadShell;
   readonly variant: ThreadListV2Variant;
   readonly snoozed: boolean;
@@ -484,6 +461,7 @@ export function threadListV2ListItemsAreEqual(
         previous.type === "v2-thread" &&
         previous.key === item.key &&
         previous.item.thread === item.item.thread &&
+        groupRowsEqual(previous.item.outline, item.item.outline) &&
         previous.item.variant === item.item.variant &&
         previous.item.snoozed === item.item.snoozed &&
         previous.item.pinned === item.item.pinned &&
@@ -803,11 +781,17 @@ export function buildThreadListV2Items(input: {
     };
   }
 
-  const orderedPinned = applyPendingThreadOrder(partition.pinnedThreads, "pinned", pending);
+  // A pending reorder can split a group, so its members are put back together.
+  const orderedPinned = adjacentGroupMembers(
+    applyPendingThreadOrder(partition.pinnedThreads, "pinned", pending),
+  );
   const orderedActive =
     projectFolders !== null || workingShelfEnabled
       ? partition.activeThreads
-      : applyPendingThreadOrder(partition.activeThreads, "active", pending);
+      : adjacentGroupMembers(
+          applyPendingThreadOrder(partition.activeThreads, "active", pending),
+          true,
+        );
   const selectedThreadKey = input.selectedThreadKey ?? null;
   const shelves = deriveThreadListShelves({
     workingThreads: partition.workingThreads,
@@ -824,12 +808,14 @@ export function buildThreadListV2Items(input: {
   });
 
   const items: ThreadListV2Item[] = [];
+  const orderedPinnedGroups = threadGroupRows(orderedPinned);
   for (const thread of orderedPinned) {
     items.push({
       thread,
+      outline: orderedPinnedGroups.get(thread),
       variant: "card",
       snoozed: false,
-      pinned: true,
+      pinned: thread.pinnedAt != null,
       wokeAt: resolveThreadListV2WokeAt(thread, { now }),
       isLast: false,
     });
@@ -843,31 +829,37 @@ export function buildThreadListV2Items(input: {
           startIndex: items.length,
           selectedThreadKey,
         });
+  const orderedActiveGroups = builtFolders ? null : threadGroupRows(orderedActive);
   for (const thread of builtFolders ? builtFolders.visibleThreads : orderedActive) {
     items.push({
       thread,
+      outline: orderedActiveGroups?.get(thread),
       variant: builtFolders ? "folder" : "card",
       snoozed: false,
-      pinned: false,
+      pinned: thread.pinnedAt != null,
       wokeAt: resolveThreadListV2WokeAt(thread, { now }),
       isLast: false,
     });
   }
   const workingShelfHeaderIndex = shelves.workingCount > 0 ? items.length : null;
+  const visibleWorkingThreadsGroups = threadGroupRows(shelves.visibleWorkingThreads);
   for (const thread of shelves.visibleWorkingThreads) {
     items.push({
       thread,
+      outline: visibleWorkingThreadsGroups.get(thread),
       variant: "card",
       snoozed: false,
-      pinned: false,
+      pinned: thread.pinnedAt != null,
       wokeAt: resolveThreadListV2WokeAt(thread, { now }),
       isLast: false,
     });
   }
   const snoozedShelfHeaderIndex = shelves.snoozedCount > 0 ? items.length : null;
+  const visibleSnoozedThreadsGroups = threadGroupRows(shelves.visibleSnoozedThreads);
   for (const thread of shelves.visibleSnoozedThreads) {
     items.push({
       thread,
+      outline: visibleSnoozedThreadsGroups.get(thread),
       variant: "slim",
       snoozed: true,
       pinned: false,
@@ -876,9 +868,14 @@ export function buildThreadListV2Items(input: {
     });
   }
   const settledShelfHeaderIndex = shelves.settledCount > 0 ? items.length : null;
+  const renderedSettledThreadsGroups = threadGroupRows(
+    shelves.renderedSettledThreads,
+    partition.settledThreads,
+  );
   for (const thread of shelves.renderedSettledThreads) {
     items.push({
       thread,
+      outline: renderedSettledThreadsGroups.get(thread),
       variant: "slim",
       snoozed: false,
       pinned: false,

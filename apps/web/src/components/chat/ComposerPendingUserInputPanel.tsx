@@ -1,7 +1,15 @@
 import { type RuntimeRequestId, type ScopedThreadRef } from "@t3tools/contracts";
 import { markdownProseDirection, textDirection } from "~/textDirection";
 import { useGT } from "gt-react";
-import { memo, use, useEffect, useEffectEvent, useRef, useState } from "react";
+import {
+  memo,
+  use,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { BackgroundThreadContext } from "./backgroundThread";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { type PendingUserInput } from "../../session-logic";
@@ -10,8 +18,9 @@ import { derivePendingUserInputProgress } from "../../pendingUserInput";
 import { CheckboxMark } from "../ui/checkbox";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Kbd } from "../ui/kbd";
-import { cn } from "~/lib/utils";
+import { cn, isMacPlatform } from "~/lib/utils";
 import { isEditableFocused } from "~/lib/editableFocus";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import { isInSideChatPane } from "~/lib/sideChatPane";
 import { ComposerBanner } from "./ComposerBanner";
 import ChatMarkdown from "../ChatMarkdown";
@@ -154,23 +163,43 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
     activeQuestion && !responseDisabled && !isCollapsed && !backgroundThread
       ? Math.min(activeQuestion.options.length, 9)
       : 0;
+  // The panel's own window: a thread pop-out has its own keys and focus.
+  const ownerDocument = useOwnerWindow().document;
+  const answerBoxFocused = useSyncExternalStore(
+    (onChange) => subscribeToDocumentFocus(ownerDocument, onChange),
+    () => isComposerEditorElement(ownerDocument.activeElement),
+  );
+  const shortcutBadgePrefix =
+    shortcutOptionCount > 0 && answerBoxFocused
+      ? isMacPlatform(navigator.platform)
+        ? "⌥"
+        : "Alt+"
+      : "";
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes a document keydown listener for digit shortcuts while a question is answerable
   useEffect(() => {
     if (!activeQuestion || shortcutOptionCount === 0) return;
     const handler = (event: globalThis.KeyboardEvent) => {
-      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (event.defaultPrevented) return;
       const target = event.target;
-      if (isInSideChatPane(target) || isEditableFocused(target)) return;
-      if (
-        target instanceof HTMLElement &&
-        target.closest(
-          '[role="dialog"], [aria-modal="true"], [role="menu"], [role="combobox"], [data-slot$="popup"]',
-        )
-      ) {
-        return;
+      if (isInSideChatPane(target)) return;
+      // Focus starts in the answer box, where a bare digit types, so a modifier selects there.
+      let digit: number;
+      if (isComposerEditorElement(target)) {
+        digit = answerBoxShortcutDigit(event);
+      } else {
+        if (event.metaKey || event.ctrlKey || event.altKey) return;
+        if (isEditableFocused(target)) return;
+        if (
+          target instanceof HTMLElement &&
+          target.closest(
+            '[role="dialog"], [aria-modal="true"], [role="menu"], [role="combobox"], [data-slot$="popup"]',
+          )
+        ) {
+          return;
+        }
+        digit = Number.parseInt(event.key, 10);
       }
-      const digit = Number.parseInt(event.key, 10);
       if (Number.isNaN(digit) || digit < 1 || digit > 9) return;
       const optionIndex = digit - 1;
       if (optionIndex >= activeQuestion.options.length) return;
@@ -180,9 +209,9 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
       if (event.repeat) return;
       selectOptionFromShortcut(activeQuestion.id, option.value ?? option.label);
     };
-    document.addEventListener("keydown", handler);
-    return () => document.removeEventListener("keydown", handler);
-  }, [activeQuestion, shortcutOptionCount]);
+    ownerDocument.addEventListener("keydown", handler);
+    return () => ownerDocument.removeEventListener("keydown", handler);
+  }, [activeQuestion, shortcutOptionCount, ownerDocument]);
 
   if (!activeQuestion) {
     return null;
@@ -319,8 +348,8 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                       ) : null}
                     </div>
                     {index < 9 ? (
-                      <span className="flex h-5 w-7 shrink-0 items-center justify-center sm:w-6">
-                        <Kbd>{index + 1}</Kbd>
+                      <span className="flex h-5 min-w-7 shrink-0 items-center justify-end sm:min-w-6">
+                        <Kbd>{`${shortcutBadgePrefix}${index + 1}`}</Kbd>
                       </span>
                     ) : null}
                   </>
@@ -371,8 +400,39 @@ function OptionRadio({ checked }: { checked: boolean }) {
       )}
     >
       {checked ? (
-        <span className="-inset-px absolute flex items-center justify-center rounded-full bg-primary before:size-2 before:rounded-full before:bg-primary-foreground sm:before:size-1.5" />
+        <span className="-inset-px absolute flex items-center justify-center rounded-full bg-primary before:size-2 before:rounded-full before:bg-primary-foreground sm:before:size-1.5 forced-colors:bg-[Highlight]" />
       ) : null}
     </span>
   );
+}
+
+function isComposerEditorElement(target: EventTarget | null): boolean {
+  return (
+    target instanceof Element &&
+    !isInSideChatPane(target) &&
+    target.closest('[data-testid="composer-editor"]') !== null
+  );
+}
+
+function subscribeToDocumentFocus(doc: Document, onChange: () => void) {
+  doc.addEventListener("focusin", onChange);
+  doc.addEventListener("focusout", onChange);
+  return () => {
+    doc.removeEventListener("focusin", onChange);
+    doc.removeEventListener("focusout", onChange);
+  };
+}
+
+// Option+digit, plus Control+digit on macOS; the digit comes from event.code. Numpad is excluded
+// (Alt+numpad enters character codes on Windows). On macOS, Option+digit that types printable
+// ASCII (UK `#`, German `[`) keeps typing; AZERTY Alt+Digit1 reports `&` off macOS and still picks.
+function answerBoxShortcutDigit(event: globalThis.KeyboardEvent): number {
+  if (event.metaKey || event.shiftKey) return Number.NaN;
+  const isMac = isMacPlatform(navigator.platform);
+  const optionDigit = event.altKey && !event.ctrlKey;
+  const controlDigit = event.ctrlKey && !event.altKey && isMac;
+  if (!optionDigit && !controlDigit) return Number.NaN;
+  if (optionDigit && isMac && /^[!-/:-~]$/.test(event.key)) return Number.NaN;
+  const match = /^Digit([1-9])$/.exec(event.code);
+  return match ? Number(match[1]) : Number.NaN;
 }

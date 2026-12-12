@@ -93,6 +93,12 @@ export declare class T3Platform extends HybridObject {
   /** The cache file at `path` (relative to the app's cache directory), or `undefined`. Off the main thread. */
   readCacheFile(path: string): Promise<string | undefined>;
 
+  /**
+   * The cache file at `path`, read on the calling thread. Only for a small file the launch
+   * cannot wait a turn for.
+   */
+  readCacheFileSync(path: string): string | undefined;
+
   /** Writes the cache file at `path` atomically, creating its directories. Off the main thread. */
   writeCacheFile(path: string, contents: string): Promise<void>;
 
@@ -206,6 +212,9 @@ export declare class T3Platform extends HybridObject {
    * Always performs disk/IPC work off the JS/main critical path.
    */
   setWidgetSnapshot(kind: string, json: string, expiryTimestampsMs: number[]): void;
+
+  /** Whether the user has a widget of `kind` on a Home Screen. True when the OS cannot say. */
+  hasInstalledWidget(kind: string): Promise<boolean>;
 
   /** Whether iOS ActivityKit Live Activities (or Android notifications) are currently enabled. */
   areLiveActivitiesEnabled(): boolean;

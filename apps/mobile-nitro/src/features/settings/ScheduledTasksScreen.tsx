@@ -9,6 +9,7 @@ import {
   WEBHOOK_FILTER_OPS,
   type WebhookFilterDraft,
 } from "@t3tools/client-runtime/scheduled-task-webhook";
+import { nextLocalHour } from "@t3tools/client-runtime/scheduled-task-time-zone";
 import { scheduledTaskWorktreeBaseRef } from "@t3tools/client-runtime/scheduled-task-worktree";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
@@ -80,7 +81,6 @@ import {
   formatNextScheduledTaskRun,
   formatRunAtDate,
   formatRunAtTime,
-  nextWholeHour,
   parseIntervalMinutes,
   scheduleFromDraft,
   type ScheduleDraft,
@@ -220,7 +220,7 @@ function EnvironmentTasks(props: { readonly target: SettingsTarget; readonly now
           }}
         >
           <Pressable onPress={() => edit(task)} layout={{ flex: 1, gap: 4 }}>
-            <Text fontSize={17} color={theme.foreground} numberOfLines={1}>
+            <Text fontSize={17} color={theme.foreground} numberOfLines={1} iosRenderer="label">
               {task.title}
             </Text>
             <Text fontSize={14} color={theme.secondary} numberOfLines={2}>
@@ -368,6 +368,7 @@ function ValueRow(props: {
         fontSize={15}
         color={theme.secondary}
         numberOfLines={1}
+        iosRenderer="label"
         textAlign="end"
         layout={{ flex: 1 }}
       >
@@ -471,6 +472,7 @@ function ScheduledTaskEditor(props: {
   const task = props.task;
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const environmentUnavailable = !targets.some((target) => target.environmentId === environmentId);
+  const canMoveDraft = targets.length > (environmentUnavailable ? 0 : 1);
   const environmentLabel =
     targets.find((target) => target.environmentId === environmentId)?.label ?? environmentId;
 
@@ -527,6 +529,7 @@ function ScheduledTaskEditor(props: {
   const offersOnce =
     config?.environment.capabilities.oneTimeSchedules === true || task?.schedule.type === "once";
   const offersThreadModes = config?.environment.capabilities.scheduledTaskThreadModes === true;
+  const offersGateScripts = config?.environment.capabilities.scheduledTaskGateScripts === true;
 
   const updateDraft = (update: (current: ScheduledTaskDraft) => ScheduledTaskDraft) =>
     updateScheduledTaskEditorDraft(update);
@@ -659,6 +662,7 @@ function ScheduledTaskEditor(props: {
         clampManagedRuntimeMode(config?.managedPolicy, currentDraft.runtimeMode) ??
         currentDraft.runtimeMode,
       interactionMode: task?.interactionMode ?? DEFAULT_PROVIDER_INTERACTION_MODE,
+      ...(offersGateScripts ? { gateScript: currentDraft.gateScript.trim() || null } : {}),
       creationSource: task?.creationSource ?? "mobile",
     };
     submissionPending.current = true;
@@ -729,15 +733,15 @@ function ScheduledTaskEditor(props: {
           {m(msg("This environment is disconnected. Reconnect before saving."))}
         </Note>
       ) : null}
-      {targets.length > 1 || task !== null ? (
+      {canMoveDraft || task !== null ? (
         <GroupedSection>
           <ValueRow
             label={m(msg("Runs on"))}
             value={environmentLabel}
             chevron="down"
-            disabled={task !== null || saving || targets.length <= 1}
+            disabled={task !== null || saving || !canMoveDraft}
             menu={
-              task !== null || targets.length <= 1 ? undefined : (
+              task !== null || !canMoveDraft ? undefined : (
                 <MenuOverlay
                   items={targets.map((target) => ({
                     id: target.environmentId,
@@ -1014,7 +1018,7 @@ function ScheduledTaskEditor(props: {
                   mode,
                   runAt:
                     mode === "once" && !current.schedule.runAt
-                      ? nextWholeHour(Date.now())
+                      ? nextLocalHour(Date.now()).toISOString()
                       : current.schedule.runAt,
                 },
               }));
@@ -1193,6 +1197,22 @@ function ScheduledTaskEditor(props: {
             </View>
           </>
         )}
+        {offersGateScripts && draft.schedule.mode !== "webhook" ? (
+          <View key="gate">
+            <Hairline />
+            <FormField
+              label={m(msg("Gate script (optional)"))}
+              // oxlint-disable-next-line t3code/no-untranslated-copy -- example shell command
+              placeholder='test -n "$(git status --porcelain)"'
+              defaultValue={draft.gateScript}
+              disabled={disabled}
+              onChange={(gateScript) => updateDraft((current) => ({ ...current, gateScript }))}
+            />
+            <Caption>
+              {m(msg("Runs before each scheduled run. The agent starts only if it exits 0."))}
+            </Caption>
+          </View>
+        ) : null}
         <View
           key="enabled"
           layout={{

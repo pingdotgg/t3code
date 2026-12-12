@@ -27,13 +27,11 @@
     "build:desktop": "vp run --filter @t3tools/desktop --filter t3 build",
     "build:desktop:bundle": "vp run --filter @t3tools/desktop build:bundle",
     "build:resource-monitor": "cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml",
-    "typecheck": "vp run -r --cache --concurrency-limit 4 typecheck",
-    "tc": "vp run -r --cache --concurrency-limit 4 typecheck",
+    "check": "vp run --filter @t3tools/marketing typecheck && effect-tsgo vp check",
     "check:changed": "node scripts/check-changed.ts",
     "report:server": "node scripts/metrics/server/server-metrics.ts",
     "report:client": "node scripts/metrics/web/client-metrics.ts",
     "report:wire": "node scripts/metrics/wire/wire-metrics.ts",
-    "lint": "vp lint --report-unused-disable-directives",
     "i18n:untranslated": "node scripts/i18n-untranslated.ts",
     "knip": "knip --preprocessor ./scripts/knip-schemas.ts",
     "knip:check": "node scripts/knip-check.ts",
@@ -61,19 +59,20 @@
     "dist:desktop:win:arm64": "node scripts/build-desktop-artifact.ts --platform win --target nsis --arch arm64",
     "dist:desktop:win:x64": "node scripts/build-desktop-artifact.ts --platform win --target nsis --arch x64",
     "release:smoke": "node scripts/release-smoke.ts",
+    "clip:whats-new": "node scripts/whats-new-clip.ts",
     "clean": "rm -rf node_modules apps/*/node_modules packages/*/node_modules apps/*/dist apps/*/dist-electron packages/*/dist .vite-plus apps/*/.vite-plus packages/*/.vite-plus",
     "sync:repos": "node scripts/sync-reference-repos.ts"
   },
   "devDependencies": {
     "@coderabbitai/config": "1.2.0",
-    "@effect/tsgo": "0.67.1",
+    "@effect/tsgo": "0.76.2",
     "@shadcn/lint": "0.1.5",
     "@types/node": "catalog:",
-    "knip": "6.34.0",
+    "knip": "6.53.0",
     "vite-plus": "catalog:"
   },
   "engines": {
-    "node": "26.13.1"
+    "node": "26.14.0"
   },
-  "packageManager": "pnpm@12.14.0"
+  "packageManager": "pnpm@12.26.0"
 }

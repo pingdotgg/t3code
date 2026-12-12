@@ -39,6 +39,10 @@ describe("scoreThreadSearch", () => {
         thread("Share auth across worktrees"),
       ]),
     ).toEqual(["Share auth across worktrees", "Authentication cleanup", "Fix oauth redirect"]);
+    // A vowel sign continues the word, so "किताबें" is a prefix match for "किताब".
+    expect(
+      rankTitles("किताब", [thread("मेरी किताबें", { activityAt: NOW }), thread("मेरी किताब")]),
+    ).toEqual(["मेरी किताब", "मेरी किताबें"]);
     expect(
       rankTitles("share auth", [
         thread("Share authentication cleanup", {
@@ -117,6 +121,23 @@ describe("scoreThreadSearch", () => {
         }),
       ]),
     ).toEqual(["Goldbug notes", "Goldbug processes"]);
+  });
+
+  it("orders equal matches by use even when both reach the use cap", () => {
+    const settledOld = thread("Verification rules: pre-merge fresh base", {
+      activityAt: NOW - 2 * DAY,
+      settled: true,
+      opens: { openedAt: NOW - 2 * DAY, score: 4, picks: [] },
+    });
+    const pinnedBusy = thread("Merge queue", {
+      activityAt: NOW - DAY / 12,
+      pinned: true,
+      opens: { openedAt: NOW, score: 53, picks: [] },
+    });
+    expect(rankTitles("merge", [settledOld, pinnedBusy])).toEqual([
+      "Merge queue",
+      "Verification rules: pre-merge fresh base",
+    ]);
   });
 
   it("puts the thread picked for a query first when that query is typed again", () => {
@@ -263,6 +284,13 @@ describe("scoreThreadSearch", () => {
     expect(rankTitles("the", [thread("Fix sidebar lag")])).toEqual([]);
     // A typed straight apostrophe finds a curly one.
     expect(rankTitles("don't", [thread("Don’t merge yet")])).toEqual(["Don’t merge yet"]);
+    // An omitted apostrophe still finds the word, and a joined query may still skip past one.
+    expect(rankTitles("dont", [thread("Don’t merge yet")])).toEqual(["Don’t merge yet"]);
+    expect(rankTitles("vscodesettings", [thread("VS Code's settings")])).toEqual([
+      "VS Code's settings",
+    ]);
+    // Both paths at every apostrophe meet again, so a failing query must not try each combination.
+    expect(rankTitles(`${"a".repeat(4500)}b`, [thread(`${"a'a ".repeat(3000)}end`)])).toEqual([]);
     // Typos count across camelCase joins.
     expect(rankTitles("githbu", [thread("GitHub API usage"), thread("Other")])).toEqual([
       "GitHub API usage",
@@ -393,6 +421,42 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
     expect(search("resume layout", thread(`Fix ${nfdResume} layout`))?.quality).toBe(1.25);
     expect(search("my cafe", thread("My cafe\u0301"))?.quality).toBe(1.5);
     expect(search("pi docs", thread("Add API docs", { projectTitle: "pi" }))?.quality).toBe(0.875);
+    expect(search("resumetools", thread(`${nfdResume} Tools`))).toMatchObject({
+      quality: 0.6,
+      ranges: [
+        { start: 0, end: 8 },
+        { start: 9, end: 14 },
+      ],
+    });
+    expect(search("cafes", thread("Cafe\u0301's"))).toMatchObject({
+      quality: 0.6,
+      ranges: [
+        { start: 0, end: 5 },
+        { start: 6, end: 7 },
+      ],
+    });
+    expect(search("cafetools", thread("Cafe\u0301 Tools"))).toMatchObject({
+      quality: 0.6,
+      ranges: [
+        { start: 0, end: 5 },
+        { start: 6, end: 11 },
+      ],
+    });
+    expect(search("lecole", thread("L'e\u0301cole"))).toMatchObject({
+      quality: 0.6,
+      ranges: [
+        { start: 0, end: 1 },
+        { start: 2, end: 8 },
+      ],
+    });
+    expect(search("etap", thread("Fix e\u0301t app"))).toBeNull();
+    const typo = (query: string, title: string) =>
+      scoreThreadSearch(foldSearchQuery(query), thread(title), NOW, { typos: true });
+    expect(typo("resuem", nfdResume)).toMatchObject({
+      quality: 0.45,
+      ranges: [{ start: 0, end: 8 }],
+    });
+    expect(typo("edietur", "e\u0301diteur")?.ranges).toEqual([{ start: 0, end: 8 }]);
   });
 });
 
@@ -453,6 +517,80 @@ describe("scoreThreadSearch with heavy use and loose input", () => {
     for (const query of ["github.com/pingdotgg/t3code/pull/2288", "t3code#2288"]) {
       expect(scoreThreadSearch(foldSearchQuery(query), subject, NOW), query).toBeNull();
     }
+  });
+
+  it("ranks threads linked to the pull request or issue a query names first", () => {
+    const busy = { activityAt: NOW, pinned: true };
+    const url = "https://github.com/pingdotgg/t3code/pull/22889";
+    const issueUrl = "https://github.com/pingdotgg/t3code/issues/22889";
+    const pullRequest = (repository: string, number: number, link = "") => ({
+      number,
+      references: [
+        `${repository}#${number}`,
+        link || `https://github.com/${repository}/pull/${number}`,
+      ],
+    });
+    const issue = (displayKey: string, url: string) => ({
+      displayKey,
+      title: "Crash on start",
+      scope: "pingdotgg/t3code",
+      url,
+    });
+    const linked = [
+      thread("Shipped it", {
+        pullRequests: [pullRequest("pingdotgg/t3code", 22889, `${url}/files`)],
+      }),
+      thread("Crash report", { issues: [issue("#22889", `${issueUrl}#top`)] }),
+    ];
+    const others = [
+      thread("Longer number", { ...busy, pullRequests: [pullRequest("pingdotgg/t3code", 228890)] }),
+      thread("Repo named issues", { pullRequests: [pullRequest("acme/issues", 7)] }),
+      thread("Linear work", {
+        issues: [issue("ENG-41", "https://linear.app/acme/issue/ENG-41/x")],
+      }),
+    ];
+    const rankWith = (query: string) => {
+      // A pinned thread titled with the query, and one picked for it, both rank below.
+      const opens = {
+        openedAt: NOW,
+        score: 12,
+        picks: [{ at: NOW, query: foldSearchQuery(query) }],
+      };
+      return rankTitles(query, [
+        thread(query, busy),
+        thread(`Notes ${query}`, { opens }),
+        ...others,
+        ...linked,
+      ]);
+    };
+    for (const query of ["22889", "#22889", "pingdotgg/t3code#22889"]) {
+      expect(rankWith(query).slice(0, 2), query).toEqual(["Shipped it", "Crash report"]);
+    }
+    for (const query of ["pr 22889", url, `${url}/files?w=1`]) {
+      expect(rankWith(query)[0], query).toBe("Shipped it");
+      expect(rankWith(query)[1], query).not.toBe("Crash report");
+    }
+    for (const query of ["issue 22889", issueUrl]) {
+      expect(rankWith(query)[0], query).toBe("Crash report");
+      expect(rankWith(query)[1], query).not.toBe("Shipped it");
+    }
+    expect(rankWith("eng-41")[0]).toBe("Linear work");
+    // Malformed references, shorter numbers, and other items in a repo named "issues" name nothing.
+    const unlinked = ["Shipped it", "Crash report", "Repo named issues"];
+    for (const query of [
+      `${url}abc`,
+      "pingdotgg/t3code#22889 notes",
+      "2288",
+      "https://github.com/acme/issues/pull/8",
+    ]) {
+      expect(unlinked, query).not.toContain(rankWith(query)[0]);
+    }
+    expect(scoreThreadSearch("#22889", linked[1]!, NOW)?.explain?.()).toEqual({
+      field: "issue",
+      label: "Issue",
+      text: "#22889 Crash on start",
+      ranges: [{ start: 0, end: 6 }],
+    });
   });
 });
 
@@ -598,6 +736,10 @@ describe("findSearchTokenRanges", () => {
       { start: 8, end: 14 },
     ]);
   });
+
+  it("keeps a word's trailing decomposed accent inside its highlight", () => {
+    expect(findSearchTokenRanges("Le Cafe\u0301 ouvert", "cafe")).toEqual([{ start: 3, end: 8 }]);
+  });
 });
 
 describe("scoreMessageMatch", () => {
@@ -660,6 +802,13 @@ describe("scoreMessageMatch", () => {
       quality: 1.25,
       offset: together.indexOf("vp run dev"),
     });
+    // Find searches each paragraph apart, so a blank line parts the words.
+    expect(scoreMessageMatch("The alpha\n\nbravo update", "alpha bravo")?.quality).toBe(1.1);
+    expect(scoreMessageMatch("The alpha\nbravo update", "alpha bravo")?.quality).toBe(1.25);
+    expect(scoreMessageMatch("The alpha\n\nbravo update", '"alpha bravo"')).toBeNull();
+    // A heading renders as its own block; a shell comment in fenced code does not.
+    expect(scoreMessageMatch("# Quartz\nDiagnostics on", "quartz diagnostics")?.quality).toBe(1.1);
+    expect(scoreMessageMatch("~~~\n# install\nnpm i\n~~~", "install npm")?.quality).toBe(1.25);
     // Near each other ranks above far apart.
     expect(scoreMessageMatch("dev notes: vp is slow, run it", "vp run dev")?.quality).toBe(1.1);
     const far = `run the tests. ${"More notes. ".repeat(10)}Then dev mode, then vp`;

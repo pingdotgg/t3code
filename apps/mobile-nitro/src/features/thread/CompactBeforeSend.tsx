@@ -113,7 +113,7 @@ export function CompactBeforeSendControl(props: {
         size={14}
         color={compacts ? theme.foreground : theme.iconSubtle}
       />
-      <Text fontSize={13} fontWeight="medium" color={color} numberOfLines={1}>
+      <Text fontSize={13} fontWeight="medium" color={color} numberOfLines={1} iosRenderer="label">
         {label}
       </Text>
     </Pressable>
