@@ -634,6 +634,7 @@ describe("optional activity reads", () => {
       }),
     listNotes: () => Effect.succeed({ comments: [comment], truncated: false }),
     listCommits: () => Effect.succeed([commit]),
+    listReviewVerdicts: () => Effect.succeed([]),
     listDiscussions: () =>
       Effect.succeed({
         threads: [],
