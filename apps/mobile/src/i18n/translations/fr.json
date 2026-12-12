@@ -1,4 +1,17 @@
 {
+  "516a032846c9579f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " erreur de chargement"],
+        "other": [["count"], " erreurs de chargement"]
+      }
+    ]
+  ],
+  "88520f583bd9918c": "Masquer les détails",
+  "97040363f1f62ee7": "Afficher les détails",
+  "46b43bcb71317139": "Développez les erreurs de chargement ci-dessus pour voir les détails.",
   "20bcb51b72f81d18": "Charger quand même",
   "ff043b6f11a3c75e": "Ce fichier est trop volumineux pour être prévisualisé.",
   "1cddd78588e82fc5": "Discussions",
