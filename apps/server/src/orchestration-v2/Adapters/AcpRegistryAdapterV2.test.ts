@@ -2385,58 +2385,277 @@ describe("AcpRegistryAdapterV2", () => {
   );
 
   // regression: #52414 claude-agent-acp 0.116 publishes each session_message on both sessions
-  it.effect("completes a v2 subagent whose reply is also published on the parent session", () =>
+  it.effect.each(["mirrored", "parent-only"] as const)(
+    "completes a v2 subagent and handles its %s reply",
+    (replyKind) =>
+      Effect.gen(function* () {
+        const { update } = claudeFrames;
+        const message = (
+          sessionId: string,
+          messageId: string,
+          from: string,
+          to: string,
+          peerMessageId: string,
+          text: string,
+        ) =>
+          update(sessionId, {
+            sessionUpdate: "session_message",
+            messageId,
+            senderSessionId: from,
+            recipientSessionId: to,
+            ...(sessionId === from
+              ? { recipientMessageId: peerMessageId }
+              : { senderMessageId: peerMessageId }),
+            content: [{ type: "text", text }],
+          });
+        const session = yield* openClaudeReplaySession(
+          [
+            ...claudeFrames.open,
+            ...claudeFrames.prompt(1),
+            update(CLAUDE_ROOT_SESSION, {
+              sessionUpdate: "subagent_update",
+              sessionId: "child-1",
+              title: "Read package name",
+              description: "general-purpose",
+              state: { state: "running" },
+            }),
+            update("child-1", { sessionUpdate: "state_update", state: "running" }),
+            message(
+              CLAUDE_ROOT_SESSION,
+              "parent-delegate",
+              CLAUDE_ROOT_SESSION,
+              "child-1",
+              "child-delegate",
+              "Read package.json",
+            ),
+            message(
+              "child-1",
+              "child-delegate",
+              CLAUDE_ROOT_SESSION,
+              "child-1",
+              "parent-delegate",
+              "Read package.json",
+            ),
+            update("child-1", {
+              sessionUpdate: "tool_call_update",
+              toolCallId: "read-1",
+              name: "Read",
+              title: "Read package.json",
+              kind: "read",
+              status: "pending",
+              rawInput: { file_path: "package.json" },
+            }),
+            update("child-1", {
+              sessionUpdate: "tool_call_update",
+              toolCallId: "read-1",
+              status: "completed",
+            }),
+            ...(replyKind === "mirrored"
+              ? [
+                  message(
+                    "child-1",
+                    "child-reply",
+                    "child-1",
+                    CLAUDE_ROOT_SESSION,
+                    "parent-reply",
+                    "Fixture reply",
+                  ),
+                ]
+              : []),
+            message(
+              CLAUDE_ROOT_SESSION,
+              "parent-reply",
+              "child-1",
+              CLAUDE_ROOT_SESSION,
+              "child-reply",
+              "Fixture reply",
+            ),
+            update(CLAUDE_ROOT_SESSION, {
+              sessionUpdate: "session_message_chunk",
+              messageId: "parent-reply",
+              content: { type: "text", text: "Additional reply content sent only to the parent" },
+            }),
+            update(CLAUDE_ROOT_SESSION, { sessionUpdate: "future_test_update" }),
+            claudeFrames.childState(CLAUDE_ROOT_SESSION, "child-1", "idle"),
+            update("child-1", {
+              sessionUpdate: "state_update",
+              state: "idle",
+              stopReason: "end_turn",
+            }),
+            update(CLAUDE_ROOT_SESSION, {
+              sessionUpdate: "agent_message_chunk",
+              messageId: "root-reply",
+              content: { type: "text", text: "Done." },
+            }),
+            claudeFrames.idle("end_turn"),
+          ],
+          undefined,
+          true,
+          { source: "local", commandPath: "/opt/bin/qoder-acp" },
+        );
+        yield* session.runtime.startTurn(session.turnInput(1));
+        const events = yield* session.until((event) => event.type === "turn.terminal");
+        const terminal = events.at(-1);
+        if (terminal?.type !== "turn.terminal") throw new Error("Missing root terminal");
+        const cards = events.flatMap((event) => (event.type === "subagent.updated" ? [event] : []));
+        assert.deepEqual(new Set(cards.map((event) => event.subagent.id)).size, 1);
+        assert.equal(cards.at(-1)?.subagent.status, "completed");
+        const childThreadId = cards.at(-1)?.subagent.childThreadId;
+        assert.equal(
+          events.filter(
+            (event) =>
+              event.type === "message.updated" &&
+              event.message.threadId === childThreadId &&
+              event.message.text === "Fixture reply",
+          ).length,
+          replyKind === "mirrored" ? 1 : 0,
+        );
+        const unsupportedUpdates = events.flatMap((event) => {
+          if (event.type !== "turn_item.updated") return [];
+          const title = event.turnItem.title;
+          return title?.startsWith("Unsupported ACP update: ") ? [title] : [];
+        });
+        assert.deepEqual(
+          [...new Set(unsupportedUpdates)],
+          [
+            ...(replyKind === "parent-only" ? ["Unsupported ACP update: session_message"] : []),
+            "Unsupported ACP update: session_message_chunk",
+            "Unsupported ACP update: future_test_update",
+          ],
+        );
+        assert.isFalse(yield* session.runtime.hasPendingBackgroundWork!);
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("replaces and clears directed reply rows by message ID", () =>
     Effect.gen(function* () {
-      const { update } = claudeFrames;
-      const message = (sessionId: string, messageId: string, from: string, to: string) =>
-        update(sessionId, {
-          sessionUpdate: "session_message",
-          messageId,
-          senderSessionId: from,
-          recipientSessionId: to,
-          content: [{ type: "text", text: messageId }],
+      const { update, childState } = claudeFrames;
+      const child = "child-1";
+      const root = CLAUDE_ROOT_SESSION;
+      const message = (sessionId: string, messageId: string, patch: Record<string, unknown>) =>
+        update(sessionId, { sessionUpdate: "session_message", messageId, ...patch });
+      const text = (value: string) => [{ type: "text", text: value }];
+      const outgoing = (id: string, value: string) =>
+        message(child, id, {
+          senderSessionId: child,
+          recipientSessionId: root,
+          recipientMessageId: `parent-${id}`,
+          content: text(value),
+        });
+      const incoming = (id: string, value: string) =>
+        message(root, `parent-${id}`, {
+          senderSessionId: child,
+          recipientSessionId: root,
+          senderMessageId: id,
+          content: text(value),
         });
       const session = yield* openClaudeReplaySession(
         [
           ...claudeFrames.open,
           ...claudeFrames.prompt(1),
-          update(CLAUDE_ROOT_SESSION, {
-            sessionUpdate: "subagent_update",
-            sessionId: "child-1",
-            title: "Read package name",
-            description: "general-purpose",
-            state: { state: "running" },
+          childState(root, child, "running"),
+          message(child, "delegation", {
+            senderSessionId: root,
+            recipientSessionId: child,
+            content: text("Read package.json"),
           }),
-          update("child-1", { sessionUpdate: "state_update", state: "running" }),
-          message(CLAUDE_ROOT_SESSION, "delegate", CLAUDE_ROOT_SESSION, "child-1"),
-          message("child-1", "delegate", CLAUDE_ROOT_SESSION, "child-1"),
-          update("child-1", {
-            sessionUpdate: "tool_call_update",
-            toolCallId: "read-1",
-            name: "Read",
-            title: "Read package.json",
-            kind: "read",
-            status: "pending",
-            rawInput: { file_path: "package.json" },
+          outgoing("c1", "A"),
+          outgoing("c2", "B"),
+          incoming("c1", "A"),
+          incoming("c2", "B"),
+          outgoing("c1", "B"),
+          message(root, "parent-c1", { content: text("B") }),
+          message(child, "c2", { content: text("Revised") }),
+          message(root, "parent-c2", { content: text("Revised") }),
+          outgoing("c3", "Clear this"),
+          incoming("c3", "Clear this"),
+          message(child, "c3", { content: null }),
+          message(root, "parent-c3", { content: [] }),
+          outgoing("c4", "Clear this too"),
+          incoming("c4", "Clear this too"),
+          message(child, "c4", { content: [] }),
+          message(root, "parent-c4", { content: null }),
+          update(child, {
+            sessionUpdate: "agent_message",
+            messageId: "distinct",
+            content: text("Snapshot"),
           }),
-          update("child-1", {
-            sessionUpdate: "tool_call_update",
-            toolCallId: "read-1",
-            status: "completed",
+          update(child, {
+            sessionUpdate: "agent_message",
+            messageId: "c5",
+            content: text("Snapshot"),
           }),
-          message("child-1", "reply", "child-1", CLAUDE_ROOT_SESSION),
-          message(CLAUDE_ROOT_SESSION, "reply", "child-1", CLAUDE_ROOT_SESSION),
-          claudeFrames.childState(CLAUDE_ROOT_SESSION, "child-1", "idle"),
-          update("child-1", {
-            sessionUpdate: "state_update",
-            state: "idle",
-            stopReason: "end_turn",
+          outgoing("c5", "Snapshot"),
+          incoming("c5", "Snapshot"),
+          message(child, "c5", { content: text("Revised") }),
+          message(root, "parent-c5", { content: text("Revised") }),
+          outgoing("c6", "Same reply text"),
+          outgoing("c7", "Same reply text"),
+          incoming("c6", "Same reply text"),
+          message(child, "c6", { content: null }),
+          message(root, "parent-c6", { content: [] }),
+          incoming("c7", "Same reply text"),
+          update(child, {
+            sessionUpdate: "agent_message",
+            messageId: "c8",
+            content: text("Clear to null"),
           }),
-          update(CLAUDE_ROOT_SESSION, {
-            sessionUpdate: "agent_message_chunk",
-            messageId: "root-reply",
-            content: { type: "text", text: "Done." },
+          outgoing("c8", "Clear to null"),
+          incoming("c8", "Clear to null"),
+          message(child, "c8", { content: null }),
+          message(root, "parent-c8", { content: null }),
+          update(child, {
+            sessionUpdate: "agent_message",
+            messageId: "c9",
+            content: text("Clear to empty array"),
           }),
+          outgoing("c9", "Clear to empty array"),
+          incoming("c9", "Clear to empty array"),
+          message(child, "c9", { content: [] }),
+          message(root, "parent-c9", { content: [] }),
+          outgoing("c10", "Old snapshot"),
+          incoming("c10", "Old snapshot"),
+          update(child, {
+            sessionUpdate: "agent_message",
+            messageId: "c10",
+            content: text("Newest snapshot"),
+          }),
+          message(child, "c10", { _meta: { revision: 2 } }),
+          message(root, "parent-c10", { content: text("Newest snapshot") }),
+          outgoing("c11", "Replaced by image"),
+          incoming("c11", "Replaced by image"),
+          message(child, "c11", {
+            content: [{ type: "image", mimeType: "image/png", data: "AA==" }],
+          }),
+          message(root, "parent-c11", {
+            content: [{ type: "image", mimeType: "image/png", data: "AA==" }],
+          }),
+          update(child, {
+            sessionUpdate: "agent_message",
+            messageId: "c11",
+            content: [{ type: "image", mimeType: "image/png", data: "AQ==" }],
+          }),
+          message(child, "c11", { _meta: { revision: 2 } }),
+          message(root, "parent-c11", {
+            content: [{ type: "image", mimeType: "image/png", data: "AQ==" }],
+          }),
+          update(child, {
+            sessionUpdate: "agent_message",
+            messageId: "image-marker",
+            content: text("Before the stale image"),
+          }),
+          message(root, "parent-c11", {
+            content: [{ type: "image", mimeType: "image/png", data: "AA==" }],
+          }),
+          outgoing("c12", `${"x".repeat(65_536)}A`),
+          incoming("c12", `${"x".repeat(65_536)}A`),
+          update(child, {
+            sessionUpdate: "agent_message",
+            messageId: "text-marker",
+            content: text("Before the different text suffix"),
+          }),
+          message(root, "parent-c12", { content: text(`${"x".repeat(65_536)}B`) }),
+          childState(root, child, "idle"),
           claudeFrames.idle("end_turn"),
         ],
         undefined,
@@ -2445,12 +2664,60 @@ describe("AcpRegistryAdapterV2", () => {
       );
       yield* session.runtime.startTurn(session.turnInput(1));
       const events = yield* session.until((event) => event.type === "turn.terminal");
-      const terminal = events.at(-1);
-      if (terminal?.type !== "turn.terminal") throw new Error("Missing root terminal");
-      const cards = events.flatMap((event) => (event.type === "subagent.updated" ? [event] : []));
-      assert.deepEqual(new Set(cards.map((event) => event.subagent.id)).size, 1);
-      assert.equal(cards.at(-1)?.subagent.status, "completed");
-      assert.isFalse(yield* session.runtime.hasPendingBackgroundWork!);
+      const card = events.findLast((event) => event.type === "subagent.updated");
+      if (card?.type !== "subagent.updated") throw new Error("Missing subagent card");
+      const assistantMessages = new Map<string, string>();
+      for (const event of events) {
+        if (
+          event.type === "message.updated" &&
+          event.message.role === "assistant" &&
+          event.message.threadId === card.subagent.childThreadId
+        ) {
+          assistantMessages.set(event.message.id, event.message.text);
+        }
+      }
+      assert.deepEqual(
+        [...assistantMessages.values()],
+        [
+          "B",
+          "Revised",
+          "",
+          "",
+          "Snapshot",
+          "Revised",
+          "",
+          "Same reply text",
+          "",
+          "",
+          "Newest snapshot",
+          "[ACP image (image/png)]",
+          "Before the stale image",
+          "x".repeat(65_536),
+          "Before the different text suffix",
+        ],
+      );
+      const warningsAndMarkers = events.flatMap((event) => {
+        if (
+          event.type === "turn_item.updated" &&
+          event.turnItem.title === "Unsupported ACP update: session_message"
+        )
+          return ["warning"];
+        if (
+          event.type === "message.updated" &&
+          ["Before the stale image", "Before the different text suffix"].includes(
+            event.message.text,
+          )
+        ) {
+          return [event.message.text];
+        }
+        return [];
+      });
+      assert.deepEqual(warningsAndMarkers, [
+        "Before the stale image",
+        "warning",
+        "Before the different text suffix",
+        "warning",
+      ]);
     }).pipe(Effect.provide(layerTest)),
   );
 
