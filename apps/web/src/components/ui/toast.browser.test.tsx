@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
@@ -28,5 +28,40 @@ describe("toastManager", () => {
 
     await expect.element(page.getByText(clamped.trim())).toHaveClass("line-clamp-4");
     await expect.element(page.getByText(whole.trim())).not.toHaveClass("line-clamp-4");
+  });
+
+  it("leaves Cmd/Ctrl-click on a linked action to the browser and runs plain clicks in place", async () => {
+    const onClick = vi.fn();
+    toastManager.add({
+      type: "success",
+      title: "Thread completed",
+      actionProps: { children: "Open thread", onClick },
+      data: { actionHref: "/local/thread-1" },
+    });
+
+    await using _screen = await render(<ToastProvider>{null}</ToastProvider>);
+
+    const action = page.getByRole("link", { name: "Open thread" });
+    await expect.element(action).toHaveAttribute("href", "/local/thread-1");
+    const link = action.element();
+    // Blocks the new tab without going through the spied instance method.
+    const blockTab = (event: Event) => Event.prototype.preventDefault.call(event);
+    {
+      using blocker = new DisposableStack();
+      window.addEventListener("click", blockTab, { capture: true });
+      blocker.defer(() => window.removeEventListener("click", blockTab, { capture: true }));
+      for (const modifier of [{ ctrlKey: true }, { metaKey: true }]) {
+        const click = new MouseEvent("click", { bubbles: true, cancelable: true, ...modifier });
+        const preventDefault = vi.spyOn(click, "preventDefault");
+        link.dispatchEvent(click);
+        expect(preventDefault).not.toHaveBeenCalled();
+      }
+    }
+    expect(onClick).not.toHaveBeenCalled();
+
+    const plainClick = new MouseEvent("click", { bubbles: true, cancelable: true });
+    link.dispatchEvent(plainClick);
+    expect(plainClick.defaultPrevented).toBe(true);
+    expect(onClick).toHaveBeenCalledOnce();
   });
 });

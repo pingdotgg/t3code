@@ -98,6 +98,8 @@ import type { SidebarThreadSummary } from "../../types";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
+import { isElectron } from "~/env";
+import { threadRouteHref } from "~/threadRoutes";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import {
   hasUnseenCompletion,
@@ -115,6 +117,7 @@ import {
   withoutRemovedCheckout,
   useSidebarRowSubscriptionLease,
   setFileDragActive,
+  THREAD_TITLE_LINK_ATTRIBUTE,
 } from "../Sidebar.logic";
 import { resolveLocalCheckoutBranchMismatch } from "../BranchToolbar.logic";
 import {
@@ -1091,7 +1094,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     ) {
       return;
     }
-    if ((event.target as HTMLElement).closest("button, a, input")) return;
+    if (
+      (event.target as HTMLElement).closest(
+        `button, a:not([${THREAD_TITLE_LINK_ATTRIBUTE}]), input`,
+      )
+    )
+      return;
     event.preventDefault();
     onStartRename(threadRef, thread.title);
   };
@@ -1253,6 +1261,47 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     (["top", "middle", "bottom"] as const).some((line) =>
       props.layout[line].some((token) => token.id === "title" && token.form === "wrap"),
     );
+  // Desktop routes through the hash and has no browser tabs; preview rows show sample threads.
+  const titleLinksThread = !isElectron && !props.preview;
+  const titleClassName = cn(
+    "min-w-0 text-start text-sm transition-opacity motion-reduce:transition-none",
+    sidebarRowItemFlexClassName({ id: "title", form: null, key: "title" }, titleStretches),
+    shouldRecede ? "font-normal" : "font-medium",
+    isRegeneratingTitle
+      ? "relative truncate text-muted-foreground"
+      : variant !== "slim"
+        ? cn(
+            titleWraps ? "line-clamp-2 break-words whitespace-normal" : "truncate",
+            shouldRecede
+              ? "text-sidebar-foreground/75 group-hover/sidebar-row:text-sidebar-foreground group-focus-visible/sidebar-row:text-sidebar-foreground"
+              : status === "failed" && !isUnread && !isWoke
+                ? "text-sidebar-foreground/95"
+                : "text-sidebar-foreground",
+          )
+        : cn(
+            "truncate group-focus-within/sidebar-row:text-foreground group-hover/sidebar-row:text-foreground",
+            shouldRecede
+              ? "text-secondary-label"
+              : props.isActive || isWoke || status === "input" || status === "request"
+                ? "text-foreground"
+                : isUnread
+                  ? "text-muted-foreground"
+                  : "text-secondary-label/70",
+          ),
+  );
+  const titleText = (
+    <>
+      {thread.title}
+      {isRegeneratingTitle ? (
+        <ActivityShimmerOverlay className="truncate">{thread.title}</ActivityShimmerOverlay>
+      ) : null}
+    </>
+  );
+  // Cmd/Ctrl-click belongs to the browser (new tab); other clicks fall through to the row, so Shift still range-selects.
+  const handleTitleLinkClick = (event: ReactMouseEvent) => {
+    if (event.metaKey || event.ctrlKey) event.stopPropagation();
+    else event.preventDefault();
+  };
   const title = isRenaming ? (
     <ThreadRenameInput
       title={renamingTitle}
@@ -1266,41 +1315,29 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         variant !== "card" && "-mx-1",
       )}
     />
+  ) : titleLinksThread ? (
+    // Not a tab stop and not natively draggable: the row owns focus, sorting and file drops.
+    <a
+      ref={isRegeneratingTitle ? observeVisibleAnimation : undefined}
+      href={threadRouteHref(threadRef)}
+      data-thread-title-link=""
+      draggable={false}
+      tabIndex={-1}
+      className={titleClassName}
+      dir={textDirection(thread.title)}
+      onClick={handleTitleLinkClick}
+      // A pressed link takes focus, which would cut the row off from F2 and Enter.
+      onFocus={(event) => event.currentTarget.closest<HTMLElement>("[data-sidebar-row]")?.focus()}
+    >
+      {titleText}
+    </a>
   ) : (
     <span
       ref={isRegeneratingTitle ? observeVisibleAnimation : undefined}
-      className={cn(
-        "min-w-0 text-start text-sm transition-opacity motion-reduce:transition-none",
-        sidebarRowItemFlexClassName({ id: "title", form: null, key: "title" }, titleStretches),
-        shouldRecede ? "font-normal" : "font-medium",
-        isRegeneratingTitle
-          ? "relative truncate text-muted-foreground"
-          : variant !== "slim"
-            ? cn(
-                titleWraps ? "line-clamp-2 break-words whitespace-normal" : "truncate",
-                shouldRecede
-                  ? "text-sidebar-foreground/75 group-hover/sidebar-row:text-sidebar-foreground group-focus-visible/sidebar-row:text-sidebar-foreground"
-                  : status === "failed" && !isUnread && !isWoke
-                    ? "text-sidebar-foreground/95"
-                    : "text-sidebar-foreground",
-              )
-            : cn(
-                "truncate group-focus-within/sidebar-row:text-foreground group-hover/sidebar-row:text-foreground",
-                shouldRecede
-                  ? "text-secondary-label"
-                  : props.isActive || isWoke || status === "input" || status === "request"
-                    ? "text-foreground"
-                    : isUnread
-                      ? "text-muted-foreground"
-                      : "text-secondary-label/70",
-              ),
-      )}
+      className={titleClassName}
       dir={textDirection(thread.title)}
     >
-      {thread.title}
-      {isRegeneratingTitle ? (
-        <ActivityShimmerOverlay className="truncate">{thread.title}</ActivityShimmerOverlay>
-      ) : null}
+      {titleText}
     </span>
   );
 

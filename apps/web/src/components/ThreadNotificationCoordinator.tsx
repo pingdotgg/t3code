@@ -46,6 +46,7 @@ import {
 } from "./ThreadNotificationCoordinator.logic";
 import { isThreadPoppedOut, isThreadPopoutFocused, revealThreadPopout } from "../threadPopoutStore";
 import { toastManager } from "./ui/toast";
+import { threadRouteHref } from "../threadRoutes";
 import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
 import {
   buildSidebarProjectSnapshots,
@@ -228,6 +229,7 @@ export function startThreadNotifications(
         description: thread.title,
         data: {
           hideCopyButton: true,
+          actionHref: threadRouteHref(threadRef),
           leadingIcon:
             kind === "completion" ? (
               <CircleCheckIcon aria-hidden className="size-4 text-success-foreground" />
