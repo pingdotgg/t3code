@@ -78,6 +78,7 @@ import {
   resolveUserMessagePresentation,
   splitUserMessageFileQuotes,
 } from "@t3tools/client-runtime/user-message";
+import { answeringModelOverride } from "@t3tools/client-runtime/state/item-support";
 import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thread-workflows";
 import type { WorkflowOpening } from "@t3tools/client-runtime/state/subagentRuntime";
 import {
@@ -641,6 +642,26 @@ function AssistantForkButton(props: {
         />
       )}
     </Pressable>
+  );
+}
+
+/** Names the model that answered when the provider ran a different one than the run selected. */
+function AssistantAnsweringModel(props: {
+  readonly environmentId: EnvironmentId;
+  readonly projectedItem: OrchestrationV2ProjectedTurnItem;
+}) {
+  const support = useV2ItemSupport({
+    environmentId: props.environmentId,
+    sourceThreadId: props.projectedItem.sourceThreadId,
+    sourceItemId: props.projectedItem.sourceItemId,
+  });
+  const gt = useGT();
+  const model = answeringModelOverride(support);
+  if (model === null) return null;
+  return (
+    <Text numberOfLines={1} className="shrink font-t3-medium text-xs text-foreground-secondary">
+      {gt`Answered by ${{ model }}`}
+    </Text>
   );
 }
 
@@ -2908,6 +2929,12 @@ function renderFeedEntry(
             <Text className="font-t3-medium text-xs tabular-nums text-foreground-secondary">
               {props.formatMessageTime(message.updatedAt)}
             </Text>
+            {message.projectedItem ? (
+              <AssistantAnsweringModel
+                environmentId={props.environmentId}
+                projectedItem={message.projectedItem}
+              />
+            ) : null}
           </View>
         ) : null}
       </Animated.View>

@@ -3881,6 +3881,7 @@
   "c2998382ff71411f": "Konversationen följer med tråden. Filerna ligger kvar i den nuvarande mappen.",
   "e9500a8df9584e76": "Nuvarande mapp",
   "6984eaf8ef935d1e": "Flytta tråd",
+  "9220bcb7fca8581e": ["Besvarades av ", ["model"]],
   "db44555e00604086": ["Har arbetat i ", ["duration"]],
   "946012c2d263ccd3": "Tänker",
   "98766e54ad2d4470": "Inga utdata.",

@@ -131,3 +131,23 @@ export function v2ItemSupportEqual(left: V2ItemSupport, right: V2ItemSupport): b
     left.contextTransfer === right.contextTransfer
   );
 }
+
+// Reported ids add a context tag (`[1m]`), a date stamp, or an effort word to a slug.
+function comparableModel(model: string): string {
+  return model
+    .trim()
+    .toLowerCase()
+    .replace(/\[[^\]]*\]$/u, "")
+    .replace(/-\d{8}$/u, "")
+    .replace(/[-:/ ](?:minimal|low|medium|high|xhigh|max)$/u, "");
+}
+
+/** The model that answered a turn when it is not the one the run selected; a respelling is not different. */
+export function answeringModelOverride(
+  support: Pick<V2ItemSupport, "run" | "providerTurn">,
+): string | null {
+  const executed = support.providerTurn?.model;
+  const selected = support.run?.modelSelection.model;
+  if (executed === undefined || selected === undefined) return null;
+  return comparableModel(executed) === comparableModel(selected) ? null : executed;
+}

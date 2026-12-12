@@ -3906,6 +3906,7 @@
   "c2998382ff71411f": "O histórico da conversa é mantido. Os arquivos ficam na pasta atual.",
   "e9500a8df9584e76": "Pasta atual",
   "6984eaf8ef935d1e": "Mover conversa",
+  "9220bcb7fca8581e": ["Respondido por ", ["model"]],
   "db44555e00604086": ["Trabalhando há ", ["duration"]],
   "946012c2d263ccd3": "Pensando",
   "98766e54ad2d4470": "Sem saída.",

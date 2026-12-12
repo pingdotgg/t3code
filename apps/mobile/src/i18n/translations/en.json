@@ -3850,6 +3850,7 @@
   "c2998382ff71411f": "The conversation stays with the thread. Files stay in their current folder.",
   "e9500a8df9584e76": "Current folder",
   "6984eaf8ef935d1e": "Move thread",
+  "9220bcb7fca8581e": ["Answered by ", ["model"]],
   "db44555e00604086": ["Working for ", ["duration"]],
   "946012c2d263ccd3": "Thinking",
   "98766e54ad2d4470": "No output.",

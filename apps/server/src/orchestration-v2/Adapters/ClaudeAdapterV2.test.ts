@@ -10018,6 +10018,78 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("shows a plugin's ui_log line as a one-line info notice and drops ui_status", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarness;
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("claude-ui-log-attempt"),
+          text: "Route this turn.",
+          attachments: [],
+        }),
+      );
+      const frame = (subtype: string, fields: Record<string, unknown>) =>
+        claudeSdkFrame({
+          type: "system",
+          subtype,
+          session_id: WAKE_NATIVE_SESSION,
+          ...fields,
+        });
+      const notices = () =>
+        harness.events.flatMap((event) =>
+          event.type === "turn_item.updated" && event.turnItem.type === "system_notice"
+            ? [event.turnItem]
+            : [],
+        );
+      yield* harness.offerAndWait(
+        frame("ui_log", {
+          text: "JAO · 이번 턴 모델 haiku 로 조정",
+          uuid: "00000000-0000-4000-8000-000000000701",
+        }),
+      );
+      yield* harness.offerAndWait(
+        frame("ui_status", { text: "routing", uuid: "00000000-0000-4000-8000-000000000702" }),
+      );
+      yield* harness.offerAndWait(
+        frame("ui_log", { text: "  \n\t ", uuid: "00000000-0000-4000-8000-000000000703" }),
+      );
+      yield* harness.offerAndWait(frame("ui_log", { level: "info", rows: [1] }));
+      yield* harness.offerAndWait(
+        frame("ui_log", {
+          content: `first\nsecond\u202e<b>x</b> ${"y".repeat(400)}`,
+          uuid: "00000000-0000-4000-8000-000000000704",
+        }),
+      );
+      // A notice receipt confirms the event subscriber consumed every earlier update.
+      yield* Queue.take(harness.systemNoticeReceipts);
+      yield* Queue.take(harness.systemNoticeReceipts);
+      const [routed, long, ...rest] = notices();
+      assert.isEmpty(rest);
+      assert.equal(routed?.message, "JAO · 이번 턴 모델 haiku 로 조정");
+      assert.equal(routed?.type === "system_notice" ? routed.level : undefined, "info");
+      assert.equal(routed?.status, "completed");
+      assert.equal(routed?.nativeItemRef?.nativeId, "00000000-0000-4000-8000-000000000701");
+      assert.notInclude(long?.message ?? "", "\n");
+      assert.notInclude(long?.message ?? "", "\u202e");
+      assert.match(long?.message ?? "", /^first second<b>x<\/b> y+…$/u);
+      assert.lengthOf([...(long?.message ?? "")], 240);
+      assert.isAbove(long?.ordinal ?? 0, routed?.ordinal ?? Infinity);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+        ),
+      ),
+    ),
+  );
+
   it.effect(
     "runs native compaction and keeps its context watermark separate from billed usage",
     () =>

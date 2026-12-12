@@ -3421,6 +3421,27 @@ function normalizeClaudeSessionTitle(title: string | null | undefined): string |
   return trimmed.length > 0 ? trimmed : null;
 }
 
+const CLAUDE_UI_LOG_MAX_CHARS = 240;
+
+// Plugins report what they did through `system/ui_log`, which the SDK types do not declare, so
+// read the first text field it carries. The line is untrusted: one plain line, no bidi controls.
+function claudeUiLogText(message: object): string | undefined {
+  for (const key of ["content", "text", "message", "line"]) {
+    const value: unknown = Reflect.get(message, key);
+    if (typeof value !== "string") continue;
+    const line = value
+      .replace(/[\u202A-\u202E\u2066-\u2069]/gu, "")
+      .replace(/[\p{Cc}\s]+/gu, " ")
+      .trim();
+    if (line.length === 0) continue;
+    const chars = [...line];
+    return chars.length > CLAUDE_UI_LOG_MAX_CHARS
+      ? `${chars.slice(0, CLAUDE_UI_LOG_MAX_CHARS - 1).join("")}…`
+      : line;
+  }
+  return undefined;
+}
+
 function makeProviderThread(input: {
   readonly idAllocator: IdAllocator.IdAllocatorV2["Service"];
   readonly providerInstanceId: ProviderInstanceId;
@@ -13165,6 +13186,52 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               },
             });
             context.compaction = null;
+            return;
+          }
+
+          // A plugin's `system/ui_status` is a transient status line; the thread has no slot for
+          // one (`status` only drives compaction here), so it is deliberately dropped.
+          if (message.type === "system" && (message.subtype as string) === "ui_status") return;
+
+          if (message.type === "system" && (message.subtype as string) === "ui_log") {
+            const text = claudeUiLogText(message);
+            if (text === undefined) return;
+            const now = yield* DateTime.now;
+            const uuid: unknown = Reflect.get(message, "uuid");
+            const nativeItemId =
+              typeof uuid === "string" && uuid.length > 0
+                ? uuid
+                : `ui-log:${context.providerTurnId}:${context.itemOrdinals.size}`;
+            yield* emitProviderEvent({
+              type: "turn_item.updated",
+              driver: CLAUDE_PROVIDER,
+              turnItem: {
+                id: idAllocator.derive.turnItemFromProviderItem({
+                  driver: CLAUDE_PROVIDER,
+                  nativeItemId,
+                }),
+                threadId: context.input.threadId,
+                runId: context.input.runId,
+                nodeId: context.input.rootNodeId,
+                providerThreadId: context.input.providerThread.id,
+                providerTurnId: context.providerTurnId,
+                nativeItemRef: {
+                  driver: CLAUDE_PROVIDER,
+                  nativeId: nativeItemId,
+                  strength: "weak",
+                },
+                parentItemId: null,
+                ordinal: yield* resolveItemOrdinal(context, nativeItemId),
+                type: "system_notice",
+                status: "completed",
+                level: "info",
+                title: text,
+                message: text,
+                startedAt: now,
+                completedAt: now,
+                updatedAt: now,
+              },
+            });
             return;
           }
 

@@ -11,6 +11,10 @@ import {
   summarizeSubagentStatuses,
 } from "@t3tools/client-runtime/state/subagent-display";
 import { isActiveSubagentStatus } from "@t3tools/client-runtime/state/subagentRuntime";
+import {
+  answeringModelOverride,
+  resolveV2ItemSupport,
+} from "@t3tools/client-runtime/state/item-support";
 import { notificationChildThreadId } from "@t3tools/client-runtime/state/thread-execution";
 import {
   type SubagentThreadTarget,
@@ -600,6 +604,37 @@ const UserMessage = memo(function UserMessage(props: {
 
 const noStreamingText = Atom.make<string | null>(null);
 
+/** Names the model that answered when the provider ran a different one than the run selected. */
+const AnsweringModel = memo(function AnsweringModel(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly projectedItem: OrchestrationV2ProjectedTurnItem;
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  const { threadRef, projectedItem } = props;
+  const sourceRef =
+    projectedItem.sourceThreadId === threadRef.threadId
+      ? threadRef
+      : { environmentId: threadRef.environmentId, threadId: projectedItem.sourceThreadId };
+  const model = useAtomValue(environmentThreadDetails.threadAtom(sourceRef), (scoped) =>
+    scoped === null
+      ? null
+      : answeringModelOverride(resolveV2ItemSupport(scoped.projection, projectedItem.sourceItemId)),
+  );
+  if (model === null) return null;
+  return (
+    <Text
+      fontSize={12}
+      fontWeight="medium"
+      color={theme.secondary}
+      numberOfLines={1}
+      layout={FLEX_SHRINK}
+    >
+      {m(msg`Answered by ${{ model }}`)}
+    </Text>
+  );
+});
+
 const AssistantMessage = memo(function AssistantMessage(props: {
   readonly entry: Extract<ThreadFeedEntry, { type: "message" }>;
   readonly showMeta: boolean;
@@ -670,6 +705,9 @@ const AssistantMessage = memo(function AssistantMessage(props: {
           <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
             {formatMessageTime(message.updatedAt)}
           </Text>
+          {message.projectedItem ? (
+            <AnsweringModel threadRef={threadRef} projectedItem={message.projectedItem} />
+          ) : null}
         </View>
       ) : null}
     </View>
