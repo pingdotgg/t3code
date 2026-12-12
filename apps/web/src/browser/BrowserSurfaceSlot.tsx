@@ -49,7 +49,7 @@ function BrowserInMainWindow({ className }: { readonly className?: string | unde
         </EmptyTitle>
       </EmptyHeader>
       <EmptyContent>
-        <Button size="sm" variant="outline" onClick={() => returnToMainWindow?.()}>
+        <Button size="sm" variant="secondary" onClick={() => returnToMainWindow?.()}>
           <T>Return to main window to view browser</T>
         </Button>
       </EmptyContent>
