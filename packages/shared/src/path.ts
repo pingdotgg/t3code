@@ -248,8 +248,16 @@ export function resolvePastedPath(previous: string, next: string): string {
   // Without a trailing separator, `/a` then `/a/b` is a longer path, not one pasted after a folder.
   const afterFolder = /[/\\]$/.test(previous) && next.startsWith(previous);
   const path = afterFolder ? next.slice(previous.length) : next;
-  if (!isPastedFolderPath(path)) return next;
-  // `\` separates folders in Windows paths, so it only escapes in `/` and `~/` paths.
+  if (isPastedFolderPath(path)) return unescapeShellPath(path);
+  // A full path pasted over the folder it starts with arrives as that folder plus a name. Only the
+  // pasted name is shell-escaped; the folder already in the box stays as it was typed. `~/` is also
+  // the prefix on Windows servers, where `\` separates folders, so only `/` folders are unescaped.
+  if (!afterFolder || !previous.startsWith("/")) return next;
+  return previous + unescapeShellPath(path);
+}
+
+// `\` separates folders in Windows paths, so it only escapes in `/` and `~/` paths.
+function unescapeShellPath(path: string): string {
   return isWindowsAbsolutePath(path) ? path : path.replace(SHELL_ESCAPE, "$1");
 }
 

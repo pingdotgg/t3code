@@ -38,6 +38,7 @@ describe("resolvePastedPath", () => {
     ["Finder, an apostrophe", "", "/Users/me/Bob\\'s\\ Stuff", "/Users/me/Bob's Stuff"],
     ["Explorer, a drive", "", '"C:\\Users\\me\\My Code"', "C:\\Users\\me\\My Code"],
     ["after a prefilled folder", "~/", "~/'/Users/me/My Code'", "/Users/me/My Code"],
+    ["over its parent folder", "/Users/me/", "/Users/me/My\\ Code", "/Users/me/My Code"],
   ])("reads the path copied from %s", (_source, previous, next, expected) => {
     expect(resolvePastedPath(previous, next)).toBe(expected);
   });
@@ -45,7 +46,9 @@ describe("resolvePastedPath", () => {
   it.each([
     ["typing a separator", "/Users/me", "/Users/me/"],
     ["deleting", "/Users/me/", "/Users/me"],
+    ["a typed backslash before a pasted name", "/tmp/a\\ b/", "/tmp/a\\ b/repo"],
     ["Windows separators", "", "C:\\Users\\me\\code"],
+    ["a name after ~/, which may be a Windows home", "~/", "~/Projects\\#archive\\repo"],
   ])("keeps %s", (_case, previous, next) => {
     expect(resolvePastedPath(previous, next)).toBe(next);
   });
