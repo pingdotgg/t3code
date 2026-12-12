@@ -20,6 +20,7 @@ export const MARKDOWN_FILE_ICON_SOURCES = {
   elixir: require("../../assets/file-icons/pierre_elixir.png"),
   eslint: require("../../assets/file-icons/pierre_eslint.png"),
   font: require("../../assets/file-icons/pierre_font.png"),
+  gemini: require("../../assets/file-icons/pierre_gemini.png"),
   git: require("../../assets/file-icons/pierre_git.png"),
   go: require("../../assets/file-icons/pierre_go.png"),
   graphql: require("../../assets/file-icons/pierre_graphql.png"),
