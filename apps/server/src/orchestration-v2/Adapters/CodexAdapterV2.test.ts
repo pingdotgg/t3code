@@ -1,4 +1,5 @@
 import { historyResponseItems } from "@t3tools/provider-core/server/handoffBudget";
+import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
 import {
   makeProviderTextDeltaCoalescer,
   type ProviderTextDeltaUpdate,
@@ -782,10 +783,13 @@ function codexReplayPreamble(input: {
         method: "turn/start",
         params: {
           threadId: input.nativeThreadId,
-          input: [
-            { type: "text", text: input.sentPrompt ?? input.prompt },
-            ...(input.attachments ?? []),
-          ],
+          input:
+            input.sentPrompt === ""
+              ? (input.attachments ?? [])
+              : [
+                  { type: "text", text: input.sentPrompt ?? input.prompt },
+                  ...(input.attachments ?? []),
+                ],
           cwd: "/workspace",
           model: "gpt-5.4",
           approvalPolicy: "never",
@@ -4542,12 +4546,13 @@ describe("CodexAdapterV2 post-settle continuation", () => {
   );
 
   it.effect.each([
-    { supportsAudioInput: true, secondWav: false, native: true },
-    { supportsAudioInput: true, secondWav: true, native: false },
-    { supportsAudioInput: undefined, secondWav: false, native: false },
+    { supportsAudioInput: true, secondWav: false, native: true, recording: false },
+    { supportsAudioInput: true, secondWav: true, native: false, recording: false },
+    { supportsAudioInput: undefined, secondWav: false, native: false, recording: false },
+    { supportsAudioInput: undefined, secondWav: false, native: true, recording: true },
   ])(
-    "sends native WAV input ($native) with audio support $supportsAudioInput and second WAV $secondWav",
-    ({ supportsAudioInput, secondWav, native }) =>
+    "sends native WAV input ($native) with audio support $supportsAudioInput, second WAV $secondWav and recording $recording",
+    ({ supportsAudioInput, secondWav, native, recording }) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const attachmentsDir = yield* fs.makeTempDirectoryScoped();
@@ -4555,8 +4560,8 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           type: "file",
           id: "voice",
           name: "note.WAV",
-          mimeType: "application/octet-stream",
-          sizeBytes: 50 * 1024 * 1024,
+          mimeType: recording ? "audio/wav" : "application/octet-stream",
+          sizeBytes: recording ? 46 : 50 * 1024 * 1024,
         } as const;
         const file = {
           ...wav,
@@ -4588,7 +4593,10 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             entries: codexReplayPreamble({
               nativeThreadId: "wav-thread",
               nativeTurnId: "wav-turn",
-              prompt: `[Attached file "note.WAV" is saved at: ${path}]\n\n[Attached file "other.wav" is saved at: ${other}]`,
+              prompt: recording
+                ? ATTACHMENT_ONLY_BOOTSTRAP_PROMPT
+                : `[Attached file "note.WAV" is saved at: ${path}]\n\n[Attached file "other.wav" is saved at: ${other}]`,
+              ...(recording ? { sentPrompt: "" } : {}),
               attachments: native ? [{ type: "localAudio", path }] : [],
             }),
           }),
@@ -4616,11 +4624,14 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           providerThread: harness.providerThread,
           now: yield* DateTime.now,
           attemptId: RunAttemptId.make("wav-attempt"),
-          text: "",
+          text: recording ? ATTACHMENT_ONLY_BOOTSTRAP_PROMPT : "",
         });
         yield* harness.runtime.startTurn({
           ...turn,
-          message: { ...turn.message, attachments: [wav, file] },
+          message: {
+            ...turn.message,
+            attachments: recording ? [{ ...wav, nativeAudio: true }] : [wav, file],
+          },
         });
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
