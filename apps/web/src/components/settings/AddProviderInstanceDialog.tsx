@@ -677,6 +677,7 @@ export function AddProviderInstanceDialog({
                   control={
                     <Input
                       id="add-provider-label"
+                      dir="auto"
                       aria-describedby="add-provider-label-description"
                       size="sm"
                       className="w-full @min-[32rem]/settings-row:w-56"
