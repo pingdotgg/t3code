@@ -2274,23 +2274,17 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               Effect.ignore({ log: true }),
             );
             shell.running = info.status === "running";
+            // A published running shell's new output went out as a delta; the finalizer publishes new ones.
+            if (shell.running) return;
             yield* emitShell(
               id,
-              shell.running
-                ? "running"
-                : info.status === "killed"
-                  ? "interrupted"
-                  : info.exit === 0
-                    ? "completed"
-                    : "failed",
+              info.status === "killed" ? "interrupted" : info.exit === 0 ? "completed" : "failed",
               info.exit,
             );
-            if (!shell.running) shells.delete(id);
+            shells.delete(id);
           }).pipe(
             Effect.catch((cause) =>
-              Effect.logWarning("Could not recover an OpenCode shell.", cause).pipe(
-                Effect.andThen(emitShell(id, "running")),
-              ),
+              Effect.logWarning("Could not recover an OpenCode shell.", cause),
             ),
           );
         }

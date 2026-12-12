@@ -1030,6 +1030,114 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
       }),
   );
 
+  it.effect("streams a published shell's reconnect gap as a delta without storing it again", () =>
+    Effect.gen(function* () {
+      const shellID = "sh_reconnected";
+      const tool = { sessionID: SESSION, assistantMessageID: "msg_assistant", id: "call-shell" };
+      const info = {
+        id: shellID,
+        command: "tail -f log",
+        status: "running",
+        cwd: WORK,
+        shell: "/bin/sh",
+        file: "/remote/output",
+        metadata: { sessionID: SESSION },
+        time: { started: 1 },
+      };
+      const response = (data: unknown) => ({ location: { directory: WORK }, data });
+      const { runtime, thread } = yield* resumed(
+        [
+          out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+          promptAccepted,
+          event("session.execution.started", { sessionID: SESSION }),
+          event("session.tool.input.started", { ...tool, name: "shell" }),
+          event("session.tool.called", {
+            ...tool,
+            name: "shell",
+            input: { command: info.command, background: true },
+            executed: false,
+          }),
+          event(
+            "session.tool.success",
+            {
+              ...tool,
+              content: [{ type: "text", text: "Launched" }],
+              metadata: { shellID },
+              executed: false,
+            },
+            undefined,
+            2,
+          ),
+          out("shell.output", "<any>"),
+          reply(
+            "shell.output",
+            response({ output: "retained\n", cursor: 9, size: 9, truncated: false }),
+          ),
+          event("session.execution.succeeded", { sessionID: SESSION }),
+          { type: "runtime_exit", status: "success" } as const,
+          out("event.subscribe"),
+          out("rpc.call", "<any>"),
+          reply("rpc.call", { output: null }),
+          out("shell.list", "<any>"),
+          reply("shell.list", response([info])),
+          out("shell.get", { id: shellID }),
+          reply("shell.get", response(info)),
+          out("shell.output", { id: shellID, cursor: "9" }),
+          reply(
+            "shell.output",
+            response({ output: "gap\n", cursor: 13, size: 13, truncated: false }),
+          ),
+          out("session.active"),
+          replyData("session.active", {}),
+          out("shell.output", "<any>"),
+          reply("shell.output", response({ output: "", cursor: 13, size: 13, truncated: false })),
+          out("shell.remove", { id: shellID, "location[directory]": WORK }),
+          event("shell.exited", { id: shellID, exit: 143, status: "exited" }),
+          reply("shell.remove", null),
+        ],
+        { version: "2.2.5" },
+      );
+      const events: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+      const gap = yield* Deferred.make<void>();
+      const settled = yield* Deferred.make<void>();
+      yield* runtime.events.pipe(
+        Stream.runForEach((e) =>
+          Effect.gen(function* () {
+            if (e.type === "command_output.delta") {
+              events.push(e);
+              if (e.chunk === "gap\n") yield* Deferred.succeed(gap, undefined);
+            }
+            if (e.type !== "turn_item.updated" || e.turnItem.type !== "command_execution") return;
+            events.push(e);
+            if (e.turnItem.status !== "running") yield* Deferred.succeed(settled, undefined);
+          }),
+        ),
+        Effect.forkScoped,
+      );
+      yield* runtime.startTurn(withLineage(thread));
+      yield* Deferred.await(gap);
+      yield* runtime.stopTask!({ providerThread: thread, taskId: shellID });
+      yield* Deferred.await(settled);
+      const items = events.flatMap((e) =>
+        e.type === "turn_item.updated" && e.turnItem.type === "command_execution"
+          ? [e.turnItem]
+          : [],
+      );
+      assert.deepEqual(
+        // Only the launch is stored while running; the reconnect's gap must not store the tail again.
+        items.flatMap((item) =>
+          item.status === "running" && item.output !== undefined ? [item.output] : [],
+        ),
+        ["retained\n"],
+      );
+      assert.deepEqual(
+        events.flatMap((e) => (e.type === "command_output.delta" ? [e.chunk] : [])),
+        ["retained\n", "gap\n"],
+      );
+      assert.deepInclude(items.at(-1), { status: "interrupted", output: "retained\ngap\n" });
+    }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
+  );
+
   it.effect("streams polled background shell output as deltas, not stored snapshots", () =>
     Effect.gen(function* () {
       const shellID = "sh_chatty";
