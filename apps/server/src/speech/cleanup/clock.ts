@@ -137,6 +137,12 @@ function timeContext(
   );
 }
 
+/** In "10 to 20, 30 to 40", 30 starts another range. */
+function splitTimeContext(before: string, lead: string, ahead: ReadonlyArray<string>) {
+  if (RANGE_WORDS.includes(norm(ahead[0] ?? "")) && /^\d/.test(norm(ahead[1] ?? ""))) return false;
+  return timeContext(before, lead, ahead);
+}
+
 function militaryTime(word: string, anchored: boolean) {
   const core = trimEndChars(word, ",.?!;:");
   if (!/^[0-9]{4}$/.test(core)) return undefined;
@@ -220,7 +226,7 @@ export function formatClockText(text: string, terms: ProtectedTerms): string {
       mm % 5 === 0 &&
       !rawWords.slice(i, i + 4).some((word) => terms.contains(word)) &&
       !endsSentence(lead) &&
-      timeContext(before, lead, clockLookahead(rawWords, i + 3))
+      splitTimeContext(before, lead, clockLookahead(rawWords, i + 3))
     ) {
       words[i] = `${first}:00`;
       words[i + 2] = `${second.slice(0, -1)}:${minute}${rawWords[i + 3]!.slice(minute.length)}`;
