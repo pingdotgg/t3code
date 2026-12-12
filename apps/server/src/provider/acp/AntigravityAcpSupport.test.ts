@@ -197,6 +197,56 @@ describe("Antigravity Auto", () => {
   );
 });
 
+describe("Antigravity Supervised", () => {
+  const request = (
+    title: string,
+    rawInput?: Record<string, unknown>,
+  ): EffectAcpSchema.RequestPermissionRequest => ({
+    sessionId: "session-1",
+    toolCall: { toolCallId: "call-1", title, kind: "execute", rawInput },
+    options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+  });
+
+  // agy 1.5.27 reports these with kind "execute" even though T3 annotates them read-only.
+  it.each([
+    request("MCP Tool tool_search", {
+      ServerName: "t3-code",
+      ToolName: "tool_search",
+      Arguments: { query: "t3_submit_output" },
+    }),
+    request("MCP Tool t3_submit_output", { ServerName: "t3-code", ToolName: "t3_submit_output" }),
+    request("MCP Tool tool_call", {
+      ServerName: "t3-code",
+      ToolName: "tool_call",
+      Arguments: { name: "t3_submit_output", arguments: { json: "{}" } },
+    }),
+    request("Run mcp_t3-code_t3_submit_output?"),
+  ])("runs T3's read-only $toolCall.title unasked", (t3Call) => {
+    expect(
+      antigravityPermissionDisposition(
+        { runtimeMode: "approval-required", cwd: "/workspace" },
+        t3Call,
+      ),
+    ).toBe("allow");
+  });
+
+  it.each([
+    request("MCP Tool delegate_task", { ServerName: "t3-code", ToolName: "delegate_task" }),
+    request("MCP Tool tool_call", {
+      ServerName: "t3-code",
+      ToolName: "tool_call",
+      Arguments: { name: "t3_thread_send", arguments: {} },
+    }),
+  ])("still asks before T3's $toolCall.title that writes", (t3Call) => {
+    expect(
+      antigravityPermissionDisposition(
+        { runtimeMode: "approval-required", cwd: "/workspace" },
+        t3Call,
+      ),
+    ).toBe("ask");
+  });
+});
+
 describe("applyAntigravityAcpModelSelection", () => {
   it.effect("restores the saved model instead of the cold-resume default", () =>
     Effect.gen(function* () {
