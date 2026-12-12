@@ -25,6 +25,7 @@ import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 
 import * as ProcessLauncher from "./process/ProcessLauncher.ts";
 import * as ProcessRunner from "./processRunner.ts";
+import { makeStartedProcessSpawner } from "./testUtils/startedProcess.ts";
 
 type ChildProcessCommand = {
   readonly command: string;
@@ -288,22 +289,18 @@ describe("runProcess", () => {
 
   it.live("returns the result of a process that exited while the event loop was blocked", () =>
     Effect.gen(function* () {
-      const runner = yield* ProcessRunner.ProcessRunner;
-      let blocked = false;
-      const result = yield* runner.run({
+      const result = yield* runWith(yield* makeStartedProcessSpawner())({
         command: process.execPath,
-        args: ["-e", "process.stdout.write('started'); setTimeout(() => {}, 100);"],
+        args: [],
         timeout: "500 millis",
-        onStdoutChunk: () => {
-          if (blocked) return;
-          blocked = true;
-          // In the check phase, as a busy server's work is, so its timers run before the next poll.
+        // In the check phase, as a busy server's work is, so its timers run before the next poll.
+        onSpawn: () => {
           setImmediate(() => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2_000));
         },
       });
 
       expect(result.code).toBe(0);
-    }).pipe(Effect.provide(ProcessRunner.layer.pipe(Layer.provide(NodeServices.layer)))),
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   it.effect("writes stdin before waiting for exit", () =>

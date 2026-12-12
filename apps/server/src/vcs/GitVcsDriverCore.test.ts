@@ -32,6 +32,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { ChildProcess, ChildProcessSpawner, CommandLine } from "effect/process";
 import * as WorkerProcessSpawner from "../process/WorkerProcessSpawner.ts";
+import { makeStartedProcessSpawner } from "../testUtils/startedProcess.ts";
 import {
   GIT_REMOTE_TIMED_OUT_DETAIL,
   isNonRepositoryGitStderr,
@@ -702,11 +703,16 @@ describe("rejected git refs", () => {
 it.live("returns the result of a command that exited while the event loop was blocked", () =>
   Effect.gen(function* () {
     const cwd = yield* makeTmpDir();
-    const driver = yield* GitVcsDriver.GitVcsDriver;
+    const driver = yield* makeGitVcsDriverCore().pipe(
+      Effect.provideService(
+        ChildProcessSpawner.ChildProcessSpawner,
+        yield* makeStartedProcessSpawner(),
+      ),
+    );
     const result = yield* driver.execute({
       operation: "GitVcsDriver.test.blockedPastDeadline",
       cwd,
-      args: ["-c", "alias.pause=!sleep 0.1", "pause"],
+      args: ["version"],
       timeoutMs: 500,
       progress: {
         // In the check phase, as a busy server's work is, so its timers run before the next poll.
@@ -717,7 +723,7 @@ it.live("returns the result of a command that exited while the event loop was bl
       },
     });
     assert.equal(result.exitCode, 0);
-  }).pipe(Effect.provide(layerTest)),
+  }).pipe(Effect.scoped, Effect.provide(layerTest)),
 );
 
 // Process creation blocks its calling thread for as long as it takes, so none may run on this one.
