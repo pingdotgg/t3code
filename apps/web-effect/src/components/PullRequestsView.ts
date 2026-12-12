@@ -262,7 +262,14 @@ export const PullRequestsModel = Schema.Struct({
   /** Quick actions running, by row key. */
   rowActions: Schema.Record(Schema.String, QuickActionSchema),
   /** A Close dragged across rows: the row it started on and the row under the pointer. */
-  sweep: Schema.NullOr(Schema.Struct({ origin: Schema.String, target: Schema.String })),
+  sweep: Schema.NullOr(
+    Schema.Struct({
+      origin: Schema.String,
+      target: Schema.String,
+      /** The pointer left the list to one side: the sweep shows nothing and closes nothing. */
+      outside: Schema.optional(Schema.Boolean),
+    }),
+  ),
 });
 export type PullRequestsModel = typeof PullRequestsModel.Type;
 
@@ -353,6 +360,7 @@ export const PullRequestsMessage = UiSchema.TaggedEnum({
   StartedCloseSweep: { key: Schema.String },
   SweptToRow: { key: Schema.String },
   ReleasedCloseSweep: {},
+  MovedCloseSweepSideways: { outside: Schema.Boolean },
   CancelledCloseSweep: {},
   SucceededCloseBatch: {
     closed: Schema.Array(PullRequestRefArgs),
@@ -665,6 +673,29 @@ function CondensedScope(
 }
 
 /** Reports whether the node is on screen; the marker under the toolbar condenses the topbar. */
+/** apps/web's pointerOutsideList: whether a sweep's pointer is left or right of the list. */
+const TrackSweepSides = Mount.makeStream("TrackSweepSides", { args: {} }, (node: HTMLElement) =>
+  Stream.callback<boolean>((queue) =>
+    Effect.acquireRelease(
+      Effect.sync(() => {
+        const view = node.ownerDocument;
+        let outside = false;
+        const onMove = (event: PointerEvent) => {
+          const bounds = node.parentElement?.getBoundingClientRect();
+          const next =
+            bounds !== undefined && (event.clientX < bounds.left || event.clientX > bounds.right);
+          if (next === outside) return;
+          outside = next;
+          Queue.offerUnsafe(queue, next);
+        };
+        view.addEventListener("pointermove", onMove);
+        return () => view.removeEventListener("pointermove", onMove);
+      }),
+      (cleanup) => Effect.sync(cleanup),
+    ),
+  ),
+);
+
 export const ObserveInView = Mount.makeStream("ObserveInView", { args: {} }, (node: HTMLElement) =>
   Stream.callback<boolean>((queue) =>
     Effect.acquireRelease(
@@ -935,9 +966,14 @@ const withoutKeys = <V>(rows: Readonly<Record<string, V>>, keys: ReadonlyArray<s
 /** The rows a close sweep covers now: open rows of the origin's group the host lets close. */
 function sweptCloseRows(
   list: Pick<ReturnType<typeof listState>, "groups" | "data">,
-  sweep: { readonly origin: string; readonly target: string },
+  sweep: {
+    readonly origin: string;
+    readonly target: string;
+    readonly outside?: boolean | undefined;
+  },
   running: PullRequestsModel["rowActions"],
 ) {
+  if (sweep.outside === true) return [];
   const group = list.groups.find((candidate) =>
     candidate.entries.some((entry) => pullRequestRefKey(entry) === sweep.origin),
   );
@@ -1440,10 +1476,18 @@ export const PullRequestsView = Html.component({
           ? $
           : $.evolve({ sweep: { origin: $.model.sweep.origin, target: key } }),
       CancelledCloseSweep: ($) => ($.model.sweep === null ? $ : $.evolve({ sweep: null })),
+      // apps/web: leaving the list to one side backs out of the press until the pointer returns;
+      // leaving it above or below keeps the sweep at the edge row.
+      MovedCloseSweepSideways: ($, { outside }) =>
+        $.model.sweep === null || ($.model.sweep.outside === true) === outside
+          ? $
+          : $.evolve({ sweep: { ...$.model.sweep, outside } }),
       ReleasedCloseSweep: ($) => {
         const sweep = $.model.sweep;
         // A press that never left its row is a click, which closes that row alone.
-        if (sweep === null || sweep.origin === sweep.target) return $.evolve({ sweep: null });
+        if (sweep === null || sweep.origin === sweep.target || sweep.outside === true) {
+          return $.evolve({ sweep: null });
+        }
         const current = heldPages($.queries.list, $.queries.restored);
         const list = listState(
           $,
@@ -2429,6 +2473,17 @@ export const PullRequestsView = Html.component({
                     : undefined,
                 )
                 .children(
+                  model.sweep !== null &&
+                    h.div
+                      .key("sweep-sides")
+                      .class("hidden")
+                      .onMount(
+                        TrackSweepSides({}).pipe(
+                          Mount.map((outside) =>
+                            PullRequestsMessage.MovedCloseSweepSideways({ outside }),
+                          ),
+                        ),
+                      ),
                   h.div
                     .class(
                       "mx-auto flex min-h-full w-full max-w-6xl flex-col gap-4 px-5 pt-6 pb-12 sm:px-6",

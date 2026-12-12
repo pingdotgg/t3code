@@ -167,6 +167,14 @@ it.effect("a Close dragged across rows closes each open row it crossed, in one b
     s.send(PullRequestsMessage.ReleasedCloseSweep());
     assert.deepStrictEqual(s.pending, []);
 
+    // A sweep dragged out of the list to one side closes nothing on release, as apps/web.
+    s.send(PullRequestsMessage.StartedCloseSweep({ key: keyOf(142) }));
+    s.send(PullRequestsMessage.SweptToRow({ key: keyOf(138) }));
+    s.send(PullRequestsMessage.MovedCloseSweepSideways({ outside: true }));
+    s.send(PullRequestsMessage.ReleasedCloseSweep());
+    assert.deepStrictEqual(s.pending, []);
+    assert.isNull(s.model.sweep);
+
     s.send(PullRequestsMessage.StartedCloseSweep({ key: keyOf(142) }));
     s.send(PullRequestsMessage.SweptToRow({ key: keyOf(138) }));
     s.send(PullRequestsMessage.ReleasedCloseSweep());
