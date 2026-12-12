@@ -1041,6 +1041,28 @@ describe("AssetAccess", () => {
         renderIntent: "file-preview",
       });
       expect(yield* resolveAsset(dotToken, ".cache/hidden.css")).toBeNull();
+
+      const dotDotHtmlPath = path.join(root, "..site", "index.html");
+      const dotDotCssPath = path.join(root, "..site", "style.css");
+      yield* fileSystem.makeDirectory(path.join(root, "..site"));
+      yield* fileSystem.writeFileString(dotDotHtmlPath, '<link rel="stylesheet" href="style.css">');
+      yield* fileSystem.writeFileString(dotDotCssPath, "h1 { color: red; }");
+      const dotDotUrl = yield* issueAssetUrl({
+        resource: {
+          _tag: "workspace-file",
+          threadId: ThreadId.make("thread-1"),
+          path: dotDotHtmlPath,
+        },
+        workspaceRoot: root,
+      });
+      const dotDotSuffix = dotDotUrl.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
+      expect(
+        yield* resolveAsset(dotDotSuffix.slice(0, dotDotSuffix.indexOf("/")), "style.css"),
+      ).toEqual({
+        kind: "file",
+        path: yield* fileSystem.realPath(dotDotCssPath),
+        renderIntent: "file-preview",
+      });
       for (const extension of [
         "odt",
         "ods",
