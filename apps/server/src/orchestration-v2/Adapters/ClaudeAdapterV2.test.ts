@@ -5257,11 +5257,8 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           assert.isUndefined((yield* opened()).env?.CLAUDE_CODE_ENABLE_CFC);
         }).pipe(
           Effect.provide(
-            Layer.mergeAll(
-              IdAllocator.layer,
-              McpProviderSessions.layer,
-              NodeServices.layer,
-              NodeCrypto.layer,
+            Layer.mergeAll(IdAllocator.layer, McpProviderSessions.layer).pipe(
+              Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
             ),
           ),
         ),
