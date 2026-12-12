@@ -66,7 +66,8 @@ import {
 import { DesignSnapGuides } from "./DesignSnapGuides";
 import { useDesignBoardLayout } from "./useDesignBoardLayout";
 
-const LABEL_HEIGHT = 22;
+const LABEL_HEIGHT = 30;
+const MIN_LABEL_WIDTH = 128;
 
 const ownRevisionKey = (surface: DesignSurface, boardId: DesignBoardId) => `${surface}:${boardId}`;
 
@@ -475,7 +476,7 @@ function DesignCanvas(props: {
           <div
             key={board.id}
             className={cn(
-              "group absolute flex touch-none items-end gap-1 px-0.5 pb-1 text-muted-foreground text-xs",
+              "group absolute flex touch-none items-center gap-1 px-0.5 pb-0.5 text-muted-foreground text-xs",
               canWrite &&
                 (draggingBoardId === board.id
                   ? "cursor-grabbing text-foreground"
@@ -486,14 +487,14 @@ function DesignCanvas(props: {
               left: corner.x,
               top: corner.y - LABEL_HEIGHT,
               height: LABEL_HEIGHT,
-              width: Math.max(board.width * shown.zoom, 80),
+              width: Math.max(board.width * shown.zoom, MIN_LABEL_WIDTH),
             }}
             onPointerDown={(event) => startMove(board, event, shown)}
           >
             {canWrite ? (
               <GripVerticalIcon
                 className={cn(
-                  "mb-0.5 size-3 shrink-0 transition-opacity",
+                  "size-3 shrink-0 transition-opacity",
                   draggingBoardId === board.id
                     ? "opacity-100"
                     : "opacity-45 group-hover:opacity-90",
@@ -504,7 +505,10 @@ function DesignCanvas(props: {
             <SharedTooltipTrigger render={<span className="truncate" />} label={board.title}>
               {board.title}
             </SharedTooltipTrigger>
-            <span className="absolute end-0 bottom-0.5 flex rounded-md bg-background opacity-0 group-hover:opacity-100 has-focus-visible:opacity-100 has-data-popup-open:opacity-100">
+            <span
+              className="absolute end-0 bottom-0.5 flex cursor-default items-center gap-1 rounded-lg bg-background p-0.5 opacity-0 group-hover:opacity-100 has-focus-visible:opacity-100 has-data-popup-open:opacity-100"
+              onPointerDown={(event) => event.stopPropagation()}
+            >
               <DesignBoardHoverActions
                 environmentId={threadRef.environmentId}
                 board={board}

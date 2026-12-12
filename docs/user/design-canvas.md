@@ -5,7 +5,7 @@ An agent can draw designs, such as screens, layouts and variations, on a canvas 
 ## Start a design
 
 - Ask the agent to design something, or start a message with `/design`. `/design` opens the Design tab and tells the agent to draw on the canvas.
-- Open the Design tab yourself from the right panel's add menu or with **Show design canvas** in the command palette. When the right panel is closed, it also opens on the Design tab when the agent draws a new board.
+- Open the Design tab yourself from **Open canvas** in the thread details card, the right panel's add menu, or **Show design canvas** in the command palette. When the right panel is closed, it also opens on the Design tab when the agent draws a new board.
 
 A one-off chart or diagram still appears in the reply as a [visual reply](./html-renders.md); the canvas is for design work you will iterate on.
 

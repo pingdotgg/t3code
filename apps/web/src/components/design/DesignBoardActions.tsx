@@ -180,7 +180,7 @@ export function DesignBoardHoverActions(props: {
       <SharedTooltipTrigger
         render={
           <Button
-            size="icon-tiny"
+            size="icon-xs"
             variant="ghost"
             aria-label={fullscreenLabel}
             onPointerDown={(event) => event.stopPropagation()}
@@ -197,7 +197,7 @@ export function DesignBoardHoverActions(props: {
             <MenuTrigger
               render={
                 <Button
-                  size="icon-tiny"
+                  size="icon-xs"
                   variant="ghost"
                   aria-label={exportImageLabel}
                   disabled={imageBusy}
@@ -225,7 +225,7 @@ export function DesignBoardHoverActions(props: {
       <SharedTooltipTrigger
         render={
           <Button
-            size="icon-tiny"
+            size="icon-xs"
             variant="ghost"
             aria-label={downloadHtmlLabel}
             disabled={busy === "save-html"}
@@ -241,7 +241,7 @@ export function DesignBoardHoverActions(props: {
         <SharedTooltipTrigger
           render={
             <Button
-              size="icon-tiny"
+              size="icon-xs"
               variant="ghost"
               aria-label={deleteBoardLabel}
               onPointerDown={(event) => event.stopPropagation()}

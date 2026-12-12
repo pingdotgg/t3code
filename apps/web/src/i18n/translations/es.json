@@ -23598,5 +23598,7 @@
   "d291be7386f87b47": "No se pudo cargar el tablero. Inténtalo de nuevo.",
   "c21f977b0069bc38": "No se pudo renderizar la imagen del tablero.",
   "cdefaa72a5e81e88": "No hay un lienzo disponible para exportar este tablero.",
-  "0cdf8fb2860863d3": "No se pudo codificar la imagen del tablero."
+  "0cdf8fb2860863d3": "No se pudo codificar la imagen del tablero.",
+  "f7bf990538a710b3": "Abrir lienzo",
+  "da2c47db1e4dca11": "Abrir lienzo"
 }
