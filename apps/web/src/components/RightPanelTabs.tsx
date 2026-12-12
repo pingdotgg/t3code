@@ -107,6 +107,7 @@ import { previewBridge } from "./preview/previewBridge";
 import { dispatchPreviewAction } from "./preview/previewActionBus";
 import { preventThumbButtonFocus, takeThumbButtonNavigation } from "./preview/thumbButtons";
 import { observeResize } from "~/lib/observeResize";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import { textDirection } from "~/textDirection";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import {
@@ -702,6 +703,8 @@ function RightPanelTab(
         !active && !notched && "max-w-36",
         ownsDesktopTitleBar && "[-webkit-app-region:no-drag]",
         active && !notched && "font-medium",
+        (active || props.selected) &&
+          "forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2",
         props.selected && layoutTabId === null
           ? "surface-tint [--surface-tint:var(--primary)] text-strong-foreground"
           : active
@@ -866,6 +869,7 @@ const PANE_BODY_SURFACE_CLASS: Partial<Record<RightPanelSurface["kind"], string>
 };
 
 export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
+  const view = useOwnerWindow();
   const gt = useGT();
   const messages = useMessages();
   const focusedSurface = props.surfaces.find((surface) => surface.id === props.activeSurfaceId);
@@ -961,7 +965,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
   const scrollTabs = (direction: -1 | 1) => {
     const viewport = tabScrollViewport(tabListRef.current);
     if (!viewport) return;
-    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const reduceMotion = view.matchMedia("(prefers-reduced-motion: reduce)").matches;
     viewport.scrollBy({
       left: direction * Math.max(120, viewport.clientWidth * 0.75),
       behavior: reduceMotion ? "auto" : "smooth",
@@ -1415,7 +1419,9 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       onMouseUp={(event) =>
         takeThumbButtonNavigation(
           event,
-          focusedSurface?.kind === "preview" ? dispatchPreviewAction : undefined,
+          focusedSurface?.kind === "preview"
+            ? (action) => dispatchPreviewAction(action, view)
+            : undefined,
         )
       }
     >

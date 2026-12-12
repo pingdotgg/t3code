@@ -1,6 +1,7 @@
 import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t3tools/contracts";
 import { useEffect, useEffectEvent } from "react";
 
+import { useOwnerWindow } from "../lib/ownerWindow";
 import type { ShortcutMatchContext } from "../keybindings";
 import { registerCommands, type CommandHandlers } from "../shortcuts/dispatcher";
 import { useLayoutPaneFocusedRef, useLayoutPaneOwnsThreadRef } from "./layoutPaneContext";
@@ -14,6 +15,7 @@ export interface PaneCommandOptions {
 }
 
 export function usePaneCommands(commands: CommandHandlers, options: PaneCommandOptions = {}): void {
+  const view = useOwnerWindow();
   const focusedRef = useLayoutPaneFocusedRef();
   const ownsThreadRef = useLayoutPaneOwnsThreadRef();
   const ownsRef = options.thread === true ? ownsThreadRef : focusedRef;
@@ -42,9 +44,10 @@ export function usePaneCommands(commands: CommandHandlers, options: PaneCommandO
     }
     return registerCommands(handlers, {
       capture,
+      view,
       when: () => readEnabled() && ownsRef.current,
       context: () => readContext(),
       ...(hasKeybindings ? { keybindings: () => readKeybindings() } : {}),
     });
-  }, [capture, enabled, hasKeybindings, names, ownsRef]);
+  }, [capture, enabled, hasKeybindings, names, ownsRef, view]);
 }

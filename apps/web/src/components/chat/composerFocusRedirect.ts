@@ -1,5 +1,6 @@
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { openLayerMatches } from "../../lib/openLayers";
+import { eventDocument } from "~/lib/ownerWindow";
 
 export const TYPE_TO_FOCUS_EDITABLE_SELECTOR = [
   "input",
@@ -70,7 +71,7 @@ const PENDING_USER_INPUT_OPTIONS_ATTRIBUTE = "data-pending-user-input-options";
 // mounts. When the panel opens after page load that listener runs after ours,
 // so we must leave its letters alone or the composer takes them first.
 function isSurfaceLauncherKey(event: KeyboardEvent): boolean {
-  const launcherKeys = document
+  const launcherKeys = eventDocument(event)
     .querySelector(`[${SURFACE_LAUNCHER_KEYS_ATTRIBUTE}]`)
     ?.getAttribute(SURFACE_LAUNCHER_KEYS_ATTRIBUTE)
     ?.toLowerCase();
@@ -82,7 +83,7 @@ function isSurfaceLauncherKey(event: KeyboardEvent): boolean {
 // shortcuts, so leave active option digits alone instead of typing into the composer.
 function isPendingUserInputOptionKey(event: KeyboardEvent): boolean {
   if (!/^[1-9]$/.test(event.key)) return false;
-  const rawCount = document
+  const rawCount = eventDocument(event)
     .querySelector(`[${PENDING_USER_INPUT_OPTIONS_ATTRIBUTE}]`)
     ?.getAttribute(PENDING_USER_INPUT_OPTIONS_ATTRIBUTE);
   if (!rawCount) return false;
@@ -106,8 +107,9 @@ export function shouldRedirectInputToComposer(event: Event): boolean {
   if (event.defaultPrevented) return false;
   // Never persist or send secret-request, editable, or interactive typing through the composer.
   if (eventPathContainsSelector(event, TYPE_TO_FOCUS_BLOCKED_SELECTOR)) return false;
-  if (openLayerMatches(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR)) return false;
-  if (document.querySelector('[data-chat-column-maximized-away="true"]')) return false;
+  const doc = eventDocument(event);
+  if (openLayerMatches(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR, doc)) return false;
+  if (doc.querySelector('[data-chat-column-maximized-away="true"]')) return false;
   return true;
 }
 

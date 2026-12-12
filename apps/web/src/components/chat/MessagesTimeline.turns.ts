@@ -1,3 +1,4 @@
+import { createSubagentWakeMatcher } from "@t3tools/client-runtime/state/subagentRuntime";
 import { RunId } from "@t3tools/contracts";
 import { timelineEntryIsPersistentResourceCard, type TimelineEntry } from "../../session-logic";
 
@@ -31,6 +32,7 @@ export interface TimelineTurns {
 
 export interface DeriveTurnsOptions {
   readonly turnWorkFold: boolean;
+  readonly separateWakeRunIds?: ReadonlySet<RunId>;
 }
 
 export function timelineEntryIsSteer(entry: TimelineEntry): boolean {
@@ -166,14 +168,28 @@ export function deriveTurns(
   let responseKey: RunId | null = null;
   let pendingBoundary: { createdAt: string; anchorEntryId: string } | null = null;
   let lastReplyId: string | null = null;
+  const wakeTargetByRunId = new Map<RunId, RunId>();
+  const wakes = createSubagentWakeMatcher();
+  let previousKey: RunId | null = null;
 
   for (const [index, entry] of entries.entries()) {
     const entryRunId = responseBoundaryRunId(entry);
-    if (opensTurn[index]) {
+    const wake =
+      entry.kind === "work" && entry.entry.itemType === "notification" ? entry.entry : null;
+    if (
+      previousKey !== null &&
+      wake?.runId != null &&
+      wake.runId !== previousKey &&
+      !options.separateWakeRunIds?.has(wake.runId) &&
+      wakes.matches(wake.projectedItem?.item, previousKey)
+    ) {
+      wakeTargetByRunId.set(wake.runId, previousKey);
+    } else if (opensTurn[index]) {
       const next = entries[index + 1];
       pendingBoundary = next ? { createdAt: entry.createdAt, anchorEntryId: next.id } : null;
       runlessKey = entryRunId === null ? runlessTurnFoldRunId(entry.id) : null;
       responseKey = entryRunId ?? runlessKey;
+      previousKey = responseKey;
       latestBoundaryIndex = index;
       if (!midTurnNotification[index]) lastReplyId = null;
       continue;
@@ -189,7 +205,8 @@ export function deriveTurns(
         if (lastReplyId !== null) steerReplyIds.add(lastReplyId);
         lastReplyId = null;
       }
-      const turnId = entryRunId ?? responseKey;
+      const ownId = entryRunId ?? responseKey;
+      const turnId = ownId === null ? null : (wakeTargetByRunId.get(ownId) ?? ownId);
       const turn = turnId === null ? undefined : turnsById.get(turnId);
       if (turn) {
         turn.continuations.push({ kind: continuation, entry, startIndex: turn.entries.length });
@@ -214,10 +231,13 @@ export function deriveTurns(
     const ownTurnId = timelineEntryTurnId(entry, runlessKey);
     if (ownTurnId === null) continue;
     // Resumed subagents keep their position and fold with their original turn.
-    const turnId =
+    const resolvedId =
       responseKey !== null && (promptIndexByRunId.get(ownTurnId) ?? -1) > index
         ? responseKey
         : ownTurnId;
+    const turnId = wakeTargetByRunId.get(resolvedId) ?? resolvedId;
+    if (entry.kind === "event") wakes.record(entry.projectedItem.item, turnId);
+    previousKey = turnId;
     let turn = turnsById.get(turnId);
     if (!turn) {
       const runId = turnId === runlessKey ? null : turnId;

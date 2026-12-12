@@ -5,6 +5,7 @@ import { MessagesSquareIcon } from "lucide-react";
 import type { MouseEventHandler } from "react";
 import { useGT } from "gt-react";
 
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import { resolveThreadOpenRoute } from "~/lib/sideChatPane";
 import { textDirection } from "~/textDirection";
 import { buildThreadRouteParams } from "~/threadRoutes";
@@ -47,6 +48,7 @@ export function ThreadContextChip(props: {
     <MessagesSquareIcon />
   );
   const navigate = useNavigate();
+  const view = useOwnerWindow();
   return (
     <Tooltip>
       <TooltipTrigger
@@ -68,7 +70,7 @@ export function ThreadContextChip(props: {
                   void navigate({
                     to: "/$environmentId/$threadId",
                     params: buildThreadRouteParams(
-                      resolveThreadOpenRoute({ environmentId, threadId }, shell),
+                      resolveThreadOpenRoute({ environmentId, threadId }, shell, view !== window),
                     ),
                   });
                 }}

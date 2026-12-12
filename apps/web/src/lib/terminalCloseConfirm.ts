@@ -2,21 +2,20 @@ import { msg, plural, part } from "gt-react";
 
 import { ensureClientSettingsHydrated, getClientSettings } from "~/hooks/useSettings";
 import { m } from "~/i18n/messages";
-import { readLocalApi } from "~/localApi";
+import { requestConfirmDialog } from "~/confirmDialog";
 
-let pendingConfirmations = 0;
+const pendingConfirmations = new Map<Window, number>();
 
 /** Whether a terminal-close action is waiting on settings or user confirmation. */
-export function isTerminalCloseConfirmPending(): boolean {
-  return pendingConfirmations > 0;
+export function isTerminalCloseConfirmPending(view: Window): boolean {
+  return pendingConfirmations.has(view);
 }
 
 export async function confirmTerminalClose(
   labels: readonly [string, ...string[]],
+  view: Window = window,
 ): Promise<boolean> {
-  const localApi = readLocalApi();
-  if (!localApi) return true;
-  pendingConfirmations += 1;
+  pendingConfirmations.set(view, (pendingConfirmations.get(view) ?? 0) + 1);
   try {
     let shouldConfirm = true;
     try {
@@ -25,34 +24,40 @@ export async function confirmTerminalClose(
     } catch {
       // If saved settings cannot be read, keep the destructive confirmation.
     }
+    if (view.closed) return false;
     if (!shouldConfirm) return true;
-    return await localApi.dialogs.confirm(
-      labels.length === 1
-        ? [
-            m(msg`Close "${{ label: labels[0] }}"?`),
-            m(msg("This ends its shell and anything running in it, and clears its history.")),
-          ].join("\n")
-        : [
-            m(
-              msg`Close ${plural(
-                { count: labels.length },
-                {
-                  one: part`${{ count: labels.length }} terminal`,
-                  other: part`${{ count: labels.length }} terminals`,
-                },
-              )}?`,
-            ),
-            m(
-              msg(
-                "This ends their shells and anything running in them, and clears their histories.",
+    return (
+      (await requestConfirmDialog(
+        labels.length === 1
+          ? [
+              m(msg`Close "${{ label: labels[0] }}"?`),
+              m(msg("This ends its shell and anything running in it, and clears its history.")),
+            ].join("\n")
+          : [
+              m(
+                msg`Close ${plural(
+                  { count: labels.length },
+                  {
+                    one: part`${{ count: labels.length }} terminal`,
+                    other: part`${{ count: labels.length }} terminals`,
+                  },
+                )}?`,
               ),
-            ),
-          ].join("\n"),
-      { variant: "destructive" },
+              m(
+                msg(
+                  "This ends their shells and anything running in them, and clears their histories.",
+                ),
+              ),
+            ].join("\n"),
+        { variant: "destructive" },
+        view,
+      )) ?? false
     );
   } catch {
     return false;
   } finally {
-    pendingConfirmations -= 1;
+    const remaining = pendingConfirmations.get(view)! - 1;
+    if (remaining === 0) pendingConfirmations.delete(view);
+    else pendingConfirmations.set(view, remaining);
   }
 }

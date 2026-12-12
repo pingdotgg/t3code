@@ -653,10 +653,10 @@ function ComposerThumbnail({ prompt, branch }: { prompt: string; branch: string 
                 <span className="flex size-8 shrink-0 items-center justify-center">
                   <ThumbnailIcon name="paperclip" className="size-[15px] text-composer-icon" />
                 </span>
+                <span className="flex size-8 shrink-0 items-center justify-center">
+                  <ThumbnailIcon name="mic" className="size-4 text-composer-icon" />
+                </span>
                 <ComposerSendPill>
-                  <span className={cn(COMPOSER_PILL_BUTTON_CLASS_NAME, "w-7.5")}>
-                    <ThumbnailIcon name="mic" className="size-3.5 text-composer-icon" />
-                  </span>
                   <span
                     className={cn(
                       COMPOSER_PILL_BUTTON_CLASS_NAME,

@@ -52,7 +52,7 @@ const pressEscape = (element: Element) =>
   });
 
 it.each([false, true])(
-  "dictates in the mic's own slot, leaving the pill and the turn's stop alone (running: %s)",
+  "dictates separately without moving send or interrupting the turn (running: %s)",
   async (running) => {
     const props = setup();
     const onStop = vi.fn();
@@ -67,16 +67,14 @@ it.each([false, true])(
         isRunning={running}
         canInterrupt={running}
         voiceInputActive={phase !== "idle"}
-        renderSpeechAction={(inPill) => (
-          <ComposerSpeechButton
-            inPill={inPill}
-            state={{ phase, error: null, errorAction: null }}
-            shortcutLabel="Ctrl+Alt+V"
-            onStart={onStart}
-            dictation={{ level: 0.5, onStop, onCancel, onSkipPostProcessing }}
-          />
-        )}
-      />
+      >
+        <ComposerSpeechButton
+          state={{ phase, error: null, errorAction: null }}
+          shortcutLabel="Ctrl+Alt+V"
+          onStart={onStart}
+          dictation={{ level: 0.5, onStop, onCancel, onSkipPostProcessing }}
+        />
+      </ComposerPrimaryActions>
     );
     const pillButtons = () =>
       [...screen.container.querySelectorAll("[data-composer-send-pill] button")].map(
@@ -93,6 +91,7 @@ it.each([false, true])(
     await screen.rerender(controls("recording"));
     const mic = screen.getByRole("button", { name: "Finish voice input" }).element();
     expect(mic).toHaveAttribute("aria-pressed", "true");
+    expect(mic.closest("[data-composer-send-pill]")).toBeNull();
     expect(screen.container.querySelector('[aria-label="Cancel voice input"]')).toBeNull();
     await act(() => (mic as HTMLButtonElement).click());
     expect(onStop).toHaveBeenCalledOnce();

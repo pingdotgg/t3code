@@ -4,6 +4,7 @@ import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/e
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useEffect } from "react";
 
+import { isThreadPoppedOut, useThreadPopoutStore } from "../threadPopoutStore";
 import { useComposerDraftStore } from "../composerDraftStore";
 import {
   isPreviewFileSurface,
@@ -628,6 +629,7 @@ function onLayoutChange(layout: LayoutState, previous: LayoutState) {
     lostByThread.set(key, entry);
   }
   for (const [key, { threadRef, surfaceIds }] of lostByThread) {
+    if (isThreadPoppedOut(threadRef)) continue;
     if (surfaceIds.includes(THREAD_TERMINAL_SURFACE_ID)) {
       // A terminal's tab gone some other way hides it; its shells keep running.
       useTerminalUiStateStore.getState().setTerminalOpen(threadRef, false);
@@ -648,6 +650,7 @@ function onLayoutChange(layout: LayoutState, previous: LayoutState) {
   const focused = selectFocusedTab(layout);
   if (
     focused?.content.kind === "surface" &&
+    !isThreadPoppedOut(focused.content.threadRef) &&
     focused.content.surfaceId !== THREAD_TERMINAL_SURFACE_ID &&
     focused.id !== selectFocusedTab(previous)?.id
   ) {
@@ -679,6 +682,25 @@ let stop: (() => void) | null = null;
 function start(): () => void {
   reconcileOnLoad();
   const unsubscribers = [
+    useThreadPopoutStore.subscribe((state, previous) => {
+      if (state.popouts === previous.popouts) return;
+      for (const { threadRef } of previous.popouts) {
+        if (isThreadPoppedOut(threadRef)) continue;
+        const panel = selectThreadRightPanelState(
+          useRightPanelStore.getState().byThreadKey,
+          threadRef,
+        );
+        syncThreadSurfaces(threadRef, { ...EMPTY_THREAD_STATE, isOpen: !panel.isOpen }, panel, {
+          byUser: false,
+          closing: false,
+        });
+        const terminal = selectThreadTerminalUiState(
+          useTerminalUiStateStore.getState().terminalUiStateByThreadKey,
+          threadRef,
+        );
+        syncThreadTerminal(threadRef, terminal.terminalOpen, false);
+      }
+    }),
     useRightPanelStore.subscribe((state, previous) => {
       if (state.byThreadKey === previous.byThreadKey) return;
       const keys = new Set([
@@ -691,7 +713,7 @@ function start(): () => void {
         const after = state.byThreadKey[key] ?? EMPTY_THREAD_STATE;
         if (before === after) continue;
         const threadRef = parseScopedThreadKey(key);
-        if (!threadRef) continue;
+        if (!threadRef || isThreadPoppedOut(threadRef)) continue;
         const replacement = state.surfaceReplacementByThreadKey[key];
         if (replacement && replacement !== previous.surfaceReplacementByThreadKey[key]) {
           retargetReplacedSurface(threadRef, replacement.from, replacement.to);
@@ -729,7 +751,7 @@ function start(): () => void {
         const was = previous.terminalUiStateByThreadKey[key]?.terminalOpen ?? false;
         if (open === was) continue;
         const threadRef = parseScopedThreadKey(key);
-        if (threadRef) {
+        if (threadRef && !isThreadPoppedOut(threadRef)) {
           syncThreadTerminal(threadRef, open);
           if (open) useLayoutStore.getState().showHint({ kind: "terminal", threadRef });
         }

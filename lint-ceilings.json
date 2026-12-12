@@ -286,7 +286,7 @@
     "apps/web/src/components/chat/ComposerAttachmentStrip.tsx": 10,
     "apps/web/src/components/chat/ComposerFooterControls.tsx": 2,
     "apps/web/src/components/chat/ComposerModelEffort.tsx": 5,
-    "apps/web/src/components/chat/ComposerPrimaryActions.tsx": 5,
+    "apps/web/src/components/chat/ComposerPrimaryActions.tsx": 4,
     "apps/web/src/components/chat/ComposerStashMenu.tsx": 1,
     "apps/web/src/components/chat/ComposerSurface.tsx": 1,
     "apps/web/src/components/chat/DiffStatLabel.tsx": 1,

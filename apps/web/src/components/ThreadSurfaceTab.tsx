@@ -140,7 +140,9 @@ import {
   loadPullRequestDetailPanel,
   loadThreadPullRequestsPanel,
 } from "./chat/rightPanelSurfacePreload";
-import { RightPanelTabs } from "./RightPanelTabs";
+import { useThreadPopout, threadPopoutWindow } from "../threadPopoutStore";
+import { PoppedOutThreadState } from "./ThreadPopoutHost";
+import { RightPanelTabs, type RightPanelTabsProps } from "./RightPanelTabs";
 import {
   PersistentThreadTerminalDrawer,
   PersistentThreadTerminalPanel,
@@ -173,7 +175,6 @@ const ThreadSubagentsPanel = lazy(() =>
 );
 
 const EMPTY_PENDING: ReadonlySet<string> = new Set();
-const noop = () => undefined;
 
 /** What a thread's surfaces work in: its project, checkout and capabilities. */
 function useThreadSurfaceContext(threadRef: ScopedThreadRef) {
@@ -355,10 +356,8 @@ export function useThreadSurfaceOpeners(threadRef: ScopedThreadRef) {
         void sideChat.open();
         return;
       case "diff":
-        // A project checkout opens on its uncommitted changes; a thread on its branch's.
-        useDiffPanelStore
-          .getState()
-          .selectGitScope(threadRef, context.threadless ? "unstaged" : "branch");
+        if (context.threadless) useDiffPanelStore.getState().selectGitScope(threadRef, "unstaged");
+        else useDiffPanelStore.getState().selectDefaultScope(threadRef);
         store.open(threadRef, "diff");
         return;
       case "files":
@@ -542,11 +541,26 @@ export function ThreadSurfaceTab({
   threadRef: ScopedThreadRef;
   surfaceId: string;
 }) {
+  const popout = useThreadPopout(threadRef);
+  const conversation = useRightPanelStore((state) => {
+    if (!popout) return false;
+    const surface = selectThreadRightPanelState(state.byThreadKey, threadRef).surfaces.find(
+      (item) => item.id === surfaceId,
+    );
+    return surface?.kind === "thread" || surface?.kind === "linked-thread";
+  });
+  if (popout && !conversation) return <PoppedOutThreadState threadRef={threadRef} />;
   if (surfaceId === THREAD_TERMINAL_SURFACE_ID) return <ThreadTerminalTab threadRef={threadRef} />;
   return <ThreadSurfacePane threadRef={threadRef} surfaceId={surfaceId} />;
 }
 
-function ThreadTerminalTab({ threadRef }: { threadRef: ScopedThreadRef }) {
+export function ThreadTerminalTab({
+  threadRef,
+  paneMode = true,
+}: {
+  threadRef: ScopedThreadRef;
+  paneMode?: boolean;
+}) {
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const bridge = useThreadChatBridge(threadRef);
   const shortcutLabels = useTerminalShortcutLabels();
@@ -564,7 +578,7 @@ function ThreadTerminalTab({ threadRef }: { threadRef: ScopedThreadRef }) {
           ? undefined
           : (selection) => addTerminalContextFromChat(threadRef, paneId, selection)
       }
-      paneMode
+      paneMode={paneMode}
     />
   );
 }
@@ -577,12 +591,17 @@ function useThreadTitle(threadRef: ScopedThreadRef): string | null {
   return shell?.title ?? (draft ? gt`New thread` : null);
 }
 
-function ThreadSurfacePane({
+export function ThreadSurfacePane({
   threadRef,
   surfaceId,
+  popout,
 }: {
   threadRef: ScopedThreadRef;
-  surfaceId: string;
+  surfaceId: string | null;
+  popout?: Pick<
+    RightPanelTabsProps,
+    "surfaces" | "open" | "maximized" | "layoutControls" | "ref" | "onClose"
+  >;
 }) {
   const surface = useRightPanelStore(
     (state) =>
@@ -625,16 +644,25 @@ function ThreadSurfacePane({
   useEffect(() => {
     if (visible && previewResourceId) setActivePreviewTab(threadRef, previewResourceId);
   }, [previewResourceId, threadRef, visible]);
-  if (!surface) return null;
-  const close = () => void closeThreadSurface(threadRef, surface.id);
+  if (!surface && !popout) return null;
+  const surfaces = popout?.surfaces ?? (surface ? [surface] : []);
+  const close = (target: RightPanelSurface) => void closeThreadSurface(threadRef, target.id);
+  const closeMany = (targets: readonly RightPanelSurface[]) =>
+    void closeThreadSurfaces(
+      threadRef,
+      targets.map((target) => target.id),
+    );
   return (
     <RightPanelTabs
-      mode="embedded"
-      open
+      mode={popout ? "inline" : "embedded"}
+      open={popout?.open ?? true}
+      {...popout}
+      widthStorageKey={`t3code:preview-panel-width:${scopedThreadKey(threadRef)}`}
+      selectionScope={scopedThreadKey(threadRef)}
       keybindings={keybindings}
-      surfaces={[surface]}
+      surfaces={surfaces}
       environmentId={threadRef.environmentId}
-      activeSurfaceId={surface.id}
+      activeSurfaceId={surface?.id ?? null}
       pendingSurfaceIds={EMPTY_PENDING}
       previewSessions={previewState.sessions}
       desktopByTabId={previewState.desktopByTabId}
@@ -642,6 +670,11 @@ function ThreadSurfacePane({
       terminalLabelsById={terminalLabels}
       threadTitle={threadTitle}
       onActivate={(active) => {
+        if (popout) {
+          useRightPanelStore.getState().activateSurface(threadRef, active.id);
+          if (active.kind === "terminal") focusTerminal(threadRef, active.activeTerminalId);
+          return;
+        }
         // Choosing a side chat's tab puts the keyboard in its message box, even when it shows.
         // A thread with no composer, or one not known yet, takes focus as any other tab does.
         const kind =
@@ -656,14 +689,17 @@ function ThreadSurfacePane({
       }}
       onCloseSurface={close}
       onKeepFile={(relativePath) => useRightPanelStore.getState().keepFile(threadRef, relativePath)}
-      onCloseSelectedSurfaces={noop}
+      onCloseSelectedSurfaces={closeMany}
+      onMoveSurfaces={(ids, target) =>
+        useRightPanelStore.getState().moveSurfaces(threadRef, ids, target)
+      }
       onOpenInMainView={openInMainView}
       onRenameDevice={(id, title) =>
         useRightPanelStore.getState().renameDevice(threadRef, id, title)
       }
-      onCloseOtherSurfaces={noop}
-      onCloseSurfacesToRight={noop}
-      onCloseAllSurfaces={noop}
+      onCloseOtherSurfaces={(target) => closeMany(surfaces.filter((tab) => tab.id !== target.id))}
+      onCloseSurfacesToRight={(target) => closeMany(surfaces.slice(surfaces.indexOf(target) + 1))}
+      onCloseAllSurfaces={() => closeMany(surfaces)}
       onCopyFilePath={(path) => copyLayoutFilePath(threadRef, path)}
       onAddBrowser={() => add("browser")}
       onAddBrowserInProfile={(profileId) => add("browser", profileId)}
@@ -673,7 +709,7 @@ function ThreadSurfacePane({
         if (snapshot) add("browser", undefined, snapshot);
       }}
       onNewThread={
-        projectRef === null
+        popout || projectRef === null
           ? undefined
           : () => void runInNewLayoutTab(() => handleNewThread(projectRef))
       }
@@ -684,9 +720,9 @@ function ThreadSurfacePane({
       onAddPullRequests={() => add("pull-requests")}
       onAddDevice={() => add("device")}
       onAddSubagents={context.isServerThread ? () => add("subagents") : undefined}
-      onAddSideChat={() => add("side-chat")}
+      onAddSideChat={popout ? undefined : () => add("side-chat")}
       subagentsAvailable={openers.available.subagents}
-      sideChatAvailable={openers.available["side-chat"]}
+      sideChatAvailable={!popout && openers.available["side-chat"]}
       browserAvailable={openers.available.browser}
       browserUnavailableReason={openers.browserUnavailableReason}
       terminalAvailable={openers.available.terminal}
@@ -696,8 +732,8 @@ function ThreadSurfacePane({
       pullRequestsAvailable={openers.available["pull-requests"]}
       deviceAvailable={openers.available.device}
     >
-      {context.gone ? (
-        <ThreadGoneState threadless={context.threadless} onClose={close} />
+      {!surface ? null : context.gone ? (
+        <ThreadGoneState threadless={context.threadless} onClose={() => close(surface)} />
       ) : (
         <ThreadSurfaceContent
           threadRef={threadRef}
@@ -1323,7 +1359,11 @@ export async function closeThreadSurfaces(
   }
   if (!options.bulk && !options.skipConfirm) {
     const [first, ...rest] = readThreadSurfaceTerminalTitles(threadRef, surfaceIds);
-    if (first !== undefined && !(await confirmTerminalClose([first, ...rest]))) return;
+    if (
+      first !== undefined &&
+      !(await confirmTerminalClose([first, ...rest], threadPopoutWindow(threadRef)))
+    )
+      return;
   }
   if (surfaces.length > 0) {
     // Close the tabs before releasing sessions, which can prune the tabs during reconciliation.
@@ -1363,7 +1403,7 @@ export async function closeThreadSurface(
         if (
           !options.bulk &&
           !options.skipConfirm &&
-          !(await confirmTerminalClose([first, ...rest]))
+          !(await confirmTerminalClose([first, ...rest], threadPopoutWindow(threadRef)))
         ) {
           return;
         }
@@ -1406,7 +1446,7 @@ export async function closeThreadSurface(
       threadRef,
       surface.terminalIds,
     );
-    if (!(await confirmTerminalClose([first, ...rest]))) return;
+    if (!(await confirmTerminalClose([first, ...rest], threadPopoutWindow(threadRef)))) return;
   }
   finish();
 }

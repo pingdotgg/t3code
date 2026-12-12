@@ -300,7 +300,8 @@ import { m as resolveMessage } from "../../i18n/messages";
 import { ArrowRightIcon, BuildingIcon, PaperclipIcon, PlayIcon, ReplyIcon } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
 import { assistantCitationLabel } from "@t3tools/shared/assistantCitations";
-import { assistantCitationNavigation } from "../../lib/assistantCitationNavigation";
+import { useOwnerWindow } from "../../lib/ownerWindow";
+import { openAssistantCitation } from "../../lib/assistantCitationNavigation";
 import { Button, InlineButton } from "../ui/button";
 import { closeOpenPopups } from "../ui/open-popups";
 import { Spinner } from "../ui/spinner";
@@ -1387,13 +1388,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const [isDragOverComposer, setIsDragOverComposer] = useState(false);
   const [isComposerPrimaryActionsCompact, setIsComposerPrimaryActionsCompact] = useState(false);
   const [isComposerModelPickerOpen, setIsComposerModelPickerOpen] = useState(false);
+  const view = useOwnerWindow();
   const isMobileViewport = useMediaQuery("max-sm");
   const isSoftwareKeyboardOpen = useSoftwareKeyboardOpen();
   const [isComposerFocused, setIsComposerFocused] = useState(false);
   // The trigger menu belongs to the editor: a footer picker or a click outside
   // takes focus and hides it, and refocusing the editor brings it back.
   const [isComposerEditorFocused, setIsComposerEditorFocused] = useState(() =>
-    isInsideComposerEditor(document.activeElement),
+    isInsideComposerEditor(view.document.activeElement),
   );
   const [composerSubmissionError, setComposerSubmissionError] = useState<string | null>(null);
   const [composerMenuAnchor, setComposerMenuAnchor] = useState<HTMLDivElement | null>(null);
@@ -1432,17 +1434,21 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     };
     const onFocusOut = (event: FocusEvent) => {
       // Switching windows keeps the editor focused, so leave the menu up.
-      if (document.hasFocus() && isOwnEditor(event.target) && !isOwnEditor(event.relatedTarget)) {
+      if (
+        view.document.hasFocus() &&
+        isOwnEditor(event.target) &&
+        !isOwnEditor(event.relatedTarget)
+      ) {
         setIsComposerEditorFocused(false);
       }
     };
-    document.addEventListener("focusin", onFocusIn);
-    document.addEventListener("focusout", onFocusOut);
+    view.document.addEventListener("focusin", onFocusIn);
+    view.document.addEventListener("focusout", onFocusOut);
     return () => {
-      document.removeEventListener("focusin", onFocusIn);
-      document.removeEventListener("focusout", onFocusOut);
+      view.document.removeEventListener("focusin", onFocusIn);
+      view.document.removeEventListener("focusout", onFocusOut);
     };
-  }, []);
+  }, [view]);
   const composerAttachInputRef = useRef<HTMLInputElement>(null);
   const composerSurfaceRef = useRef<HTMLDivElement>(null);
   const providerInputRejectedRef = useRef(false);
@@ -1472,7 +1478,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to keydown, window blur and the desktop paste-as-text event to arm plain-text paste
   useEffect(() => {
     // A background composer listens on its own form, so it never hears the main composer's keys.
-    const target: EventTarget | null = backgroundThread ? composerFormRef.current : window;
+    const target: EventTarget | null = backgroundThread ? composerFormRef.current : view;
     if (target === null) return;
     const armPasteAsTextShortcut = () => {
       // Electron's menu action can precede paste; browsers deliver keydown first.
@@ -1495,15 +1501,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     };
     const onDesktopPasteAsText = () => {
       if (!paneFocusedRef.current) return;
-      const activeElement = document.activeElement;
+      const activeElement = view.document.activeElement;
       const blocksPasteToFocus =
-        activeElement instanceof Element &&
+        activeElement !== null &&
         activeElement.closest(
           'input, textarea, select, button, a[href], summary, [contenteditable="true"], [contenteditable="plaintext-only"], [role="textbox"], [role="button"], [role="menuitem"], [role="option"]',
         ) !== null;
       // A background composer takes no paste-to-focus, so it arms only for its own focus.
       if (
-        (activeElement instanceof Node && composerFormRef.current?.contains(activeElement)) ||
+        (activeElement !== null && composerFormRef.current?.contains(activeElement)) ||
         (!blocksPasteToFocus && !backgroundThread)
       ) {
         armPasteAsTextShortcut();
@@ -1512,13 +1518,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     target.addEventListener(DESKTOP_PASTE_AS_TEXT_EVENT, onDesktopPasteAsText);
     target.addEventListener("keydown", onKeyDown, true);
     // An arm lasts a second, so a background composer can skip the window blur reset.
-    if (!backgroundThread) window.addEventListener("blur", onBlur);
+    if (!backgroundThread) view.addEventListener("blur", onBlur);
     return () => {
       target.removeEventListener(DESKTOP_PASTE_AS_TEXT_EVENT, onDesktopPasteAsText);
       target.removeEventListener("keydown", onKeyDown, true);
-      window.removeEventListener("blur", onBlur);
+      view.removeEventListener("blur", onBlur);
     };
-  }, [backgroundThread, paneFocusedRef]);
+  }, [backgroundThread, paneFocusedRef, view]);
 
   const composerSendState = deriveComposerSendState({
     prompt,
@@ -2483,7 +2489,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     disabled: dictationDisabled,
     terminalOpen,
     modelPickerOpen: isComposerModelPickerOpen,
-    ...(backgroundThread ? { targetRef: composerFormRef } : {}),
+    ...(backgroundThread || view !== window ? { targetRef: composerFormRef } : {}),
     ownsFocus: () => paneFocusedRef.current,
   });
   // The editor freezes while dictation runs and drops focus; collapsing then would hide the recording pill.
@@ -2761,7 +2767,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       window.cancelAnimationFrame(composerBlurFrameRef.current);
       composerBlurFrameRef.current = null;
     }
-    const activeElement = document.activeElement;
+    const activeElement = view.document.activeElement;
     if (activeElement instanceof HTMLElement) {
       activeElement.blur();
     }
@@ -3077,26 +3083,24 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   };
   const expandMobileComposerStable = useStableCallback(expandMobileComposer);
   const showsSpeechAction = speechInput.available || speechUnavailableReason !== null;
-  const renderSpeechAction = (inPill: boolean) =>
-    showsSpeechAction ? (
-      <ComposerSpeechButton
-        inPill={inPill}
-        state={speechInput.state}
-        shortcutLabel={dictationShortcutLabel}
-        disabled={dictationDisabled || speechInput.busyElsewhere || speechDownload !== null}
-        unavailableReason={speechUnavailableReason}
-        onStart={() => {
-          if (isComposerCollapsedMobile) expandMobileComposerStable();
-          void speechInput.start();
-        }}
-        dictation={{
-          ownerKey: dictationOwnerKey,
-          onStop: () => void speechInput.stop(),
-          onCancel: () => speechInput.cancel(),
-          onSkipPostProcessing: () => speechInput.skipPostProcessing(),
-        }}
-      />
-    ) : null;
+  const speechButton = showsSpeechAction ? (
+    <ComposerSpeechButton
+      state={speechInput.state}
+      shortcutLabel={dictationShortcutLabel}
+      disabled={dictationDisabled || speechInput.busyElsewhere || speechDownload !== null}
+      unavailableReason={speechUnavailableReason}
+      onStart={() => {
+        if (isComposerCollapsedMobile) expandMobileComposerStable();
+        void speechInput.start();
+      }}
+      dictation={{
+        ownerKey: dictationOwnerKey,
+        onStop: () => void speechInput.stop(),
+        onCancel: () => speechInput.cancel(),
+        onSkipPostProcessing: () => speechInput.skipPostProcessing(),
+      }}
+    />
+  ) : null;
 
   // Escape dismisses the suggestion so Tab moves focus again.
   const { suggestion: promptSuggestion, dismiss: dismissPromptSuggestion } = usePromptSuggestion(
@@ -3349,7 +3353,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 const source = readThreadShell(
                   scopeThreadRef(citation.environmentId, citation.threadId),
                 );
-                void navigate(assistantCitationNavigation(citation, source));
+                openAssistantCitation(navigate, citation, source);
               }}
             >
               {assistantCitationLabel(replyTo.citation)}
@@ -4081,9 +4085,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     const onWindowDragEnd = () => {
       setIsDragOverComposer(false);
     };
-    window.addEventListener("dragend", onWindowDragEnd);
-    return () => window.removeEventListener("dragend", onWindowDragEnd);
-  }, [isDragOverComposer]);
+    view.addEventListener("dragend", onWindowDragEnd);
+    return () => view.removeEventListener("dragend", onWindowDragEnd);
+  }, [isDragOverComposer, view]);
   const handleInterruptPrimaryAction = () => {
     void onInterrupt();
   };
@@ -4102,12 +4106,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       }
       const composerSurface = composerSurfaceRef.current;
       const composerForm = composerFormRef.current;
-      const activeElement = document.activeElement;
+      const activeElement = view.document.activeElement;
       if (isInsideRestingComposerControlScope(activeElement)) {
         return;
       }
       if (
-        activeElement instanceof Node &&
+        activeElement !== null &&
         ((composerSurface && composerSurface.contains(activeElement)) ||
           (composerForm && composerForm.contains(activeElement)))
       ) {
@@ -4784,6 +4788,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   )}
                 </button>
                 {collapsedComposerImagePreviews}
+                {speechButton}
                 <CollapsedComposerStopAction
                   key={`${environmentId}:${activeThreadId ?? "new"}`}
                   canOperateThread={canOperateThread}
@@ -4798,7 +4803,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       data-composer-send-pill="true"
                       className="relative isolate inline-flex h-8 shrink-0 items-center rounded-lg surface-pill"
                     >
-                      {renderSpeechAction(true)}
                       <button
                         type="button"
                         className={COMPOSER_PILL_SLOT_BUTTON_CLASS_NAME}
@@ -5061,7 +5065,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               >
                 {composerAttachButton}
                 <ComposerFooterPrimaryActions
-                  renderSpeechAction={renderSpeechAction}
                   compact={isComposerPrimaryActionsCompact}
                   canOperateThread={canOperateThread}
                   pendingAction={requestCard && requestCardHost ? null : pendingPrimaryAction}
@@ -5114,6 +5117,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     onCancelDownload={() => void speechInput.setup.cancelDownload()}
                     onStartRecording={() => void speechInput.setup.startRecording()}
                   />
+                  {!showCollapsedMobilePromptRow && speechButton}
                 </ComposerFooterPrimaryActions>
               </div>
             </div>

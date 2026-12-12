@@ -135,9 +135,16 @@ function ProviderCustomColorPicker(props: {
             }
           >
             {normalized ? (
-              <span className="sr-only">
-                <T>Change accent color</T>
-              </span>
+              <>
+                <span className="sr-only">
+                  <T>Change accent color</T>
+                </span>
+                <span
+                  aria-hidden
+                  className="hidden size-4 rounded-control forced-color-adjust-none forced-colors:block"
+                  style={{ backgroundColor: normalized }}
+                />
+              </>
             ) : (
               <PlusIcon aria-hidden />
             )}

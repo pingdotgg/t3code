@@ -80,7 +80,10 @@ import { type TerminalContextSelection } from "~/lib/terminalContext";
 import {
   GhosttyTerminalSurface,
   type GhosttyTerminalSurfaceOptions,
+  type TerminalFindMatch,
 } from "~/terminal/ghostty/surface";
+import { formatThreadFindCount } from "./chat/threadFind";
+import { FindBar } from "./FindBar";
 import { type GhosttyColor, type GhosttyTheme } from "~/terminal/ghostty/core";
 import { useOpenInPreferredEditor } from "../editorPreferences";
 import { useStableCallback } from "../hooks/useStableCallback";
@@ -88,6 +91,7 @@ import { isTerminalUrl, resolveTerminalLinkTarget } from "../terminal-links";
 import {
   isDiffToggleShortcut,
   isTerminalClearShortcut,
+  isTerminalFindShortcut,
   isTerminalNewShortcut,
   isTerminalCycleShortcut,
   isTerminalSplitShortcut,
@@ -104,6 +108,7 @@ import {
   type ThreadTerminalGroup,
 } from "../types";
 import { readLocalApi } from "~/localApi";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import { confirmTerminalClose, isTerminalCloseConfirmPending } from "~/lib/terminalCloseConfirm";
 import { getTerminalFocusOwner, registerTerminalSplitTarget } from "~/lib/terminalFocus";
 import { useClientSettings } from "../hooks/useSettings";
@@ -173,7 +178,9 @@ function chatColumnOf(drawer: HTMLElement | null): HTMLElement | null {
 }
 
 function readDrawerLayout(column: HTMLElement | null): Omit<DrawerLayout, "composerHeight"> {
-  const viewportHeight = typeof window === "undefined" ? 0 : window.innerHeight;
+  // The drawer's own window: a thread pop-out has its own height.
+  const view = column?.ownerDocument.defaultView ?? (typeof window === "undefined" ? null : window);
+  const viewportHeight = view?.innerHeight ?? 0;
   if (!column) return { viewportHeight };
   return {
     viewportHeight,
@@ -598,6 +605,17 @@ function TerminalSessionViewport({
   const canReadFilesystem = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
   // The hovered candidate's readings, longest first.
   const [hoveredLink, setHoveredLink] = useState<ReadonlyArray<string> | null>(null);
+  const gt = useGT();
+  const [find, setFind] = useState<{
+    readonly open: boolean;
+    readonly focusId: number;
+    readonly query: string;
+    readonly matches: readonly TerminalFindMatch[];
+    readonly active: number;
+  }>({ open: false, focusId: 0, query: "", matches: [], active: -1 });
+  const openFind = useEffectEvent(() =>
+    setFind((current) => ({ ...current, open: true, focusId: current.focusId + 1 })),
+  );
   const metadataThreadRef = useContext(FileMetadataThreadContext);
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const hostname = serverConfig?.hostname;
@@ -895,7 +913,7 @@ function TerminalSessionViewport({
       if (
         hasTerminalWriteAccess() &&
         visibleRef.current &&
-        mount.contains(document.activeElement)
+        mount.contains(mount.ownerDocument.activeElement)
       ) {
         terminal.focus();
       }
@@ -1192,6 +1210,12 @@ function TerminalSessionViewport({
         if (preventTerminalCloseShortcut(event, currentKeybindings)) {
           return false;
         }
+        if (isTerminalFindShortcut(event)) {
+          event.preventDefault();
+          event.stopPropagation();
+          openFind();
+          return false;
+        }
         if (
           isTerminalToggleShortcut(event, currentKeybindings, options) ||
           isTerminalSplitShortcut(event, currentKeybindings, options) ||
@@ -1353,7 +1377,7 @@ function TerminalSessionViewport({
 
     return () => {
       cancelled = true;
-      const hadFocus = mount.contains(document.activeElement);
+      const hadFocus = mount.contains(mount.ownerDocument.activeElement);
       teardown?.();
       if (hasTerminalWriteAccess() && hadFocus && mount.isConnected) {
         mount.focus({ preventScroll: true });
@@ -1389,13 +1413,67 @@ function TerminalSessionViewport({
       containerRef.current = null;
     };
   };
+  const changeFindQuery = (query: string) => {
+    const terminal = terminalRef.current;
+    const matches = terminal?.findMatches(query) ?? [];
+    // The newest match first, nearest the prompt.
+    const active = matches.length - 1;
+    if (active >= 0) terminal?.revealMatch(matches[active]!, query);
+    else if (find.active >= 0) terminal?.clearSelection();
+    setFind((current) => ({ ...current, query, matches, active }));
+  };
+  const stepFind = (forward: boolean) => {
+    const terminal = terminalRef.current;
+    if (!terminal || find.query.length === 0) return;
+    // Output since the last step can add or move matches, so search again from the current one.
+    const current = find.matches[find.active];
+    const matches = terminal.findMatches(find.query);
+    const at = current
+      ? matches.findIndex(
+          (match) =>
+            match.row > current.row || (match.row === current.row && match.index >= current.index),
+        )
+      : -1;
+    const after = at === -1 ? matches.length : at;
+    const exact =
+      at !== -1 && matches[at]!.row === current?.row && matches[at]!.index === current.index;
+    const next = forward ? (exact ? after + 1 : after) : after - 1;
+    const active = matches.length === 0 ? -1 : (next + matches.length) % matches.length;
+    if (active >= 0) terminal.revealMatch(matches[active]!, find.query);
+    setFind((state) => ({ ...state, matches, active }));
+  };
+  const closeFind = () => {
+    const terminal = terminalRef.current;
+    // A selected match would turn the next Ctrl+C into a copy.
+    if (find.active >= 0) terminal?.clearSelection();
+    setFind((current) => ({ ...current, open: false, query: "", matches: [], active: -1 }));
+    terminal?.focus();
+  };
+  const findTotal = find.matches.length;
 
   return (
-    <div
-      ref={attachContainer}
-      tabIndex={-1}
-      className="relative h-full w-full overflow-hidden bg-(--terminal-background)"
-    />
+    <div className="relative h-full w-full">
+      <div
+        ref={attachContainer}
+        tabIndex={-1}
+        className="relative h-full w-full overflow-hidden bg-(--terminal-background)"
+      />
+      {find.open ? (
+        <FindBar
+          label={gt`Find in terminal`}
+          query={find.query}
+          countLabel={find.query ? formatThreadFindCount(find.active, findTotal) : ""}
+          noResults={find.query.length > 0 && findTotal === 0}
+          navigationDisabled={findTotal === 0}
+          focusRequestId={find.focusId}
+          onQueryChange={changeFindQuery}
+          onStep={stepFind}
+          onClose={closeFind}
+          // Over the drawer's split, new and close buttons, which share this corner.
+          className="top-2 right-2"
+        />
+      ) : null}
+    </div>
   );
 }
 
@@ -1664,6 +1742,7 @@ export default function ThreadTerminalDrawer({
   terminalLaunchLocationsById,
   attaching = false,
 }: ThreadTerminalDrawerProps) {
+  const view = useOwnerWindow();
   const gt = useGT();
   const messages = useMessages();
   const canOperateTerminal = useEnvironmentScope(threadRef.environmentId, AuthTerminalOperateScope);
@@ -1834,7 +1913,7 @@ export default function ThreadTerminalDrawer({
   const confirmCloseTerminal = (terminalId: string) => {
     if (!canOperateTerminal) return;
     const label = terminalTabTitle(terminalId, terminalLabelById.get(terminalId));
-    void confirmTerminalClose([label]).then((confirmed) => {
+    void confirmTerminalClose([label], view).then((confirmed) => {
       if (confirmed && readEnvironmentScope(threadRef.environmentId, AuthTerminalOperateScope)) {
         onCloseTerminal(terminalId, threadRef);
       }
@@ -1844,7 +1923,7 @@ export default function ThreadTerminalDrawer({
   // The terminal's own keys answer here, so they work whether or not its
   // thread's chat is open. Without operate access they keep their native meaning.
   const onShortcutKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
-    if (!canOperateTerminal || getTerminalFocusOwner() === null) return;
+    if (!canOperateTerminal || getTerminalFocusOwner(view.document) === null) return;
     const command = resolveShortcutCommand(event.nativeEvent, keybindings, {
       context: { terminalFocus: true, terminalOpen: true },
     });
@@ -1861,7 +1940,7 @@ export default function ThreadTerminalDrawer({
     if (command === "terminal.split") onSplitTerminal();
     else if (command === "terminal.splitVertical") onSplitTerminalVertical();
     else if (command === "terminal.new") onNewTerminalAction();
-    else if (!event.repeat && !isTerminalCloseConfirmPending()) {
+    else if (!event.repeat && !isTerminalCloseConfirmPending(view)) {
       confirmCloseTerminal(resolvedActiveTerminalId);
     }
   };
@@ -1997,12 +2076,12 @@ export default function ThreadTerminalDrawer({
           updateDrawerLayout(column, "column"),
         )
       : undefined;
-    window.addEventListener("resize", onWindowResize);
+    view.addEventListener("resize", onWindowResize);
     return () => {
       stopObserving?.();
-      window.removeEventListener("resize", onWindowResize);
+      view.removeEventListener("resize", onWindowResize);
     };
-  }, [fillsContainer, visible]);
+  }, [fillsContainer, visible, view]);
 
   const resizeHandle = fillsContainer ? null : (
     <div

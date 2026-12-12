@@ -19,6 +19,7 @@ import { useLayoutStore } from "../layout/layoutStore";
 import { linkedThreadRouteParams } from "../linkedThreadSurface";
 import { isElementOfAnyWindow } from "./ownerWindow";
 import { rightPanelHostRef, useRightPanelStore } from "../rightPanelStore";
+import { isThreadPoppedOut } from "../threadPopoutStore";
 
 /** Whether an event started in the side chat pane (`data-side-chat-pane`), which the main chat ignores. */
 export function isInSideChatPane(target: EventTarget | null): boolean {
@@ -38,23 +39,30 @@ export interface SideChatParentPanel {
 }
 
 /**
- * Where opening `threadRef` should route. A side chat shows as a tab of its parent, so this opens
- * that tab and returns the parent; any other thread returns `threadRef`.
+ * Where opening `threadRef` should route. A side chat opens as a tab of its parent and returns the
+ * parent; any other thread returns `threadRef`. So does the side chat of a parent in a thread
+ * pop-out, which shows no such tab, and for a click in a pop-out (`fromPopout`) a side chat in
+ * its own window, which the pop-out's router raises. The main window keeps the parent.
  */
 export function resolveThreadOpenRoute(
   threadRef: ScopedThreadRef,
   thread: Pick<OrchestrationV2ThreadShell, "lineage"> | null,
+  fromPopout: boolean,
 ): ScopedThreadRef {
   const parentThreadId = thread?.lineage.sideChat === true ? thread.lineage.parentThreadId : null;
   if (parentThreadId === null) return threadRef;
   const parentRef = scopeThreadRef(threadRef.environmentId, parentThreadId);
+  if (isThreadPoppedOut(parentRef) || (fromPopout && isThreadPoppedOut(threadRef))) {
+    return threadRef;
+  }
   useRightPanelStore.getState().openThread(parentRef, threadRef.threadId);
   return parentRef;
 }
 
 /**
  * Whether `panelRef`'s right panel can show `threadRef` as a tab: a thread of the same environment
- * that is not the one the panel belongs to.
+ * that is not the one the panel belongs to. A thread pop-out shows one conversation, so its panel
+ * takes none.
  */
 function canOpenThreadInPanel(
   threadRef: ScopedThreadRef,
@@ -62,7 +70,11 @@ function canOpenThreadInPanel(
 ): panelRef is ScopedThreadRef {
   if (panelRef === null) return false;
   const host = rightPanelHostRef(panelRef);
-  return host.environmentId === threadRef.environmentId && host.threadId !== threadRef.threadId;
+  return (
+    host.environmentId === threadRef.environmentId &&
+    host.threadId !== threadRef.threadId &&
+    !isThreadPoppedOut(host)
+  );
 }
 
 /**
@@ -124,7 +136,7 @@ export function openLinkedThreadRead(input: {
   const place = resolveSideThreadOpenTarget({
     preference: getClientSettings().sideThreadOpenTarget,
     intent: input.intent,
-    panelAvailable: panelRef !== null,
+    panelAvailable: panelRef !== null && !isThreadPoppedOut(rightPanelHostRef(panelRef)),
   });
   if (place === "panel" && panelRef !== null) {
     useRightPanelStore.getState().openLinkedThread(panelRef, target);

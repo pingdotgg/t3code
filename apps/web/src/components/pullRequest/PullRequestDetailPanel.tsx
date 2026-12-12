@@ -93,6 +93,7 @@ import {
 import { offHeadPullRequestCheckoutToast } from "./pullRequestCheckoutToast";
 import { usePreparePullRequestThreadAction } from "~/state/sourceControlActions";
 import { cn } from "~/lib/utils";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import { readLocalApi } from "~/localApi";
 import { type ReviewCommentContext } from "~/reviewCommentContext";
 import { useProjects, useServerConfigs } from "~/state/entities";
@@ -478,6 +479,8 @@ export function PullRequestDetailPanel({
   const [threadPickerOpen, setThreadPickerOpen] = useState(false);
   const [openReviewRequest, setOpenReviewRequest] = useState(0);
   const backgroundThread = use(BackgroundThreadContext);
+  // The panel's own window: a thread pop-out's panel must not take the main window's keys.
+  const view = useOwnerWindow();
   const revealAnchor = parsePullRequestAnchor(revealUrl);
   const [selectedTab, setTab] = useState<PullRequestDetailTab>(
     () => linkedTab(revealAnchor) ?? initialTab,
@@ -711,7 +714,7 @@ export function PullRequestDetailPanel({
       ...(copyUrl
         ? {
             "thread.copyReference": (event: KeyboardEvent) => {
-              if (isCommandPaletteOpen()) return false;
+              if (isCommandPaletteOpen(view)) return false;
               event.preventDefault();
               event.stopPropagation();
               if (!event.repeat)
@@ -720,7 +723,7 @@ export function PullRequestDetailPanel({
           }
         : {}),
       "pullRequest.copyNumber": (event) => {
-        if (isCommandPaletteOpen()) return false;
+        if (isCommandPaletteOpen(view)) return false;
         event.preventDefault();
         event.stopPropagation();
         if (!event.repeat)

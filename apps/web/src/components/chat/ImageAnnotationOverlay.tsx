@@ -670,7 +670,7 @@ export function ImageAnnotationOverlay({
                   <div
                     role="radiogroup"
                     aria-label={gt`Stroke color`}
-                    className="flex items-center"
+                    className="flex items-center forced-colors:[&_[aria-checked=true]]:outline-2 forced-colors:[&_[aria-checked=true]]:outline-solid forced-colors:[&_[aria-checked=true]]:-outline-offset-2"
                   >
                     {STROKE_COLORS.map((swatch) => (
                       <Button
@@ -697,7 +697,7 @@ export function ImageAnnotationOverlay({
                         }}
                       >
                         <span
-                          className="size-4 rounded-full ring-1 ring-foreground/20 ring-inset"
+                          className="size-4 rounded-full ring-1 ring-foreground/20 ring-inset forced-color-adjust-none"
                           style={{ background: swatch }}
                         />
                       </Button>

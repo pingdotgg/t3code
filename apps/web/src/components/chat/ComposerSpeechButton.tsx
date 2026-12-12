@@ -19,11 +19,6 @@ import {
   type PointerEvent,
 } from "react";
 
-import {
-  COMPOSER_PILL_SLOT_BUTTON_ACTIVE_CLASS_NAME,
-  COMPOSER_PILL_SLOT_BUTTON_CLASS_NAME,
-  COMPOSER_PILL_SLOT_BUTTON_UNAVAILABLE_CLASS_NAME,
-} from "./ComposerPrimaryActions";
 import { contextMenuSourceOf } from "~/contextMenuSource";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { m, type MessageResolver } from "~/i18n/messages";
@@ -82,7 +77,7 @@ const SPEECH_BAR_RESTING_SCALE = 0.25;
 const SPEECH_BAR_STATIC_SCALE = 0.6;
 
 /** The mic glyph while recording: three bars whose heights follow the microphone level. */
-function ComposerSpeechBars(props: { level: number; inPill: boolean }) {
+function ComposerSpeechBars(props: { level: number }) {
   const prefersReducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const barsRef = useRef<Array<HTMLSpanElement | null>>([]);
   const historyRef = useRef([0, 0, 0]);
@@ -105,13 +100,7 @@ function ComposerSpeechBars(props: { level: number; inPill: boolean }) {
   }, [prefersReducedMotion, props.level]);
 
   return (
-    <span
-      aria-hidden
-      className={cn(
-        "flex items-center justify-center gap-0.5 text-foreground",
-        props.inPill ? "size-3.5" : "size-4",
-      )}
-    >
+    <span aria-hidden className="flex size-4 items-center justify-center gap-0.5 text-foreground">
       {SPEECH_BAR_SAMPLE_OFFSETS.map((offset, index) => (
         <span
           key={offset}
@@ -131,10 +120,9 @@ function ComposerSpeechBars(props: { level: number; inPill: boolean }) {
 /**
  * The one dictation control. Its own glyph and tone show the phase: mic, spinner, level bars,
  * or an alert. Clicking it starts, finishes, skips cleanup or retries; Esc and its context menu
- * cancel or dismiss. In the send pill it is one 32px slot; elsewhere a quiet icon button.
+ * cancel or dismiss.
  */
 export function ComposerSpeechButton(props: {
-  inPill?: boolean;
   state: VoiceInputState;
   shortcutLabel?: string | null;
   disabled?: boolean;
@@ -152,7 +140,6 @@ export function ComposerSpeechButton(props: {
   const gt = useGT();
   const messages = useMessages();
   const navigate = useNavigate();
-  const inPill = props.inPill ?? false;
   const { state, dictation } = props;
   const { phase } = state;
 
@@ -180,45 +167,43 @@ export function ComposerSpeechButton(props: {
                 ? gt`Retry transcription`
                 : gt`Record again`
               : gt`Start voice input`;
-  const showsShortcut = (phase === "idle" || isRecording) && !unavailable;
+  const showsShortcut = (phase === "idle" && !props.disabled && !unavailable) || isRecording;
   const cancelLabel = isError ? gt`Dismiss voice input error` : gt`Cancel voice input`;
 
   const glyph = isRecording ? (
     "ownerKey" in dictation ? (
-      <LiveSpeechBars ownerKey={dictation.ownerKey} inPill={inPill} />
+      <LiveSpeechBars ownerKey={dictation.ownerKey} />
     ) : (
-      <ComposerSpeechBars level={dictation.level} inPill={inPill} />
+      <ComposerSpeechBars level={dictation.level} />
     )
   ) : isError ? (
     <CircleAlertIcon
       aria-hidden
       className={cn(
         heardNothing ? "text-muted-foreground" : "text-destructive-foreground",
-        inPill ? "size-3.5" : "size-4",
+        "size-4",
       )}
     />
   ) : phase === "idle" ? (
-    <MicIcon aria-hidden className={cn("text-composer-icon", inPill && "size-3.5")} />
+    <MicIcon aria-hidden className="text-composer-icon" />
   ) : (
     // The spinner draws in currentColor, so the wrapper gives it the mic glyph's colour.
     <span aria-hidden className="flex text-composer-icon">
-      <Spinner size={inPill ? "sm" : "md"} />
+      <Spinner size="md" />
     </span>
   );
-  const accessibilityProps = unavailable
-    ? ({ "aria-disabled": true, "aria-label": unavailable } as const)
-    : isBusy
-      ? ({ "aria-disabled": true, "aria-label": label } as const)
-      : { "aria-label": label };
+  const disabled =
+    isBusy || ((phase === "idle" || isError) && (props.disabled || Boolean(unavailable)));
   const onClick = () => {
+    if (disabled) return;
     if (isRecording) dictation.onStop();
     else if (phase === "post-processing") dictation.onSkipPostProcessing();
     else if (openSettings) {
       dictation.onCancel();
       void navigate({ to: "/settings/voice" });
-    } else if ((phase === "idle" || isError) && !props.disabled && !unavailable) props.onStart();
+    } else if (phase === "idle" || isError) props.onStart();
   };
-  // Right-click or long-press reaches cancel without a second button in the pill.
+  // Right-click or long-press reaches cancel without a second button.
   const onContextMenu = async (event: MouseEvent) => {
     if (phase === "idle") return;
     event.preventDefault();
@@ -237,7 +222,6 @@ export function ComposerSpeechButton(props: {
     if (clicked === "finish") dictation.onStop();
     else if (clicked === "cancel") dictation.onCancel();
   };
-  const disabled = (phase === "idle" || isError) && props.disabled;
   // Focus on the mic itself keeps Esc meaningful wherever it sits, even without a window shortcut.
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.key !== "Escape" || phase === "idle") return;
@@ -250,41 +234,20 @@ export function ComposerSpeechButton(props: {
     <>
       <SharedTooltipTrigger
         render={
-          inPill ? (
-            <button
-              type="button"
-              {...accessibilityProps}
-              aria-pressed={isActive}
-              data-voice-phase={phase}
-              disabled={disabled}
-              onPointerDown={keepFocus}
-              onClick={onClick}
-              onContextMenu={(event) => void onContextMenu(event)}
-              onKeyDown={onKeyDown}
-              className={
-                unavailable
-                  ? COMPOSER_PILL_SLOT_BUTTON_UNAVAILABLE_CLASS_NAME
-                  : isActive
-                    ? COMPOSER_PILL_SLOT_BUTTON_ACTIVE_CLASS_NAME
-                    : COMPOSER_PILL_SLOT_BUTTON_CLASS_NAME
-              }
-            />
-          ) : (
-            <Button
-              type="button"
-              size={props.size === "compact" ? "icon-xs" : "icon-sm"}
-              variant={isActive ? "secondary" : "ghost"}
-              {...accessibilityProps}
-              aria-pressed={isActive}
-              data-voice-phase={phase}
-              disabled={disabled}
-              onPointerDown={keepFocus}
-              onClick={onClick}
-              onContextMenu={(event) => void onContextMenu(event)}
-              onKeyDown={onKeyDown}
-              className="shrink-0"
-            />
-          )
+          <Button
+            type="button"
+            size={props.size === "compact" ? "icon-xs" : "icon-sm"}
+            variant={isActive ? "secondary" : "ghost"}
+            aria-label={unavailable ?? label}
+            aria-disabled={disabled || undefined}
+            aria-pressed={isActive}
+            data-voice-phase={phase}
+            onPointerDown={keepFocus}
+            onClick={onClick}
+            onContextMenu={(event) => void onContextMenu(event)}
+            onKeyDown={onKeyDown}
+            className="shrink-0"
+          />
         }
         label={
           <>
@@ -430,8 +393,8 @@ export function ComposerVoicePreview({ ownerKey }: { ownerKey: string }) {
   ) : null;
 }
 
-function LiveSpeechBars({ ownerKey, inPill }: { ownerKey: string; inPill: boolean }) {
+function LiveSpeechBars({ ownerKey }: { ownerKey: string }) {
   const session = useRetainedVoiceInputSession(useVoiceTranscriptionDestination());
   const { level } = useVoiceInputSessionActivity(session, ownerKey);
-  return <ComposerSpeechBars level={level} inPill={inPill} />;
+  return <ComposerSpeechBars level={level} />;
 }

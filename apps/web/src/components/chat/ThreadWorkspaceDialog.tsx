@@ -24,6 +24,7 @@ import {
   type ThreadWorkspaceDialogRequest,
 } from "../../state/threadWorkspace";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { DialogWindow } from "../DialogWindow";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -152,7 +153,10 @@ export function missingWorkspaceBannerItem(
 export function ThreadWorkspaceDialogHost() {
   const request = useAtomValue(threadWorkspaceDialogAtom);
   return request === null ? null : (
-    <ThreadWorkspaceDialog key={request.thread.threadId + request.mode} request={request} />
+    // The key is on the window wrapper: a request that replaces another opens in its own window.
+    <DialogWindow key={request.id} onWindowClosed={() => closeThreadWorkspaceDialog(request)}>
+      <ThreadWorkspaceDialog request={request} />
+    </DialogWindow>
   );
 }
 

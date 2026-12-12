@@ -114,7 +114,7 @@ export function WizardSteps({
             className={cn(
               "flex h-6 items-center gap-1.5 rounded-full border border-transparent ps-1 pe-2.5 text-meta outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
               index === currentStep
-                ? "surface-card border-border text-strong-foreground"
+                ? "surface-card border-border text-strong-foreground forced-colors:bg-[Highlight]! forced-colors:text-[HighlightText]! forced-colors:forced-color-adjust-none forced-colors:[&_*]:text-[HighlightText]! forced-colors:[&_*]:bg-transparent!"
                 : "text-muted-foreground",
               onStepChange &&
                 index < currentStep &&

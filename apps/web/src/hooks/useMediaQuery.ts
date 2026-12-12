@@ -1,4 +1,6 @@
-import { useSyncExternalStore } from "react";
+import { use, useSyncExternalStore } from "react";
+
+import { OwnerWindowContext } from "../lib/ownerWindow";
 
 const BREAKPOINTS = {
   "2xl": 1536,
@@ -65,9 +67,13 @@ const sharedMediaQueries = new WeakMap<
   Map<string, SharedMediaQueryEntry>
 >();
 
-function subscribeMediaQuery(mediaQuery: string, callback: () => void): () => void {
-  if (typeof window === "undefined") return () => {};
-  const matchMedia = window.matchMedia;
+function subscribeMediaQuery(
+  view: Window | null,
+  mediaQuery: string,
+  callback: () => void,
+): () => void {
+  if (!view) return () => {};
+  const matchMedia = view.matchMedia;
   let byQuery = sharedMediaQueries.get(matchMedia);
   if (!byQuery) {
     byQuery = new Map();
@@ -75,7 +81,7 @@ function subscribeMediaQuery(mediaQuery: string, callback: () => void): () => vo
   }
   let entry = byQuery.get(mediaQuery);
   if (!entry) {
-    const mql = matchMedia.call(window, mediaQuery);
+    const mql = matchMedia.call(view, mediaQuery);
     const listeners = new Set<() => void>();
     const onChange = () => {
       for (const listener of Array.from(listeners)) listener();
@@ -94,12 +100,12 @@ function subscribeMediaQuery(mediaQuery: string, callback: () => void): () => vo
   };
 }
 
-function getMediaQuerySnapshot(mediaQuery: string): boolean {
-  if (typeof window === "undefined") return false;
-  const matchMedia = window.matchMedia;
+function getMediaQuerySnapshot(view: Window | null, mediaQuery: string): boolean {
+  if (!view) return false;
+  const matchMedia = view.matchMedia;
   const existing = sharedMediaQueries.get(matchMedia)?.get(mediaQuery);
   if (existing) return existing.mql.matches;
-  return matchMedia.call(window, mediaQuery).matches;
+  return matchMedia.call(view, mediaQuery).matches;
 }
 
 export type MediaQueryInput = {
@@ -108,10 +114,12 @@ export type MediaQueryInput = {
   pointer?: "coarse" | "fine";
 };
 
+/** Matches against the window that shows the caller, so a thread pop-out follows its own size. */
 export function useMediaQuery(query: BreakpointQuery | MediaQueryInput | (string & {})): boolean {
   const mediaQuery = parseQuery(query);
-  const subscribe = (callback: () => void) => subscribeMediaQuery(mediaQuery, callback);
-  const getSnapshot = () => getMediaQuerySnapshot(mediaQuery);
+  const view = use(OwnerWindowContext) ?? (typeof window === "undefined" ? null : window);
+  const subscribe = (callback: () => void) => subscribeMediaQuery(view, mediaQuery, callback);
+  const getSnapshot = () => getMediaQuerySnapshot(view, mediaQuery);
 
   return useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
 }

@@ -81,13 +81,16 @@ export default function ReadOnlySourcePreview(props: {
       const shadowRoot = root();
       if (shadowRoot) selection.release(shadowRoot, text);
     };
-    document.addEventListener("selectionchange", sync);
-    window.addEventListener("pointerup", release, true);
-    window.addEventListener("pointercancel", release, true);
+    // The preview's own document: a thread pop-out is another one.
+    const doc = wrapper.current?.ownerDocument ?? document;
+    const view = doc.defaultView ?? window;
+    doc.addEventListener("selectionchange", sync);
+    view.addEventListener("pointerup", release, true);
+    view.addEventListener("pointercancel", release, true);
     return () => {
-      document.removeEventListener("selectionchange", sync);
-      window.removeEventListener("pointerup", release, true);
-      window.removeEventListener("pointercancel", release, true);
+      doc.removeEventListener("selectionchange", sync);
+      view.removeEventListener("pointerup", release, true);
+      view.removeEventListener("pointercancel", release, true);
     };
   }, [selection, text]);
   const copySelection = (event: ClipboardEvent<HTMLDivElement>) => {

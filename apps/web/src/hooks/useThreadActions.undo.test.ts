@@ -60,7 +60,13 @@ vi.mock("../terminalUiStateStore", () => ({
 }));
 vi.mock("../uiStateStore", () => ({ useUiStateStore: () => vi.fn() }));
 vi.mock("../lib/announce", () => ({ announce: vi.fn(), cancelAnnouncement: vi.fn() }));
-vi.mock("../lib/archivedThreadsState", () => ({ refreshArchivedThreadsForEnvironment: vi.fn() }));
+vi.mock("../lib/archivedThreadsState", () => ({
+  refreshArchivedThreadsForEnvironment: vi.fn(),
+  readArchivedThreadShell: () => null,
+  readArchivedThreadShells: () => [],
+  readArchivedProject: () => null,
+  readArchivedProjects: () => [],
+}));
 const threadShell = vi.hoisted(() => ({
   title: "Thread",
   pinOrderKey: "a0" as string | null,

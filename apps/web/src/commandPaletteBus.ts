@@ -49,7 +49,11 @@ export function openCommandPalette(detail: CommandPaletteOpenDetail = {}): void 
 }
 
 /** True while the palette popup is open. */
-export function isCommandPaletteOpen(): boolean {
+export function isCommandPaletteOpen(view?: Window): boolean {
   // A palette playing its close animation is closed: shortcuts work again.
-  return isCommandPalettePopupMounted() && useCommandPaletteStore.getState().open;
+  return (
+    (view === undefined || view === window) &&
+    isCommandPalettePopupMounted() &&
+    useCommandPaletteStore.getState().open
+  );
 }

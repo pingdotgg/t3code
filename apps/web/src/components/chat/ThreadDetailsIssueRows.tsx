@@ -7,6 +7,7 @@ import { cn } from "~/lib/utils";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { useQuietThreadShell, useServerConfigs } from "~/state/entities";
 import { useLinkedIssueDetail } from "~/state/issues";
+import { textDirection } from "~/textDirection";
 import { setThreadDetailsExpanded, useThreadDetailsExpanded } from "~/threadDetailsExpandedStore";
 
 import {
@@ -184,7 +185,9 @@ function LinkedIssueRow({
           variant="popover"
           className="w-80 max-w-[calc(100vw-2rem)] text-left whitespace-normal"
         >
-          <span className="truncate text-meta text-foreground">{title}</span>
+          <span dir={textDirection(title)} className="truncate text-meta text-foreground">
+            {title}
+          </span>
         </SharedTooltipTrigger>
         <div className="flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground">
           <span aria-hidden className="shrink-0 tabular-nums">

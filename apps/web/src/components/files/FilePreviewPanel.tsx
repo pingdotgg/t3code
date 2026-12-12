@@ -954,7 +954,7 @@ function useFileLineReveal(
           scrollContainer.removeEventListener("wheel", cancelGuard);
           scrollContainer.removeEventListener("touchstart", cancelGuard);
           scrollContainer.removeEventListener("pointerdown", cancelGuard, true);
-          window.removeEventListener("keydown", cancelGuard, true);
+          scrollContainer.ownerDocument.removeEventListener("keydown", cancelGuard, true);
           if (state.cancelGuard === cancelGuard) state.cancelGuard = null;
         };
         scrollContainer.addEventListener("wheel", cancelGuard, { passive: true });
@@ -965,7 +965,7 @@ function useFileLineReveal(
           passive: true,
           capture: true,
         });
-        window.addEventListener("keydown", cancelGuard, true);
+        scrollContainer.ownerDocument.addEventListener("keydown", cancelGuard, true);
         const holdTarget = () => {
           guardFrameId = null;
           framesLeft -= 1;
@@ -1721,7 +1721,8 @@ function FilePreviewPanelContent({
   const fileEditorRef = useRef<FileEditor | null>(null);
   const focusEditorFromContent = () => {
     const editor = fileEditorRef.current;
-    if (!editor || document.activeElement !== contentFocusRef.current) return;
+    const content = contentFocusRef.current;
+    if (!editor || content === null || content.ownerDocument.activeElement !== content) return;
     // Without a caret the editor focuses with no selection, so no caret shows and typing
     // lands on whatever the browser selection held.
     const hasCaret = Boolean(editor.getViewState().selections?.length);
@@ -1752,7 +1753,10 @@ function FilePreviewPanelContent({
       );
     const path = row?.getAttribute("data-item-path");
     if (!path || path.endsWith("/")) return;
-    requestWorkspaceFocus({ area: "panel", selector: "[data-file-content-focus]" });
+    requestWorkspaceFocus(
+      { area: "panel", selector: "[data-file-content-focus]" },
+      row?.ownerDocument,
+    );
   };
   const rendered = isMermaid
     ? renderMermaid

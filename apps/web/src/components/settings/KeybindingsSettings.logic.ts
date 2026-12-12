@@ -568,6 +568,7 @@ const COMMAND_LABELS: Partial<Record<string, string | Msg>> = {
   "composer.cycleHost": msg("Composer: Cycle Host"),
   "composer.increaseEffort": msg("Composer: Increase Effort"),
   "composer.decreaseEffort": msg("Composer: Decrease Effort"),
+  "thread.popout": msg("Thread: Pop Out into Window"),
   "thread.regenerateTitle": msg("Thread: Regenerate Title"),
   "rightPanel.new": msg("Right Panel: New"),
   "rightPanel.toggleMaximized": msg("Right Panel: Toggle Maximized"),

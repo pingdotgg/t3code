@@ -15,6 +15,7 @@ import { selectThreadPanelOpen, useRightPanelStore } from "../../rightPanelStore
 import { useChatCanvas } from "./ChatCanvasContext";
 import { THREAD_DETAILS_CARD_GAP } from "./threadDetailsCardLayout";
 import { observeResize } from "../../lib/observeResize";
+import { useOwnerWindow } from "../../lib/ownerWindow";
 import { requestWorkspaceFocus, workspaceAreaProps } from "../../lib/workspaceFocus";
 
 const round = (value: number) => Math.round(value * 100) / 100;
@@ -37,6 +38,7 @@ export function ThreadDetailsCard({
   children: ReactNode;
 }) {
   const gt = useGT();
+  const ownerDocument = useOwnerWindow().document;
   const detailsArea = workspaceAreaProps("details", 3, gt`Thread details`);
   const canvas = useChatCanvas();
   const placement = canvas?.detailsCardPlacement ?? null;
@@ -162,7 +164,7 @@ export function ThreadDetailsCard({
         data-workspace-focus-key={`details:${threadRef.environmentId}:${threadRef.threadId}`}
         initialFocus={() => {
           if (onFocusRequest?.()) return false;
-          requestWorkspaceFocus({ area: "details" });
+          requestWorkspaceFocus({ area: "details" }, ownerDocument);
           return false;
         }}
         anchor={anchor}

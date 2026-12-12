@@ -195,7 +195,7 @@ export default function Spreadsheet(props: {
       <div
         role="tablist"
         aria-label={gt`Sheets`}
-        className="flex h-9 shrink-0 items-center gap-1 overflow-x-auto border-t border-border px-2"
+        className="flex h-9 shrink-0 items-center gap-1 overflow-x-auto border-t border-border px-2 forced-colors:[&_[aria-selected=true]]:outline-2 forced-colors:[&_[aria-selected=true]]:outline-solid forced-colors:[&_[aria-selected=true]]:-outline-offset-2 forced-colors:[&_[aria-selected=true]:focus-visible]:outline-4 forced-colors:[&_[aria-selected=true]:focus-visible]:-outline-offset-4"
         onKeyDown={(event) => {
           if (
             event.altKey ||

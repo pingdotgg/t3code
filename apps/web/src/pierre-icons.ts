@@ -343,11 +343,11 @@ function getPierreSymbolMarkupById(): ReadonlyMap<string, string> {
   return map;
 }
 
-function getOrCreatePierreSpriteSvg(): SVGSVGElement | null {
-  if (typeof document === "undefined" || !document.body) return null;
-  const existing = document.getElementById(PIERRE_ICON_SPRITE_ID)?.firstElementChild;
-  if (existing instanceof SVGSVGElement) return existing;
-  const container = document.createElement("div");
+function getOrCreatePierreSpriteSvg(target: Document): SVGSVGElement | null {
+  if (!target.body) return null;
+  const existing = target.getElementById(PIERRE_ICON_SPRITE_ID)?.querySelector("svg");
+  if (existing) return existing;
+  const container = target.createElement("div");
   container.id = PIERRE_ICON_SPRITE_ID;
   container.setAttribute("aria-hidden", "true");
   container.style.position = "absolute";
@@ -355,22 +355,22 @@ function getOrCreatePierreSpriteSvg(): SVGSVGElement | null {
   container.style.height = "0";
   container.style.overflow = "hidden";
   container.style.pointerEvents = "none";
-  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  const svg = target.createElementNS("http://www.w3.org/2000/svg", "svg");
   svg.setAttribute("data-icon-sprite", "");
   svg.setAttribute("aria-hidden", "true");
   svg.setAttribute("width", "0");
   svg.setAttribute("height", "0");
   container.append(svg);
-  document.body.append(container);
+  target.body.append(container);
   return svg;
 }
 
-export function ensurePierreIconSpriteHost(): void {
-  getOrCreatePierreSpriteSvg();
+export function ensurePierreIconSpriteHost(target?: Document): void {
+  if (target || typeof document !== "undefined") getOrCreatePierreSpriteSvg(target ?? document);
 }
 
-export function ensurePierreIconSymbol(iconName: string): void {
-  const svg = getOrCreatePierreSpriteSvg();
+export function ensurePierreIconSymbol(iconName: string, target: Document): void {
+  const svg = getOrCreatePierreSpriteSvg(target);
   if (!svg) return;
   let injected = injectedPierreSymbols.get(svg);
   if (!injected) {
