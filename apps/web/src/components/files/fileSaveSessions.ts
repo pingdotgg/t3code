@@ -124,6 +124,7 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
           markProjectFileConflict(target.environmentId, target.cwd, target.relativePath);
           if (session.leases === 0) {
             toastManager.add({
+              id: key,
               type: "warning",
               title: m(msg`${{ path: target.relativePath }} changed on disk`),
               description: m(msg("Reopen the file to review your unsaved draft.")),
@@ -203,7 +204,7 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
 }
 
 function fileSaveKey({ environmentId, cwd, relativePath }: FileSaveTarget): string {
-  return `${environmentId}\u0000${cwd}\u0000${relativePath}`;
+  return JSON.stringify([environmentId, cwd, relativePath]);
 }
 
 const fileSaveSessions = createFileSaveSessions({
@@ -253,10 +254,13 @@ export function useFileSaveSession(
   onPendingChange: FilePendingListener,
 ): void {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the lease is a mount-scoped external resource; React runs every unmount cleanup before mount setups, so a surface switch flushes before the next surface recovers.
-  useEffect(
-    () => fileSaveSessions.acquire({ environmentId, cwd, relativePath }, onPendingChange),
-    [environmentId, cwd, relativePath, onPendingChange],
-  );
+  useEffect(() => {
+    const target = { environmentId, cwd, relativePath };
+    if (getUnsavedProjectFileQueryData(environmentId, cwd, relativePath)?.conflict) {
+      toastManager.close(fileSaveKey(target));
+    }
+    return fileSaveSessions.acquire(target, onPendingChange);
+  }, [environmentId, cwd, relativePath, onPendingChange]);
 }
 
 export function changeFileSaveSession(target: FileSaveTarget, contents: string): void {

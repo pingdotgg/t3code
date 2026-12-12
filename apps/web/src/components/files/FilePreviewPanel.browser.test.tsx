@@ -164,7 +164,7 @@ vi.mock(import("../DiffWorkerPoolProvider"), () => ({
 vi.mock(import("./projectFilesQueryState"), async (original) => ({
   ...(await original()),
   useProjectFileQuery: () => ({
-    data: state.file && { ...state.file, revision: "original" },
+    data: state.file && { revision: "original", ...state.file },
     conflict: false,
     disk: null,
     error: null,
@@ -701,6 +701,8 @@ describe("rendered Markdown task saves", () => {
     expect(checkbox).not.toBeNull();
     expect(checkbox.disabled).toBe(false);
     await act(async () => checkbox.click());
+    const edited = state.optimistic!;
+    await screen.rerender(markdownPreview(false, edited.contents));
     await vi.advanceTimersByTimeAsync(500);
     expect(state.writeFile).toHaveBeenCalledExactlyOnceWith({
       environmentId,
@@ -709,6 +711,24 @@ describe("rendered Markdown task saves", () => {
         relativePath: "tasks.md",
         expectedRevision: "original",
         contents: "- [x] Keep the rest of this file\n",
+      },
+    });
+
+    // The save changes only the revision. The list can reuse the rendered checkbox.
+    state.file = { ...edited, revision: "saved" };
+    state.optimistic = null;
+    await screen.rerender(filePreview("tasks.md"));
+    await act(async () =>
+      screen.container.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click(),
+    );
+    await vi.advanceTimersByTimeAsync(500);
+    expect(state.writeFile).toHaveBeenLastCalledWith({
+      environmentId,
+      input: {
+        cwd: "/workspace",
+        relativePath: "tasks.md",
+        expectedRevision: "saved",
+        contents: "- [ ] Keep the rest of this file\n",
       },
     });
   });
