@@ -424,9 +424,10 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         Effect.catchTags({
           AntigravityAccountIneligible: ({ detail }) =>
             Effect.map(DateTime.now, (now) => ({
+              // Not probeFailed: that keeps earlier windows, which would hide the refusal in Limits.
               result: makeUnavailableUsageLimits({
                 checkedAt: DateTime.formatIso(now),
-                reason: "probeFailed",
+                reason: "unsupported",
                 message: detail,
               }),
               ineligible: detail,
@@ -435,6 +436,13 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         Effect.flatMap(({ result, ineligible }) =>
           SubscriptionRef.update(metadata, (state) => {
             const { cliEmail, ...probed }: AntigravityUsageResult = result;
+            // A read that failed for another reason, such as a timeout, does not lift a refusal.
+            if (
+              ineligible === undefined &&
+              state.ineligible !== undefined &&
+              probed.unavailable?.reason === "probeFailed"
+            )
+              return state;
             const { draft } = state;
             const cliRead = "cliEmail" in result && draft.auth.status !== "unauthenticated";
             return {
