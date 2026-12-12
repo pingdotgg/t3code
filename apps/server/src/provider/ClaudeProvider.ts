@@ -796,17 +796,17 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
     });
   }
 
+  const versionTimeoutMs = resolveProviderProbeTimeoutMs(
+    "claude",
+    CLAUDE_VERSION_CHECK_TIMEOUT_MS,
+    resolvedEnvironment,
+  );
   const versionProbe = yield* runClaudeCommand(
     claudeSettings,
     ["--version"],
     providerProbeEnvironment(resolvedEnvironment),
     cwd,
-  ).pipe(
-    Effect.timeoutOption(
-      resolveProviderProbeTimeoutMs("claude", CLAUDE_VERSION_CHECK_TIMEOUT_MS, resolvedEnvironment),
-    ),
-    Effect.result,
-  );
+  ).pipe(Effect.timeoutOption(versionTimeoutMs), Effect.result);
 
   if (Result.isFailure(versionProbe)) {
     const error = versionProbe.failure;
@@ -831,6 +831,9 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
   }
 
   if (Option.isNone(versionProbe.success)) {
+    yield* Effect.logWarning("Claude Agent CLI version check timed out.", {
+      timeoutMs: versionTimeoutMs,
+    });
     return buildServerProvider({
       presentation: CLAUDE_PRESENTATION,
       enabled: claudeSettings.enabled,
@@ -841,8 +844,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
         version: null,
         status: "error",
         auth: { status: "unknown" },
-        message:
-          "Claude Agent CLI is installed but failed to run. Timed out while running command.",
+        message: `\`claude --version\` did not finish within ${versionTimeoutMs / 1_000}s. The CLI is installed, but this computer may be too busy to start it. Retry, or set T3CODE_CLAUDE_PROBE_TIMEOUT_MS to allow longer.`,
       },
     });
   }
