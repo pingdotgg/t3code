@@ -855,25 +855,47 @@ final class GitTextReader: OutputReaderController {
 
     func display(_ source: Substring, lines: [GitPatch.Line]) {
         let output = NSMutableAttributedString(string: String(source), attributes: [.font: outputFont, .foregroundColor: UIColor.label])
-        var changes: [(range: NSRange, label: String)] = []
+        var changes: [(range: NSRange, added: Bool, number: Int)] = []
         // A wrapped match can be screens away from its sign. The parser keeps
         // slices of the original patch, so measure each UTF-16 span just once.
         var start = source.startIndex
         var offset = 0
-        for line in lines where line.kind == .addition || line.kind == .deletion {
-            guard line.shortened, let number = line.number else { continue }
+        var run: (kind: GitPatch.Line.Kind, start: Int)?
+        func finishRun() {
+            guard let run else { return }
+            let ink = run.kind == .addition ? UIColor.additionInk : UIColor.deletionInk
+            output.addAttribute(.foregroundColor, value: ink, range: NSRange(run.start..<offset))
+        }
+        // Color a block in one pass even when it replaces thousands of lines.
+        output.beginEditing()
+        for line in lines {
+            if run?.kind != line.kind {
+                finishRun()
+                run = nil
+            }
+            guard line.kind == .addition || line.kind == .deletion, let number = line.number else { continue }
             offset += source[start..<line.text.startIndex].utf16.count
-            let range = NSRange(location: offset, length: line.text.utf16.count)
-            let added = line.kind == .addition
-            let label = added ? String(localized: "Added") : String(localized: "Removed")
-            changes.append((range, label + " " + String(number)))
-            output.addAttribute(.foregroundColor, value: added ? UIColor.additionInk : UIColor.deletionInk, range: range)
-            offset = NSMaxRange(range)
+            let first = max(0, offset - 1) // Include the sign unless this is a single-line excerpt.
+            if run == nil { run = (line.kind, first) }
+            offset += line.text.utf16.count
+            changes.append((NSRange(first..<offset), line.kind == .addition, number))
             start = line.text.endIndex
         }
+        finishRun()
+        output.endEditing()
+        find.matchDetail = nil
         if !changes.isEmpty {
             find.matchDetail = { [changes] match in
-                changes.first { NSIntersectionRange($0.range, match) == match }?.label
+                var left = 0, right = changes.count
+                while left < right {
+                    let mid = (left + right) / 2
+                    if NSMaxRange(changes[mid].range) <= match.location { left = mid + 1 }
+                    else { right = mid }
+                }
+                guard left < changes.count, NSIntersectionRange(changes[left].range, match) == match else { return nil }
+                let change = changes[left]
+                let label = change.added ? String(localized: "Added") : String(localized: "Removed")
+                return label + " " + String(change.number)
             }
         }
         text.replaceOutput(output, in: view)
