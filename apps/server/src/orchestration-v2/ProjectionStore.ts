@@ -4879,13 +4879,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 };
           },
         );
-        const cohortJson = (field: string) =>
-          JSON.stringify(
-            storedTurnItems.flatMap((payload) => {
-              const value = nullableStringField(payload, field);
-              return value === null ? [] : [value];
-            }),
-          );
+        const cohortJson = (field: string) => {
+          if (window === undefined) return "[]";
+          const ids = new Set<string>();
+          for (const item of storedTurnItems) {
+            const value = nullableStringField(item, field);
+            if (value !== null) ids.add(value);
+          }
+          return JSON.stringify([...ids]);
+        };
         const cohortRunIds = cohortJson("runId");
         const cohortNodeIds =
           window === undefined ||
@@ -4945,6 +4947,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         const cohortPlanIds = cohortJson("planId");
         const cohortCheckpointIds = cohortJson("checkpointId");
         const cohortHandoffIds = cohortJson("contextHandoffId");
+        const activeOrShownTransfer = sql`status IN ('pending','running','waiting')
+          ${
+            cohortHandoffIds === "[]"
+              ? sql``
+              : sql`OR json_extract(payload_json, '$.contextHandoffId') IN
+                  (SELECT value FROM json_each(${cohortHandoffIds}))`
+          }`;
         // A newer completion must keep an older active list from resurfacing after paging.
         const [latestTodoList] =
           window === undefined ||
@@ -5260,33 +5269,47 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           `
               : sql<PayloadRow>`
             SELECT payload_json FROM orchestration_v2_projection_subagents
-            WHERE thread_id = ${threadId}
-              AND (status IN ('pending','starting','running','waiting','idle')
-                OR run_id IN (SELECT value FROM json_each(${cohortRunIds}))
-                OR parent_node_id IN (SELECT value FROM json_each(${cohortNodeIds})))
+            -- Skip the parent node probes entirely on threads without tasks.
+            WHERE EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_subagents WHERE thread_id = ${threadId}
+            ) AND rowid IN (
+              -- Covering indexes let us skip the prompts of unrelated tasks.
+              SELECT rowid FROM orchestration_v2_projection_subagents
+              WHERE thread_id = ${threadId}
+                AND status IN ('pending','starting','running','waiting','idle')
+              UNION ALL
+              SELECT rowid FROM orchestration_v2_projection_subagents
+              WHERE thread_id = ${threadId}
+                AND run_id IN (SELECT value FROM json_each(${cohortRunIds}))
+              UNION ALL
+              SELECT rowid FROM orchestration_v2_projection_subagents
+              WHERE parent_node_id IN (SELECT value FROM json_each(${cohortNodeIds}))
+            )
+              -- Unary + keeps the thread check on the selected rows instead of the whole thread.
+              AND +thread_id = ${threadId}
             ORDER BY COALESCE(started_at, ''), subagent_id ASC
           `,
           fields !== undefined && !fields.includes("providerSessions")
             ? Effect.succeed([])
-            : window === undefined
-              ? sql<PayloadRow>`
+            : sql<PayloadRow>`
             SELECT sessions.payload_json
             FROM orchestration_v2_projection_provider_sessions AS sessions
             INNER JOIN orchestration_v2_projection_provider_session_bindings AS bindings
               ON bindings.provider_session_id = sessions.provider_session_id
             WHERE bindings.thread_id = ${threadId}
-            ORDER BY sessions.updated_at ASC, sessions.provider_session_id ASC
-          `
-              : sql<PayloadRow>`
-            SELECT DISTINCT sessions.payload_json
-            FROM orchestration_v2_projection_provider_sessions AS sessions
-            INNER JOIN orchestration_v2_projection_provider_session_bindings AS bindings
-              ON bindings.provider_session_id = sessions.provider_session_id
-            LEFT JOIN orchestration_v2_projection_provider_threads AS threads
-              ON threads.provider_session_id = sessions.provider_session_id
-            WHERE bindings.thread_id = ${threadId}
-              AND (sessions.status IN ('starting','running','waiting')
-                OR threads.provider_thread_id IN (SELECT value FROM json_each(${cohortProviderThreadIds})))
+            ${
+              window === undefined
+                ? sql``
+                : sql`AND (
+                  sessions.status IN ('starting','running','waiting')
+                  OR sessions.provider_session_id IN (
+                    SELECT threads.provider_session_id
+                    FROM json_each(${cohortProviderThreadIds}) AS wanted
+                    CROSS JOIN orchestration_v2_projection_provider_threads AS threads
+                      ON threads.provider_thread_id = wanted.value
+                  )
+                )`
+            }
             ORDER BY sessions.updated_at ASC, sessions.provider_session_id ASC
           `,
           (fields !== undefined && !fields.includes("providerThreads")) ||
@@ -5402,7 +5425,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             SELECT payload_json FROM orchestration_v2_projection_provider_threads
             WHERE (thread_id = ${threadId} AND status = 'active')
               OR provider_thread_id IN (SELECT value FROM json_each(${cohortProviderThreadIds}))
-              OR owner_node_id IN (SELECT value FROM json_each(${cohortNodeIds}))
+              -- A mostly NULL owner index can make SQLite scan all provider threads for this OR.
+              OR rowid IN (
+                SELECT rowid FROM orchestration_v2_projection_provider_threads
+                WHERE owner_node_id IN (SELECT value FROM json_each(${cohortNodeIds}))
+              )
               OR (thread_id = ${threadId}
                 AND provider_thread_id = ${latestTodoList?.provider_thread_id ?? null})
             ORDER BY COALESCE(first_run_ordinal, 0), provider_thread_id ASC
@@ -5639,11 +5666,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           `
               : sql<PayloadRow>`
             SELECT payload_json FROM orchestration_v2_projection_context_transfers
-            WHERE (source_thread_id = ${threadId} OR target_thread_id = ${threadId})
-              AND (status IN ('pending','running','waiting')
-                OR target_run_id IN (SELECT value FROM json_each(${cohortRunIds}))
-                OR json_extract(payload_json, '$.contextHandoffId') IN
-                  (SELECT value FROM json_each(${cohortHandoffIds})))
+            WHERE rowid IN (
+              SELECT rowid FROM orchestration_v2_projection_context_transfers
+              WHERE source_thread_id = ${threadId} AND (${activeOrShownTransfer})
+              UNION ALL
+              SELECT rowid FROM orchestration_v2_projection_context_transfers
+              WHERE target_thread_id = ${threadId} AND (${activeOrShownTransfer})
+              UNION ALL
+              SELECT rowid FROM orchestration_v2_projection_context_transfers
+              WHERE target_run_id IN (SELECT value FROM json_each(${cohortRunIds}))
+            )
+              -- Check the endpoints after the run lookup so it uses the target run index.
+              AND ${threadId} IN (source_thread_id, target_thread_id)
             ORDER BY rowid ASC
           `,
         ]);
