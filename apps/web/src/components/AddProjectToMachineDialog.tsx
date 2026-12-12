@@ -319,17 +319,17 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
                   <span className="h-px flex-1 bg-border" />
                   <ArrowRightIcon className="-ms-1 size-3.5" aria-hidden />
                 </span>
-                <span>
-                  {selectedFiles.size === 0
-                    ? gt`no files`
-                    : gt`${plural(
-                        { count: selectedFiles.size },
-                        {
-                          one: part`+ ${{ count: selectedFiles.size }} file`,
-                          other: part`+ ${{ count: selectedFiles.size }} files`,
-                        },
-                      )}`}
-                </span>
+                {selectedFiles.size > 0 ? (
+                  <span>
+                    {gt`${plural(
+                      { count: selectedFiles.size },
+                      {
+                        one: part`+ ${{ count: selectedFiles.size }} file`,
+                        other: part`+ ${{ count: selectedFiles.size }} files`,
+                      },
+                    )}`}
+                  </span>
+                ) : null}
               </div>
               <div className="flex min-w-0 flex-col gap-1">
                 {targets.length > 1 ? (
