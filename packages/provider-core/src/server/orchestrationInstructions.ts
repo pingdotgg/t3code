@@ -92,6 +92,14 @@ export interface T3AcpInstructionState {
   readonly toolExposure?: McpToolExposureMode | undefined;
 }
 
+/**
+ * ACP agents keep their own CLI system prompt, which still describes them as standalone,
+ * so the injected note opens by naming the host. Without this the model anchors on its
+ * own identity and reaches for its own subagent/thread features instead of T3's.
+ */
+const T3_CODE_ACP_HOST_INSTRUCTIONS =
+  "You are running as an agent inside T3 Code, the host application connected to you over ACP, not as a standalone CLI.";
+
 /** ACP lacks system/developer fields; inject context on first prompt and tool/mode changes. */
 export function t3AcpPromptWithInstructions(input: {
   readonly prompt: string;
@@ -110,6 +118,7 @@ export function t3AcpPromptWithInstructions(input: {
     return input.prompt;
   }
   const instructions = [
+    T3_CODE_ACP_HOST_INSTRUCTIONS,
     input.state.interactionMode === "plan"
       ? T3_CODE_ACP_PLAN_MODE_INSTRUCTIONS
       : T3_CODE_ACP_DEFAULT_MODE_INSTRUCTIONS,
