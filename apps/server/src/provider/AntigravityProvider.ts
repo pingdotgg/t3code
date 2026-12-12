@@ -118,10 +118,23 @@ function mergeLiveThinkingConfig(
   return withoutDefault;
 }
 
-function sessionModelSlug(setup: SessionSetupResult): string | undefined {
-  const config = setup.configOptions?.find(
-    (option) => option.id === "model" || option.category === "model",
+function sessionModelConfig(configOptions: SessionSetupResult["configOptions"]) {
+  return configOptions?.find((option) => option.id === "model" || option.category === "model");
+}
+
+function hasSessionModels(setup: SessionSetupResult) {
+  const config = sessionModelConfig(setup.configOptions);
+  if (!config) return setup.models?.availableModels.some((model) => model.modelId.trim()) ?? false;
+  return (
+    config.type === "select" &&
+    config.options.some((entry) =>
+      "value" in entry ? entry.value.trim() : entry.options.some((option) => option.value.trim()),
+    )
   );
+}
+
+function sessionModelSlug(setup: SessionSetupResult): string | undefined {
+  const config = sessionModelConfig(setup.configOptions);
   return config?.type === "select" ? config.currentValue : setup.models?.currentModelId;
 }
 
@@ -133,9 +146,7 @@ export function buildAntigravityModelsFromSession(
     readonly authoritative?: boolean;
   },
 ): ReadonlyArray<ServerProviderModel> {
-  const config = setup.configOptions?.find(
-    (option) => option.id === "model" || option.category === "model",
-  );
+  const config = sessionModelConfig(setup.configOptions);
   const currentValue =
     config?.type === "select" ? config.currentValue : setup.models?.currentModelId;
   const entries =
@@ -327,9 +338,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption> | null | undefined,
     authoritative: boolean,
   ) => {
-    const model = configOptions?.find(
-      (option) => option.id === "model" || option.category === "model",
-    );
+    const model = sessionModelConfig(configOptions);
     if (model?.type !== "select" || !model.currentValue) return;
     const next = antigravityThinkingConfig(configOptions) ?? null;
     if (authoritative) {
@@ -472,6 +481,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       if (state.authRevision !== before.authRevision) return state;
       const { message: _previousMessage, ...draft } = state.draft;
       const { email: _previousEmail, ...auth } = draft.auth;
+      const changedAccount = isOtherAccount(draft.auth.email, email);
       const previousVersion =
         initialized?.invalidatedVersion === draft.version ? null : draft.version;
       const authenticated = draft.auth.status === "authenticated";
@@ -498,10 +508,8 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
           version: version === "unknown" ? previousVersion : version || previousVersion,
           status: errorMessage ? "error" : authenticated ? "ready" : "warning",
           checkedAt: updatedAt,
-          usageLimits:
-            missingInstallation || isOtherAccount(draft.auth.email, email)
-              ? undefined
-              : draft.usageLimits,
+          usageLimits: missingInstallation || changedAccount ? undefined : draft.usageLimits,
+          ...(changedAccount ? { models: [], modelsIncomplete: false } : {}),
           ...(missingInstallation
             ? {
                 models: [],
@@ -568,12 +576,6 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     session?: { readonly resumed?: boolean },
   ) {
     if (!settings.enabled) return;
-    const authoritative = session?.resumed !== true;
-    if (authoritative) {
-      const modelSlug = sessionModelSlug(started.sessionSetupResult);
-      if (modelSlug) defaultModelSlug = modelSlug;
-    }
-    observeThinkingLevels(started.sessionSetupResult.configOptions, authoritative);
     const before = yield* SubscriptionRef.get(metadata);
     const supportsTextGeneration = yield* options.supportsTextGeneration;
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
@@ -588,7 +590,23 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       ) {
         return [supportedRuntimeModes, state] as const;
       }
-      const { message: _previousMessage, ...draft } = state.draft;
+      const {
+        message: _previousMessage,
+        modelsIncomplete: _previousIncomplete,
+        ...draft
+      } = state.draft;
+      const changedAccount = isOtherAccount(draft.auth.email, email);
+      // Offline agy can authenticate and resume without fetching models. A ready, empty
+      // catalog would block Send in every thread before the next resume could recover.
+      const { sessionSetupResult } = started;
+      const incomplete = session !== undefined && !hasSessionModels(sessionSetupResult);
+      const authoritative = session?.resumed !== true;
+      if (!incomplete && authoritative) {
+        const modelSlug = sessionModelSlug(sessionSetupResult);
+        if (modelSlug) defaultModelSlug = modelSlug;
+      }
+      if (!incomplete) observeThinkingLevels(sessionSetupResult.configOptions, authoritative);
+      const retainModels = incomplete && !changedAccount;
       const workspaces = draft.workspaceSnapshots ?? [];
       const workspace = cwd ? workspaces.find((entry) => entry.cwd === cwd) : undefined;
       const skills = cwd ? discoveredSkills.get(cwd) : undefined;
@@ -606,13 +624,17 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
             ...(email && !draft.usageLimits?.needsUsageAccess ? { email } : {}),
           },
           checkedAt: updatedAt,
-          models: buildAntigravityModelsFromSession(started.sessionSetupResult, thinkingLevels, {
-            defaultModel: defaultModelSlug,
-            authoritative,
-          }),
+          models: retainModels
+            ? draft.models
+            : buildAntigravityModelsFromSession(sessionSetupResult, thinkingLevels, {
+                defaultModel: defaultModelSlug,
+                authoritative,
+              }),
+          // On the first session after restart only the registry has the saved catalog.
+          ...(retainModels && draft.models.length === 0 ? { modelsIncomplete: true } : {}),
           supportedRuntimeModes,
           supportsTextGeneration,
-          ...(isOtherAccount(draft.auth.email, email) ? { usageLimits: undefined } : {}),
+          ...(changedAccount ? { usageLimits: undefined } : {}),
           ...(cwd
             ? {
                 workspaceSnapshots: [
@@ -671,16 +693,21 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   ) {
     // Only catalog probes report a model's default level; live sessions carry per-thread overrides.
     const authoritative = update?.fromCatalogProbe === true;
+    if (!authoritative && !hasSessionModels({ configOptions })) return;
     observeThinkingLevels(configOptions, authoritative);
     const models = buildAntigravityModelsFromSession({ configOptions }, thinkingLevels, {
       defaultModel: defaultModelSlug,
       authoritative,
     });
     yield* SubscriptionRef.updateSome(metadata, (state) => {
-      if (state.draft.auth.status !== "authenticated" || Equal.equals(state.draft.models, models)) {
+      if (
+        state.draft.auth.status !== "authenticated" ||
+        (!state.draft.modelsIncomplete && Equal.equals(state.draft.models, models))
+      ) {
         return Option.none();
       }
-      return Option.some({ ...state, draft: { ...state.draft, models } });
+      const { modelsIncomplete: _incomplete, ...draft } = state.draft;
+      return Option.some({ ...state, draft: { ...draft, models } });
     });
   });
 
