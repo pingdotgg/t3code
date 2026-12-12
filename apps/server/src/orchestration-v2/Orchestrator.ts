@@ -756,6 +756,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.pull-request.watch":
     case "thread.pull-request-watch.sync":
     case "thread.pull-request-watch.checks-reopen":
+    case "thread.pull-request-watch.agent-verdict":
     case "thread.pull-request.sync":
     case "thread.title.regeneration.complete":
     case "thread.workspace.move":
@@ -1001,13 +1002,26 @@ function syncedPullRequestWatch(
   },
 ): ThreadPullRequestWatch | undefined {
   if (command.watch === null) return undefined;
-  // Only the agent sets `until`, so a read in flight keeps what the watch has now.
-  const watch = withUntil(command.watch, existing?.until ?? "checks");
+  // Only the agent sets `until` and `agentVerdicts`, so a read in flight keeps what the watch has now.
+  const watch = withAgentVerdicts(
+    withUntil(command.watch, existing?.until ?? "checks"),
+    existing?.agentVerdicts,
+  );
   // A push cleared the answer while this read was in flight, so its answer is the old head's.
   if (command.checksPendingBefore === undefined || existing?.checksPending !== undefined) {
     return watch;
   }
   return withoutChecksAnswer(watch);
+}
+
+function withAgentVerdicts(
+  watch: ThreadPullRequestWatch,
+  agentVerdicts: ThreadPullRequestWatch["agentVerdicts"],
+): ThreadPullRequestWatch {
+  if (agentVerdicts === watch.agentVerdicts) return watch;
+  if (agentVerdicts !== undefined) return { ...watch, agentVerdicts };
+  const { agentVerdicts: _read, ...rest } = watch;
+  return rest;
 }
 
 function withUntil(
@@ -4843,6 +4857,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           | "thread.pull-request.watch"
           | "thread.pull-request-watch.sync"
           | "thread.pull-request-watch.checks-reopen"
+          | "thread.pull-request-watch.agent-verdict"
           | "thread.pull-request.sync"
           | "thread.title.regeneration.complete"
           | "thread.runtime-mode.set"
@@ -5961,6 +5976,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ),
           };
         }
+        case "thread.pull-request-watch.agent-verdict": {
+          const linked = threadPullRequestsOf(thread);
+          const watched = linked.find(
+            (link) =>
+              link.source !== "stack-dismissed" &&
+              link.watch !== undefined &&
+              threadPullRequestKeysEqual(link, normalizeThreadPullRequestKey(command)),
+          );
+          if (watched?.watch === undefined) return thread;
+          const others = (watched.watch.agentVerdicts ?? []).filter(
+            (entry) => entry.id !== command.agentVerdict.id,
+          );
+          const watch = withAgentVerdicts(
+            watched.watch,
+            command.withdrawn === true ? others : [...others, command.agentVerdict],
+          );
+          return {
+            ...thread,
+            pullRequests: linked.map((link) => (link === watched ? { ...link, watch } : link)),
+          };
+        }
         case "thread.pull-request.watch":
         case "thread.pull-request-watch.sync": {
           const key = normalizeThreadPullRequestKey(command);
@@ -6140,7 +6176,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           };
       }
     })();
-    if (command.type === "thread.pull-request-watch.checks-reopen") {
+    if (
+      command.type === "thread.pull-request-watch.checks-reopen" ||
+      command.type === "thread.pull-request-watch.agent-verdict"
+    ) {
       if (updatedThread === thread) return;
       yield* emit(
         events,
@@ -18087,6 +18126,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         break;
       }
       case "thread.pull-request-watch.checks-reopen":
+      case "thread.pull-request-watch.agent-verdict":
         yield* dispatchThreadMutation(command, events, effects);
         break;
       case "thread.pull-request-watch.sync":
@@ -18545,6 +18585,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.type === "thread.visit" ||
           // A read can answer a watch again before a push's reopen lands; nothing is left to clear.
           command.type === "thread.pull-request-watch.checks-reopen" ||
+          // A watch that ended before the review was recorded has nothing to count.
+          command.type === "thread.pull-request-watch.agent-verdict" ||
           command.type === "thread.interrupt.unresponsive" ||
           command.type === "thread.stop" ||
           (command.type === "run.interrupt" && command.allowAlreadySettled === true) ||

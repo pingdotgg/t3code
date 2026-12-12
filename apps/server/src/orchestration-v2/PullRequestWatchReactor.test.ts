@@ -334,6 +334,24 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       assert.isTrue((yield* maintenance.rebuild).valid);
       assert.deepEqual(yield* watchOf, recorded);
 
+      // A read that started before the agent's review keeps the count the review added.
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request-watch.agent-verdict",
+        commandId: CommandId.make("pr-watch-agent-verdict"),
+        threadId,
+        ...key,
+        agentVerdict: { id: "review-1", verdict: "approve" },
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request-watch.sync",
+        commandId: CommandId.make("pr-watch-record-during-review"),
+        threadId,
+        ...key,
+        startedAt: started.startedAt,
+        watch: recorded,
+      });
+      assert.deepEqual((yield* watchOf)?.agentVerdicts, [{ id: "review-1", verdict: "approve" }]);
+
       yield* orchestrator.dispatch({
         type: "thread.pull-request.watch",
         commandId: CommandId.make("pr-watch-stop"),

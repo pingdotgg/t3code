@@ -69,6 +69,7 @@ import { ThreadIssueKey, ThreadIssueLink, ThreadIssueLinkSource } from "./issue.
 import {
   ThreadLinkedPullRequest,
   ThreadPullRequestLink,
+  ThreadPullRequestAgentVerdict,
   ThreadPullRequestKey,
   ThreadPullRequestLinkSource,
   ThreadPullRequestSnapshot,
@@ -4298,6 +4299,18 @@ const OrchestrationV2InternalCommand = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     projectId: ProjectId,
+  }),
+  /**
+   * The thread's agent is submitting an approval or change request on a pull request it watches,
+   * recorded before the host has it; `withdrawn` when the host refused it.
+   */
+  Schema.Struct({
+    type: Schema.Literal("thread.pull-request-watch.agent-verdict"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    ...ThreadPullRequestKey.fields,
+    agentVerdict: ThreadPullRequestAgentVerdict,
+    withdrawn: Schema.optional(Schema.Boolean),
   }),
   /**
    * After a push, the thread's watches forget whether their checks were running, since the push
