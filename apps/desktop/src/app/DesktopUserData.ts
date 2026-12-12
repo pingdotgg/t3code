@@ -3,6 +3,7 @@ import * as NodeCrypto from "node:crypto";
 
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
@@ -78,11 +79,15 @@ export const resolveUserDataPath = Effect.fn("desktop.userData.resolveUserDataPa
     if (input.platform !== "win32") return destinationPath;
     const destinationState = path.join(destinationPath, "Local State");
     if (yield* inspect(destinationState)) return destinationPath;
-    const legacyState = path.join(legacyPath, "Local State");
-    const sourceState = (yield* inspect(legacyState))
-      ? legacyState
-      : path.join(input.appDataDirectory, "t3code", "Local State");
-    if (!(yield* inspect(sourceState))) return destinationPath;
+    // A custom home's saved secrets were encrypted with the shared t3code-v2 profile's key.
+    const sourceCandidates = [
+      ...(profileSuffix ? [path.join(input.appDataDirectory, names.current)] : []),
+      legacyPath,
+      path.join(input.appDataDirectory, "t3code"),
+    ].map((directory) => path.join(directory, "Local State"));
+    const foundState = yield* Effect.findFirst(sourceCandidates, inspect);
+    if (Option.isNone(foundState)) return destinationPath;
+    const sourceState = foundState.value;
     // Windows safeStorage keys live here. Copy only these preferences, never locked databases.
     const state = yield* fs
       .readFileString(sourceState)

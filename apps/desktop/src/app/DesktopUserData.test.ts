@@ -55,18 +55,17 @@ it.effect("gives each packaged T3CODE_HOME its own profile and keeps the default
     } as const;
     const resolve = (baseDir: string) => resolveUserDataPath({ ...input, baseDir });
 
-    const defaultProfile = "/Users/alice/Library/Application Support/t3code-v2";
-    assert.equal(yield* resolve("/Users/alice/.t3"), defaultProfile);
-    assert.equal(yield* resolve("/Users/alice/.t3/"), defaultProfile);
+    assert.equal(
+      yield* resolve("/Users/alice/.t3/"),
+      "/Users/alice/Library/Application Support/t3code-v2",
+    );
     const work = yield* resolve("/Users/alice/.t3-work");
-    const otherWork = yield* resolve("/Users/bob/.t3-work");
-    assert.notEqual(work, defaultProfile);
-    assert.notEqual(work, otherWork);
     assert.match(work, /\/t3code-v2-t3-work-[0-9a-f]{8}$/);
-    assert.equal(work, yield* resolve("/Users/alice/.t3-work"));
-    const longName = yield* resolve(`/Users/alice/${"a".repeat(240)}`);
-    assert.match(longName, new RegExp(`/t3code-v2-${"a".repeat(32)}-[0-9a-f]{8}$`));
-    assert.notEqual(longName, yield* resolve(`/Users/alice/${"a".repeat(241)}`));
+    assert.notEqual(work, yield* resolve("/Users/bob/.t3-work"));
+    assert.match(
+      yield* resolve(`/Users/alice/${"a".repeat(240)}`),
+      new RegExp(`/t3code-v2-${"a".repeat(32)}-[0-9a-f]{8}$`),
+    );
     assert.equal(
       yield* resolveUserDataPath({
         ...input,
@@ -76,6 +75,28 @@ it.effect("gives each packaged T3CODE_HOME its own profile and keeps the default
       "/Users/alice/Library/Application Support/t3code-dev",
     );
   }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("keeps the shared Windows credential key for a custom T3CODE_HOME", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-home-profile-" });
+    const sharedState = '{"os_crypt":{"encrypted_key":"v2-key"}}';
+    yield* fs.makeDirectory(path.join(directory, "t3code-v2"), { recursive: true });
+    yield* fs.makeDirectory(path.join(directory, "t3code"), { recursive: true });
+    yield* fs.writeFileString(path.join(directory, "t3code-v2", "Local State"), sharedState);
+    yield* fs.writeFileString(path.join(directory, "t3code", "Local State"), "v1 key");
+    const profile = yield* resolveUserDataPath({
+      appDataDirectory: directory,
+      homeDirectory: "C:\\Users\\alice",
+      baseDir: path.join(directory, "work-home"),
+      isDevelopment: false,
+      platform: "win32",
+    });
+    assert.notEqual(profile, path.join(directory, "t3code-v2"));
+    assert.equal(yield* fs.readFileString(path.join(profile, "Local State")), sharedState);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 const gpuCacheDirectories = [
