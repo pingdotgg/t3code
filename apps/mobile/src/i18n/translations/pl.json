@@ -9020,6 +9020,7 @@
   "8863b8ff85b21afd": "Transkrypcja głosowa jest niedostępna.",
   "2f7255bb3a8f19cc": "Do wprowadzania głosowego wymagany jest dostęp do mikrofonu.",
   "9f7fb2408b2b8d4c": "Nie udało się rozpocząć nagrywania głosu.",
+  "a5f87c8cf33a6fcb": "Nie znaleziono mikrofonu.",
   "1772cf06f647b1bf": "Nagrywanie głosu zostało przerwane.",
   "5b8c82da953a2290": "Wprowadzanie głosowe zatrzymało się, gdy aplikacja przeszła w tło.",
   "1d14864a4e15c953": "Nie udało się zakończyć nagrywania głosu.",
@@ -15232,5 +15233,24 @@
   "88ce790ab2ad728f": "Uruchamia się przed każdym zaplanowanym uruchomieniem. Agent startuje tylko, gdy skrypt zakończy się kodem 0.",
   "b751a2090c6d9411": "Uruchamia się przed każdym zaplanowanym uruchomieniem. Agent startuje tylko, gdy skrypt zakończy się kodem 0.",
   "41c31c6ea26aba37": "Organizuj",
-  "cdba86ce40c29852": "Przekaż"
+  "cdba86ce40c29852": "Przekaż",
+  "1957ad8996a70911": [
+    "W kolejce (#",
+    ["position"],
+    ", ",
+    [
+      "state",
+      "select",
+      {
+        "locked": "zablokowano",
+        "mergeable": "gotowe do scalenia",
+        "other": "oczekiwanie na testy",
+        "queued": "oczekiwanie",
+        "unmergeable": "nie można scalić"
+      }
+    ],
+    ")"
+  ],
+  "c868b348e6b2f4b0": "Usuń z kolejki",
+  "a8edc9a3b31cf829": "Usuń z kolejki?"
 }

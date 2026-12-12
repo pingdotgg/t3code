@@ -8104,6 +8104,7 @@
   "8863b8ff85b21afd": "Voice transcription is not available.",
   "2f7255bb3a8f19cc": "Microphone access is required for voice input.",
   "9f7fb2408b2b8d4c": "Could not start voice recording.",
+  "a5f87c8cf33a6fcb": "No microphone found.",
   "1772cf06f647b1bf": "Voice recording was interrupted.",
   "5b8c82da953a2290": "Voice input stopped when the app moved to the background.",
   "1d14864a4e15c953": "Could not finish voice recording.",
@@ -13913,5 +13914,24 @@
   "88ce790ab2ad728f": "Runs before each scheduled run. The agent starts only if it exits 0.",
   "b751a2090c6d9411": "Runs before each scheduled run. The agent starts only if it exits 0.",
   "41c31c6ea26aba37": "Organize",
-  "cdba86ce40c29852": "Hand off"
+  "cdba86ce40c29852": "Hand off",
+  "1957ad8996a70911": [
+    "Queued (#",
+    ["position"],
+    ", ",
+    [
+      "state",
+      "select",
+      {
+        "locked": "locked",
+        "mergeable": "ready to merge",
+        "other": "awaiting checks",
+        "queued": "waiting",
+        "unmergeable": "cannot merge"
+      }
+    ],
+    ")"
+  ],
+  "c868b348e6b2f4b0": "Remove from queue",
+  "a8edc9a3b31cf829": "Remove from queue?"
 }
