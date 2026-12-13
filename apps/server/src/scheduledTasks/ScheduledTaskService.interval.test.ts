@@ -292,3 +292,61 @@ it.effect.each([
       }).pipe(Effect.provide(gatedLayer));
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
+
+it.effect("does not reschedule or fail a task edited while its gate script is running", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-11-01T08:00:00.000Z"));
+    const gateStarted = yield* Deferred.make<void>();
+    const releaseGate = yield* Deferred.make<void>();
+    const gatedLayer = ScheduledTaskService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          dependencies,
+          Layer.succeed(ProcessRunner.ProcessRunner, {
+            run: () =>
+              Deferred.succeed(gateStarted, undefined).pipe(
+                Effect.andThen(Deferred.await(releaseGate)),
+                Effect.as({ code: 1, timedOut: true } as never),
+              ),
+          } as never),
+        ),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const { task } = yield* service.upsert(
+        yield* decodeInput({
+          ...input,
+          gateScript: "sleep 120",
+          workspaceStrategy: { type: "existing_worktree", worktreePath: "/repo" },
+          schedule: { type: "interval", everyMs: 3_600_000 },
+        }),
+      );
+      yield* TestClock.adjust("61 minutes");
+      yield* Deferred.await(gateStarted);
+
+      yield* TestClock.adjust("1 second");
+      const edited = yield* service.upsert(
+        yield* decodeInput({
+          ...input,
+          id: task.id,
+          commandId: undefined,
+          gateScript: "true",
+          workspaceStrategy: { type: "existing_worktree", worktreePath: "/repo" },
+          schedule: { type: "interval", everyMs: 3_600_000 },
+        }),
+      );
+      expect(edited.task.nextRunAt).toBe(task.nextRunAt);
+      expect(edited.task.updatedAt).not.toBe(task.updatedAt);
+
+      yield* Deferred.succeed(releaseGate, undefined);
+      yield* Effect.yieldNow;
+      yield* Effect.yieldNow;
+
+      const current = (yield* service.list()).tasks[0];
+      expect(current?.nextRunAt).toBe(task.nextRunAt);
+      expect(current?.lastRunStatus).toBe("never");
+      expect(current?.lastRunError).toBeNull();
+    }).pipe(Effect.provide(gatedLayer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
