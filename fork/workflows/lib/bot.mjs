@@ -25,6 +25,7 @@ const FIELDS = new Set([
   "tools",
   "machine",
   "runsOn",
+  "pushFrom",
 ]);
 // A base git can't read as an option, or as a path out of refs: what `git fetch origin <base>` is given.
 const BASE = /^[A-Za-z0-9_][A-Za-z0-9._/-]*$/u;
@@ -201,6 +202,23 @@ export function readBot(name, raw) {
   if (raw.runsOn !== undefined && !RUNS_ON.has(raw.runsOn)) {
     problems.push(`runsOn is "macos" or "linux": not ${JSON.stringify(raw.runsOn)}`);
   }
+  // A pull request opened on another machine is pushed with that machine's accounts: its record says so, by naming it.
+  if (raw.pushFrom !== undefined && !nonBlank(raw.pushFrom)) {
+    problems.push("pushFrom is the linked machine the bot is pinned to, by its environment id");
+  } else {
+    const linkedPin =
+      nonBlank(raw.machine) && raw.machine.trim() !== "here" ? raw.machine.trim() : null;
+    const pushFrom = nonBlank(raw.pushFrom) ? raw.pushFrom.trim() : null;
+    if (pushFrom !== null && pushFrom !== linkedPin) {
+      problems.push(
+        `pushFrom names ${pushFrom}, but the bot is ${linkedPin === null ? "not pinned to a linked machine" : `pinned to ${linkedPin}`}: it names the machine it's pinned to`,
+      );
+    } else if (raw.deliver === "pr" && linkedPin !== null && pushFrom === null) {
+      problems.push(
+        `@${name} is pinned to ${linkedPin} and delivers a pull request, which is pushed there with that machine's accounts: say so with "pushFrom": ${JSON.stringify(linkedPin)}`,
+      );
+    }
+  }
   if (problems.length > 0) return { bot: null, problems };
   return {
     bot: {
@@ -215,6 +233,7 @@ export function readBot(name, raw) {
       ...(tools === undefined ? {} : { tools: { mcp: [...tools.mcp] } }),
       ...(raw.machine === undefined ? {} : { machine: raw.machine.trim() }),
       ...(raw.runsOn === undefined ? {} : { runsOn: raw.runsOn }),
+      ...(raw.pushFrom === undefined ? {} : { pushFrom: raw.pushFrom.trim() }),
     },
     problems: [],
   };
@@ -268,9 +287,13 @@ function placementProblem(bot, candidate, pinned, linkedDelivery) {
     // linked machine, and an unwalled one's only by choice.
     if (bot.tools !== undefined)
       return "a walled bot delivers a branch or pull request only from here";
-    if (!linkedDelivery) return "delivers a branch or pull request only from here for now";
-    if (!pinned)
-      return "delivers a branch or pull request from another machine only when pinned to it";
+    // A branch alone would be pushed by the agent there; only a pull request has a tool that pushes and opens it.
+    if (bot.deliver === "branch") return "delivers a branch only from here";
+    if (!linkedDelivery) return "delivers a pull request only from here for now";
+    if (!pinned) return "delivers a pull request from another machine only when pinned to it";
+    if (bot.pushFrom !== candidate.machine) {
+      return "delivers a pull request from another machine only when its record's pushFrom names it";
+    }
   }
   return null;
 }
@@ -1101,8 +1124,13 @@ export function openerBrief(name) {
  * agent opens one: from the branch into `base`, its body the bot's answer fenced, nothing else written.
  */
 export function prBrief({ name, branch, base, head, answer }) {
+  // `head` null: the task ran on a linked machine, where pull_request_create pushes the branch with that machine's accounts.
+  const pushed =
+    head === null
+      ? `Push your branch ${branch} to origin and open a pull request from it into ${base} with pull_request_create (head ${branch}, base ${base}), which pushes it first`
+      : `The workflow pushed your branch ${branch} to origin, at ${head}. Open a pull request from it into ${base} with pull_request_create (head ${branch}, base ${base})`;
   return [
-    `The workflow pushed your branch ${branch} to origin, at ${head}. Open a pull request from it into ${base} with pull_request_create (head ${branch}, base ${base}): a short title of your own, and as its body exactly the text between the fences, without them:`,
+    `${pushed}: a short title of your own, and as its body exactly the text between the fences, without them:`,
     "",
     fenced(
       "body",

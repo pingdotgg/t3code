@@ -191,35 +191,43 @@ NodeTest.test(
 );
 
 NodeTest.test(
-  "a branch or pull request is delivered from another machine only once that's on, pinned, and unwalled",
+  "a pull request is delivered from another machine only once that's on, pinned, unwalled and acknowledged; a branch never",
   () => {
-    const roomier = machine("environment-b", {
-      room: big,
-    });
-    for (const deliver of ["branch", "pr"]) {
-      // Until linked delivery is on, only here.
-      const now = placeBot(bot({ deliver }), [roomier, machine("here")]);
-      NodeAssert.equal(now.machine, "here");
-      NodeAssert.match(verdicts(now)["environment-b"]!, /only from here/u);
-      const pinned = bot({ deliver, machine: "environment-b" });
-      NodeAssert.ok("refused" in placeBot(pinned, [roomier, machine("here")]));
-      // Once it's on: auto still keeps it here; a pin sends it.
-      const on = { linkedDelivery: true };
-      NodeAssert.equal(placeBot(bot({ deliver }), [roomier, machine("here")], on).machine, "here");
-      NodeAssert.match(
-        verdicts(placeBot(bot({ deliver }), [roomier, machine("here")], on))["environment-b"]!,
-        /only when pinned/u,
-      );
-      NodeAssert.equal(placeBot(pinned, [roomier, machine("here")], on).machine, "environment-b");
-      // A walled bot never pushes from another machine.
-      const walledPinned = bot({ deliver, machine: "environment-b", tools: { mcp: ["github"] } });
-      const refused = placeBot(walledPinned, [roomier, machine("here")], on);
-      NodeAssert.ok("refused" in refused);
-      NodeAssert.match(
-        refused.refused,
-        /walled bot delivers a branch or pull request only from here/u,
-      );
-    }
+    const roomier = machine("environment-b", { room: big });
+    const on = { linkedDelivery: true };
+    const pr = bot({ deliver: "pr", machine: "environment-b", pushFrom: "environment-b" });
+    // Until linked delivery is on, only here.
+    const off = placeBot(pr, [roomier, machine("here")]);
+    NodeAssert.ok("refused" in off);
+    NodeAssert.match(off.refused!, /only from here/u);
+    // On: pinned, unwalled, its pushFrom naming that machine, it goes there.
+    NodeAssert.equal(placeBot(pr, [roomier, machine("here")], on).machine, "environment-b");
+    // Placement checks pushFrom itself too, whatever reaches it.
+    const unacknowledged = { ...pr, pushFrom: undefined };
+    const unacked = placeBot(unacknowledged, [roomier, machine("here")], on);
+    NodeAssert.ok("refused" in unacked);
+    NodeAssert.match(unacked.refused!, /only when its record's pushFrom names it/u);
+    // Auto keeps a pull request here.
+    const auto = placeBot(bot({ deliver: "pr" }), [roomier, machine("here")], on);
+    NodeAssert.equal(auto.machine, "here");
+    NodeAssert.match(verdicts(auto)["environment-b"]!, /only when pinned/u);
+    // A walled bot never pushes from another machine.
+    const walled = { ...pr, tools: { mcp: ["github"] } };
+    const refused = placeBot(walled, [roomier, machine("here")], on);
+    NodeAssert.ok("refused" in refused);
+    NodeAssert.match(
+      refused.refused!,
+      /walled bot delivers a branch or pull request only from here/u,
+    );
+    // A branch is pushed only from here, even pinned and on.
+    const branch = bot({ deliver: "branch", machine: "environment-b" });
+    const kept = placeBot(branch, [roomier, machine("here")], on);
+    NodeAssert.ok("refused" in kept);
+    NodeAssert.match(kept.refused!, /delivers a branch only from here/u);
+    NodeAssert.equal(
+      placeBot(bot({ deliver: "branch" }), [roomier, machine("here")], on).machine,
+      "here",
+    );
     // An answer goes where there's room.
     NodeAssert.equal(
       placeBot(bot({ deliver: "answer" }), [roomier, machine("here")]).machine,
@@ -227,6 +235,29 @@ NodeTest.test(
     );
   },
 );
+
+NodeTest.test("a pinned pull request names its machine in pushFrom, whose accounts push it", () => {
+  const pr = { ...record, deliver: "pr", machine: "environment-b" };
+  for (const [extra, problem] of [
+    [{}, /pushFrom/u],
+    [{ pushFrom: "environment-c" }, /pushFrom/u],
+    [{ pushFrom: "" }, /pushFrom is/u],
+  ] as const) {
+    const { bot: read, problems } = readBot("docs", { ...pr, ...extra });
+    NodeAssert.equal(read, null);
+    NodeAssert.ok(
+      problems.some((text) => problem.test(text)),
+      problems.join("; "),
+    );
+  }
+  NodeAssert.equal(bot({ ...pr, pushFrom: "environment-b" }).pushFrom, "environment-b");
+  // Pinned here, or delivering an answer, it pushes nothing from another machine: no pushFrom needed.
+  bot({ deliver: "pr", machine: "here" });
+  bot({ machine: "environment-b" });
+  // A pushFrom naming a machine the bot isn't pinned to is refused too.
+  const { problems } = readBot("docs", { ...record, pushFrom: "environment-b" });
+  NodeAssert.ok(problems.some((text) => /pushFrom/u.test(text)));
+});
 
 NodeTest.test(
   "a pinned bot runs only there: refused with the reason when it doesn't qualify or isn't linked",

@@ -78,7 +78,26 @@ describe("Bots RPC contracts", () => {
         JSON.stringify(placement),
       ).toBe(true);
     }
-    for (const placement of [{ machine: "" }, { machine: "  " }, { runsOn: "windows" }]) {
+    // A pinned pull request's acknowledgement of whose accounts push it, in the new form.
+    expect(
+      Exit.isSuccess(
+        decodeSet({
+          name: "docs",
+          record: {
+            ...record,
+            deliver: "pr",
+            machine: "environment-ultra",
+            pushFrom: "environment-ultra",
+          },
+        }),
+      ),
+    ).toBe(true);
+    for (const placement of [
+      { machine: "" },
+      { machine: "  " },
+      { runsOn: "windows" },
+      { pushFrom: "" },
+    ]) {
       expect(
         Exit.isFailure(decodeSet({ name: "docs", record: { ...record, ...placement } })),
         JSON.stringify(placement),
@@ -95,10 +114,17 @@ describe("Bots RPC contracts", () => {
     };
     const decodeRecord = Schema.decodeUnknownExit(BotRecord);
     expect(Exit.isSuccess(decodeRecord(listed))).toBe(true);
-    const placed = decodeRecord({ ...listed, machine: "environment-mac", runsOn: "macos" });
+    const placed = decodeRecord({
+      ...listed,
+      deliver: "pr",
+      machine: "environment-mac",
+      runsOn: "macos",
+      pushFrom: "environment-mac",
+    });
     expect(Exit.isSuccess(placed) && placed.value).toMatchObject({
       machine: "environment-mac",
       runsOn: "macos",
+      pushFrom: "environment-mac",
     });
   });
 

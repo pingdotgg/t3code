@@ -30,6 +30,8 @@ export interface BotRecord {
   readonly machine?: string;
   /** The platform its runs need; absent, any. */
   readonly runsOn?: "macos" | "linux";
+  /** The linked machine whose accounts push its pull request: the one it's pinned to, named to say so. */
+  readonly pushFrom?: string;
 }
 
 /** A machine a bot's run could go to, as the run reads it: here, or a linked one ("here" or its environment id). */

@@ -581,6 +581,24 @@ describe("BotsService", () => {
           assert.include(pinned.bot, { machine: "environment-mac", runsOn: "macos" });
           const listed = yield* bots.list({ project: PROJECT_A });
           assert.include(listed.bots[0]?.record, { machine: "environment-mac", runsOn: "macos" });
+          // A pull request pinned to a linked machine names it in pushFrom, whose accounts push it: kept when it does.
+          const unacknowledged = yield* Effect.flip(
+            bots.set({
+              name: "docs",
+              record: { ...record, deliver: "pr", machine: "environment-mac" },
+            }),
+          );
+          assert.include(unacknowledged.message, '"pushFrom": "environment-mac"');
+          const acknowledged = yield* bots.set({
+            name: "docs",
+            record: {
+              ...record,
+              deliver: "pr",
+              machine: "environment-mac",
+              pushFrom: "environment-mac",
+            },
+          });
+          assert.include(acknowledged.bot, { pushFrom: "environment-mac" });
           // Saved again without them, it's back to auto on any platform.
           const auto = yield* bots.set({ name: "docs", record });
           assert.notProperty(auto.bot, "machine");

@@ -117,6 +117,8 @@ export const BotMachine = TrimmedNonEmptyString;
 /** The platform a bot's runs need, such as macOS for an Apple build. Absent, any. */
 export const BotRunsOn = Schema.Literals(["macos", "linux"]);
 export type BotRunsOn = typeof BotRunsOn.Type;
+/** The linked machine whose accounts push a pinned bot's pull request: the one it's pinned to, named to say so. */
+export const BotPushFrom = TrimmedNonEmptyString;
 
 export const BotRecordInput = refusingUnknownFields(
   Schema.Struct({
@@ -130,6 +132,7 @@ export const BotRecordInput = refusingUnknownFields(
     tools: Schema.optional(refusingUnknownFields(BotTools)),
     machine: Schema.optional(BotMachine),
     runsOn: Schema.optional(BotRunsOn),
+    pushFrom: Schema.optional(BotPushFrom),
   }),
 );
 export type BotRecordInput = typeof BotRecordInput.Type;
@@ -146,6 +149,7 @@ export const BotRecord = Schema.Struct({
   tools: Schema.optional(BotTools),
   machine: Schema.optional(BotMachine),
   runsOn: Schema.optional(BotRunsOn),
+  pushFrom: Schema.optional(BotPushFrom),
 });
 export type BotRecord = typeof BotRecord.Type;
 

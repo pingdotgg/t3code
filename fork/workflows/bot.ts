@@ -218,7 +218,8 @@ const placementOf = (bot: Parameters<typeof placeBot>[0], project: string) =>
     : Effect.fail({ reason: "this server can't read its machines" })
   ).pipe(
     Effect.map((candidates) => {
-      const placed = placeBot(bot, candidates);
+      // A pull request goes from a linked machine only pinned, unwalled and acknowledged (`pushFrom`).
+      const placed = placeBot(bot, candidates, { linkedDelivery: true });
       if (placed.refused !== undefined) return { refused: placed.refused };
       return {
         machine: placed.machine,
@@ -275,6 +276,16 @@ const BotResult = Schema.Struct({
   questions: Schema.Number,
   /** Hand-off started or refused at the end of the task; null when none was requested. */
   handoff: Schema.NullOr(HandoffResult),
+  /** Where a pull request opened on a linked machine was pushed from, and by whom; absent in a result from before. */
+  pushedFrom: Schema.optionalKey(
+    Schema.NullOr(
+      Schema.Struct({
+        machine: Schema.String,
+        forgeHost: Schema.String,
+        author: Schema.NullOr(Schema.String),
+      }),
+    ),
+  ),
   /** Whether its report reached the room. */
   reported: Schema.Boolean,
 });
@@ -437,6 +448,7 @@ const bot = workflow(
         pr?: string | null;
         questions?: number;
         handoff?: typeof HandoffResult.Type | null;
+        pushedFrom?: { machine: string; forgeHost: string; author: string | null } | null;
       } = {},
     ) =>
       Effect.gen(function* () {
@@ -462,6 +474,7 @@ const bot = workflow(
           pr: more.pr ?? null,
           questions: more.questions ?? 0,
           handoff: more.handoff ?? null,
+          pushedFrom: more.pushedFrom ?? null,
           reported,
         };
       });
@@ -554,7 +567,8 @@ const bot = workflow(
         "origin",
         { returns: Repository },
         Effect.promise(async () => {
-          const named = repositoryOf(await originOf(path));
+          // On a linked machine there's no worktree here: origin is the project's own.
+          const named = repositoryOf(await originOf(elsewhere === null ? path : own.project));
           if (named === null) throw new Error("its address names no repository on a host");
           return named;
         }),
@@ -764,7 +778,64 @@ const bot = workflow(
     let deliveryFailed = false;
     let deliveredBranch: string | null = null;
     let deliveredPr: string | null = null;
-    if (own.deliver !== "answer") {
+    let pushedFrom: { machine: string; forgeHost: string; author: string | null } | null = null;
+    if (own.deliver === "pr" && elsewhere !== null) {
+      // On a linked machine (BOTS.md, "Placement"): pull_request_create on its thread pushes the branch and opens the
+      // pull request there, with that machine's accounts, as its record's pushFrom says; it's checked here, as ever.
+      const asked = yield* agent.try("open", {
+        thread,
+        ...capped,
+        brief: prBrief({ name, branch, base: own.base, head: null, answer: work.answer }),
+        returns: Schema.Struct({ url: WebAddress }),
+        timeout: "1 hour",
+      });
+      let opened: { url: string } | { failed: string };
+      if (asked.outcome === "failed") {
+        opened = { failed: yield* failedTurn(`the agent couldn't open it: ${asked.reason}`) };
+      } else {
+        const url = asked.value.url;
+        const checked = yield* step.try(
+          "open/check",
+          {
+            returns: Schema.Struct({
+              refusal: Schema.NullOr(Schema.String),
+              author: Schema.NullOr(Schema.String),
+            }),
+          },
+          Effect.map(pullRequests.read({ project: own.project, url }), (detail) => ({
+            // Its head is what that machine pushed; its repository, branch, base and state are checked as here.
+            refusal: botPrRefusal(detail, {
+              branch,
+              base: own.base,
+              head: detail.headSha ?? "unknown",
+              origin: origin!,
+            }),
+            author: detail.author?.login ?? null,
+          })),
+        );
+        opened =
+          checked.outcome === "failed"
+            ? { failed: `${url} couldn't be read: ${checked.reason}` }
+            : checked.value.refusal !== null
+              ? { failed: `${url} isn't the task's: ${checked.value.refusal}` }
+              : { url };
+        if ("url" in opened) {
+          yield* subject(opened.url);
+          pushedFrom = {
+            machine: elsewhere.label ?? elsewhere.machine!,
+            forgeHost: origin!.host,
+            author: checked.outcome === "done" ? checked.value.author : null,
+          };
+        }
+      }
+      delivery =
+        "url" in opened
+          ? `Pushed ${branch} from ${pushedFrom!.machine} to ${origin!.host}/${origin!.repository}, with that machine's accounts, and ${pushedFrom!.author === null ? "opened" : `${pushedFrom!.author} opened`} ${opened.url} into ${own.base}, for a person to merge.`
+          : `Its pull request wasn't opened from ${elsewhere.label}: ${opened.failed}.`;
+      deliveryFailed = "failed" in opened;
+      deliveredBranch = "url" in opened ? branch : null;
+      deliveredPr = "url" in opened ? opened.url : null;
+    } else if (own.deliver !== "answer") {
       // A code task (BOTS.md, "Deliver"): the agent has ended, and the workflow pushes its branch, never forced, when it
       // holds a commit of its own. Nothing else is written outside the worktree, and nothing is ever merged.
       const push = yield* step.try(
@@ -888,6 +959,7 @@ const bot = workflow(
         pr: deliveredPr,
         questions: questionsAsked,
         handoff: handoffOutcome,
+        pushedFrom,
       },
     );
   }),
