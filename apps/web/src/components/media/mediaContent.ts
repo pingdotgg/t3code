@@ -2,6 +2,8 @@ import { msg } from "gt-react";
 
 import { m } from "~/i18n/messages";
 
+export type AttachPreviewFile = (readFile: () => Promise<File>) => Promise<void>;
+
 /** Resolves web references without inheriting the desktop renderer's custom app scheme. */
 export function resolveProtocolRelativeMediaUrl(src: string): string {
   if (!src.startsWith("//")) return src;
@@ -57,7 +59,7 @@ async function fetchMediaBlob(src: string): Promise<Blob> {
   }
   const status = native?.status ?? response?.status;
   if (status !== undefined)
-    throw new Error(m(msg("The file could not be fetched (HTTP {status}).", { status })));
+    throw new Error(m(msg`The file could not be fetched (HTTP ${{ status }}).`));
   throw new Error(
     desktop
       ? m(msg("The file could not be fetched. Check the connection and try again."))
@@ -69,7 +71,7 @@ async function fetchMediaBlob(src: string): Promise<Blob> {
   );
 }
 
-async function readMediaBlob(src: string): Promise<Blob> {
+export async function readMediaBlob(src: string): Promise<Blob> {
   if (/^data:/i.test(src)) return readDataUrlBlob(src);
   const blob = await fetchMediaBlob(src);
   if (blob.type.split(";", 1)[0] === "text/html") {

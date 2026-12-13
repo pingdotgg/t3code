@@ -9,6 +9,7 @@ import {
 import {
   AuthProvidersManageScope,
   isManagedDriverAllowed,
+  PROVIDER_DISPLAY_NAMES,
   type ProviderAuthResponse,
   type ServerProvider,
 } from "@t3tools/contracts";
@@ -22,6 +23,7 @@ import { m } from "../../i18n/messages";
 import type { MenuAction } from "@react-native-menu/menu";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
+import { ProviderIcon } from "../../components/ProviderIcon";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ControlPill } from "../../components/ui/ControlPill";
 import { Menu } from "../../components/ui/Menu";
@@ -47,7 +49,7 @@ export function SettingsProviderAccountsRouteScreen() {
   const providersByEnvironment = useAtomValue(environmentPresentations.providersByEnvironmentAtom);
   const insets = useSafeAreaInsets();
   return (
-    <SettingsScreen title={gt("Providers")} menus={[environmentMenu]}>
+    <SettingsScreen title={gt`Providers`} menus={[environmentMenu]}>
       <ScreenScrollView
         className="flex-1"
         contentInsetAdjustmentBehavior="automatic"
@@ -67,10 +69,7 @@ export function SettingsProviderAccountsRouteScreen() {
                     <T>Limited permissions</T>
                   </Text>
                   <Text className="text-sm text-foreground-muted">
-                    {gt(
-                      "This session can view {environment}''s providers but can't change their settings.",
-                      { environment: environment.label },
-                    )}
+                    {gt`This session can view ${{ environment: environment.label }}'s providers but can't change their settings.`}
                   </Text>
                 </View>
               ) : (
@@ -95,7 +94,7 @@ function EnvironmentProviders({
   readonly providers: ReadonlyArray<ServerProvider>;
 }) {
   const accounts = providers.filter(canManageProvider);
-  // Claude has no in-app sign-in; each account is its own instance on a signed-in config folder.
+  // Claude on an older server has no in-app sign-in; each account is its own instance on a signed-in config folder.
   const claudeAccounts = providers.filter(
     (provider) => provider.driver === CLAUDE_DRIVER && !canManageProvider(provider),
   );
@@ -113,13 +112,18 @@ function EnvironmentProviders({
           divider={index > 0}
         />
       ))}
-      {accounts.length === 0 ? (
+      {accounts.length === 0 && claudeAccounts.length === 0 ? (
         <Text className="p-4 text-foreground-muted">
           <T>Configure a provider with in-app sign-in in web or desktop Settings.</T>
         </Text>
       ) : null}
-      {claudeAccounts.map((provider) => (
-        <ClaudeAccount key={provider.instanceId} environment={environment} provider={provider} />
+      {claudeAccounts.map((provider, index) => (
+        <ClaudeAccount
+          key={provider.instanceId}
+          environment={environment}
+          provider={provider}
+          divider={accounts.length + index > 0}
+        />
       ))}
       {canAddClaude ? <AddClaudeAccount environment={environment} /> : null}
     </>
@@ -211,7 +215,7 @@ function ProviderAccount({
       setError(
         failure instanceof Error
           ? (errorDisplayMessage(failure, m) ?? failure.message)
-          : gt("Could not update provider sign-in."),
+          : gt`Could not update provider sign-in.`,
       );
     }
     return false;
@@ -242,7 +246,8 @@ function ProviderAccount({
       />
     );
   }
-  const name = provider.displayName ?? provider.driver;
+  const providerName = PROVIDER_DISPLAY_NAMES[provider.driver] ?? provider.driver;
+  const name = provider.displayName ?? providerName;
   const email = signedIn && !active && provider.enabled ? provider.auth.email?.trim() : undefined;
   const methods = state?.methods ?? [];
   // The status line says why a provider that is missing or turned off can't sign in.
@@ -264,18 +269,18 @@ function ProviderAccount({
     active || state?.phase === "failed" || state?.phase === "cancelled"
       ? state.message
       : !provider.enabled
-        ? gt("Turned off")
+        ? gt`Turned off`
         : signedIn
-          ? gt("Signed in")
+          ? gt`Signed in`
           : isDiscovering
-            ? gt("Discovering sign-in methods…")
+            ? gt`Discovering sign-in methods…`
             : needsExternalSetup
-              ? gt("No in-app sign-in advertised. Follow the provider's docs to finish setup.")
+              ? gt`No in-app sign-in advertised. Follow the provider's docs to finish setup.`
               : !provider.installed
-                ? gt("Not installed")
+                ? gt`Not installed`
                 : usesCredentials
-                  ? gt("Connect to load models")
-                  : gt("Not signed in");
+                  ? gt`Connect to load models`
+                  : gt`Not signed in`;
   // A provider with several sign-in methods picks one from a menu on the same control.
   const methodActions: MenuAction[] = methods.map((method) => ({
     id: `method:${method.id}`,
@@ -286,7 +291,7 @@ function ProviderAccount({
     ? [
         {
           id: "remove",
-          title: gt("Remove incomplete connection"),
+          title: gt`Remove incomplete connection`,
           attributes: { disabled: disabled || active || !canRemoveMethod },
           subactions: removableMethods.map((method) => ({
             id: `remove:${method.id}`,
@@ -301,15 +306,12 @@ function ProviderAccount({
   }
   function signOut() {
     Dialog.alert(
-      gt("Sign out?"),
-      gt(
-        "Running threads sharing this sign-in on {environment} will stop. Thread history is kept.",
-        { environment: environment.label },
-      ),
+      gt`Sign out?`,
+      gt`Running threads sharing this sign-in on ${{ environment: environment.label }} will stop. Thread history is kept.`,
       [
-        { text: gt("Cancel"), style: "cancel" },
+        { text: gt`Cancel`, style: "cancel" },
         {
-          text: gt("Sign out"),
+          text: gt`Sign out`,
           style: "destructive",
           onPress: () => {
             void run(() => logout(target));
@@ -336,7 +338,7 @@ function ProviderAccount({
       ? [
           {
             id: "change",
-            title: gt("Change account"),
+            title: gt`Change account`,
             image: "person.crop.circle",
             attributes: { disabled: signInDisabled },
             ...(methodActions.length > 1
@@ -354,7 +356,7 @@ function ProviderAccount({
       ? [
           {
             id: "signOut",
-            title: gt("Sign out"),
+            title: gt`Sign out`,
             image: "rectangle.portrait.and.arrow.right",
             attributes: { destructive: true, disabled: disabled || state === null },
           },
@@ -368,18 +370,18 @@ function ProviderAccount({
   ) : needsExternalSetup && provider.setup?.documentationUrl ? (
     <ControlPill
       variant="pill"
-      label={gt("Docs")}
+      label={gt`Docs`}
       onPress={() => {
         void tryOpenExternalUrl(provider.setup!.documentationUrl!).then((opened) => {
-          if (!opened) setError(gt("Could not open the provider docs."));
+          if (!opened) setError(gt`Could not open the provider docs.`);
         });
       }}
     />
   ) : active && state?.flowId ? (
     <ControlPill
       variant="pill"
-      label={gt("Cancel")}
-      accessibilityLabel={gt("Cancel {provider} sign-in", { provider: name })}
+      label={gt`Cancel`}
+      accessibilityLabel={gt`Cancel ${{ provider: name }} sign-in`}
       disabled={disabled}
       onPress={() => {
         void run(() => cancel({ environmentId, input: { instanceId, flowId: state.flowId! } }));
@@ -389,39 +391,36 @@ function ProviderAccount({
     <Menu
       accessible
       accessibilityRole="button"
-      accessibilityLabel={gt("{provider} account options", { provider: name })}
+      accessibilityLabel={gt`${{ provider: name }} account options`}
       title={name}
       actions={accountActions}
       onPressAction={({ nativeEvent }) => onMenuAction(nativeEvent.event)}
     >
-      <ControlPill
-        icon="ellipsis"
-        accessibilityLabel={gt("{provider} account options", { provider: name })}
-      />
+      <ControlPill icon="ellipsis" accessibilityLabel={gt`${{ provider: name }} account options`} />
     </Menu>
   ) : canSignIn && !signedIn && methodActions.length > 1 && !signInDisabled ? (
     <Menu
       accessible
       accessibilityRole="button"
-      accessibilityLabel={gt("Sign in to {provider}", { provider: name })}
-      title={gt("Sign in with")}
+      accessibilityLabel={gt`Sign in to ${{ provider: name }}`}
+      title={gt`Sign in with`}
       actions={[...methodActions, ...removeActions]}
       onPressAction={({ nativeEvent }) => onMenuAction(nativeEvent.event)}
     >
       <ControlPill
         variant="primary"
-        label={gt("Sign in")}
-        accessibilityLabel={gt("Sign in to {provider}", { provider: name })}
+        label={gt`Sign in`}
+        accessibilityLabel={gt`Sign in to ${{ provider: name }}`}
       />
     </Menu>
   ) : canSignIn && !signedIn ? (
     <ControlPill
       variant="primary"
-      label={usesCredentials ? gt("Connect") : gt("Sign in")}
+      label={usesCredentials ? gt`Connect` : gt`Sign in`}
       accessibilityLabel={
         usesCredentials
-          ? gt("Connect to {provider}", { provider: name })
-          : gt("Sign in to {provider}", { provider: name })
+          ? gt`Connect to ${{ provider: name }}`
+          : gt`Sign in to ${{ provider: name }}`
       }
       disabled={signInDisabled}
       onPress={() => startSignIn()}
@@ -436,7 +435,19 @@ function ProviderAccount({
             : "min-h-16 flex-row items-center gap-3 px-4 py-3"
         }
       >
-        <ProviderAccountSummary key={email} name={name} status={status} email={email} />
+        <View className="min-w-0 shrink grow flex-row items-center gap-3">
+          <ProviderIcon provider={provider.driver} iconUrl={provider.iconUrl} size={22} />
+          <ProviderAccountSummary
+            key={email}
+            name={name}
+            status={
+              name === providerName || provider.driver === "acpRegistry"
+                ? status
+                : [providerName, status].filter(Boolean).join(" · ")
+            }
+            email={email}
+          />
+        </View>
         {trailing}
       </View>
       {interaction?.type === "deviceCode" ||
@@ -460,10 +471,10 @@ function ProviderAccount({
                   {interaction.output.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "")}
                 </Text>
               </ScrollView>
-              {field("input", gt("Terminal response"), true)}
+              {field("input", gt`Terminal response`, true)}
               <SettingsActionRow
                 icon="arrow.up"
-                label={gt("Send response")}
+                label={gt`Send response`}
                 disabled={disabled}
                 onPress={() => {
                   void send({ type: "terminal", data: `${values.input ?? ""}\r` }).then((sent) => {
@@ -480,7 +491,7 @@ function ProviderAccount({
               ))}
               <SettingsActionRow
                 icon="person.crop.circle"
-                label={gt("Connect")}
+                label={gt`Connect`}
                 disabled={disabled}
                 onPress={() => {
                   void send({ type: "credentials", values }).then((sent) => {
@@ -492,10 +503,10 @@ function ProviderAccount({
           ) : null}
           {showCallback ? (
             <>
-              {field("callback", gt("Final localhost URL"), false)}
+              {field("callback", gt`Final localhost URL`, false)}
               <SettingsActionRow
                 icon="arrow.right"
-                label={gt("Continue")}
+                label={gt`Continue`}
                 disabled={disabled || !values.callback?.trim()}
                 onPress={() => {
                   if (!state?.flowId) return;
@@ -521,7 +532,7 @@ function ProviderAccount({
       {url ? (
         <SettingsActionRow
           icon="globe"
-          label={gt("Open sign-in page")}
+          label={gt`Open sign-in page`}
           disabled={disabled}
           onPress={() => {
             void (async () => {
@@ -532,8 +543,8 @@ function ProviderAccount({
               )
                 return;
               if (!(await tryOpenExternalUrl(url, "provider-auth")))
-                setError(gt("Could not open the sign-in page."));
-            })().catch(() => setError(gt("Could not open the sign-in page.")));
+                setError(gt`Could not open the sign-in page.`);
+            })().catch(() => setError(gt`Could not open the sign-in page.`));
           }}
         />
       ) : null}
@@ -577,7 +588,7 @@ function ProviderAccountSummary({
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={[name, status, revealed ? email : null].filter(Boolean).join(", ")}
-      accessibilityHint={revealed ? gt("Hides the account email") : gt("Reveals the account email")}
+      accessibilityHint={revealed ? gt`Hides the account email` : gt`Reveals the account email`}
       onPress={() => setRevealed((value) => !value)}
       className="min-w-0 shrink grow gap-0.5"
     >

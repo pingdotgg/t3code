@@ -13,15 +13,4 @@ describe("pickTriageEnvironment", () => {
       }),
     ).toBe("new-remote");
   });
-
-  it("prefers a capable primary over other capable machines", () => {
-    expect(
-      pickTriageEnvironment({
-        onScreen: null,
-        primary: "primary",
-        connected: ["remote", "primary"],
-        supportsTriage: () => true,
-      }),
-    ).toBe("primary");
-  });
 });

@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - compiles real source files on disk.
 import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
@@ -76,6 +75,7 @@ function compileLikeMetro(file: string, events: CompilerEvent[], output: Record<
     babelrc: false,
     configFile: false,
     cwd: mobileRoot,
+    plugins: babelConfig.plugins,
     presets,
     caller: metroCaller,
     code: false,

@@ -100,6 +100,7 @@ const localityResultAtom = Atom.family((environmentId: EnvironmentId) =>
       try: () => bridge.sharesLoopback(environmentId),
       catch: (cause) => new PortForwardLocalityError({ environmentId, cause }),
     }).pipe(
+      // oxlint-disable-next-line t3code/no-unbounded-retry -- locality probe rides out reconnect races; the atom is rebuilt per connection and disposed when idle
       Effect.retry(LOCALITY_RETRY_SCHEDULE),
       Effect.map((shares): ForwardLocality => (shares ? "local" : "remote")),
     );
@@ -149,9 +150,7 @@ export function forwardPort(environmentId: EnvironmentId, remotePort: number) {
     throw new Error(
       raw.includes("LoopbackTunnelSameMachineError")
         ? m(
-            msg("This environment runs on this computer, so localhost:{port} already reaches it.", {
-              port: remotePort,
-            }),
+            msg`This environment runs on this computer, so localhost:${{ port: remotePort }} already reaches it.`,
           )
         : raw.includes("LoopbackTunnelUnavailableError")
           ? m(msg("This environment can't be reached right now. Try again once it reconnects."))

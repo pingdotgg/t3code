@@ -247,7 +247,7 @@ function toSystemEvent(
   }
   // GitLab 17.11+ uses HTML <code class="idiff"> diffs; older notes used **…** with {-…-}/{+…+}.
   if (/^<(?:p|div)>changed title\b/.test(text)) {
-    const html = / to <code class="idiff">(.*?)<\/code><\/(?:p|div)>$/.exec(text)?.[1];
+    const html = / to <code class="idiff">(.*?)<\/code><\/(?:p|div)>$/s.exec(text)?.[1];
     const detail = html
       ?.replace(/<[^<>]*>/g, "")
       .replace(/&(?:amp|lt|gt|quot|#39);/g, (m) => ENTITY[m.slice(1, -1)] ?? m);

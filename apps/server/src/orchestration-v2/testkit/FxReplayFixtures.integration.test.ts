@@ -1,3 +1,5 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as Effect from "effect/Effect";
 import { describe } from "@effect/vitest";
 import { FX_SUPPORTED_RUNTIME_MODES } from "@t3tools/provider-fx/testing";
 
@@ -22,6 +24,6 @@ describe("fx replay fixtures", () => {
         };
       },
       harness: FxOrchestratorReplayHarness,
-    }),
+    }).pipe(Effect.provide(NodeCrypto.layerSecureRandom)),
   );
 });

@@ -1,4 +1,5 @@
 import { FAVICON_CAPTURED_AT_MAX, FAVICON_DATA_URL_MAX_LENGTH } from "@t3tools/contracts";
+import { isWildcardHost } from "@t3tools/shared/hostClassification";
 
 import { isLocalLoopbackHost, normalizeHostname } from "./browser/browserTargetResolver";
 
@@ -8,7 +9,7 @@ export type BrowserFaviconEntry = {
   aliases?: ReadonlyArray<string>;
 };
 
-export const BROWSER_FAVICON_MAX_ENTRIES = 40;
+const BROWSER_FAVICON_MAX_ENTRIES = 40;
 const BROWSER_FAVICON_MAX_KEY_LENGTH = 4_096;
 const BROWSER_FAVICON_MAX_FUTURE_SKEW_MS = 5 * 60 * 1_000;
 export const BROWSER_FAVICON_MAX_ALIASES_PER_ENTRY = 4;
@@ -24,7 +25,7 @@ export function canCanonicalizeFaviconWithoutEnvironment(url: string): boolean {
     const host = normalizeHostname(parsed.hostname);
     return (
       (parsed.protocol === "http:" || parsed.protocol === "https:") &&
-      (isLocalLoopbackHost(host) || host === "0.0.0.0")
+      (isLocalLoopbackHost(host) || isWildcardHost(host))
     );
   } catch {
     return false;
@@ -90,7 +91,7 @@ export function faviconKey(
     const host = normalizeHostname(parsed.hostname);
     const canonicalHost =
       isLocalLoopbackHost(host) ||
-      host === "0.0.0.0" ||
+      isWildcardHost(host) ||
       (environmentHostname !== null && host === normalizeHostname(environmentHostname))
         ? "localhost"
         : host;
@@ -115,7 +116,9 @@ export function faviconStorageLocation(
     const normalizedEnvironmentHostname = normalizeHostname(environmentHostname);
     if (
       normalizedEnvironmentHostname.length === 0 ||
-      (!isLocalLoopbackHost(host) && host !== "0.0.0.0" && host !== normalizedEnvironmentHostname)
+      (!isLocalLoopbackHost(host) &&
+        !isWildcardHost(host) &&
+        host !== normalizedEnvironmentHostname)
     ) {
       return { aliases: [], key: canonicalKey };
     }

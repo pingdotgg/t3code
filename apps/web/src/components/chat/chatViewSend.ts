@@ -11,7 +11,7 @@ import {
   wasBootstrapThreadNotCreated,
 } from "@t3tools/client-runtime/errors";
 import { Atom } from "effect/reactivity";
-import { msg } from "gt-react";
+import { msg, plural, part } from "gt-react";
 import {
   squashAtomCommandFailure,
   type AtomCommandResult,
@@ -22,7 +22,7 @@ import {
   getUploadedAttachments,
   refreshExpiredAttachmentUploads,
 } from "../../lib/attachmentUploadQueue";
-import { findRevertCheckpoint } from "../../session-logic";
+import { findRevertCheckpoint } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { type ChatMessage } from "../../types";
 import { randomUUID } from "~/lib/utils";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -31,6 +31,7 @@ import {
   type ComposerFileAttachment,
   type ComposerImageAttachment,
   type ComposerThreadTarget,
+  terminalContextDedupKey,
   useComposerDraftStore,
   DraftId,
 } from "../../composerDraftStore";
@@ -49,7 +50,18 @@ import {
 } from "../ChatView.logic";
 import { readPreparedConnection } from "../../state/session";
 import { recallComposerMessage } from "./composerPromptHistory";
-import { fileContextReference, imageContextReference } from "../../lib/composerContextRecords";
+import {
+  asKnownContextRecord,
+  fileContextReference,
+  imageContextReference,
+  reviewCommentContextId,
+  reviewCommentContextReference,
+  reviewCommentFromRecord,
+  terminalContextDraftFromRecord,
+  terminalContextReference,
+} from "../../lib/composerContextRecords";
+import type { TerminalContextDraft } from "../../lib/terminalContext";
+import type { ReviewCommentContext } from "../../reviewCommentContext";
 import { formatInlineContextReference } from "../../lib/composerContextReferences";
 
 // Kept per route so a send in flight, and the multiple-model selections, survive
@@ -118,7 +130,7 @@ export async function startFanoutThread(input: {
     const failureToastId = toastManager.add(
       stackedThreadToast({
         type: "error",
-        title: m(msg("Could not start {model}", { model: input.model })),
+        title: m(msg`Could not start ${{ model: input.model }}`),
         description: error instanceof Error ? error.message : m(msg("Failed to send message.")),
         ...(retainedThreadId
           ? {
@@ -244,10 +256,13 @@ export async function rewindToMessage(input: {
         type: "warning",
         title: m(msg("Some repositories were not rewound")),
         description: m(
-          msg(
-            "{count, plural, one {{repositories} had no snapshot from before these turns, so it keeps the changes. Check the uncommitted changes there.} other {{repositories} had no snapshot from before these turns, so they keep the changes. Check the uncommitted changes there.}}",
-            { repositories: unrestored.join(", "), count: unrestored.length },
-          ),
+          msg`${plural(
+            { count: unrestored.length },
+            {
+              one: part`${{ repositories: unrestored.join(", ") }} had no snapshot from before these turns, so it keeps the changes. Check the uncommitted changes there.`,
+              other: part`${{ repositories: unrestored.join(", ") }} had no snapshot from before these turns, so they keep the changes. Check the uncommitted changes there.`,
+            },
+          )}`,
         ),
       });
     }
@@ -289,6 +304,46 @@ export async function rewindToMessage(input: {
         return chip === undefined ? [] : [[record.contextId, chip] as const];
       }),
     );
+    // Terminal excerpts go back as drafts; one the draft already holds keeps its chip.
+    const heldTerminalContexts = store.getComposerDraft(draftTarget)?.terminalContexts ?? [];
+    const terminalContexts: TerminalContextDraft[] = [];
+    for (const candidate of message.context?.records ?? []) {
+      const record = asKnownContextRecord(candidate);
+      if (record?.kind !== "terminal") continue;
+      const held = [...heldTerminalContexts, ...terminalContexts];
+      const imported = terminalContextDraftFromRecord(record, input.threadId);
+      const kept = held.find(
+        (entry) => terminalContextDedupKey(entry) === terminalContextDedupKey(imported),
+      );
+      const restored =
+        kept ??
+        (held.some((entry) => entry.id === imported.id)
+          ? { ...imported, id: randomUUID() }
+          : imported);
+      if (!kept) terminalContexts.push(restored);
+      attachmentChips.set(
+        record.contextId,
+        formatInlineContextReference(terminalContextReference(restored)),
+      );
+    }
+    // Diff comments go back as drafts; the store replaces by id, so a held id gets a fresh one.
+    const heldReviewComments = store.getComposerDraft(draftTarget)?.reviewComments ?? [];
+    const reviewComments: ReviewCommentContext[] = [];
+    for (const candidate of message.context?.records ?? []) {
+      const record = asKnownContextRecord(candidate);
+      if (record?.kind !== "review-comment") continue;
+      const imported = reviewCommentFromRecord(record);
+      const restored = [...heldReviewComments, ...reviewComments].some(
+        (entry) => entry.id === imported.id,
+      )
+        ? { ...imported, id: randomUUID() }
+        : imported;
+      reviewComments.push(restored);
+      attachmentChips.set(
+        record.contextId,
+        formatInlineContextReference(reviewCommentContextReference(restored)),
+      );
+    }
     const currentPrompt = store.getComposerDraft(draftTarget)?.prompt ?? "";
     const { prompt: restoredPrompt, mentions } = recallComposerMessage(message, attachmentChips);
     const nextPrompt =
@@ -303,6 +358,18 @@ export async function rewindToMessage(input: {
     store.addEnvironmentContexts(draftTarget, mentions.environmentContexts, {
       appendReference: false,
     });
+    store.addTerminalContexts(
+      draftTarget,
+      terminalContexts.filter((context) =>
+        restoredPrompt.includes(terminalContextReference(context).contextId),
+      ),
+      { appendReference: false },
+    );
+    for (const comment of reviewComments) {
+      if (restoredPrompt.includes(reviewCommentContextId(comment.id))) {
+        store.addReviewComment(draftTarget, comment, { appendReference: false });
+      }
+    }
     store.addImages(draftTarget, images, { allowDuplicates: true });
     store.addFiles(draftTarget, restoredFiles, { allowDuplicates: true });
     return { error: null, prompt: nextPrompt };
@@ -388,7 +455,7 @@ export function resolveMultipleModelTargets(input: {
       (entry) => entry.instanceId === selection.instanceId,
     );
     if (!provider?.enabled || !provider.isAvailable || provider.status !== "ready") {
-      return { error: m(msg("Provider for {model} is unavailable.", { model: selection.model })) };
+      return { error: m(msg`Provider for ${{ model: selection.model }} is unavailable.`) };
     }
     const providerBlockReason = getAntigravitySendBlockReason(provider.snapshot, selection.model);
     if (providerBlockReason) return { error: providerBlockReason };
@@ -437,9 +504,7 @@ export function prepareTurnAttachments(input: {
         });
         const uploaded = getUploadedAttachments({ environmentId, images: [attachment] })?.[0];
         if (!uploaded) {
-          throw new Error(
-            m(msg("Attachment ''{name}'' failed to upload.", { name: attachment.name })),
-          );
+          throw new Error(m(msg`Attachment '${{ name: attachment.name }}' failed to upload.`));
         }
         return uploaded;
       }

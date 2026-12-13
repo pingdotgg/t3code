@@ -44,9 +44,7 @@ export function useApplyThreadModelPick() {
           type: "error",
           title: m(msg("Could not apply model selection")),
           description: m(
-            msg("This model pick was not saved. {detail}", {
-              detail: thrownErrorMessage(error, m) ?? m(msg("Try again.")),
-            }),
+            msg`This model pick was not saved. ${{ detail: thrownErrorMessage(error, m) ?? m(msg("Try again.")) }}`,
           ),
         }),
       );
