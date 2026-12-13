@@ -478,6 +478,14 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
   const lastSynced = latestSyncedAt(links);
   const linkCount = links.length;
   const showRepository = new Set(links.map((link) => `${link.host}/${link.repository}`)).size > 1;
+  // Rows drop a lone repository, so name it once where keyboard and touch users can read it.
+  const sharedRepository = showRepository ? null : (links[0]?.repository ?? null);
+  const sharedRepositoryLabel =
+    sharedRepository === null ? null : (
+      <span className="flex min-w-0 font-mono font-normal">
+        <MiddleTruncate value={sharedRepository} />
+      </span>
+    );
   const modifiers = useShortcutModifierState(true);
   const speedMode =
     modifiers.shiftKey && !modifiers.metaKey && !modifiers.ctrlKey && !modifiers.altKey;
@@ -619,11 +627,18 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
                   />
                 </section>
                 {linkCount > 0 ? (
-                  <h2 className="mt-2 border-t border-border/60 px-3 pt-2 pb-1 text-xs font-medium text-muted-foreground">
-                    <T>Pull requests</T>
+                  <h2 className="mt-2 flex min-w-0 items-baseline justify-between gap-3 border-t border-border/60 px-3 pt-2 pb-1 text-xs font-medium text-muted-foreground">
+                    <span className="shrink-0">
+                      <T>Pull requests</T>
+                    </span>
+                    {sharedRepositoryLabel}
                   </h2>
                 ) : null}
               </>
+            ) : sharedRepositoryLabel !== null ? (
+              <h2 className="flex min-w-0 px-2 pt-0.5 pb-1 text-xs text-muted-foreground">
+                {sharedRepositoryLabel}
+              </h2>
             ) : null
           }
           renderItem={({ item: line }) => (
