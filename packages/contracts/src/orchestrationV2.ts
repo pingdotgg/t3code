@@ -1744,7 +1744,7 @@ export const OrchestrationV2PlanArtifact = Schema.Union([
     kind: Schema.Literal("todo_list"),
     steps: Schema.Array(OrchestrationV2PlanStep),
     explanation: Schema.optional(Schema.String),
-    /** The run that sent the latest update, when a later turn updated a list another run wrote. */
+    /** The run that sent the latest update; a later turn can update a list another run wrote. */
     reportedByRunId: Schema.optional(RunId),
   }),
 ]);

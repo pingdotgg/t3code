@@ -764,9 +764,7 @@ export const layer: Layer.Layer<
                         previous?.kind === "todo_list" ? previous : undefined,
                         occurredAt,
                       ),
-                      ...(input.runId === undefined || input.runId === plan.runId
-                        ? {}
-                        : { reportedByRunId: input.runId }),
+                      ...(input.runId === undefined ? {} : { reportedByRunId: input.runId }),
                     }
                   : plan;
               return [

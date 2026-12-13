@@ -1705,19 +1705,27 @@ describe("findLatestTaskList", () => {
     expect(statuses("interrupted")).toEqual(["completed", "pending", "pending"]);
   });
 
-  it("follows the run that reported the list, not the run that first wrote it", () => {
+  const withLaterRun = (reportedByRunId: RunId | undefined) => {
     const ended = withRun("completed");
     const laterRunId = RunId.make("todo-later-run");
     const [plan] = ended.plans;
     const projectionWithLaterRun: Parameters<typeof findLatestTaskList>[0] = {
       ...ended,
       runs: [...ended.runs, { ...ended.runs[0]!, id: laterRunId, ordinal: 2, status: "running" }],
-      plans: [{ ...plan!, reportedByRunId: laterRunId }],
+      plans: [reportedByRunId === undefined ? plan! : { ...plan!, reportedByRunId }],
     };
-    expect(findLatestTaskList(projectionWithLaterRun)?.steps.map((step) => step.status)).toEqual([
-      "completed",
-      "running",
-      "pending",
-    ]);
+    return findLatestTaskList(projectionWithLaterRun)?.steps.map((step) => step.status);
+  };
+
+  it("follows the run that reported the list, not the run that first wrote it", () => {
+    expect(withLaterRun(RunId.make("todo-later-run"))).toEqual(["completed", "running", "pending"]);
+  });
+
+  it("stops a list its own ended run reported while an unrelated run works", () => {
+    expect(withLaterRun(runId)).toEqual(["completed", "pending", "pending"]);
+  });
+
+  it("keeps a list from an older server live while any run is active", () => {
+    expect(withLaterRun(undefined)).toEqual(["completed", "running", "pending"]);
   });
 });

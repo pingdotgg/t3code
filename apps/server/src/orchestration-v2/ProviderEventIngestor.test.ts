@@ -122,11 +122,11 @@ const createThread = Effect.gen(function* () {
 });
 
 describe("ProviderEventIngestor plan updates", () => {
-  it.effect("records a later run that updates a list an earlier run wrote", () =>
+  it.effect("records the run that reported each todo list update", () =>
     Effect.gen(function* () {
       yield* createThread;
       assert.equal(yield* reportedBy(laterRunId), laterRunId);
-      assert.isUndefined(yield* reportedBy(originRunId));
+      assert.equal(yield* reportedBy(originRunId), originRunId);
     }).pipe(Effect.provide(layer)),
   );
 });
