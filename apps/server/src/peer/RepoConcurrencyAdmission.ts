@@ -1,4 +1,11 @@
-import { type EnvironmentId, type ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  type EnvironmentId,
+  type ProjectId,
+  ForwardCompatibleOptional,
+  NonNegativeInt,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts/baseSchemas";
 import type { MemoryShortage } from "@t3tools/contracts/hostMemory";
 import { repositoryKeysOf } from "@t3tools/contracts/environment";
 import type {
@@ -8,8 +15,8 @@ import type {
 } from "@t3tools/contracts/orchestrationV2";
 import {
   OrchestratorMcpFailure,
-  OrchestratorMcpImplementationSlotHolder,
-  type OrchestratorMcpMachineCapacity,
+  type OrchestratorMcpImplementationSlotHolder,
+  OrchestratorMcpMachineCapacity,
 } from "@t3tools/contracts/orchestratorMcp";
 import type { PeerLink, PeerLinkError, PeerLinkSummary } from "@t3tools/contracts/peerLink";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -22,6 +29,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
@@ -51,63 +59,72 @@ type HoldersByRepo = Readonly<
   Record<string, ReadonlyArray<OrchestratorMcpImplementationSlotHolder>>
 >;
 
-type PeerProbeOutcome =
-  | {
-      readonly _tag: "answered";
-      readonly finishedByRepo: Readonly<Record<string, number>>;
-      readonly machineLimit: number | undefined;
-      /** Taken seats over its seat limit; undefined from a version that publishes no seats. */
-      readonly seatShare: number | undefined;
-      readonly countsByRepo: Readonly<Record<string, number>>;
-      readonly holdersByRepo: HoldersByRepo | undefined;
-      readonly freeCheckSlots: number;
-      readonly landingWaitForTurnByRepo: Readonly<Record<string, RepoCapTuner.LandingDayWait>>;
-      readonly repoCapDecisionByRepo: Readonly<Record<string, RepoCapTuning.RepoCapDecision>>;
-    }
-  | { readonly _tag: "missed"; readonly transient: boolean };
-const TRANSIENT_MISS: PeerProbeOutcome = { _tag: "missed", transient: true };
-const DEFINITE_MISS: PeerProbeOutcome = { _tag: "missed", transient: false };
-type PeerAnswer = Extract<PeerProbeOutcome, { readonly _tag: "answered" }>;
-type ObservedPeer = Pick<PeerLink, "environmentId" | "label" | "linkedAt">;
-
+const capacityFields = OrchestratorMcpMachineCapacity.fields;
 const decodePeerCapacity = Schema.decodeUnknownOption(
   Schema.Struct({
-    capacity: Schema.optional(
-      Schema.Struct({
-        activeImplementationThreadsByRepo: Schema.optional(
-          Schema.Record(Schema.String, Schema.Number),
-        ),
-        finishedChangesByRepo: Schema.optional(Schema.Record(Schema.String, Schema.Number)),
-        implementationBudget: Schema.optional(Schema.Struct({ limit: Schema.Number })),
-        occupiedImplementationSeats: Schema.optional(Schema.Number),
-        implementationSlotHoldersByRepo: Schema.optional(Schema.Unknown),
-        freeCheckSlots: Schema.optional(Schema.Number),
-        landingWaitForTurnByRepo: Schema.optional(
-          Schema.Record(
-            Schema.String,
-            Schema.Struct({
-              date: Schema.String,
-              count: Schema.Number,
-              below2Min: Schema.Number,
-              below10Min: Schema.Number,
-              atMost30Min: Schema.Number,
-              atMost60Min: Schema.Number,
-            }),
-          ),
-        ),
-        repoCapDecisionByRepo: Schema.optional(
-          Schema.Record(
-            Schema.String,
-            Schema.Struct({ cap: Schema.Number, decidedDate: Schema.String }),
-          ),
-        ),
-      }),
-    ),
+    activeImplementationThreadsByRepo: Schema.Record(Schema.String, NonNegativeInt),
+    finishedChangesByRepo: capacityFields.finishedChangesByRepo,
+    implementationBudget: ForwardCompatibleOptional(Schema.Struct({ limit: NonNegativeInt })),
+    occupiedImplementationSeats: ForwardCompatibleOptional(NonNegativeInt),
   }),
 );
+const PeerTuning = Schema.Struct({
+  freeCheckSlots: capacityFields.freeCheckSlots,
+  landingWaitForTurnByRepo: capacityFields.landingWaitForTurnByRepo,
+  unavailableLandingWaitRepos: capacityFields.unavailableLandingWaitRepos,
+  repoCapDecisionByRepo: capacityFields.repoCapDecisionByRepo,
+});
+const decodePeerTuning = Schema.decodeUnknownOption(PeerTuning);
 const decodePeerHolders = Schema.decodeUnknownOption(
-  Schema.Record(Schema.String, Schema.Array(OrchestratorMcpImplementationSlotHolder)),
+  capacityFields.implementationSlotHoldersByRepo,
 );
+const decodeBootId = Schema.decodeUnknownOption(TrimmedNonEmptyString);
+
+type PeerAnswer = {
+  readonly _tag: "answered";
+  readonly bootId: string | undefined;
+  readonly finishedByRepo: Readonly<Record<string, number>>;
+  readonly machineLimit: number | undefined;
+  readonly seatShare: number | undefined;
+  readonly countsByRepo: Readonly<Record<string, number>>;
+  readonly holdersByRepo: HoldersByRepo | undefined;
+  readonly tuning: typeof PeerTuning.Type | undefined;
+};
+type PeerProbeOutcome =
+  | PeerAnswer
+  | { readonly _tag: "missed"; readonly bootId?: string }
+  | { readonly _tag: "rejected" };
+const MISSED: PeerProbeOutcome = { _tag: "missed" };
+const REJECTED: PeerProbeOutcome = { _tag: "rejected" };
+type ObservedPeer = Pick<PeerLink, "environmentId" | "label" | "linkedAt" | "expiresAt">;
+interface PeerPairing {
+  readonly linkedAt: PeerLink["linkedAt"];
+  boot: { readonly id: string; readonly revision: number } | undefined;
+}
+
+function decodeProbe(response: unknown): PeerProbeOutcome {
+  if (!Predicate.isReadonlyObject(response) || !Predicate.isReadonlyObject(response.capacity))
+    return MISSED;
+  const raw = response.capacity;
+  const bootId = Option.getOrUndefined(decodeBootId(raw.bootId));
+  const capacity = Option.getOrUndefined(decodePeerCapacity(raw));
+  if (!capacity) return bootId === undefined ? MISSED : { _tag: "missed", bootId };
+  const machineLimit = capacity.implementationBudget?.limit;
+  const occupied = capacity.occupiedImplementationSeats;
+  return {
+    _tag: "answered",
+    bootId,
+    countsByRepo: capacity.activeImplementationThreadsByRepo,
+    finishedByRepo: capacity.finishedChangesByRepo ?? {},
+    machineLimit,
+    seatShare:
+      machineLimit === undefined || occupied === undefined
+        ? undefined
+        : MachinePlacement.seatShare(occupied, machineLimit),
+    holdersByRepo: Option.getOrUndefined(decodePeerHolders(raw.implementationSlotHoldersByRepo)),
+    tuning: Option.getOrUndefined(decodePeerTuning(raw)),
+  };
+}
 
 export interface RepoConcurrencyMachineCount {
   readonly environmentId: EnvironmentId | "local";
@@ -121,16 +138,8 @@ export interface RepoConcurrencyMachineCount {
 
 interface PeerCount {
   readonly entry: RepoConcurrencyMachineCount;
-  /** Set only when the peer answered this probe, not from a reused earlier answer. */
-  readonly answered:
-    | {
-        readonly freeCheckSlots: number;
-        readonly finished: number;
-        readonly machineLimit: number | undefined;
-        readonly landingDay: RepoCapTuner.LandingDayWait | undefined;
-        readonly capDecision: RepoCapTuning.RepoCapDecision | undefined;
-      }
-    | undefined;
+  readonly answer?: PeerAnswer;
+  readonly fresh?: boolean;
 }
 
 export interface RepoConcurrencyDecision {
@@ -671,22 +680,31 @@ const make = Effect.fn("RepoConcurrencyAdmission.make")(function* (
     targetKeys: ReadonlyArray<string>,
     workspaceRoot: string,
     localFreeCheckSlots: number,
-    answeredPeers: ReadonlyArray<NonNullable<PeerCount["answered"]>>,
+    peers: ReadonlyArray<PeerCount> | undefined,
   ) {
-    if (fixedLimit !== undefined || Option.isNone(tuner)) return yield* capFor(targetKeys);
+    if (fixedLimit !== undefined || Option.isNone(tuner) || !peers)
+      return yield* capFor(targetKeys);
+    const peerDays: RepoCapTuner.LandingDayWait[] = [];
+    const peerDecisions: RepoCapTuning.RepoCapDecision[] = [];
+    let fleetFreeCheckSlots = localFreeCheckSlots;
+    for (const peer of peers) {
+      // A partial sample can depress the daily minimum or consume yesterday's decision.
+      const tuning = peer.fresh && peer.answer?.tuning;
+      if (!tuning || tuning.unavailableLandingWaitRepos?.some((key) => targetKeys.includes(key))) {
+        return yield* capFor(targetKeys);
+      }
+      fleetFreeCheckSlots += tuning.freeCheckSlots;
+      const day = peerValueForKeys(tuning.landingWaitForTurnByRepo ?? {}, targetKeys);
+      const decision = peerValueForKeys(tuning.repoCapDecisionByRepo ?? {}, targetKeys);
+      if (day) peerDays.push(day);
+      if (decision) peerDecisions.push(decision);
+    }
     return yield* tuner.value.stepIfDue({
       targetKeys,
       workspaceRoot,
-      peerDays: answeredPeers.flatMap((peer) =>
-        peer.landingDay === undefined ? [] : [peer.landingDay],
-      ),
-      peerDecisions: answeredPeers.flatMap((peer) =>
-        peer.capDecision === undefined ? [] : [peer.capDecision],
-      ),
-      fleetFreeCheckSlots: answeredPeers.reduce(
-        (sum, peer) => sum + peer.freeCheckSlots,
-        localFreeCheckSlots,
-      ),
+      peerDays,
+      peerDecisions,
+      fleetFreeCheckSlots,
     });
   });
   const probeTimeout = options.probeTimeout ?? DEFAULT_REPO_CONCURRENCY_PEER_PROBE_TIMEOUT;
@@ -706,7 +724,7 @@ const make = Effect.fn("RepoConcurrencyAdmission.make")(function* (
   let nextReadId = 0;
   let latestListing = {
     readId: 0,
-    pairings: new Map<EnvironmentId, PeerLink["linkedAt"]>(),
+    pairings: new Map<EnvironmentId, PeerPairing>(),
   };
   // A cleared peer keeps its entry, with no counts, so an older answer that arrives late
   // cannot bring the count back.
@@ -741,7 +759,7 @@ const make = Effect.fn("RepoConcurrencyAdmission.make")(function* (
     readId: number,
     observedAtNanos: bigint,
     answer: PeerAnswer | undefined,
-    link?: PeerLink,
+    link?: ObservedPeer,
   ) => {
     const last = lastPeerObservations.get(environmentId);
     if (last && readId < last.decisionReadId) return undefined;
@@ -753,7 +771,12 @@ const make = Effect.fn("RepoConcurrencyAdmission.make")(function* (
       answer && previous?.size ? previous.intersection(occupiedRepos(answer)) : undefined;
     const observation = {
       answer,
-      link: link && { environmentId, label: link.label, linkedAt: link.linkedAt },
+      link: link && {
+        environmentId,
+        label: link.label,
+        linkedAt: link.linkedAt,
+        expiresAt: link.expiresAt,
+      },
       decisionReadId: starting ? (last?.decisionReadId ?? 0) : readId,
       pendingProbes: last?.pendingProbes ?? new Set<number>(),
       observedAtNanos,
@@ -765,18 +788,49 @@ const make = Effect.fn("RepoConcurrencyAdmission.make")(function* (
     return observation;
   };
 
+  // Descriptor and capacity requests finish in either order. A confirmed restart
+  // supersedes all answers from the prior process, even from a later request.
+  let bootRevision = 0;
+  const observeBoot = (
+    link: ObservedPeer,
+    bootId: string | undefined,
+    revisionAtStart: number,
+    readId: number,
+    now: bigint,
+  ) => {
+    const id = link.environmentId;
+    const pairing = latestListing.pairings.get(id);
+    if (!pairing || !DateTime.Equivalence(pairing.linkedAt, link.linkedAt)) return false;
+    const known = pairing.boot;
+    const last = lastPeerObservations.get(id);
+    const superseded = last !== undefined && last.decisionReadId > readId;
+    if (superseded && !last.answer) return false;
+    if (known?.id === bootId) return !superseded;
+    if (known && known.revision > revisionAtStart) return false;
+    if (!bootId) return !superseded;
+    // The first identified boot after an older server's anonymous report is an upgrade.
+    if (known || last?.answer) {
+      lastPeerObservations.delete(id);
+      recordPeerObservation(id, readId, now, undefined);
+    }
+    pairing.boot = { id: bootId, revision: ++bootRevision };
+    return true;
+  };
+
   // A failed read cannot authorize disclosure, but only an authoritative listing can
   // invalidate an answer. Re-pairing the same environment creates a different link.
-  const readLinks = Effect.fn("RepoConcurrencyAdmission.readLinks")(function* <L extends PeerLink>(
-    read: Effect.Effect<ReadonlyArray<L>, PeerLinkError>,
-  ) {
+  const readLinks = Effect.fn("RepoConcurrencyAdmission.readLinks")(function* <
+    L extends PeerLink & { readonly bootId?: string },
+  >(read: Effect.Effect<ReadonlyArray<L>, PeerLinkError>) {
     const readId = ++nextReadId;
-    if (Option.isNone(peerLinks)) return { links: [], readId };
-    const enabled = yield* fallbackOnNonInterrupt(peerLinks.value.enabled, () => undefined);
-    if (enabled === undefined) return { links: [], readId };
+    const revisionAtStart = bootRevision;
+    const enabled = Option.isSome(peerLinks)
+      ? yield* fallbackOnNonInterrupt(peerLinks.value.enabled, () => undefined)
+      : false;
     const listed = enabled ? yield* fallbackOnNonInterrupt(read, () => undefined) : [];
-    if (!listed) return { links: [], readId };
     const now = yield* DateTime.now;
+    if (enabled === undefined || !listed)
+      return { links: [], readId, revisionAtStart, failedAt: now };
     const links = listed.filter(
       (link) =>
         (Option.isNone(hereEnvironmentId) || link.environmentId !== hereEnvironmentId.value) &&
@@ -785,16 +839,30 @@ const make = Effect.fn("RepoConcurrencyAdmission.make")(function* (
         (!("status" in link) || link.status === "reachable" || link.status === "unreachable"),
     );
     const observedAtNanos = yield* Clock.monotonicTimeNanos;
-    if (readId < latestListing.readId) return { links, readId };
-    const pairings = new Map(links.map((link) => [link.environmentId, link.linkedAt]));
+    if (readId < latestListing.readId) {
+      // A newer stored listing verifies the pairing but supplies no descriptor.
+      for (const link of links) {
+        if (link.bootId) observeBoot(link, link.bootId, revisionAtStart, readId, observedAtNanos);
+      }
+      return { links, readId, revisionAtStart, failedAt: undefined };
+    }
+    const previous = latestListing.pairings;
+    const pairings = new Map<EnvironmentId, PeerPairing>();
     latestListing = { readId, pairings };
+    for (const link of links) {
+      const { environmentId, linkedAt, bootId } = link;
+      const last = previous.get(environmentId);
+      const same = last && DateTime.Equivalence(last.linkedAt, linkedAt);
+      pairings.set(environmentId, same ? last : { linkedAt, boot: undefined });
+      if (bootId) observeBoot(link, bootId, revisionAtStart, readId, observedAtNanos);
+    }
     for (const [id, last] of lastPeerObservations) {
-      const linkedAt = pairings.get(id);
-      if (!linkedAt || (last.link && !DateTime.Equivalence(linkedAt, last.link.linkedAt))) {
+      const pairing = pairings.get(id);
+      if (!pairing || (last.link && !DateTime.Equivalence(pairing.linkedAt, last.link.linkedAt))) {
         recordPeerObservation(id, readId, observedAtNanos, undefined);
       }
     }
-    return { links, readId };
+    return { links, readId, revisionAtStart, failedAt: undefined };
   });
 
   const parkedImplementationSlots = Effect.gen(function* () {
@@ -977,54 +1045,29 @@ const make = Effect.fn("RepoConcurrencyAdmission.make")(function* (
         success: Schema.Unknown,
       })
       .pipe(
-        Effect.map((response): PeerProbeOutcome => {
-          const capacity = Option.isNone(response)
-            ? undefined
-            : Option.getOrUndefined(decodePeerCapacity(response.value))?.capacity;
-          const countsByRepo = capacity?.activeImplementationThreadsByRepo;
-          return countsByRepo === undefined
-            ? DEFINITE_MISS
-            : {
-                _tag: "answered",
-                countsByRepo,
-                finishedByRepo: capacity?.finishedChangesByRepo ?? {},
-                machineLimit: capacity?.implementationBudget?.limit,
-                seatShare:
-                  capacity?.implementationBudget === undefined ||
-                  capacity.occupiedImplementationSeats === undefined
-                    ? undefined
-                    : MachinePlacement.seatShare(
-                        capacity.occupiedImplementationSeats,
-                        capacity.implementationBudget.limit,
-                      ),
-                holdersByRepo: Option.getOrUndefined(
-                  decodePeerHolders(capacity?.implementationSlotHoldersByRepo),
-                ),
-                freeCheckSlots: Math.max(0, Math.floor(capacity?.freeCheckSlots ?? 0)),
-                landingWaitForTurnByRepo: capacity?.landingWaitForTurnByRepo ?? {},
-                repoCapDecisionByRepo: capacity?.repoCapDecisionByRepo ?? {},
-              };
-        }),
+        Effect.map(Option.match({ onNone: () => MISSED, onSome: decodeProbe })),
         Effect.timeoutOption(probeTimeout),
-        Effect.map(Option.getOrElse(() => TRANSIENT_MISS)),
+        Effect.map(Option.getOrElse(() => MISSED)),
         Effect.catch((failure) =>
           Effect.succeed(
-            classifyPeerFailure(failure).preserveLastCapacityObservation
-              ? TRANSIENT_MISS
-              : DEFINITE_MISS,
+            classifyPeerFailure(failure).preserveLastCapacityObservation ? MISSED : REJECTED,
           ),
         ),
-        Effect.catchDefect(() => Effect.succeed(DEFINITE_MISS)),
+        Effect.catchDefect(() =>
+          Effect.logError("Peer capacity probe failed.", { environmentId }).pipe(Effect.as(MISSED)),
+        ),
       );
 
   const recordPeerMiss = (
     link: ObservedPeer,
     targetKeys: ReadonlyArray<string>,
     readId: number,
+    revisionAtStart: number,
   ) => {
     const last = lastPeerObservations.get(link.environmentId);
     if (
       !last?.link ||
+      (latestListing.pairings.get(link.environmentId)?.boot?.revision ?? 0) > revisionAtStart ||
       !DateTime.Equivalence(last.link.linkedAt, link.linkedAt) ||
       readId < last.decisionReadId
     )
@@ -1051,7 +1094,6 @@ const make = Effect.fn("RepoConcurrencyAdmission.make")(function* (
     if (!last?.answer || !last.link || !DateTime.Equivalence(last.link.linkedAt, link.linkedAt)) {
       return {
         entry: { environmentId: link.environmentId, label: link.label, count: 0 },
-        answered: undefined,
       };
     }
     const { answer } = last;
@@ -1068,7 +1110,7 @@ const make = Effect.fn("RepoConcurrencyAdmission.make")(function* (
         ...(parked && { parkedCount: count }),
         holders: holdersForKeys(answer.holdersByRepo, targetKeys),
       } satisfies RepoConcurrencyMachineCount,
-      answered: undefined,
+      ...(!parked && { answer }),
     };
   };
 
@@ -1076,9 +1118,28 @@ const make = Effect.fn("RepoConcurrencyAdmission.make")(function* (
   // retains the pairing and a first probe still in flight say nothing about occupancy.
   const hasNewerPeerDecision = (link: ObservedPeer, readId: number): boolean => {
     if (readId >= latestListing.readId) return false;
-    const linkedAt = latestListing.pairings.get(link.environmentId);
-    if (!linkedAt || !DateTime.Equivalence(linkedAt, link.linkedAt)) return true;
+    const pairing = latestListing.pairings.get(link.environmentId);
+    if (!pairing || !DateTime.Equivalence(pairing.linkedAt, link.linkedAt)) return true;
     return (lastPeerObservations.get(link.environmentId)?.decisionReadId ?? 0) > readId;
+  };
+
+  const canProbe = (link: PeerLinkSummary, readId: number) =>
+    !hasNewerPeerDecision(link, readId) &&
+    (!link.bootId || latestListing.pairings.get(link.environmentId)?.boot?.id === link.bootId);
+
+  const acceptProbe = (
+    link: ObservedPeer,
+    readId: number,
+    started: bigint,
+    revisionAtStart: number,
+    outcome: PeerProbeOutcome,
+  ) => {
+    if (outcome._tag === "rejected") {
+      if (hasNewerPeerDecision(link, readId)) return false;
+      recordPeerObservation(link.environmentId, readId, started, undefined);
+      return false;
+    }
+    return observeBoot(link, outcome.bootId, revisionAtStart, readId, started);
   };
 
   const countPeer = Effect.fn("RepoConcurrencyAdmission.countPeer")(function* (
@@ -1086,11 +1147,12 @@ const make = Effect.fn("RepoConcurrencyAdmission.make")(function* (
     link: PeerLinkSummary,
     targetKeys: ReadonlyArray<string>,
     readId: number,
+    listingRevision: number,
   ): Effect.fn.Return<PeerCount | undefined> {
     const probeStartedAtNanos = yield* Clock.monotonicTimeNanos;
-    if (hasNewerPeerDecision(link, readId)) return undefined;
+    if (!canProbe(link, readId)) return undefined;
     if (link.status !== "reachable") {
-      recordPeerMiss(link, targetKeys, readId);
+      recordPeerMiss(link, targetKeys, readId, listingRevision);
       return undefined;
     }
     // A status read can revoke the link while even its first probe is in flight.
@@ -1100,10 +1162,11 @@ const make = Effect.fn("RepoConcurrencyAdmission.make")(function* (
       : recordPeerObservation(link.environmentId, readId, probeStartedAtNanos, undefined, link);
     if (!current) return undefined;
     current.pendingProbes.add(readId);
+    const revisionAtStart = bootRevision;
     const outcome = yield* probePeer(client, link.environmentId).pipe(
       Effect.ensuring(Effect.sync(() => current.pendingProbes.delete(readId))),
     );
-    if (hasNewerPeerDecision(link, readId)) return undefined;
+    if (!acceptProbe(link, readId, probeStartedAtNanos, revisionAtStart, outcome)) return undefined;
     if (outcome._tag === "answered") {
       const observation = recordPeerObservation(
         link.environmentId,
@@ -1122,19 +1185,9 @@ const make = Effect.fn("RepoConcurrencyAdmission.make")(function* (
       if (targetKeys.length > 1) {
         for (const key of targetKeys) observation.aliases.set(key, targetKeys);
       }
-      return {
-        entry,
-        answered: {
-          finished: maxRepoCountForKeys(outcome.finishedByRepo, targetKeys),
-          machineLimit: outcome.machineLimit,
-          freeCheckSlots: outcome.freeCheckSlots,
-          landingDay: peerValueForKeys(outcome.landingWaitForTurnByRepo, targetKeys),
-          capDecision: peerValueForKeys(outcome.repoCapDecisionByRepo, targetKeys),
-        },
-      };
+      return { entry, answer: outcome, fresh: true };
     }
-    if (outcome.transient) recordPeerMiss(link, targetKeys, readId);
-    else recordPeerObservation(link.environmentId, readId, probeStartedAtNanos, undefined);
+    if (outcome._tag === "missed") recordPeerMiss(link, targetKeys, readId, revisionAtStart);
     return undefined;
   });
 
@@ -1344,13 +1397,14 @@ const make = Effect.fn("RepoConcurrencyAdmission.make")(function* (
 
     const readPeerCounts = Effect.gen(function* () {
       if (Option.isNone(peerLinks) || Option.isNone(peerMcpClient)) return undefined;
-      const { links, readId } = yield* readLinks(peerLinks.value.list);
+      const listing = yield* readLinks(peerLinks.value.list);
       const counts = yield* Effect.forEach(
-        links,
-        (link) => countPeer(peerMcpClient.value, link, targetKeys, readId),
+        listing.links,
+        (link) =>
+          countPeer(peerMcpClient.value, link, targetKeys, listing.readId, listing.revisionAtStart),
         { concurrency: "unbounded" },
       );
-      return { links, readId, counts };
+      return { ...listing, counts };
     });
 
     // A fast peer can be revoked or measured again while another peer or the local
@@ -1360,17 +1414,30 @@ const make = Effect.fn("RepoConcurrencyAdmission.make")(function* (
       const { links, readId } = batch;
       const counts: PeerCount[] = [];
       let returnedFromParking = false;
+      if (batch.failedAt) {
+        for (const last of lastPeerObservations.values()) {
+          if (
+            !last.link ||
+            !last.answer ||
+            !DateTime.isGreaterThan(last.link.expiresAt, batch.failedAt)
+          )
+            continue;
+          recordPeerMiss(last.link, targetKeys, readId, batch.revisionAtStart);
+          counts.push(cachedPeerCount(last.link, targetKeys, now));
+        }
+        return { counts, returnedFromParking };
+      }
       for (const [index, link] of links.entries()) {
         // Resolve misses here too. A concurrent probe can answer while this batch waits.
         const count = batch.counts[index];
-        if (!count || hasNewerPeerDecision(link, readId)) {
+        const observation = lastPeerObservations.get(link.environmentId);
+        if (!count || count.answer !== observation?.answer || hasNewerPeerDecision(link, readId)) {
           counts.push(cachedPeerCount(link, targetKeys, now));
           continue;
         }
-        const observation = lastPeerObservations.get(link.environmentId);
         // Count the valid answer, but withhold tuning while a later probe is outstanding.
         if (observation?.pendingProbes.values().some((pending) => pending > readId)) {
-          counts.push({ entry: count.entry, answered: undefined });
+          counts.push({ ...count, fresh: false });
           continue;
         }
         counts.push(count);
@@ -1566,19 +1633,31 @@ const make = Effect.fn("RepoConcurrencyAdmission.make")(function* (
       yield* Clock.monotonicTimeNanos,
     );
     const counted = [local.entry, ...peerCounts.map((peer) => peer.entry)];
-    const breakdown = local.continues ? counted.map(runningOnly) : counted;
-    const activeCount = breakdown.reduce((sum, entry) => sum + entry.count, 0);
+    const active = local.continues ? counted.map(runningOnly) : counted;
+    const activeCount = active.reduce((sum, entry) => sum + entry.count, 0);
+    const breakdown = batch?.failedAt ? active.slice(0, 1) : active;
     const { seats: seatsNeeded, slots: slotsNeeded } = local.needed;
-    const answered = peerCounts.flatMap((peer) =>
-      peer.answered === undefined ? [] : [peer.answered],
-    );
-    const finishedChanges = answered.reduce((sum, peer) => sum + peer.finished, local.finished);
-    lastFleetSeats = answered.reduce((sum, peer) => sum + (peer.machineLimit ?? 0), budget.limit);
+    let finishedChanges = local.finished;
+    let fleetSeats = budget.limit;
+    for (const { answer } of peerCounts) {
+      finishedChanges += maxRepoCountForKeys(answer?.finishedByRepo, targetKeys);
+      fleetSeats += answer?.machineLimit ?? 0;
+    }
+    lastFleetSeats = fleetSeats;
     const mainHealth = yield* mainHealthFor(targetKeys[0] ?? "");
     const gateFailure = yield* gateFailureOf(local, mainHealth);
     const limit = enforce
       ? budget.limit
-      : yield* stepCap(targetKeys, workspaceRoot, local.freeCheckSlots, answered);
+      : yield* stepCap(
+          targetKeys,
+          workspaceRoot,
+          local.freeCheckSlots,
+          batch?.failedAt ||
+            local.memoryShort === null ||
+            (batch && batch.readId < latestListing.readId)
+            ? undefined
+            : peerCounts,
+        );
     if (!enforce && activeCount > limit && returnedFromParking) {
       yield* Effect.logWarning("repo-capacity.peer-return-overshoot", {
         activeCount,
@@ -1596,7 +1675,7 @@ const make = Effect.fn("RepoConcurrencyAdmission.make")(function* (
       mainHealth,
       gateFailure,
       wouldAdmit: gateFailure === null,
-      fleetSeats: lastFleetSeats,
+      fleetSeats,
       ...(enforce
         ? {}
         : {
@@ -1880,15 +1959,20 @@ const make = Effect.fn("RepoConcurrencyAdmission.make")(function* (
     );
     const peers = new Map<EnvironmentId, number>();
     if (Option.isNone(peerLinks) || Option.isNone(peerMcpClient)) return { here: local, peers };
-    const { links } = yield* readLinks(peerLinks.value.list);
+    const { links, readId } = yield* readLinks(peerLinks.value.list);
+    const started = yield* Clock.monotonicTimeNanos;
     yield* Effect.forEach(
       links.filter((link) => link.status === "reachable"),
-      (link) =>
-        Effect.map(probePeer(peerMcpClient.value, link.environmentId), (outcome) => {
+      (link) => {
+        if (!canProbe(link, readId)) return Effect.void;
+        const revisionAtStart = bootRevision;
+        return Effect.map(probePeer(peerMcpClient.value, link.environmentId), (outcome) => {
+          if (!acceptProbe(link, readId, started, revisionAtStart, outcome)) return;
           if (outcome._tag === "answered" && outcome.seatShare !== undefined) {
             peers.set(link.environmentId, outcome.seatShare);
           }
-        }),
+        });
+      },
       { concurrency: "unbounded", discard: true },
     );
     return { here: local, peers };

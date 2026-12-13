@@ -1507,7 +1507,12 @@ describe("RepoConcurrencyAdmission.check", () => {
         yield* check;
         yield* TestClock.adjust(Duration.minutes(9));
         listFails = true;
-        yield* check;
+        const unverified = yield* check;
+        assert.equal(unverified.activeCount, 1);
+        assert.deepEqual(
+          unverified.breakdown.map((entry) => entry.environmentId),
+          ["local"],
+        );
         listFails = false;
         links = [offline];
         assert.equal((yield* check).activeCount, 1);
@@ -1520,6 +1525,359 @@ describe("RepoConcurrencyAdmission.check", () => {
         links = [];
         yield* check;
         assert.deepEqual(yield* status, []);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  const peerCapacity = {
+    bootId: "b1",
+    activeImplementationThreadsByRepo: { [REPO_IDENTITY.canonicalKey]: 4 },
+    finishedChangesByRepo: { [FORK_ONLY_IDENTITY.canonicalKey]: 2 },
+    implementationBudget: { limit: 5 },
+    freeCheckSlots: 4,
+  };
+
+  it.effect.each(["b1", undefined])(
+    "a late first capacity answer from boot %s cannot revive work after a restart",
+    (bootId) =>
+      Effect.gen(function* () {
+        const started = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const links = [makeLink(PEER_B_ID)];
+        const layer = makeAdmissionLayer({
+          peerLinks: links,
+          onPeerCall: () =>
+            links[0]?.bootId
+              ? Effect.fail(
+                  new OrchestratorMcpFailure({ code: "no_answer", message: "no capacity" }),
+                )
+              : Deferred.succeed(started, undefined).pipe(
+                  Effect.andThen(Deferred.await(release)),
+                  Effect.as({ capacity: { ...peerCapacity, bootId } }),
+                ),
+        });
+        yield* Effect.gen(function* () {
+          const admission = yield* RepoConcurrencyAdmission.RepoConcurrencyAdmission;
+          const check = admission.check({ projectId: TARGET_PROJECT_ID });
+          const before = yield* check.pipe(Effect.forkChild);
+          yield* Deferred.await(started);
+          links[0] = makeLink(PEER_B_ID, { bootId: "b2" });
+          assert.equal((yield* check).activeCount, 0);
+          yield* Deferred.succeed(release, undefined);
+          assert.equal((yield* Fiber.join(before)).activeCount, 0);
+          assert.equal((yield* check).activeCount, 0);
+        }).pipe(Effect.provide(layer));
+      }),
+  );
+
+  it.effect.each([
+    { descriptor: undefined, bootId: "b1" },
+    { descriptor: undefined, bootId: undefined },
+    { descriptor: "b1", bootId: "b1" },
+    { descriptor: "b1", bootId: undefined },
+    { descriptor: "b1", bootId: "b2" },
+  ])(
+    "checks a response from boot $bootId with descriptor $descriptor when an earlier probe learned of the restart",
+    ({ descriptor, bootId }) =>
+      Effect.gen(function* () {
+        const first = yield* Deferred.make<void>();
+        const second = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        let calls = 0;
+        const layer = makeAdmissionLayer({
+          onPeerList: () => {
+            const id = calls >= 2 ? "b2" : descriptor;
+            return Effect.succeed([makeLink(PEER_B_ID, id ? { bootId: id } : {})]);
+          },
+          onPeerCall: () => {
+            calls++;
+            if (calls === 1)
+              return Deferred.succeed(first, undefined).pipe(
+                Effect.andThen(Deferred.await(second)),
+                Effect.as({ capacity: { bootId: "b2", activeImplementationThreadsByRepo: {} } }),
+              );
+            if (calls === 2)
+              return Deferred.succeed(second, undefined).pipe(
+                Effect.andThen(Deferred.await(release)),
+                Effect.as({ capacity: { ...peerCapacity, bootId } }),
+              );
+            return Effect.succeed({});
+          },
+        });
+        yield* Effect.gen(function* () {
+          const admission = yield* RepoConcurrencyAdmission.RepoConcurrencyAdmission;
+          const check = admission.check({ projectId: TARGET_PROJECT_ID });
+          const discovery = yield* check.pipe(Effect.forkChild);
+          yield* Deferred.await(first);
+          const later = yield* check.pipe(Effect.forkChild);
+          assert.equal((yield* Fiber.join(discovery)).activeCount, 0);
+          yield* Deferred.succeed(release, undefined);
+          const expected = bootId === "b2" ? 4 : 0;
+          assert.equal((yield* Fiber.join(later)).activeCount, expected);
+          assert.equal((yield* check).activeCount, expected);
+        }).pipe(Effect.provide(layer));
+      }),
+  );
+
+  it.effect.each(["descriptor", "stored read", "unreachable", "failed"])(
+    "a slow pre-restart listing cannot erase or park new work (%s)",
+    (scenario) =>
+      Effect.gen(function* () {
+        const probing = yield* Deferred.make<void>();
+        const listing = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const old = makeLink(PEER_B_ID, { bootId: "b1" });
+        let lists = 0;
+        let calls = 0;
+        const missed = scenario === "unreachable" || scenario === "failed";
+        const delayedList: PeerLinks.PeerLinks["Service"]["list"] =
+          scenario === "failed"
+            ? Effect.fail(new PeerLinkError({ reason: "storage", message: "read failed" }))
+            : Effect.succeed([missed ? makeLink(PEER_B_ID, { status: "unreachable" }) : old]);
+        const warnings: unknown[] = [];
+        const logger = Logger.make(({ message }) => {
+          if (Array.isArray(message) && message[0] === "repo-capacity.peer-return-overshoot")
+            warnings.push(message[1]);
+        });
+        const layer = makeAdmissionLayer({
+          options: { limit: 3 },
+          onPeerList: () => {
+            lists++;
+            if (lists === 1) return Effect.succeed([old]);
+            if (lists === 2)
+              return Deferred.succeed(listing, undefined).pipe(
+                Effect.andThen(Deferred.await(release)),
+                Effect.andThen(delayedList),
+              );
+            return Effect.succeed([makeLink(PEER_B_ID, { bootId: "b2" })]);
+          },
+          onStoredList: () => Effect.succeed([makeLink(PEER_B_ID)]),
+          onPeerCall: () =>
+            ++calls === 1
+              ? Deferred.succeed(probing, undefined).pipe(
+                  Effect.andThen(Deferred.await(listing)),
+                  Effect.as({ capacity: { ...peerCapacity, bootId: "b2" } }),
+                )
+              : Effect.succeed(missed ? { capacity: { ...peerCapacity, bootId: "b2" } } : {}),
+        });
+        yield* Effect.gen(function* () {
+          const admission = yield* RepoConcurrencyAdmission.RepoConcurrencyAdmission;
+          const check = admission.check({ projectId: TARGET_PROJECT_ID });
+          const discovery = yield* check.pipe(Effect.forkChild);
+          yield* Deferred.await(probing);
+          const delayed = yield* (
+            missed
+              ? Effect.map(check, (decision) => assert.equal(decision.activeCount, 4))
+              : Effect.asVoid(admission.seatShares!)
+          ).pipe(Effect.forkChild);
+          assert.equal((yield* Fiber.join(discovery)).activeCount, 4);
+          if (scenario === "stored read") yield* admission.parkedImplementationSlots!;
+          yield* Deferred.succeed(release, undefined);
+          yield* Fiber.join(delayed);
+          if (missed) yield* TestClock.adjust(Duration.minutes(10));
+          assert.deepEqual(yield* admission.parkedImplementationSlots!, []);
+          assert.equal((yield* check).activeCount, 4);
+          assert.deepEqual(warnings, []);
+        }).pipe(Effect.provide(Layer.merge(layer, Logger.layer([logger]))));
+      }),
+  );
+
+  it.effect.each(["miss", "restart", "restart after a full check"])(
+    "a concurrent same-boot read preserves a %s",
+    (result) =>
+      Effect.gen(function* () {
+        const started = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        let calls = 0;
+        const layer = makeAdmissionLayer({
+          options: { limit: 3 },
+          peerLinks: [makeLink(PEER_B_ID, { bootId: "b1" })],
+          onPeerCall: () =>
+            ++calls === 2
+              ? Deferred.succeed(started, undefined).pipe(
+                  Effect.andThen(Deferred.await(release)),
+                  Effect.as(
+                    result === "miss"
+                      ? {}
+                      : { capacity: { bootId: "b2", activeImplementationThreadsByRepo: {} } },
+                  ),
+                )
+              : Effect.succeed({ capacity: peerCapacity }),
+        });
+        const warnings: unknown[] = [];
+        const logger = Logger.make(({ message }) => {
+          if (Array.isArray(message) && message[0] === "repo-capacity.peer-return-overshoot")
+            warnings.push(message[1]);
+        });
+        yield* Effect.gen(function* () {
+          const admission = yield* RepoConcurrencyAdmission.RepoConcurrencyAdmission;
+          const check = admission.check({ projectId: TARGET_PROJECT_ID });
+          assert.equal((yield* check).activeCount, 4);
+          if (result === "miss") yield* TestClock.adjust(Duration.minutes(10));
+          const missed = yield* check.pipe(Effect.forkChild);
+          yield* Deferred.await(started);
+          if (result === "restart after a full check") assert.equal((yield* check).activeCount, 4);
+          else yield* admission.seatShares!;
+          yield* Deferred.succeed(release, undefined);
+          assert.equal((yield* Fiber.join(missed)).activeCount, 0);
+          if (result === "miss") {
+            assert.equal((yield* admission.parkedImplementationSlots!)[0]?.count, 4);
+            assert.equal((yield* check).activeCount, 4);
+            assert.deepEqual(warnings, [{ activeCount: 4, limit: 3, overshoot: 1 }]);
+          } else {
+            assert.deepEqual(yield* admission.parkedImplementationSlots!, []);
+            assert.deepEqual(warnings, []);
+          }
+        }).pipe(Effect.provide(Layer.merge(layer, Logger.layer([logger]))));
+      }),
+  );
+
+  it.effect(
+    "keeps all peer totals through incomplete probes without sampling a partial fleet",
+    () =>
+      Effect.gen(function* () {
+        const records: Array<Record<string, unknown>> = [];
+        const samples: number[] = [];
+        const link = makeLink(PEER_B_ID);
+        let listing: PeerLinks.PeerLinks["Service"]["list"] = Effect.succeed([link]);
+        let reply: Effect.Effect<
+          Option.Option<unknown>,
+          OrchestratorMcpFailure
+        > = Effect.succeedSome({ capacity: peerCapacity });
+        const layer = makeAdmissionLayer({
+          onPeerList: () => listing,
+          onPeerCallIfAvailable: () => reply,
+        }).pipe(
+          Layer.provide(defaultModeSettings(3)),
+          Layer.provide(recordingJournal(records)),
+          Layer.provide(
+            Layer.succeed(RepoCapTuner.RepoCapTuner, {
+              capFor: () => Effect.succeed(4),
+              stepIfDue: ({ fleetFreeCheckSlots }) =>
+                Effect.sync(() => {
+                  samples.push(fleetFreeCheckSlots);
+                  return 4;
+                }),
+              published: Effect.die("not read by admission"),
+            }),
+          ),
+        );
+        yield* Effect.gen(function* () {
+          const admission = yield* RepoConcurrencyAdmission.RepoConcurrencyAdmission;
+          const check = admission.check({ projectId: TARGET_PROJECT_ID });
+          const verify = Effect.gen(function* () {
+            const decision = yield* check;
+            assert.equal(decision.activeCount, 4);
+            assert.isFalse(decision.allowed);
+            assert.equal(records.at(-1)?.finishedChanges, 2);
+            assert.equal(yield* admission.lastObservedFleetSeats!, 8);
+            assert.deepEqual(samples, [6]);
+          });
+          yield* verify;
+          for (const partial of [
+            { unavailableLandingWaitRepos: [FORK_ONLY_IDENTITY.canonicalKey] },
+            { repoCapDecisionByRepo: { repo: { cap: "automatic" } } },
+            { freeCheckSlots: "unknown" },
+          ]) {
+            reply = Effect.succeedSome({ capacity: { ...peerCapacity, ...partial } });
+            yield* verify;
+          }
+          for (const code of [
+            "no_answer",
+            "peer_framing_error",
+            "version_mismatch",
+            "orchestration_error",
+            "invalid_request",
+          ] as const) {
+            reply = Effect.fail(new OrchestratorMcpFailure({ code, message: "no capacity" }));
+            yield* verify;
+          }
+          reply = Effect.die("probe defect");
+          yield* verify;
+          reply = Effect.succeedNone;
+          yield* verify;
+          reply = Effect.succeedSome({
+            capacity: { ...peerCapacity, finishedChangesByRepo: "bad" },
+          });
+          yield* verify;
+          listing = Effect.succeed([{ ...link, status: "unreachable" }]);
+          yield* verify;
+          listing = Effect.fail(new PeerLinkError({ reason: "storage", message: "read failed" }));
+          yield* verify;
+          yield* TestClock.adjust(Duration.minutes(10));
+          assert.equal((yield* check).activeCount, 0);
+          assert.equal(records.at(-1)?.finishedChanges, 0);
+          assert.equal(yield* admission.lastObservedFleetSeats!, 3);
+          assert.deepEqual(samples, [6]);
+          listing = Effect.succeed([link]);
+          reply = Effect.succeedSome({
+            capacity: { bootId: "b2", activeImplementationThreadsByRepo: {}, freeCheckSlots: 1 },
+          });
+          assert.equal((yield* check).activeCount, 0);
+          assert.deepEqual(samples, [6, 3]);
+        }).pipe(Effect.provide(layer));
+      }).pipe(withIsolatedMachineChecks),
+  );
+
+  it.effect.each(["descriptor", "capacity", "upgrade"] as const)(
+    "discards pre-restart counts when the %s reports a new boot before a clean answer",
+    (source) =>
+      Effect.gen(function* () {
+        const links = [makeLink(PEER_B_ID)];
+        const records: Array<Record<string, unknown>> = [];
+        let reply: unknown = {
+          capacity: source === "upgrade" ? { ...peerCapacity, bootId: undefined } : peerCapacity,
+        };
+        const layer = makeAdmissionLayer({
+          peerLinks: links,
+          onPeerCall: () => Effect.succeed(reply),
+        }).pipe(Layer.provide(recordingJournal(records)), Layer.provide(defaultModeSettings(3)));
+        yield* Effect.gen(function* () {
+          const admission = yield* RepoConcurrencyAdmission.RepoConcurrencyAdmission;
+          const check = admission.check({ projectId: TARGET_PROJECT_ID });
+          assert.equal((yield* check).activeCount, 4);
+          reply = source === "upgrade" ? {} : { capacity: { bootId: "b1" } };
+          assert.equal((yield* check).activeCount, 4);
+          assert.equal(records.at(-1)?.finishedChanges, 2);
+          assert.equal(yield* admission.lastObservedFleetSeats!, 8);
+          if (source !== "capacity") {
+            links[0] = makeLink(PEER_B_ID, { bootId: "b2" });
+            reply = {};
+          } else {
+            reply = { capacity: { bootId: "b2" } };
+          }
+          assert.equal((yield* check).activeCount, 0);
+          assert.equal(records.at(-1)?.finishedChanges, 0);
+          assert.equal(yield* admission.lastObservedFleetSeats!, 3);
+          links[0] = makeLink(PEER_B_ID, { status: "unreachable" });
+          yield* TestClock.adjust(Duration.minutes(10));
+          yield* check;
+          assert.deepEqual(yield* admission.parkedImplementationSlots!, []);
+        }).pipe(Effect.provide(layer));
+      }),
+  );
+
+  it.effect("decodes peer counts independently of malformed optional telemetry", () =>
+    Effect.gen(function* () {
+      const records: Array<Record<string, unknown>> = [];
+      const layer = makeAdmissionLayer({
+        peerLinks: [makeLink(PEER_B_ID)],
+        onPeerCall: () =>
+          Effect.succeed({
+            capacity: {
+              ...peerCapacity,
+              occupiedImplementationSeats: "unknown",
+              implementationSlotHoldersByRepo: { repo: [{ reason: "future" }] },
+              landingWaitForTurnByRepo: { repo: { count: "many" } },
+              repoCapDecisionByRepo: { repo: { cap: "automatic" } },
+            },
+          }),
+      }).pipe(Layer.provide(recordingJournal(records)), Layer.provide(defaultModeSettings(3)));
+      yield* Effect.gen(function* () {
+        const admission = yield* RepoConcurrencyAdmission.RepoConcurrencyAdmission;
+        assert.equal((yield* admission.check({ projectId: TARGET_PROJECT_ID })).activeCount, 4);
+        assert.equal(records.at(-1)?.finishedChanges, 2);
+        assert.equal(yield* admission.lastObservedFleetSeats!, 8);
       }).pipe(Effect.provide(layer));
     }),
   );
@@ -1849,8 +2207,8 @@ describe("RepoConcurrencyAdmission.check", () => {
             assert.deepEqual([decision.activeCount, decision.allowed], [3, false]);
             assert.equal(decision.breakdown[1]?.holders?.[0]?.threadId, ThreadId.make(holder));
           }
-          // A newer probe in flight still prevents publication of older tuning inputs.
-          if (second) assert.equal(directSeats, localSeats);
+          // A pending probe withholds tuning, but the last known machine limit still counts.
+          assert.equal(directSeats, localSeats! + 9);
         }).pipe(Effect.provide(layer));
       }),
   );
@@ -2537,7 +2895,7 @@ describe("RepoConcurrencyAdmission.check", () => {
   );
 
   it.effect(
-    "takes the tuned cap and gives the tuner the free check slots of here and answering peers",
+    "takes the tuned cap but samples free check slots only when every linked peer answers with a valid reading",
     () =>
       Effect.gen(function* () {
         const implementation = {
@@ -2555,7 +2913,7 @@ describe("RepoConcurrencyAdmission.check", () => {
             stepIfDue: (input) => Effect.sync(() => (stepInputs.push(input), cap)),
             published: Effect.die("not read by admission"),
           });
-        const admissionWith = (cap: number) =>
+        const admissionWith = (cap: number, secondPeerOnline: boolean) =>
           RepoConcurrencyAdmission.layerLive().pipe(
             Layer.provide(tuner(cap)),
             Layer.provide(
@@ -2577,9 +2935,13 @@ describe("RepoConcurrencyAdmission.check", () => {
                           repoCapDecisionByRepo: { [REPO_IDENTITY.canonicalKey]: decision },
                         },
                       })
-                    : Effect.fail(
-                        new OrchestratorMcpFailure({ code: "unreachable", message: "offline" }),
-                      ),
+                    : secondPeerOnline
+                      ? Effect.succeedSome({
+                          capacity: { activeImplementationThreadsByRepo: {}, freeCheckSlots: 0 },
+                        })
+                      : Effect.fail(
+                          new OrchestratorMcpFailure({ code: "unreachable", message: "offline" }),
+                        ),
               }),
             ),
           );
@@ -2588,8 +2950,8 @@ describe("RepoConcurrencyAdmission.check", () => {
           return yield* admission.check({ projectId: TARGET_PROJECT_ID });
         }).pipe(withIsolatedMachineChecks);
 
-        const atDefault = yield* checkTarget.pipe(Effect.provide(admissionWith(4)));
-        const tuned = yield* checkTarget.pipe(Effect.provide(admissionWith(5)));
+        const atDefault = yield* checkTarget.pipe(Effect.provide(admissionWith(4, true)));
+        const tuned = yield* checkTarget.pipe(Effect.provide(admissionWith(5, false)));
 
         assert.isFalse(atDefault.allowed);
         assert.isTrue(tuned.allowed);
@@ -2597,7 +2959,7 @@ describe("RepoConcurrencyAdmission.check", () => {
         // Two local landing slots and three slots on the answering peer.
         assert.deepStrictEqual(
           stepInputs.map((input) => input.fleetFreeCheckSlots),
-          [5, 5],
+          [5],
         );
         assert.deepStrictEqual(stepInputs[0]?.peerDays, [yesterday]);
         assert.deepStrictEqual(stepInputs[0]?.peerDecisions, [decision]);
@@ -4920,6 +5282,39 @@ describe("RepoConcurrencyAdmission.peerSlotsForKeys", () => {
 });
 
 describe("RepoConcurrencyAdmission.seatShares", () => {
+  it.effect("skips a stale seat-share probe after the link has been removed", () =>
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      let linked = true;
+      let calls = 0;
+      const layer = makeAdmissionLayer({
+        onPeerList: () =>
+          linked
+            ? Deferred.succeed(started, undefined).pipe(
+                Effect.andThen(Deferred.await(release)),
+                Effect.as([makeLink(PEER_B_ID)]),
+              )
+            : Effect.succeed([]),
+        onPeerCall: () =>
+          Effect.sync(() => {
+            calls++;
+            return {};
+          }),
+      });
+      yield* Effect.gen(function* () {
+        const admission = yield* RepoConcurrencyAdmission.RepoConcurrencyAdmission;
+        const first = yield* admission.seatShares!.pipe(Effect.forkChild);
+        yield* Deferred.await(started);
+        linked = false;
+        yield* admission.seatShares!;
+        yield* Deferred.succeed(release, undefined);
+        yield* Fiber.join(first);
+        assert.equal(calls, 0);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
   it.effect("reads each machine's taken seats over its own seat limit and journals nothing", () =>
     Effect.gen(function* () {
       const layer = makeAdmissionLayer({

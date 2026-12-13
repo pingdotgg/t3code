@@ -197,11 +197,14 @@ const refusedByPeer = (text: string): OrchestratorMcpFailure => {
 };
 
 /** A peer link problem, as the agent that asked hears it. */
-const fromLinkError = (error: PeerLinkError) =>
+const fromLinkError = (error: PeerLinkError, tool: string) =>
   new OrchestratorMcpFailure({
     code:
       error.reason === "unknown_link"
-        ? "invalid_request"
+        ? // A missing link revokes access to cached capacity, even if it was just listed.
+          tool === "orchestrator_capabilities"
+          ? "capability_denied"
+          : "invalid_request"
         : error.reason === "expired" || error.reason === "incompatible"
           ? "capability_denied"
           : isPeerOfflineLinkError(error)
@@ -788,7 +791,9 @@ const make = Effect.gen(function* () {
    * own the span and record the outcome on the link.
    */
   const request = Effect.fnUntraced(function* (input: PeerCallInput<Schema.Decoder<unknown>>) {
-    const resolved = yield* links.resolve(input.environmentId).pipe(Effect.mapError(fromLinkError));
+    const resolved = yield* links
+      .resolve(input.environmentId)
+      .pipe(Effect.mapError((error) => fromLinkError(error, input.tool)));
     const peer: Peer = {
       link: resolved.link,
       environmentId: input.environmentId,

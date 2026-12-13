@@ -13974,6 +13974,11 @@ describe("OrchestratorMcpService capacity and automatic placement", () => {
           client: { sessionId: "peer", label: "Peer", linked: true, access: "full-access" },
         });
         assert.isUndefined(forwarded.capacity?.parkedImplementationSlots);
+        assert.isString(result.capacity?.bootId);
+        assert.equal(
+          (yield* encodeCapabilities(forwarded)).capacity?.bootId,
+          result.capacity?.bootId,
+        );
       }).pipe(
         Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))),
         withIsolatedMachineChecks,

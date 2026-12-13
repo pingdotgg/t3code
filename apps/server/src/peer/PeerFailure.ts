@@ -22,7 +22,7 @@ interface PeerFailurePolicy {
 
 const refused = {
   postDispatchOutcomeUnknown: false,
-  preserveLastCapacityObservation: false,
+  preserveLastCapacityObservation: true,
   impliesProtocolSkew: false,
   retryableInWorkflow: false,
   delegatedRelaunch: "never",
@@ -33,7 +33,6 @@ const retryableRefusal = { ...refused, retryableInWorkflow: true } as const;
 
 const unavailable = {
   ...retryableRefusal,
-  preserveLastCapacityObservation: true,
   delegatedRelaunch: "transient",
   linkHealthClass: "unavailable",
 } as const;
@@ -46,7 +45,7 @@ const unreadable = {
 } as const;
 
 const peerFailurePolicies = {
-  capability_denied: refused,
+  capability_denied: { ...refused, preserveLastCapacityObservation: false },
   parent_not_active: retryableRefusal,
   provider_unavailable: retryableRefusal,
   restricted_review_unsupported: retryableRefusal,

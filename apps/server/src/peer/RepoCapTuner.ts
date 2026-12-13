@@ -7,7 +7,9 @@ import {
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -53,7 +55,7 @@ export interface RepoCapStepInput {
   readonly peerDays: ReadonlyArray<LandingDayWait>;
   /** Linked machines' latest cap decisions for this repository. */
   readonly peerDecisions: ReadonlyArray<RepoCapTuning.RepoCapDecision>;
-  /** Free check slots here plus on every peer that answered, sampled toward today's minimum. */
+  /** One complete sample of free check slots here and on all linked peers. */
   readonly fleetFreeCheckSlots: number;
 }
 
@@ -61,6 +63,7 @@ export interface RepoCapPublication {
   readonly repoImplementationCapByRepo: Readonly<Record<string, number>>;
   readonly repoCapDecisionByRepo: Readonly<Record<string, RepoCapTuning.RepoCapDecision>>;
   readonly landingWaitForTurnByRepo: Readonly<Record<string, LandingDayWait>>;
+  readonly unavailableLandingWaitRepos?: ReadonlyArray<string>;
 }
 
 /**
@@ -120,11 +123,12 @@ const make = Effect.gen(function* () {
     ),
   );
   const repos = new Map<string, RepoCapEntry>(Object.entries(loaded));
-  const workspaceRoots = new Map<string, string>();
-  const waitCache = new Map<
-    string,
-    { readonly date: string; readonly wait: Effect.Effect<LandingDayWait> }
-  >();
+  interface Workspace {
+    root: string;
+    readonly keys: Set<string>;
+    cached?: { readonly date: string; readonly wait: Effect.Effect<LandingDayWait | undefined> };
+  }
+  const workspaces = new Map<string, Workspace>();
 
   const persist = Effect.fn("RepoCapTuner.persist")(function* () {
     yield* writeFileStringAtomically({
@@ -182,25 +186,25 @@ const make = Effect.gen(function* () {
     return { date, ...day.waitForTurnCounts } satisfies LandingDayWait;
   });
 
-  // Landing records change at most by appends; yesterday's numbers are read once per repository a day.
+  // Share each read, but only a successful read can stand for the whole day.
   const localWait = Effect.fn("RepoCapTuner.localWait")(function* (
-    primaryKey: string,
+    workspace: Workspace,
     yesterday: string,
   ) {
-    const workspaceRoot = workspaceRoots.get(primaryKey);
-    if (workspaceRoot === undefined) return noWait(yesterday);
-    const cached = waitCache.get(primaryKey);
-    if (cached !== undefined && cached.date === yesterday) return yield* cached.wait;
-    const wait = yield* Effect.cached(
-      readLocalWait(workspaceRoot, yesterday).pipe(
-        Effect.catch(() =>
-          Effect.logDebug("Could not read local landing records for cap tuning.").pipe(
-            Effect.as(noWait(yesterday)),
+    if (workspace.cached?.date === yesterday) return yield* workspace.cached.wait;
+    const wait = yield* Effect.cachedWithTTL(
+      Effect.suspend(() => readLocalWait(workspace.root, yesterday)).pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning("Could not read local landing records for cap tuning.").pipe(
+            Effect.annotateLogs({ cause: cause._tag }),
+            Effect.as(undefined),
           ),
         ),
       ),
+      (exit) =>
+        Exit.isSuccess(exit) && exit.value !== undefined ? Duration.infinity : Duration.zero,
     );
-    waitCache.set(primaryKey, { date: yesterday, wait });
+    workspace.cached = { date: yesterday, wait };
     return yield* wait;
   });
 
@@ -214,7 +218,14 @@ const make = Effect.gen(function* () {
     function* (input) {
       const primary = input.targetKeys[0];
       if (primary === undefined) return effectiveCap(undefined);
-      workspaceRoots.set(primary, input.workspaceRoot);
+      let workspace = workspaces.get(primary);
+      if (workspace) {
+        workspace.root = input.workspaceRoot;
+      } else {
+        workspace = { root: input.workspaceRoot, keys: new Set(repos.get(primary)?.keys) };
+        workspaces.set(primary, workspace);
+      }
+      for (const key of input.targetKeys) workspace.keys.add(key);
       const { today, yesterday } = yield* utcDates;
       const caughtUp = RepoCapTuning.adoptFleetDecision(
         entryFor(input.targetKeys),
@@ -224,7 +235,8 @@ const make = Effect.gen(function* () {
       const local =
         caughtUp.decidedDate !== null && caughtUp.decidedDate >= yesterday
           ? noWait(yesterday)
-          : yield* localWait(primary, yesterday);
+          : yield* localWait(workspace, yesterday);
+      if (local === undefined) return yield* capFor(input.targetKeys);
       const sample = Math.max(0, Math.floor(input.fleetFreeCheckSlots));
       return yield* lock.withPermits(1)(
         Effect.gen(function* () {
@@ -282,6 +294,7 @@ const make = Effect.gen(function* () {
     const repoImplementationCapByRepo: Record<string, number> = {};
     const repoCapDecisionByRepo: Record<string, RepoCapTuning.RepoCapDecision> = {};
     const landingWaitForTurnByRepo: Record<string, LandingDayWait> = {};
+    const unavailableLandingWaitRepos: string[] = [];
     for (const entry of repos.values()) {
       for (const key of entry.keys) {
         repoImplementationCapByRepo[key] = effectiveCap(entry);
@@ -293,12 +306,19 @@ const make = Effect.gen(function* () {
         }
       }
     }
-    for (const primary of workspaceRoots.keys()) {
-      const wait = yield* localWait(primary, yesterday);
-      const keys = repos.get(primary)?.keys ?? [primary];
-      for (const key of keys) landingWaitForTurnByRepo[key] = wait;
+    for (const workspace of workspaces.values()) {
+      const wait = yield* localWait(workspace, yesterday);
+      for (const key of workspace.keys) {
+        if (wait === undefined) unavailableLandingWaitRepos.push(key);
+        else landingWaitForTurnByRepo[key] = wait;
+      }
     }
-    return { repoImplementationCapByRepo, repoCapDecisionByRepo, landingWaitForTurnByRepo };
+    return {
+      repoImplementationCapByRepo,
+      repoCapDecisionByRepo,
+      landingWaitForTurnByRepo,
+      ...(unavailableLandingWaitRepos.length > 0 && { unavailableLandingWaitRepos }),
+    };
   }).pipe(Effect.withSpan("RepoCapTuner.published"));
 
   return RepoCapTuner.of({ capFor, stepIfDue, published });

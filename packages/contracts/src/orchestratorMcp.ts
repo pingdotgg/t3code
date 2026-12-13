@@ -1333,6 +1333,7 @@ export type OrchestratorMcpImplementationSlotHolder =
   typeof OrchestratorMcpImplementationSlotHolder.Type;
 
 export const OrchestratorMcpMachineCapacity = Schema.Struct({
+  bootId: Schema.optionalKey(TrimmedNonEmptyString),
   loadAverage1m: Schema.Finite,
   cpuCores: NonNegativeInt,
   loadPerCore: Schema.Finite,
@@ -1383,6 +1384,8 @@ export const OrchestratorMcpMachineCapacity = Schema.Struct({
   repoCapDecisionByRepo: Schema.optional(
     Schema.Record(Schema.String, Schema.Struct({ cap: PositiveInt, decidedDate: Schema.String })),
   ),
+  /** A failed read must stay distinct from a repository with no landings here. */
+  unavailableLandingWaitRepos: Schema.optionalKey(Schema.Array(Schema.String)),
   /** Yesterday's (UTC) local landing-turn waits per repository key as threshold counts, which pool exactly across machines. */
   landingWaitForTurnByRepo: Schema.optional(
     Schema.Record(

@@ -164,6 +164,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as AccountRouting from "../orchestration-v2/AccountRouting.ts";
 import {
   acceptedLinkedSeat,
@@ -4643,6 +4644,7 @@ const make = Effect.gen(function* () {
           : {}),
         capacity: {
           ...capacity,
+          bootId: ServerEnvironment.bootId,
           ...(scope.client?.linked !== true &&
           Option.isSome(repoConcurrencyAdmission) &&
           repoConcurrencyAdmission.value.parkedImplementationSlots

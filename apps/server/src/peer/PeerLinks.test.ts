@@ -1006,8 +1006,11 @@ it.effect("a linked peer that is renamed shows its new name", () =>
       const stored = yield* a.links.get(box.environmentId);
       expect(Option.map(stored, (link) => link.label)).toEqual(Option.some("Box Mini"));
 
-      yield* Ref.set(b.descriptor, descriptorOf(box.environmentId, "Box Studio"));
-      expect((yield* a.links.list).map((link) => link.label)).toEqual(["Box Studio"]);
+      yield* Ref.set(b.descriptor, {
+        ...descriptorOf(box.environmentId, "Box Studio"),
+        bootId: "new-boot",
+      });
+      expect(yield* a.links.list).toMatchObject([{ label: "Box Studio", bootId: "new-boot" }]);
       const storedAfterList = yield* a.links.get(box.environmentId);
       expect(Option.map(storedAfterList, (link) => link.label)).toEqual(Option.some("Box Studio"));
     }),

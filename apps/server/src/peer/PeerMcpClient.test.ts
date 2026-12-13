@@ -486,6 +486,12 @@ it.effect("tells a peer without a tool, such as an older version, from a failed 
       ).toBeNull();
       const missing = yield* Effect.flip(client.call(request("t3_from_a_newer_version")));
       expect(missing.code).toBe("invalid_request");
+      yield* links.unlink(box.environmentId);
+      const unlinked = yield* Effect.flip(
+        client.callIfAvailable(request("orchestrator_capabilities")),
+      );
+      expect(unlinked.code).toBe("capability_denied");
+      expect((yield* Effect.flip(client.call(request("probe")))).code).toBe("invalid_request");
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

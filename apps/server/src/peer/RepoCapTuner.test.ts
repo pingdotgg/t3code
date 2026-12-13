@@ -1,10 +1,13 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import { GitCommandError } from "@t3tools/contracts/git";
 import { countWaitForTurn } from "@t3tools/shared/landingMetrics";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -42,16 +45,25 @@ const makeFixture = Effect.fn("RepoCapTunerTest.makeFixture")(function* (
     `${records.join("\n")}\n`,
   );
   const stateDir = path.join(baseDir, "home");
-  const gitCalls = { count: 0 };
+  const gitCalls = { count: 0, unavailable: false, beforeRead: Effect.void };
   // Each call builds a new service over the same state directory, as a server restart does.
   const start = Effect.fn("RepoCapTunerTest.start")(function* () {
     const context = yield* Layer.build(
       RepoCapTuner.layer.pipe(
         Layer.provide(
           Layer.mock(GitVcsDriver.GitVcsDriver)({
-            execute: () =>
-              Effect.sync(() => {
+            execute: ({ operation, cwd }) =>
+              Effect.gen(function* () {
                 gitCalls.count += 1;
+                yield* gitCalls.beforeRead;
+                if (gitCalls.unavailable) {
+                  return yield* new GitCommandError({
+                    operation,
+                    cwd,
+                    command: "git",
+                    detail: "unavailable",
+                  });
+                }
                 return {
                   exitCode: ChildProcessSpawner.ExitCode(0),
                   stdout: `${commonDir}\n`,
@@ -71,6 +83,87 @@ const makeFixture = Effect.fn("RepoCapTunerTest.makeFixture")(function* (
 });
 
 it.layer(NodeServices.layer)("RepoCapTuner", (it) => {
+  it.effect("publishes every alias when the first landing read fails", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fixture = yield* makeFixture([landingRecord("2026-11-20", 45)]);
+        const tuner = yield* fixture.start();
+        yield* TestClock.setTime(noon("2026-11-21"));
+        fixture.gitCalls.unavailable = true;
+        yield* tuner.stepIfDue({
+          targetKeys: KEYS,
+          workspaceRoot: "/work/repo",
+          peerDays: [],
+          peerDecisions: [],
+          fleetFreeCheckSlots: 4,
+        });
+        assert.deepEqual((yield* tuner.published).unavailableLandingWaitRepos, KEYS);
+        fixture.gitCalls.unavailable = false;
+        const recovered = yield* tuner.published;
+        for (const key of KEYS) assert.equal(recovered.landingWaitForTurnByRepo[key]?.count, 1);
+      }),
+    ),
+  );
+
+  it.effect("retries a failed landing read after the original caller was interrupted", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fixture = yield* makeFixture([landingRecord("2026-11-20", 45)]);
+        const tuner = yield* fixture.start();
+        yield* TestClock.setTime(noon("2026-11-21"));
+        const started = yield* Deferred.make<void>();
+        fixture.gitCalls.beforeRead = Deferred.succeed(started, undefined).pipe(
+          Effect.andThen(Effect.never),
+        );
+        const input = {
+          targetKeys: KEYS,
+          workspaceRoot: "/work/repo",
+          peerDays: [],
+          peerDecisions: [],
+          fleetFreeCheckSlots: 4,
+        };
+        const first = yield* tuner.stepIfDue(input).pipe(Effect.forkChild);
+        yield* Deferred.await(started);
+        yield* Fiber.interrupt(first);
+        fixture.gitCalls.beforeRead = Effect.void;
+        fixture.gitCalls.unavailable = true;
+        assert.equal(yield* tuner.stepIfDue(input), 4);
+        fixture.gitCalls.unavailable = false;
+        assert.equal(yield* tuner.stepIfDue(input), 3);
+        assert.equal(fixture.gitCalls.count, 3);
+      }),
+    ),
+  );
+
+  it.effect("keeps yesterday undecided until local landing records are readable", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fixture = yield* makeFixture([landingRecord("2026-11-20", 45)]);
+        const tuner = yield* fixture.start();
+        const input = {
+          targetKeys: KEYS,
+          workspaceRoot: "/work/repo",
+          peerDays: [],
+          peerDecisions: [],
+          fleetFreeCheckSlots: 4,
+        };
+        yield* TestClock.setTime(noon("2026-11-20"));
+        yield* tuner.stepIfDue(input);
+        yield* TestClock.setTime(noon("2026-11-21"));
+        fixture.gitCalls.unavailable = true;
+        const fastPeer = { date: "2026-11-20", ...countWaitForTurn([MINUTE]) };
+        assert.equal(yield* tuner.stepIfDue({ ...input, peerDays: [fastPeer] }), 4);
+        const partial = yield* tuner.published;
+        assert.deepEqual(partial.unavailableLandingWaitRepos, KEYS);
+        assert.isUndefined(partial.landingWaitForTurnByRepo[KEYS[0]!]);
+        assert.equal(partial.repoCapDecisionByRepo[KEYS[0]!]?.decidedDate, "2026-11-19");
+        fixture.gitCalls.unavailable = false;
+        assert.equal(yield* tuner.stepIfDue(input), 3);
+        assert.equal((yield* tuner.published).landingWaitForTurnByRepo[KEYS[0]!]?.count, 1);
+      }),
+    ),
+  );
+
   it.effect("replays a week of landings with daily decisions kept across a restart", () =>
     Effect.scoped(
       Effect.gen(function* () {

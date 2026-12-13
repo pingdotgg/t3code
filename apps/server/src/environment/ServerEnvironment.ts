@@ -27,6 +27,9 @@ import { isSpeechPlatformSupported } from "../speech/platform.ts";
 import { resolveServerEnvironmentLabel } from "./ServerEnvironmentLabel.ts";
 import { detectServerEnvironmentMachineKind } from "./ServerEnvironmentMachine.ts";
 
+// Descriptor requests and MCP calls can use different service layers in the same process.
+export const bootId = SecureRandom.uuidV4Unsafe();
+
 export class ServerEnvironmentIdPersistenceError extends Schema.TaggedError<ServerEnvironmentIdPersistenceError>()(
   "ServerEnvironmentIdPersistenceError",
   {
@@ -207,6 +210,7 @@ export const make = Effect.gen(function* () {
   const databaseMigration = databaseMigrationHead(serverConfig.dbPath);
   const descriptor: ExecutionEnvironmentDescriptor = {
     environmentId,
+    bootId,
     label,
     platform: {
       os: platformOs(hostPlatform),

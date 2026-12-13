@@ -791,7 +791,11 @@ const make = Effect.gen(function* () {
     const { peer } = answered.value;
     yield* sawVersion(link.environmentId, peer.serverVersion);
     yield* renewOnContact(link.environmentId);
-    return { ...(yield* withLabel(link, peer.label)), status: "reachable" };
+    return {
+      ...(yield* withLabel(link, peer.label)),
+      status: "reachable",
+      ...(peer.bootId !== undefined && { bootId: peer.bootId }),
+    };
   });
   // In memory: what this version could not read, so a restart, usually onto another version,
   // forgets it, and the next unreadable answer records it again.

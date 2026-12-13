@@ -344,6 +344,8 @@ export type EnvironmentStartingResponse = typeof EnvironmentStartingResponse.Typ
 
 export const ExecutionEnvironmentDescriptor = Schema.Struct({
   environmentId: EnvironmentId,
+  /** Changes with the server process, even when the persisted environment ID stays the same. */
+  bootId: Schema.optionalKey(TrimmedNonEmptyString),
   label: TrimmedNonEmptyString,
   platform: ExecutionEnvironmentPlatform,
   serverVersion: TrimmedNonEmptyString,
