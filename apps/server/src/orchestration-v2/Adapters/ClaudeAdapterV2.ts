@@ -7547,8 +7547,32 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             else reports.set(nativeThreadId, kept);
             return [taken, { userTurns: current.userTurns, reports }] as const;
           });
-        const clearWakeReports = (nativeThreadId: string, answeredRunId?: string) =>
-          takeWakeReports(nativeThreadId, answeredRunId).pipe(Effect.asVoid);
+        const clearWakeReports = (nativeThreadId: string) =>
+          takeWakeReports(nativeThreadId).pipe(Effect.asVoid);
+        // A task result that a user's turn took, or dropped as another turn's, answered the reports
+        // that name no run. It answered a report that names a run only when it names that run or,
+        // when it names none, when a wake's offer left that report. Any other such report stays
+        // for the wake Claude starts for it.
+        const clearAnsweredWakeReports = Effect.fnUntraced(function* (
+          nativeThreadId: string,
+          result: SDKMessage,
+        ) {
+          const answeredRunId = claudeAnsweredRunId(result);
+          if (answeredRunId !== undefined) {
+            yield* takeWakeReports(nativeThreadId, answeredRunId);
+            return;
+          }
+          yield* forgetOfferedWakeReports(nativeThreadId, result);
+          yield* Ref.update(wakeReportsByNativeThread, ({ userTurns, reports }) => {
+            const held = reports.get(nativeThreadId);
+            if (held === undefined) return { userTurns, reports };
+            const kept = new Map([...held].filter(([, entry]) => entry.nativeRunId !== undefined));
+            const updated = new Map(reports);
+            if (kept.size === 0) updated.delete(nativeThreadId);
+            else updated.set(nativeThreadId, kept);
+            return { userTurns, reports: updated };
+          });
+        });
         // Empty roster levels can precede notifications; retain tasks for wake attribution.
         const lastKnownOpaqueTasks = yield* Ref.make(
           new Map<string, OrchestrationV2PendingBackgroundTask>(),
@@ -14454,7 +14478,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             isClaudeTaskNotificationOriginResult(message) &&
             !isClaudeProviderContinuationTurn(context.input)
           ) {
-            yield* clearWakeReports(liveQuery.nativeThreadId, message.origin.runId);
+            yield* clearAnsweredWakeReports(liveQuery.nativeThreadId, message);
             yield* Effect.logInfo("orchestration-v2.claude-task-notification-result-accepted", {
               providerTurnId: context.providerTurnId,
               num_turns: message.num_turns,
@@ -14918,7 +14942,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             }
             // Foreign output already streamed; exclude its result so only the prompt's own echoing result settles the turn.
             if (isClaudeTaskNotificationOriginResult(message)) {
-              yield* clearWakeReports(liveQuery.nativeThreadId, message.origin.runId);
+              yield* clearAnsweredWakeReports(liveQuery.nativeThreadId, message);
             }
             yield* Effect.logInfo("orchestration-v2.claude-result-for-other-turn", {
               providerTurnId: context.providerTurnId,
