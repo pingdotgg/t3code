@@ -2347,11 +2347,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   ) {
     const fetchCwd =
       path.basename(gitCommonDir) === ".git" ? path.dirname(gitCommonDir) : gitCommonDir;
-    const fetchArgs = (mode: "--dry-run" | "--quiet") => [
+    const fetchArgs = (...mode: Array<"--dry-run" | "--porcelain" | "--quiet">) => [
       "--git-dir",
       gitCommonDir,
       "fetch",
-      mode,
+      ...mode,
       "--no-tags",
       // FETCH_HEAD is written without a lock; overlapping a user's `git pull` makes that pull fail.
       "--no-write-fetch-head",
@@ -2384,14 +2384,41 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             ...privateObjectDirectoryEnv(writableObjects, objectsPath, objectDirectories),
           },
         });
-        const { stderr } = yield* executeGit(
+        const porcelain = yield* gitAtLeast(fetchCwd, 41);
+        const { stdout, stderr } = yield* executeGit(
           "GitVcsDriver.fetchRemoteForStatus.download",
           fetchCwd,
-          fetchArgs("--dry-run"),
+          porcelain ? fetchArgs("--dry-run", "--porcelain") : fetchArgs("--dry-run"),
           options(privateObjects),
         );
         yield* adoptPrivateObjects(privateObjects, objectsPath);
-        // A dry run names each ref it would move on stderr and is silent when none would.
+        // Runs even when moving refs fails: some may have moved. A repository nobody has listed
+        // refs for has no snapshot to replace, so it takes no snapshot cache slot.
+        const invalidateRefs = Effect.suspend(() =>
+          listRefsEpochByCommonDir.has(gitCommonDir)
+            ? invalidateListRefsSnapshots(gitCommonDir, currentListRefsGeneration(gitCommonDir))
+            : Effect.sync(() => bumpListRefsGeneration(gitCommonDir)),
+        );
+        if (porcelain) {
+          // Each line is `<flag> <old> <new> <ref>` with full ids, and every new id is now in the
+          // repository. Moving the refs here, not in a second fetch, holds even when the remote
+          // has moved on since: a busy remote would otherwise fail that fetch on every poll.
+          const updates = stdout.split("\n").flatMap((line) => {
+            const [oldId, newId, ref] = line.slice(2).split(" ");
+            return ref === undefined || line[0] === "!" || line[0] === "="
+              ? []
+              : [`update ${ref} ${newId} ${oldId}\n`];
+          });
+          if (updates.length === 0) return sshEnv;
+          yield* executeGit(
+            "GitVcsDriver.fetchRemoteForStatus",
+            fetchCwd,
+            ["--git-dir", gitCommonDir, "update-ref", "-m", "fetch: background status", "--stdin"],
+            { stdin: updates.join("") },
+          ).pipe(Effect.ensuring(invalidateRefs));
+          return sshEnv;
+        }
+        // Before Git 2.41 a dry run names each ref it would move on stderr only, abbreviated.
         if (stderr.trim() === "") return sshEnv;
         // This fetch may only move refs to objects the repository now holds. If the remote moved
         // on since the dry run it would download, so it gets an object directory where `pack` is
@@ -2405,17 +2432,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           fetchCwd,
           ["-c", "fetch.unpackLimit=1", ...fetchArgs("--quiet")],
           options(sealedObjects),
-        ).pipe(
-          // A fetch may have moved some refs before returning an error. A repository nobody has
-          // listed refs for has no snapshot to replace, so it takes no snapshot cache slot.
-          Effect.ensuring(
-            Effect.suspend(() =>
-              listRefsEpochByCommonDir.has(gitCommonDir)
-                ? invalidateListRefsSnapshots(gitCommonDir, currentListRefsGeneration(gitCommonDir))
-                : Effect.sync(() => bumpListRefsGeneration(gitCommonDir)),
-            ),
-          ),
-        );
+        ).pipe(Effect.ensuring(invalidateRefs));
         return sshEnv;
       }),
       (privateObjects) =>
