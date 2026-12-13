@@ -212,6 +212,42 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
         }),
     );
 
+    it.effect.skipIf(!symlinksSupported)(
+      "shares the POSIX lock until a legacy database retires and keeps its empty links out of the next database",
+      () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const homePath = yield* makeTempDir("t3code-codex-shared-");
+          const shadowHomePath = yield* makeTempDir("t3code-codex-shadow-");
+          const layout = yield* resolveCodexHomeLayout(
+            decodeCodexSettings({ homePath, shadowHomePath }),
+          );
+          const setup = materializeCodexShadowHome(layout).pipe(
+            Effect.provideService(HostProcess.Platform, "linux"),
+          );
+          const shared = path.join(homePath, "logs_1.sqlite");
+          const shadow = path.join(shadowHomePath, "logs_1.sqlite");
+          const lock = ".sqlite-maintenance.lock";
+          yield* fs.writeFileString(shared, "retired");
+          yield* fs.symlink(shared, shadow);
+          yield* setup;
+          expect(yield* fs.readLink(path.join(shadowHomePath, lock))).toBe(
+            path.join(homePath, lock),
+          );
+
+          yield* fs.remove(shared);
+          yield* fs.symlink(shared + "-wal", shadow + "-wal");
+          yield* setup;
+          using local = new NodeSqlite.DatabaseSync(shadow);
+          local.exec("PRAGMA journal_mode=WAL; CREATE TABLE logs (id INTEGER)");
+          yield* setup;
+          expect((yield* fs.lstat(shadow)).type).toBe("File");
+          expect((yield* fs.lstat(shadow + "-wal")).type).toBe("File");
+          expect(yield* fs.exists(shared)).toBe(false);
+        }),
+    );
+
     it.effect("preserves a rollback journal when the shadow database is missing", () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;

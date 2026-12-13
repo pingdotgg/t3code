@@ -249,65 +249,113 @@ function isSingleFile(info: FileSystem.File.Info): boolean {
   return info.type === "File" && Option.getOrElse(info.nlink, () => 1n) === 1n;
 }
 
+type SqliteLocation = "local" | "shared" | "dangling";
+
 const checkSqliteFiles = Effect.fn("CodexHomeLayout.checkSqliteFiles")(function* (
   homes: ShadowHomes,
   entries: ReadonlyArray<string>,
   sharedDirectory: string,
+  shadowDirectory: string,
+  sharedEntries: ReadonlyArray<string> | undefined,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const windows = yield* HostProcess.isWindows;
-  const databases = new Map<string, boolean>();
-  const sidecars = [];
+  const files = new Map<string, SqliteLocation>();
+  const conflict = (entryName: string, cause?: PlatformError.PlatformError) =>
+    new CodexShadowHomeSqliteConflictError({ ...homes, entryName, cause });
+  const inspect = <A>(name: string, read: Effect.Effect<A, PlatformError.PlatformError>) =>
+    read.pipe(Effect.mapError((cause) => conflict(name, cause)));
+  // SQLite can remove a sidecar between any two reads.
+  const stat = (file: string) =>
+    inspect(
+      path.basename(file),
+      fs.lstat(file).pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined)),
+    );
   for (const entryName of entries) {
-    const database = SQLITE_ENTRY.exec(entryName)?.[1];
-    if (!database && entryName !== SQLITE_BACKUPS && entryName !== SQLITE_LOCK) continue;
-    const conflict = (cause?: PlatformError.PlatformError) =>
-      new CodexShadowHomeSqliteConflictError({ ...homes, entryName, cause });
-    // SQLite can remove a sidecar between any two reads.
-    const inspect = <A>(read: Effect.Effect<A, PlatformError.PlatformError>) =>
-      read.pipe(
-        Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined),
-        Effect.mapError(conflict),
-      );
-    const entryPath = path.join(homes.effectiveHomePath, entryName);
-    let info = yield* inspect(fs.lstat(entryPath));
+    const name = windows ? entryName.toLowerCase() : entryName;
+    if (!SQLITE_ENTRY.test(name) && name !== SQLITE_BACKUPS && name !== SQLITE_LOCK) continue;
+    const entryPath = path.join(shadowDirectory, entryName);
+    let info = yield* stat(entryPath);
     if (!info) continue;
-    if (!database) {
-      // Old overlays also linked backups and maintenance locks. Never unlink a live lock.
-      if (entryName === SQLITE_BACKUPS ? info.type !== "Directory" : !isSingleFile(info)) {
-        return yield* conflict();
-      }
+    if (name === SQLITE_BACKUPS) {
+      // Codex moves damaged databases into this directory during recovery.
+      if (info.type !== "Directory") return yield* conflict(entryName);
       continue;
     }
     const linked = info.type === "SymbolicLink";
     if (linked) {
-      // POSIX SQLite resolves the database link before opening its logs. Windows uses
-      // the supplied path, so even a lone legacy database link can split the WAL.
-      if (windows) return yield* conflict();
-      let target = yield* inspect(fs.realPath(entryPath));
-      if (!target && entryName !== database) {
-        // A checkpoint can leave a dangling sidecar link. Check where it would reappear.
-        const link = yield* inspect(fs.readLink(entryPath));
-        if (!link) continue;
-        const destination = path.resolve(homes.effectiveHomePath, link);
-        const parent = yield* inspect(fs.realPath(path.dirname(destination)));
-        if (parent) target = path.join(parent, path.basename(destination));
+      // Windows derives logs from the supplied path even if the database is a link.
+      if (windows) return yield* conflict(entryName);
+      const link = yield* inspect(entryName, fs.readLink(entryPath));
+      const parent = path.dirname(link);
+      const directory = yield* inspect(
+        entryName,
+        fs.realPath(path.isAbsolute(link) ? parent : `${shadowDirectory}${path.sep}${parent}`),
+      );
+      if (directory !== sharedDirectory || path.basename(link) !== entryName) {
+        return yield* conflict(entryName);
       }
-      if (target !== path.join(sharedDirectory, entryName)) return yield* conflict();
-      info = yield* inspect(fs.lstat(target));
-      if (!info && entryName === database) return yield* conflict();
+      info = yield* stat(path.join(sharedDirectory, entryName));
     }
-    if (info && !isSingleFile(info)) {
-      return yield* conflict();
-    }
-    const key = windows ? database.toLowerCase() : database;
-    if (entryName === database) databases.set(key, linked);
-    else sidecars.push({ entryName, key, linked });
+    if (info && !isSingleFile(info)) return yield* conflict(entryName);
+    files.set(name, !info ? "dangling" : linked ? "shared" : "local");
   }
-  for (const { entryName, key, linked } of sidecars) {
-    if (databases.get(key) !== linked) {
-      return yield* new CodexShadowHomeSqliteConflictError({ ...homes, entryName });
+
+  const retired = [];
+  let sharesDatabase = false;
+  for (const [name, location] of files) {
+    const database = SQLITE_ENTRY.exec(name)?.[1];
+    if (!database) continue;
+    const base = files.get(database);
+    if (!base || base === "dangling") {
+      // A missing database with a surviving log may still have committed work.
+      if (
+        !sharedEntries ||
+        location !== "dangling" ||
+        sharedEntries.some((entry) => SQLITE_ENTRY.exec(entry)?.[1] === database)
+      ) {
+        return yield* conflict(name);
+      }
+      retired.push(name);
+    } else if (base === "shared") {
+      if (location === "local") return yield* conflict(name);
+      sharesDatabase = true;
+    } else if (location !== "local") {
+      return yield* conflict(name);
+    }
+  }
+
+  // Linked POSIX databases need one maintenance lock even when the homes also have private databases.
+  const lock = files.get(SQLITE_LOCK);
+  // Keep a matching lock link after the last shared database retires. It may still be held.
+  if (sharesDatabase && lock === "local") return yield* conflict(SQLITE_LOCK);
+  if (sharesDatabase && !lock) {
+    if (!sharedEntries) return yield* conflict(SQLITE_LOCK);
+    const info = yield* stat(path.join(sharedDirectory, SQLITE_LOCK));
+    if (info && !isSingleFile(info)) return yield* conflict(SQLITE_LOCK);
+    yield* createSharedLink({ ...homes, fileSystem: fs, entryName: SQLITE_LOCK });
+  }
+
+  if (retired[0] !== undefined) {
+    // Preserve empty legacy links outside the active namespace. Even a dangling WAL link
+    // can prevent SQLite opening a new private database with that name.
+    const saved = yield* inspect(
+      retired[0],
+      fs.makeTempDirectory({
+        directory: shadowDirectory,
+        prefix: ".t3-retired-sqlite-",
+      }),
+    );
+    for (const name of retired) {
+      const entry = path.join(shadowDirectory, name);
+      if (
+        (yield* stat(entry))?.type !== "SymbolicLink" ||
+        (yield* stat(path.join(sharedDirectory, name)))
+      ) {
+        return yield* conflict(name);
+      }
+      yield* inspect(name, fs.rename(entry, path.join(saved, name)));
     }
   }
 });
@@ -341,7 +389,7 @@ const removePrivateSymlink = Effect.fn("CodexHomeLayout.removePrivateSymlink")(f
   }
 });
 
-const ensureSymlink = Effect.fn("CodexHomeLayout.ensureSymlink")(function* (input: {
+const createSharedLink = Effect.fn("CodexHomeLayout.createSharedLink")(function* (input: {
   readonly fileSystem: FileSystem.FileSystem;
   readonly sharedHomePath: string;
   readonly effectiveHomePath: string;
@@ -350,12 +398,7 @@ const ensureSymlink = Effect.fn("CodexHomeLayout.ensureSymlink")(function* (inpu
   const path = yield* Path.Path;
   const target = path.join(input.sharedHomePath, input.entryName);
   const link = path.join(input.effectiveHomePath, input.entryName);
-  const state = yield* readLinkState({
-    ...input,
-    linkPath: link,
-  });
-
-  const createLink = input.fileSystem.symlink(target, link).pipe(
+  yield* input.fileSystem.symlink(target, link).pipe(
     // A terminal and a provider check can initialize the same account concurrently.
     Effect.catchReason("PlatformError", "AlreadyExists", (_reason, error) =>
       input.fileSystem
@@ -375,6 +418,23 @@ const ensureSymlink = Effect.fn("CodexHomeLayout.ensureSymlink")(function* (inpu
         }),
     }),
   );
+});
+
+const ensureSymlink = Effect.fn("CodexHomeLayout.ensureSymlink")(function* (input: {
+  readonly fileSystem: FileSystem.FileSystem;
+  readonly sharedHomePath: string;
+  readonly effectiveHomePath: string;
+  readonly entryName: string;
+}): Effect.fn.Return<void, CodexShadowHomeError, Path.Path> {
+  const path = yield* Path.Path;
+  const target = path.join(input.sharedHomePath, input.entryName);
+  const link = path.join(input.effectiveHomePath, input.entryName);
+  const state = yield* readLinkState({
+    ...input,
+    linkPath: link,
+  });
+
+  const createLink = createSharedLink(input);
 
   if (state._tag === "NotSymlink") {
     if (!REPLACEABLE_SHARED_RUNTIME_ENTRIES.has(input.entryName)) {
@@ -464,9 +524,10 @@ const inspectHome =
       ),
     );
 
-// A CLI account can outlive changes to its home. Recheck without changing links on each launch.
+// Only setup supplies the shared listing. Subsequent CLI launches check without changing links.
 export const checkCodexShadowHome = Effect.fn("checkCodexShadowHome")(function* (
   layout: CodexHomeLayout,
+  sharedEntries?: ReadonlyArray<string>,
 ) {
   const { sharedHomePath, effectiveHomePath } = layout;
   if (layout.mode !== "authOverlay" || !effectiveHomePath) return [];
@@ -488,7 +549,6 @@ export const checkCodexShadowHome = Effect.fn("checkCodexShadowHome")(function* 
   if (!path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(`..${path.sep}`)) {
     return yield* new CodexShadowHomePathConflictError(homes);
   }
-  yield* checkSqliteFiles(homes, shadowEntryNames, sharedDirectory);
   const authPath = path.join(effectiveHomePath, "auth.json");
   const auth = yield* inspect(
     "lstat",
@@ -505,6 +565,7 @@ export const checkCodexShadowHome = Effect.fn("checkCodexShadowHome")(function* 
     });
   }
 
+  yield* checkSqliteFiles(homes, shadowEntryNames, sharedDirectory, shadowDirectory, sharedEntries);
   return shadowEntryNames;
 });
 
@@ -539,23 +600,19 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
     { concurrency: "unbounded" },
   );
 
-  const [sharedEntryNames, shadowEntryNames] = yield* Effect.all(
-    [
-      inspect(
-        "readDirectory",
-        layout.sharedHomePath,
-        fileSystem.readDirectory(layout.sharedHomePath),
-      ),
-      checkCodexShadowHome(layout),
-    ],
-    { concurrency: "unbounded" },
+  const sharedEntryNames = yield* inspect(
+    "readDirectory",
+    layout.sharedHomePath,
+    fileSystem.readDirectory(layout.sharedHomePath),
   );
+  const shadowEntryNames = yield* checkCodexShadowHome(layout, sharedEntryNames);
 
+  const windows = yield* HostProcess.isWindows;
   const entries = new Set<string>(KNOWN_SHARED_DIRECTORIES);
   for (const entryName of sharedEntryNames) {
     if (
       !isPrivateEntryName(entryName) &&
-      !SHADOW_LOCAL_ENTRY_NAMES.has(entryName) &&
+      !SHADOW_LOCAL_ENTRY_NAMES.has(windows ? entryName.toLowerCase() : entryName) &&
       !SQLITE_ENTRY.test(entryName)
     ) {
       entries.add(entryName);
