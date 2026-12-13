@@ -142,8 +142,8 @@ export function UsageModelDialog({
             </div>
           </div>
         </DialogPanel>
-        {model.unpricedTokens > 0 ? (
-          <DialogFooter variant="bare" className="items-center sm:justify-between">
+        <DialogFooter variant="bare" className="items-center">
+          {model.unpricedTokens > 0 ? (
             <span className="text-xs text-muted-foreground sm:flex-1">
               {gt`${plural(
                 { n: Math.round(model.unpricedTokens) },
@@ -153,11 +153,11 @@ export function UsageModelDialog({
                 },
               )}`}
             </span>
-            <Button onClick={onSetPrice}>
-              <T>Set price</T>
-            </Button>
-          </DialogFooter>
-        ) : null}
+          ) : null}
+          <Button onClick={onSetPrice}>
+            {model.unpricedTokens > 0 ? <T>Set price</T> : <T>Edit price</T>}
+          </Button>
+        </DialogFooter>
       </DialogPopup>
     </Dialog>
   );
