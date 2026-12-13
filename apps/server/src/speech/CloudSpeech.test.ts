@@ -11,10 +11,14 @@ import { expect, vi } from "vite-plus/test";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CloudSpeech from "./CloudSpeech.ts";
 
-// ElevenLabs takes its key in its own header; the others take a bearer token.
+// ElevenLabs and Sarvam take their keys in their own headers; the others take a bearer token.
 const sentKey = (init: RequestInit | undefined) => {
   const headers = new Headers(init?.headers);
-  return headers.get("xi-api-key") ?? headers.get("authorization")?.replace(/^Bearer /, "");
+  return (
+    headers.get("api-subscription-key") ??
+    headers.get("xi-api-key") ??
+    headers.get("authorization")?.replace(/^Bearer /, "")
+  );
 };
 
 it.effect.each(["openai", "xai", "elevenlabs"] as const)(
@@ -67,6 +71,7 @@ it.effect.each(["openai", "xai", "elevenlabs"] as const)(
         xai: provider !== "elevenlabs",
         openrouter: false,
         elevenlabs: provider === "elevenlabs",
+        sarvam: false,
       });
       yield* Effect.flip(transcribe(new Uint8Array(3)));
       expect(upstream).not.toHaveBeenCalled();
@@ -124,6 +129,85 @@ it.effect.each(["openai", "xai", "elevenlabs"] as const)(
       });
       expect(upstream).toHaveBeenCalledTimes(3);
     }),
+);
+
+it.effect("sends Sarvam its own header, language, and keyterms, and reads its transcript", () =>
+  Effect.gen(function* () {
+    const upstream = vi.fn<typeof fetch>(async () => Response.json({ transcript: "namaste" }));
+    const service = yield* CloudSpeech.CloudSpeech.pipe(
+      Effect.provide(
+        CloudSpeech.layer.pipe(
+          Layer.provide(NodeServices.layer),
+          Layer.provide(FetchHttpClient.layer),
+          Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
+          Layer.provide(Layer.mock(SecretResolver.SecretResolver)({})),
+        ),
+      ),
+    );
+    yield* service.setKey("sarvam", Redacted.make("sarvam-key"));
+    const transcribe = (speechLanguage: string) =>
+      service
+        .transcribe("sarvam", new Uint8Array(new Float32Array([0, 0.5]).buffer), {
+          ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+          speechLanguage,
+          speechCustomWords: [
+            { term: "Sarvam", aliases: [] },
+            { term: "T3 Code", aliases: [] },
+          ],
+        })
+        .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream));
+    expect(yield* transcribe("hi")).toBe("namaste");
+    const [url, init] = upstream.mock.calls[0]!;
+    expect(String(url)).toBe("https://api.sarvam.ai/speech-to-text");
+    expect(sentKey(init)).toBe("sarvam-key");
+    expect(new Headers(init?.headers).has("authorization")).toBe(false);
+    const form = init?.body as FormData;
+    expect(form.get("model")).toBe("saaras:v4");
+    expect(form.get("mode")).toBe("transcribe");
+    expect(form.get("language_code")).toBe("hi-IN");
+    expect(form.get("keyterms")).toBe(JSON.stringify(["Sarvam", "T3 Code"]));
+    expect([...form.keys()].at(-1)).toBe("file");
+    yield* transcribe("fr");
+    const second = upstream.mock.calls.at(-1)?.[1]?.body as FormData;
+    expect(second.get("language_code")).toBe("unknown");
+    yield* transcribe("ta");
+    const third = upstream.mock.calls.at(-1)?.[1]?.body as FormData;
+    expect(third.get("language_code")).toBe("ta-IN");
+  }),
+);
+
+it.effect("sends Sarvam recordings over 29 s as pieces cut at quiet points", () =>
+  Effect.gen(function* () {
+    const upstream = vi.fn<typeof fetch>(async () => Response.json({ transcript: "part" }));
+    const service = yield* CloudSpeech.CloudSpeech.pipe(
+      Effect.provide(
+        CloudSpeech.layer.pipe(
+          Layer.provide(NodeServices.layer),
+          Layer.provide(FetchHttpClient.layer),
+          Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
+          Layer.provide(Layer.mock(SecretResolver.SecretResolver)({})),
+        ),
+      ),
+    );
+    yield* service.setKey("sarvam", Redacted.make("sarvam-key"));
+    // 65 s of silence with one loud burst inside the first piece's search range.
+    const samples = new Float32Array(65 * 16_000);
+    for (let index = 0; index < 1_000; index++) samples[500_000 + index] = 1;
+    expect(
+      yield* service
+        .transcribe("sarvam", new Uint8Array(samples.buffer), {
+          ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+          speechLanguage: "en",
+        })
+        .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream)),
+    ).toBe("part part part");
+    const forms = upstream.mock.calls.map(([, init]) => init?.body as FormData);
+    expect(forms).toHaveLength(3);
+    for (const form of forms) {
+      const blob = yield* Effect.promise(() => (form.get("file") as Blob).arrayBuffer());
+      expect(blob.byteLength).toBeLessThanOrEqual(44 + 30 * 16_000 * 2);
+    }
+  }),
 );
 
 it.effect.each([

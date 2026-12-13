@@ -106,6 +106,12 @@ export const cloudSpeechLanguages = {
     ),
 };
 
+// Only offer explicit hints Sarvam's Saaras serves; other languages can still be detected.
+export const sarvamSpeechLanguages = {
+  supportsLanguageDetection: true,
+  languages: "en hi bn gu kn ml mr or pa ta te ur".split(" "),
+};
+
 /** Resolve the language the model can produce from the requested language. */
 export function effectiveSpeechLanguage(
   model: { readonly languages: readonly string[]; readonly supportsLanguageDetection: boolean },

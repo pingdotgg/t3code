@@ -22,7 +22,11 @@ import {
 } from "@t3tools/contracts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import { splitReadAloudSpans } from "@t3tools/shared/read-aloud";
-import { cloudSpeechLanguages, effectiveSpeechLanguage } from "@t3tools/shared/speech";
+import {
+  cloudSpeechLanguages,
+  effectiveSpeechLanguage,
+  sarvamSpeechLanguages,
+} from "@t3tools/shared/speech";
 import * as Context from "effect/Context";
 import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
@@ -135,16 +139,19 @@ const endpoints = {
   xai: { url: "https://api.x.ai/v1/stt", model: "grok-voice-transcribe-2.0" },
   openrouter: { url: "https://openrouter.ai/api/v1/audio/transcriptions" },
   elevenlabs: { url: "https://api.elevenlabs.io/v1/speech-to-text", model: "scribe_v3" },
+  sarvam: { url: "https://api.sarvam.ai/speech-to-text", model: "saaras:v4" },
 };
 const ELEVENLABS_API = "https://api.elevenlabs.io";
 const ELEVENLABS_DEFAULT_MODEL = "eleven_multilingual_v2";
 // George, a premade voice every account has, as in ElevenLabs' own examples.
 const ELEVENLABS_DEFAULT_VOICE = "JBFqnCBsd6RMkjVDRZzb";
-// ElevenLabs authenticates with its own header rather than a bearer token.
+// ElevenLabs and Sarvam authenticate with their own headers rather than a bearer token.
 const authorize = (provider: CloudSpeechProvider, key: string) =>
   provider === "elevenlabs"
     ? HttpClientRequest.setHeader("xi-api-key", key)
-    : HttpClientRequest.bearerToken(Redacted.make(key));
+    : provider === "sarvam"
+      ? HttpClientRequest.setHeader("api-subscription-key", key)
+      : HttpClientRequest.bearerToken(Redacted.make(key));
 const OPENROUTER_CATALOG_URL =
   "https://openrouter.ai/api/v1/models?output_modalities=transcription&zdr=true";
 const isApiKey = Schema.is(CloudSpeechApiKey);
@@ -257,6 +264,69 @@ function elevenLabsAudioBody(
   return HttpClientRequest.bodyFormData(form);
 }
 
+// Sarvam's REST endpoint takes at most 30 s of audio, so longer recordings go in pieces cut at quiet points.
+const SARVAM_PIECE_SAMPLES = 29 * 16_000;
+const SARVAM_WINDOW_SAMPLES = 100 * 16;
+
+/** Cut `samples` into pieces of at most 29 s, each ending at its quietest recent 100 ms window. */
+function splitSarvamAudio(samples: Float32Array): Float32Array[] {
+  const pieces: Float32Array[] = [];
+  let start = 0;
+  while (start < samples.length) {
+    const remaining = samples.length - start;
+    if (remaining <= SARVAM_PIECE_SAMPLES) {
+      pieces.push(samples.subarray(start));
+      break;
+    }
+    // Within the last 5 s before the limit, find the 100 ms window with the least energy.
+    const from = SARVAM_PIECE_SAMPLES - 5 * 16_000;
+    const energyAt = new Float64Array(SARVAM_PIECE_SAMPLES - from + 1);
+    let running = 0;
+    for (let index = 0; index < energyAt.length - 1; index++) {
+      const sample = samples[start + from + index]!;
+      running += sample * sample;
+      energyAt[index + 1] = running;
+    }
+    let quietest = SARVAM_PIECE_SAMPLES - SARVAM_WINDOW_SAMPLES;
+    let lowest = Infinity;
+    for (let at = from; at <= SARVAM_PIECE_SAMPLES - SARVAM_WINDOW_SAMPLES; at++) {
+      const energy = energyAt[at + SARVAM_WINDOW_SAMPLES - from]! - energyAt[at - from]!;
+      if (energy < lowest) {
+        lowest = energy;
+        quietest = at;
+      }
+    }
+    const cut = start + quietest + SARVAM_WINDOW_SAMPLES / 2;
+    pieces.push(samples.subarray(start, cut));
+    start = cut;
+  }
+  return pieces;
+}
+
+// Saaras takes Indian language codes; Odia is "od-IN", anything else maps to `${code}-IN`.
+const sarvamLanguageCode = (language: string) =>
+  language === "auto" ? "unknown" : language === "or" ? "od-IN" : `${language}-IN`;
+
+function sarvamAudioBody(
+  audio: ArrayBuffer,
+  language: string,
+  options: SpeechTranscriptionOptions,
+) {
+  const form = new FormData();
+  form.set("model", endpoints.sarvam.model);
+  form.set("mode", "transcribe");
+  form.set("language_code", sarvamLanguageCode(language));
+  const keyterms = speechRecognitionWords(
+    options.speechHints,
+    options.speechCustomWords.map(({ term }) => term),
+  )
+    .filter((term) => term.length <= 64)
+    .slice(0, 50);
+  if (keyterms.length > 0) form.set("keyterms", JSON.stringify(keyterms));
+  form.set("file", new Blob([audio], { type: "audio/wav" }), "dictation.wav");
+  return HttpClientRequest.bodyFormData(form);
+}
+
 function audioBody(
   provider: "openai" | "xai",
   audio: ArrayBuffer,
@@ -344,11 +414,12 @@ export const layer = Layer.effect(
       return key;
     });
     const configured = credentials.pipe(
-      Effect.map(({ openai, xai, openrouter, elevenlabs }) => ({
+      Effect.map(({ openai, xai, openrouter, elevenlabs, sarvam }) => ({
         openai: Boolean(openai),
         xai: Boolean(xai),
         openrouter: Boolean(openrouter),
         elevenlabs: Boolean(elevenlabs),
+        sarvam: Boolean(sarvam),
       })),
     );
     const execute = (request: HttpClientRequest.HttpClientRequest) =>
@@ -818,46 +889,61 @@ export const layer = Layer.effect(
               message: "Invalid PCM audio.",
             }),
         });
-        const language = effectiveSpeechLanguage(cloudSpeechLanguages, options.speechLanguage);
+        const language = effectiveSpeechLanguage(
+          provider === "sarvam" ? sarvamSpeechLanguages : cloudSpeechLanguages,
+          options.speechLanguage,
+        );
         if (provider === "openrouter" && !(yield* models).some((entry) => entry.id === model))
           return yield* new CloudSpeechError({ provider, reason: "model-unavailable" });
         const key = yield* resolveKey(
           source,
           (reason, cause) => new CloudSpeechError({ provider, reason, cause }),
         );
-        const audio = wave(samples);
-        const request = HttpClientRequest.post(endpoints[provider].url).pipe(
-          authorize(provider, key),
-          provider === "openrouter"
-            ? openRouterBody(model!, audio, language)
-            : provider === "elevenlabs"
-              ? elevenLabsAudioBody(audio, language, options)
-              : audioBody(provider, audio, language, options),
-        );
         const unavailable = () => new CloudSpeechError({ provider, reason: "unavailable" });
-        // A catalog fetch or vault lookup may have outlived the credential it started with.
-        const current = (yield* credentials)[provider];
-        if (!source || !current || !sameCredential(source, current))
-          return yield* new CloudSpeechError({
-            provider,
-            reason: current ? "key-changed" : "missing-key",
-          });
-        const response = yield* execute(request).pipe(Effect.mapError(unavailable));
-        if (response.status < 200 || response.status >= 300)
-          return yield* new CloudSpeechError({
-            provider,
-            reason:
-              response.status === 429
-                ? "rate-limit"
-                : [401, 402, 403].includes(response.status)
-                  ? "rejected-key"
-                  : response.status === 404 && provider === "openrouter"
-                    ? "model-unavailable"
-                    : "unavailable",
-          });
-        const { text } = yield* HttpClientResponse.schemaBodyJson(
-          EnvironmentSpeechTranscriptionResult,
-        )(response).pipe(Effect.mapError(unavailable));
+        const send = Effect.fn("CloudSpeech.transcribe.send")(function* (piece: Float32Array) {
+          const audio = wave(piece);
+          const request = HttpClientRequest.post(endpoints[provider].url).pipe(
+            authorize(provider, key),
+            provider === "openrouter"
+              ? openRouterBody(model!, audio, language)
+              : provider === "elevenlabs"
+                ? elevenLabsAudioBody(audio, language, options)
+                : provider === "sarvam"
+                  ? sarvamAudioBody(audio, language, options)
+                  : audioBody(provider, audio, language, options),
+          );
+          // A catalog fetch or vault lookup may have outlived the credential it started with.
+          const current = (yield* credentials)[provider];
+          if (!source || !current || !sameCredential(source, current))
+            return yield* new CloudSpeechError({
+              provider,
+              reason: current ? "key-changed" : "missing-key",
+            });
+          const response = yield* execute(request).pipe(Effect.mapError(unavailable));
+          if (response.status < 200 || response.status >= 300)
+            return yield* new CloudSpeechError({
+              provider,
+              reason:
+                response.status === 429
+                  ? "rate-limit"
+                  : [401, 402, 403].includes(response.status)
+                    ? "rejected-key"
+                    : response.status === 404 && provider === "openrouter"
+                      ? "model-unavailable"
+                      : "unavailable",
+            });
+          return provider === "sarvam"
+            ? (yield* HttpClientResponse.schemaBodyJson(
+                Schema.Struct({ transcript: Schema.String }),
+              )(response).pipe(Effect.mapError(unavailable))).transcript
+            : (yield* HttpClientResponse.schemaBodyJson(EnvironmentSpeechTranscriptionResult)(
+                response,
+              ).pipe(Effect.mapError(unavailable))).text;
+        });
+        const text =
+          provider === "sarvam"
+            ? (yield* Effect.forEach(splitSarvamAudio(samples), send)).join(" ")
+            : yield* send(samples);
         const corrected = applySpeechAliases(text, options.speechCustomWords);
         return (
           options.speechRemoveFillerWords
