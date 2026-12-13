@@ -123,7 +123,9 @@ export function resolveMessageMedia(
   if (classified._tag === "Direct") {
     const uri = normalizeDirectUri(classified.uri);
     const title = alt || media?.name || fileBasename(uri.split(/[?#]/)[0]!) || "Image";
-    if (media?.kind === "video") {
+    // Only audio resolves to null here; like a local audio embed, it opens as a link.
+    if (media === null) return { kind: "file-link", href: uri, label: title };
+    if (media.kind === "video") {
       return { kind: "direct-video", uri, name: media.name, mimeType: media.mimeType, title, alt };
     }
     const forgeLocation =
