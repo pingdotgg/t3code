@@ -12,12 +12,15 @@ import {
   type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ExecutionNode,
+  type OrchestrationV2PlanArtifact,
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
+  PlanId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
   RunAttemptId,
@@ -2526,4 +2529,40 @@ it.effect.each([
     );
     assert.isEmpty(persisted);
   }).pipe(Effect.provide(layerFailingWrites(errors))),
+);
+
+it.effect("records the run that reported each todo list update", () =>
+  Effect.gen(function* () {
+    const eventSink = yield* EventSink.EventSinkV2;
+    const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+    const now = yield* DateTime.now;
+    const threadEvent = yield* threadCreatedEvent(now);
+    yield* eventSink.write({ events: [threadEvent] });
+    const originRunId = RunId.make("run:ingest-plan:origin");
+    const laterRunId = RunId.make("run:ingest-plan:later");
+    const plan: OrchestrationV2PlanArtifact = {
+      id: PlanId.make("plan:ingest-plan"),
+      threadId: threadEvent.threadId,
+      runId: originRunId,
+      nodeId: NodeId.make("node:ingest-plan"),
+      status: "active",
+      kind: "todo_list",
+      steps: [{ id: "1", text: "Count to three", status: "running" }],
+    };
+    const reportedBy = (reportedRunId: RunId) =>
+      Effect.gen(function* () {
+        const [event] = yield* ingestor.normalize({
+          providerSessionId: ProviderSessionId.make("provider-session:ingest-plan"),
+          providerInstanceId: modelSelection.instanceId,
+          threadId: threadEvent.threadId,
+          runId: reportedRunId,
+          event: { type: "plan.updated", driver: ProviderDriverKind.make("acp"), plan },
+        });
+        assert(event?.type === "plan.updated" && event.payload.kind === "todo_list");
+        assert.equal(event.payload.runId, originRunId);
+        return event.payload.reportedByRunId;
+      });
+    assert.equal(yield* reportedBy(laterRunId), laterRunId);
+    assert.equal(yield* reportedBy(originRunId), originRunId);
+  }).pipe(Effect.provide(layerTest)),
 );
