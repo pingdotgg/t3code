@@ -324,6 +324,16 @@ const NATIVE_SESSION_LOAD_METHODS: ReadonlySet<unknown> = new Set([
 ]);
 
 const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
+const isAcpRequestTimeoutError = Schema.is(EffectAcpErrors.AcpRequestTimeoutError);
+
+const unansweredStartupRequest = (
+  error: unknown,
+): EffectAcpErrors.AcpRequestTimeoutError | undefined =>
+  isAcpRequestTimeoutError(error)
+    ? error
+    : Predicate.hasProperty(error, "cause")
+      ? unansweredStartupRequest(error.cause)
+      : undefined;
 
 // A lost connection names no method; startTurn fails before the prompt, so the reload never finished.
 const ACP_CONNECTION_LOST_TAGS = [
@@ -1531,7 +1541,32 @@ export const layer: Layer.Layer<
           isProviderAdapterOpenSessionError(failure.cause) &&
           failure.cause.requiresSignIn === true;
         const workspaceMissing = failure._tag === "ProviderWorkspaceMissingError";
-        if (input.willRetry === true && !requiresSignIn && !workspaceMissing) return yield* failure;
+        if (input.willRetry === true && !requiresSignIn && !workspaceMissing) {
+          // A retry can wait out the same timeout again, so the thread says why it is still starting.
+          const unanswered = unansweredStartupRequest(failure);
+          if (unanswered !== undefined) {
+            yield* writeBeforeStart({
+              run,
+              rootNode,
+              attempt,
+              turnItems: projection.turnItems,
+              signal: "provider-session-open-retry",
+              status: "starting",
+              now: yield* DateTime.now,
+              providerInstanceId: run.providerInstanceId,
+              itemProviderThreadId: providerThread.id,
+              item: {
+                type: "error",
+                title: "Provider did not answer",
+                failure: makeProviderFailure({
+                  message: `${unanswered.message} T3 Code is starting it again.`,
+                  class: "provider_error",
+                }),
+              },
+            });
+          }
+          return yield* failure;
+        }
         yield* settleStartFailure({
           signal: "provider-session-open-failure",
           title: "Provider session failed to open",

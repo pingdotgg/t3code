@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import type { ThreadId } from "@t3tools/contracts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as EffectAcpErrors from "effect-acp/errors";
 import * as Duration from "effect/Duration";
 
 import { Provider, Story, Thread } from "../Story.ts";
@@ -93,6 +94,46 @@ describe("Regressions: Provider turn startup", () => {
       }),
     );
   });
+
+  it.effect(
+    "[#54851] says why a start is retrying when the agent leaves startup unanswered",
+    () => {
+      const thread = Thread.ref("session-open-handshake-timeout");
+      const unanswered = Story.fail(
+        Provider.openSession,
+        ({ driver, providerSessionId }) =>
+          new ProviderAdapter.ProviderAdapterOpenSessionError({
+            driver,
+            providerSessionId,
+            cause: new EffectAcpErrors.AcpRequestTimeoutError({
+              method: "initialize",
+              timeoutSeconds: 90,
+            }),
+          }),
+      );
+      return scripted(
+        Story.when(Thread.create(thread)),
+        Story.when(Thread.send(thread, "Start my work")),
+        Story.call(Provider.openSession, { threadId: thread }),
+        unanswered,
+        Story.runs(thread, ["starting"]),
+        Story.projection(thread, ({ turnItems }) => {
+          const notice = turnItems.findLast((item) => item.type === "error");
+          assert.equal(notice?.title, "Provider did not answer");
+          assert.equal(notice?.status, "completed");
+          assert.include(
+            notice?.type === "error" ? notice.failure.message : "",
+            "did not answer initialize within 90 seconds. T3 Code is starting it again.",
+          );
+        }),
+        Story.advance(retryDelays[0]!),
+        Story.call(Provider.openSession, { threadId: thread }),
+        Story.succeed(Provider.openSession),
+        Story.turnStarts(thread, "Start my work"),
+        Story.runs(thread, ["running"]),
+      );
+    },
+  );
 
   it.effect("[PR #15784] drops stale startup work after stop", () => {
     const thread = Thread.ref("stale-start-stop");
