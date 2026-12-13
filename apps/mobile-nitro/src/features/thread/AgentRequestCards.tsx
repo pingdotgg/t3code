@@ -52,6 +52,7 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
+import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { alert, promptSecrets } from "../../ui/uikit.ts";
@@ -190,6 +191,7 @@ function PendingSecretRequest(props: {
   const [error, setError] = useState<string | null>(null);
   // A tap can land while the alert or an answer is still open; this guard is synchronous.
   const inFlight = useRef(false);
+  const privacyLabel = secretRequestPrivacyLabel(item, m);
   const privacyNote = secretRequestPrivacyNote(item, m);
   const link = secretRequestLink(item);
 
@@ -329,15 +331,20 @@ function PendingSecretRequest(props: {
         />
       )}
       <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-        <Pressable
+        <View
           layout={{ flex: 1, minHeight: 44, flexDirection: "row", alignItems: "center", gap: 6 }}
-          onPress={() => alert(item.label, privacyNote)}
         >
           <Icon name="checkmark.shield" size={13} color={theme.iconSubtle} />
           <Text fontSize={12} color={theme.muted} numberOfLines={1} layout={{ flex: 1 }}>
-            {secretRequestPrivacyLabel(item, m)}
+            {privacyLabel}
           </Text>
-        </Pressable>
+          <MenuOverlay
+            items={[]}
+            onSelect={() => {}}
+            accessibilityTitle={privacyLabel}
+            onPress={() => alert(item.label, privacyNote)}
+          />
+        </View>
         <Button
           label={m(msg({ context: "verb, refuses the secret request" })`Decline`)}
           tone="text"
