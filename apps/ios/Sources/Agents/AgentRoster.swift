@@ -85,7 +85,7 @@ enum AgentStop: Hashable, Sendable {
     case workflow(thread: String, id: String)
     case background(thread: String, run: String?, tasks: Set<String>)
 
-    func send(using rpc: RPCClient) async throws {
+    func send(using rpc: RPCClient, checked: Bool) async throws {
         func interrupt(_ thread: String, _ run: String, _ id: String) async throws {
             _ = try await rpc.call("orchestration.dispatchCommand", [
                 "type": "subagent.stop", "commandId": .string(UUID().uuidString),
@@ -101,8 +101,8 @@ enum AgentStop: Hashable, Sendable {
             try await interrupt(thread, run, id)
         case let .workflow(thread, id):
             _ = try await rpc.call("orchestration.stopWorkflow", ["threadId": .string(thread), "subagentId": .string(id)])
-        case let .background(thread, _, _):
-            try await ChatCommands(rpc: rpc).stop(threadID: thread)
+        case let .background(thread, run, _):
+            try await ChatCommands(rpc: rpc).stop(threadID: thread, expectedActiveRunID: run, checked: checked)
         }
     }
 }
@@ -118,6 +118,7 @@ struct AgentSource: Equatable {
     let agents: [JSON]
     let background: [JSON]
     let canOperate: Bool
+    let supportsGuardedStop: Bool
 
     init(detail: ThreadDetail, canOperate: Bool, catalog: ProviderCatalog? = nil) {
         let thread = detail.thread
@@ -132,6 +133,7 @@ struct AgentSource: Equatable {
         agents = detail.subagents
         background = detail.backgroundTasks
         self.canOperate = canOperate && !detail.isCached
+        supportsGuardedStop = catalog?.supportsGuardedStop == true
     }
 }
 

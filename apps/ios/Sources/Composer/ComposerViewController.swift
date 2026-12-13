@@ -46,7 +46,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         }
     }
     var threadID: String? { didSet { if oldValue != threadID { suggest(force: true) } } }
-    var onInterrupt: (() async throws -> Void)?
+    var onInterrupt: ((String) async throws -> Void)?
     var cwd: String? { didSet { if oldValue != cwd { suggest(force: true) } } }
     var selection: ChatSelection? {
         guard let choice = rawSelection else { return nil }
@@ -2023,27 +2023,32 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
     }
 
     var stopAction: UIAction? {
-        guard running, draft.edit == nil, enabled, !stopping else { return nil }
+        guard running, draft.edit == nil, enabled, !stopping,
+              let run = (parent as? ChatController)?.thread?.activeRunId else { return nil }
         let identity = draftIdentity
-        let run = (parent as? ChatController)?.thread?.activeRunId
-        return UIAction(title: String(localized: "Stop turn"), subtitle: destination,
+        let title = [String(localized: "Stop turn"), destination].compactMap { $0 }.joined(separator: "\n")
+        return UIAction(title: title,
                         image: UIImage(systemName: "stop.fill"), identifier: .stopTurn, attributes: .destructive) { [weak self] _ in
             guard let self, draftIdentity == identity, (parent as? ChatController)?.thread?.activeRunId == run else { return }
             interrupt()
         }
     }
 
+    func cancelStopTracking() {
+        if stop.isTracking { stop.cancelTracking(with: nil) }
+    }
+
     private func interrupt() {
-        guard running, stop.isEnabled, let onInterrupt else { return }
+        guard running, stop.isEnabled, let onInterrupt,
+              let run = (parent as? ChatController)?.thread?.activeRunId else { return }
         let id = target?.id
-        let run = (parent as? ChatController)?.thread?.activeRunId
         stopping = true
         stop.isEnabled = false
         Task {
             guard target?.id == id else { return }
             defer { if target?.id == id { stopping = false; stop.isEnabled = enabled } }
             guard running, enabled, (parent as? ChatController)?.thread?.activeRunId == run else { return }
-            do { try await onInterrupt() }
+            do { try await onInterrupt(run) }
             catch {
                 guard target?.id == id else { return }
                 if draftUnavailable { parent?.reportFailure(error) }

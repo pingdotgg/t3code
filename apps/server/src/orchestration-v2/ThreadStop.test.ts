@@ -608,10 +608,33 @@ it.effect.each(["run.interrupt", "thread.stop"] as const)(
       yield* send(parentThreadId, "second", "start_immediately");
       const secondRun = (yield* orchestrator.getThreadProjection(parentThreadId)).runs.at(-1)!;
 
+      if (type === "thread.stop") {
+        // The phone pressed Stop before the other device started the next turn.
+        const delayed = yield* Effect.flip(
+          orchestrator.dispatch({
+            type,
+            commandId: CommandId.make("stop-previous-turn"),
+            threadId: parentThreadId,
+            expectedActiveRunId: firstRun.id,
+          }),
+        );
+        assert.instanceOf(delayed, Orchestrator.OrchestratorDispatchError);
+        assert.deepEqual(yield* threadState(parentThreadId), {
+          runs: ["completed", "starting"],
+          watched: [1],
+        });
+        assert.deepEqual((yield* threadState(childThreadId)).runs, ["starting", "queued"]);
+      }
+
       const stopCommandId = CommandId.make("stop-parent");
       yield* orchestrator.dispatch(
         type === "thread.stop"
-          ? { type, commandId: stopCommandId, threadId: parentThreadId }
+          ? {
+              type,
+              commandId: stopCommandId,
+              threadId: parentThreadId,
+              expectedActiveRunId: secondRun.id,
+            }
           : {
               type,
               commandId: stopCommandId,

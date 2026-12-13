@@ -781,10 +781,11 @@ final class ChatController: UIViewController {
             guard let self, let threadID else { throw WorkspaceError.unavailable }
             try await startSideChat(from: threadID, submission: submission)
         }
-        composer.onInterrupt = { [weak self] in
-            guard let self, let threadID, let commands = liveCommands else { throw WorkspaceError.unavailable }
+        composer.onInterrupt = { [weak self] run in
+            guard let self, let threadID, let commands = liveCommands, thread?.activeRunId == run,
+                  let workspace, workspace.catalogReady, let catalog = workspace.catalog else { throw WorkspaceError.unavailable }
             if worktreeSetup.requestStopIfPreparing() { return }
-            try await commands.stop(threadID: threadID)
+            try await commands.stop(threadID: threadID, expectedActiveRunID: run, checked: catalog.supportsGuardedStop)
         }
         composer.onSubmit = { [weak self] submission in
             guard let self else { throw WorkspaceError.unavailable }
@@ -1004,6 +1005,7 @@ final class ChatController: UIViewController {
         if moved || subscriptionChanged || old?.isCached != next.isCached { updateBanner() }
         let runningChanged = old?.thread.isRunning != next.thread.isRunning
         if old?.thread.isRunning == true, runningChanged || old?.thread.activeRunId != next.thread.activeRunId {
+            composer.cancelStopTracking()
             expireTurnActions()
         }
         if moved || subscriptionChanged || runningChanged || old?.thread.title != next.thread.title || old?.thread.branch != next.thread.branch {

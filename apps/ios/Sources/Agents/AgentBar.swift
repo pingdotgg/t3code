@@ -174,11 +174,11 @@ final class AgentBar: UIStackView {
         }
         let alert = source.paneConfirmation(title: title, message: message)
         alert.addAction(UIAlertAction(title: String(localized: "Stop"), style: .destructive) { [weak self, weak source] _ in
-            guard let self, let rpc, roster?.permits(target) == true, stopping.insert(target).inserted else { return }
+            guard let self, let rpc, let roster, roster.permits(target), stopping.insert(target).inserted else { return }
             refreshSheet()
             Task {
                 defer { self.stopping.remove(target); self.refreshSheet() }
-                do { try await target.send(using: rpc) }
+                do { try await target.send(using: rpc, checked: roster.source.supportsGuardedStop) }
                 catch {
                     guard let source else { return }
                     let failure = source.paneAlert(title: String(localized: "Couldn’t stop work"),

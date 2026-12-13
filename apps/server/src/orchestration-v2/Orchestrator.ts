@@ -16268,6 +16268,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       },
     );
     const projection = { ...records, turnItems };
+    const expected = command.expectedActiveRunId;
+    // A turn-specific Stop can also name a turn waiting for input.
+    const active = projection.runs.findLast(
+      (run) => isActiveRun(run) && (run.status !== "waiting" || expected !== undefined),
+    );
+    if (expected !== undefined && expected !== (active?.id ?? null)) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "The active turn changed. Check the thread before stopping it.",
+      });
+    }
     if (projection.thread.deletedAt !== null) return undefined;
     // Queued after the interrupt, since a thread's effects run in order.
     const stopDelegatedTasks =
@@ -16281,10 +16293,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : Ref.update(effects, (existing) => [...existing, delegatedTasksStopEffect(command)]);
     const latestRun = projection.runs.findLast((run) => run.status !== "queued");
     const target =
-      projection.runs.findLast(
-        (run) =>
-          run.status === "preparing" || run.status === "starting" || run.status === "running",
-      ) ??
+      active ??
       (derivePendingBackgroundWork({
         latestRun,
         providerThreads: projection.providerThreads,

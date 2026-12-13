@@ -303,6 +303,7 @@ export const make = Effect.gen(function* () {
       threadPullRequestLinking: true,
       serverResolvedCommandContext: true,
       threadStop: true,
+      threadStopPrecondition: true,
       threadWorkspaceMoves: true,
       threadWorkspaceMovePreconditions: true,
       ...(hostPlatform === "win32" ? {} : { localServerStop: true }),

@@ -232,6 +232,7 @@ struct ProviderCatalog: Equatable, Sendable {
     let supportsProjectFromScratch: Bool
     let supportsWorktreeSetupCancel: Bool
     let supportsForceStop: Bool
+    let supportsGuardedStop: Bool
     let supportsIssueTrackers: Bool
     let supportsIssueTrackerAccounts: Bool
     let supportsIssueLinkedThreads: Bool
@@ -279,6 +280,7 @@ struct ProviderCatalog: Equatable, Sendable {
         supportsProjectFromScratch = capabilities["threadProjectFromScratch"].bool == true
         supportsWorktreeSetupCancel = capabilities["worktreeSetupCancelPrecondition"].bool == true
         supportsForceStop = capabilities["threadForceStop"].bool == true
+        supportsGuardedStop = capabilities["threadStopPrecondition"] == true
         supportsIssueTrackers = capabilities["issues"] == true
         supportsIssueTrackerAccounts = capabilities["issueTrackerAccounts"] == true
         supportsIssueLinkedThreads = capabilities["issueLinkedThreads"].bool == true

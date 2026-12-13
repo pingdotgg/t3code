@@ -239,6 +239,17 @@ struct ChatCommands: Sendable {
         try await dispatch("thread.stop", threadID)
     }
 
+    func stop(threadID: String, expectedActiveRunID: String?, checked: Bool) async throws {
+        if checked {
+            try await dispatch("thread.stop", threadID, ["expectedActiveRunId": expectedActiveRunID.map(JSON.string) ?? .null])
+        } else if let runID = expectedActiveRunID {
+            // Older hosts ignore unknown Stop fields. Interrupt the named turn directly.
+            try await dispatch("run.interrupt", threadID, ["runId": .string(runID), "holdQueue": true])
+        } else {
+            try await stop(threadID: threadID)
+        }
+    }
+
     func rewind(_ item: TimelineItem, target: RewindTarget, catalog: ProviderCatalog?, restoreFiles: Bool,
                 updates: AsyncThrowingStream<ThreadDetail, Error>) async throws -> [String] {
         let requestID = UUID().uuidString
@@ -274,10 +285,6 @@ struct ChatCommands: Sendable {
             guard let result = try await group.next() else { throw unknown }
             return result
         }
-    }
-
-    func interrupt(threadID: String, runID: String) async throws {
-        try await dispatch("run.interrupt", threadID, ["runId": .string(runID), "holdQueue": true])
     }
 
     func resume(detail: ThreadDetail, directory: String, runID: String, selection: ChatSelection) async throws {
