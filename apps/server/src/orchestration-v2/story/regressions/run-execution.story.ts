@@ -89,6 +89,8 @@ describe("Regressions: Run Execution", () => {
       const t1 = Thread.ref("process-exit");
       return story(
         Story.runningTurn(t1, "run the tests"),
+        Story.emit(Provider.turnRunning(t1, 100)),
+        Story.emit(Provider.noWait(Provider.turnRunning(t1, 125))),
         Story.emit(Provider.commandItem(t1, { id: "cmd:tests", command: "vp test" })),
         Story.emit(Provider.streamFailed(t1, { cause: "provider process exited" })),
         // The dead process cannot take the interrupt either.
@@ -102,6 +104,8 @@ describe("Regressions: Run Execution", () => {
             ),
           );
           assert.notEqual(p.turnItems.find((item) => item.id === "cmd:tests")?.status, "running");
+          assert.equal(p.providerTurns[0]?.tokenUsage?.usedTokens, 125);
+          assert.equal(p.providerTurns[0]?.status, "running");
         }),
       );
     },
@@ -111,11 +115,15 @@ describe("Regressions: Run Execution", () => {
     const t1 = Thread.ref("stream-eof");
     return story(
       Story.runningTurn(t1, "work"),
+      Story.emit(Provider.turnRunning(t1, 100)),
+      Story.emit(Provider.noWait(Provider.turnRunning(t1, 125))),
       Story.emit(Provider.streamEnded(t1)),
       Story.call(Provider.interruptTurn, { threadId: t1 }),
       Story.succeed(Provider.interruptTurn),
       Story.runs(t1, ["failed"]),
       Story.projection(t1, (p) => {
+        assert.equal(p.providerTurns[0]?.tokenUsage?.usedTokens, 125);
+        assert.equal(p.providerTurns[0]?.status, "interrupted");
         assert.isTrue(
           p.providerThreads.every((providerThread) => providerThread.status === "idle"),
         );
