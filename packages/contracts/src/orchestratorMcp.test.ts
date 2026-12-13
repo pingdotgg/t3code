@@ -4,12 +4,16 @@ import * as Schema from "effect/Schema";
 import {
   OrchestratorMcpDelegateTaskInput,
   OrchestratorMcpDelegateTaskResult,
+  OrchestratorMcpThreadDetail,
   OrchestratorMcpThreadImportInput,
+  OrchestratorMcpThreadListItem,
   OrchestratorMcpThreadWaitResult,
 } from "./orchestratorMcp.ts";
 
 const decodeDelegateTaskInput = Schema.decodeUnknownSync(OrchestratorMcpDelegateTaskInput);
 const decodeDelegateTaskResult = Schema.decodeUnknownSync(OrchestratorMcpDelegateTaskResult);
+const decodeThreadDetail = Schema.decodeUnknownSync(OrchestratorMcpThreadDetail);
+const decodeThreadListItem = Schema.decodeUnknownSync(OrchestratorMcpThreadListItem);
 const decodeThreadWaitResult = Schema.decodeUnknownSync(OrchestratorMcpThreadWaitResult);
 
 describe("orchestrator MCP contracts", () => {
@@ -103,5 +107,51 @@ describe("orchestrator MCP contracts", () => {
         next,
       }).next,
     ).toBe(next);
+  });
+
+  it("decodes thread list items and details with optional tags", () => {
+    const baseItem = {
+      threadId: "thread-1",
+      projectId: "project-1",
+      title: "Worker",
+      createdBy: "agent",
+      creationSource: "mcp",
+      status: "completed",
+      latestRunId: null,
+      providerInstanceId: "codex",
+      model: "gpt-5.4",
+      runtimeMode: "auto",
+      interactionMode: "default",
+      linkedPullRequest: null,
+      settled: false,
+      settledAt: null,
+      snoozed: false,
+      snoozedUntil: null,
+      parentThreadId: null,
+      relationshipToParent: null,
+      itemCount: 0,
+      createdAt: "2026-12-13T00:00:00.000Z",
+      updatedAt: "2026-12-13T00:00:00.000Z",
+    };
+    expect(decodeThreadListItem(baseItem).tags).toBeUndefined();
+    expect(decodeThreadListItem({ ...baseItem, tags: ["background"] }).tags).toEqual([
+      "background",
+    ]);
+
+    const baseDetail = {
+      ...baseItem,
+      activeRunId: null,
+      titleRegeneration: null,
+      branch: null,
+      worktreePath: null,
+      runCount: 0,
+      pendingRequestCount: 0,
+      archived: false,
+    };
+    expect(decodeThreadDetail(baseDetail).tags).toBeUndefined();
+    expect(decodeThreadDetail({ ...baseDetail, tags: ["background", "epic"] }).tags).toEqual([
+      "background",
+      "epic",
+    ]);
   });
 });

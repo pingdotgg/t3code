@@ -6350,6 +6350,92 @@ describe("OrchestratorMcpService thread list", () => {
       assert.include(error.message, "allProjects");
     }).pipe(Effect.provide(service)),
   );
+
+  it.effect(
+    "includes non-empty thread tags in listThreads and readThread and omits empty tags",
+    () =>
+      Effect.gen(function* () {
+        const taggedShell = {
+          ...shell("thread:a-tagged", "project:a", false),
+          tags: ["background", "worker"],
+        };
+        const emptyTagsShell = {
+          ...shell("thread:a-untagged", "project:a", false),
+          tags: [],
+        };
+        const localShells = [taggedShell, emptyTagsShell];
+        const tagService = layerOrchestratorService.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              NodeServices.layer,
+              NodeCrypto.layer,
+              Layer.mock(ThreadManagementService.ThreadManagementService)({
+                listProjectThreads: () => Effect.succeed(localShells),
+                listActiveShellIndex: () =>
+                  Effect.succeed(
+                    localShells.map((thread) => ({
+                      ...thread,
+                      mayBeLive: false,
+                      hasRemoteTasks: false,
+                    })),
+                  ),
+                getShellSnapshot: (options) => {
+                  const threadIds = options?.threadIds ?? localShells.map((thread) => thread.id);
+                  return Effect.succeed({
+                    threads: localShells.filter((thread) => threadIds.includes(thread.id)),
+                  } as never);
+                },
+                getThreadShell: (id) =>
+                  Effect.succeed(localShells.find((thread) => thread.id === id) ?? null),
+                getProjectThreadRecords: ({ threadId }) =>
+                  Effect.succeed(
+                    idleThreadProjection(
+                      localShells.find((thread) => thread.id === threadId) ?? emptyTagsShell,
+                    ),
+                  ),
+                getRunCount: () => Effect.succeed(0),
+                getTimelinePage: () =>
+                  Effect.succeed({ items: [], totalItems: 0, hasMore: false, hasEarlier: false }),
+              }),
+              ServerSettings.layerTest(),
+              Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
+              Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+                list: () => Effect.succeed([]),
+              }),
+              Layer.mock(ProjectService.ProjectService)({
+                getById: (id) =>
+                  Effect.succeedSome({
+                    id,
+                    title: id,
+                    workspaceRoot: `/projects/${id}`,
+                    defaultModelSelection: null,
+                    scripts: [],
+                    createdAt: "2026-10-18T00:00:00.000Z",
+                    updatedAt: "2026-10-18T00:00:00.000Z",
+                    deletedAt: null,
+                  }),
+              }),
+              Layer.mock(SecretRequests.SecretRequests)({}),
+              Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+              Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+            ),
+          ),
+        );
+        yield* Effect.gen(function* () {
+          const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const listed = yield* mcp.listThreads(client, { projectId: ProjectId.make("project:a") });
+          const byId = new Map(listed.threads.map((thread) => [thread.threadId, thread]));
+          assert.deepStrictEqual(byId.get(taggedShell.id)?.tags, ["background", "worker"]);
+          assert.isFalse("tags" in (byId.get(emptyTagsShell.id) ?? {}));
+
+          const readTagged = yield* mcp.readThread(client, { threadId: taggedShell.id });
+          assert.deepStrictEqual(readTagged.thread.tags, ["background", "worker"]);
+
+          const readUntagged = yield* mcp.readThread(client, { threadId: emptyTagsShell.id });
+          assert.isFalse("tags" in readUntagged.thread);
+        }).pipe(Effect.provide(tagService));
+      }),
+  );
 });
 
 describe("OrchestratorMcpService thread stop", () => {

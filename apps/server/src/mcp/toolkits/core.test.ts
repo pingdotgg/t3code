@@ -684,6 +684,71 @@ it.effect("rejects an unknown organize target instead of archiving the calling t
   );
 });
 
+it.effect("t3_thread_organize tags and untags a thread and validates tag input", () => {
+  const dispatched: Array<unknown> = [];
+  return Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const call = (args: Record<string, unknown>) =>
+      server
+        .callTool({ name: "t3_thread_organize", arguments: args })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+
+    const tagged = yield* call({ action: "tag", tag: "  background  " });
+    expect(tagged.isError).toBe(false);
+    expect(tagged.structuredContent).toEqual({ sequence: 1 });
+
+    const maxLenTag = "a".repeat(64);
+    const taggedMax = yield* call({ action: "tag", tag: maxLenTag });
+    expect(taggedMax.isError).toBe(false);
+
+    const untagged = yield* call({ action: "untag", tag: "background" });
+    expect(untagged.isError).toBe(false);
+    expect(untagged.structuredContent).toEqual({ sequence: 1 });
+
+    for (const action of ["tag", "untag"] as const) {
+      const missing = yield* call({ action });
+      expect(declaredFailure(missing)).toMatchObject({
+        code: "invalid_request",
+        message: "This action needs `tag`.",
+      });
+    }
+
+    for (const badTag of ["", "   ", "bg\nline", "a".repeat(65)]) {
+      const rejected = yield* call({ action: "tag", tag: badTag }).pipe(Effect.result);
+      expect(rejected._tag, JSON.stringify(badTag)).toBe("Failure");
+    }
+
+    expect(dispatched).toEqual([
+      expect.objectContaining({ type: "thread.tag.set", tag: "background", tagged: true }),
+      expect.objectContaining({ type: "thread.tag.set", tag: maxLenTag, tagged: true }),
+      expect.objectContaining({ type: "thread.tag.set", tag: "background", tagged: false }),
+    ]);
+  }).pipe(
+    Effect.provide(
+      layerThreadToolkit.pipe(
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provide(NodeCrypto.layer),
+        Layer.provide(
+          Layer.mock(ThreadManagement.ThreadManagementService)({
+            getThreadShell: (id) => Effect.succeed(McpToolAccessTestkit.liveThreadShell(id)),
+            getProjectThreadRecords: ({ threadId: id }) =>
+              Effect.succeed(
+                McpToolAccessTestkit.idleThreadProjection(McpToolAccessTestkit.liveThreadShell(id)),
+              ),
+            dispatch: (command) => {
+              dispatched.push(command);
+              return Effect.succeed({ sequence: 1 } as never);
+            },
+          }),
+        ),
+      ),
+    ),
+  );
+});
+
 it.effect("keeps unexpected handler defects private through the production registration", () =>
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
