@@ -82,7 +82,17 @@ export function ThreadDetailsCard({
     if (mode !== "inline" || !popoverOpen) return;
     const panels = useRightPanelStore.getState();
     panels.setThreadPanelOpen(threadRef, "popover", false);
-    panels.setThreadPanelOpen(threadRef, "inline", true);
+    // A card the default already shows inline keeps following the default.
+    if (
+      !selectThreadPanelOpen(
+        panels.threadPanelVisibilityByThreadKey,
+        threadRef,
+        "inline",
+        panels.threadPanelInlineOpenByDefault,
+      )
+    ) {
+      panels.setThreadPanelOpen(threadRef, "inline", true);
+    }
   }, [mode, popoverOpen, threadRef]);
   const [contentElement, setContentElement] = useState<HTMLDivElement | null>(null);
   const { environmentId, threadId } = threadRef;
