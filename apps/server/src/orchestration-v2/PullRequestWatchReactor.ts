@@ -90,6 +90,9 @@ const FINGERPRINT_REREAD_MS = 30 * 60_000;
 
 const isProviderError = Schema.is(PullRequestProviderError);
 
+const isDraftRejection = (error: Orchestrator.OrchestratorV2Error) =>
+  error._tag === "OrchestratorCommandRejectedError" && isLaunchDraftChangedError(error.cause);
+
 const providerFailureReason = (cause: Cause.Cause<PullRequestService.PullRequestError>) =>
   Option.match(Cause.findErrorOption(cause), {
     onNone: () => null,
@@ -412,12 +415,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     }).pipe(
       Effect.tap(() => woke(target)),
       // Keep the watch for the next sweep if its first message lost a draft race.
-      Effect.catchIf(
-        (error) =>
-          error._tag !== "OrchestratorCommandRejectedError" ||
-          !isLaunchDraftChangedError(error.cause),
-        () => record(target, null),
-      ),
+      Effect.catchIf(Predicate.not(isDraftRejection), () => record(target, null)),
       Effect.tap(() => ended(target, "unreadable")),
     );
   };
@@ -584,9 +582,13 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       ([first, ...rest]) =>
         rest.length === 0
           ? sendOne(first!)
-          : // A watch that ended or moved during the pass fails the whole command; each then
-            // goes on its own, as the orchestrator decides for it alone.
-            sendTogether([first!, ...rest]).pipe(
+          : sendTogether([first!, ...rest]).pipe(
+              // The draft changed for the whole group. Splitting it could start a run per PR.
+              Effect.catchIf(isDraftRejection, () => {
+                for (const item of [first!, ...rest]) lastReads.delete(item.groupKey);
+                return Effect.void;
+              }),
+              // A single watch may have ended or moved. Try the others individually.
               Effect.catchCauseIf(
                 (cause) => !Cause.hasInterruptsOnly(cause),
                 () => Effect.forEach([first!, ...rest], sendOne, { discard: true }),
