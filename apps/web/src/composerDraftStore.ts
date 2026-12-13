@@ -847,12 +847,17 @@ function selectionsByInstance(
 
 function modelSelectionByProviderToOptions(
   map: Partial<Record<string, ModelSelection>> | null | undefined,
+  activeProvider?: ProviderInstanceId | null,
 ): ProviderOptionSelectionsByProvider | null {
   if (!map) return null;
   const result: ProviderOptionSelectionsByProvider = {};
   for (const [provider, selection] of Object.entries(map)) {
-    if (selection?.options && selection.options.length > 0) {
-      result[provider] = selection.options;
+    const options =
+      activeProvider && provider !== activeProvider
+        ? modelSelectionForReuse(selection ?? null)?.options
+        : selection?.options;
+    if (options?.length) {
+      result[provider] = options;
     }
   }
   return Object.keys(result).length > 0 ? result : null;
@@ -1411,14 +1416,17 @@ export function deriveEffectiveComposerModelState(input: {
   // An existing thread's options, even none, outrank the project's. Next to draft options, they
   // fill in only for the model they were stored with. Each source keeps its selections so a
   // fallback instance can check which model its options belong to.
-  const optionsFrom = (optionSelections: Partial<Record<string, ModelSelection>> | null) =>
+  const optionsFrom = (
+    optionSelections: Partial<Record<string, ModelSelection>> | null,
+    activeProvider?: ProviderInstanceId | null,
+  ) =>
     withFallbackInstanceOptions({
       ...input,
-      modelOptions: modelSelectionByProviderToOptions(optionSelections),
+      modelOptions: modelSelectionByProviderToOptions(optionSelections, activeProvider),
       optionSelections,
       selectedModel,
     });
-  const draftOptions = optionsFrom(draft?.modelSelectionByProvider ?? null);
+  const draftOptions = optionsFrom(draft?.modelSelectionByProvider ?? null, draft?.activeProvider);
   const storedIsShownModel =
     baseSelection != null &&
     isSameModel(input, baseSelection, {
