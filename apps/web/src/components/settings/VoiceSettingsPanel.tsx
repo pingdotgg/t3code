@@ -14,6 +14,7 @@ import {
   downloadEnvironmentSpeechModel,
   getEnvironmentSpeechModels,
   getEnvironmentSpeechStatus,
+  installEnvironmentSpeechModel,
   linkEnvironmentSpeechModels,
   removeEnvironmentSpeechModel,
   selectEnvironmentSpeechModel,
@@ -37,9 +38,12 @@ import {
   type SpeechModelUnloadTimeout,
   type VoiceShortcutMode,
 } from "@t3tools/contracts";
+import * as Option from "effect/Option";
 import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
+import { foldSearchText } from "@t3tools/shared/path";
 import { resolveSpeechPostProcessingModelSelection } from "@t3tools/shared/serverSettings";
 import {
+  chooseSetupSpeechModel,
   cloudSpeechLanguages,
   recommendSpeechModels,
   speechModelDownloadPercent,
@@ -64,12 +68,13 @@ import {
   UnplugIcon,
   XIcon,
 } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { T, msg, useGT, useMessages, type Msg } from "gt-react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { supportsAppleSpeechLocale, useAppleSpeechLocales } from "../../speech/appleSpeech";
 import { cn } from "~/lib/utils";
+import { textDirection } from "~/textDirection";
 import {
   listAudioInputs,
   updateMicrophoneOrder,
@@ -94,7 +99,7 @@ import {
 } from "../../modelSelection";
 import { useTextGenerationTargets } from "../../textGenerators";
 import { useEnvironmentProviders, useEnvironments } from "../../state/environments";
-import { useEnvironmentScope } from "../../state/session";
+import { useEnvironmentScope, usePreparedConnection } from "../../state/session";
 import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
 import {
   useEnvironmentSpeechInput,
@@ -144,7 +149,7 @@ import { CloudVoiceConfiguration, OpenRouterDictationModel } from "./CloudVoiceC
 import { ModelBenchmarks, orderSpeechLanguages } from "./SpeechModelComparison";
 import { languageLabel, SpeechLanguageSelect } from "./SpeechLanguageSelect";
 import { filterSpeechModels, type SpeechModelSort } from "./speechModelBrowser";
-import { AdvancedSettings } from "./AdvancedSettings";
+import { AdvancedSettings, useAdvancedSettingsOpen } from "./AdvancedSettings";
 import {
   SETTINGS_PICKER_TRIGGER_CLASSNAME,
   SettingsPageContainer,
@@ -280,10 +285,8 @@ function ModelCard(props: ModelCardProps) {
             {model.supportsStreaming ? (
               <ModelBadge
                 icon={<AudioLinesIcon className="mr-1 size-3" />}
-                label={t("Live preview")}
-                tooltip={t(
-                  "Shows words in your draft as you speak, before the recording finishes.",
-                )}
+                label={gt({ context: "speech model capability" })`Streaming`}
+                tooltip={gt`This model can transcribe speech while you record.`}
               />
             ) : null}
             {model.supportsTranslation ? (
@@ -327,10 +330,10 @@ function ModelCard(props: ModelCardProps) {
                 aria-valuemin={0}
                 aria-valuemax={100}
                 aria-valuenow={percent}
-                className="h-1 overflow-hidden rounded-full bg-muted"
+                className="h-1 overflow-hidden rounded-full bg-muted forced-colors:border"
               >
                 <div
-                  className="h-full bg-primary transition-[width] duration-200"
+                  className="h-full bg-primary transition-[width] duration-200 forced-colors:bg-[Highlight]"
                   style={{ width: `${percent}%` }}
                 />
               </div>
@@ -442,6 +445,7 @@ function DictionaryEditor(props: {
         {/* One line while empty, so a wrapped placeholder never makes the field taller than Add. */}
         <div className="min-w-0 flex-1 [&_textarea]:placeholder-shown:whitespace-nowrap">
           <Textarea
+            dir="auto"
             value={termDraft}
             rows={1}
             maxLength={5_100}
@@ -472,13 +476,24 @@ function DictionaryEditor(props: {
               key={term}
               className="flex items-center gap-1 rounded-md border border-border/60 bg-muted/30 py-0.5 pl-2 pr-0.5 text-xs"
             >
-              <span className="font-medium">{term}</span>
+              <bdi dir={textDirection(term)} className="font-medium">
+                {term}
+              </bdi>
               {aliases.length > 0 ? (
-                <span className="text-muted-foreground">← {aliases.join(", ")}</span>
+                <span className="text-muted-foreground">
+                  ←{" "}
+                  {aliases.map((alias, index) => (
+                    <Fragment key={alias}>
+                      {index > 0 ? ", " : null}
+                      <bdi dir={textDirection(alias)}>{alias}</bdi>
+                    </Fragment>
+                  ))}
+                </span>
               ) : null}
               {aliasDraft?.term === term ? (
                 <Input
                   autoFocus
+                  dir="auto"
                   value={aliasDraft.value}
                   maxLength={50}
                   aria-label={t("Alias for {term}", { term })}
@@ -822,9 +837,10 @@ function SpeechModelMemoryRow({
   const [loadState, setLoadState] = useState<
     Extract<EnvironmentSpeechStatus, { supported: true }>["modelLoadState"] | null
   >();
+  const advancedOpen = useAdvancedSettingsOpen();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- model memory changes on the environment while Advanced is open
   useEffect(() => {
-    if (controlsDisabled) return;
+    if (controlsDisabled || !advancedOpen) return;
     const controller = new AbortController();
     const { signal } = controller;
     let timer: number | undefined;
@@ -841,7 +857,7 @@ function SpeechModelMemoryRow({
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [controlsDisabled, prepared]);
+  }, [advancedOpen, controlsDisabled, prepared]);
 
   const description =
     loadState === "busy"
@@ -874,7 +890,8 @@ function SpeechModelMemoryRow({
   );
 }
 
-function AdvancedSpeechSettings({
+/** Engine controls for the environment that runs the local model. */
+function SpeechEngineRows({
   prepared,
   catalog,
 }: {
@@ -890,15 +907,13 @@ function AdvancedSpeechSettings({
   if (!status?.supported) return null;
   const supported = status;
   return (
-    <AdvancedSettings targetIds={[setting("speech-streaming").id, setting("speech-hardware").id]}>
+    <>
       <SettingsRow
         {...setting("speech-streaming")}
         title={t("Streaming transcription")}
         description={
           supported.supportsStreaming
-            ? t(
-                "Transcribe while recording. Turn off to transcribe after stopping, which may help when live transcription falls behind.",
-              )
+            ? gt`Transcribe while recording. Either way, the draft updates after you stop. Turn off to transcribe after stopping, which may help when transcription falls behind.`
             : t("This model doesn’t support native streaming.")
         }
         control={
@@ -985,7 +1000,127 @@ function AdvancedSpeechSettings({
       {supported.modelLoadState !== undefined && (
         <SpeechModelMemoryRow prepared={prepared} catalog={catalog} />
       )}
-    </AdvancedSettings>
+    </>
+  );
+}
+
+/** One line on the model the destination uses, so the default view never needs the browser. */
+function SpeechModelSummaryRow({
+  prepared,
+  language,
+  catalog: { status, models, run, controlsDisabled, requestedDownload },
+}: {
+  prepared: PreparedConnection;
+  /** The person's dictation language setting, which picks the model offered before any is chosen. */
+  language: string;
+  catalog: VoiceModels;
+}) {
+  const gt = useGT();
+  const [preferred] = useState(preferredSpeechLanguages);
+  if (!status) return null;
+  const title = gt({ context: "speech-to-text model setting" })`Model`;
+  if (!status.supported)
+    return (
+      <SettingsRow
+        title={title}
+        description={gt`This environment can’t transcribe audio: ${{ reason: status.reason }}.`}
+      />
+    );
+  // With nothing installed, offer what first-use setup would: a model that hears their language.
+  const setupChoice =
+    status.state === "missing-model"
+      ? chooseSetupSpeechModel(models, {
+          selectedModelId: status.modelId,
+          intent: language,
+          preferred,
+          benchmarkTier: status.benchmarkTier,
+        })
+      : null;
+  const listed =
+    models.find((model) => model.active) ??
+    setupChoice?.model ??
+    models.find((model) => model.id === status.modelId);
+  const model = {
+    id: listed?.id ?? status.modelId,
+    name: listed?.name ?? status.model,
+    size: listed?.size ?? status.size,
+    downloaded: listed?.downloaded ?? 0,
+    state:
+      listed?.id === requestedDownload && listed?.state === "downloadable"
+        ? "downloading"
+        : (listed?.state ?? (status.state === "missing-model" ? "downloadable" : "installed")),
+  };
+  // The offered model can already be on disk while the environment still points at a missing one.
+  const needsSelection = model.state === "installed" && listed !== undefined && !listed.active;
+  const stateLabel =
+    model.state === "verifying"
+      ? gt`Verifying download…`
+      : model.state === "downloading"
+        ? gt`${{ percent: speechModelDownloadPercent(model.downloaded, model.size) }}% downloaded`
+        : model.state === "downloadable"
+          ? gt`Not downloaded`
+          : needsSelection
+            ? null
+            : gt`Ready`;
+  return (
+    <SettingsRow
+      title={title}
+      description={
+        <span aria-live="polite">
+          {model.name} · {formatSize(model.size)}
+          {stateLabel ? (
+            <>
+              {" · "}
+              <span>{stateLabel}</span>
+            </>
+          ) : null}
+        </span>
+      }
+      control={
+        model.state === "downloadable" ? (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={controlsDisabled}
+            onClick={() =>
+              void run(
+                gt`Could not download the model`,
+                () => runEnvironmentSpeech(installEnvironmentSpeechModel(prepared, model.id)),
+                model.id,
+              )
+            }
+          >
+            <DownloadIcon />
+            <T>Download</T>
+          </Button>
+        ) : needsSelection ? (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={controlsDisabled}
+            onClick={() =>
+              void run(gt`Could not select the model`, () =>
+                runEnvironmentSpeech(selectEnvironmentSpeechModel(prepared, model.id)),
+              )
+            }
+          >
+            <T>Use model</T>
+          </Button>
+        ) : null
+      }
+    />
+  );
+}
+
+/** A titled run of rows inside Advanced; `id` keeps an older section anchor working. */
+function AdvancedGroup(props: { title: string; id?: string; children: ReactNode }) {
+  return (
+    <SettingsSearchTarget id={props.id} role="group" aria-label={props.title}>
+      <h3 className="px-3 pt-4 pb-1 text-xs font-semibold text-muted-foreground sm:px-4">
+        {props.title}
+      </h3>
+      <div className="*:not-first:border-t *:not-first:border-border/50">{props.children}</div>
+    </SettingsSearchTarget>
   );
 }
 
@@ -1016,13 +1151,13 @@ function SpeechModelBrowser(props: {
   const defaultLanguage = preferred.find((code) => supportedLanguages.includes(code));
   const selectedLanguages = selection ?? (defaultLanguage ? [defaultLanguage] : []);
   const languages = orderSpeechLanguages(supportedLanguages, preferred, locale);
-  const needle = languageSearch.trim().normalize("NFC").toLocaleLowerCase();
+  const needle = foldSearchText(languageSearch.trim());
   const visibleLanguages = languages.filter(
     (code) =>
       !needle ||
-      code.includes(needle) ||
-      languageLabel(code).normalize("NFC").toLocaleLowerCase().includes(needle) ||
-      languageLabel(code, locale).normalize("NFC").toLocaleLowerCase().includes(needle),
+      code.toLowerCase().includes(needle) ||
+      foldSearchText(languageLabel(code)).includes(needle) ||
+      foldSearchText(languageLabel(code, locale)).includes(needle),
   );
   const accuracyLanguage = selectedLanguages[0] ?? "en";
   const sortLabels: Record<SpeechModelSort, string> = {
@@ -1440,7 +1575,13 @@ export function VoiceSettingsPanel() {
   } | null>(null);
   const { environments } = useEnvironments();
   const [microphones, setMicrophones] = useState<BrowserMicrophone[]>([]);
-  const prepared = destination.cloudProvider ? null : destination.prepared;
+  // Before the first mic press picks it, the same-machine environment is what dictation will use.
+  const localDefaultPrepared = Option.getOrNull(
+    usePreparedConnection(destination.localDefaultEnvironmentId ?? null),
+  );
+  const prepared = destination.cloudProvider
+    ? null
+    : (destination.prepared ?? localDefaultPrepared);
   const catalog = useVoiceModels(prepared);
 
   const microphoneRefreshId = useRef(0);
@@ -1514,7 +1655,26 @@ export function VoiceSettingsPanel() {
     !destination.cloudProvider &&
     chosenEnvironment?.serverConfig != null &&
     chosenEnvironment.serverConfig.environment.capabilities.voiceTranscription !== true;
+  const localDefaultEnvironment = environments.find(
+    (environment) => environment.environmentId === destination.localDefaultEnvironmentId,
+  );
   const model = prepared && modelStatus?.supported ? modelStatus : null;
+  const advancedTargetIds = [
+    "voice-input",
+    "voice-microphone",
+    "microphone-test",
+    "dictation-shortcut-mode",
+    "speech-silence-filtering",
+    "remove-filler-words",
+    "speech-streaming",
+    "speech-hardware",
+    "speech-models",
+    "transcription-test",
+    "voice-dictionary",
+    "speech-project-dictionary",
+    "speech-post-processing-model",
+    "speech-correction-word",
+  ];
 
   return (
     <SettingsPageContainer
@@ -1536,81 +1696,19 @@ export function VoiceSettingsPanel() {
         "speech-correction-word": cleanupEnabled ? undefined : "speech-post-processing",
       }}
     >
-      <SettingsSection id="voice-input" title={t("Voice input")}>
-        <SettingsRow
-          {...setting("voice-microphone")}
-          title={t("Microphone")}
-          description={t("Voice input uses the first connected microphone in this list.")}
-          control={
-            <SharedTooltipTrigger
-              render={
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="icon-sm"
-                  aria-label={t("Refresh microphones")}
-                  onClick={() => void refreshMicrophones()}
-                >
-                  <RefreshCwIcon />
-                </Button>
-              }
-              label={t("Refresh microphones")}
-            />
-          }
-        >
-          <div className="mt-3 pb-2">
-            <MicrophoneOrderList order={order} devices={microphones} />
-          </div>
-        </SettingsRow>
-        <MicrophoneTest
-          key={selectedMicrophone}
-          microphoneId={selectedMicrophone}
-          onMicrophoneAccess={() => void refreshMicrophones()}
-        />
-        <SettingsRow
-          {...setting("dictation-shortcut-mode")}
-          title={t("Dictation shortcut")}
-          description={`${messages(SHORTCUT_MODES[settings.voiceShortcutMode].hint)}.`}
-          control={
-            <Select
-              value={settings.voiceShortcutMode}
-              onValueChange={(value) => {
-                if (value)
-                  void updateClientSettings({ voiceShortcutMode: value as VoiceShortcutMode });
-              }}
-            >
-              <SelectTrigger size="sm" aria-label={t("Dictation shortcut mode")}>
-                <SelectValue>
-                  {messages(SHORTCUT_MODES[settings.voiceShortcutMode].label)}
-                </SelectValue>
-              </SelectTrigger>
-              <SelectPopup align="end" alignItemWithTrigger={false}>
-                {(Object.keys(SHORTCUT_MODES) as VoiceShortcutMode[]).map((mode) => (
-                  <SelectItem key={mode} value={mode}>
-                    <span className="flex flex-col">
-                      {messages(SHORTCUT_MODES[mode].label)}
-                      <span className="text-xs text-muted-foreground">
-                        {messages(SHORTCUT_MODES[mode].hint)}
-                      </span>
-                    </span>
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
-          }
-        />
-      </SettingsSection>
-
       <SettingsSection id="voice-transcription" title={t("Transcription")}>
         <SettingsRow
           {...setting("voice-transcription-destination")}
+          devicePreference
           title={t("Transcribe with")}
           description={
             destination.environmentId && chosenUnsupported
               ? t("{environment} can’t transcribe audio locally. Choose another destination.", {
                   environment: chosenEnvironment.label,
                 })
-              : t("Where your speech is turned into text.")
+              : destinationValue === UNSET && localDefaultEnvironment
+                ? gt`Your first dictation uses ${{ label: localDefaultEnvironment.label }}, so audio stays on this computer.`
+                : t("Where your speech is turned into text.")
           }
           control={
             <div className="flex w-full min-w-0 items-center gap-1.5 @min-[32rem]/settings-row:w-auto">
@@ -1648,7 +1746,8 @@ export function VoiceSettingsPanel() {
                         <LaptopIcon aria-hidden className="size-4" />
                       ) : destination.cloudProvider ? (
                         <CloudSpeechLogo provider={destination.cloudProvider} />
-                      ) : destination.environmentId ? (
+                      ) : destination.environmentId ||
+                        (destinationValue === UNSET && localDefaultEnvironment) ? (
                         <MonitorIcon aria-hidden className="size-4" />
                       ) : (
                         <MicOffIcon aria-hidden className="size-4" />
@@ -1660,9 +1759,11 @@ export function VoiceSettingsPanel() {
                             ? CLOUD_SPEECH_LABELS[destination.cloudProvider]
                             : destination.environmentId
                               ? (chosenEnvironment?.label ?? t("Chosen environment (unavailable)"))
-                              : destination.offerFirstRunSetup
-                                ? t("Not set")
-                                : t("Off")}
+                              : destinationValue === UNSET && localDefaultEnvironment
+                                ? localDefaultEnvironment.label
+                                : destination.offerFirstRunSetup
+                                  ? t("Not set")
+                                  : t("Off")}
                         {destination.cloudProvider && (
                           <span className="text-muted-foreground">
                             {t(" via {environment}", {
@@ -1790,6 +1891,13 @@ export function VoiceSettingsPanel() {
             }
           />
         )}
+        {prepared ? (
+          <SpeechModelSummaryRow
+            prepared={prepared}
+            language={settings.speechLanguage}
+            catalog={catalog}
+          />
+        ) : null}
         {!destination.cloudProvider && !destination.device && catalog.loading ? (
           <SettingsRow
             title={gt`Language`}
@@ -1830,77 +1938,6 @@ export function VoiceSettingsPanel() {
             }
           />
         )}
-        {model?.supportsTranslation ? (
-          <SettingsRow
-            title={t("Translate to English")}
-            description={t("Speak any language and get English text.")}
-            control={
-              <Switch
-                aria-label={t("Translate to English")}
-                checked={settings.speechTranslateToEnglish}
-                onCheckedChange={(checked) =>
-                  void updateClientSettings({ speechTranslateToEnglish: checked })
-                }
-              />
-            }
-          />
-        ) : null}
-        <SettingsRow
-          {...setting("speech-silence-filtering")}
-          title={t("Silence filtering")}
-          description={
-            destination.device
-              ? gt`Apple Speech handles silence itself.`
-              : destination.cloudProvider === "openai"
-                ? t("OpenAI handles silence itself.")
-                : t("Skip silence and background noise before transcribing.")
-          }
-          control={
-            <Switch
-              aria-label={t("Silence filtering")}
-              disabled={destination.device || destination.cloudProvider === "openai"}
-              checked={settings.speechSilenceFiltering}
-              onCheckedChange={(checked) =>
-                void updateClientSettings({ speechSilenceFiltering: checked })
-              }
-            />
-          }
-        />
-        <SettingsRow
-          {...setting("remove-filler-words")}
-          title={t("Remove filler words")}
-          description={
-            destination.device
-              ? gt`Not available with Apple Speech.`
-              : t("Drop “um” and “uh” from transcripts.")
-          }
-          control={
-            <Switch
-              aria-label={t("Remove filler words")}
-              disabled={destination.device}
-              checked={settings.speechRemoveFillerWords}
-              onCheckedChange={(checked) =>
-                void updateClientSettings({ speechRemoveFillerWords: checked })
-              }
-            />
-          }
-        />
-        {prepared ? (
-          <SpeechModelBrowser
-            key={prepared.environmentId}
-            prepared={prepared}
-            catalog={catalog}
-            testEnvironmentId={
-              project?.environmentId ?? target?.environmentId ?? prepared.environmentId
-            }
-            projectId={project?.id ?? null}
-            projectName={project?.title ?? null}
-          />
-        ) : null}
-        {prepared && <AdvancedSpeechSettings prepared={prepared} catalog={catalog} />}
-      </SettingsSection>
-
-      <SettingsSection id="voice-dictionary" title={t("Dictionary")}>
         <SettingsRow
           {...setting("speech-dictionary")}
           title={t("Your dictionary")}
@@ -1914,11 +1951,8 @@ export function VoiceSettingsPanel() {
             />
           </div>
         </SettingsRow>
-        <ProjectDictionaryRow />
-      </SettingsSection>
-
-      <SettingsSection id={setting("speech-post-processing").id} title={t("Transcript cleanup")}>
         <SettingsRow
+          {...setting("speech-post-processing")}
           title={t("Clean up transcripts")}
           description={t(
             "Off by default. Sends the transcript and nearby draft text, never audio, to the cleanup model.",
@@ -1931,87 +1965,232 @@ export function VoiceSettingsPanel() {
             />
           }
         />
-        {cleanupEnabled ? (
-          <SettingsRow
-            title={t("Instructions")}
-            description={
-              settings.speechPostProcessingPrompt.mode === "custom"
-                ? t("Your own instructions for cleanup.")
-                : t("Fix punctuation, numbers, lists, and spoken corrections.")
-            }
-            control={
-              <Select
-                value={settings.speechPostProcessingPrompt.mode}
-                onValueChange={(value) => {
-                  if (value === "default" || value === "custom")
-                    void updateClientSettings({
-                      speechPostProcessingPrompt: {
-                        mode: value,
-                        customInstructions:
-                          value === "custom" &&
-                          !settings.speechPostProcessingPrompt.customInstructions.trim()
-                            ? DEFAULT_SPEECH_POST_PROCESSING_PROMPT
-                            : settings.speechPostProcessingPrompt.customInstructions,
-                      },
-                    });
-                }}
-              >
-                <SelectTrigger size="sm" aria-label={t("Cleanup instructions")}>
-                  <SelectValue>
-                    {settings.speechPostProcessingPrompt.mode === "custom"
-                      ? t("Custom")
-                      : t("Built-in")}
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectPopup align="end" alignItemWithTrigger={false}>
-                  <SelectItem value="default">{t("Built-in")}</SelectItem>
-                  <SelectItem value="custom">{t("Custom")}</SelectItem>
-                </SelectPopup>
-              </Select>
-            }
-          >
-            {settings.speechPostProcessingPrompt.mode === "custom" ? (
+        <AdvancedSettings targetIds={advancedTargetIds} keepsState>
+          <AdvancedGroup id="voice-input" title={gt`Microphone`}>
+            <SettingsRow
+              {...setting("voice-microphone")}
+              title={t("Microphone")}
+              description={t("Voice input uses the first connected microphone in this list.")}
+              control={
+                <SharedTooltipTrigger
+                  render={
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="icon-sm"
+                      aria-label={t("Refresh microphones")}
+                      onClick={() => void refreshMicrophones()}
+                    >
+                      <RefreshCwIcon />
+                    </Button>
+                  }
+                  label={t("Refresh microphones")}
+                />
+              }
+            >
               <div className="mt-3 pb-2">
-                <Textarea
-                  aria-label={t("Custom cleanup instructions")}
-                  maxLength={10_000}
-                  value={settings.speechPostProcessingPrompt.customInstructions}
-                  onChange={(event) =>
-                    void updateClientSettings({
-                      speechPostProcessingPrompt: {
-                        mode: "custom",
-                        customInstructions: event.target.value,
-                      },
-                    })
+                <MicrophoneOrderList order={order} devices={microphones} />
+              </div>
+            </SettingsRow>
+            <MicrophoneTest
+              key={selectedMicrophone}
+              microphoneId={selectedMicrophone}
+              onMicrophoneAccess={() => void refreshMicrophones()}
+            />
+            <SettingsRow
+              {...setting("dictation-shortcut-mode")}
+              title={t("Dictation shortcut")}
+              description={`${messages(SHORTCUT_MODES[settings.voiceShortcutMode].hint)}.`}
+              control={
+                <Select
+                  value={settings.voiceShortcutMode}
+                  onValueChange={(value) => {
+                    if (value)
+                      void updateClientSettings({ voiceShortcutMode: value as VoiceShortcutMode });
+                  }}
+                >
+                  <SelectTrigger size="sm" aria-label={t("Dictation shortcut mode")}>
+                    <SelectValue>
+                      {messages(SHORTCUT_MODES[settings.voiceShortcutMode].label)}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectPopup align="end" alignItemWithTrigger={false}>
+                    {(Object.keys(SHORTCUT_MODES) as VoiceShortcutMode[]).map((mode) => (
+                      <SelectItem key={mode} value={mode}>
+                        <span className="flex flex-col">
+                          {messages(SHORTCUT_MODES[mode].label)}
+                          <span className="text-xs text-muted-foreground">
+                            {messages(SHORTCUT_MODES[mode].hint)}
+                          </span>
+                        </span>
+                      </SelectItem>
+                    ))}
+                  </SelectPopup>
+                </Select>
+              }
+            />
+          </AdvancedGroup>
+          <AdvancedGroup title={gt`Recognition`}>
+            {model?.supportsTranslation ? (
+              <SettingsRow
+                title={t("Translate to English")}
+                description={t("Speak any language and get English text.")}
+                control={
+                  <Switch
+                    aria-label={t("Translate to English")}
+                    checked={settings.speechTranslateToEnglish}
+                    onCheckedChange={(checked) =>
+                      void updateClientSettings({ speechTranslateToEnglish: checked })
+                    }
+                  />
+                }
+              />
+            ) : null}
+            <SettingsRow
+              {...setting("speech-silence-filtering")}
+              title={t("Silence filtering")}
+              description={
+                destination.device
+                  ? gt`Apple Speech handles silence itself.`
+                  : destination.cloudProvider === "openai"
+                    ? t("OpenAI handles silence itself.")
+                    : t("Skip silence and background noise before transcribing.")
+              }
+              control={
+                <Switch
+                  aria-label={t("Silence filtering")}
+                  disabled={destination.device || destination.cloudProvider === "openai"}
+                  checked={settings.speechSilenceFiltering}
+                  onCheckedChange={(checked) =>
+                    void updateClientSettings({ speechSilenceFiltering: checked })
                   }
                 />
-              </div>
-            ) : null}
-          </SettingsRow>
-        ) : null}
-        {cleanupEnabled && settingsScope !== null ? <CleanupModelRow /> : null}
-        {cleanupEnabled ? (
-          <SettingsRow
-            {...setting("speech-correction-word")}
-            title={t("Correction cue")}
-            description={t("The phrase you say to fix a mistake, like “scratch that”.")}
-            control={
-              <Input
-                key={settings.speechCorrectionWord}
-                defaultValue={settings.speechCorrectionWord}
-                maxLength={50}
-                placeholder="sorry"
-                aria-label={t("Correction cue")}
-                className="@min-[32rem]/settings-row:w-40"
-                onBlur={(event) => {
-                  const next = event.target.value.trim();
-                  if (next !== settings.speechCorrectionWord)
-                    void updateClientSettings({ speechCorrectionWord: next });
-                }}
+              }
+            />
+            <SettingsRow
+              {...setting("remove-filler-words")}
+              title={t("Remove filler words")}
+              description={
+                destination.device
+                  ? gt`Not available with Apple Speech.`
+                  : t("Drop “um” and “uh” from transcripts.")
+              }
+              control={
+                <Switch
+                  aria-label={t("Remove filler words")}
+                  disabled={destination.device}
+                  checked={settings.speechRemoveFillerWords}
+                  onCheckedChange={(checked) =>
+                    void updateClientSettings({ speechRemoveFillerWords: checked })
+                  }
+                />
+              }
+            />
+            {prepared ? <SpeechEngineRows prepared={prepared} catalog={catalog} /> : null}
+          </AdvancedGroup>
+          {prepared && modelStatus ? (
+            <AdvancedGroup title={gt`Models`}>
+              <SpeechModelBrowser
+                key={prepared.environmentId}
+                prepared={prepared}
+                catalog={catalog}
+                testEnvironmentId={
+                  project?.environmentId ?? target?.environmentId ?? prepared.environmentId
+                }
+                projectId={project?.id ?? null}
+                projectName={project?.title ?? null}
               />
-            }
-          />
-        ) : null}
+            </AdvancedGroup>
+          ) : null}
+          {settingsScope !== null ? (
+            <AdvancedGroup id="voice-dictionary" title={gt`Dictionary`}>
+              <ProjectDictionaryRow />
+            </AdvancedGroup>
+          ) : null}
+          {cleanupEnabled ? (
+            <AdvancedGroup title={gt`Cleanup`}>
+              <SettingsRow
+                title={t("Instructions")}
+                description={
+                  settings.speechPostProcessingPrompt.mode === "custom"
+                    ? t("Your own instructions for cleanup.")
+                    : t("Fix punctuation, numbers, lists, and spoken corrections.")
+                }
+                control={
+                  <Select
+                    value={settings.speechPostProcessingPrompt.mode}
+                    onValueChange={(value) => {
+                      if (value === "default" || value === "custom")
+                        void updateClientSettings({
+                          speechPostProcessingPrompt: {
+                            mode: value,
+                            customInstructions:
+                              value === "custom" &&
+                              !settings.speechPostProcessingPrompt.customInstructions.trim()
+                                ? DEFAULT_SPEECH_POST_PROCESSING_PROMPT
+                                : settings.speechPostProcessingPrompt.customInstructions,
+                          },
+                        });
+                    }}
+                  >
+                    <SelectTrigger size="sm" aria-label={t("Cleanup instructions")}>
+                      <SelectValue>
+                        {settings.speechPostProcessingPrompt.mode === "custom"
+                          ? t("Custom")
+                          : t("Built-in")}
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectPopup align="end" alignItemWithTrigger={false}>
+                      <SelectItem value="default">{t("Built-in")}</SelectItem>
+                      <SelectItem value="custom">{t("Custom")}</SelectItem>
+                    </SelectPopup>
+                  </Select>
+                }
+              >
+                {settings.speechPostProcessingPrompt.mode === "custom" ? (
+                  <div className="mt-3 pb-2">
+                    <Textarea
+                      aria-label={t("Custom cleanup instructions")}
+                      dir="auto"
+                      maxLength={10_000}
+                      value={settings.speechPostProcessingPrompt.customInstructions}
+                      onChange={(event) =>
+                        void updateClientSettings({
+                          speechPostProcessingPrompt: {
+                            mode: "custom",
+                            customInstructions: event.target.value,
+                          },
+                        })
+                      }
+                    />
+                  </div>
+                ) : null}
+              </SettingsRow>
+              {settingsScope !== null ? <CleanupModelRow /> : null}
+              <SettingsRow
+                {...setting("speech-correction-word")}
+                title={t("Correction cue")}
+                description={t("The phrase you say to fix a mistake, like “scratch that”.")}
+                control={
+                  <Input
+                    key={settings.speechCorrectionWord}
+                    defaultValue={settings.speechCorrectionWord}
+                    maxLength={50}
+                    placeholder="sorry"
+                    aria-label={t("Correction cue")}
+                    dir="auto"
+                    className="@min-[32rem]/settings-row:w-40"
+                    onBlur={(event) => {
+                      const next = event.target.value.trim();
+                      if (next !== settings.speechCorrectionWord)
+                        void updateClientSettings({ speechCorrectionWord: next });
+                    }}
+                  />
+                }
+              />
+            </AdvancedGroup>
+          ) : null}
+        </AdvancedSettings>
       </SettingsSection>
     </SettingsPageContainer>
   );

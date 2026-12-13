@@ -6740,6 +6740,15 @@ const zhCN: Readonly<Record<string, string>> = {
   "Resume {name} supervision": "恢复 {name} 监管",
   "Pop out into window": "弹出到独立窗口",
   "Return to main window": "返回主窗口",
+  "On-device transcription": "本机转写",
+  "Enable dictation": "启用语音输入",
+  "Models, cloud providers, and microphones": "模型、云端服务与麦克风",
+  "Choose an environment under Transcribe on to manage its models and cloud provider.":
+    "请先在“转录位置”中选择一个环境，再管理其模型和云端服务提供商。",
+  Microphones: "麦克风",
+  "Ready on {environment}": "已在 {environment} 就绪",
+  "Download {model}": "下载 {model}",
+  "Recommended for {language} · {size}": "推荐用于{language} · {size}",
 };
 
 export function hasUiTranslation(message: string): boolean {

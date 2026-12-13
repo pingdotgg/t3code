@@ -9,6 +9,7 @@ import "~/index.css";
 import { chooseAudioDestination } from "../../speech/voiceConsent";
 import { useEnvironmentScope, usePreparedConnection } from "../../state/session";
 import { VoiceSettingsPanel } from "./VoiceSettingsPanel";
+import { ModelPicker } from "./CloudVoiceConfiguration";
 import { SettingsScopeProvider } from "./SettingsScopeContext";
 
 vi.mock(import("../../state/session"), { spy: true });
@@ -173,4 +174,41 @@ it("uses a provider's saved key without writing it, and turns dictation off", as
       await expect.element(destination).toHaveTextContent("Off");
     },
   );
+});
+
+it("keeps typed OpenRouter model search text when the catalog reloads", async () => {
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, uiLanguage: "en" });
+  const initialModels = [
+    { id: "openai/whisper-large-v3-turbo", name: "Whisper Large v3 Turbo" },
+    { id: "openai/whisper-1", name: "Whisper 1" },
+  ];
+  const reloadedModels = [
+    { id: "openai/whisper-large-v3-turbo", name: "Whisper Large v3 Turbo" },
+    { id: "openai/whisper-1", name: "Whisper 1" },
+    { id: "google/gemini-2.5-flash", name: "Gemini 2.5 Flash" },
+  ];
+  await using screen = await render(
+    <ModelPicker
+      models={initialModels}
+      value="openai/whisper-large-v3-turbo"
+      current="openai/whisper-large-v3-turbo"
+      disabled={false}
+      onChange={() => {}}
+    />,
+  );
+  const combobox = screen.getByRole("combobox", { name: "OpenRouter model" });
+  await expect.element(combobox).toBeVisible();
+  await userEvent.clear(combobox);
+  await userEvent.type(combobox, "whisper-1");
+  await expect.element(combobox).toHaveValue("whisper-1");
+  await screen.rerender(
+    <ModelPicker
+      models={reloadedModels}
+      value="openai/whisper-large-v3-turbo"
+      current="openai/whisper-large-v3-turbo"
+      disabled={false}
+      onChange={() => {}}
+    />,
+  );
+  await expect.element(combobox).toHaveValue("whisper-1");
 });

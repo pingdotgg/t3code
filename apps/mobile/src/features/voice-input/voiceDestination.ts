@@ -149,8 +149,12 @@ export const voicePrewarmConnectionAtom = Atom.make((get) => {
 });
 
 /** Loads the granted environment's model while a composer's mic is on screen. */
-export function prewarmVoiceDestination(prepared: PreparedConnection) {
-  prewarmEnvironmentSpeech(prepared, (effect) => runSpeech(effect));
+export function prewarmVoiceDestination(prepared: PreparedConnection, canStart: () => boolean) {
+  prewarmEnvironmentSpeech(
+    prepared,
+    (effect) => runSpeech(effect),
+    () => canStart() && appAtomRegistry.get(voicePrewarmConnectionAtom) === prepared,
+  );
 }
 
 function environmentTranscriber(
