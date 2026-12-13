@@ -6596,6 +6596,7 @@
   "dcfb78b72269e855": ["Kontynuował przez ", ["duration"]],
   "01d648b9b0fedad7": "Kontynuował",
   "5ede12d8455e7071": "Wcześniejsza praca",
+  "ee4d104c54e60bd3": "Agenci",
   "01a5a4203bb508e0": ["Uruchamianie ", ["program"]],
   "d0afd5296ea5b685": ["Niepowodzenie ", ["program"]],
   "fa8fc2599c4baea4": ["Odrzucono ", ["program"]],
@@ -7671,6 +7672,7 @@
   "518bcedca1107e81": "Przypnij projekt",
   "48ac658eee08010e": "Ustawienia projektu",
   "7bb1f03cc97c271a": "Nie udało się dodać projektu",
+  "49bebc42afdc9546": "Nazwa tego folderu kończy się białym znakiem, którego nie można zachować w ścieżce projektu. Zmień nazwę folderu i wybierz go ponownie.",
   "26e917e1e9996511": "Ścieżki w stylu Windows są obsługiwane tylko w Windows.",
   "2f2d2f8df1924538": "Ścieżki względne wymagają aktywnego projektu.",
   "d147f1131d17866e": "Nie udało się przywrócić projektu z archiwum",
@@ -11423,9 +11425,9 @@
     },
     " "
   ],
-  "247271111f0b1553": ["Zaloguj się do ", ["server"]],
   "7189daf2c7050008": ["Wyłącz ", ["server"], " dla agentów w Context Agent"],
   "44217ed844aab32e": ["Nie pytaj ponownie o logowanie do ", ["server"]],
+  "247271111f0b1553": ["Zaloguj się do ", ["server"]],
   "f43fa890850a3e27": "Wyłączony",
   "34866ffe6c166212": "Wyłącz",
   "7833bb766b06f6d4": "Nie pytaj ponownie",
@@ -12475,6 +12477,18 @@
   "3a02a2fef4bc8115": "Aktywność",
   "2e3883e61e916493": "obraz",
   "ba2e438fdf4bed98": "Wywołania narzędzi",
+  "63765670d612e2c0": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " aktywne agenty"],
+        "many": [["count"], " aktywnych agentów"],
+        "one": [["count"], " aktywny agent"],
+        "other": [["count"], " aktywnych agentów"]
+      }
+    ]
+  ],
   "f4863adc6ba72b82": "Skrypt konfiguracji",
   "573cc24c455d486e": [
     "Konfiguracja w tle nadal działa: ",
@@ -14751,7 +14765,6 @@
   "c3d8d2c3bec5635f": "Skonfiguruj",
   "5efc72c86adec3f5": "To połączenie nie może sterować terminalami.",
   "441292fac46ad155": "To połączenie nie może zarządzać agentami.",
-  "ee4d104c54e60bd3": "Agenci",
   "179565d65b7426ab": "Dodaj więcej agentów",
   "df94c015517e1027": "Skonfiguruj agenta",
   "1f8486f9b5a75976": "Nie udało się zapisać dostępu do użycia",
@@ -15687,25 +15700,14 @@
   "9864e63ca4ff358a": "Zamknij edytor",
   "29fb3b6df867952f": "Skomentuj",
   "3b15f9504d621ef8": "Nie udało się przesłać przeglądu",
-  "30f9faf608c0b074": [
-    [
-      "term",
-      "select",
-      {
-        "cr": "Change request",
-        "mr": "Merge request",
-        "other": "Pull request"
-      }
-    ],
-    " zatwierdzony"
-  ],
+  "c92c71007261fb79": "Przesłano przegląd",
   "ea920c951eb5d3d8": "Rozwiąż konflikty",
   "d5c847f276c0b2f0": [["label"], ": host scali to sam, gdy jego wymagania zostaną spełnione"],
   "4e4c2216dece760d": "Włączanie...",
   "5bfd2fec5d870931": "Zatwierdzanie...",
   "b581e95321046024": "Potwierdzić zatwierdzenie?",
   "4126e9ffcc03ecca": "Zatwierdź uruchomienie przepływów pracy",
-  "444097f14feb63c5": "Zatwierdzono",
+  "f398801cdffd7c63": "Zatwierdzono przez Ciebie",
   "1549a5d96bbb3b25": "Zatwierdź",
   "249c643b02ef3ea5": [
     "Wykonaj checkout tego",
@@ -16348,7 +16350,6 @@
   "2bc15e77eb0c700f": "Nieaktualne",
   "9dde74668b73ad29": "Odpowiedz",
   "0bfeccb3889fefd7": "Skomentuj",
-  "c92c71007261fb79": "Przesłano przegląd",
   "0521b5748d7f17ca": "Zażądaj zmian",
   "796008d45d7ae861": "Host odrzucił przegląd. Twoja wersja robocza jest nadal tutaj, aby spróbować ponownie.",
   "58b486c702e22919": "Podsumuj swój przegląd (opcjonalne)",
@@ -17237,6 +17238,7 @@
   "573791b020560b33": "Wszystkie sprawdzenia zakończyły się powodzeniem",
   "0e5132973ebc16b0": "Niektóre sprawdzenia nie zakończyły się powodzeniem",
   "9aac6b5a4c32e535": "Niektóre sprawdzenia jeszcze się nie zakończyły",
+  "444097f14feb63c5": "Zatwierdzono",
   "1c995f89461b6918": "Zatwierdził wcześniejsze zmiany",
   "359dba03e38fe003": "Zażądał zmian we wcześniejszych zmianach",
   "bc9204b56ac17f2f": "Odrzucił przegląd wcześniejszych zmian",
@@ -17324,6 +17326,7 @@
   ],
   "3067f0998a85baff": ["Otwórz profil użytkownika ", ["login"]],
   "e8f34134e0717d84": "Otwórz profil",
+  "7a05b13179a956f4": "Bez uprawnień do zapisu Twoje zatwierdzenie jest widoczne, ale nie liczy się do wymaganych przeglądów.",
   "536afa69113b3cdc": "Pull requesty oczekujące na mój przegląd",
   "3c0e3770fb13d6a9": "Dane stacku mogą być nieaktualne. Nie udało się ich odświeżyć.",
   "3b020e1cfbe7b7de": "Odświeżanie stacku… Wyświetlam zapisane dane.",
@@ -19578,9 +19581,9 @@
     ]
   ],
   "fef2638aa5e797f4": "Pokaż pełny błąd",
+  "6a328224de0502b9": "domyślna",
   "66900542779613c5": ["Czcionka \"", ["font"], "\" nie jest o stałej szerokości"],
   "dda62607690bac8e": "Kod i terminal wymagają czcionki o stałej szerokości, dlatego bieżąca czcionka została zachowana.",
-  "6a328224de0502b9": "domyślna",
   "3a6db4ed8fb7bb53": "Szukaj czcionek…",
   "ea08337bcadd35b4": "Nie znaleziono czcionek.",
   "552e844450a93349": "Brak danych profilu przeglądarki do wyczyszczenia.",
@@ -21998,6 +22001,18 @@
   "776b57ff6b80a04d": "Szukaj w ustawieniach",
   "9576ed9e37ba8a78": "Wyczyść wyszukiwanie ustawień",
   "df39fd80b3b9e7e7": "Wyniki wyszukiwania ustawień",
+  "88159ef0732ea254": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " serwer MCP wymaga uwagi"],
+        "other": ["Serwery MCP wymagające uwagi (", ["count"], ")"],
+        "few": [["count"], " serwery MCP wymagają uwagi"],
+        "many": [["count"], " serwerów MCP wymaga uwagi"]
+      }
+    ]
+  ],
   "be82bbfef472ab44": "Nie znaleziono ustawień",
   "6dc60d2bf74253b3": "Pokaż wszystkie elementy nawigacji",
   "4ffc7bec32e0b867": ["Elementy nawigacji: włączone ", ["enabled"], " z ", ["total"]],
@@ -23255,14 +23270,17 @@
   "4a1a459e284d0d3e": "Ograniczaj tytuły do kilku słów. Zaczynaj od głównego tematu.",
   "66029954dc3532cb": "Serwery MCP",
   "c5f83d20a9dc96d6": "Serwery MCP dotyczą całego środowiska. Wybierz Wszystkie projekty, aby je zmienić.",
-  "f0636125267e255b": ["Nie udało się wylogować z ", ["server"]],
-  "7f29049c25857579": ["Wylogowano z ", ["server"]],
+  "969c6dfdfacd5f51": "Wymaga uwagi",
+  "7acaee18e3a7470e": ["Wymagane logowanie w ", ["provider"]],
+  "30a9a76e5bc07697": ["Nie udało się uruchomić w ", ["provider"]],
   "50c4ca8304c74866": ["Nie udało się usunąć ", ["server"]],
   "e63d54d19bfab6c5": ["Usunięto ", ["server"]],
+  "ffb553894ca23aaf": "Te wątki i wszystkie zarchiwizowane wątki zostaną usunięte z Context Agent. Sesje dostawców są zachowywane.",
+  "68175de4e6df4d1d": ["Usunąć ", ["server"], "?"],
+  "f0636125267e255b": ["Nie udało się wylogować z ", ["server"]],
+  "7f29049c25857579": ["Wylogowano z ", ["server"]],
   "3945df5ce3096fc9": ["Wyloguj z ", ["server"]],
   "ca1bdac0c5379462": ["Sprawdź ponownie ", ["server"]],
-  "4f9386d0bebc066a": ["Więcej dla ", ["server"]],
-  "68175de4e6df4d1d": ["Usunąć ", ["server"], "?"],
   "8d84c19ee92a8481": ["Włącz ponownie ", ["server"], " dla agentów w Context Agent"],
   "ed16b7112186fcee": "Znalezione u Twoich agentów",
   "ac0e43322ffe0fa7": "Pokaż serwery z",
@@ -23297,9 +23315,10 @@
   "1513719fec2eab1c": "Zalogowane",
   "09699211838572a5": "Wymagają logowania",
   "4cfc9c05b5b568d7": "Inne serwery",
-  "ce3e67b64d87bb9c": "Wylogowywanie…",
-  "82102861613a03c0": "Agenci przestają go dostawać od Context Agent, a Context Agent się z niego wylogowuje.",
+  "ff73bcaf9797d305": "Agenci w Context Agent przestaną wczytywać ten serwer. Oryginalna konfiguracja pozostanie bez zmian. Możesz go ponownie włączyć w sekcji „Znalezione u Twoich agentów”.",
+  "52850402d22cf279": "Context Agent wyloguje Cię, chyba że inna konfiguracja korzysta z tego logowania.",
   "4ea6d0cb299d366e": "Agenci przestają go dostawać od Context Agent.",
+  "ce3e67b64d87bb9c": "Wylogowywanie…",
   "6e033e6754f40bdd": "Włącz",
   "19c3539fd4bfe544": "Serwery z własnych konfiguracji Twoich agentów. Dodanie kopiuje serwer do Context Agent bez zmieniania ich plików.",
   "7d15dc75ec276b91": "Odczytywanie konfiguracji agentów…",
@@ -23580,7 +23599,6 @@
   "f07b905ec4f8c3cb": "Nie wykryto CLI w PATH.",
   "08edaeb8f59af541": ["Brak uwierzytelnienia · ", ["method"]],
   "95ed222ecd6d69b3": "Zainstalowano · logowanie niesprawdzone",
-  "969c6dfdfacd5f51": "Wymaga uwagi",
   "847d799e8022d258": "Dostawca jest zainstalowany, ale serwer nie mógł go w pełni zweryfikować.",
   "93195db6f63012c0": "Niedostępne",
   "0beaafddbbdc15ea": "Dostawca nie przeszedł sprawdzeń startowych.",

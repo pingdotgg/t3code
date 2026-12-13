@@ -9,10 +9,9 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSelfInvocation, type SelfInvocation } from "@t3tools/shared/nodeRuntime";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
 import type { ModelSelection } from "@t3tools/contracts";
-import { ContextAgentSettings } from "../settings.ts";
+import { type ContextAgentSettings } from "../settings.ts";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
-import * as Schema from "effect/Schema";
 import type * as FileSystem from "effect/FileSystem";
 import type * as Path from "effect/Path";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -65,8 +64,6 @@ import {
 } from "./status.ts";
 
 export { CONTEXT_AGENT_DRIVER_KIND } from "./acpSupport.ts";
-
-const DEFAULT_CONTEXT_AGENT_SETTINGS = Schema.decodeSync(ContextAgentSettings)({});
 
 export interface ContextAgentAdapterV2Options {
   readonly instanceId: Parameters<typeof makeAcpAdapterV2>[0]["instanceId"];
@@ -338,9 +335,6 @@ export const makeContextAgentAdapterV2Driver = (options: {
   readonly findExecutable: Effect.Effect<string, ContextAgentExecutableMissingError>;
   readonly appUrl: Effect.Effect<string, ContextAgentAppUnavailableError>;
 }): ProviderAdapterDriver<ContextAgentSettings, ContextAgentAdapterV2DriverEnv> => ({
-  driverKind: CONTEXT_AGENT_DRIVER_KIND,
-  configSchema: ContextAgentSettings,
-  defaultConfig: (): ContextAgentSettings => DEFAULT_CONTEXT_AGENT_SETTINGS,
   create: Effect.fn("ContextAgentAdapterV2Driver.create")(
     function* (input: ProviderAdapterDriverCreateInput<ContextAgentSettings>) {
       const hostEnvironment = yield* HostProcess.Environment;

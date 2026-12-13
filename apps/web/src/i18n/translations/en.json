@@ -5792,6 +5792,7 @@
   "dcfb78b72269e855": ["Continued for ", ["duration"]],
   "01d648b9b0fedad7": "Continued",
   "5ede12d8455e7071": "Earlier work",
+  "ee4d104c54e60bd3": "Agents",
   "01a5a4203bb508e0": ["Running ", ["program"]],
   "d0afd5296ea5b685": ["Failed ", ["program"]],
   "fa8fc2599c4baea4": ["Declined ", ["program"]],
@@ -6813,6 +6814,7 @@
   "518bcedca1107e81": "Pin project",
   "48ac658eee08010e": "Project settings",
   "7bb1f03cc97c271a": "Failed to add project",
+  "49bebc42afdc9546": "This folder's name ends in whitespace, which project paths cannot keep. Rename the folder, then choose it again.",
   "26e917e1e9996511": "Windows-style paths are only supported on Windows.",
   "2f2d2f8df1924538": "Relative paths require an active project.",
   "d147f1131d17866e": "Failed to unarchive project",
@@ -10294,9 +10296,9 @@
     },
     " app"
   ],
-  "247271111f0b1553": ["Sign in to ", ["server"]],
   "7189daf2c7050008": ["Turn off ", ["server"], " for agents in Context Agent"],
   "44217ed844aab32e": ["Don't ask to sign in to ", ["server"], " again"],
+  "247271111f0b1553": ["Sign in to ", ["server"]],
   "f43fa890850a3e27": "Turned off",
   "34866ffe6c166212": "Turn off",
   "7833bb766b06f6d4": "Don't ask again",
@@ -11318,6 +11320,16 @@
   "3a02a2fef4bc8115": "Activity",
   "2e3883e61e916493": "image",
   "ba2e438fdf4bed98": "Tool calls",
+  "63765670d612e2c0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " active agent"],
+        "other": [["count"], " active agents"]
+      }
+    ]
+  ],
   "f4863adc6ba72b82": "Setup script",
   "573cc24c455d486e": [
     "Background setup is still running: ",
@@ -13457,7 +13469,6 @@
   "c3d8d2c3bec5635f": "Set up",
   "5efc72c86adec3f5": "This connection cannot control terminals.",
   "441292fac46ad155": "This connection cannot manage agents.",
-  "ee4d104c54e60bd3": "Agents",
   "179565d65b7426ab": "Add more agents",
   "df94c015517e1027": "Set up an agent",
   "1f8486f9b5a75976": "Could not save usage access",
@@ -14306,18 +14317,7 @@
   "9864e63ca4ff358a": "Close composer",
   "29fb3b6df867952f": "Comment",
   "3b15f9504d621ef8": "The review could not be submitted",
-  "30f9faf608c0b074": [
-    [
-      "term",
-      "select",
-      {
-        "cr": "Change request",
-        "mr": "Merge request",
-        "other": "Pull request"
-      }
-    ],
-    " approved"
-  ],
+  "c92c71007261fb79": "Review submitted",
   "ea920c951eb5d3d8": "Resolve conflicts",
   "d5c847f276c0b2f0": [
     ["label"],
@@ -14327,7 +14327,7 @@
   "5bfd2fec5d870931": "Approving...",
   "b581e95321046024": "Confirm approve?",
   "4126e9ffcc03ecca": "Approve workflows to run",
-  "444097f14feb63c5": "Approved",
+  "f398801cdffd7c63": "You approved",
   "1549a5d96bbb3b25": "Approve",
   "249c643b02ef3ea5": [
     "Check out this",
@@ -14959,7 +14959,6 @@
   "2bc15e77eb0c700f": "Outdated",
   "9dde74668b73ad29": "Reply",
   "0bfeccb3889fefd7": "Comment",
-  "c92c71007261fb79": "Review submitted",
   "0521b5748d7f17ca": "Request changes",
   "796008d45d7ae861": "The host refused the review. Your draft is still here to try again.",
   "58b486c702e22919": "Summarize your review (optional)",
@@ -15723,6 +15722,7 @@
   "573791b020560b33": "All checks have passed",
   "0e5132973ebc16b0": "Some checks were not successful",
   "9aac6b5a4c32e535": "Some checks haven't completed yet",
+  "444097f14feb63c5": "Approved",
   "1c995f89461b6918": "Approved earlier changes",
   "359dba03e38fe003": "Changes requested earlier changes",
   "bc9204b56ac17f2f": "Review dismissed earlier changes",
@@ -15798,6 +15798,7 @@
   ],
   "3067f0998a85baff": ["Open ", ["login"], "'s profile"],
   "e8f34134e0717d84": "Open profile",
+  "7a05b13179a956f4": "Without write access, your approval is visible but doesn't count toward required reviews.",
   "536afa69113b3cdc": "PRs Requesting My Review",
   "3c0e3770fb13d6a9": "Stack data may be stale. We couldn’t refresh it.",
   "3b020e1cfbe7b7de": "Refreshing stack… Showing saved data.",
@@ -17925,9 +17926,9 @@
     ]
   ],
   "fef2638aa5e797f4": "Show full error",
+  "6a328224de0502b9": "default",
   "66900542779613c5": ["\"", ["font"], "\" isn't monospace"],
   "dda62607690bac8e": "Code and terminal need a fixed-width font, so the current font was kept.",
-  "6a328224de0502b9": "default",
   "3a6db4ed8fb7bb53": "Search fonts…",
   "ea08337bcadd35b4": "No fonts found.",
   "552e844450a93349": "Browser profile data is not available to clear.",
@@ -20305,6 +20306,16 @@
   "776b57ff6b80a04d": "Search settings",
   "9576ed9e37ba8a78": "Clear settings search",
   "df39fd80b3b9e7e7": "Settings search results",
+  "88159ef0732ea254": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " MCP server needs attention"],
+        "other": [["count"], " MCP servers need attention"]
+      }
+    ]
+  ],
   "be82bbfef472ab44": "No settings found",
   "6dc60d2bf74253b3": "Show all navigation entries",
   "4ffc7bec32e0b867": ["Navigation entries: ", ["enabled"], " of ", ["total"], " on"],
@@ -21492,14 +21503,17 @@
   "4a1a459e284d0d3e": "Keep titles to a few words. Lead with the main subject.",
   "66029954dc3532cb": "MCP servers",
   "c5f83d20a9dc96d6": "MCP servers apply to the whole environment. Select All projects to change them.",
-  "f0636125267e255b": ["Couldn't sign out of ", ["server"]],
-  "7f29049c25857579": ["Signed out of ", ["server"]],
+  "969c6dfdfacd5f51": "Needs attention",
+  "7acaee18e3a7470e": [["provider"], " needs a sign-in"],
+  "30a9a76e5bc07697": ["Failed to start in ", ["provider"]],
   "50c4ca8304c74866": ["Couldn't remove ", ["server"]],
   "e63d54d19bfab6c5": ["Removed ", ["server"]],
+  "ffb553894ca23aaf": ["Remove ", ["server"], " from Context Agent"],
+  "68175de4e6df4d1d": ["Remove ", ["server"], "?"],
+  "f0636125267e255b": ["Couldn't sign out of ", ["server"]],
+  "7f29049c25857579": ["Signed out of ", ["server"]],
   "3945df5ce3096fc9": ["Sign out of ", ["server"]],
   "ca1bdac0c5379462": ["Check ", ["server"], " again"],
-  "4f9386d0bebc066a": ["More for ", ["server"]],
-  "68175de4e6df4d1d": ["Remove ", ["server"], "?"],
   "8d84c19ee92a8481": ["Turn ", ["server"], " back on for agents in Context Agent"],
   "ed16b7112186fcee": "Found in your agents",
   "ac0e43322ffe0fa7": "Show servers from",
@@ -21534,9 +21548,10 @@
   "1513719fec2eab1c": "Signed in",
   "09699211838572a5": "Needs sign-in",
   "4cfc9c05b5b568d7": "Other servers",
-  "ce3e67b64d87bb9c": "Signing out…",
-  "82102861613a03c0": "Agents stop getting it from Context Agent, and Context Agent signs out of it.",
+  "ff73bcaf9797d305": "Agents in Context Agent will stop loading this server. The original config stays in place. You can turn it back on under Found in your agents.",
+  "52850402d22cf279": "Context Agent signs out unless another configuration uses this sign-in.",
   "4ea6d0cb299d366e": "Agents stop getting it from Context Agent.",
+  "ce3e67b64d87bb9c": "Signing out…",
   "6e033e6754f40bdd": "Turn on",
   "19c3539fd4bfe544": "Servers from your agents' own configs. Adding one copies it to Context Agent without changing their files.",
   "7d15dc75ec276b91": "Reading your agents' configs…",
@@ -21792,7 +21807,6 @@
   "f07b905ec4f8c3cb": "CLI not detected on PATH.",
   "08edaeb8f59af541": ["Not authenticated · ", ["method"]],
   "95ed222ecd6d69b3": "Installed · Sign-in not checked",
-  "969c6dfdfacd5f51": "Needs attention",
   "847d799e8022d258": "The provider is installed, but the server could not fully verify it.",
   "93195db6f63012c0": "Unavailable",
   "0beaafddbbdc15ea": "The provider failed its startup checks.",

@@ -67,7 +67,7 @@ export interface SettingsSearchItem {
   readonly windowsOnly?: boolean;
   readonly releaseChannelOnly?: boolean;
   readonly secretProvidersOnly?: boolean;
-  /** Shown only where the Labs MCP gateway is on. */
+  /** Shown when Tools is available on a connected environment. */
   readonly mcpGatewayOnly?: boolean;
   readonly contextAgentOnly?: boolean;
   readonly cloudOnly?: boolean;
@@ -214,8 +214,8 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
 
 /**
  * Sidebar groups. Secrets shows only when some environment's server enables secret providers, and
- * Tools only when some environment has the Labs MCP gateway on, and the context-agent group only
- * when some environment runs a context-agent provider.
+ * Tools when an environment has MCP servers to manage or the Labs gateway on, and the
+ * context-agent group only when some environment runs a context-agent provider.
  */
 export function settingsNavGroups(
   hasSecretProvidersEnvironment: boolean,

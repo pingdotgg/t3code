@@ -300,6 +300,8 @@ const Preferences = Schema.Struct({
   dictationEnabled: Schema.Boolean,
   /** Whether iOS Live Activities / Android ongoing agent activity updates are enabled. */
   liveActivitiesEnabled: Schema.Boolean,
+  /** Push only approvals, questions and failures; finished turns stay quiet. */
+  notificationsOnlyWhenNeeded: Schema.Boolean,
   /** Whether haptic ticks play while assistant replies stream in. */
   streamingHapticsEnabled: Schema.Boolean,
   /** Scale attached images down to 2000px on the longest edge. */
@@ -352,6 +354,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   microphones: [],
   dictationEnabled: true,
   liveActivitiesEnabled: true,
+  notificationsOnlyWhenNeeded: false,
   streamingHapticsEnabled: false,
   resizeImageAttachments: true,
   usageLimitsShowUsed: false,
@@ -542,6 +545,11 @@ export function decodePreferences(raw: string | undefined): Preferences {
       Schema.Boolean,
       record.liveActivitiesEnabled,
       DEFAULT_PREFERENCES.liveActivitiesEnabled,
+    ),
+    notificationsOnlyWhenNeeded: fieldOr(
+      Schema.Boolean,
+      record.notificationsOnlyWhenNeeded,
+      DEFAULT_PREFERENCES.notificationsOnlyWhenNeeded,
     ),
     streamingHapticsEnabled: fieldOr(
       Schema.Boolean,

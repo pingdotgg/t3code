@@ -1413,6 +1413,38 @@ function instructedSinceReport(
   );
 }
 
+const MAX_DESCENDANT_DEPTH = 4;
+
+/**
+ * A reported child may only have sent an interim update while subagents it launched (recorded under
+ * its own `subagents/`) still work; agy kills that whole tree when the root runtime recycles.
+ */
+async function hasDescendantAtWork(
+  profileRoot: string,
+  parentId: string,
+  depth = 0,
+): Promise<boolean> {
+  if (depth >= MAX_DESCENDANT_DEPTH) return false;
+  const childIds = await listDetachedChildIds(profileRoot, parentId);
+  if (childIds === undefined || childIds.length === 0) return false;
+  let parent: ParentInbox | undefined;
+  for (const childId of childIds) {
+    const record = await readDetachedSubagent(profileRoot, parentId, childId);
+    if (record === undefined || record.state === "SUBAGENT_STATE_KILLED") continue;
+    parent ??= await readParentInbox(profileRoot, parentId).catch(() => undefined);
+    if (parent === undefined) return false;
+    const childInbox = await readInbox(profileRoot, childId).catch(() => undefined);
+    if (childInbox === undefined) continue;
+    const working =
+      instructedSinceReport(parent.reported, childId, childInbox, parentId) ||
+      (await hasDescendantAtWork(profileRoot, childId, depth + 1));
+    if (working && !(await stoppedByNotice(profileRoot, childId, childInbox, parent.stoppedAt))) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function swarmRoleLabel(descriptorRole: string | undefined): string | undefined {
   const trimmed = descriptorRole?.trim() ?? "";
   const match = /^Swarm Worker \((.+)\)$/.exec(trimmed);
@@ -1947,7 +1979,10 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
             } catch {
               continue;
             }
-            if (!instructedSinceReport(reported, childId, childMessages, input.rootSessionId)) {
+            if (
+              !instructedSinceReport(reported, childId, childMessages, input.rootSessionId) &&
+              !(await hasDescendantAtWork(profileRoot, childId).catch(() => false))
+            ) {
               continue;
             }
           }
@@ -2022,7 +2057,10 @@ export const readAntigravityDetachedChildrenAtWork = Effect.fn(
       parent ??= await readParentInbox(profileRoot, input.rootSessionId);
       const childInbox = await readInbox(profileRoot, childId).catch(() => undefined);
       if (childInbox === undefined) continue;
-      if (!instructedSinceReport(parent.reported, childId, childInbox, input.rootSessionId)) {
+      if (
+        !instructedSinceReport(parent.reported, childId, childInbox, input.rootSessionId) &&
+        !(await hasDescendantAtWork(profileRoot, childId).catch(() => false))
+      ) {
         continue;
       }
       if (await stoppedByNotice(profileRoot, childId, childInbox, parent.stoppedAt)) continue;
