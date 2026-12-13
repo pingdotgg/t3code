@@ -3200,6 +3200,7 @@
   "c067130b3f0daf9d": ["Oublier ", ["title"]],
   "7fd64dbb5d3ef423": "Fournisseur cloud",
   "bd9f90b23eb90dc2": "Utiliser votre propre clé d’API",
+  "3d73d849ff490318": "Activer la dictée",
   "f524249a7d244eac": "Transcrire sur",
   "d794ec1b0592d85a": "Cet appareil",
   "b9ae8ebd3b9b0fa2": "L’audio reste sur cet appareil et y est transcrit.",
@@ -3318,6 +3319,27 @@
   "fafccd7fbcb05edd": ["Télécharger ", ["size"], " et l’utiliser pour la transcription ?"],
   "44efb3045fac788d": "Annuler le téléchargement",
   "ebaeeffa8f5c215f": "Utiliser ce modèle",
+  "bb69bfede12c1c8b": "Supprimer",
+  "52326d7a70b668ee": ["Supprimer ", ["model"], " ?"],
+  "601c3677eaed3bf5": [
+    "Le modèle sera retiré de ",
+    ["environment"],
+    ". S’il est lié, le fichier d’origine restera sur le disque."
+  ],
+  "2d3af88fb4399ee0": [
+    ["environment"],
+    " cessera d’utiliser ",
+    ["path"],
+    ". Le fichier restera sur le disque."
+  ],
+  "17fa7b92208c0ff6": [
+    "La suppression libérera ",
+    ["size"],
+    " sur ",
+    ["environment"],
+    ". Il faudra télécharger à nouveau le modèle pour le réutiliser."
+  ],
+  "3a77f85dc1edd82f": ["Supprimer ", ["model"]],
   "1fb72ef67210fc7b": "Saisissez un nom pour ce compte.",
   "a51bc05af73b61af": [
     "Saisissez le dossier de configuration ",
@@ -3661,7 +3683,7 @@
   "c2c58c0234355f79": "Sous-agent",
   "19706e06b349f9c3": "Les étapes précédentes ne sont pas affichées.",
   "31534e5a9b2104e4": "Pas encore de transcription.",
-  "13ab80ef96f9c2ad": [["statusLabel"], " · S’exécute de manière autonome"],
+  "80495e728ff94d05": [["statusLabel"], ". Il travaille seul et ne peut pas recevoir de messages."],
   "5de8bd442d1af980": "Travail",
   "43d4ed1d0f0b2b36": "Ouvrir le parent",
   "79439ef13d052933": "File d’attente en pause",
@@ -3704,7 +3726,6 @@
     " Le texte se termine par :"
   ],
   "1da0581ed9634ac7": "Cette connexion ne peut pas répondre aux approbations.",
-  "c7fbdfe4a3bb4ac9": "Réponse requise",
   "a42873ec14e92426": [
     [
       "count",
@@ -3973,6 +3994,7 @@
   "a6fa2e924e9b2ab2": "Reprendre à la réinitialisation",
   "f10b3c4292c41962": "Réveiller maintenant",
   "ed41217140d59b44": "Reporter jusqu’à la réinitialisation",
+  "d168aa43f84324d6": "Vérifier le projet et la branche de base",
   "246f4ced8ab2303e": "Récupérer la branche de base",
   "3086508951da85a5": "Extraire les fichiers",
   "fcf990eb937638a9": "Initialiser les sous-modules",
@@ -4128,6 +4150,7 @@
   "5012753505e77a68": "Entrée",
   "28b61d66af6934a2": "Lecture du cache",
   "8a51da6d48b38844": "Écriture du cache",
+  "df402692553d8fd4": "Autre sortie",
   "06a7fffc198abffc": "Autre",
   "3c3cbf29e6cffcaa": "Par vitesse",
   "482bf515e244b65c": [["cost"], " de supplément"],
@@ -4951,6 +4974,8 @@
     " a besoin d’un chemin sous body, headers ou query, et d’une valeur."
   ],
   "56bee13ecd65205d": "Stocké de façon sécurisée, jamais montré à l’agent",
+  "ae5217891f33d8de": "Accès agent 24 h",
+  "e2e8254c030c566c": "Masqué pour l’agent",
   "8e204ff0a93b163a": "Hors de la discussion, dans un fichier privé que les commandes de cet agent peuvent lire pendant 24 heures",
   "a378af4be3c2c500": "Hors de la discussion, dans des fichiers privés que les commandes de cet agent peuvent lire pendant 24 heures",
   "a5d0450a81e31cfa": "Collez le secret",
@@ -10623,6 +10648,7 @@
   "1650e6f8bef29cb7": ["Copier ", ["count"], " URL d’images"],
   "0ace4a65809cf492": "Copier la référence du modèle",
   "9b718218125680d9": "Partager la référence du modèle",
+  "9fe5d463353fda2c": "Copier la réflexion",
   "a4551afb9f8ca5db": "Citer",
   "121f65863c7ba81c": "Copier",
   "7e1af7e45a4afe12": "Copier le code",
@@ -12662,34 +12688,6 @@
     ]
   ],
   "14e81fc5c0d311d9": "Réduire la saisie demandée",
-  "4a498d0b15b91d52": "Réponse requise",
-  "c13b0dcd28ab3056": {
-    "t": "Plural",
-    "i": 1,
-    "d": {
-      "b": {
-        "one": {
-          "t": "C2",
-          "i": 2,
-          "c": [
-            {
-              "i": 3,
-              "v": "v"
-            },
-            " question"
-          ]
-        },
-        "other": [
-          {
-            "i": 2,
-            "v": "v"
-          },
-          " questions"
-        ]
-      },
-      "t": "p"
-    }
-  },
   "d6b5637818cf8693": "Sélectionnez toutes les réponses qui s’appliquent",
   "545e67cafc32dc6b": "Cette connexion ne peut pas envoyer de réponses.",
   "24072b0c95f5549b": [
@@ -12707,13 +12705,6 @@
     ", ",
     ["statusLabel"],
     ". Il travaille seul et ne peut pas recevoir de messages."
-  ],
-  "438a7cae358e3219": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " · Travaille seul"
   ],
   "3c7d6219554ab7dc": "Trop de pièces jointes.",
   "7a107d22578ec4fd": ["Référence de ", ["label"], " dans ", ["source"]],
@@ -12870,8 +12861,6 @@
   "d775066d1e25943a": "Impossible de restaurer le brouillon",
   "d034ec1ac1e1d7ae": "Masqué",
   "d4c37d2d4ca7393d": "Indisponible",
-  "ec8d146a2c411dc1": ["Afficher le modèle : ", ["provider"], ", ", ["model"]],
-  "b574088365d63a31": ["Masquer le modèle : ", ["provider"], ", ", ["model"]],
   "228a4d50a9bcd113": ["Retirer des favoris : ", ["provider"], ", ", ["model"]],
   "aa1e4aeb8bc13a5c": ["Ajouter aux favoris : ", ["provider"], ", ", ["model"]],
   "fefa1d0b02f85541": [
@@ -12888,21 +12877,10 @@
   ],
   "de533f3b7a625f7b": "Modèle indisponible",
   "a7a253c5faa4cd0d": "Configurez ce fournisseur sur le web ou le bureau, ou sélectionnez un autre modèle.",
-  "eb063890f20c2cbb": "Catalogue",
-  "a146ee1d9ef69ff7": "Gérer les modèles masqués",
   "645c4ef157beeaf7": "Impossible d’actualiser les modèles",
   "8f650c2c0ab967fd": "Raisonnement contrôlé par le prompt",
   "0492d000917ad57f": "Votre prompt contient « ultrathink ». Retirez-le pour modifier cette option.",
   "cd31d4062208981f": "Tous les fournisseurs",
-  "fd0e3dabf28f6c06": "Paramètres du fil",
-  "92482884b20a2264": "Annuler les paramètres du fil",
-  "686ff5c5493e3e5b": "Filtres de modèles",
-  "056a7d2d40da10d3": "Favoris uniquement",
-  "c1899370994a56c8": "Fournisseur",
-  "3810eda57e4cf9bb": "Afficher les anciens modèles",
-  "6981a79a41fb2188": "Enregistrer",
-  "58ca2fa0558f5710": "Terminé",
-  "44e006e05711cd76": "Option",
   "7e1628e78b2e4870": "Options",
   "33b3a991b631fde5": ["Ouvrir la discussion annexe ", ["title"]],
   "fb66d39aaa1fec32": ["Ouvrir la discussion annexe ", ["title"], ", approbation requise"],
@@ -13078,7 +13056,6 @@
   "a94f4f487f873c7c": "Brouillon",
   "79e1c2414afe8ab5": "Envoi à la reconnexion",
   "b0ee53f27b5d15c8": ["Nouveau fil sur ", ["branch"]],
-  "e42976095384db57": [["label"], ", ", ["summary"]],
   "ae34c537dfc5679e": "Agent géré par le fournisseur",
   "dcdf040dcbb09692": "Relancer la préparation de l’espace de travail",
   "63023e9894d35df8": [["summary"], " : ", ["message"]],
@@ -13638,7 +13615,49 @@
   "60886391b6fa0380": "La clé de cette demande ne correspond pas. Refusez-la.",
   "305873990baf4738": "Regroupe les fils de la barre latérale dans des dossiers de projet. Les fils épinglés restent en haut, les fils reportés et clos restent sous les dossiers.",
   "ccc1e5c173b087a2": "Barre latérale classique (regrouper par projet)",
-  "af6b4f3907152a1f": "Garde ensemble dans la liste des fils les fils liés d'une machine, avec des fils d'autres projets et machines. Ses agents peuvent lire et modifier les groupes. Activez-le pour chaque machine. Créez et modifiez les groupes sur le Web ou sur ordinateur.",
+  "e383e5fef833243b": "Renommer le groupe",
+  "016a8894ec3445da": "Dissocier les fils",
+  "0d3c18666db35887": ["Actions du groupe ", ["name"]],
+  "f5deed8066f7edd5": "Déplacer vers le groupe",
+  "56b266bf0bdd0a1c": "Ajouter au groupe",
+  "f5abe37d221769d7": "Nouveau groupe…",
+  "78b96e6088c4cb45": "Retirer du groupe",
+  "e94e473de6830d10": "Groupe",
+  "a65290b28738cfdc": "Impossible de mettre à jour le groupe",
+  "fd27cb192580730f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fil n'a pas pu être mis à jour"],
+        "other": [["count"], " fils n'ont pas pu être mis à jour"]
+      }
+    ]
+  ],
+  "c2cb29128044e0d2": "Nouveau groupe",
+  "2cec26b48868bb17": "Créer",
+  "24f4b84c739c460f": ["Dégrouper ", ["name"], " ?"],
+  "3399ff8d8652ca56": "Les fils restent dans leurs listes actuelles.",
+  "9f93cd2411723c4a": "Appuyez longuement sur un fil. Choisissez « Plus » → « Ajouter au groupe » ou, s’il est déjà groupé, « Plus » → « Groupe ». Les forks et les fils lancés par l’agent rejoignent automatiquement le groupe. Les sous-agents restent à part.",
+  "3842b7c563d94e76": "Appuyez longuement sur un fil. Dans « Plus » puis « Organiser » si présent, choisissez « Ajouter au groupe » ou « Déplacer vers le groupe ». Les forks et les fils lancés par l’agent rejoignent automatiquement le groupe. Les sous-agents restent à part.",
+  "47cd1f3aafc890ef": [
+    ["count", "plural", { "one": [["shown"], " fil"], "other": [["shown"], " fils"] }]
+  ],
+  "079c938b15263152": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " fil avec une pull request"],
+        "other": [["shown"], " fils avec une pull request"]
+      }
+    ]
+  ],
+  "3e9a8eef15d24479": "Affiche les fils du groupe.",
+  "5de57696f3ecc2e5": "Masque les fils du groupe.",
+  "1055bdbfa8f7525f": "Les fils d'un groupe s'affichent ensemble, y compris entre projets et machines.",
+  "1d712cbfb1c36bc6": "Nom du groupe",
+  "45fa5f7cada5d246": "Dans la barre latérale sur le web ou sur ordinateur, choisissez « Ajouter à un groupe… » ou « Déplacer vers un groupe… » (sous « Organiser » si présent). Les forks et les fils lancés par l’agent rejoignent automatiquement le groupe. Les sous-agents restent à part.",
   "2f50aa20dc2b1bf0": "Groupes de fils",
   "d8869422c5aa73ba": "barre latérale classique",
   "389e6062b31e2e28": "regrouper par projet",
@@ -14137,6 +14156,15 @@
     " % utilisé à ce stade"
   ],
   "675ace56292fd9f2": "Filtrer par projet",
+  "291741e84bb0c0fd": "Redimensionner les images jointes",
+  "602d54948e55dfc7": "Redimensionne les images jointes à 2000px maximum sur le côté le plus long. Désactivez pour conserver les dimensions d’origine jusqu’à 10 Mo ; certains fournisseurs refusent les images trop grandes dans les longs fils.",
+  "4daec1de835dc173": "pièces jointes",
+  "5af6e43fb2e80520": "redimensionner les images jointes",
+  "5875fe560386f2e8": "redimensionnement d’image",
+  "dc0b6c3b3e9d9c2c": "réduire",
+  "b871ee0fa3883270": "2000px",
+  "ff76abc4460e9be7": "pleine résolution",
+  "d54b1c23533a3a4c": "taille d’origine",
   "7a101aceb8045610": [
     [
       "count",
@@ -14161,6 +14189,14 @@
   "9a0dec0467a9d35e": ["Impossible de se connecter à ", ["target"], "."],
   "308d0f4d21435be5": [["target"], " n’est pas en ligne dans T3 Code."],
   "8b02d3cdb4d6ac64": "Lancez T3 Code dessus, puis reconnectez-vous pour associer sans code d’appairage.",
+  "652e3e4292197762": "Seulement quand un fil a besoin de vous",
+  "c484a6192b725afd": "Approbations, questions et échecs. Les tours terminés restent silencieux.",
+  "733b1f24386eec96": "Impossible de mettre à jour les notifications",
+  "4c4d9a8e710982ea": [
+    "Votre choix est enregistré, mais cet appareil n’a pas pu joindre ",
+    ["product"],
+    ". Il sera appliqué à la prochaine ouverture de l’app."
+  ],
   "c582e63ceef6b938": "Script de contrôle (facultatif)",
   "88ce790ab2ad728f": "S'exécute avant chaque exécution planifiée. L'agent ne démarre que si le script se termine avec 0.",
   "b751a2090c6d9411": "S'exécute avant chaque exécution planifiée. L'agent ne démarre que si le script se termine avec 0.",
@@ -14184,5 +14220,25 @@
     ")"
   ],
   "c868b348e6b2f4b0": "Retirer de la file d’attente",
-  "a8edc9a3b31cf829": "Retirer de la file d’attente ?"
+  "a8edc9a3b31cf829": "Retirer de la file d’attente ?",
+  "eaf3beb8101eccd9": "Aucune sélection",
+  "dea49c81fa97b424": "Les fonctionnalités Labs ne sont pas stables",
+  "1e238b283c385d38": "N’activez que ce que vous voulez essayer. Vous pourrez les désactiver ici plus tard.",
+  "2d4a87c5a5983b82": "J’ai compris",
+  "73620f3c287e81a6": "Encore en développement",
+  "0c4be7438a3bdded": "Ces fonctionnalités peuvent changer ou disparaître à chaque mise à jour.",
+  "7d2f836f6eff012a": "Des choses peuvent casser",
+  "a5c40a364c408a84": "Certaines agissent sur vos fils et vos machines : attendez-vous à quelques imperfections.",
+  "d0a912f64f4ba86f": "Vous gardez la main",
+  "a6a0b3a2fd82fcfe": "Balayage complet",
+  "53e02d9eaab60f5a": "Deuxième bouton",
+  "d3ce7a072d357cf3": "Actions de balayage",
+  "86542df2932ed704": "Un balayage complet active le premier bouton. Reporter ouvre le sélecteur d’heure.",
+  "a244ed9424fae977": "Réinitialiser les actions de balayage",
+  "2e7e31ce49484ffa": [
+    "Ouvre le fil. Balayez vers la gauche pour afficher les actions ",
+    ["actions"],
+    "."
+  ],
+  "21b356f469c39669": "Non lu"
 }

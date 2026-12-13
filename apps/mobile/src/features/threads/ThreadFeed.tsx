@@ -1,5 +1,5 @@
 import { CollapsibleUserMessageBody } from "./CollapsibleUserMessageBody";
-import { msg, T, useGT, useLocale, useMessages } from "gt-react-native";
+import { msg, part, plural, T, useGT, useLocale, useMessages } from "gt-react-native";
 import { m } from "../../i18n/messages";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { toServerClock } from "@t3tools/client-runtime/clock";
@@ -215,7 +215,8 @@ import {
   notifyClipboardWriteStart,
   subscribeClipboardWriteStart,
 } from "../../lib/clipboardWriteObserver";
-import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
+import { useDeadlinePassed } from "../../lib/clock";
+import { copyTextWithHaptic, tryCopyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { downloadAndShareAttachment } from "../../lib/attachmentDownload";
 import type { AttachPreviewFile } from "../../lib/mediaActionsSource";
 import { splitMarkdownDetails } from "../../lib/markdownDetails";
@@ -284,6 +285,7 @@ import {
   isFeedbackRequestActivityGroup,
   isHandoffRequestActivityGroup,
   isSecretRequestActivityGroup,
+  type ThreadFeedDisplay,
   type ThreadFeedEntry,
   type ThreadFeedLatestRun,
   type WorkRowCopyCoordinator,
@@ -315,8 +317,10 @@ import {
   ThreadWorkGroupToggle,
   ThreadThinkingRow,
   ThreadWorkLog,
+  type RenderReasoning,
   WORK_GROUP_TOGGLE_HEIGHT,
 } from "./thread-work-log";
+import { ThreadSubagentGroup } from "./thread-subagent-group";
 import {
   appendGuestPendingMessages,
   appendPendingThreadMessages,
@@ -452,6 +456,8 @@ export interface ThreadFeedHistoryControls {
 }
 
 export interface ThreadFeedProps {
+  readonly childThreadInputs?: ThreadFeedDisplay["childThreadInputs"];
+  readonly onOpenAgents?: (() => void) | undefined;
   /** The cached messages can be out of date while the thread checks in; they dim until it is current. */
   readonly syncing?: boolean;
   readonly toolCallVisibility?: ToolCallVisibility;
@@ -1445,6 +1451,7 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
   readonly markdown: string;
   readonly environmentId: EnvironmentId;
   readonly citationSource?: Pick<AssistantCitation, "threadId" | "messageId">;
+  readonly onCopyThought?: () => void;
   readonly onCiteAssistantText?: (citation: AssistantCitation) => void;
   readonly markdownStyles: MarkdownStyleSet;
   readonly linkHandlers: MarkdownLinkHandlers;
@@ -1500,6 +1507,7 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
     <>
       <AssistantMarkdownBlocks
         markdown={liveMarkdown}
+        onCopyThought={props.onCopyThought}
         onCiteText={
           props.onCiteAssistantText && props.citationSource
             ? (text, path) => {
@@ -1570,6 +1578,7 @@ function AssistantMarkdownBlocks(props: {
   readonly markdown: string;
   readonly citationPath?: string;
   readonly onCiteText?: (text: string, path: string) => void;
+  readonly onCopyThought?: () => void;
   /** The reply's reference definitions, passed down by the enclosing fold. */
   readonly definitions?: ReadonlyArray<string> | undefined;
   readonly markdownStyles: MarkdownStyleSet;
@@ -1633,6 +1642,7 @@ function AssistantMarkdownBlocks(props: {
         skills: props.skills,
         models: props.models,
         textStyle: props.markdownStyles.nativeTextStyle,
+        onCopyThought: props.onCopyThought,
         onCiteText: props.onCiteText
           ? (text: string) =>
               props.onCiteText?.(text, `${props.citationPath ?? ""}${blockIndex}:${segmentIndex}`)
@@ -2001,21 +2011,15 @@ function RunFoldWorking(props: {
   const gt = useGT();
   const messages = useMessages();
   return (
-    <View
-      className="min-h-11 min-w-0 flex-1 flex-row items-center"
-      style={{ minHeight: Math.max(TURN_FOLD_HEIGHT - 3.5, props.rowSizing.estimatedRowHeight) }}
+    <Text
+      key={props.rowSizing.textSizeKey}
+      numberOfLines={1}
+      className="shrink font-t3-medium text-sm tabular-nums text-foreground-muted"
     >
-      <Text
-        key={props.rowSizing.textSizeKey}
-        numberOfLines={1}
-        className="shrink font-t3-medium text-sm tabular-nums text-foreground-muted"
-      >
-        {gt`Working for ${{
-          duration:
-            seconds > 0 ? formatDuration(seconds * 1_000, messages) : gt`${{ seconds: 0 }}s`,
-        }}`}
-      </Text>
-    </View>
+      {gt`Working for ${{
+        duration: seconds > 0 ? formatDuration(seconds * 1_000, messages) : gt`${{ seconds: 0 }}s`,
+      }}`}
+    </Text>
   );
 }
 
@@ -2070,17 +2074,30 @@ function RunFoldButton({
         accessibilityState={{ expanded: entry.expanded, busy: loading }}
         onPress={toggle}
         hitSlop={4}
-        className="min-h-11 min-w-0 flex-1 flex-row items-center gap-2"
-        style={{ minHeight: Math.max(TURN_FOLD_HEIGHT - 3.5, rowSizing.estimatedRowHeight) }}
+        className="min-w-0 flex-1 flex-row items-center gap-2"
+        style={{
+          minHeight: Math.max(
+            entry.agents ? 44 : TURN_FOLD_HEIGHT - 3.5,
+            rowSizing.estimatedRowHeight,
+          ),
+        }}
       >
-        <Text
-          key={rowSizing.textSizeKey}
-          numberOfLines={1}
-          className="shrink font-t3-medium text-sm tabular-nums text-foreground-muted"
-        >
-          {entry.label}
-          {error ? ` · ${error}` : ""}
-        </Text>
+        {entry.workingSince ? (
+          <RunFoldWorking
+            environmentId={environmentId}
+            startedAt={entry.workingSince}
+            rowSizing={rowSizing}
+          />
+        ) : (
+          <Text
+            key={rowSizing.textSizeKey}
+            numberOfLines={1}
+            className="shrink font-t3-medium text-sm tabular-nums text-foreground-muted"
+          >
+            {entry.label}
+            {error ? ` · ${error}` : ""}
+          </Text>
+        )}
         <ThreadDisclosureChevron
           expanded={entry.expanded}
           collapsedDirection="right"
@@ -2111,6 +2128,7 @@ function renderFeedEntry(
   props: Pick<
     ThreadFeedProps,
     | "environmentId"
+    | "onOpenAgents"
     | "onUseArtifactTemplate"
     | "onCiteAssistantText"
     | "skills"
@@ -2146,7 +2164,7 @@ function renderFeedEntry(
     readonly markdownLinkHandlers: MarkdownLinkHandlers;
     readonly renderMarkdownImage: MarkdownImageRenderer;
     readonly renderViewedImage: MarkdownImageRenderer;
-    readonly renderReasoning: (text: string, sourceId?: MessageId) => ReactNode;
+    readonly renderReasoning: RenderReasoning;
     readonly iconSubtleColor: string | import("react-native").ColorValue;
     readonly replyActionSize: { readonly button: number; readonly icon: number };
     readonly screenColor: string;
@@ -2209,14 +2227,29 @@ function renderFeedEntry(
   }
 
   if (entry.type === "run-fold") {
+    const active = !entry.expanded && entry.agents?.active;
+    const count = !entry.expanded && (active || entry.agents?.total);
+    const agentsLabel = entry.agentsOnly
+      ? entry.label
+      : !count
+        ? null
+        : active
+          ? m(
+              msg`${plural({ count }, { one: part`${{ count }} active agent`, other: part`${{ count }} active agents` })}`,
+            )
+          : m(
+              msg`${plural({ count }, { one: part`${{ count }} agent`, other: part`${{ count }} agents` })}`,
+            );
     return (
       <View className="mb-1 flex-row items-center border-b border-border-subtle px-2">
-        {entry.workingSince ? (
-          <RunFoldWorking
-            environmentId={props.environmentId}
-            startedAt={entry.workingSince}
-            rowSizing={props.workRowSizing}
-          />
+        {entry.agentsOnly ? null : entry.workingSince && !entry.agents ? (
+          <View className="min-h-11 min-w-0 flex-1 flex-row items-center">
+            <RunFoldWorking
+              environmentId={props.environmentId}
+              startedAt={entry.workingSince}
+              rowSizing={props.workRowSizing}
+            />
+          </View>
         ) : (
           <RunFoldButton
             key={entry.id}
@@ -2228,6 +2261,20 @@ function renderFeedEntry(
             iconColor={iconSubtleColor}
           />
         )}
+        {agentsLabel ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={m(msg`Open agents, ${{ agents: agentsLabel }}`)}
+            accessibilityHint={m(msg("Opens this turn's subagents"))}
+            onPress={props.onOpenAgents}
+            className="min-h-[44px] max-w-[52%] flex-row items-center gap-1 pl-2 active:opacity-70"
+          >
+            <Text numberOfLines={1} className="shrink font-t3-medium text-sm text-foreground-muted">
+              {agentsLabel}
+            </Text>
+            <SymbolView name="chevron.right" size={12} tintColor={iconSubtleColor} />
+          </Pressable>
+        ) : null}
         {props.worktreeSetup && entry.id === props.setupFoldRowId ? (
           <WorktreeSetupFoldChip
             {...props.worktreeSetup}
@@ -2914,6 +2961,15 @@ function renderFeedEntry(
     );
   }
 
+  if (entry.activities[0]?.projectedItem.item.type === "subagent") {
+    return (
+      <ThreadSubagentGroup
+        entry={entry}
+        environmentId={props.environmentId}
+        onToggle={props.onToggleWorkGroup}
+      />
+    );
+  }
   return (
     <ThreadWorkLog
       activities={entry.activities}
@@ -3257,6 +3313,9 @@ function useThreadFeedPresentation(
       props.runlessWorkActive ?? false,
       feedCache,
       {
+        hasSubagents: props.onOpenAgents !== undefined,
+        environmentId: props.environmentId,
+        childThreadInputs: props.childThreadInputs,
         toolCallVisibility: props.toolCallVisibility ?? "showAll",
         revealedMessageId,
         windowsHost: props.windowsHost ?? false,
@@ -3518,29 +3577,19 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     setPreview((current) => (current === null ? null : { ...current, file: null }));
   const closeVideoPreview = () =>
     setPreview((current) => (current === null ? null : { ...current, video: null }));
-  const [savedToPhotos, setSavedToPhotos] = useState(false);
-  const savedToPhotosTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the temporary save toast timer on unmount
-  useEffect(
-    () => () => {
-      if (savedToPhotosTimerRef.current !== null) clearTimeout(savedToPhotosTimerRef.current);
-    },
-    [],
-  );
-  const showSavedToPhotos = () => {
-    if (savedToPhotosTimerRef.current !== null) clearTimeout(savedToPhotosTimerRef.current);
-    setSavedToPhotos(true);
-    savedToPhotosTimerRef.current = setTimeout(() => {
-      savedToPhotosTimerRef.current = null;
-      setSavedToPhotos(false);
-    }, 2_000);
+  const [toast, setToast] = useState<{ message: string; until: number } | null>(null);
+  const toastExpired = useDeadlinePassed(toast?.until ?? null);
+  const showToast = (message: string) => setToast({ message, until: Date.now() + 2_000 });
+  const copyThought = async (text: string) => {
+    if (await tryCopyTextWithHaptic(text)) showToast(gt`Copied`);
+    else Dialog.alert(gt`Could not copy`, gt`Try again.`);
   };
   const fileShareSourceIdentifier = useId();
   const shareFileChip = useFileChipShare(
     props.environmentId,
     props.threadId,
     fileShareSourceIdentifier,
-    showSavedToPhotos,
+    () => showToast(gt`Saved to Photos`),
   );
   const horizontalPadding = splitLayout ? 20 : 16;
   const contentLeftInset = props.contentSideInsets?.left ?? 0;
@@ -4082,13 +4131,14 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     ) : null;
   };
   const markdownStyles = useMarkdownStyles();
-  const renderReasoning = (text: string, sourceId?: MessageId) => (
+  const renderReasoning: RenderReasoning = (text, options) => (
     <AssistantMarkdownContent
       markdown={text}
       environmentId={props.environmentId}
-      {...(sourceId
+      onCopyThought={options?.copyThought ? () => void copyThought(text) : undefined}
+      {...(options?.sourceId
         ? {
-            citationSource: { threadId: props.threadId, messageId: sourceId },
+            citationSource: { threadId: props.threadId, messageId: options.sourceId },
             onCiteAssistantText: props.onCiteAssistantText,
           }
         : {})}
@@ -4816,6 +4866,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     }
     switch (entry.type) {
       case "run-fold":
+        if (entry.agents || entry.agentsOnly || entry.deferredWorkItemIds?.length) return undefined;
         return resolveThreadFeedFixedItemSize(entry.type);
       case "work-toggle":
         return entry.thought ? undefined : WORK_GROUP_TOGGLE_HEIGHT;
@@ -4967,6 +5018,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             setupDetailsOpen,
             onOpenSetupDetails: openSetupDetails,
             onEditPendingMessage: props.onEditPendingMessage,
+            onOpenAgents: props.onOpenAgents,
             onUseArtifactTemplate: props.onUseArtifactTemplate,
             onCiteAssistantText: props.onCiteAssistantText,
             threadId: props.threadId,
@@ -5234,7 +5286,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           onRequestClose={closeFilePreview}
           onAttachFile={props.onAttachPreviewFile}
         />
-        {Platform.OS === "ios" && savedToPhotos ? (
+        {toast && !toastExpired ? (
           <View
             pointerEvents="none"
             className="absolute z-[100]"
@@ -5244,7 +5296,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               right: contentRightInset + 12,
             }}
           >
-            <Toast message={gt`Saved to Photos`} singleLine />
+            <Toast message={toast.message} singleLine />
           </View>
         ) : null}
       </View>
