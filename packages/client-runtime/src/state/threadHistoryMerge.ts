@@ -150,6 +150,7 @@ export function mergeOlderHistoryIntoProjection(
   const turnItemById = new Map(projection.turnItems.map((item) => [String(item.id), item]));
   const pageKeys = new Set<string>();
   const page: ThreadHistoryRow[] = [];
+  let overlapsCurrent = false;
   const earlierWork =
     work &&
     !work.deferredTurn &&
@@ -195,6 +196,7 @@ export function mergeOlderHistoryIntoProjection(
       if (row.item.runId !== null && rolledBackRuns.has(row.item.runId)) continue;
     }
     pageKeys.add(key);
+    if (currentByKey.has(key)) overlapsCurrent = true;
     page.push(earlierWork ? { ...row, ...earlierWork } : row);
     if (
       (row.visibility === "local" || row.sourceThreadId === projection.thread.id) &&
@@ -236,7 +238,10 @@ export function mergeOlderHistoryIntoProjection(
     ];
     if (anchor.visibility === "local") turnItemById.set(String(updated.item.id), updated.item);
   } else {
-    visible = interleavePage(projection.visibleTurnItems, page, pageKeys);
+    visible = overlapsCurrent
+      ? interleavePage(projection.visibleTurnItems, page, pageKeys)
+      : // With no shared row to place it by, interleavePage puts the whole page first.
+        [...page, ...projection.visibleTurnItems];
   }
   if (
     visible.length === projection.visibleTurnItems.length &&
