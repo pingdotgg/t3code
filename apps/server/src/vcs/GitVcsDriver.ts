@@ -44,6 +44,7 @@ import {
 import { isMissingExecutable } from "@t3tools/source-control-core/server/discovery";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
+import { parseGitfileTarget } from "../project/worktreeContainer.ts";
 import {
   makeGitVcsDriverCore,
   PATCH_RENDER_PREFIX_ARGS,
@@ -1278,17 +1279,34 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
   // either flag rewrites the index, so a matching stat spares the scan that looks for them.
   const unflaggedIndexes = new Map<string, string>();
 
-  // Status hides edits to assume-unchanged and skip-worktree entries; a capture reads them.
-  const hasFlaggedIndexEntries = Effect.fn("GitVcsDriver.hasFlaggedIndexEntries")(function* (
-    cwd: string,
-  ) {
-    // A linked worktree keeps its index elsewhere; it is scanned every time.
-    const indexStat = yield* fileSystem.stat(path.join(cwd, ".git", "index")).pipe(
+  // A linked worktree keeps `.git` as a file naming its git directory; its index is there, not
+  // beside the gitfile. Reading the gitfile costs no Git process, so worktrees cache like checkouts.
+  const indexStatKey = Effect.fnUntraced(function* (cwd: string) {
+    const gitEntry = path.join(cwd, ".git");
+    const gitEntryInfo = yield* fileSystem.stat(gitEntry).pipe(Effect.option);
+    if (Option.isNone(gitEntryInfo)) return null;
+    let indexPath = path.join(gitEntry, "index");
+    if (gitEntryInfo.value.type !== "Directory") {
+      const target = yield* fileSystem.readFileString(gitEntry).pipe(
+        Effect.map(parseGitfileTarget),
+        Effect.orElseSucceed(() => undefined),
+      );
+      if (target === undefined) return null;
+      indexPath = path.join(path.resolve(cwd, target), "index");
+    }
+    return yield* fileSystem.stat(indexPath).pipe(
       Effect.map((info) =>
         Option.isSome(info.mtime) ? `${info.mtime.value.getTime()}:${info.size}` : null,
       ),
       Effect.orElseSucceed(() => null),
     );
+  });
+
+  // Status hides edits to assume-unchanged and skip-worktree entries; a capture reads them.
+  const hasFlaggedIndexEntries = Effect.fn("GitVcsDriver.hasFlaggedIndexEntries")(function* (
+    cwd: string,
+  ) {
+    const indexStat = yield* indexStatKey(cwd);
     if (indexStat !== null && unflaggedIndexes.get(cwd) === indexStat) return false;
     let flagged = false;
     let recordStart = true;
