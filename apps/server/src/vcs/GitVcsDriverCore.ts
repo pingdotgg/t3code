@@ -775,6 +775,10 @@ export function isNonRepositoryGitStderr(stderr: string): boolean {
   const normalized = stderr.toLowerCase();
   return NON_REPOSITORY_STDERR_PHRASES.some((phrase) => normalized.includes(phrase));
 }
+const UNTRACKED_FILES_SHOWN_CONFIG_VALUES = new Set(["normal", "all", "true", "yes", "on", "1"]);
+function untrackedFilesHiddenByConfig(value: string | null): boolean {
+  return value !== null && !UNTRACKED_FILES_SHOWN_CONFIG_VALUES.has(value.toLowerCase());
+}
 function isUnbornHeadStderr(stderr: string): boolean {
   const normalized = stderr.toLowerCase();
   return (
@@ -1297,30 +1301,21 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
   >();
   const statusFetchProcesses = yield* Semaphore.make(4);
-  // Structural reads that do not change with the working tree. Paths are dropped with the
-  // repository paths cache; the TTL bounds repositories made outside T3 Code.
-  const STATUS_READ_CACHE_TTL_MS = 60_000;
-  const STATUS_READ_CACHE_CAPACITY = 512;
+  // Checkout paths for unpinned status reads. An entry is reused only while the nearest `.git`
+  // above cwd is the one it was read under, so a nested `git init` or a removed repository
+  // from any source re-reads at once; the TTL bounds layout changes that keep that entry.
+  const STATUS_PATHS_CACHE_TTL_MS = 60_000;
+  const STATUS_PATHS_CACHE_CAPACITY = 512;
   const statusPathsCache = new Map<
     string,
     {
-      readonly index?: string;
-      readonly commonDir?: string;
-      readonly root?: string;
+      readonly gitEntry: string;
+      readonly index: string;
+      readonly commonDir: string;
+      readonly root: string;
       readonly expiresAt: number;
     }
   >();
-  const statusUntrackedFilesCache = new Map<
-    string,
-    { readonly value: "normal" | "all"; readonly expiresAt: number }
-  >();
-  const rememberStatusRead = <A>(map: Map<string, A>, key: string, value: A) => {
-    map.set(key, value);
-    if (map.size > STATUS_READ_CACHE_CAPACITY) {
-      const oldest = map.keys().next().value;
-      if (oldest !== undefined) map.delete(oldest);
-    }
-  };
   const remoteHeadRefreshedAt = new Map<string, number>();
   const fetchedObjectsRepackNotBefore = new Map<string, number>();
   const fetchedObjectsRepacks = yield* Semaphore.make(1);
@@ -4231,41 +4226,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     ).pipe(Effect.ignore({ log: "Debug" }));
   };
 
-  // Keyed by the repository config's stat so local changes apply on the next poll. Global and
-  // worktree config can be missed until expiry, but status always passes an explicit mode, so a
-  // stale value only chooses between `normal` and `all` and never hides committable files.
-  const readStatusUntrackedFilesMode = Effect.fnUntraced(function* (
-    cwd: string,
-    commonDir: string | undefined,
-    nowMs: number,
-  ) {
-    const configStat =
-      commonDir === undefined
-        ? null
-        : yield* fileSystem.stat(path.join(commonDir, "config")).pipe(
-            Effect.map((info) =>
-              Option.isSome(info.mtime) ? `${info.mtime.value.getTime()}:${info.size}` : null,
-            ),
-            Effect.orElseSucceed(() => null),
-          );
-    const cacheKey =
-      configStat === null ? undefined : `${normalizeRepositoryPathsCacheKey(cwd)}\0${configStat}`;
-    const cached = cacheKey === undefined ? undefined : statusUntrackedFilesCache.get(cacheKey);
-    if (cached !== undefined && cached.expiresAt > nowMs) return cached.value;
-    const configValue = yield* readConfigValue(cwd, "status.showUntrackedFiles").pipe(
-      Effect.option,
-    );
-    const value =
-      Option.getOrNull(configValue)?.toLowerCase() === "all"
-        ? ("all" as const)
-        : ("normal" as const);
-    if (cacheKey !== undefined && Option.isSome(configValue)) {
-      rememberStatusRead(statusUntrackedFilesCache, cacheKey, {
-        value,
-        expiresAt: nowMs + STATUS_READ_CACHE_TTL_MS,
-      });
+  const findNearestGitEntry = Effect.fnUntraced(function* (cwd: string) {
+    let directory = path.resolve(cwd);
+    while (true) {
+      if (yield* fileSystem.exists(path.join(directory, ".git"))) return directory;
+      const parent = path.dirname(directory);
+      if (parent === directory) return null;
+      directory = parent;
     }
-    return value;
   });
 
   const readStatusDetailsLocal = Effect.fn("readStatusDetailsLocal")(function* (
@@ -4273,6 +4241,21 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     options?: GitVcsDriver.GitLocalStatusOptions,
   ) {
     const includeDivergence = options?.includeDivergence !== false;
+    // Hidden untracked files could not be committed; `all` stays as configured.
+    const untrackedFilesHidden = untrackedFilesHiddenByConfig(
+      yield* readConfigValue(cwd, "status.showUntrackedFiles").pipe(
+        Effect.orElseSucceed(() => null),
+      ),
+    );
+    const statusArgs = [
+      ...WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
+      "status",
+      "--porcelain=2",
+      "--branch",
+      "-z",
+      ...(untrackedFilesHidden ? ["--untracked-files=normal"] : []),
+      ...(includeDivergence ? [] : ["--no-ahead-behind"]),
+    ];
     const readPaths = (...args: string[]) =>
       executeGitWithStableDiagnostics(
         "GitVcsDriver.statusDetails.indexPath",
@@ -4289,12 +4272,19 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const pinHead = options?.includeBranchChanges === true;
     const readNowMs = yield* Clock.currentTimeMillis;
     const statusPathsKey = normalizeRepositoryPathsCacheKey(cwd);
-    const cachedPaths = pinHead ? undefined : statusPathsCache.get(statusPathsKey);
+    const gitEntry = pinHead
+      ? null
+      : yield* findNearestGitEntry(cwd).pipe(Effect.orElseSucceed(() => null));
+    const cachedPaths = gitEntry === null ? undefined : statusPathsCache.get(statusPathsKey);
     let index: string | undefined;
     let commonDir: string | undefined;
     let root: string | undefined;
     let pinnedHead: string | undefined;
-    if (cachedPaths !== undefined && cachedPaths.expiresAt > readNowMs) {
+    if (
+      cachedPaths !== undefined &&
+      cachedPaths.gitEntry === gitEntry &&
+      cachedPaths.expiresAt > readNowMs
+    ) {
       ({ index, commonDir, root } = cachedPaths);
     } else {
       const paths = yield* readPaths(
@@ -4330,13 +4320,24 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         index = indexResult.stdout.replace(/\n$/, "");
       }
       // Only a successful absolute triple is structural; errors and unborn branches stay fresh.
-      if (!pinHead && index !== undefined && commonDir !== undefined && root !== undefined) {
-        rememberStatusRead(statusPathsCache, statusPathsKey, {
+      if (
+        gitEntry !== null &&
+        index !== undefined &&
+        commonDir !== undefined &&
+        root !== undefined
+      ) {
+        statusPathsCache.delete(statusPathsKey);
+        statusPathsCache.set(statusPathsKey, {
+          gitEntry,
           index,
           commonDir,
           root,
-          expiresAt: readNowMs + STATUS_READ_CACHE_TTL_MS,
+          expiresAt: readNowMs + STATUS_PATHS_CACHE_TTL_MS,
         });
+        if (statusPathsCache.size > STATUS_PATHS_CACHE_CAPACITY) {
+          const oldest = statusPathsCache.keys().next().value;
+          if (oldest !== undefined) statusPathsCache.delete(oldest);
+        }
       }
     }
     const indexPath = index;
@@ -4375,17 +4376,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         : yield* resolveRepositoryPaths(cwd).pipe(
             Effect.catchTags({ GitCommandError: () => Effect.succeed(null) }),
           );
-    // Hidden untracked files could not be committed; `all` stays as configured.
-    const untrackedFilesMode = yield* readStatusUntrackedFilesMode(cwd, commonDir, readNowMs);
-    const statusArgs = [
-      ...WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
-      "status",
-      "--porcelain=2",
-      "--branch",
-      "-z",
-      `--untracked-files=${untrackedFilesMode}`,
-      ...(includeDivergence ? [] : ["--no-ahead-behind"]),
-    ];
     const statusCacheKey = repositoryPaths?.gitCommonDir;
     const refsGeneration =
       statusCacheKey === undefined ? undefined : currentListRefsGeneration(statusCacheKey);
@@ -8545,7 +8535,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     gitCommonDir?: string | null,
   ) {
     const repositoryPathsCacheKey = normalizeRepositoryPathsCacheKey(cwd);
-    statusPathsCache.delete(repositoryPathsCacheKey);
     const commonDir =
       gitCommonDir === undefined
         ? (yield* Cache.get(repositoryPathsCache, repositoryPathsCacheKey))?.gitCommonDir

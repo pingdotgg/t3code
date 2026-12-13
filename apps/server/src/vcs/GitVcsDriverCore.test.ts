@@ -545,8 +545,9 @@ it.effect.each(["origin"] as const)(
     }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("a status poll reuses its repository paths and untracked-files config", () =>
+it.effect("repeat local-only status reads reuse checkout paths until the checkout changes", () =>
   Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
     const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
     const spawnedArgs: Array<ReadonlyArray<string>> = [];
     const spawner = ChildProcessSpawner.make((command) =>
@@ -563,42 +564,40 @@ it.effect("a status poll reuses its repository paths and untracked-files config"
     );
     const cwd = yield* makeTmpDir();
     yield* initRepoWithCommit(cwd);
+    const nested = NodePath.join(cwd, "nested");
+    yield* fileSystem.makeDirectory(nested);
+    const pathReads = () => spawnedArgs.filter((args) => args[0] === "rev-parse").length;
 
+    yield* driver.statusDetailsLocal(nested, { includeDivergence: false });
     spawnedArgs.length = 0;
-    yield* driver.statusDetailsLocal(cwd, { includeDivergence: false });
-    assert.equal(spawnedArgs.filter((args) => args[0] === "rev-parse").length, 1);
-    assert.equal(
-      spawnedArgs.filter((args) => args.includes("status.showUntrackedFiles")).length,
-      1,
-    );
-
-    // The working tree still decides the status; only the structural reads are reused.
-    spawnedArgs.length = 0;
-    yield* driver.statusDetailsLocal(cwd, { includeDivergence: false });
-    assert.deepEqual(
-      spawnedArgs.filter(
-        (args) => args[0] === "rev-parse" || args.includes("status.showUntrackedFiles"),
-      ),
-      [],
-    );
+    yield* driver.statusDetailsLocal(nested, { includeDivergence: false });
+    assert.equal(pathReads(), 0);
     assert.isTrue(spawnedArgs.some((args) => args.includes("--porcelain=2")));
 
-    // Status passes an explicit mode, so `no` in any config file cannot hide committable files.
-    yield* git(cwd, ["config", "status.showUntrackedFiles", "no"]);
-    yield* (yield* FileSystem.FileSystem).writeFileString(NodePath.join(cwd, "new.txt"), "new\n");
+    // A repository made outside T3 Code below the cached root is read at once.
+    yield* git(nested, ["init"]);
+    yield* fileSystem.writeFileString(NodePath.join(nested, "new.txt"), "new\n");
     spawnedArgs.length = 0;
-    const afterConfig = yield* driver.statusDetailsLocal(cwd, { includeDivergence: false });
-    assert.isTrue(afterConfig.hasWorkingTreeChanges);
-    assert.isTrue(spawnedArgs.some((args) => args.includes("--untracked-files=normal")));
+    const afterInit = yield* driver.statusDetailsLocal(nested, { includeDivergence: false });
+    assert.equal(pathReads(), 1);
+    assert.deepEqual(
+      afterInit.workingTree.files.map((file) => file.path),
+      ["new.txt"],
+    );
 
-    // A repository initialized below a polled directory must not keep the parent's paths.
-    const nested = NodePath.join(cwd, "nested");
-    yield* (yield* FileSystem.FileSystem).makeDirectory(nested);
-    yield* driver.statusDetailsLocal(nested, { includeDivergence: false });
-    yield* driver.initRepo({ cwd: nested });
-    spawnedArgs.length = 0;
-    yield* driver.statusDetailsLocal(nested, { includeDivergence: false });
-    assert.equal(spawnedArgs.filter((args) => args[0] === "rev-parse").length, 1);
+    // Worktree config does not touch the common config, and status must still honor it.
+    yield* git(cwd, ["config", "extensions.worktreeConfig", "true"]);
+    yield* git(cwd, ["config", "--worktree", "status.showUntrackedFiles", "normal"]);
+    yield* fileSystem.makeDirectory(NodePath.join(cwd, "bulk"));
+    yield* fileSystem.writeFileString(NodePath.join(cwd, "bulk", "a.txt"), "a\n");
+    yield* fileSystem.writeFileString(NodePath.join(cwd, "bulk", "b.txt"), "b\n");
+    yield* driver.statusDetailsLocal(cwd, { includeDivergence: false });
+    yield* git(cwd, ["config", "--worktree", "status.showUntrackedFiles", "all"]);
+    const afterAll = yield* driver.statusDetailsLocal(cwd, { includeDivergence: false });
+    assert.includeMembers(
+      afterAll.workingTree.files.map((file) => file.path),
+      ["bulk/a.txt", "bulk/b.txt"],
+    );
   }).pipe(Effect.provide(layerTest)),
 );
 
