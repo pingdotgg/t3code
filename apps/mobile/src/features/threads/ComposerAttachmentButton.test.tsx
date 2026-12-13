@@ -63,7 +63,7 @@ vi.mock("../../components/ui/AppSymbol", () => ({
   ),
 }));
 
-import { ComposerAttachmentButton } from "./ComposerAttachmentButton";
+import { ComposerAttachmentTrigger } from "./ComposerAttachmentTrigger";
 
 const roots: Root[] = [];
 
@@ -82,8 +82,9 @@ it("uses a non-accessible View with explicit 48dp style inside Menu on Android a
 
   act(() =>
     root.render(
-      <ComposerAttachmentButton
+      <ComposerAttachmentTrigger
         supportsFiles
+        onTakePhoto={async () => null}
         onPickMedia={async () => {}}
         onPickFiles={async () => {}}
       />,
@@ -119,8 +120,10 @@ it("applies explicit 48dp style to the direct Pressable fallback on Android", ()
 
   act(() =>
     root.render(
-      <ComposerAttachmentButton
+      <ComposerAttachmentTrigger
+        disabled
         supportsFiles={false}
+        onTakePhoto={async () => null}
         onPickMedia={async () => {}}
         onPickFiles={async () => {}}
       />,

@@ -20,6 +20,7 @@ import {
   IssueInvolvement,
   IssueListSort,
   IssueListState,
+  ProjectId,
   type ProviderInstanceId,
   PullRequestMergeMethod,
   PullRequestWebTarget,
@@ -30,6 +31,7 @@ import type { AndroidNavigationStyle } from "../lib/androidNavigationStyle";
 import { isMobileFontId, type MobileFontId, type MobileMonoFontId } from "../lib/fontFamilies";
 import type { ComposerEnterBehavior } from "../lib/composerEnterBehavior";
 import type { FollowUpBehavior } from "../lib/followUpBehavior";
+import type { ReviewDefaultSection } from "../features/review/reviewModel";
 import { isMicrophoneKind, type MicrophoneEntry } from "../lib/microphonePriority";
 import { MOBILE_THEME_IDS, type MobileThemeId, type MobileThemeMode } from "../lib/mobileTheme";
 import * as MobileDatabase from "./mobile-database";
@@ -53,6 +55,8 @@ export const IssueSavedView = Schema.Struct({
   assignee: Schema.NullOr(
     Schema.Struct({ login: Schema.String, name: Schema.NullOr(Schema.String) }),
   ),
+  projectId: Schema.optional(ProjectId),
+  projectEnvironmentId: Schema.optional(EnvironmentId),
 });
 export type IssueSavedView = typeof IssueSavedView.Type;
 const isIssueSavedView = Schema.is(IssueSavedView);
@@ -155,6 +159,8 @@ export interface Preferences {
   readonly pullRequestActivityVisibility?: PullRequestActivityVisibility;
   readonly pullRequestMergeMethod?: PullRequestMergeMethod;
   readonly liveActivitiesEnabled?: boolean;
+  /** Push only approvals, questions and failures; finished turns stay quiet. */
+  readonly notificationsOnlyWhenNeeded?: boolean;
   readonly themeId?: MobileThemeId;
   readonly lightThemeId?: MobileThemeId;
   readonly darkThemeId?: MobileThemeId;
@@ -180,6 +186,7 @@ export interface Preferences {
   /** Hardware-keyboard Return behavior in the composer. */
   readonly composerEnterBehavior?: ComposerEnterBehavior;
   readonly followUpBehavior?: FollowUpBehavior;
+  readonly reviewDefaultSection?: ReviewDefaultSection;
   readonly showPredictedMessages?: boolean;
   /** Whether the user has ever accepted a predicted composer message via double-tap. */
   readonly predictionDoubleTapAccepted?: boolean;
@@ -211,6 +218,8 @@ export interface Preferences {
   readonly threadListSnoozedShelfExpanded?: boolean;
   readonly threadListWorkingShelfExpanded?: boolean;
   readonly threadListCollapsedProjectFolders?: readonly string[];
+  /** Thread groups collapsed or expanded away from how their section starts. */
+  readonly threadListToggledGroups?: readonly string[];
   readonly threadListFilters?: ThreadListFilters;
   readonly threadSearchHistory?: ReadonlyArray<string>;
   readonly pullRequestListFilters?: PullRequestListPreferences;
@@ -280,6 +289,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     pullRequestActivityVisibility?: PullRequestActivityVisibility;
     pullRequestMergeMethod?: PullRequestMergeMethod;
     liveActivitiesEnabled?: boolean;
+    notificationsOnlyWhenNeeded?: boolean;
     themeId?: MobileThemeId;
     lightThemeId?: MobileThemeId;
     darkThemeId?: MobileThemeId;
@@ -304,6 +314,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     hostPressureDismissals?: HostPressureDismissals;
     composerEnterBehavior?: ComposerEnterBehavior;
     followUpBehavior?: FollowUpBehavior;
+    reviewDefaultSection?: ReviewDefaultSection;
     showPredictedMessages?: boolean;
     predictionDoubleTapAccepted?: boolean;
     streamingHapticsEnabled?: boolean;
@@ -326,6 +337,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     threadListSnoozedShelfExpanded?: boolean;
     threadListWorkingShelfExpanded?: boolean;
     threadListCollapsedProjectFolders?: readonly string[];
+    threadListToggledGroups?: readonly string[];
     threadListFilters?: ThreadListFilters;
     threadSearchHistory?: ReadonlyArray<string>;
     pullRequestListFilters?: PullRequestListPreferences;
@@ -373,6 +385,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
 
   if (typeof parsed.liveActivitiesEnabled === "boolean") {
     preferences.liveActivitiesEnabled = parsed.liveActivitiesEnabled;
+  }
+  if (typeof parsed.notificationsOnlyWhenNeeded === "boolean") {
+    preferences.notificationsOnlyWhenNeeded = parsed.notificationsOnlyWhenNeeded;
   }
   if (
     typeof parsed.themeId === "string" &&
@@ -484,6 +499,13 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   if (parsed.followUpBehavior === "queue" || parsed.followUpBehavior === "steer") {
     preferences.followUpBehavior = parsed.followUpBehavior;
   }
+  if (
+    parsed.reviewDefaultSection === "branch-range" ||
+    parsed.reviewDefaultSection === "working-tree" ||
+    parsed.reviewDefaultSection === "latest-turn"
+  ) {
+    preferences.reviewDefaultSection = parsed.reviewDefaultSection;
+  }
   if (typeof parsed.streamingHapticsEnabled === "boolean") {
     preferences.streamingHapticsEnabled = parsed.streamingHapticsEnabled;
   }
@@ -568,14 +590,16 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   if (typeof parsed.threadListWorkingShelfExpanded === "boolean") {
     preferences.threadListWorkingShelfExpanded = parsed.threadListWorkingShelfExpanded;
   }
+  const uniqueKeys = (keys: readonly unknown[]) => [
+    ...new Set(keys.filter((key): key is string => typeof key === "string" && key.length > 0)),
+  ];
   if (Array.isArray(parsed.threadListCollapsedProjectFolders)) {
-    preferences.threadListCollapsedProjectFolders = [
-      ...new Set(
-        parsed.threadListCollapsedProjectFolders.filter(
-          (key): key is string => typeof key === "string" && key.length > 0,
-        ),
-      ),
-    ];
+    preferences.threadListCollapsedProjectFolders = uniqueKeys(
+      parsed.threadListCollapsedProjectFolders,
+    );
+  }
+  if (Array.isArray(parsed.threadListToggledGroups)) {
+    preferences.threadListToggledGroups = uniqueKeys(parsed.threadListToggledGroups);
   }
   if (isThreadListFilters(parsed.threadListFilters)) {
     preferences.threadListFilters = parsed.threadListFilters;

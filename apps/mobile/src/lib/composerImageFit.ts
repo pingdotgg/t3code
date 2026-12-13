@@ -138,21 +138,43 @@ export async function fitComposerImage(image: {
   }
 }
 
-/** Checks dimensions from a bounded file header and renders without base64 when resizing is needed. */
+async function readImageFileHeaderBytes(uri: string): Promise<Uint8Array | null> {
+  try {
+    const bytes = await readLocalImageHeaderBytes(uri);
+    if (bytes !== null) return bytes;
+    const { File } = await import("expo-file-system");
+    return decodeBase64HeaderBytes(await new File(uri).base64());
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Checks dimensions from a bounded file header and renders without base64 when resizing is needed.
+ * Throws when the header is unrecognized and the file does not decode as an image.
+ */
 export async function fitComposerImageFile(image: {
   readonly uri: string;
   readonly mimeType: string;
 }): Promise<{ sizeBytes: number; uri: string } | null> {
-  const mimeType = downscalableImageMimeType(image.mimeType);
-  if (mimeType === null) return null;
-  try {
-    let bytes = await readLocalImageHeaderBytes(image.uri);
-    if (bytes === null) {
-      const { File } = await import("expo-file-system");
-      bytes = decodeBase64HeaderBytes(await new File(image.uri).base64());
+  const bytes = await readImageFileHeaderBytes(image.uri);
+  if (bytes === null) return null;
+  const dimensions = readImageDimensions(bytes);
+  if (dimensions === null) {
+    // Metadata can push a valid JPEG's dimensions past the header window, so decode before rejecting.
+    const { ImageManipulator } = await import("expo-image-manipulator");
+    const context = ImageManipulator.manipulate(image.uri);
+    try {
+      const rendered = await context.renderAsync();
+      rendered.release();
+    } finally {
+      context.release();
     }
-    const dimensions = readImageDimensions(bytes);
-    if (dimensions === null || fitImageAttachmentSize(dimensions) === null) return null;
+    return null;
+  }
+  const mimeType = downscalableImageMimeType(image.mimeType);
+  if (mimeType === null || fitImageAttachmentSize(dimensions) === null) return null;
+  try {
     return await renderPhotoFile(image.uri, mimeType === "image/png" ? "png" : "jpeg");
   } catch (error) {
     console.warn("[composer-images] could not scale an oversized image", error);

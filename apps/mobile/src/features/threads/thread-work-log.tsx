@@ -19,8 +19,7 @@ import { useEnvironmentServerConfig } from "../../state/entities";
 import { DEFAULT_BOT_ICON } from "@t3tools/contracts";
 import { ThreadCommandOutput, useCommandOutputStreaming } from "./thread-command-output";
 import {
-  getQuestionAnswerPreview,
-  hasQuestionAnswer,
+  getQuestionAnswerHistory,
   userInputRequestQuestions,
 } from "@t3tools/client-runtime/work-log/user-input";
 import * as Haptics from "expo-haptics";
@@ -1300,14 +1299,13 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
       </Text>
     );
   const toolPresentation = resolveWorkEntryToolPresentation(row.workEntry, undefined, messages);
+  const answer = row.workEntry.questionAnswer;
   const previewText =
     readTitle ?? row.groupStandIn?.label ?? workEntryRowLabel(row.workEntry, false, messages);
-  const answerPreview = row.workEntry.questionAnswer
-    ? getQuestionAnswerPreview(
-        row.workEntry.questionAnswer,
-        userInputRequestQuestions(row.projectedItem.item),
-      )
+  const history = answer
+    ? getQuestionAnswerHistory(answer, userInputRequestQuestions(row.projectedItem.item), messages)
     : null;
+  const answerPreview = history?.preview;
   const accessiblePreview = [previewText, answerPreview].filter(Boolean).join(": ");
   const displayText =
     readTitle ?? row.groupStandIn?.label ?? workEntryRowLabel(row.workEntry, expanded, messages);
@@ -1433,22 +1431,28 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                 />
               )}
             </WorkLogIconSlot>
-            <WorkLogLabel
-              tone={isUsageLimit ? "warning" : iconIsDestructive ? "danger" : "default"}
-            >
-              {displayText}
-              {answerPreview ? (
+            {answerPreview ? (
+              <View className="min-w-0 flex-1 flex-row items-baseline gap-1.5">
+                <Text numberOfLines={1} className="shrink text-sm text-foreground-muted">
+                  {displayText}
+                </Text>
                 <Text
-                  className={
-                    !expanded &&
-                    row.workEntry.questionAnswer &&
-                    hasQuestionAnswer(row.workEntry.questionAnswer)
-                      ? "text-foreground"
-                      : "text-foreground-muted"
-                  }
-                >{`  ${answerPreview}`}</Text>
-              ) : null}
-            </WorkLogLabel>
+                  numberOfLines={1}
+                  className={cn(
+                    "max-w-[50%] text-sm",
+                    expanded ? "text-foreground-muted" : "text-foreground",
+                  )}
+                >
+                  {answerPreview}
+                </Text>
+              </View>
+            ) : (
+              <WorkLogLabel
+                tone={isUsageLimit ? "warning" : iconIsDestructive ? "danger" : "default"}
+              >
+                {displayText}
+              </WorkLogLabel>
+            )}
           </>
         )}
 
@@ -1515,12 +1519,8 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           layout={WORK_LOG_LAYOUT_TRANSITION}
           className={reasoning ? "ml-7 py-1" : "pb-1 pt-0.5"}
         >
-          {row.workEntry.questionAnswer ? (
-            <QuestionAnswerHistory
-              environmentId={props.environmentId}
-              answer={row.workEntry.questionAnswer}
-              questions={userInputRequestQuestions(row.projectedItem.item)}
-            />
+          {history ? (
+            <QuestionAnswerHistory environmentId={props.environmentId} entries={history.entries} />
           ) : null}
           {viewedImagePath ? (
             <View className="pb-1.5">

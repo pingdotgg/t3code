@@ -15,6 +15,7 @@ const manipulator = vi.hoisted(() => {
         size = next;
         return context;
       }),
+      release: vi.fn(),
       renderAsync: vi.fn(async () => ({
         ...size,
         release: vi.fn(),

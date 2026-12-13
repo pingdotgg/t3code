@@ -159,6 +159,9 @@ describe("parseNewThreadLink", () => {
       "https://gitlab.com/group/project/-/issues/9",
       "https://github.com/a/b/c",
       "https://bitbucket.org/ws/web/downloads",
+      "https://git.sankuai.com/acme/app/settings",
+      "https://git.cafe/owner/repo/settings",
+      "https://git.cafe/owner/repo/commit/0123456",
       "https://bitbucket.example.test/projects/PROJ/repos/web/browse",
       "https://bitbucket.example.test/scm/proj/web.git",
     ]) {

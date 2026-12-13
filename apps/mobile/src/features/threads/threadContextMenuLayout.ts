@@ -21,6 +21,7 @@ export type ThreadContextMenuItemId =
   | "settle"
   | "share-guest"
   | "move-workspace"
+  | "group"
   | "turn-into-project"
   | "regenerate-title"
   | "copy-thread-id"
@@ -72,6 +73,12 @@ export const THREAD_CONTEXT_MENU_ITEMS: ReadonlyArray<ThreadContextMenuItemSpec>
   { id: "settle", label: msg({ context: "verb, thread action" })`Settle`, icon: "checkmark" },
   { id: "share-guest", label: msg("Share with guest"), icon: "person.badge.plus" },
   { id: "move-workspace", label: msg("Move to project…"), icon: "folder" },
+  {
+    id: "group",
+    label: msg("Thread group"),
+    icon: "list.bullet.indent",
+    submenu: true,
+  },
   { id: "turn-into-project", label: msg("Turn into project"), icon: "folder.badge.plus" },
   { id: "regenerate-title", label: msg("Regenerate title"), icon: "arrow.clockwise" },
   { id: "copy-thread-id", label: msg("Copy thread ID"), icon: "doc.on.doc" },
@@ -116,6 +123,7 @@ export const DEFAULT_THREAD_CONTEXT_MENU_LAYOUT: ThreadContextMenuLayout = {
     "settle",
     "share-guest",
     "move-workspace",
+    "group",
     "turn-into-project",
     "regenerate-title",
     "copy-thread-id",

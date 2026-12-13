@@ -37,16 +37,18 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import type { MenuAction } from "@react-native-menu/menu";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
 import { makeRawThreadShell, makeThreadShellFixture } from "../../test-fixtures";
 import { threadJumpTarget } from "../keyboard/threadKeyboardShortcuts";
 import {
   buildThreadListV2Items,
   buildThreadListV2ListItems,
+  createEditableThreadGroupIdsCache,
   filterThreadListV2RowMenuActions,
   getThreadListV2OrderedSection,
   layoutThreadListV2RowMenuActions,
+  resolveEditableThreadGroupIds,
   resolveThreadListV2RowStatus,
   resolveThreadListV2Status,
   resolveThreadListV2WokeAt,
@@ -95,6 +97,17 @@ describe("layoutThreadListV2RowMenuActions", () => {
       title: "Auto-settle behavior",
       subactions: actions("auto-settle:enabled", "auto-settle:disabled"),
     };
+    const groupMenu: MenuAction = {
+      id: "group-menu",
+      title: "Group",
+      subactions: actions(
+        "group:join:group-2",
+        "group:new",
+        "group:remove",
+        "group:rename",
+        "group:ungroup",
+      ),
+    };
     const actionsBySlot = {
       pin: { id: "unpin", title: "Unpin" },
       rename: { id: "rename", title: "Rename" },
@@ -109,6 +122,7 @@ describe("layoutThreadListV2RowMenuActions", () => {
       settle: { id: "settle", title: "Settle" },
       "share-guest": { id: "share-guest", title: "Share with guest" },
       "move-workspace": { id: "move-workspace", title: "Move to project…" },
+      group: groupMenu,
       "regenerate-title": { id: "regenerate-title", title: "Regenerate title" },
       "copy-thread-id": { id: "copy-thread-id", title: "Copy thread ID" },
       arrange,
@@ -138,6 +152,7 @@ describe("layoutThreadListV2RowMenuActions", () => {
       "settle",
       "share-guest",
       "move-workspace",
+      "group-menu",
       "regenerate-title",
       "copy-thread-id",
       "arrange-menu",
@@ -156,6 +171,11 @@ describe("layoutThreadListV2RowMenuActions", () => {
         "copy-thread",
         "copy-thread-id",
         "delete",
+        "group:join:group-2",
+        "group:new",
+        "group:remove",
+        "group:rename",
+        "group:ungroup",
         "mark-unread",
         "move-down",
         "move-up",
@@ -202,6 +222,176 @@ describe("layoutThreadListV2RowMenuActions", () => {
         (action) => action.id,
       ),
     ).toEqual(["snooze", "select", "settle"]);
+  });
+});
+
+describe("resolveEditableThreadGroupIds", () => {
+  it("requires every unarchived member environment to permit thread edits", () => {
+    const editableEnv = environmentId;
+    const readOnlyEnv = EnvironmentId.make("env-readonly");
+    const editable = resolveEditableThreadGroupIds(
+      [
+        makeThread({
+          id: ThreadId.make("g1-a"),
+          title: "g1-a",
+          group: { id: "g1", name: "All writable" },
+        }),
+        {
+          ...makeThread({
+            id: ThreadId.make("g2-a"),
+            title: "g2-a",
+            group: { id: "g2", name: "Mixed" },
+          }),
+        },
+        {
+          ...makeThread({
+            id: ThreadId.make("g2-b"),
+            title: "g2-b",
+            group: { id: "g2", name: "Mixed" },
+          }),
+          environmentId: readOnlyEnv,
+        },
+        {
+          ...makeThread({
+            id: ThreadId.make("g3-b"),
+            title: "g3-b",
+            group: { id: "g3", name: "Archived readonly" },
+            archivedAt: NOW,
+          }),
+          environmentId: readOnlyEnv,
+        },
+        makeThread({
+          id: ThreadId.make("g3-a"),
+          title: "g3-a",
+          group: { id: "g3", name: "Archived readonly" },
+        }),
+      ],
+      new Map([
+        [editableEnv, { canOperateThread: true }],
+        [readOnlyEnv, { canOperateThread: false }],
+      ]),
+    );
+    expect([...editable].toSorted()).toEqual(["g1", "g3"]);
+  });
+
+  it("blocks editing when a read-only member sits in another section or hidden list", () => {
+    const editableEnv = environmentId;
+    const readOnlyEnv = EnvironmentId.make("env-readonly");
+    const modelSelection = makeRawThreadShell({}).modelSelection;
+    const threads = [
+      makeThread({
+        id: ThreadId.make("active-writable"),
+        title: "Active writable",
+        modelSelection,
+        group: { id: "g-cross", name: "Cross-section" },
+      }),
+      {
+        ...makeThread({
+          id: ThreadId.make("settled-readonly"),
+          title: "Settled readonly",
+          modelSelection,
+          group: { id: "g-cross", name: "Cross-section" },
+          settledOverride: "settled",
+        }),
+        environmentId: readOnlyEnv,
+      },
+    ];
+    const layout = buildThreadListV2Items({
+      threads,
+      environmentId: null,
+      searchQuery: "",
+      settlementEnvironmentIds: new Set([editableEnv, readOnlyEnv]),
+      now: NOW,
+    });
+    const activeHeading = layout.groupHeadings?.find(
+      (entry) => entry.heading.section === "active",
+    )?.heading;
+    expect(activeHeading?.environmentIds).toEqual([editableEnv]);
+
+    const editable = resolveEditableThreadGroupIds(
+      threads,
+      new Map([
+        [editableEnv, { canOperateThread: true }],
+        [readOnlyEnv, { canOperateThread: false }],
+      ]),
+    );
+    expect(editable.has("g-cross")).toBe(false);
+  });
+
+  it("caches the editable group set reference until group editability changes", () => {
+    const editableEnv = environmentId;
+    const readOnlyEnv = EnvironmentId.make("env-readonly");
+    const readEditableGroupIds = createEditableThreadGroupIdsCache();
+    const initialThreads = [
+      makeThread({
+        id: ThreadId.make("t1"),
+        title: "First",
+        group: { id: "g1", name: "Group 1" },
+      }),
+    ];
+    const initialPermissions = new Map([
+      [editableEnv, { canOperateThread: true }],
+      [readOnlyEnv, { canOperateThread: false }],
+    ]);
+
+    const first = readEditableGroupIds(initialThreads, initialPermissions);
+    expect([...first]).toEqual(["g1"]);
+
+    // Adding another writable thread to the same group preserves the Set identity.
+    const sameMembership = readEditableGroupIds(
+      [
+        ...initialThreads,
+        makeThread({
+          id: ThreadId.make("t2"),
+          title: "Second",
+          group: { id: "g1", name: "Group 1" },
+        }),
+      ],
+      new Map([
+        [editableEnv, { canOperateThread: true }],
+        [readOnlyEnv, { canOperateThread: false }],
+      ]),
+    );
+    expect(sameMembership).toBe(first);
+
+    // Adding an unarchived read-only member updates the Set identity and blocks the group.
+    const blocked = readEditableGroupIds(
+      [
+        ...initialThreads,
+        {
+          ...makeThread({
+            id: ThreadId.make("t3"),
+            title: "Readonly member",
+            group: { id: "g1", name: "Group 1" },
+          }),
+          environmentId: readOnlyEnv,
+        },
+      ],
+      initialPermissions,
+    );
+    expect(blocked).not.toBe(first);
+    expect([...blocked]).toEqual([]);
+
+    // Flipping that environment back to writable restores editability with a fresh Set.
+    const restored = readEditableGroupIds(
+      [
+        ...initialThreads,
+        {
+          ...makeThread({
+            id: ThreadId.make("t3"),
+            title: "Readonly member",
+            group: { id: "g1", name: "Group 1" },
+          }),
+          environmentId: readOnlyEnv,
+        },
+      ],
+      new Map([
+        [editableEnv, { canOperateThread: true }],
+        [readOnlyEnv, { canOperateThread: true }],
+      ]),
+    );
+    expect(restored).not.toBe(blocked);
+    expect([...restored]).toEqual(["g1"]);
   });
 });
 
@@ -631,6 +821,7 @@ describe("buildThreadListV2Items settled paging", () => {
         settledLimit,
         now: NOW,
         ...(selected ? { selectedThreadKey: `${environmentId}:${selected}` } : {}),
+        toggledGroupKeys: new Set(["settled:g"]),
       });
       return { layout, ids: layout.items.map((item) => item.thread.id) };
     };
@@ -639,7 +830,7 @@ describe("buildThreadListV2Items settled paging", () => {
     const first = page(3);
     expect(first.ids).toEqual(["g-new", "a", "b"]);
     expect(first.layout.hiddenSettledCount).toBe(40);
-    expect(first.layout.items[0]?.outline?.heading).toBe("Group  ·  1+");
+    expect(first.layout.groupHeadings?.[0]?.heading).toMatchObject({ count: 1, partial: true });
     // Show more adds threads in settled order; members gather under the one heading.
     expect(page(5).ids).toEqual(["g-new", "g-39", "g-38", "a", "b"]);
     // The open thread stays listed with its group when it is below the page.
@@ -994,6 +1185,34 @@ describe("pending mobile thread moves", () => {
     const later = { ...member("D", 4), createdAt: "2026-06-02T01:00:00.000Z" };
     expect(layout([...saved, later], null)).toEqual(["A", "C", "B", "D"]);
   });
+
+  it("lists a thread created after a move to the top of Active above the moved thread", () => {
+    const modelSelection = makeRawThreadShell({}).modelSelection;
+    const thread = (id: string, createdAt: string) =>
+      makeThread({ id: ThreadId.make(id), title: id, modelSelection, createdAt });
+    const rows = [thread("A", "2026-06-01T09:00:00.000Z"), thread("B", "2026-06-01T10:00:00.000Z")];
+    const ordered = getThreadListV2OrderedSection({ threads: rows, section: "active", now: NOW });
+    const movedAt = "2026-06-01T11:00:00.000Z";
+    vi.useFakeTimers();
+    vi.setSystemTime(movedAt);
+    try {
+      const assignments = createThreadMovePlanner({
+        ordered,
+        allThreads: rows,
+        section: "active",
+        reorderableEnvironmentIds: new Set([environmentId]),
+      })(`${environmentId}:A`, "up")!;
+      const saved = rows.map((row) => {
+        const moved = assignments.find((a) => a.id === `${row.environmentId}:${row.id}`);
+        return moved ? { ...row, activeOrderKey: moved.orderKey, activeOrderAt: movedAt } : row;
+      });
+      expect(layout(saved, null)).toEqual(["A", "B"]);
+      const later = thread("C", "2026-06-01T11:05:00.000Z");
+      expect(layout([...saved, later], null)).toEqual(["C", "A", "B"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("thread drag destinations", () => {
@@ -1310,18 +1529,18 @@ describe("Working section beta", () => {
     for (const phase of phases) {
       const layout = build({ threads: [older, { ...child, ...phase }, newer, remote, origin] });
       expect(layout.workingCount).toBe(0);
-      expect(ids(layout)).toEqual(["newer", "origin", "child", "remote", "older"]);
+      expect(ids(layout)).toEqual(["origin", "child", "remote", "newer", "older"]);
     }
     const listed = build({
       threads: [older, child, newer, remote, origin, member("latest", NOW)],
     });
-    expect(ids(listed)).toEqual(["newer", "origin", "child", "remote", "latest", "older"]);
-    expect(listed.items[1]?.outline?.differences).toMatchObject({ environment: true });
+    expect(ids(listed)).toEqual(["origin", "child", "remote", "latest", "newer", "older"]);
+    expect(listed.items[0]?.outline?.differences).toMatchObject({ environment: true });
     // A settled origin still holds the group's place.
     const settled = build({
       threads: [older, child, newer, remote, { ...origin, settledOverride: "settled" }],
     });
-    expect(ids(settled).slice(0, 4)).toEqual(["newer", "child", "remote", "older"]);
+    expect(ids(settled).slice(0, 4)).toEqual(["child", "remote", "newer", "older"]);
     // A pin keeps the whole group in Pinned.
     const pinnedGroup = build({ threads: [older, child, newer, { ...origin, pinnedAt: NOW }] });
     expect(pinnedGroup.items.map((item) => [item.thread.id, item.pinned])).toEqual([

@@ -107,6 +107,8 @@ import {
 import { isForegroundHandoffActive } from "./foreground-handoff";
 
 const STORED = "file:///documents/t3-composer-attachments/attachment-id";
+const ONE_PIXEL_PNG =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a+XQAAAAASUVORK5CYII=";
 
 function sizeOtherFilesAs(bytes: number): void {
   mocks.size.mockImplementation((uri: string) => {
@@ -180,6 +182,7 @@ describe("composer file attachments", () => {
             size = next;
             return context;
           },
+          release: vi.fn(),
           renderAsync: async () => ({
             width: size.width,
             height: size.height,
@@ -225,7 +228,7 @@ describe("composer file attachments", () => {
       },
     );
 
-    it.each([{ extension: "png", mimeType: "image/png", base64: "iVBORw0KGgo=" }])(
+    it.each([{ extension: "png", mimeType: "image/png", base64: ONE_PIXEL_PNG }])(
       "keeps original $extension bytes from the picker file",
       async (original) => {
         const name = `photo.${original.extension}`;
@@ -268,7 +271,7 @@ describe("composer file attachments", () => {
     };
 
     beforeEach(() => {
-      mocks.readBase64.mockResolvedValue("YWJj");
+      mocks.readBase64.mockResolvedValue(ONE_PIXEL_PNG);
     });
     const video: ImagePickerAsset = {
       uri: "file:///picker/clip.mov",
@@ -358,7 +361,7 @@ describe("composer file attachments", () => {
         assets: [{ uri: `file:///picker/${name}`, name, mimeType, size: 3 }],
       });
       sizeOtherFilesAs(3);
-      mocks.readBase64.mockResolvedValue("YWJj");
+      mocks.readBase64.mockResolvedValue(ONE_PIXEL_PNG);
 
       const result = await pickComposerFiles({ existingCount: 0 });
 
@@ -377,6 +380,67 @@ describe("composer file attachments", () => {
         error: null,
       });
       expect(mocks.manipulate).not.toHaveBeenCalled();
+      expect(mocks.delete).not.toHaveBeenCalled();
+    });
+
+    it("rejects a file named like an image whose bytes do not decode", async () => {
+      mocks.pickFile.mockResolvedValue({
+        canceled: false,
+        assets: [{ uri: "file:///picker/shot.png", name: "shot.png", mimeType: "image/png" }],
+      });
+      sizeOtherFilesAs(33);
+      mocks.readBase64.mockResolvedValue(
+        Buffer.from("<!doctype html><title>404</title>").toString("base64"),
+      );
+      const contextRelease = vi.fn();
+      mocks.manipulate.mockReturnValue({
+        renderAsync: async () => {
+          throw new Error("Could not decode image");
+        },
+        release: contextRelease,
+      });
+
+      const result = await pickComposerFiles({ existingCount: 0 });
+
+      expect(result).toEqual({ files: [], error: "'shot.png' is empty or could not be read." });
+      expect(contextRelease).toHaveBeenCalledOnce();
+      expect(mocks.delete).toHaveBeenCalledWith(`${STORED}-shot.png`);
+    });
+
+    it("releases both the image manipulator context and rendered image when header parsing falls back to decoding", async () => {
+      mocks.pickFile.mockResolvedValue({
+        canceled: false,
+        assets: [
+          { uri: "file:///picker/exif-shot.jpg", name: "exif-shot.jpg", mimeType: "image/jpeg" },
+        ],
+      });
+      sizeOtherFilesAs(33);
+      mocks.readBase64.mockResolvedValue(
+        Buffer.from("not-a-recognizable-header-window").toString("base64"),
+      );
+      const renderedRelease = vi.fn();
+      const contextRelease = vi.fn();
+      mocks.manipulate.mockReturnValue({
+        renderAsync: async () => ({
+          width: 640,
+          height: 480,
+          release: renderedRelease,
+        }),
+        release: contextRelease,
+      });
+
+      const result = await pickComposerFiles({ existingCount: 0 });
+
+      expect(result.error).toBeNull();
+      expect(result.files).toEqual([
+        expect.objectContaining({
+          type: "image",
+          name: "exif-shot.jpg",
+          mimeType: "image/jpeg",
+        }),
+      ]);
+      expect(renderedRelease).toHaveBeenCalledOnce();
+      expect(contextRelease).toHaveBeenCalledOnce();
       expect(mocks.delete).not.toHaveBeenCalled();
     });
 
@@ -488,6 +552,7 @@ describe("composer file attachments", () => {
             resize(size);
             return context;
           },
+          release: vi.fn(),
           renderAsync,
         };
         return context;

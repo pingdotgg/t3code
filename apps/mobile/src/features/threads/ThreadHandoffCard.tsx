@@ -4,6 +4,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { environmentTurnedOff } from "@t3tools/client-runtime/state/connections";
 import { threadAwaitsAdoption } from "@t3tools/client-runtime/state/peerLinks";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { describeDraftContext } from "@t3tools/shared/composerContextReferences";
@@ -16,6 +17,7 @@ import { View } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
+import { environmentCatalog } from "../../connection/catalog";
 import { cn } from "../../lib/cn";
 import { shareGeneratedAttachment } from "../../lib/attachmentDownload";
 import {
@@ -166,6 +168,7 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
     threadHandoffEnvironment.adopt.permissionAtom(thread.environmentId),
   );
   const { presentationById } = useEnvironments();
+  const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
   const [cancelling, setCancelling] = useState(false);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const handoff = thread.handoff;
@@ -188,7 +191,10 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
     title: thread.title,
   });
   const screenFocused = useIsFocused();
-  const canFollow = screenFocused && localWorkLoaded && drafts.length === 0 && queued.length === 0;
+  // A machine the user switched off is not followed; this copy stays.
+  const turnedOff = moved !== null && environmentTurnedOff(catalog, moved.environmentId);
+  const canFollow =
+    screenFocused && !turnedOff && localWorkLoaded && drafts.length === 0 && queued.length === 0;
   const follow = useEffectEvent((reachable: boolean) => {
     if (moved === null || moved.continuationPrompt !== undefined) return;
     if (reachable) {

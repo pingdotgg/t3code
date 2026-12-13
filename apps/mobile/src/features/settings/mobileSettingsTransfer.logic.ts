@@ -31,6 +31,7 @@ const MobileTransferPreferences = Schema.Struct({
   pullRequestHideViewedFiles: Schema.optionalKey(Schema.Boolean),
   pullRequestMergeMethod: Schema.optionalKey(PullRequestMergeMethod),
   liveActivitiesEnabled: Schema.optionalKey(Schema.Boolean),
+  notificationsOnlyWhenNeeded: Schema.optionalKey(Schema.Boolean),
   themeId: Schema.optionalKey(Schema.Literals(MOBILE_THEME_IDS)),
   lightThemeId: Schema.optionalKey(Schema.Literals(MOBILE_THEME_IDS)),
   darkThemeId: Schema.optionalKey(Schema.Literals(MOBILE_THEME_IDS)),

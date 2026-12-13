@@ -3,6 +3,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./mobile-terminal-input": {
+      "types": "./src/mobileTerminalInput.ts",
+      "default": "./src/mobileTerminalInput.ts"
+    },
     "./pull-request-errors": {
       "types": "./src/pullRequestErrors.ts",
       "default": "./src/pullRequestErrors.ts"
@@ -154,6 +158,10 @@
     "./link-request": {
       "types": "./src/linkRequest.ts",
       "default": "./src/linkRequest.ts"
+    },
+    "./scheduled-task-destination": {
+      "types": "./src/scheduledTaskDestination.ts",
+      "default": "./src/scheduledTaskDestination.ts"
     },
     "./linked-thread": {
       "types": "./src/linkedThread.ts",
