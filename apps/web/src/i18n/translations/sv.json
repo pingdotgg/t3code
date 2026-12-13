@@ -12724,8 +12724,6 @@
   "54420465784bb1bd": "Läs in äldre kommentarer",
   "a315f1af55e1949b": "Kommentarerna kunde inte läsas in.",
   "9d82ebf35bfb4043": "Inget har hänt här än.",
-  "72676bb6ee0259c2": "Status",
-  "b41dac24853bef0c": "Inblandning",
   "5bcb1854d06fdb27": [["hidden"], " dolda"],
   "e339f34bb2e4ad66": "Alla",
   "2b234896c0ffea22": [
@@ -12808,7 +12806,6 @@
   "952ef13679903db1": "Inget matchar det.",
   "50d0eefcbc70f840": "Inga ärenden med de här filtren.",
   "c9cae7bac5f42342": "Läs in fler",
-  "54f59582f641cbaf": "Ärenden",
   "5e187b57c02408b8": "Ärenden tilldelade till mig",
   "d10b9053652c352a": "App",
   "e97ae06dbdd1bb66": "Åtkomst",
@@ -22597,15 +22594,12 @@
   "4963c6955bddfb92": "Läser in tråden…",
   "11dd359b78813cb2": "Brödsmulor för arbetsflöden",
   "6dee991a67aeabcf": "Miljö",
-  "1cc2901cea59419c": "Visning av arbetsflöden",
   "5a91caa9e89d9378": "Definitioner",
   "97c2f81dfd3f97c7": "Arbetsflöden är avstängda",
   "6b3d4937bd201f1a": "Ingen miljö ansluten",
   "1f4cbbe2dbf718ea": "Anslut en miljö för att se dess arbetsflödeskörningar.",
   "2d6107cb78382d08": "Arbetsflöden",
   "16f7df687349b399": "Definitioner",
-  "bf25ea7a59cfa33d": "Behöver dig",
-  "ff20ebd6cbe36638": "Alla körningar",
   "f0a212aadfe1257b": "Läser in redigeraren…",
   "2400254d362de84d": "Läser in arbetsflödeskörningar…",
   "20f194e003885e95": [
@@ -23288,5 +23282,13 @@
   "66825eec862c9c1c": "Slå bara på det du vill prova. Du kan stänga av dem här senare.",
   "454bb336dd9f898e": "Tillbaka",
   "0cba1f5dd57f69fe": "Jag förstår",
-  "7fb7ec3e37bcad13": "Det gick inte att spara. Försök igen."
+  "7fb7ec3e37bcad13": "Det gick inte att spara. Försök igen.",
+  "7912c74adc3fe126": "Inblandning",
+  "6c338a7768c2207f": "Status",
+  "c6bfbc9f47e733ed": "Inblandning",
+  "fc69a3945449d1ae": "Produkter",
+  "793e60ca4c9203cb": "Körningar",
+  "4b4347a583a51a97": "Behöver dig",
+  "18a62fa3bf6c59f2": "Alla körningar",
+  "1c23859479a28d04": "Filer"
 }

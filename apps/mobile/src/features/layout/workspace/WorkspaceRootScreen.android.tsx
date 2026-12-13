@@ -1,6 +1,7 @@
 import { useGT } from "gt-react-native";
 import { AndroidHomeFabLayout } from "../../home/AndroidHomeFab";
 import { useAndroidFloatingTabs } from "../../settings/appearance/AppearancePreferencesProvider";
+import { WorkScreen } from "../../../moorage/WorkScreen";
 import { WorkspaceNoTabs } from "./WorkspaceNoTabs";
 import { useEnabledNavigationTabs } from "./navigation-tabs";
 import { NAVIGATION_TAB_ORDER } from "./navigation-tab-order";
@@ -79,6 +80,8 @@ function WorkspaceRoot() {
   const renderPane = (tab: WorkspaceTab) =>
     tab === "threads" ? (
       <HomeRouteScreen />
+    ) : tab === "work" && !layout.usesSplitView ? (
+      <WorkScreen />
     ) : tab === "usage" || tab === "workflows" ? (
       <WorkspacePageFrame width={workspacePageWidth ?? null}>
         <WorkspaceExtraTab tab={tab} />
@@ -89,9 +92,11 @@ function WorkspaceRoot() {
         <AppBar
           embedded
           title={
-            tab === "issues"
-              ? gt({ context: "screen title, list of issues" })`Issues`
-              : gt`Pull requests`
+            tab === "work"
+              ? gt({ context: "navigation tab, work items of every project" })`Work`
+              : tab === "issues"
+                ? gt({ context: "screen title, list of issues" })`Issues`
+                : gt`Pull requests`
           }
         />
         <WorkspaceEmptyDetail tab={tab} />

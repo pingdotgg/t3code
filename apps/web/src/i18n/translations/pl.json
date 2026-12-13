@@ -13856,8 +13856,6 @@
   "54420465784bb1bd": "Wczytaj starsze komentarze",
   "a315f1af55e1949b": "Nie udało się wczytać komentarzy.",
   "9d82ebf35bfb4043": "Nic się tutaj jeszcze nie stało.",
-  "72676bb6ee0259c2": "Stan",
-  "b41dac24853bef0c": "Udział",
   "5bcb1854d06fdb27": [["hidden"], " ukrytych"],
   "e339f34bb2e4ad66": "Dowolny",
   "2b234896c0ffea22": [
@@ -13946,7 +13944,6 @@
   "952ef13679903db1": "Nic nie pasuje.",
   "50d0eefcbc70f840": "Brak zgłoszeń przy tych filtrach.",
   "c9cae7bac5f42342": "Wczytaj więcej",
-  "54f59582f641cbaf": "Zgłoszenia",
   "5e187b57c02408b8": "Zgłoszenia przypisane do mnie",
   "d10b9053652c352a": "Aplikacja",
   "e97ae06dbdd1bb66": "Dostęp",
@@ -24393,15 +24390,12 @@
   "4963c6955bddfb92": "Wczytywanie wątku…",
   "11dd359b78813cb2": "Okruszek workflowów",
   "6dee991a67aeabcf": "Środowisko",
-  "1cc2901cea59419c": "Sposób wyświetlania workflowów",
   "5a91caa9e89d9378": "Definicje",
   "97c2f81dfd3f97c7": "Workflowy są wyłączone",
   "6b3d4937bd201f1a": "Brak połączonego środowiska",
   "1f4cbbe2dbf718ea": "Połącz środowisko, aby zobaczyć jego uruchomienia workflowów.",
   "2d6107cb78382d08": "Workflowy",
   "16f7df687349b399": "Definicje",
-  "bf25ea7a59cfa33d": "Potrzebuje Ciebie",
-  "ff20ebd6cbe36638": "Wszystkie uruchomienia",
   "f0a212aadfe1257b": "Wczytywanie edytora…",
   "2400254d362de84d": "Wczytywanie uruchomień workflowów…",
   "20f194e003885e95": [
@@ -25097,5 +25091,13 @@
   "66825eec862c9c1c": "Włącz tylko to, co chcesz wypróbować. Każdą z nich możesz później wyłączyć tutaj.",
   "454bb336dd9f898e": "Wróć",
   "0cba1f5dd57f69fe": "Rozumiem",
-  "7fb7ec3e37bcad13": "Nie udało się zapisać. Spróbuj ponownie."
+  "7fb7ec3e37bcad13": "Nie udało się zapisać. Spróbuj ponownie.",
+  "7912c74adc3fe126": "Udział",
+  "6c338a7768c2207f": "Stan",
+  "c6bfbc9f47e733ed": "Udział",
+  "fc69a3945449d1ae": "Produkty",
+  "793e60ca4c9203cb": "Uruchomienia",
+  "4b4347a583a51a97": "Potrzebuje Ciebie",
+  "18a62fa3bf6c59f2": "Wszystkie uruchomienia",
+  "1c23859479a28d04": "Pliki"
 }

@@ -42,6 +42,7 @@ import {
 import { BackgroundThreadAnnouncer } from "./BackgroundThreadAnnouncer";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
 import ThreadSidebar from "./Sidebar";
+import { PageSidebarSwitch } from "../moorage/sidebar/PageSidebar";
 import { SidebarBrandWidthProbe } from "./sidebar/SidebarChrome";
 import { isAppModalPage } from "./sidebar/mainAppLocation";
 import type { SidebarRouteReveal } from "./sidebar/routeReveal";
@@ -503,7 +504,9 @@ export function AppSidebarLayout({
               }}
               style={windowControlsInsetStyle}
             >
-              <ThreadSidebar routeReveal={sidebarRouteReveal} />
+              <PageSidebarSwitch>
+                <ThreadSidebar routeReveal={sidebarRouteReveal} />
+              </PageSidebarSwitch>
               <SidebarRail onDoubleClick={resetSidebarWidth} />
             </Sidebar>
           </>

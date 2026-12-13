@@ -12770,8 +12770,6 @@
   "54420465784bb1bd": "Cargar comentarios anteriores",
   "a315f1af55e1949b": "No se pudieron cargar los comentarios.",
   "9d82ebf35bfb4043": "Aquí no ha pasado nada todavía.",
-  "72676bb6ee0259c2": "Estado",
-  "b41dac24853bef0c": "Participación",
   "5bcb1854d06fdb27": [["hidden"], " ocultos"],
   "e339f34bb2e4ad66": "Cualquiera",
   "2b234896c0ffea22": [
@@ -12854,7 +12852,6 @@
   "952ef13679903db1": "Nada coincide con eso.",
   "50d0eefcbc70f840": "No hay issues con estos filtros.",
   "c9cae7bac5f42342": "Cargar más",
-  "54f59582f641cbaf": "Issues",
   "5e187b57c02408b8": "Issues asignadas a mí",
   "d10b9053652c352a": "App",
   "e97ae06dbdd1bb66": "Acceso",
@@ -22741,15 +22738,12 @@
   "4963c6955bddfb92": "Cargando el hilo…",
   "11dd359b78813cb2": "Ruta de navegación de flujos de trabajo",
   "6dee991a67aeabcf": "Entorno",
-  "1cc2901cea59419c": "Cómo mostrar los flujos de trabajo",
   "5a91caa9e89d9378": "Definiciones",
   "97c2f81dfd3f97c7": "Los flujos de trabajo están desactivados",
   "6b3d4937bd201f1a": "Ningún entorno conectado",
   "1f4cbbe2dbf718ea": "Conecta un entorno para ver sus ejecuciones de flujos de trabajo.",
   "2d6107cb78382d08": "Flujos de trabajo",
   "16f7df687349b399": "Definiciones",
-  "bf25ea7a59cfa33d": "Te necesitan",
-  "ff20ebd6cbe36638": "Todas las ejecuciones",
   "f0a212aadfe1257b": "Cargando el editor…",
   "2400254d362de84d": "Cargando ejecuciones de flujos de trabajo…",
   "20f194e003885e95": [
@@ -23447,5 +23441,13 @@
   "66825eec862c9c1c": "Activa solo lo que quieras probar. Puedes desactivar cualquiera de ellas aquí más adelante.",
   "454bb336dd9f898e": "Volver",
   "0cba1f5dd57f69fe": "Entendido",
-  "7fb7ec3e37bcad13": "No se pudo guardar. Inténtalo de nuevo."
+  "7fb7ec3e37bcad13": "No se pudo guardar. Inténtalo de nuevo.",
+  "7912c74adc3fe126": "Participación",
+  "6c338a7768c2207f": "Estado",
+  "c6bfbc9f47e733ed": "Participación",
+  "fc69a3945449d1ae": "Productos",
+  "793e60ca4c9203cb": "Ejecuciones",
+  "4b4347a583a51a97": "Te necesitan",
+  "18a62fa3bf6c59f2": "Todas las ejecuciones",
+  "1c23859479a28d04": "Archivos"
 }

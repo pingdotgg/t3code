@@ -152,7 +152,7 @@ const clientApps = {
     name: "expo",
     directory: "apps/mobile",
     packageName: "@t3tools/mobile",
-    bundleId: { ios: "com.t3tools.t3code.dev", android: "com.t3tools.t3code.dev" },
+    bundleId: { ios: "com.moorage.next.dev", android: "com.moorage.next.dev" },
     artifactNames: { ios: "T3CodeDev.app", android: "app-debug.apk" },
     variant: "development",
     install: "vp run mobile:install",

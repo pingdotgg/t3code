@@ -1,0 +1,265 @@
+/* oxlint-disable t3code/no-untranslated-copy -- prototype copy, English only */
+import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
+import type { WorkRow } from "@t3tools/client-runtime/moorage-sample-work";
+import { useState, type ReactNode } from "react";
+import { Alert, Pressable, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+import { AppBar } from "../components/ui/AppBar";
+import { AppText as Text } from "../components/ui/AppText";
+import { Button } from "../components/ui/Button";
+import { ScreenContent } from "../components/ui/ScreenContent";
+import { useAdaptiveWorkspaceLayout } from "../features/layout/adaptive-workspace-context";
+import { useAndroidWorkspaceBack } from "../features/layout/workspace/useAndroidWorkspaceNavigation";
+import { NativeScrollView } from "../native/NativeScrollViewMarker";
+import { StateDot, WorkRowView } from "./WorkRows";
+import { findProject } from "./work";
+
+const KIND = { story: "Story", bug: "Bug", feature: "Feature" };
+const PRIORITY = { p0: "Urgent", p1: "High", p2: "Medium", p3: "Low" };
+
+const notBuilt = (title: string) =>
+  Alert.alert(title, "Prototype: this doesn't start anything yet.");
+
+function Page({
+  title,
+  subtitle,
+  action,
+  children,
+}: {
+  readonly title: string;
+  readonly subtitle: string;
+  readonly action: ReactNode;
+  readonly children: ReactNode;
+}) {
+  const { layout } = useAdaptiveWorkspaceLayout();
+  const insets = useSafeAreaInsets();
+  const goBack = useAndroidWorkspaceBack();
+  return (
+    <View className="flex-1 bg-screen">
+      <AppBar
+        title={title}
+        subtitle={subtitle}
+        onBack={layout.usesSplitView ? undefined : goBack}
+      />
+      <ScreenContent>
+        <NativeScrollView contentContainerStyle={{ paddingBottom: 24 }}>
+          {children}
+        </NativeScrollView>
+        {action ? (
+          <View
+            className="border-t border-border-subtle px-4 pt-3"
+            style={{ paddingBottom: Math.max(insets.bottom, 12) }}
+          >
+            {action}
+          </View>
+        ) : null}
+      </ScreenContent>
+    </View>
+  );
+}
+
+function Section({ label, children }: { readonly label: string; readonly children: ReactNode }) {
+  return (
+    <View className="gap-1.5 px-5 pt-5">
+      <Text className="text-xs font-t3-medium text-foreground-muted">{label}</Text>
+      {children}
+    </View>
+  );
+}
+
+function Lines({
+  label,
+  lines,
+}: {
+  readonly label: string;
+  readonly lines: ReadonlyArray<string>;
+}) {
+  if (lines.length === 0) return null;
+  return (
+    <Section label={label}>
+      {lines.map((line, index) => (
+        <View key={line} className="flex-row gap-2.5 pb-1">
+          <Text className="w-5 text-right text-sm tabular-nums text-foreground-muted">
+            {index + 1}
+          </Text>
+          <Text selectable className="min-w-0 flex-1 text-base leading-6 text-foreground">
+            {line}
+          </Text>
+        </View>
+      ))}
+    </Section>
+  );
+}
+
+export function WorkItemScreen({
+  route,
+}: StaticScreenProps<{
+  readonly slug: string;
+  readonly number: number;
+}>) {
+  const project = findProject(route.params.slug);
+  const row = project.items.find((entry) => entry.number === Number(route.params.number));
+  if (!row)
+    return (
+      <Page title={String(route.params.number)} subtitle={project.name} action={null}>
+        <Text className="p-5 text-foreground-muted">This item isn't in the sample data.</Text>
+      </Page>
+    );
+  const detail = row.detail;
+  const facts = [
+    ["Area", row.area],
+    ["Priority", PRIORITY[row.priority]],
+    ["Size", row.size.toUpperCase()],
+  ] as const;
+  return (
+    <Page
+      title={`${KIND[row.kind]} ${row.number}`}
+      subtitle={`${project.product} / ${project.name}`}
+      action={
+        row.kind === "feature" ? null : row.state === "accepted" ? (
+          <Button
+            label="Start"
+            icon="play.fill"
+            tone="primary"
+            fullWidth
+            onPress={() => notBuilt("Start")}
+          />
+        ) : row.state === "proposed" ? (
+          <View className="flex-row gap-3">
+            <View className="flex-1">
+              <Button label="Accept" fullWidth onPress={() => notBuilt("Accept")} />
+            </View>
+            <View className="flex-1">
+              <Button
+                label="Work on it"
+                tone="primary"
+                fullWidth
+                onPress={() => notBuilt("Work on it")}
+              />
+            </View>
+          </View>
+        ) : null
+      }
+    >
+      <View className="gap-3 px-5 pt-5">
+        <View className="flex-row items-center gap-2">
+          <StateDot state={row.state} size={10} />
+          <Text className="text-sm font-t3-medium text-foreground-muted">{row.stateLabel}</Text>
+        </View>
+        <Text selectable className="text-xl leading-7 font-t3-bold text-foreground">
+          {row.title}
+        </Text>
+        <View className="flex-row gap-6 pt-1">
+          {facts.map(([label, value]) => (
+            <View key={label} className="gap-0.5">
+              <Text className="text-xs text-foreground-muted">{label}</Text>
+              <Text className="text-sm font-t3-medium text-foreground">{value}</Text>
+            </View>
+          ))}
+        </View>
+      </View>
+      {detail?.purpose ? (
+        <Section label="Purpose">
+          <Text selectable className="text-base leading-6 text-foreground">
+            {detail.purpose}
+          </Text>
+        </Section>
+      ) : null}
+      {detail?.problem ? (
+        <Section label="Problem">
+          <Text selectable className="text-base leading-6 text-foreground">
+            {detail.problem}
+          </Text>
+        </Section>
+      ) : null}
+      <Lines label="Acceptance" lines={detail?.acceptance ?? []} />
+      <Lines label="Requirements" lines={detail?.requirements ?? []} />
+      {detail ? null : (
+        <Text className="px-5 pt-5 text-sm text-foreground-muted">
+          This sample item has no text.
+        </Text>
+      )}
+    </Page>
+  );
+}
+
+const GROUPS: ReadonlyArray<{ label: string; states: ReadonlyArray<WorkRow["state"]> }> = [
+  { label: "Building", states: ["in_progress"] },
+  { label: "Ready", states: ["accepted"] },
+  { label: "Proposed", states: ["proposed"] },
+  { label: "Merged", states: ["landed"] },
+  { label: "Done", states: ["done"] },
+];
+
+export function MilestoneScreen({
+  route,
+}: StaticScreenProps<{
+  readonly slug: string;
+  readonly milestone: string;
+}>) {
+  const navigation = useNavigation();
+  const [expanded, setExpanded] = useState(false);
+  const project = findProject(route.params.slug);
+  const milestone = project.milestones.find((entry) => entry.key === route.params.milestone);
+  const members = project.items.filter((row) => milestone?.numbers.includes(row.number));
+  const proposed = members.filter((row) => row.state === "proposed").length;
+  const groups = GROUPS.map((group) => ({
+    ...group,
+    rows: members.filter((row) => group.states.includes(row.state)),
+  })).filter((group) => group.rows.length > 0);
+  const openItem = (row: WorkRow) =>
+    navigation.dispatch(StackActions.push("WorkItem", { slug: project.slug, number: row.number }));
+  return (
+    <Page
+      title="Milestone"
+      subtitle={`${project.product} / ${project.name}`}
+      action={
+        <Button
+          label={proposed > 0 ? `Accept ${proposed} and run` : "Run"}
+          icon="play.fill"
+          tone="primary"
+          fullWidth
+          onPress={() => notBuilt("Run")}
+        />
+      }
+    >
+      <View className="gap-2 px-5 pt-5 pb-2">
+        <Text selectable className="text-xl leading-7 font-t3-bold text-foreground">
+          {milestone?.title ?? "Milestone"}
+        </Text>
+        {milestone?.outcome ? (
+          <>
+            <Text
+              className="text-base leading-6 text-foreground-muted"
+              numberOfLines={expanded ? undefined : 3}
+            >
+              {milestone.outcome}
+            </Text>
+            {milestone.outcome.length > 140 ? (
+              <Pressable
+                accessibilityRole="button"
+                hitSlop={8}
+                onPress={() => setExpanded(!expanded)}
+              >
+                <Text className="text-sm font-t3-medium text-primary-text">
+                  {expanded ? "Show less" : "Show more"}
+                </Text>
+              </Pressable>
+            ) : null}
+          </>
+        ) : null}
+      </View>
+      {groups.map((group) => (
+        <View key={group.label} className="pt-3">
+          <Text className="px-5 pb-1 text-xs font-t3-medium text-foreground-muted">
+            {group.label} · {group.rows.length}
+          </Text>
+          {group.rows.map((row) => (
+            <WorkRowView key={row.number} row={row} onPress={() => openItem(row)} />
+          ))}
+        </View>
+      ))}
+    </Page>
+  );
+}

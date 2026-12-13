@@ -1,0 +1,640 @@
+/* oxlint-disable t3code/no-untranslated-copy -- prototype copy, English only */
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { Navigate, useNavigate } from "@tanstack/react-router";
+import { FlagIcon, PlayIcon, PlusIcon } from "lucide-react";
+import { useState, type ReactNode } from "react";
+
+import { Badge } from "~/components/ui/badge";
+import { Button } from "~/components/ui/button";
+import {
+  Dialog,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+} from "~/components/ui/dialog";
+import { Input } from "~/components/ui/input";
+import { ScrollArea } from "~/components/ui/scroll-area";
+import { SidebarInset, useSidebarMobile } from "~/components/ui/sidebar";
+import { toastManager } from "~/components/ui/toast";
+import {
+  WorkspaceBreadcrumb,
+  WorkspaceBreadcrumbItem,
+  WorkspaceBreadcrumbSeparator,
+} from "~/components/WorkspaceBreadcrumb";
+import { WorkspacePageContainer } from "~/components/WorkspacePageContainer";
+import { WorkspacePageHeader } from "~/components/WorkspacePageHeader";
+import { isElectron } from "~/env";
+import { useHandleNewThread } from "~/hooks/useHandleNewThread";
+import { cn } from "~/lib/utils";
+import { openWorkItemBeside } from "../panel/MoorageSurfaceContent";
+import { ProductsRightPanel, projectPanelRef, useProductsPanel } from "../panel/ProjectPanel";
+import type { ProjectEntry } from "./data";
+import { openCommandPalette } from "~/commandPaletteBus";
+import { ALL, ProductCrumb, ProjectCrumb } from "./Crumbs";
+import { FirstStartDialog } from "./FirstStartDialog";
+import { PageCrumb, useScopeNavigation } from "./PageCrumb";
+import { ALL_SCOPE, findProject, lastProjectSlug, useProducts } from "./store";
+import { useThreadsFollowProject } from "./threadScope";
+import { useRightPanelStore } from "~/rightPanelStore";
+import { MilestoneView } from "../panel/MilestoneView";
+import { PageSidebar, PageSidebarChoices, PageSidebarSection } from "../sidebar/PageSidebar";
+import {
+  stateVariant,
+  useLocalProject,
+  workOf,
+  type MilestoneView as MilestoneEntry,
+  type WorkRowView,
+} from "./model";
+
+function PageShell({
+  crumbs,
+  actions,
+  children,
+}: {
+  readonly crumbs: ReactNode;
+  readonly actions?: ReactNode;
+  readonly children: ReactNode;
+}) {
+  return (
+    <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
+      <WorkspacePageHeader electron={isElectron} className="border-b">
+        {crumbs}
+        <div className="min-w-0 flex-1" />
+        {actions}
+      </WorkspacePageHeader>
+      <ScrollArea className="min-h-0 flex-1">
+        <WorkspacePageContainer width="wide">{children}</WorkspacePageContainer>
+      </ScrollArea>
+    </SidebarInset>
+  );
+}
+
+/** No list page of its own: Work opens the Project used last. */
+export function ProductsPage() {
+  const slug = lastProjectSlug();
+  return <Navigate to="/products/$projectSlug" params={{ projectSlug: slug }} replace />;
+}
+
+type View = "work" | "milestones";
+
+const FILTERS = [
+  { key: "all", label: "All open" },
+  { key: "accepted", label: "Ready" },
+  { key: "in_progress", label: "In progress" },
+  { key: "proposed", label: "Proposed" },
+] as const;
+type Filter = (typeof FILTERS)[number]["key"];
+
+const PRIORITY_LABEL: Record<string, string> = {
+  p0: "Urgent",
+  p1: "High",
+  p2: "Medium",
+  p3: "Low",
+};
+
+function ago(hours: number) {
+  if (hours < 24) return `${hours}h`;
+  return `${Math.round(hours / 24)}d`;
+}
+
+const STATE_DOT: Record<string, string> = {
+  proposed: "bg-muted-foreground/50",
+  accepted: "bg-info",
+  in_progress: "bg-warning",
+};
+
+function StateMark({ state }: { readonly state: string }) {
+  return (
+    <span className="grid size-4 shrink-0 place-items-center">
+      <span
+        className={cn("size-2 rounded-full", STATE_DOT[state] ?? "border border-muted-foreground")}
+      />
+    </span>
+  );
+}
+
+/** Columns past State show only when the list has room, such as with no item docked beside it. */
+const WIDE = "hidden @3xl/list:block";
+
+const GRID =
+  "grid grid-cols-[3.5rem_minmax(0,1fr)_6.5rem] @max-lg/list:grid-cols-[minmax(0,1fr)_auto] @max-lg/list:gap-y-0.5 @3xl/list:grid-cols-[4rem_minmax(0,1fr)_6.5rem_6.5rem_4.5rem_2.5rem_3.5rem] items-center gap-x-3 px-4";
+
+const GRID_WITH_PROJECT =
+  "@3xl/list:grid-cols-[4rem_minmax(0,1fr)_7.5rem_6.5rem_6.5rem_4.5rem_2.5rem_3.5rem]";
+
+function WorkTable({
+  shown,
+  selected,
+  showProject,
+  onOpen,
+  onStart,
+}: {
+  readonly shown: ReadonlyArray<WorkRowView>;
+  /** The open item, as `project:number`: two Projects can use the same number. */
+  readonly selected: string | null;
+  readonly showProject: boolean;
+  readonly onOpen: (row: WorkRowView) => void;
+  readonly onStart: (row: WorkRowView) => void;
+}) {
+  const grid = cn(GRID, showProject && GRID_WITH_PROJECT);
+  return (
+    <div className="@container/list text-sm">
+      <div
+        className={cn(
+          grid,
+          "sticky top-0 z-[1] h-9 border-b @max-lg/list:hidden bg-background text-xs text-muted-foreground",
+        )}
+      >
+        <span>ID</span>
+        <span>Title</span>
+        {showProject ? <span className={WIDE}>Project</span> : null}
+        <span>State</span>
+        <span className={WIDE}>Area</span>
+        <span className={WIDE}>Priority</span>
+        <span className={WIDE}>Size</span>
+        <span className={WIDE}>Updated</span>
+      </div>
+      {shown.slice(0, 200).map((row) => (
+        <div
+          key={`${row.project.slug}:${row.number}`}
+          role="button"
+          tabIndex={0}
+          onClick={() => onOpen(row)}
+          onKeyDown={(event) => (event.key === "Enter" ? onOpen(row) : undefined)}
+          className={cn(
+            grid,
+            // Too narrow for columns, a row stacks: number and state above a title of up to two lines.
+            "group relative h-10 cursor-pointer border-b hover:bg-accent/40 @max-lg/list:h-auto @max-lg/list:py-2.5",
+            selected === `${row.project.slug}:${row.number}` && "bg-accent/70 hover:bg-accent/70",
+          )}
+        >
+          <span className="tabular-nums text-muted-foreground @max-lg/list:text-xs">
+            {row.number}
+            <span className="capitalize @lg/list:hidden"> · {row.kind}</span>
+            {showProject ? <span className="@lg/list:hidden"> · {row.project.name}</span> : null}
+          </span>
+          <span className="flex min-w-0 items-baseline gap-2 @max-lg/list:order-last @max-lg/list:col-span-2">
+            <span className="w-12 shrink-0 text-xs capitalize text-muted-foreground @max-lg/list:hidden">
+              {row.kind}
+            </span>
+            <span className="truncate @max-lg/list:line-clamp-2 @max-lg/list:whitespace-normal">
+              {row.title}
+            </span>
+          </span>
+          {showProject ? (
+            <span className={cn(WIDE, "truncate text-muted-foreground")}>{row.project.name}</span>
+          ) : null}
+          <span className="flex items-center gap-2 @max-lg/list:text-xs">
+            <span
+              className={cn(
+                "size-2 rounded-full",
+                STATE_DOT[row.state] ?? "bg-muted-foreground/50",
+              )}
+            />
+            {row.stateLabel}
+          </span>
+          <span className={cn(WIDE, "truncate text-muted-foreground")}>{row.area}</span>
+          <span className={cn(WIDE, "text-muted-foreground")}>{PRIORITY_LABEL[row.priority]}</span>
+          <span className={cn(WIDE, "uppercase text-muted-foreground")}>{row.size}</span>
+          <span className={cn(WIDE, "text-muted-foreground")}>{ago(row.hoursAgo)}</span>
+          <span
+            className="absolute inset-y-0 right-3 flex items-center @max-lg/list:hidden opacity-0 group-hover:opacity-100 focus-within:opacity-100"
+            onClick={(event) => event.stopPropagation()}
+          >
+            {row.kind === "feature" ? null : row.state === "accepted" ? (
+              <Button size="xs" variant="outline" onClick={() => onStart(row)}>
+                <PlayIcon />
+                Start
+              </Button>
+            ) : row.state === "proposed" ? (
+              <Button size="xs" variant="outline" onClick={() => onStart(row)}>
+                Work on it
+              </Button>
+            ) : null}
+          </span>
+        </div>
+      ))}
+      {shown.length > 200 ? (
+        <p className="px-4 py-2 text-xs text-muted-foreground">
+          Showing the first 200 of {shown.length}. Narrow the list on the left to see the rest.
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+type Pending =
+  | { kind: "item"; row: WorkRowView }
+  | { kind: "pick-item" }
+  | { kind: "milestone"; milestone: MilestoneEntry }
+  | { kind: "pick-milestone" };
+
+function StartDialog({
+  pending,
+  rows,
+  milestones,
+  onClose,
+  onPick,
+}: {
+  readonly pending: Pending | null;
+  readonly rows: ReadonlyArray<WorkRowView>;
+  readonly milestones: ReadonlyArray<MilestoneEntry>;
+  readonly onClose: () => void;
+  readonly onPick: (next: Pending) => void;
+}) {
+  const ready = rows.filter((row) => row.state === "accepted" && row.kind !== "feature");
+  const confirm = (title: string, description: string) => {
+    toastManager.add({ type: "success", title, description });
+    onClose();
+  };
+  let body: ReactNode = null;
+  if (pending?.kind === "pick-item") {
+    body = (
+      <>
+        <DialogHeader>
+          <DialogTitle>Start an item</DialogTitle>
+          <DialogDescription>
+            Ready Stories and Bugs. Start builds one with nobody steering.
+          </DialogDescription>
+        </DialogHeader>
+        <DialogPanel>
+          <div className="flex flex-col gap-1">
+            {ready.length === 0 ? (
+              <p className="text-sm text-muted-foreground">Nothing is Ready.</p>
+            ) : (
+              ready.slice(0, 12).map((row) => (
+                <button
+                  key={`${row.project.slug}:${row.number}`}
+                  type="button"
+                  className="flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent"
+                  onClick={() => onPick({ kind: "item", row })}
+                >
+                  <span className="text-xs tabular-nums text-muted-foreground">#{row.number}</span>
+                  <span className="truncate">{row.title}</span>
+                </button>
+              ))
+            )}
+          </div>
+        </DialogPanel>
+      </>
+    );
+  } else if (pending?.kind === "item") {
+    const proposed = pending.row.state === "proposed";
+    body = (
+      <>
+        <DialogHeader>
+          <DialogTitle>
+            {proposed ? "Work on" : "Start"} #{pending.row.number}
+          </DialogTitle>
+          <DialogDescription>{pending.row.title}</DialogDescription>
+        </DialogHeader>
+        <DialogPanel>
+          <div className="text-sm">
+            {proposed ? (
+              <p>
+                Opens a thread on its own branch with this item, for you to steer. Choosing this
+                accepts the item.
+              </p>
+            ) : (
+              <ol className="flex flex-col gap-1.5">
+                {[
+                  "A child thread builds it on its own branch",
+                  "The Project's checks run",
+                  "Codex reviews it",
+                  "A pull request opens",
+                  "You get the merge question",
+                ].map((step, index) => (
+                  <li key={step} className="flex gap-2">
+                    <span className="w-4 text-muted-foreground tabular-nums">{index + 1}</span>
+                    {step}
+                  </li>
+                ))}
+              </ol>
+            )}
+          </div>
+        </DialogPanel>
+        <DialogFooter>
+          <Button variant="outline" size="sm" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            size="sm"
+            onClick={() =>
+              confirm(
+                proposed ? `Accepted #${pending.row.number}` : `Started #${pending.row.number}`,
+                "Prototype: the thread isn't created yet.",
+              )
+            }
+          >
+            {proposed ? "Accept and open a thread" : "Start"}
+          </Button>
+        </DialogFooter>
+      </>
+    );
+  } else if (pending?.kind === "pick-milestone") {
+    body = (
+      <>
+        <DialogHeader>
+          <DialogTitle>Run a Milestone</DialogTitle>
+          <DialogDescription>
+            Each item goes to its own child thread, in an order that avoids overlap.
+          </DialogDescription>
+        </DialogHeader>
+        <DialogPanel>
+          <div className="flex flex-col gap-1">
+            {milestones.slice(0, 12).map((m) => (
+              <button
+                key={m.key}
+                type="button"
+                className="flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent"
+                onClick={() => onPick({ kind: "milestone", milestone: m })}
+              >
+                <FlagIcon className="size-3.5 text-muted-foreground" />
+                <span className="truncate">{m.title}</span>
+                <span className="ml-auto text-xs text-muted-foreground">{m.numbers.length}</span>
+              </button>
+            ))}
+          </div>
+        </DialogPanel>
+      </>
+    );
+  } else if (pending?.kind === "milestone") {
+    const members = rows.filter(
+      (row) =>
+        row.project.slug === pending.milestone.project.slug &&
+        pending.milestone.numbers.includes(row.number),
+    );
+    const proposed = members.filter((row) => row.state === "proposed");
+    body = (
+      <>
+        <DialogHeader>
+          <DialogTitle>Run: {pending.milestone.title}</DialogTitle>
+          <DialogDescription>
+            {proposed.length > 0
+              ? `Confirming accepts the ${proposed.length === 1 ? "Proposed item" : `${proposed.length} Proposed items`} below and starts the run.`
+              : "Every item is accepted. Confirming starts the run."}
+          </DialogDescription>
+        </DialogHeader>
+        <DialogPanel>
+          <div className="flex flex-col gap-1 text-sm">
+            {members.map((row) => (
+              <div key={row.number} className="flex items-center gap-2">
+                <span className="text-xs tabular-nums text-muted-foreground">#{row.number}</span>
+                <span className="min-w-0 flex-1 truncate">{row.title}</span>
+                <Badge variant={stateVariant(row.state)}>{row.stateLabel}</Badge>
+              </div>
+            ))}
+          </div>
+        </DialogPanel>
+        <DialogFooter>
+          <Button variant="outline" size="sm" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            size="sm"
+            onClick={() =>
+              confirm(
+                `Running ${pending.milestone.title}`,
+                "Prototype: the orchestrator thread isn't created yet.",
+              )
+            }
+          >
+            {proposed.length > 0 ? `Accept ${proposed.length} and run` : "Run"}
+          </Button>
+        </DialogFooter>
+      </>
+    );
+  }
+  return (
+    <Dialog open={pending !== null} onOpenChange={(next) => (next ? undefined : onClose())}>
+      <DialogPopup className="max-w-lg">{body}</DialogPopup>
+    </Dialog>
+  );
+}
+
+export function ProjectPage({
+  projectSlug,
+  view,
+  milestoneKey,
+}: {
+  readonly projectSlug: string;
+  readonly view: View;
+  readonly milestoneKey: string | null;
+}) {
+  useProducts();
+  const project = findProject(projectSlug) ?? null;
+  if (!project && projectSlug !== ALL_SCOPE) {
+    return (
+      <PageShell crumbs={<h1 className="text-sm">Products</h1>}>
+        <p className="text-sm text-muted-foreground">No Project called {projectSlug}.</p>
+      </PageShell>
+    );
+  }
+  return (
+    <ProjectPageFor key={projectSlug} project={project} view={view} milestoneKey={milestoneKey} />
+  );
+}
+
+function ProjectPageFor({
+  project,
+  view,
+  milestoneKey,
+}: {
+  /** Null shows every Project together. */
+  readonly project: ProjectEntry | null;
+  readonly view: View;
+  readonly milestoneKey: string | null;
+}) {
+  const products = useProducts();
+  const projects = project ? [project] : products.flatMap((product) => product.projects);
+  const slug = project?.slug ?? ALL_SCOPE;
+  const navigate = useNavigate();
+  const nav = useScopeNavigation(view);
+  const [filter, setFilter] = useState<Filter>("all");
+  const [pending, setPending] = useState<Pending | null>(null);
+  const [firstStartOpen, setFirstStartOpen] = useState(false);
+  const local = useLocalProject(project);
+  const { rows, milestones } = workOf(projects);
+  const { handleNewThread } = useHandleNewThread();
+  const panelRef = projectPanelRef(slug);
+  const panel = useProductsPanel(panelRef);
+  const openKey = panel.surface?.view === "work-item" ? panel.surface.key : null;
+  const [query, setQuery] = useState("");
+  const needle = query.trim().toLowerCase();
+  const shown = rows.filter(
+    (row) =>
+      (filter === "all" || row.state === filter) &&
+      (needle === "" ||
+        String(row.number).startsWith(needle) ||
+        row.title.toLowerCase().includes(needle)),
+  );
+  useThreadsFollowProject(project, local);
+  const milestone = milestones.find((entry) => entry.key === milestoneKey) ?? milestones[0] ?? null;
+
+  // On a phone an opened item covers the page, so choosing something else has to uncover it.
+  const { isMobile } = useSidebarMobile();
+  const uncover = () => {
+    if (isMobile) useRightPanelStore.getState().closeAllSurfaces(panelRef);
+  };
+
+  const newThread = () => {
+    if (local) void handleNewThread(scopeProjectRef(local.environmentId, local.id));
+    else if (project) setFirstStartOpen(true);
+    else openCommandPalette({ open: "new-thread-in" });
+  };
+
+  return (
+    <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
+      <PageSidebar>
+        {view === "work" ? (
+          <>
+            <PageSidebarSection>
+              <Input
+                size="sm"
+                placeholder="Find by number or title"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+              />
+            </PageSidebarSection>
+            <PageSidebarChoices
+              title="State"
+              value={filter}
+              options={FILTERS.map((entry) => ({
+                value: entry.key,
+                label: entry.label,
+                icon: <StateMark state={entry.key} />,
+                count:
+                  entry.key === "all"
+                    ? rows.length
+                    : rows.filter((row) => row.state === entry.key).length,
+              }))}
+              onChange={(next) => {
+                uncover();
+                setFilter(next);
+              }}
+            />
+          </>
+        ) : (
+          projects.map((owner) => {
+            const own = milestones.filter((entry) => entry.project.slug === owner.slug);
+            return own.length === 0 ? null : (
+              <PageSidebarChoices
+                key={owner.slug}
+                title={project ? "Open Milestones" : owner.name}
+                wrap
+                value={milestone?.key ?? null}
+                options={own.map((entry) => ({
+                  value: entry.key,
+                  label: entry.title,
+                  icon: <FlagIcon className="size-4" />,
+                  count: entry.numbers.length,
+                }))}
+                onChange={(key) => {
+                  uncover();
+                  void navigate({
+                    to: "/products/$projectSlug",
+                    params: { projectSlug: slug },
+                    search: { view: "milestones", milestone: key },
+                  });
+                }}
+              />
+            );
+          })
+        )}
+      </PageSidebar>
+      <WorkspacePageHeader electron={isElectron} className="gap-2 border-b">
+        <WorkspaceBreadcrumb ariaLabel="Project" className="min-w-0">
+          <WorkspaceBreadcrumbItem className="shrink">
+            <ProductCrumb productName={project?.product ?? ALL} onPick={nav.switchProject} />
+          </WorkspaceBreadcrumbItem>
+          <WorkspaceBreadcrumbSeparator />
+          {project ? (
+            <>
+              <WorkspaceBreadcrumbItem className="shrink">
+                <ProjectCrumb project={project} current={false} onPick={nav.switchProject} />
+              </WorkspaceBreadcrumbItem>
+              <WorkspaceBreadcrumbSeparator />
+            </>
+          ) : null}
+          <WorkspaceBreadcrumbItem current>
+            <h1 className="min-w-0">
+              <PageCrumb
+                page={view}
+                onPick={(target) => {
+                  uncover();
+                  nav.goToPage(target, slug);
+                }}
+              />
+            </h1>
+          </WorkspaceBreadcrumbItem>
+        </WorkspaceBreadcrumb>
+        <div className="min-w-0 flex-1" />
+        <Button size="xs" variant="ghost" onClick={() => setPending({ kind: "pick-milestone" })}>
+          <FlagIcon />
+          <span className="max-md:sr-only">Run a Milestone</span>
+        </Button>
+        <Button size="xs" variant="outline" onClick={() => setPending({ kind: "pick-item" })}>
+          <PlayIcon />
+          <span className="max-md:sr-only">Start an item</span>
+        </Button>
+        <Button size="xs" onClick={newThread}>
+          <PlusIcon />
+          <span className="max-md:sr-only">New thread</span>
+        </Button>
+      </WorkspacePageHeader>
+
+      <div className="relative flex min-h-0 flex-1">
+        {panel.maximized ? null : (
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+            {view === "work" ? (
+              <ScrollArea className="min-h-0 flex-1">
+                <WorkTable
+                  shown={shown}
+                  selected={openKey}
+                  showProject={project === null}
+                  onOpen={(row) => openWorkItemBeside(panelRef, row.project, row)}
+                  onStart={(row) => setPending({ kind: "item", row })}
+                />
+              </ScrollArea>
+            ) : milestone ? (
+              <MilestoneView
+                key={milestone.key}
+                project={milestone.project}
+                milestoneKey={milestone.key}
+                threadRef={panelRef}
+                onRun={() =>
+                  setPending({
+                    kind: "milestone",
+                    milestone,
+                  })
+                }
+              />
+            ) : (
+              <p className="p-4 text-sm text-muted-foreground">No open Milestones.</p>
+            )}
+          </div>
+        )}
+        <ProductsRightPanel panelRef={panelRef} />
+      </div>
+
+      <StartDialog
+        pending={pending}
+        rows={rows}
+        milestones={milestones}
+        onClose={() => setPending(null)}
+        onPick={setPending}
+      />
+      {project ? (
+        <FirstStartDialog
+          project={project}
+          open={firstStartOpen}
+          onOpenChange={setFirstStartOpen}
+        />
+      ) : null}
+      {nav.dialog}
+    </SidebarInset>
+  );
+}

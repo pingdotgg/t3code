@@ -1,10 +1,12 @@
+import { PageSidebar, PageSidebarChoices } from "../../moorage/sidebar/PageSidebar";
+import { ScopeCrumbs } from "../../moorage/products/ScopeCrumbs";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { workflowReferenceThreadId } from "@t3tools/client-runtime/workflows";
 import { EnvironmentId, type WorkflowRunSubject } from "@t3tools/contracts";
 import { Link, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
-import { FileCode2Icon } from "lucide-react";
-import { lazy, Suspense, useEffect, useRef, useState, type MouseEvent } from "react";
+import { BellIcon, FileCode2Icon, ListIcon } from "lucide-react";
+import { lazy, Suspense, useRef, useState, type MouseEvent } from "react";
 
 import { isElectron } from "~/env";
 import { type FileContextMenuAction, useFileContextMenu } from "../../fileContextMenu";
@@ -19,11 +21,9 @@ import {
   usePrimaryEnvironmentId,
 } from "../../state/environments";
 import { useWorkflowEnvironmentIds, useWorkflowsStarting } from "./useWorkflowEnvironmentIds";
-import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
-import { SidebarInset, useSidebar } from "../ui/sidebar";
+import { SidebarInset } from "../ui/sidebar";
 import { stackedThreadToast, toastManager } from "../ui/toast";
-import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import {
   WorkspaceBreadcrumb,
   WorkspaceBreadcrumbItem,
@@ -131,17 +131,6 @@ export function WorkflowsPage() {
       router.history.back();
     } else select({ ...env, ...scopeView, ...run });
   };
-  const sidebar = useSidebar();
-  // Workflows wants the width the threads sidebar takes, in either view; leaving gives it back.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- collapses the app sidebar while Workflows is open and restores it after
-  useEffect(() => {
-    const wasOpen = sidebar.open && !sidebar.isMobile;
-    if (wasOpen) sidebar.setOpen(false);
-    return () => {
-      if (wasOpen) sidebar.setOpen(true);
-    };
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- once per visit to Workflows
-  }, []);
   // An open file stays open while its environment is away, so a draft in it is not lost.
   const fileEnvironmentId =
     environmentId ?? (search.file === undefined || turnedOff ? null : asked);
@@ -217,12 +206,42 @@ export function WorkflowsPage() {
       {...workspaceAreaProps("workflows", 1)}
       className="h-dvh min-h-0 overflow-hidden overscroll-y-none"
     >
+      {environmentId === null ? null : (
+        <PageSidebar>
+          <PageSidebarChoices
+            title={gt({ context: "workflow runs" })`Runs`}
+            value={editing ? null : queue ? "queue" : "all"}
+            options={[
+              { value: "queue", label: gt`Needs you`, icon: <BellIcon className="size-4" /> },
+              { value: "all", label: gt`All runs`, icon: <ListIcon className="size-4" /> },
+            ]}
+            onChange={(next) =>
+              editing
+                ? go({ ...env, ...(next === "queue" ? { view: "queue" as const } : {}) })
+                : switchView(next)
+            }
+          />
+          <PageSidebarChoices
+            title={gt({ context: "workflow definition files" })`Files`}
+            value={editing ? "definitions" : null}
+            options={[
+              {
+                value: "definitions",
+                label: gt({ context: "workflow definition files" })`Definitions`,
+                icon: <FileCode2Icon className="size-4" />,
+              },
+            ]}
+            onChange={() => openDefinitions(null)}
+          />
+        </PageSidebar>
+      )}
       <div className="flex min-h-0 min-w-0 flex-1">
         <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
           <WorkspacePageHeader electron={isElectron} className="border-b">
             <WorkspaceBreadcrumb ariaLabel={gt`Workflows breadcrumb`} className="flex-1">
-              <WorkspaceBreadcrumbItem current={!editing}>
-                {editing ? (
+              <ScopeCrumbs page="workflows" showPage={!editing} />
+              {editing ? (
+                <WorkspaceBreadcrumbItem>
                   <button
                     type="button"
                     onClick={() => go({ ...env, ...run })}
@@ -232,12 +251,8 @@ export function WorkflowsPage() {
                       <T>Workflows</T>
                     </WorkspaceBreadcrumbText>
                   </button>
-                ) : (
-                  <h1 className="truncate">
-                    <T>Workflows</T>
-                  </h1>
-                )}
-              </WorkspaceBreadcrumbItem>
+                </WorkspaceBreadcrumbItem>
+              ) : null}
               {editing ? (
                 <>
                   <WorkspaceBreadcrumbSeparator>
@@ -312,38 +327,6 @@ export function WorkflowsPage() {
             ) : null}
             {search.file === undefined ? null : (
               <div ref={setFileActions} className="flex shrink-0 items-center gap-2" />
-            )}
-            {environmentId === null || editing ? null : (
-              <ToggleGroup
-                aria-label={gt`How to show workflows`}
-                size="sm"
-                value={[queue ? "queue" : "all"]}
-                onValueChange={(next) => {
-                  if (next[0] === "queue" || next[0] === "all") switchView(next[0]);
-                }}
-              >
-                <Toggle value="queue">
-                  <T context="workflow runs that wait on the user, worked through one by one">
-                    Needs you
-                  </T>
-                </Toggle>
-                <Toggle value="all">
-                  <T context="every workflow run">All runs</T>
-                </Toggle>
-              </ToggleGroup>
-            )}
-            {environmentId === null || editing ? null : (
-              <Button
-                size="sm"
-                variant="outline"
-                aria-label={gt({ context: "workflow definition files" })`Definitions`}
-                onClick={() => openDefinitions(null)}
-              >
-                <FileCode2Icon />
-                <span className="hidden sm:inline">
-                  <T context="workflow definition files">Definitions</T>
-                </span>
-              </Button>
             )}
           </WorkspacePageHeader>
           {editing && fileEnvironmentId !== null ? (
