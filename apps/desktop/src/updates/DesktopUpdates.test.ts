@@ -61,7 +61,11 @@ describe("DesktopUpdates", () => {
   );
 
   it.effect("checks an extracted AppImage without allowing a local or remote install", () => {
-    const harness = makeHarness({ platform: "linux", extractedAppImage: true });
+    const harness = makeHarness({
+      platform: "linux",
+      extractedAppImage: true,
+      beforeSetUpdateChannel: Effect.void,
+    });
     return Effect.scoped(
       Effect.gen(function* () {
         const updates = yield* DesktopUpdates.DesktopUpdates;
@@ -82,6 +86,17 @@ describe("DesktopUpdates", () => {
         const withdrawn = yield* nextPublishedState(() => harness.emit("update-not-available", {}));
         assert.equal(withdrawn.status, "up-to-date");
         assert.isNull(withdrawn.availableVersion);
+
+        // A manual install only saves the track. There is no guarded reinstall or release floor.
+        yield* updates.setChannel("nightly");
+        const nightly = yield* nextPublishedState(() =>
+          harness.emit("update-available", { version: "1.2.4-nightly.20261213.1" }),
+        );
+        assert.equal(nightly.status, "manual");
+        assert.equal(nightly.channel, "nightly");
+        assert.isFalse(harness.checkAllowedDowngrade.at(-1));
+        const none = yield* nextPublishedState(() => harness.emit("update-not-available", {}));
+        assert.equal(none.status, "up-to-date");
       }),
     ).pipe(Effect.provide(harness.layer));
   });
