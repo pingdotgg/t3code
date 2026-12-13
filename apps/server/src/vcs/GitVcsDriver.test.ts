@@ -875,6 +875,47 @@ it.effect.each(["sha1"] as const)(
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
+it.effect("a linked worktree reuses its index scan across clean-head probes", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const driver = yield* GitVcsDriver.makeVcsDriverShape();
+    const sandbox = yield* fs.makeTempDirectoryScoped({ prefix: "t3-clean-head-worktree-" });
+    const cwd = path.join(sandbox, "repo");
+    yield* fs.makeDirectory(cwd);
+    const { git } = yield* makeCheckpointFixture(driver, cwd);
+    // Keep the checkout byte-for-byte, so the worktree's index is clean on every host.
+    yield* git(["config", "core.autocrlf", "false"]);
+    // The worktree checks out HEAD, so its index is clean while the main checkout is not.
+    const worktree = path.join(sandbox, "linked");
+    yield* git(["worktree", "add", "-b", "linked", worktree]);
+    // Drop the cache-tree extension now, so flagging later rewrites the index at the same size.
+    yield* git(["-C", worktree, "update-index", "--assume-unchanged", "file.txt"]);
+    yield* git(["-C", worktree, "update-index", "--no-assume-unchanged", "file.txt"]);
+
+    let scans = 0;
+    const liveProcess = yield* VcsProcess.VcsProcess;
+    const countingDriver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
+      Effect.provideService(VcsProcess.VcsProcess, {
+        run: (input) => {
+          if (input.args.includes("ls-files") && input.args.includes("-v")) scans += 1;
+          return liveProcess.run(input);
+        },
+      }),
+    );
+    assert.notStrictEqual(yield* countingDriver.checkpoints.resolveCleanHead(worktree), null);
+    assert.notStrictEqual(yield* countingDriver.checkpoints.resolveCleanHead(worktree), null);
+    assert.strictEqual(scans, 1);
+
+    // Give the flagged index the cached index's timestamps, as a coarse clock would.
+    const index = path.join(cwd, ".git", "worktrees", "linked", "index");
+    const before = yield* fs.stat(index);
+    yield* git(["-C", worktree, "update-index", "--assume-unchanged", "file.txt"]);
+    yield* fs.utimes(index, Option.getOrThrow(before.atime), Option.getOrThrow(before.mtime));
+    assert.strictEqual(yield* countingDriver.checkpoints.resolveCleanHead(worktree), null);
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
 it.effect("checkpoint capture skips untracked nested repositories without a commit", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
