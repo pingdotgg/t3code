@@ -2263,7 +2263,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const speechInput = useEnvironmentSpeechInput({
     attachAudio: acceptsAudio
       ? async (file) => {
-          await stageComposerAttachments([file]);
+          const { staged } = await stageComposerAttachments([file]);
+          if (!staged) throw new Error(gt`Could not finish voice recording.`);
         }
       : undefined,
     environmentId,

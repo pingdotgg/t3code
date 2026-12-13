@@ -240,7 +240,18 @@ export class VoiceInputSession {
       resolve: m,
       retryFailedRecording: true,
       recorder: platform.recorder,
-      getRecordingHandler: () => this.target?.attachRecording ?? null,
+      getRecordingHandler: () => {
+        const target = this.target;
+        const attach = target?.attachRecording;
+        if (!target || !attach) return null;
+        return async (uri, options) => {
+          await attach(uri, options);
+          if (!options.signal.aborted && this.pendingSubmission?.ownerKey === target.ownerKey) {
+            const draft = target.readDraft();
+            if (draft) this.pendingSubmission.text = draft.text;
+          }
+        };
+      },
       getTranscriber: () => (key.grantId ? platform.transcriber : null),
       requestPermission: async () => ({ granted: true, canAskAgain: true }),
       configureRecording: async () => undefined,
@@ -340,7 +351,7 @@ export class VoiceInputSession {
     this.publish({ ...this.snapshot, target });
   }
 
-  /** Queues a submission to run once the active dictation commits its transcript. */
+  /** Only a successful transcript or recording attachment releases the queued send. */
   queueSubmission(ownerKey: string, submit: (text: string) => void): boolean {
     if (
       this.disposed ||
