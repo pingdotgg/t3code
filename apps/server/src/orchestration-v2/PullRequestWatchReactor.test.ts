@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
+  EnvironmentId,
   EventId,
   IssueTrackerKind,
   MessageId,
@@ -495,13 +496,32 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         }),
       });
       let offline = true;
+      let reads = 0;
       const reactor = yield* PullRequestWatchReactor.makeFromSource.pipe(
         Effect.provide(
           Layer.mergeAll(
             NodeServices.layer,
             NodeCrypto.layer,
             layerWatchSource({
-              detail: () => {
+              detail: (ref) => {
+                // A move starting during the eighth read makes the orchestrator reject the wake.
+                if (ref.number === 15 && ++reads === 8) {
+                  return orchestrator
+                    .dispatch({
+                      type: "thread.handoff.update",
+                      commandId: CommandId.make("pr-watch-start-move"),
+                      threadId,
+                      expected: null,
+                      handoff: {
+                        handoffId: "test-move",
+                        environmentId: EnvironmentId.make("box"),
+                        label: "Box",
+                        state: "departing",
+                        projectId,
+                      },
+                    })
+                    .pipe(Effect.orDie, Effect.andThen(Effect.fail(outage)));
+                }
                 if (offline) return Effect.fail(outage);
                 return Effect.succeed({
                   ...watchedPullRequestDetail({
@@ -521,6 +541,16 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       );
       for (let i = 0; i < 7; i++) yield* reactor.sweep;
       assert.isEmpty((yield* orchestrator.getThreadRecords(threadId, ["messages"])).messages);
+      yield* reactor.sweep;
+      assert.equal((yield* orchestrator.getThreadShell(threadId))?.handoff?.state, "departing");
+      assert.isEmpty((yield* orchestrator.getThreadRecords(threadId, ["messages"])).messages);
+      yield* orchestrator.dispatch({
+        type: "thread.handoff.update",
+        commandId: CommandId.make("pr-watch-cancel-move"),
+        threadId,
+        expected: "departing",
+        handoff: null,
+      });
       yield* reactor.sweep;
       assert.lengthOf((yield* orchestrator.getThreadRecords(threadId, ["messages"])).messages, 1);
       yield* reactor.sweep;
