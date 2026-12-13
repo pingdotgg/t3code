@@ -1866,6 +1866,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const runtimePolicy = yield* RuntimePolicyV2;
   const threadForkService = yield* ThreadForkServiceV2;
   const threadDispatch = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+  // Usage snapshots repeat the running turn. Once the queue is empty, only parking
+  // another steer under the thread lock can give this attempt something to deliver.
+  const checkedSteers = new Map<
+    ThreadId,
+    NonNullable<OrchestrationV2ProviderTurn["runAttemptId"]>
+  >();
   const messageIntake = yield* KeyedLock.make<ThreadId>();
   const nativeImportLocks = yield* KeyedLock.make<ProviderThreadId>();
   // Read once: the policy is fixed for the server's life, and dispatch takes it as an input.
@@ -18473,6 +18479,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     cancelledTask?: OrchestrationV2Subagent,
     pendingRestartStop?: PendingRestartStop,
   ): Effect.fn.Return<OrchestratorV2DispatchResult, OrchestratorV2Error> {
+    // Invalidate before planning: a turn may start while this command holds the lock.
+    if (
+      command.type === "message.dispatch" ||
+      command.type === "queued-message.promote-to-steer" ||
+      command.type === "thread.delete"
+    ) {
+      checkedSteers.delete(command.threadId);
+    }
     yield* Effect.annotateCurrentSpan({
       "orchestration_v2.command_id": command.commandId,
       "orchestration_v2.command_type": command.type,
@@ -18958,6 +18972,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
     });
 
+  // The committed child state is the recovery record (recoverDelegatedTasks).
+  // Waiting on a busy parent must not block the child's next reaction or steer.
+  const parentUpdates = yield* KeyedLock.makeRunner<ThreadId>();
   const parentTaskSyncRetries = yield* FiberSet.make();
   const syncDelegatedParentTask = Effect.fn("Orchestrator.syncDelegatedParentTask")(function* (
     childThreadId: ThreadId,
@@ -19018,6 +19035,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // while writing child events, so nesting parent inside child would invert the order.
       // The keyed semaphores are neither reentrant nor deadlock-aware.
       const terminal = delegatedTaskTerminalStatus(run.status) !== null;
+      if (terminal) checkedSteers.delete(threadId);
       const awaitingCapture = terminal && (yield* awaitsCheckpointCapture(run));
       if (awaitingCapture) yield* reactAfterFailedCapture(stored);
       if (terminal && !awaitingCapture) {
@@ -19090,7 +19108,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ),
           );
       }
-      yield* updateDelegatedParentTask(threadId, run.id);
+      yield* parentUpdates.run(threadId, updateDelegatedParentTask(threadId, run.id));
     },
     (effect, stored, _afterCaptureFailure?: boolean) =>
       effect.pipe(
@@ -19170,7 +19188,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       Stream.filter(
         (stored) =>
           stored.event.type === "provider-turn.updated" &&
-          stored.event.payload.status === "running",
+          stored.event.payload.status === "running" &&
+          checkedSteers.get(stored.event.threadId) !== stored.event.payload.runAttemptId,
       ),
       Stream.runForEach(
         Effect.fn("Orchestrator.deliverDeferredSteers")(
@@ -19178,6 +19197,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             if (stored.event.type !== "provider-turn.updated") return;
             const threadId = stored.event.threadId;
             const turn = stored.event.payload;
+            // An earlier check may have finished while this update waited for the lock.
+            if (checkedSteers.get(threadId) === turn.runAttemptId) return;
             // A thread with no projection, like a nested subagent's, has no queued messages.
             const projection = yield* projectionStore
               .getThreadRecords(threadId, ["runs"], { runStatuses: ["queued", "running"] })
@@ -19199,6 +19220,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 (left, right) =>
                   (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal),
               );
+            if (pending.length === 0 && turn.runAttemptId !== null)
+              checkedSteers.set(threadId, turn.runAttemptId);
             for (const queued of pending) {
               yield* dispatchWithReceiptEffect({
                 type: "queued-message.promote-to-steer",
@@ -19258,7 +19281,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   ).pipe(
     Stream.filter(settlesChildWork),
     Stream.runForEach((stored) =>
-      threadReactions.run(stored.event.threadId, updateDelegatedParentTask(stored.event.threadId)),
+      parentUpdates.run(stored.event.threadId, updateDelegatedParentTask(stored.event.threadId)),
     ),
     withoutParentSpan,
     Effect.forkScoped,

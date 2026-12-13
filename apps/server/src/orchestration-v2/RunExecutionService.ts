@@ -47,6 +47,8 @@ import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as PreviewAgentActivity from "../preview/PreviewAgentActivity.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CheckpointService from "./CheckpointService.ts";
+import { ThreadViewers } from "./ThreadViewers.ts";
+import { makeTurnUsageCheckpoints } from "./turnUsageCheckpoints.ts";
 import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -773,6 +775,7 @@ export const layer: Layer.Layer<
   RunExecutionServiceV2,
   never,
   | CheckpointService.CheckpointServiceV2
+  | ThreadViewers
   | EventSink.EventSinkV2
   | IdAllocator.IdAllocatorV2
   | ProviderEventIngestor.ProviderEventIngestorV2
@@ -786,6 +789,7 @@ export const layer: Layer.Layer<
   Effect.gen(function* () {
     const scope = yield* Effect.scope;
     const checkpointService = yield* CheckpointService.CheckpointServiceV2;
+    const viewers = yield* ThreadViewers;
     const eventSink = yield* EventSink.EventSinkV2;
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
     const providerEventIngestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
@@ -1383,6 +1387,7 @@ export const layer: Layer.Layer<
         // continuation. Unlike the root's, these must hold the stream past owner loss.
         const childSnapshotPendingWork = new Set<ProviderThreadId>();
         let rootTurnOwnershipChecked = false;
+        const usage = makeTurnUsageCheckpoints();
         const assistantStreaming = makeAssistantStreamingFilter(responseStreamingMode);
         // Set when ingestion ends or finalization settles the run's open items, which a later
         // streaming snapshot must not reopen.
@@ -1952,29 +1957,47 @@ export const layer: Layer.Layer<
         // The timer only wakes ingestion. The flush runs as an ingestion step outside any provider
         // batch, so it stays ordered with routing and snapshots, and a write has committed when
         // it returns.
-        const idleFlushTicks = yield* Queue.dropping<{
+        const idleFlushTicks = yield* Queue.sliding<{
           readonly type: "idle_flush";
-          readonly at: number;
+          readonly at: number | "view";
         }>(1);
-        let idleFlushWake: { readonly at: number; readonly fiber: Fiber.Fiber<void> } | undefined;
+        let idleFlushWake:
+          | {
+              readonly at: number;
+              readonly watchesUsage: boolean;
+              readonly fiber: Fiber.Fiber<void>;
+            }
+          | undefined;
         const scheduleIdleFlush = Effect.suspend(() => {
-          const at = assistantStreaming.nextIdleFlushAt();
+          const at = Math.min(assistantStreaming.nextIdleFlushAt() ?? Infinity, usage.dueAt());
+          const watchesUsage = usage.dueAt() !== Infinity;
           if (
             idleFlushClosed ||
-            at === null ||
-            (idleFlushWake !== undefined && idleFlushWake.at <= at)
+            at === Infinity ||
+            (idleFlushWake !== undefined &&
+              idleFlushWake.at <= at &&
+              (!watchesUsage || idleFlushWake.watchesUsage))
           )
             return Effect.void;
           const previous = idleFlushWake?.fiber;
           return Effect.gen(function* () {
             if (previous !== undefined) yield* Fiber.interrupt(previous);
             const now = DateTime.toEpochMillis(yield* DateTime.now);
-            const fiber = yield* Effect.sleep(Duration.millis(Math.max(0, at - now))).pipe(
-              Effect.andThen(Queue.offer(idleFlushTicks, { type: "idle_flush", at })),
+            const timer = Effect.sleep(Duration.millis(Math.max(0, at - now))).pipe(Effect.as(at));
+            const wake = watchesUsage
+              ? Effect.raceFirst(
+                  timer,
+                  viewers.whenViewed(input.run.threadId).pipe(Effect.as("view" as const)),
+                )
+              : timer;
+            const fiber = yield* wake.pipe(
+              Effect.flatMap((scheduled) =>
+                Queue.offer(idleFlushTicks, { type: "idle_flush", at: scheduled }),
+              ),
               Effect.asVoid,
               Effect.forkDetach,
             );
-            idleFlushWake = { at, fiber };
+            idleFlushWake = { at, watchesUsage, fiber };
           });
         });
         const closeIdleFlush = Effect.suspend(() => {
@@ -1984,13 +2007,22 @@ export const layer: Layer.Layer<
           return wake === undefined ? Effect.void : Fiber.interrupt(wake.fiber);
         });
         // Per-tick ingestion avoids adding a span for every idle wake.
-        const flushIdleAssistantText = Effect.fnUntraced(function* (wokeAt: number) {
+        const flushIdleSnapshots = Effect.fnUntraced(function* (wokeAt: number | "view") {
           // A tick means its timer slept until `wokeAt`, but the wall clock can still read up
           // to a millisecond earlier; trusting it would keep the finished wake and never re-arm.
-          const now = Math.max(DateTime.toEpochMillis(yield* DateTime.now), wokeAt);
-          // A wake due by now has fired; a later deadline needs a new one.
-          if (idleFlushWake !== undefined && idleFlushWake.at <= now) idleFlushWake = undefined;
+          const now = Math.max(
+            DateTime.toEpochMillis(yield* DateTime.now),
+            wokeAt === "view" ? 0 : wokeAt,
+          );
+          // Another event may have replaced this timer while the wake was queued.
+          if (idleFlushWake) yield* Fiber.interrupt(idleFlushWake.fiber);
+          idleFlushWake = undefined;
           if (idleFlushClosed) return;
+          const pending =
+            wokeAt === "view" || viewers.isViewed(input.run.threadId)
+              ? usage.finish()
+              : usage.takeDue(now);
+          if (pending) yield* ingestDelivered(pending, pending);
           const rootSettled = yield* Ref.get(rootRunFinalized);
           for (const event of assistantStreaming.takeIdleFlushes(now)) {
             // Settling the root run closed its messages; only children may still stream.
@@ -2012,18 +2044,23 @@ export const layer: Layer.Layer<
           accepted: boolean;
         }) {
           if (!accepted) return;
+          const now = DateTime.toEpochMillis(yield* DateTime.now);
+          if (event.type === "turn.terminal") {
+            const pending = usage.finish();
+            if (pending) yield* ingestDelivered(pending, pending);
+          }
           if (
             event.type === "provider_turn.updated" &&
             event.providerTurn.runAttemptId === input.attempt.id &&
             event.providerTurn.providerThreadId === input.providerThread.id
           ) {
             yield* Ref.set(latestRootProviderTurn, event.providerTurn);
+            const { flush, hold } = usage.offer(event, now, viewers.isViewed(input.run.threadId));
+            if (flush) yield* ingestDelivered(flush, flush);
+            if (hold) return yield* scheduleIdleFlush;
           }
           let storedEventCount = 0;
-          const deliveredEvent = assistantStreaming.filter(
-            event,
-            DateTime.toEpochMillis(yield* DateTime.now),
-          );
+          const deliveredEvent = assistantStreaming.filter(event, now);
           const startedRootTurn =
             event.type === "provider_turn.updated" &&
             event.providerTurn.runAttemptId === input.attempt.id &&
@@ -2123,7 +2160,7 @@ export const layer: Layer.Layer<
             ),
             (event) =>
               event.type === "idle_flush"
-                ? flushIdleAssistantText(event.at)
+                ? flushIdleSnapshots(event.at)
                 : Effect.gen(function* () {
                     yield* ingestEvent(yield* routeEvent(event));
                   }),
@@ -2138,7 +2175,16 @@ export const layer: Layer.Layer<
               event: ProviderAdapter.ProviderAdapterV2Event | { readonly type: "idle_flush" },
             ) {
               if (event.type === "idle_flush" || (yield* Ref.get(rootTerminalSeen))) return false;
+              // Tool lifecycles commit as worker mutations. Waiting on the stream's
+              // earlier items here also keeps starts and completions in order.
+              if (event.type === "node.updated" && event.node.kind === "tool_call") return false;
               if (event.type === "turn_item.updated") {
+                if (
+                  processBoundToolCallTypes.has(event.turnItem.type) &&
+                  (isSettledTurnItemStatus(event.turnItem.status) ||
+                    !(yield* Ref.get(activeBackgroundTurnItems)).has(event.turnItem.id))
+                )
+                  return false;
                 // Completing an inherited item revokes its route. A later replay must not
                 // coalesce away that transition when unrelated snapshots no longer intervene.
                 if (

@@ -297,6 +297,68 @@ function nodeComparisonEvent(thread: OrchestrationV2AppThread, now: DateTime.Utc
   } satisfies OrchestrationV2DomainEvent;
 }
 
+it.effect(
+  "isolates a rejected progress write and skips repeated tool state without touching its thread",
+  () =>
+    Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const now = yield* DateTime.now;
+      const threads = ["repeat", "valid", "rejected"].map((id) =>
+        makeThread(ThreadId.make(id), now),
+      );
+      yield* sink.write({
+        events: threads.map((thread) =>
+          threadCreatedEvent({ id: `created:${thread.id}`, thread, now }),
+        ),
+      });
+      const nodes = threads.map((thread) => nodeComparisonEvent(thread, now));
+      const first = nodes[0]!;
+      yield* sink.write({ events: [first] });
+      const before = yield* sink.latestSequence();
+      const repeat = {
+        ...first,
+        id: EventId.make("repeat"),
+        occurredAt: DateTime.add(now, { minutes: 1 }),
+      };
+      const write = (event: typeof first) =>
+        sink.write({ events: [event], skipUnchangedNode: true });
+      assert.deepEqual(yield* write(repeat), []);
+      const acquired = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const lock = yield* sql
+        .withTransaction(
+          Deferred.succeed(acquired, undefined).pipe(Effect.andThen(Deferred.await(release))),
+        )
+        .pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* Deferred.await(acquired);
+      const writers = yield* Effect.forEach(
+        [nodes[1]!, { ...nodes[2]!, id: first.id }, repeat],
+        (event) => write(event).pipe(Effect.exit, Effect.forkScoped({ startImmediately: true })),
+      );
+      yield* TestClock.adjust(0);
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(lock);
+      const [valid, rejected, skipped] = yield* Effect.forEach(writers, Fiber.join);
+      assert.deepEqual(
+        valid,
+        Exit.succeed([{ sequence: before + 1, commandId: null, event: nodes[1]! }]),
+      );
+      assert.isTrue(Exit.isFailure(rejected!));
+      assert.deepEqual(skipped, Exit.succeed([]));
+      assert.equal(yield* sink.latestSequence(), before + 1);
+      assert.isTrue(yield* projections.isNodeStored(nodes[1]!.payload));
+      assert.isFalse(yield* projections.isNodeStored(nodes[2]!.payload));
+      assert.deepEqual((yield* projections.getThread(first.threadId)).updatedAt, now);
+      assert.deepEqual(
+        yield* sql`SELECT last_sequence FROM orchestration_v2_projection_metadata
+        WHERE projection_name = 'thread-projections'`,
+        [{ last_sequence: before + 1 }],
+      );
+    }).pipe(Effect.scoped, Effect.provide(Layer.fresh(layerTest))),
+);
+
 it.effect("commits other threads' writes ahead of a thread's queued provider snapshots", () =>
   Effect.gen(function* () {
     const sink = yield* EventSink.EventSinkV2;

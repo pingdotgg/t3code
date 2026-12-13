@@ -167,7 +167,7 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
   let closed = false;
   let servings = 0;
   // The snapshots each unfinished `barrier` write waits on.
-  const waitingWrites = new Set<ReadonlySet<Job>>();
+  const waitingWrites = new Map<ReadonlySet<Job>, "command" | "background">();
   const shutdown = Effect.gen(function* () {
     closed = true;
     yield* Queue.shutdown(wake);
@@ -260,6 +260,12 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
     return Deferred.await(reply);
   });
   const rank = (stream: StreamState, now: number) => {
+    // A command must see preceding snapshots of its thread, even for an
+    // unfocused agent. Advance those streams before unrelated work.
+    for (const [jobs, priority] of waitingWrites) {
+      if (priority === "command" && stream.jobs.some((job) => jobs.has(job)))
+        return [-1, 0, stream.servedAt];
+    }
     const tier =
       stream.priority === undefined
         ? 1
@@ -321,20 +327,21 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
           taken = 0;
           const startedAt = yield* Clock.monotonicTimeNanos;
           for (const { job, superseded } of units) {
-            // Cutting only helps a write that needs none of the units still to run.
-            if (
-              taken > 0 &&
-              waitingWrites.size > 0 &&
-              (yield* Clock.monotonicTimeNanos) - startedAt >= MAX_HOLD_NANOS &&
-              Array.from(waitingWrites).some((jobs) =>
-                units
-                  .slice(taken)
-                  .every(
-                    (unit) => !jobs.has(unit.job) && !unit.superseded.some((j) => jobs.has(j)),
-                  ),
-              )
-            )
-              return;
+            // A waiting command needs only its own thread's earlier snapshots.
+            if (taken > 0 && waitingWrites.size > 0) {
+              const elapsed = (yield* Clock.monotonicTimeNanos) - startedAt;
+              for (const [jobs, priority] of waitingWrites) {
+                if (priority !== "command" && elapsed < MAX_HOLD_NANOS) continue;
+                if (
+                  !units.some(
+                    (unit, index) =>
+                      index >= taken &&
+                      (jobs.has(unit.job) || unit.superseded.some((j) => jobs.has(j))),
+                  )
+                )
+                  return;
+              }
+            }
             taken++;
             if (!job.stream.owner.active) {
               yield* job.cancel;
@@ -400,16 +407,18 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
   const barrier = Effect.fnUntraced(function* <A, E, R>(
     effect: Effect.Effect<A, E, R>,
     threadIds?: ReadonlyArray<string>,
+    priority: "command" | "background" = "background",
   ) {
     if (closed) return yield* Effect.interrupt;
-    if (!enabled || (yield* CurrentWorker) === (yield* Effect.fiberId)) return yield* effect;
+    if (!enabled || pending.size === 0 || (yield* CurrentWorker) === (yield* Effect.fiberId))
+      return yield* effect;
     const jobs: ReadonlySet<Job> = new Set(
       Array.from(pending).filter(
         (job) => threadIds === undefined || threadIds.includes(job.threadId),
       ),
     );
     return yield* Effect.uninterruptibleMask((restore) => {
-      waitingWrites.add(jobs);
+      waitingWrites.set(jobs, priority);
       return restore(
         Effect.gen(function* () {
           for (const job of jobs) yield* job.settled;
