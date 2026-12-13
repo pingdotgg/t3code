@@ -14,6 +14,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -1379,7 +1380,8 @@ it.layer(
         );
 
         expect(capabilities.update?.args).toEqual(["upgrade", "--cask", "package-tool"]);
-        // The published cask is newer than the local metadata; `brew upgrade` would install it.
+        // An explicit check refreshes the metadata, so `brew upgrade` installs what it reports.
+        yield* capabilities.refreshLatestVersionSource!;
         expect(yield* capabilities.lookupLatestVersion!).toBe("1.1.0");
       }).pipe(
         Effect.provideService(
@@ -1396,6 +1398,103 @@ it.layer(
           ),
         ),
       ),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "shares one explicit Homebrew metadata refresh across casks and keeps background lookups passive",
+    () =>
+      Effect.gen(function* () {
+        const tempDir = yield* makeTempDir("t3-homebrew-shared-refresh");
+        writeExecutable(NodePath.join(tempDir, "bin", "brew"));
+        const binaries = ["tool-a", "tool-b"].map((name) => {
+          const binary = NodePath.join(tempDir, "Caskroom", name, "1.0.0", "tool");
+          writeExecutable(binary);
+          return binary;
+        });
+        let release = yield* Deferred.make<void>();
+        let refreshed = false;
+        let updateRunning = false;
+        let updates = 0;
+        // Homebrew's update lock is non-blocking: a second concurrent `brew update` exits 1.
+        const brew = ChildProcessSpawner.make((command) => {
+          const { args } = command as unknown as { readonly args: ReadonlyArray<string> };
+          let stdout = "";
+          let exitCode = Effect.succeed(0);
+          if (args[0] === "--prefix") stdout = `${tempDir}\n`;
+          if (args[0] === "info") {
+            stdout = JSON.stringify({ casks: [{ version: refreshed ? "1.1.0" : "1.0.0" }] });
+          }
+          if (args[0] === "update") {
+            updates++;
+            if (updateRunning) {
+              exitCode = Effect.succeed(1);
+            } else {
+              updateRunning = true;
+              exitCode = Deferred.await(release).pipe(
+                Effect.andThen(
+                  Effect.sync(() => {
+                    refreshed = true;
+                    updateRunning = false;
+                  }),
+                ),
+                Effect.as(0),
+              );
+            }
+          }
+          const code = exitCode.pipe(Effect.map(ChildProcessSpawner.ExitCode));
+          return Effect.succeed(
+            ChildProcessSpawner.makeHandle({
+              pid: ChildProcessSpawner.ProcessId(1),
+              exitCode: code,
+              exitStatus: code.pipe(Effect.map((code) => ({ _tag: "Exited" as const, code }))),
+              isRunning: Effect.succeed(false),
+              kill: () => Effect.void,
+              unref: Effect.succeed(Effect.void),
+              stdin: Sink.drain,
+              stdout: Stream.encodeText(Stream.make(stdout)),
+              stderr: Stream.empty,
+              all: Stream.empty,
+              getInputFd: () => Sink.drain,
+              getOutputFd: () => Stream.empty,
+            }),
+          );
+        });
+        const [toolA, toolB] = yield* Effect.forEach(binaries, (binaryPath) =>
+          resolveProviderMaintenanceCapabilitiesEffect(packageToolUpdate, {
+            binaryPath,
+            env: { PATH: "" },
+          }).pipe(
+            Effect.provideService(HostProcess.Platform, "darwin"),
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, brew),
+          ),
+        );
+
+        // Background checks only read local metadata.
+        expect(yield* toolA!.lookupLatestVersion!).toBe("1.0.0");
+        expect(updates).toBe(0);
+
+        yield* toolA!.refreshLatestVersionSource!;
+        yield* toolB!.refreshLatestVersionSource!;
+        const lookups = yield* Effect.all(
+          [toolA!.lookupLatestVersion!, toolB!.lookupLatestVersion!],
+          {
+            concurrency: "unbounded",
+          },
+        ).pipe(Effect.forkChild);
+        yield* TestClock.adjust("5 seconds");
+        yield* Deferred.succeed(release, undefined);
+        expect(yield* Fiber.join(lookups)).toEqual(["1.1.0", "1.1.0"]);
+        expect(updates).toBe(1);
+
+        // A refresh slower than the wait still leaves the local read inside the refresh deadline.
+        release = yield* Deferred.make<void>();
+        yield* toolA!.refreshLatestVersionSource!;
+        const waiting = yield* toolA!.lookupLatestVersion!.pipe(Effect.forkChild);
+        yield* TestClock.adjust("10 seconds");
+        expect(yield* Fiber.join(waiting)).toBe("1.1.0");
+        expect(updates).toBe(2);
+        yield* Deferred.succeed(release, undefined);
+      }),
   );
 
   it.effect.skipIf(windowsHost)("leaves Homebrew metadata alone when auto-update is off", () =>
@@ -1421,6 +1520,7 @@ it.layer(
       );
 
       // `brew upgrade` would not refresh either, so the check must not offer what it cannot install.
+      yield* capabilities.refreshLatestVersionSource!;
       expect(yield* capabilities.lookupLatestVersion!).toBe("1.0.0");
       expect(commands).not.toContain("update");
     }),

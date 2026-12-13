@@ -2021,6 +2021,7 @@ it.layer(
             const probes = yield* Ref.make(0);
             const maintenanceReads = yield* Ref.make<ReadonlyArray<boolean | "afterUpdate">>([]);
             const usageReads = yield* Ref.make<ReadonlyArray<boolean>>([]);
+            const sourceRefreshes = yield* Ref.make(0);
             const instance = {
               instanceId,
               driverKind: driver,
@@ -2033,12 +2034,13 @@ it.layer(
               snapshot: {
                 resolveMaintenance: (options) =>
                   Ref.update(maintenanceReads, (reads) => [...reads, options?.fresh === true]).pipe(
-                    Effect.as(
-                      makeManualOnlyProviderMaintenanceCapabilities({
+                    Effect.as({
+                      ...makeManualOnlyProviderMaintenanceCapabilities({
                         provider: driver,
                         packageName: `${name}-package`,
                       }),
-                    ),
+                      refreshLatestVersionSource: Ref.update(sourceRefreshes, (n) => n + 1),
+                    }),
                   ),
                 getSnapshot: Ref.get(snapshotRef),
                 refresh: Ref.update(probes, (count) => count + 1).pipe(
@@ -2080,7 +2082,14 @@ it.layer(
             } satisfies ProviderInstance;
             const takeMaintenanceReads = Ref.getAndSet(maintenanceReads, []);
             const takeUsageReads = Ref.getAndSet(usageReads, []);
-            return { instance, invalidations, probes, takeMaintenanceReads, takeUsageReads };
+            return {
+              instance,
+              invalidations,
+              probes,
+              sourceRefreshes,
+              takeMaintenanceReads,
+              takeUsageReads,
+            };
           });
         const first = yield* makeInstance("codex_first");
         const second = yield* makeInstance("codex_second");
@@ -2124,6 +2133,8 @@ it.layer(
           yield* registry.refresh();
           assert.strictEqual(yield* Ref.get(forceRefreshCalls), 0);
           assert.strictEqual(yield* Ref.get(first.invalidations), 0);
+          // Installer metadata refreshes (such as `brew update`) are for explicit checks only.
+          assert.strictEqual(yield* Ref.get(first.sourceRefreshes), 0);
           assert.strictEqual(yield* readCachedVersion("codex_first-package"), "1.0.0");
           yield* first.takeMaintenanceReads;
 
@@ -2133,6 +2144,8 @@ it.layer(
           assert.strictEqual(yield* Ref.get(forceRefreshCalls), 1);
           assert.strictEqual(yield* Ref.get(first.invalidations), 1);
           assert.strictEqual(yield* Ref.get(second.invalidations), 0);
+          assert.strictEqual(yield* Ref.get(first.sourceRefreshes), 1);
+          assert.strictEqual(yield* Ref.get(second.sourceRefreshes), 0);
           assert.strictEqual(yield* readCachedVersion("codex_first-package"), "2.0.0");
           assert.strictEqual(yield* readCachedVersion("codex_second-package"), "1.0.0");
 

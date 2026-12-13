@@ -1498,6 +1498,7 @@ export const layer = Layer.effect(
               fresh:
                 input.instanceId !== undefined && input.cwd !== undefined && input.fresh !== true,
             });
+            yield* maintenance.refreshLatestVersionSource ?? Effect.void;
             yield* Effect.forEach(
               latestProviderVersionCacheKeys(maintenance),
               latestVersions.invalidate,

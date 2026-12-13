@@ -12,6 +12,11 @@ export interface ProviderMaintenanceCapabilities {
    * `latestVersion`, then npm.
    */
   readonly lookupLatestVersion?: Effect.Effect<string | null>;
+  /**
+   * Starts refreshing the installer's local release metadata in the background. Explicit update
+   * checks only: background checks stay passive. `lookupLatestVersion` waits briefly for it.
+   */
+  readonly refreshLatestVersionSource?: Effect.Effect<void>;
   /** Separates installer release channels that share an update command. */
   readonly latestVersionCacheKey?: string;
   /** Fail closed when the live version lookup cannot verify what an unpinned updater would install. */

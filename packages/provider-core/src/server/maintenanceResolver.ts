@@ -43,6 +43,8 @@ import * as ProviderLatestVersions from "./ProviderLatestVersions.ts";
 const LATEST_VERSION_TIMEOUT_MS = 4_000;
 const PROBE_TIMEOUT_MS = 10_000;
 const HOMEBREW_UPDATE_PROBE_TIMEOUT_MS = 60_000;
+// Leaves the `brew info` probe room inside an explicit refresh's 25-second enrichment deadline.
+const HOMEBREW_UPDATE_WAIT_MS = 10_000;
 // npm leaves a killed packument download in its cache's tmp dir, so registry probes are
 // bounded by npm's own fetch-timeout instead of being killed.
 const NPM_REGISTRY_PROBE_TIMEOUT = null;
@@ -367,6 +369,7 @@ export function npmGlobalPrefixFromCommandPath(
 
 const HOMEBREW_KEG_PATTERN = /^(.*)\/(cellar|caskroom)\/([^/]+)\/[^/]+\//i;
 export const HOMEBREW_UPDATE_LOCK_KEY = "homebrew";
+const homebrewUpdateRuns = new Map<string, Deferred.Deferred<void>>();
 
 export interface HomebrewOwnership {
   readonly kind: "formula" | "cask";
@@ -1201,36 +1204,54 @@ export const resolveHomebrewProviderMaintenance = Effect.fn("resolveHomebrewProv
       homebrew.kind === "cask" ? ["upgrade", "--cask", homebrew.name] : ["upgrade", homebrew.name];
     const services = yield* Effect.context<ProviderMaintenanceResolverServices>();
     const updateExecutable = brewPath;
-    return makeProviderMaintenanceCapabilities({
-      provider: input.provider,
-      packageName: input.packageName,
-      updateExecutable,
-      updateArgs: args,
-      updateLockKey: HOMEBREW_UPDATE_LOCK_KEY,
-      updateCommand: ["brew", ...args].join(" "),
-      // Brew's release can lag npm; only its own channel can say what upgrade installs.
-      latestVersion: null,
-      // `brew info` only reads local metadata. Refreshing it first, as `brew upgrade` would,
-      // shows releases the upgrade can install; a failed refresh still reads the local copy.
-      lookupLatestVersion: Effect.gen(function* () {
-        const env = { ...stripAppImageRuntimeEnv(yield* HostProcess.Environment), ...context.env };
-        if (!env.HOMEBREW_NO_AUTO_UPDATE) {
-          yield* runProbe(
+    // Providers sharing a brew share one `brew update`: Homebrew's update lock is non-blocking,
+    // so a second concurrent run would fail and its lookup would read the stale metadata.
+    const refreshLatestVersionSource = Effect.gen(function* () {
+      const env = { ...stripAppImageRuntimeEnv(yield* HostProcess.Environment), ...context.env };
+      if (env.HOMEBREW_NO_AUTO_UPDATE || homebrewUpdateRuns.has(updateExecutable)) return;
+      const done = Deferred.makeUnsafe<void>();
+      homebrewUpdateRuns.set(updateExecutable, done);
+      yield* runProbe(
+        updateExecutable,
+        ["update", "--auto-update"],
+        context.env,
+        [0],
+        HOMEBREW_UPDATE_PROBE_TIMEOUT_MS,
+      ).pipe(
+        Effect.ensuring(
+          Effect.sync(() => homebrewUpdateRuns.delete(updateExecutable)).pipe(
+            Effect.andThen(Deferred.succeed(done, undefined)),
+          ),
+        ),
+        Effect.forkDetach,
+      );
+    }).pipe(Effect.provideContext(services));
+    return {
+      ...makeProviderMaintenanceCapabilities({
+        provider: input.provider,
+        packageName: input.packageName,
+        updateExecutable,
+        updateArgs: args,
+        updateLockKey: HOMEBREW_UPDATE_LOCK_KEY,
+        updateCommand: ["brew", ...args].join(" "),
+        // Brew's release can lag npm; only its own channel can say what upgrade installs.
+        latestVersion: null,
+        // `brew info` reads local metadata, which `brew upgrade` installs from too.
+        lookupLatestVersion: Effect.gen(function* () {
+          const refreshing = homebrewUpdateRuns.get(updateExecutable);
+          if (refreshing) {
+            yield* Deferred.await(refreshing).pipe(Effect.timeoutOption(HOMEBREW_UPDATE_WAIT_MS));
+          }
+          const info = yield* runProbe(
             updateExecutable,
-            ["update", "--auto-update"],
+            ["info", "--json=v2", homebrew.name],
             context.env,
-            [0],
-            HOMEBREW_UPDATE_PROBE_TIMEOUT_MS,
           );
-        }
-        const info = yield* runProbe(
-          updateExecutable,
-          ["info", "--json=v2", homebrew.name],
-          context.env,
-        );
-        return info ? parseHomebrewLatestVersion(info, homebrew) : null;
-      }).pipe(Effect.provideContext(services)),
-    });
+          return info ? parseHomebrewLatestVersion(info, homebrew) : null;
+        }).pipe(Effect.provideContext(services)),
+      }),
+      refreshLatestVersionSource,
+    };
   },
 );
 
