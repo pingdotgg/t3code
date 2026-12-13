@@ -5,6 +5,9 @@ import { classifyChangedFile } from "./changedFileKind.ts";
 describe("classifyChangedFile", () => {
   it.each([
     ["App.xcworkspace/xcshareddata/swiftpm/Package.resolved", "generated"],
+    ["go.work.sum", "generated"],
+    ["MODULE.bazel.lock", "generated"],
+    ["pixi.lock", "generated"],
     ["gen/user_pb.d.ts", "generated"],
     ["proto/user_pb2_grpc.pyi", "generated"],
     ["lib/models/user.freezed.dart", "generated"],
