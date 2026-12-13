@@ -51,7 +51,7 @@ import {
   antigravitySwarmAddModel,
   antigravityToolMayChangeOutlivingSubagents,
   antigravityToolOutlivesPrompt,
-  antigravityCommandOutlivesPrompt,
+  antigravityRunsCommand,
   antigravitySubagentOutput,
   classifyAntigravitySubagentToolCall,
   createAntigravityPromptSteerBoundary,
@@ -330,7 +330,7 @@ export function makeAntigravityAcpAdapterFlavor(
     // hold the turn in Working forever. 30 minutes still leaves long commands room.
     postSettleCommandHold: {
       timeout: "30 minutes",
-      isCommand: antigravityCommandOutlivesPrompt,
+      isCommand: antigravityRunsCommand,
     },
     // session/cancel ends the agent's running commands, so only Stop sends it once the prompt
     // has ended. A message sent while a command runs leaves the command alone.
@@ -384,7 +384,8 @@ export function makeAntigravityAcpAdapterFlavor(
     compactViaAdvertisedCommand: true,
     requiresSignIn: isAntigravitySignInRequiredError,
     checksVersionAtHandshake: true,
-    // Antigravity can leave a prompt open without updates; long tools and approvals pause this.
+    // Antigravity can leave a prompt open without updates; long tools and approvals pause this,
+    // except a command the agent moved past, once silent for `postSettleCommandHold.timeout`.
     promptInactivityTimeout: "15 minutes",
     reportsPerTurnPromptUsage: true,
     geminiPromptUsage: true,
