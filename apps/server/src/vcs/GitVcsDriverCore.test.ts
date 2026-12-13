@@ -583,15 +583,13 @@ it.effect("a status poll reuses its repository paths and untracked-files config"
     );
     assert.isTrue(spawnedArgs.some((args) => args.includes("--porcelain=2")));
 
-    // Rewriting the repository config changes the cache key, so the new value is read again.
+    // Status passes an explicit mode, so `no` in any config file cannot hide committable files.
     yield* git(cwd, ["config", "status.showUntrackedFiles", "no"]);
+    yield* (yield* FileSystem.FileSystem).writeFileString(NodePath.join(cwd, "new.txt"), "new\n");
     spawnedArgs.length = 0;
-    yield* driver.statusDetailsLocal(cwd, { includeDivergence: false });
-    assert.equal(
-      spawnedArgs.filter((args) => args.includes("status.showUntrackedFiles")).length,
-      1,
-    );
-    assert.equal(spawnedArgs.filter((args) => args[0] === "rev-parse").length, 0);
+    const afterConfig = yield* driver.statusDetailsLocal(cwd, { includeDivergence: false });
+    assert.isTrue(afterConfig.hasWorkingTreeChanges);
+    assert.isTrue(spawnedArgs.some((args) => args.includes("--untracked-files=normal")));
 
     // A repository initialized below a polled directory must not keep the parent's paths.
     const nested = NodePath.join(cwd, "nested");

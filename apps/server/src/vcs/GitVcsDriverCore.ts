@@ -775,10 +775,6 @@ export function isNonRepositoryGitStderr(stderr: string): boolean {
   const normalized = stderr.toLowerCase();
   return NON_REPOSITORY_STDERR_PHRASES.some((phrase) => normalized.includes(phrase));
 }
-const UNTRACKED_FILES_SHOWN_CONFIG_VALUES = new Set(["normal", "all", "true", "yes", "on", "1"]);
-function untrackedFilesHiddenByConfig(value: string | null): boolean {
-  return value !== null && !UNTRACKED_FILES_SHOWN_CONFIG_VALUES.has(value.toLowerCase());
-}
 function isUnbornHeadStderr(stderr: string): boolean {
   const normalized = stderr.toLowerCase();
   return (
@@ -1302,8 +1298,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   >();
   const statusFetchProcesses = yield* Semaphore.make(4);
   // Structural reads that do not change with the working tree. Paths are dropped with the
-  // repository paths cache; the TTL bounds repositories made outside T3 Code and changes to
-  // global or worktree config, which the repository config's stat key does not see.
+  // repository paths cache; the TTL bounds repositories made outside T3 Code.
   const STATUS_READ_CACHE_TTL_MS = 60_000;
   const STATUS_READ_CACHE_CAPACITY = 512;
   const statusPathsCache = new Map<
@@ -1317,7 +1312,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   >();
   const statusUntrackedFilesCache = new Map<
     string,
-    { readonly value: boolean; readonly expiresAt: number }
+    { readonly value: "normal" | "all"; readonly expiresAt: number }
   >();
   const rememberStatusRead = <A>(map: Map<string, A>, key: string, value: A) => {
     map.set(key, value);
@@ -4236,13 +4231,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     ).pipe(Effect.ignore({ log: "Debug" }));
   };
 
-  // The untracked-files flag changes only when Git rewrites the config; key the cache by its stat.
-  const readStatusUntrackedFilesHidden = Effect.fnUntraced(function* (
+  // Keyed by the repository config's stat so local changes apply on the next poll. Global and
+  // worktree config can be missed until expiry, but status always passes an explicit mode, so a
+  // stale value only chooses between `normal` and `all` and never hides committable files.
+  const readStatusUntrackedFilesMode = Effect.fnUntraced(function* (
     cwd: string,
     commonDir: string | undefined,
     nowMs: number,
   ) {
-    const configKey =
+    const configStat =
       commonDir === undefined
         ? null
         : yield* fileSystem.stat(path.join(commonDir, "config")).pipe(
@@ -4251,15 +4248,18 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             ),
             Effect.orElseSucceed(() => null),
           );
-    const cacheKey = configKey === null ? undefined : `${cwd}\0${configKey}`;
+    const cacheKey =
+      configStat === null ? undefined : `${normalizeRepositoryPathsCacheKey(cwd)}\0${configStat}`;
     const cached = cacheKey === undefined ? undefined : statusUntrackedFilesCache.get(cacheKey);
     if (cached !== undefined && cached.expiresAt > nowMs) return cached.value;
-    const value = untrackedFilesHiddenByConfig(
-      yield* readConfigValue(cwd, "status.showUntrackedFiles").pipe(
-        Effect.orElseSucceed(() => null),
-      ),
+    const configValue = yield* readConfigValue(cwd, "status.showUntrackedFiles").pipe(
+      Effect.option,
     );
-    if (cacheKey !== undefined) {
+    const value =
+      Option.getOrNull(configValue)?.toLowerCase() === "all"
+        ? ("all" as const)
+        : ("normal" as const);
+    if (cacheKey !== undefined && Option.isSome(configValue)) {
       rememberStatusRead(statusUntrackedFilesCache, cacheKey, {
         value,
         expiresAt: nowMs + STATUS_READ_CACHE_TTL_MS,
@@ -4376,14 +4376,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             Effect.catchTags({ GitCommandError: () => Effect.succeed(null) }),
           );
     // Hidden untracked files could not be committed; `all` stays as configured.
-    const untrackedFilesHidden = yield* readStatusUntrackedFilesHidden(cwd, commonDir, readNowMs);
+    const untrackedFilesMode = yield* readStatusUntrackedFilesMode(cwd, commonDir, readNowMs);
     const statusArgs = [
       ...WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
       "status",
       "--porcelain=2",
       "--branch",
       "-z",
-      ...(untrackedFilesHidden ? ["--untracked-files=normal"] : []),
+      `--untracked-files=${untrackedFilesMode}`,
       ...(includeDivergence ? [] : ["--no-ahead-behind"]),
     ];
     const statusCacheKey = repositoryPaths?.gitCommonDir;
