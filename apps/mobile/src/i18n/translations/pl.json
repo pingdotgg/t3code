@@ -3411,6 +3411,11 @@
   "ebaeeffa8f5c215f": "Use this model",
   "bb69bfede12c1c8b": "Usuń",
   "52326d7a70b668ee": ["Usunąć ", ["model"], "?"],
+  "601c3677eaed3bf5": [
+    "Model zostanie usunięty ze środowiska ",
+    ["environment"],
+    ". Jeśli jest połączony z plikiem, oryginalny plik pozostanie na dysku."
+  ],
   "2d3af88fb4399ee0": [
     "Środowisko ",
     ["environment"],

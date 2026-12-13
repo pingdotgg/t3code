@@ -3249,6 +3249,11 @@
   "ebaeeffa8f5c215f": "Use this model",
   "bb69bfede12c1c8b": "Delete",
   "52326d7a70b668ee": ["Delete ", ["model"], "?"],
+  "601c3677eaed3bf5": [
+    "This removes the model from ",
+    ["environment"],
+    ". If it’s linked, the original file stays on disk."
+  ],
   "2d3af88fb4399ee0": [["environment"], " will stop using ", ["path"], ". The file stays on disk."],
   "17fa7b92208c0ff6": [
     ["environment"],

@@ -3304,6 +3304,11 @@
   "ebaeeffa8f5c215f": "Usar este modelo",
   "bb69bfede12c1c8b": "Eliminar",
   "52326d7a70b668ee": ["¿Eliminar ", ["model"], "?"],
+  "601c3677eaed3bf5": [
+    "Se quitará el modelo de ",
+    ["environment"],
+    ". Si está vinculado, el archivo original permanecerá en el disco."
+  ],
   "2d3af88fb4399ee0": [
     ["environment"],
     " dejará de usar ",

@@ -12,6 +12,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
 import {
+  AuthFilesystemReadScope,
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
   CLOUD_SPEECH_LABELS,
@@ -1491,13 +1492,17 @@ export function VoiceModelsScreen() {
     const environment = presentation?.entry.target.label ?? String(environmentId);
     const confirmed = await confirmAlert({
       title: m(msg`Delete ${{ model: model.name }}?`),
-      message: model.linkedFrom
+      message: !readEnvironmentScope(environmentId, AuthFilesystemReadScope)
         ? m(
-            msg`${{ environment }} will stop using ${{ path: model.linkedFrom }}. The file stays on disk.`,
+            msg`This removes the model from ${{ environment }}. If it’s linked, the original file stays on disk.`,
           )
-        : m(
-            msg`${{ environment }} will free ${{ size: formatBytes(model.size) }} and need to download it again to use it.`,
-          ),
+        : model.linkedFrom
+          ? m(
+              msg`${{ environment }} will stop using ${{ path: model.linkedFrom }}. The file stays on disk.`,
+            )
+          : m(
+              msg`${{ environment }} will free ${{ size: formatBytes(model.size) }} and need to download it again to use it.`,
+            ),
       confirmTitle: deleteLabel,
       destructive: true,
     });

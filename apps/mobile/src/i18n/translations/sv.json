@@ -3278,6 +3278,11 @@
   "ebaeeffa8f5c215f": "Använd den här modellen",
   "bb69bfede12c1c8b": "Ta bort",
   "52326d7a70b668ee": ["Ta bort ", ["model"], "?"],
+  "601c3677eaed3bf5": [
+    "Modellen tas bort från ",
+    ["environment"],
+    ". Om den är länkad finns originalfilen kvar på disken."
+  ],
   "2d3af88fb4399ee0": [
     ["environment"],
     " slutar använda ",

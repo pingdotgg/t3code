@@ -3279,6 +3279,11 @@
   "ebaeeffa8f5c215f": "Dieses Modell verwenden",
   "bb69bfede12c1c8b": "Löschen",
   "52326d7a70b668ee": [["model"], " löschen?"],
+  "601c3677eaed3bf5": [
+    "Das Modell wird aus ",
+    ["environment"],
+    " entfernt. Ist es verknüpft, bleibt die Originaldatei auf dem Datenträger."
+  ],
   "2d3af88fb4399ee0": [
     ["environment"],
     " verwendet ",
