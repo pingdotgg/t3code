@@ -359,6 +359,7 @@ function ScopeMenu({
         {trigger}
         <ComboboxPopup align="start" className="w-80 overflow-hidden">
           <ComboboxSearchInput
+            dir={textDirection(query) ?? "auto"}
             aria-label={searchLabel}
             placeholder={searchLabel}
             value={query}
