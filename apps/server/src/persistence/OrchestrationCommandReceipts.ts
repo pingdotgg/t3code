@@ -20,6 +20,7 @@ export const OrchestrationCommandReceipt = Schema.Struct({
   commandType: Schema.String,
   acceptedAt: IsoDateTime,
   resultSequence: NonNegativeInt,
+  launchResult: Schema.NullOr(Schema.String),
   status: Schema.Literals(["accepted", "rejected"]),
   error: Schema.NullOr(Schema.String),
 });
@@ -40,6 +41,12 @@ export class OrchestrationCommandReceiptRepository extends Context.Service<
     readonly upsert: (
       receipt: OrchestrationCommandReceipt,
     ) => Effect.Effect<void, OrchestrationCommandReceiptRepositoryError>;
+
+    readonly replaceLaunchResult: (
+      commandId: CommandId,
+      expected: string,
+      next: string,
+    ) => Effect.Effect<boolean, OrchestrationCommandReceiptRepositoryError>;
 
     readonly getByCommandId: (
       input: GetByCommandIdInput,
@@ -64,6 +71,7 @@ const makeOrchestrationCommandReceiptRepository = Effect.gen(function* () {
           command_type,
           accepted_at,
           result_sequence,
+          launch_result,
           status,
           error
         )
@@ -74,6 +82,7 @@ const makeOrchestrationCommandReceiptRepository = Effect.gen(function* () {
           ${receipt.commandType},
           ${receipt.acceptedAt},
           ${receipt.resultSequence},
+          ${receipt.launchResult},
           ${receipt.status},
           ${receipt.error}
         )
@@ -84,6 +93,7 @@ const makeOrchestrationCommandReceiptRepository = Effect.gen(function* () {
             command_type = excluded.command_type,
           accepted_at = excluded.accepted_at,
           result_sequence = excluded.result_sequence,
+          launch_result = excluded.launch_result,
           status = excluded.status,
           error = excluded.error
       `,
@@ -101,6 +111,7 @@ const makeOrchestrationCommandReceiptRepository = Effect.gen(function* () {
           command_type AS "commandType",
           accepted_at AS "acceptedAt",
           result_sequence AS "resultSequence",
+          launch_result AS "launchResult",
           status,
           error
         FROM orchestration_command_receipts
@@ -124,6 +135,7 @@ const makeOrchestrationCommandReceiptRepository = Effect.gen(function* () {
         command_type,
         accepted_at,
         result_sequence,
+        launch_result,
         status,
         error
       )
@@ -134,6 +146,7 @@ const makeOrchestrationCommandReceiptRepository = Effect.gen(function* () {
         ${receipt.commandType},
         ${receipt.acceptedAt},
         ${receipt.resultSequence},
+        ${receipt.launchResult},
         ${receipt.status},
         ${receipt.error}
       )
@@ -145,6 +158,19 @@ const makeOrchestrationCommandReceiptRepository = Effect.gen(function* () {
         toPersistenceSqlError("OrchestrationCommandReceiptRepository.insertIfAbsent:query"),
       ),
     );
+
+  const replaceLaunchResult: OrchestrationCommandReceiptRepository["Service"]["replaceLaunchResult"] =
+    (commandId, expected, next) =>
+      sql`
+      UPDATE orchestration_command_receipts SET launch_result = ${next}
+      WHERE command_id = ${commandId} AND launch_result = ${expected}
+      RETURNING command_id
+    `.pipe(
+        Effect.map((rows) => rows.length === 1),
+        Effect.mapError(
+          toPersistenceSqlError("OrchestrationCommandReceiptRepository.replaceLaunchResult:query"),
+        ),
+      );
 
   const getByCommandId: OrchestrationCommandReceiptRepository["Service"]["getByCommandId"] = (
     input,
@@ -158,6 +184,7 @@ const makeOrchestrationCommandReceiptRepository = Effect.gen(function* () {
 
   return {
     insertIfAbsent,
+    replaceLaunchResult,
     upsert,
     getByCommandId,
   } satisfies OrchestrationCommandReceiptRepository["Service"];

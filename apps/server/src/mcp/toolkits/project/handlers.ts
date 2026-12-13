@@ -661,7 +661,7 @@ const launchesThread = McpToolAccess.startsThreads(
           : { workflowRun: input.workflowRun }),
       }).pipe(
         Effect.mapError((error) => {
-          if (error._tag === "AttachmentClaimError") {
+          if (error._tag === "AttachmentClaimError" || error._tag === "ThreadLaunchRefusedError") {
             return new OrchestratorMcpFailure({
               code: "orchestration_error",
               message: error.message,

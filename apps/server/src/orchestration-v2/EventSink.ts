@@ -46,6 +46,16 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 
+class LaunchDraftChangedError extends Schema.TaggedError<LaunchDraftChangedError>()(
+  "LaunchDraftChangedError",
+  { threadId: ThreadId },
+) {
+  override get message(): string {
+    return "The first prompt requires an empty active thread in the target project.";
+  }
+}
+export const isLaunchDraftChangedError = Schema.is(LaunchDraftChangedError);
+
 export class EventSinkWriteError extends Schema.TaggedError<EventSinkWriteError>()(
   "EventSinkWriteError",
   {
@@ -227,6 +237,8 @@ export interface EventSinkV2Shape {
     readonly commandId: CommandId;
     readonly threadId: ThreadId;
     readonly commandType: string;
+    readonly requireEmptyThreadInProject?: ProjectId;
+    readonly launchResult?: CommandReceiptStore.CommandReceiptV2["launchResult"];
     readonly acceptedAt: DateTime.Utc;
     readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
     readonly effects: ReadonlyArray<EffectOutbox.PendingOrchestrationEffectV2>;
@@ -1094,6 +1106,23 @@ const layerBase: Layer.Layer<
             return { ...existing, committed: false as const, cancelledEffectIds: [] };
           }
 
+          // An accepted first message replays above. Another writer may have used
+          // the draft since planning, so check it while holding the SQLite write lock.
+          if (input.requireEmptyThreadInProject !== undefined) {
+            const [draft] = yield* sql`
+              SELECT 1 FROM orchestration_v2_projection_threads
+              WHERE thread_id = ${input.threadId} AND project_id = ${input.requireEmptyThreadInProject}
+                AND archived_at IS NULL AND deleted_at IS NULL
+                AND NOT EXISTS (
+                  SELECT 1 FROM orchestration_v2_projection_runs WHERE thread_id = ${input.threadId}
+                )
+                AND NOT EXISTS (
+                  SELECT 1 FROM orchestration_v2_projection_messages WHERE thread_id = ${input.threadId}
+                )
+            `;
+            if (!draft) return yield* new LaunchDraftChangedError({ threadId: input.threadId });
+          }
+
           // Planning does not lock the source. Once deletion commits, maintenance
           // can remove its checkpoints, so a new fork must not revive that history.
           if (input.commandType === "thread.fork") {
@@ -1157,6 +1186,7 @@ const layerBase: Layer.Layer<
             commandId: input.commandId,
             threadId: input.threadId,
             commandType: input.commandType,
+            ...(input.launchResult === undefined ? {} : { launchResult: input.launchResult }),
             acceptedAt: input.acceptedAt,
             resultSequence: sequence,
             status: "accepted",

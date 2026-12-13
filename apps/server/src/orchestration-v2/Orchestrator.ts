@@ -180,7 +180,7 @@ import {
   isBufferedProviderNotification,
   isUndeliveredMailboxSteer,
 } from "./NotificationMailbox.ts";
-import { EventSinkV2 } from "./EventSink.ts";
+import { EventSinkV2, isLaunchDraftChangedError } from "./EventSink.ts";
 import {
   decideGuestMessageSend,
   guestShareAfterCancelledSend,
@@ -473,13 +473,29 @@ export type OrchestratorV2Error = typeof OrchestratorV2Error.Type;
 type RunInterruptCommand = Extract<OrchestrationV2Command, { readonly type: "run.interrupt" }> & {
   readonly allowAlreadySettled?: true;
 };
+export type ThreadCommand =
+  | Exclude<
+      OrchestrationV2ServerCommand,
+      { readonly type: "message.dispatch" | "thread.create" | "thread.metadata.update" }
+    >
+  | (Extract<
+      OrchestrationV2ServerCommand,
+      { readonly type: "thread.create" | "thread.metadata.update" }
+    > & {
+      readonly emptyLaunch?: "empty" | { readonly setupOwner: null };
+    })
+  | (Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }> & {
+      /** Only a launch sending its first prompt separately needs an empty thread at commit. */
+      readonly requireEmptyThreadInProject?: ProjectId;
+    });
 type DispatchCommand =
-  | Exclude<OrchestrationV2ServerCommand, { readonly type: "run.interrupt" }>
+  | Exclude<ThreadCommand, { readonly type: "run.interrupt" }>
   | RunInterruptCommand;
 
 export interface OrchestratorV2DispatchResult {
   readonly sequence: number;
   readonly storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>;
+  readonly launchResult?: CommandReceiptV2["launchResult"];
   /** The command id was already accepted; analytics skip it. */
   readonly replayed?: true;
 }
@@ -735,6 +751,57 @@ export function threadHasUnfinishedWork(records: {
         run.status !== "rolled_back",
     ) || records.runtimeRequests.some((request) => request.status === "pending")
   );
+}
+
+function isLaunch(command: ThreadCommand) {
+  return (
+    command.type === "thread.create" ||
+    (command.type === "thread.metadata.update" && command.expectedEmpty === true) ||
+    (command.type === "message.dispatch" && command.requireEmptyThreadInProject !== undefined)
+  );
+}
+
+function launchResultFor(
+  command: ThreadCommand,
+  events: ReadonlyArray<OrchestrationV2DomainEvent>,
+): CommandReceiptV2["launchResult"] {
+  if (!isLaunch(command)) return;
+  if (command.type === "thread.metadata.update") return command.emptyLaunch ?? "draft";
+  if (command.type === "thread.create" && command.initialMessage === undefined) {
+    return command.emptyLaunch ?? "empty";
+  }
+  for (const event of events) {
+    if (event.type === "run.created" && event.threadId === commandThreadId(command)) {
+      return { runId: event.payload.id };
+    }
+  }
+}
+
+function launchDispatchFields(
+  command: ThreadCommand,
+  receipt: CommandReceiptV2,
+  storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>,
+) {
+  if (command.type !== receipt.commandType || !isLaunch(command)) return {};
+  if (receipt.launchResult !== undefined) return { launchResult: receipt.launchResult };
+
+  // A pruned log can still prove an old launch was empty if creation (and
+  // optionally its native thread import) accounts for the entire commit.
+  let creationSequence: number | undefined;
+  for (const { event, sequence } of storedEvents) {
+    if (event.threadId !== receipt.threadId || sequence > receipt.resultSequence) continue;
+    if (event.type === "run.created") return { launchResult: { runId: event.payload.id } };
+    if (command.type !== "thread.create") continue;
+    if (event.type === "thread.created") creationSequence = sequence;
+    if (
+      sequence === receipt.resultSequence &&
+      (creationSequence === sequence ||
+        (event.type === "provider-thread.updated" && creationSequence === sequence - 1))
+    ) {
+      return { launchResult: "empty" as const };
+    }
+  }
+  return {};
 }
 
 function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
@@ -18558,7 +18625,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   });
 
   const replayCommandReceipt = Effect.fn("orchestrationV2.dispatch.replayReceipt")(function* (
-    command: OrchestrationV2ServerCommand,
+    command: ThreadCommand,
     receipt: CommandReceiptV2,
   ) {
     if (receipt.status === "rejected") {
@@ -18600,6 +18667,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     return {
       sequence: receipt.resultSequence,
+      ...launchDispatchFields(command, receipt, storedEvents),
       storedEvents,
       replayed: true,
     } satisfies OrchestratorV2DispatchResult;
@@ -18661,6 +18729,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // beats the run-end reaction places the ended run's unread steers before it starts anything.
     if (
       command.type === "message.dispatch" &&
+      command.requireEmptyThreadInProject === undefined &&
       command.restartContinuationOfRunId === undefined &&
       command.steerFollowUpOfRunId === undefined &&
       (command.dispatchMode.type === "start_immediately" ||
@@ -18754,6 +18823,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   }),
               ),
             );
+          // Another process can win between the receipt lookup and planning the same launch.
+          if (receipt.status === "accepted" && isLaunch(command)) {
+            return yield* replayCommandReceipt(command, receipt);
+          }
           // Intake can release claimed files on a confirmed rejection. A dispatch error
           // alone can also mean we lost the result after committing the message.
           const mayHaveClaimedFiles =
@@ -18779,6 +18852,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     );
 
+    if ("replayed" in plan) return plan;
     if (plan.events.length === 0 && plan.effects.length === 0 && cancelledTask === undefined) {
       // A settle that ended nothing still records its receipt: a replayed Stop
       // effect then finds it instead of settling work that appeared since.
@@ -18828,6 +18902,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandId: command.commandId,
         threadId: commandThreadId(command),
         commandType: command.type,
+        launchResult: launchResultFor(command, plan.events),
+        ...(command.type === "message.dispatch" && command.requireEmptyThreadInProject !== undefined
+          ? { requireEmptyThreadInProject: command.requireEmptyThreadInProject }
+          : {}),
         acceptedAt,
         events:
           cancelledTask === undefined
@@ -18851,13 +18929,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : { updateDelegatedCompletionOnlyRunId: plan.updateDelegatedCompletionOnlyRunId }),
       })
       .pipe(
-        Effect.mapError(
-          (cause) =>
-            new OrchestratorDispatchError({
-              commandId: command.commandId,
-              commandType: command.type,
-              cause,
-            }),
+        Effect.mapError((cause) =>
+          isLaunchDraftChangedError(cause.cause)
+            ? new OrchestratorCommandRejectedError({
+                commandId: command.commandId,
+                commandType: command.type,
+                cause: cause.cause,
+              })
+            : new OrchestratorDispatchError({
+                commandId: command.commandId,
+                commandType: command.type,
+                cause,
+              }),
         ),
       );
 
@@ -18961,6 +19044,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     return {
       sequence: committed.receipt.resultSequence,
+      ...launchDispatchFields(command, committed.receipt, committed.storedEvents),
       storedEvents: committed.storedEvents,
       ...(committed.committed ? {} : { replayed: true as const }),
     } satisfies OrchestratorV2DispatchResult;

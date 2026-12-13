@@ -39,6 +39,24 @@ const v2TableCount = Effect.gen(function* () {
 });
 
 describe("runMigrations", () => {
+  it.effect("blocks an older writer's second launch command but allows follow-ups", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations();
+      // The shipped writer omits launch_result and reserves the key before emitting events.
+      const reserve = (id: string) => sql`
+        INSERT INTO orchestration_command_receipts (
+          command_id, aggregate_kind, aggregate_id, command_type, accepted_at, result_sequence, status
+        ) VALUES (${id}, 'thread', 'draft', 'message.dispatch', '2026-01-01T00:00:00.000Z', 0, 'accepted')
+        ON CONFLICT(command_id) DO NOTHING RETURNING command_id
+      `;
+      for (const id of ["launch:initial-message", "command:mcp:caller:dispatch-thread:request:0"]) {
+        assert.isTrue(Exit.isFailure(yield* Effect.exit(reserve(id))));
+      }
+      assert.lengthOf(yield* reserve("follow-up"), 1);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
   it.effect("refuses to start when another migration took a V2 id", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;

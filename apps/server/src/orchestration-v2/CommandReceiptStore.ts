@@ -1,4 +1,4 @@
-import { CommandId, NonNegativeInt, ProjectId, ThreadId } from "@t3tools/contracts";
+import { CommandId, NonNegativeInt, ProjectId, RunId, ThreadId } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -40,9 +40,20 @@ export type CommandReceiptStoreV2Error = typeof CommandReceiptStoreV2Error.Type;
 export const CommandReceiptV2Status = Schema.Literals(["accepted", "rejected"]);
 export type CommandReceiptV2Status = typeof CommandReceiptV2Status.Type;
 
+const SetupOwner = Schema.NullOr(Schema.Struct({ pid: Schema.Int, startedAt: Schema.Number }));
+
+// A draft claim still needs a separate message. An empty launch accepts one
+// only after any blocking workspace setup has finished.
+const LaunchResult = Schema.Union([
+  Schema.Literals(["draft", "empty"]),
+  Schema.Struct({ setupOwner: SetupOwner }),
+  Schema.Struct({ runId: RunId }),
+]);
+
 export const CommandReceiptV2 = Schema.Struct({
   commandId: CommandId,
   threadId: ThreadId,
+  launchResult: Schema.optionalKey(LaunchResult),
   commandType: Schema.String,
   acceptedAt: Schema.DateTimeUtc,
   resultSequence: NonNegativeInt,
@@ -71,6 +82,11 @@ export interface CommandReceiptStoreV2Shape {
   readonly upsert: (
     receipt: AnyCommandReceiptV2,
   ) => Effect.Effect<void, CommandReceiptStoreV2Error>;
+  readonly changeWorkspaceSetup: (
+    commandId: CommandId,
+    owner: typeof SetupOwner.Type,
+    next: typeof SetupOwner.Type | "empty",
+  ) => Effect.Effect<boolean, CommandReceiptStoreWriteError>;
   /** None for project command ids. */
   readonly getByCommandId: (
     commandId: CommandId,
@@ -89,6 +105,7 @@ export class CommandReceiptStoreV2 extends Context.Service<
 const decodeReceipt = Schema.decodeUnknownEffect(
   CommandReceiptV2.mapFields((fields) => ({
     ...fields,
+    launchResult: Schema.optionalKey(Schema.fromJsonString(LaunchResult)),
     acceptedAt: Schema.DateTimeUtcFromString,
   })),
 );
@@ -103,6 +120,7 @@ function fromApplicationReceipt(receipt: OrchestrationCommandReceipts.Orchestrat
   return decodeReceipt({
     commandId: receipt.commandId,
     threadId: receipt.aggregateId,
+    ...(receipt.launchResult ? { launchResult: receipt.launchResult } : {}),
     commandType: receipt.commandType,
     acceptedAt: receipt.acceptedAt,
     resultSequence: receipt.resultSequence,
@@ -121,6 +139,7 @@ function toApplicationReceipt(
       : { aggregateKind: "thread" as const, aggregateId: receipt.threadId }),
     commandType: receipt.commandType,
     acceptedAt: DateTime.formatIso(receipt.acceptedAt),
+    launchResult: "launchResult" in receipt ? JSON.stringify(receipt.launchResult) : null,
     resultSequence: receipt.resultSequence,
     status: receipt.status,
     error: receipt.error,
@@ -157,6 +176,16 @@ const layerBase: Layer.Layer<
               }),
           ),
         ),
+      changeWorkspaceSetup: (commandId, owner, next) =>
+        receipts
+          .replaceLaunchResult(
+            commandId,
+            JSON.stringify({ setupOwner: owner }),
+            JSON.stringify(next === "empty" ? next : { setupOwner: next }),
+          )
+          .pipe(
+            Effect.mapError((cause) => new CommandReceiptStoreWriteError({ commandId, cause })),
+          ),
       getByCommandId: (commandId) =>
         receipts.getByCommandId({ commandId }).pipe(
           Effect.flatMap(
