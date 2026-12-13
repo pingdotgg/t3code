@@ -183,6 +183,44 @@ it("bounds public command rejections and redacts internal dispatch causes", () =
 
 const fullAccessThreadId = ThreadId.make("mcp-core-full-access-thread");
 
+const layerHtmlToolkitTest = McpHttpServer.layerHtmlToolkit.pipe(
+  Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+  Layer.provide(McpProviderSessions.layer),
+  Layer.provide(ThreadViewers.layer),
+  Layer.provide(PreviewBrowser.layer),
+  Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-html-render-" })),
+  Layer.provide(
+    DocumentText.layer.pipe(
+      Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+    ),
+  ),
+  Layer.provide(FetchHttpClient.layer),
+  Layer.provide(
+    Layer.mock(ThreadManagement.ThreadManagementService)({
+      getThreadShell: (id) =>
+        Effect.succeed({
+          id,
+          deletedAt: null,
+          archivedAt: null,
+          activeRunId: RunId.make("mcp-core-run"),
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          runtimeMode: id === fullAccessThreadId ? "full-access" : "approval-required",
+          interactionMode: "default",
+        } as OrchestrationV2ThreadShell),
+    }),
+  ),
+);
+
+it.effect("advertises server-side local image inlining limits in html_preview", () =>
+  Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const htmlPreview = server.tools.find(({ tool }) => tool.name === "html_preview")?.tool;
+    expect(htmlPreview?.description).toContain("inlined by the server");
+    expect(htmlPreview?.description).toContain("don't count toward html's length limit");
+    expect(htmlPreview?.description).toContain("up to 10 MiB each, 25 MiB per page inlined");
+  }).pipe(Effect.provide(layerHtmlToolkitTest)),
+);
+
 it.effect("returns an HTML render reference that Codex and Claude tool rows both carry", () =>
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
@@ -258,37 +296,7 @@ it.effect("returns an HTML render reference that Codex and Claude tool rows both
     expect(yield* withLocalImage("html_render", fullAccess, localImagePages[0]!)).toContain(
       "could not be read: /t3-missing-dir/private.png",
     );
-  }).pipe(
-    Effect.provide(
-      McpHttpServer.layerHtmlToolkit.pipe(
-        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-        Layer.provide(McpProviderSessions.layer),
-        Layer.provide(ThreadViewers.layer),
-        Layer.provide(PreviewBrowser.layer),
-        Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-html-render-" })),
-        Layer.provide(
-          DocumentText.layer.pipe(
-            Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-          ),
-        ),
-        Layer.provide(FetchHttpClient.layer),
-        Layer.provide(
-          Layer.mock(ThreadManagement.ThreadManagementService)({
-            getThreadShell: (id) =>
-              Effect.succeed({
-                id,
-                deletedAt: null,
-                archivedAt: null,
-                activeRunId: RunId.make("mcp-core-run"),
-                providerInstanceId: ProviderInstanceId.make("codex"),
-                runtimeMode: id === fullAccessThreadId ? "full-access" : "approval-required",
-                interactionMode: "default",
-              } as OrchestrationV2ThreadShell),
-          }),
-        ),
-      ),
-    ),
-  ),
+  }).pipe(Effect.provide(layerHtmlToolkitTest)),
 );
 
 it.effect("captures send_to_user results for providers that drop MCP outputs", () =>
