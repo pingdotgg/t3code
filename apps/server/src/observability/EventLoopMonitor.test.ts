@@ -3,8 +3,8 @@ import { assert, describe, it } from "@effect/vitest";
 import { stallMs, type EventLoopReadings } from "./EventLoopMonitor.ts";
 
 // A sample 14 s late whose histogram missed the stall because it spanned a reset.
-const lateSample = (activeMs: number): EventLoopReadings => ({
-  delayMaxNs: 0,
+const lateSample = (activeMs: number, delayMaxNs = 0): EventLoopReadings => ({
+  delayMaxNs,
   activeMs,
   utilization: 0,
   usage: {
@@ -28,5 +28,9 @@ describe("stallMs", () => {
 
   it("does not report a late sample from sleep as a stall", () => {
     assert.isUndefined(stallMs(lateSample(0)));
+  });
+
+  it("keeps a histogram stall when a later sleep makes the sample late", () => {
+    assert.strictEqual(stallMs(lateSample(7_000, 7_000_000_000)), 6_000);
   });
 });

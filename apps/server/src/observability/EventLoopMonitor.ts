@@ -108,17 +108,18 @@ const makeNodeSampler = Effect.gen(function* () {
 
 // Node skips the first delay after a histogram reset, so a stall spanning a sample boundary is
 // missed there. The timer then fires late, so the wall gap past the interval is a lower bound.
-const delayMs = ({ delayMaxNs, elapsedMs }: EventLoopReadings) =>
-  Math.max(
-    Math.round(delayMaxNs / 1e6) - RESOLUTION_MS,
-    Math.round(elapsedMs - SAMPLE_INTERVAL_MS),
-  );
+const delayCandidatesMs = ({ delayMaxNs, elapsedMs }: EventLoopReadings) => [
+  Math.round(delayMaxNs / 1e6) - RESOLUTION_MS,
+  Math.round(elapsedMs - SAMPLE_INTERVAL_MS),
+];
 
 export const stallMs = (readings: EventLoopReadings) => {
-  const stall = delayMs(readings);
   // libuv clocks run during macOS/Windows sleep; idle poll time distinguishes it from stalls.
-  if (stall <= STALL_THRESHOLD_MS || readings.activeMs < stall) return undefined;
-  return stall;
+  // Check each measure alone so lateness from sleep cannot hide a real histogram stall.
+  const stalls = delayCandidatesMs(readings).filter(
+    (delay) => delay > STALL_THRESHOLD_MS && delay <= readings.activeMs,
+  );
+  return stalls.length === 0 ? undefined : Math.max(...stalls);
 };
 
 // Untraced: it runs inside every 30-second tick, which already has the monitor's own span.
@@ -127,7 +128,10 @@ const recordGauges = Effect.fnUntraced(function* (readings: EventLoopReadings) {
   yield* Metric.update(Metrics.serverResidentBytes, readings.rssBytes);
   yield* Metric.update(Metrics.serverHeapUsedBytes, readings.heapUsedBytes);
   yield* Metric.update(Metrics.serverEventLoopUtilization, readings.utilization);
-  yield* Metric.update(Metrics.serverEventLoopDelayMax, Math.max(0, delayMs(readings)));
+  yield* Metric.update(
+    Metrics.serverEventLoopDelayMax,
+    Math.max(0, ...delayCandidatesMs(readings)),
+  );
   if (readings.elapsedMs > 0) {
     yield* Metric.update(Metrics.serverCpuUtilization, cpuMs / readings.elapsedMs);
   }
