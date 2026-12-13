@@ -32,6 +32,7 @@ describe("textDirection", () => {
     ["an Arabic name with a longer English tag", "حساب العمل (Pro Plus Team)", "rtl"],
     ["only a parenthetical", "(مسودة جديدة)", "rtl"],
     ["an Arabic name with a nested English tag", "حساب (Pro (Plus) Team)", "rtl"],
+    ["deeply nested parentheses", `حساب ${"(".repeat(16_000)}${")".repeat(16_000)}`, "rtl"],
   ])("reads %s", (_, text, direction) => {
     expect(textDirection(text)).toBe(direction);
   });

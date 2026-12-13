@@ -40,11 +40,20 @@ function wordDirection(word: string): TextDirection | undefined {
 }
 
 // A parenthetical is an aside, so `حساب العمل (Pro Plus Team)` follows the words outside it.
-const PARENTHETICAL = /\([^()]*\)/g;
-
 function withoutParentheticals(text: string): string {
-  const stripped = text.replace(PARENTHETICAL, " ");
-  return stripped === text ? text : withoutParentheticals(stripped);
+  const kept: string[] = [];
+  const opens: number[] = [];
+  for (const char of text) {
+    const open = char === ")" ? opens.pop() : undefined;
+    if (open === undefined) {
+      if (char === "(") opens.push(kept.length);
+      kept.push(char);
+    } else {
+      kept.length = open;
+      kept.push(" ");
+    }
+  }
+  return kept.join("");
 }
 
 function wordMajority(text: string): TextDirection | undefined {
