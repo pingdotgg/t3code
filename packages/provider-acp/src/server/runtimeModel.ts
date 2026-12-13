@@ -17,6 +17,7 @@ import {
   type AcpChangedPaths,
 } from "./clientPolicy.ts";
 import type {
+  ProviderApprovalPromptSummary,
   OrchestrationV2ProviderThreadNativeMetadata,
   ThreadTokenUsageSnapshot,
   ToolLifecycleItemType,
@@ -245,6 +246,8 @@ export type AcpPlanUpdate =
 export interface AcpPermissionRequest {
   readonly kind: string | "unknown";
   readonly detail?: string;
+  /** Set when `detail` is the generated summary of the tool kind, not text the agent sent. */
+  readonly detailSummary?: ProviderApprovalPromptSummary;
   readonly toolCall?: AcpToolCallState;
 }
 
@@ -1519,6 +1522,13 @@ const GENERIC_TOOL_SUMMARIES = new Set([
   TOOL_FALLBACK_SUMMARY,
 ]);
 
+const GENERATED_SUMMARY_KINDS: ReadonlyMap<string, ProviderApprovalPromptSummary> = new Map([
+  ["Ran command", "command"],
+  ["Changed files", "file_change"],
+  ["Read file", "file_read"],
+  ["Searched files", "file_search"],
+]);
+
 function dedupPermissionPathKey(path: string): string {
   return path.startsWith("file://") ? path.slice("file://".length) : path;
 }
@@ -1677,7 +1687,7 @@ export function parsePermissionRequest(
         ? sentTitle
         : toolCall.title
       : undefined;
-  const detail =
+  const named =
     subjectCommand ??
     (toolCall?.command === undefined
       ? undefined
@@ -1687,12 +1697,20 @@ export function parsePermissionRequest(
     readDetail ??
     specificPresentationTitle ??
     sentTitle ??
-    toolCall?.detail ??
+    toolCall?.detail;
+  const detail =
+    named ??
     toolCall?.title ??
     (typeof params.sessionId === "string" ? `Session ${params.sessionId}` : undefined);
+  // The agent sent no title here, so the state title is the summary T3 Code made of the kind.
+  const detailSummary =
+    named === undefined && toolCall?.title !== undefined
+      ? GENERATED_SUMMARY_KINDS.get(toolCall.title)
+      : undefined;
   return {
     kind,
     ...(detail ? { detail } : {}),
+    ...(detailSummary ? { detailSummary } : {}),
     ...(toolCall ? { toolCall } : {}),
   };
 }

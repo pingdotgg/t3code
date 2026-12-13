@@ -13,6 +13,8 @@ import {
   type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { mFallback } from "gt-i18n";
+import type { M } from "gt-i18n";
 import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
 import * as Cause from "effect/Cause";
 import { applyOrchestrationV2ProjectionEvent } from "./orchestrationV2Projection.ts";
@@ -22,7 +24,9 @@ import {
   createChildThreadApprovalsAtom,
   type PendingThreadRequests,
   derivePendingThreadRequests,
+  approvalDetail,
   approvalTextParts,
+  localizeApprovalOptions,
   declinePendingApprovals,
   sendApprovalFeedback,
   makeThreadRequestsResolvedAnnouncer,
@@ -541,4 +545,45 @@ it("shows the beginning and the end of approval text that passes its limit", () 
     expect(hiddenLength > 0).toBe(text.length > limit.length);
     expect(`${read(parts)}|${read(tail)}`).not.toMatch(/\p{Cs}/u);
   }
+});
+
+describe("approval card copy", () => {
+  const resolve: M = (encodedMsg, options) => {
+    const english = mFallback(encodedMsg, options);
+    return `[${english}]` as typeof english;
+  };
+
+  it("translates the labels T3 Code wrote and leaves a provider's own as sent", () => {
+    const warning = "Saves a rule";
+    expect(
+      localizeApprovalOptions(
+        [
+          { decision: "accept", label: "Allow once" },
+          { decision: "acceptForSession", label: "Allow for this thread", warning },
+          { decision: "acceptAlways", label: "Always allow bash in src/**" },
+          { decision: "decline", label: "Deny" },
+          { decision: "cancel", label: "Cancel" },
+        ],
+        resolve,
+      ),
+    ).toEqual([
+      { decision: "accept", label: "[Allow once]" },
+      { decision: "acceptForSession", label: "[Allow for this thread]", warning },
+      { decision: "acceptAlways", label: "Always allow bash in src/**" },
+      { decision: "decline", label: "[Deny]" },
+      { decision: "cancel", label: "[Cancel]" },
+    ]);
+  });
+
+  it("translates a detail only when the server marked it as its own summary", () => {
+    expect(approvalDetail({ detail: "Ran command", detailSummary: "command" }, resolve)).toBe(
+      "[Ran command]",
+    );
+    expect(
+      approvalDetail({ detail: "Searched files", detailSummary: "file_search" }, resolve),
+    ).toBe("[Searched files]");
+    // The same words without the mark are a command or a file the agent named.
+    expect(approvalDetail({ detail: "Read file" }, resolve)).toBe("Read file");
+    expect(approvalDetail({}, resolve)).toBeUndefined();
+  });
 });

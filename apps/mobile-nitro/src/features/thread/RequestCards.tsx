@@ -1,7 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { isPendingUserInputOptionSelected } from "@t3tools/client-runtime/state/pending-user-input";
 import {
+  approvalDetail,
   approvalTextParts,
+  localizeApprovalOptions,
   FULL_ACCESS_OVERRIDE_QUESTION,
   fullAccessOverrideExplanation,
   PUSH_HOOKS_APPROVAL_QUESTION,
@@ -166,18 +168,21 @@ export function PendingApprovalCard(props: {
   const { approval } = props;
   const responding = useAtomValue(respondingRequestsAtom)[approval.requestId] === true;
   const [explanationOpen, setExplanationOpen] = useState(false);
-  const options: ReadonlyArray<ProviderApprovalOption> = approval.options ?? [
-    { decision: "accept", label: m(msg("Allow once")) },
-    { decision: "acceptForSession", label: m(msg("Allow session")) },
-    {
-      decision: "decline",
-      label: m(msg({ context: "verb, rejects the approval request" })`Decline`),
-    },
-  ];
+  const options: ReadonlyArray<ProviderApprovalOption> = approval.options
+    ? localizeApprovalOptions(approval.options, m)
+    : [
+        { decision: "accept", label: m(msg("Allow once")) },
+        { decision: "acceptForSession", label: m(msg("Allow session")) },
+        {
+          decision: "decline",
+          label: m(msg({ context: "verb, rejects the approval request" })`Decline`),
+        },
+      ];
   const warning = options.find((option) => option.warning)?.warning;
   const canRespond = approval.responseCapability === "live";
   const { pushHooks } = approval;
-  const detail = !pushHooks && approval.detail ? approvalTextParts(approval.detail) : null;
+  const shownDetail = pushHooks ? undefined : approvalDetail(approval, m);
+  const detail = shownDetail ? approvalTextParts(shownDetail) : null;
   const detailText = (parts: ReadonlyArray<{ readonly text: string }>) =>
     parts.map((part) => part.text).join("");
   return (

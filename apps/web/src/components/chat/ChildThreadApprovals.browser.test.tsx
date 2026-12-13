@@ -17,7 +17,7 @@ vi.mock("../../state/threads", () => ({
 
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
 
-function setup() {
+function setup(approval: Partial<ChildThreadApproval["approval"]> = {}) {
   state.respond.mockReset();
   state.respond
     .mockResolvedValueOnce(AsyncResult.failure(Cause.fail(new Error("Child environment offline"))))
@@ -36,6 +36,7 @@ function setup() {
         detail: "Run compiler",
         createdAt: "2026-11-01T00:00:00.000Z",
         responseCapability: "live",
+        ...approval,
       },
     },
   ]);
@@ -49,4 +50,22 @@ it("shows a failed decision and clears the error when the user retries", async (
   await expect.element(screen.getByRole("alert")).toHaveTextContent("Child environment offline");
   await screen.getByRole("button", { name: "Approve", exact: true }).click();
   await expect.element(screen.getByRole("alert")).not.toBeInTheDocument();
+});
+
+it("shows a provider's choices and the server's summary in the language on screen", async () => {
+  const thread = setup({
+    detail: "Ran command",
+    detailSummary: "command",
+    options: [
+      { decision: "accept", label: "Allow once" },
+      { decision: "decline", label: "Deny" },
+      { decision: "acceptForSession", label: "Always allow bash in src/**" },
+    ],
+  });
+  await using screen = await render(<ChildThreadApprovals threadRef={thread} />, { locale: "ja" });
+  await expect.element(screen.getByText("コマンドを実行しました")).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "1 回だけ許可" })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "拒否", exact: true })).toBeVisible();
+  await expect.element(screen.getByText("Ran command")).not.toBeInTheDocument();
+  await expect.element(screen.getByText("Allow once")).not.toBeInTheDocument();
 });

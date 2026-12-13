@@ -1,4 +1,5 @@
 import {
+  approvalDetail,
   FULL_ACCESS_OVERRIDE_QUESTION,
   fullAccessOverrideExplanation,
   PUSH_HOOKS_APPROVAL_LABEL,
@@ -86,7 +87,7 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
           </>
         ) : (
           <ApprovalText
-            text={approval.detail || m(presentation.label)}
+            text={approvalDetail(approval, m) || m(presentation.label)}
             label={m(presentation.detailLabel)}
             {...(approval.requestKind === "command"
               ? {}

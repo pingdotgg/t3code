@@ -69,6 +69,16 @@ export type ProviderApprovalDecision = typeof ProviderApprovalDecision.Type;
 export const ProviderApprovalFullAccessOverride = Schema.Literals(["ask_rule", "provider_check"]);
 export type ProviderApprovalFullAccessOverride = typeof ProviderApprovalFullAccessOverride.Type;
 
+// Set when an approval's `prompt` is not what the agent sent but T3 Code's own English summary of
+// the tool kind, because the request named nothing. Clients show their own text for it.
+export const ProviderApprovalPromptSummary = Schema.Literals([
+  "command",
+  "file_change",
+  "file_read",
+  "file_search",
+]);
+export type ProviderApprovalPromptSummary = typeof ProviderApprovalPromptSummary.Type;
+
 export const ProviderApprovalOption = Schema.Struct({
   decision: ProviderApprovalDecision,
   label: TrimmedNonEmptyString,

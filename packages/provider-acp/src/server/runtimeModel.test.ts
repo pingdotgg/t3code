@@ -539,6 +539,48 @@ describe("AcpRuntimeModel", () => {
     ).toMatchObject({ kind: "execute", detail: "Ran command" });
   });
 
+  it("marks a detail that is its own summary of the tool kind, and never the agent's text", () => {
+    const parse = (toolCall: EffectAcpSchema.ToolCallUpdate) =>
+      parsePermissionRequest({
+        sessionId: "s",
+        options: [
+          { optionId: "allow", name: "Allow", kind: "allow_once" },
+          { optionId: "reject", name: "Reject", kind: "reject_once" },
+        ],
+        toolCall,
+      });
+
+    expect(parse({ toolCallId: "1", kind: "execute" })).toMatchObject({
+      detail: "Ran command",
+      detailSummary: "command",
+    });
+    // A search is asked as a file read, so its summary is all that tells the two apart.
+    expect(parse({ toolCallId: "1", kind: "search" })).toMatchObject({
+      kind: "search",
+      detail: "Searched files",
+      detailSummary: "file_search",
+    });
+    expect(parse({ toolCallId: "1", kind: "read" })).toMatchObject({
+      detail: "Read file",
+      detailSummary: "file_read",
+    });
+    expect(parse({ toolCallId: "1", kind: "edit" })).toMatchObject({
+      detail: "Changed files",
+      detailSummary: "file_change",
+    });
+
+    const sent = parse({ toolCallId: "1", kind: "execute", title: "Ran command" });
+    expect(sent.detail).toBe("Ran command");
+    expect(sent).not.toHaveProperty("detailSummary");
+    // A file named `file` reads as the summary does; it is still the agent's request.
+    expect(
+      parse({ toolCallId: "1", kind: "read", rawInput: { filename: "file" } }),
+    ).not.toHaveProperty("detailSummary");
+    expect(
+      parse({ toolCallId: "1", kind: "search", rawInput: { query: "needle" } }),
+    ).not.toHaveProperty("detailSummary");
+  });
+
   it("carries tracked edit kind, locations, content, and rawInput into omitted permission fields", () => {
     const tracked: AcpToolCallState = {
       toolCallId: "tool-1",

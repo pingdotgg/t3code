@@ -3915,6 +3915,7 @@
   "f1a5c9265c6696b0": "Comando recusado",
   "0e2fac3a29f00795": "Comando interrompido",
   "88a050751d858e0e": "Comando executado",
+  "0cfbaaa7b9cc0a58": "Arquivos alterados",
   "c86bded629290a45": [
     [
       "count",
@@ -3966,6 +3967,9 @@
     ]
   ],
   "87c10abe82b4aaef": "Arquivos pesquisados",
+  "47e42d183b693f86": "Permitir uma vez",
+  "bb83060b761c8f25": "Sempre permitir",
+  "53ba69bbc26f9ad6": "Permitir nesta thread",
   "7701f3e9568afec7": [
     [
       "count",
@@ -9665,6 +9669,7 @@
   "1ed68d1bf9db2d7a": "Nenhum nível de esforço",
   "c4a614427d045f96": "Cancelar",
   "b4707ca271ed6492": "Recusar",
+  "9b21cb7d12ee73d7": "Negar",
   "bf587ec07350b1ba": "Sempre permitir nesta sessão",
   "a33947f17a81a235": "Aprovar",
   "a8175464e9a87042": "Mais opções de aprovação",

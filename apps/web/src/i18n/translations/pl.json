@@ -4597,6 +4597,7 @@
   "f1a5c9265c6696b0": "Odrzucone polecenie",
   "0e2fac3a29f00795": "Zatrzymane polecenie",
   "88a050751d858e0e": "Wykonano polecenie",
+  "0cfbaaa7b9cc0a58": "Zmieniono pliki",
   "c86bded629290a45": [
     [
       "count",
@@ -4656,6 +4657,9 @@
     ]
   ],
   "87c10abe82b4aaef": "Przeszukano pliki",
+  "47e42d183b693f86": "Zezwól raz",
+  "bb83060b761c8f25": "Zawsze zezwalaj",
+  "53ba69bbc26f9ad6": "Zezwól w tym wątku",
   "7701f3e9568afec7": [
     [
       "count",
@@ -10590,6 +10594,7 @@
   "1ed68d1bf9db2d7a": "Brak poziomów wysiłku",
   "c4a614427d045f96": "Anuluj",
   "b4707ca271ed6492": "Odrzuć",
+  "9b21cb7d12ee73d7": "Odrzuć",
   "bf587ec07350b1ba": "Zawsze zezwalaj w tej sesji",
   "a33947f17a81a235": "Zatwierdź",
   "a8175464e9a87042": "Więcej opcji zatwierdzenia",
