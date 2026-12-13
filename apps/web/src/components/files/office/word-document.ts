@@ -381,31 +381,105 @@ async function addCanvasFaces(
   );
 }
 
-/** Each picture's drawn size on a page in device pixels at `density`, up to `maxImageSide`. */
-function pictureSizes(page: DisplayPage, density: number) {
-  const sizes = new Map<string, { width: number; height: number }>();
+type CropRect = {
+  readonly left?: number;
+  readonly top?: number;
+  readonly right?: number;
+  readonly bottom?: number;
+};
+
+/**
+ * Each picture's drawn size on a page in device pixels at `density`, before cropping and up to `maxImageSide`.
+ * Tiled shape fills repeat at the bitmap's own pixel size, so they map to `undefined`.
+ */
+export function pictureSizes(page: DisplayPage, density: number) {
+  const sizes = new Map<string, { width: number; height: number } | undefined>();
   const primitives = [
     ...page.primitives,
     ...(page.header?.primitives ?? []),
     ...(page.footer?.primitives ?? []),
-    ...(page.noteAreas ?? []).flatMap((area) => area.primitives ?? []),
+    ...(page.noteAreas ?? []).flatMap((area) => [
+      ...(area.separatorPrimitives ?? []),
+      ...(area.primitives ?? []),
+    ]),
   ];
 
-  for (const primitive of primitives) {
-    if (primitive.kind !== "image") continue;
+  const record = (source: string, drawnWidth: number, drawnHeight: number, crop?: CropRect) => {
+    if (!source || (sizes.has(source) && !sizes.get(source))) return;
 
-    const width = (primitive.contentFrame?.w ?? primitive.w) * density;
-    const height = (primitive.contentFrame?.h ?? primitive.h) * density;
-    const shrink = Math.min(1, maxImageSide / Math.max(width, height));
-    const previous = sizes.get(primitive.relId);
+    const left = finite(crop?.left);
+    const right = finite(crop?.right);
+    const top = finite(crop?.top);
+    const bottom = finite(crop?.bottom);
+    const visibleX = 1 - left - right;
+    const visibleY = 1 - top - bottom;
 
-    sizes.set(primitive.relId, {
+    if (
+      !(drawnWidth > 0) ||
+      !(drawnHeight > 0) ||
+      visibleX <= 0 ||
+      visibleY <= 0 ||
+      left >= 1 ||
+      right >= 1 ||
+      top >= 1 ||
+      bottom >= 1
+    )
+      return;
+
+    const width = (drawnWidth * density) / visibleX;
+    const height = (drawnHeight * density) / visibleY;
+    const longest = Math.max(width, height);
+
+    if (!Number.isFinite(longest) || longest <= 0) return;
+
+    const shrink = Math.min(1, maxImageSide / longest);
+    const previous = sizes.get(source);
+
+    sizes.set(source, {
       width: Math.max(previous?.width ?? 1, Math.round(width * shrink)),
       height: Math.max(previous?.height ?? 1, Math.round(height * shrink)),
     });
+  };
+
+  for (const primitive of primitives) {
+    if (primitive.kind === "image") {
+      record(
+        primitive.relId,
+        finite(primitive.contentFrame?.w, primitive.w),
+        finite(primitive.contentFrame?.h, primitive.h),
+        primitive.crop,
+      );
+      continue;
+    }
+
+    if (primitive.kind !== "shape" || primitive.fillPaint?.kind !== "picture") continue;
+
+    const fill = primitive.fillPaint;
+    const source = fill.pictureSrc ?? fill.pictureRelId;
+
+    if (!source || !(primitive.w > 0) || !(primitive.h > 0)) continue;
+
+    if (fill.pictureFillMode === "tile") {
+      sizes.set(source, undefined);
+      continue;
+    }
+
+    const stretch = fill.pictureStretchRect;
+    const width = primitive.w * (1 - clampStretch(stretch?.left) - clampStretch(stretch?.right));
+    const height = primitive.h * (1 - clampStretch(stretch?.top) - clampStretch(stretch?.bottom));
+
+    record(source, width, height, fill.pictureSrcRect);
   }
 
   return sizes;
+}
+
+function finite(value: number | undefined, fallback = 0) {
+  return value !== undefined && Number.isFinite(value) ? value : fallback;
+}
+
+function clampStretch(value: number | undefined) {
+  return Math.min(10, Math.max(-10, finite(value)));
 }
 
 export function pageSize(page: DisplayPage): WordPageSize {

@@ -91,9 +91,9 @@ export function createBitmapImageResolver(media: (token: string) => YrsMediaSour
     resolve,
     /**
      * The SVG pictures the paints since the last call drew without a bitmap, or with one smaller than `sizes` asks, at
-     * the size to rasterize them; a picture absent from `sizes` rasterizes at its own size.
+     * the size to rasterize them; a picture absent from `sizes` (or mapped to `undefined`) rasterizes at its own size.
      */
-    vectors(sizes: ReadonlyMap<string, Size>): VectorRequest[] {
+    vectors(sizes: ReadonlyMap<string, Size | undefined>): VectorRequest[] {
       const requests = [...drawn].flatMap((source) => {
         const entry = cache.get(source);
         const size = sizes.get(source);
