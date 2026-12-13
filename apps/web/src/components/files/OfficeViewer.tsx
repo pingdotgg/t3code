@@ -2,6 +2,7 @@ import { FilePasswordPrompt } from "./FilePasswordPrompt";
 /* oxlint-disable react/no-array-index-key -- Spreadsheet rows and columns retain their source positions. */
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
+import { hasRightToLeftLetter, textDirection } from "~/textDirection";
 import type { OfficePreviewKind } from "@t3tools/shared/filePreview";
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
@@ -303,7 +304,15 @@ function ExtendedOfficeViewer(props: OfficeFileSource & { readonly kind: OfficeP
                   aria-label={gt({ context: "noun, spreadsheet sheet picker" })`Sheet`}
                   size="xs"
                 >
-                  <SelectValue>{sheet ? sheetName(page) : undefined}</SelectValue>
+                  <SelectValue
+                    dir={
+                      sheet?.name && hasRightToLeftLetter(sheet.name)
+                        ? textDirection(sheet.name)
+                        : undefined
+                    }
+                  >
+                    {sheet ? sheetName(page) : undefined}
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectPopup>
                   {workbook.sheets.map((item, index) => (
