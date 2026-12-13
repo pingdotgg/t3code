@@ -8872,12 +8872,22 @@ describe("ClaudeAdapterV2 subagents, workflows & native goals", () => {
       queued: ["wakeStart", "nestedDone", "unnamedAnswer"],
       woken: [],
     },
+    // Not in a capture: the owner's wake is cancelled before Claude starts a turn. No frame
+    // names the owner's run, so only the result of the next turn tells whose turn it was.
+    {
+      told: "told after its owner's wake is cancelled, in a turn whose result names it",
+      cancelled: true,
+      queued: [],
+      woken: ["nestedDone", "outerOnly"],
+      turn: ["wakeStart", "nestedReply", "nestedAnswer"],
+    },
   ] as const)(
     "names a nested subagent that outlives its owner as the source of only its own root wake, $told",
     (row) =>
       Effect.gen(function* () {
         const { queued, woken } = row;
         const sent: ReadonlyArray<string> = [...queued, ...woken];
+        const turn = "turn" in row ? row.turn : (["wakeStart"] as const);
         const inTurn = "inTurn" in row;
         const cancelled = "cancelled" in row;
         const OUTER = { taskId: "task-late-outer", toolUseId: "toolu-late-outer" };
@@ -8897,6 +8907,7 @@ describe("ClaudeAdapterV2 subagents, workflows & native goals", () => {
           outerOnly: () => wakeResult("run-outer", ""),
           outerAnswer: () => wakeResult("run-outer", "The outer audit finished."),
           unnamedAnswer: () => wakeResult(undefined, "The outer audit finished."),
+          nestedReply: () => F.assistantText("The nested check finished."),
           nestedAnswer: () => wakeResult("run-nested", "The nested check finished."),
         };
         const offer = Effect.fnUntraced(function* (steps: ReadonlyArray<keyof typeof frames>) {
@@ -8931,6 +8942,7 @@ describe("ClaudeAdapterV2 subagents, workflows & native goals", () => {
 
         if (cancelled) {
           yield* h.continuationRequests[0]!.onRunEndedWithoutStarting!();
+          yield* offer(woken);
         } else {
           yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: 2 });
           yield* offer(woken);
@@ -8939,20 +8951,35 @@ describe("ClaudeAdapterV2 subagents, workflows & native goals", () => {
         // The nested notice alone opens no wake. The next wake opens when Claude starts a root turn.
         if (!inTurn && !sent.includes("nestedDone")) yield* offer(["nestedDone"]);
         assert.lengthOf(h.continuationRequests, 1);
-        yield* offer(["wakeStart"]);
-        yield* h.awaitContinuation(2);
-
-        const nestedThreadId = h.harness
-          .eventsOf("subagent.updated")
-          .flatMap((e) =>
-            e.subagent.nativeTaskRef?.nativeId === NESTED.taskId &&
-            e.subagent.childThreadId !== null
-              ? [e.subagent.childThreadId]
-              : [],
-          )
-          .at(-1);
-        assert.isString(nestedThreadId);
+        yield* offer(turn);
         assert.lengthOf(h.continuationRequests, 2);
+        if ("turn" in row) {
+          // The turn stayed buffered until its result. Its replay shows the reply once.
+          yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: 2 });
+          yield* h.awaitTerminal(2);
+          assert.deepEqual(subagentRouting(h.harness.events(), []).assistantTexts(h.threadId), [
+            "Auditing in the background.",
+            "The nested check finished.",
+          ]);
+        }
+
+        const threadIdOf = (taskId: string) =>
+          h.harness
+            .eventsOf("subagent.updated")
+            .flatMap((e) =>
+              e.subagent.nativeTaskRef?.nativeId === taskId && e.subagent.childThreadId !== null
+                ? [e.subagent.childThreadId]
+                : [],
+            )
+            .at(-1);
+        const outerThreadId = threadIdOf(OUTER.taskId);
+        const nestedThreadId = threadIdOf(NESTED.taskId);
+        assert.isString(outerThreadId);
+        assert.isString(nestedThreadId);
+        assert.deepEqual(h.continuationRequests[0]?.notification?.source, {
+          kind: "subagent",
+          childThreadId: outerThreadId,
+        });
         assert.deepEqual(
           h.continuationRequests[1]?.notification?.source,
           sent.includes("nestedAnswer")
