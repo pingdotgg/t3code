@@ -44,11 +44,13 @@ extension TimelineItem {
             }.joined(separator: "\n")
         case "command_execution":
             kind = .tool
-            if streaming,
-               title == nil || title == "Ran command" || title == "Run command" || title == "Command" {
-                title = String(localized: "Running command")
-            } else {
-                title = title ?? String(localized: "Command")
+            // A provider can send "Ran command" before approval and keep it after a refusal.
+            if title == nil || title == "Ran command" || title == "Run command" || title == "Command" {
+                if status == "running" {
+                    title = String(localized: "Running command")
+                } else if status != "completed" || title == nil {
+                    title = String(localized: "Command")
+                }
             }
             text = row["input"].string ?? ""
         case "dynamic_tool":
