@@ -35,6 +35,7 @@ import {
   MacPasskeySigningConfigurationResolutionError,
   MissingMacPasskeyProvisioningProfileError,
   packWindowsServerAsar,
+  assertStagedPathWithinStageDir,
   preflightWindowsDesktopBuild,
   renderMacPasskeyEntitlements,
   resolveMacFileExclusions,
@@ -42,6 +43,7 @@ import {
   resolveMacPasskeySigningConfiguration,
   resolveMergedStageDependencies,
   resolveBuildOptions,
+  StagePackageMutationOutsideStageError,
   stageWslRuntimeArchive,
   ancestorNodeModulesPaths,
   copyDirectoryPreservingSymlinks,
@@ -1832,6 +1834,50 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       assert.equal(resolved.verbose, false);
       assert.equal(resolved.mockUpdates, false);
     }),
+  );
+
+  it.effect("refuses staged package mutations that resolve outside the stage", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-stage-gvs-guard-" });
+        const externalStore = path.join(root, "global-virtual-store/pkg");
+        const stageDir = path.join(root, "stage");
+
+        yield* fs.makeDirectory(externalStore, { recursive: true });
+        yield* fs.makeDirectory(path.join(stageDir, "node_modules"), { recursive: true });
+
+        if (symlinksSupported) {
+          yield* fs.symlink(externalStore, path.join(stageDir, "node_modules/pkg"));
+
+          const error = yield* Effect.flip(
+            assertStagedPathWithinStageDir(
+              stageDir,
+              path.join(stageDir, "node_modules/pkg"),
+              "mutate staged package",
+            ),
+          );
+          assert.instanceOf(error, StagePackageMutationOutsideStageError);
+          yield* fs.remove(path.join(stageDir, "node_modules/pkg"));
+        }
+
+        const localStore = path.join(stageDir, "node_modules/.pnpm/pkg@1.0.0/node_modules/pkg");
+        yield* fs.makeDirectory(localStore, { recursive: true });
+        if (symlinksSupported) {
+          yield* fs.symlink(localStore, path.join(stageDir, "node_modules/pkg"));
+        } else {
+          yield* fs.copy(localStore, path.join(stageDir, "node_modules/pkg"));
+        }
+
+        const resolved = yield* assertStagedPathWithinStageDir(
+          stageDir,
+          path.join(stageDir, "node_modules/pkg"),
+          "mutate staged package",
+        );
+        assert.equal(resolved, yield* fs.realPath(localStore));
+      }),
+    ),
   );
 });
 
