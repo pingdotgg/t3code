@@ -916,6 +916,73 @@ it.effect("a linked worktree reuses its index scan across clean-head probes", ()
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
+it.effect("a capture and its neighbor reuse the same capture config read", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const driver = yield* GitVcsDriver.makeVcsDriverShape();
+    const sandbox = yield* fs.makeTempDirectoryScoped({ prefix: "t3-capture-config-" });
+    const cwd = path.join(sandbox, "repo");
+    yield* fs.makeDirectory(cwd);
+    const { checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
+    const liveProcess = yield* VcsProcess.VcsProcess;
+    let configReads = 0;
+    const counting = yield* GitVcsDriver.makeVcsDriverShape().pipe(
+      Effect.provideService(VcsProcess.VcsProcess, {
+        run: (input) => {
+          if (input.args.includes("--get-regexp")) configReads += 1;
+          return liveProcess.run(input);
+        },
+      }),
+    );
+    yield* counting.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+    assert.strictEqual(configReads, 1);
+    // The config did not change, so the next capture reuses the read.
+    yield* counting.checkpoints.captureCheckpoint({
+      cwd,
+      checkpointRef: CheckpointRef.make("refs/t3/checkpoints/second"),
+    });
+    assert.strictEqual(configReads, 1);
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.effect("a missing checkpoint ref is resolved once for the copy probe and its check", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const driver = yield* GitVcsDriver.makeVcsDriverShape();
+    const sandbox = yield* fs.makeTempDirectoryScoped({ prefix: "t3-missing-ref-" });
+    const cwd = path.join(sandbox, "repo");
+    yield* fs.makeDirectory(cwd);
+    yield* makeCheckpointFixture(driver, cwd);
+    const liveProcess = yield* VcsProcess.VcsProcess;
+    let revParses = 0;
+    const counting = yield* GitVcsDriver.makeVcsDriverShape().pipe(
+      Effect.provideService(VcsProcess.VcsProcess, {
+        run: (input) => {
+          if (input.args.includes("rev-parse")) revParses += 1;
+          return liveProcess.run(input);
+        },
+      }),
+    );
+    const missing = CheckpointRef.make("refs/t3/checkpoints/missing");
+    const target = CheckpointRef.make("refs/t3/checkpoints/target");
+    assert.isFalse(
+      yield* counting.checkpoints.copyCheckpointRefIfUnchanged({
+        cwd,
+        fromCheckpointRef: missing,
+        toCheckpointRef: target,
+      }),
+    );
+    const afterCopy = revParses;
+    assert.isFalse(yield* counting.checkpoints.hasCheckpointRef({ cwd, checkpointRef: missing }));
+    assert.strictEqual(revParses, afterCopy);
+    // The marker is one-shot; a later check resolves the ref again.
+    assert.isFalse(yield* counting.checkpoints.hasCheckpointRef({ cwd, checkpointRef: missing }));
+    assert.strictEqual(revParses, afterCopy + 1);
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
 it.effect("checkpoint capture skips untracked nested repositories without a commit", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;

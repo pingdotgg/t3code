@@ -1,6 +1,7 @@
 import * as NodeBuffer from "node:buffer";
 
 import * as Arr from "effect/Array";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -1377,6 +1378,71 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       allowNonZeroExit: true,
     });
 
+  // A copy probe and the capture after it read the same config; key it by the file Git rewrites.
+  const CAPTURE_CONFIG_CACHE_TTL_MS = 60_000;
+  const CAPTURE_CONFIG_CACHE_CAPACITY = 256;
+  const captureConfigCache = new Map<
+    string,
+    { readonly result: ExecuteGitResult; readonly expiresAt: number }
+  >();
+  const readCaptureConfigCached = Effect.fnUntraced(function* (
+    cwd: string,
+    gitCommonDir: string | undefined,
+  ) {
+    const nowMs = yield* Clock.currentTimeMillis;
+    const env = yield* HostProcess.Environment;
+    const home = env.HOME ?? env.USERPROFILE;
+    const configFiles = [
+      gitCommonDir === undefined ? undefined : path.join(gitCommonDir, "config"),
+      env.GIT_CONFIG_GLOBAL ?? (home === undefined ? undefined : path.join(home, ".gitconfig")),
+      env.XDG_CONFIG_HOME === undefined
+        ? undefined
+        : path.join(env.XDG_CONFIG_HOME, "git", "config"),
+      env.GIT_CONFIG_SYSTEM,
+    ].filter((file): file is string => file !== undefined);
+    const configKey =
+      configFiles.length === 0
+        ? null
+        : (yield* Effect.forEach(
+            configFiles,
+            (file) =>
+              fileSystem.stat(file).pipe(
+                Effect.map((info) =>
+                  Option.isSome(info.mtime)
+                    ? `${file}:${info.mtime.value.getTime()}:${info.size}`
+                    : `${file}:unknown`,
+                ),
+                Effect.orElseSucceed(() => `${file}:missing`),
+              ),
+            { concurrency: "unbounded" },
+          )).join("|");
+    const cacheKey = configKey === null ? undefined : `${cwd}\0${configKey}`;
+    const cached = cacheKey === undefined ? undefined : captureConfigCache.get(cacheKey);
+    if (cached !== undefined && cached.expiresAt > nowMs) return cached.result;
+    const result = yield* readCaptureConfig(cwd);
+    if (cacheKey !== undefined) {
+      captureConfigCache.set(cacheKey, { result, expiresAt: nowMs + CAPTURE_CONFIG_CACHE_TTL_MS });
+      if (captureConfigCache.size > CAPTURE_CONFIG_CACHE_CAPACITY) {
+        const oldest = captureConfigCache.keys().next().value;
+        if (oldest !== undefined) captureConfigCache.delete(oldest);
+      }
+    }
+    return result;
+  });
+
+  // A copy probe that found its source ref missing saves the caller's existence check.
+  const ABSENT_CHECKPOINT_REF_TTL_MS = 10_000;
+  const ABSENT_CHECKPOINT_REF_CAPACITY = 256;
+  const absentCheckpointRefs = new Map<string, number>();
+  const checkpointRefKey = (cwd: string, ref: string) => `${cwd}\0${ref}`;
+  const rememberAbsentCheckpointRef = (cwd: string, ref: string, nowMs: number) => {
+    absentCheckpointRefs.set(checkpointRefKey(cwd, ref), nowMs + ABSENT_CHECKPOINT_REF_TTL_MS);
+    if (absentCheckpointRefs.size > ABSENT_CHECKPOINT_REF_CAPACITY) {
+      const oldest = absentCheckpointRefs.keys().next().value;
+      if (oldest !== undefined) absentCheckpointRefs.delete(oldest);
+    }
+  };
+
   // The working-tree root is never ignored. Probe a subdirectory without the trailing slash
   // Git adds to ".", which a blank or whitespace-only ignore line matches as an empty pattern.
   const isWorkspaceIgnored = Effect.fnUntraced(function* (cwd: string, prefix: string) {
@@ -1411,7 +1477,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       const { headMoves, config, workspaceIgnored } = yield* Effect.all(
         {
           headMoves: head === undefined ? Effect.succeed([]) : readHeadMoves(input.cwd),
-          config: readCaptureConfig(input.cwd),
+          config: readCaptureConfigCached(input.cwd, gitCommonDir),
           workspaceIgnored: isWorkspaceIgnored(input.cwd, prefix),
         },
         { concurrency: "unbounded" },
@@ -2337,10 +2403,16 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       },
     ),
 
-    hasCheckpointRef: (input) =>
-      resolveCheckpointCommit(input.cwd, input.checkpointRef).pipe(
-        Effect.map((commit) => commit !== null),
-      ),
+    hasCheckpointRef: Effect.fn("GitVcsDriver.checkpoints.hasCheckpointRef")(function* (input) {
+      const key = checkpointRefKey(input.cwd, input.checkpointRef);
+      const expiresAt = absentCheckpointRefs.get(key);
+      if (expiresAt !== undefined) {
+        absentCheckpointRefs.delete(key);
+        if (expiresAt > (yield* Clock.currentTimeMillis)) return false;
+      }
+      const commit = yield* resolveCheckpointCommit(input.cwd, input.checkpointRef);
+      return commit !== null;
+    }),
 
     copyCheckpointRef: Effect.fn("GitVcsDriver.checkpoints.copyCheckpointRef")(function* (input) {
       const commit = yield* resolveCheckpointCommit(input.cwd, input.fromCheckpointRef);
@@ -2383,7 +2455,19 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       });
       // Git before 2.31 echoes --path-format, and a path containing a newline spans lines.
       const lines = resolved.stdout.split("\n");
-      if (resolved.exitCode !== 0 || lines.length !== 7) return false;
+      if (resolved.exitCode !== 0) {
+        // A missing source ref is the common first-turn baseline; the caller's existence check
+        // would resolve the same ref again.
+        if (
+          /unknown revision|needed a single revision|bad revision|ambiguous argument/i.test(
+            resolved.stderr,
+          )
+        ) {
+          rememberAbsentCheckpointRef(input.cwd, from, yield* Clock.currentTimeMillis);
+        }
+        return false;
+      }
+      if (lines.length !== 7) return false;
       const [gitCommonDir = "", topLevel = "", prefix = "", commit = "", tree = "", head = ""] =
         lines;
       // A capture keeps no index for an ignored folder; one left from before must not be read.
@@ -2395,7 +2479,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           cwd: input.cwd,
         }),
         fingerprint: Effect.gen(function* () {
-          const config = yield* readCaptureConfig(input.cwd);
+          const config = yield* readCaptureConfigCached(input.cwd, gitCommonDir);
           return yield* captureIndexes.fingerprint({
             cwd: input.cwd,
             config: `${config.exitCode}\0${config.stdout}`,
