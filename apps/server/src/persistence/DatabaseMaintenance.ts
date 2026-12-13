@@ -735,7 +735,7 @@ const readVolume = Effect.fn("DatabaseMaintenance.readVolume")(function* (direct
   // power-of-two clusters. The largest power of two dividing its 512-byte sector
   // count bounds the cluster size from above. An inline directory can report zero.
   const sectors = Option.getOrElse(info.blocks, () => 0n);
-  const allocationSize =
+  const allocationBound =
     stats.type === EXT_SUPER_MAGIC && info.type === "Directory"
       ? Number(sectors & -sectors) * 512
       : stats.bsize;
@@ -743,8 +743,8 @@ const readVolume = Effect.fn("DatabaseMaintenance.readVolume")(function* (direct
     directory,
     dev: info.dev,
     type: stats.type,
-    allocationSize: allocationSize >= stats.bsize ? allocationSize : undefined,
-    blockSize: stats.bsize,
+    allocationSize: Math.max(allocationBound, stats.bsize),
+    singleBlock: allocationBound === stats.bsize,
     freeBytes: stats.bavail * stats.bsize,
   };
 });
@@ -778,20 +778,22 @@ export const checkReclaimSpace = Effect.fn("DatabaseMaintenance.checkReclaimSpac
     serverRuntimeStatePath === undefined
       ? undefined
       : yield* readVolume(path.dirname(serverRuntimeStatePath));
-  const lockBytes = lock?.allocationSize ?? lock?.blockSize ?? 0;
-  const withLock = (volume: typeof database, bytes: number) =>
-    volume.dev === lock?.dev ? (Math.ceil(bytes / lockBytes) + 1) * lockBytes : bytes;
-  // Only stage a WAL on local Linux filesystems when ordinary VACUUM will not fit.
-  // ext and tmpfs only. Copy-on-write filesystems can need another copy at checkpoint.
-  const ordinaryBytes = withLock(database, shared ? 2 * copyBytes : copyBytes);
+  const lockBytes = (volume: typeof database) =>
+    lock && volume.dev === lock.dev ? lock.allocationSize : 0;
+  const copy = ({ allocationSize }: typeof database) =>
+    Math.ceil(copyBytes / allocationSize) * allocationSize;
+  // Copy-on-write filesystems can need another copy at checkpoint. On ext,
+  // a directory with an even block count cannot rule out bigalloc, so keep
+  // ordinary VACUUM unless single-block allocation is certain.
+  const ordinaryBytes = copy(database) * (shared ? 2 : 1) + lockBytes(database);
   let neededBytes = ordinaryBytes;
   if (
     shared &&
     database.freeBytes < ordinaryBytes &&
     (yield* HostProcess.Platform) === "linux" &&
     [EXT_SUPER_MAGIC, 0x01021994].includes(database.type) &&
-    database.allocationSize !== undefined &&
-    (!lock || lock.allocationSize !== undefined)
+    database.singleBlock &&
+    (!lock || lock.singleBlock)
   ) {
     // A single-file bind mount can put the database on a different filesystem.
     const file = yield* readVolume(resolvedPath);
@@ -807,8 +809,10 @@ export const checkReclaimSpace = Effect.fn("DatabaseMaintenance.checkReclaimSpac
       const unit = database.allocationSize;
       const directoryBytes = database.type === EXT_SUPER_MAGIC ? unit : 0;
       const stagedBytes = repairWalSpace(liveBytes, pageSize, unit) + directoryBytes;
-      const roundedCopy = Math.ceil(copyBytes / unit) * unit;
-      neededBytes = Math.min(ordinaryBytes, withLock(database, Math.max(roundedCopy, stagedBytes)));
+      neededBytes = Math.min(
+        ordinaryBytes,
+        Math.max(copy(database), stagedBytes) + lockBytes(database),
+      );
     }
   }
   const check = ({ directory, freeBytes }: typeof database, required: number) =>
@@ -823,9 +827,9 @@ export const checkReclaimSpace = Effect.fn("DatabaseMaintenance.checkReclaimSpac
         )
       : Effect.void;
   yield* check(database, neededBytes);
-  if (!shared) yield* check(temp, withLock(temp, copyBytes));
+  if (!shared) yield* check(temp, copy(temp) + lockBytes(temp));
   if (lock && lock.dev !== database.dev && lock.dev !== temp.dev) {
-    yield* check(lock, lockBytes);
+    yield* check(lock, lock.allocationSize);
   }
   return neededBytes < ordinaryBytes;
 });
