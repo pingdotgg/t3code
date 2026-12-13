@@ -2366,9 +2366,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const primaryActionEnvironmentUnavailable =
     environmentUnavailable !== null ||
     (!activePendingProgress && (noProviderAvailable || projectSelectionRequired));
+  const startDictation = useStableCallback(() => {
+    if (composerTrigger) dismissComposerTrigger(composerTrigger);
+    return speechInput.start();
+  });
   const dictationShortcutLabel = useDictationShortcut({
     keybindings,
-    speech: speechInput,
+    speech: { ...speechInput, start: startDictation },
     disabled: dictationDisabled,
     terminalOpen,
     modelPickerOpen: isComposerModelPickerOpen,
@@ -2422,7 +2426,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           state={speechInput.state}
           download={speechDownload}
           disabled={dictationDisabled}
-          onStart={() => void speechInput.start()}
+          onStart={() => void startDictation()}
           onCancel={() => speechInput.cancel()}
           onCancelDownload={() => void speechInput.setup.cancelDownload()}
           onSkipPostProcessing={() => speechInput.skipPostProcessing()}
@@ -2433,7 +2437,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           state={speechInput.state}
           shortcutLabel={dictationShortcutLabel}
           disabled={dictationDisabled || speechInput.busyElsewhere}
-          onStart={() => void speechInput.start()}
+          onStart={() => void startDictation()}
           onPrewarm={speechInput.prewarm}
           onStop={() => void speechInput.stop()}
           onCancel={() => speechInput.cancel()}
