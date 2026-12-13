@@ -198,9 +198,7 @@ export function ProjectRepositoriesSection(props: {
             icon="plus"
             title={m(msg`Add ${{ name: folder.name }}`)}
             subtitle={m(msg`Listed in the workspace file · ${{ path: folder.path }}`)}
-            {...(inert
-              ? { tint: theme.tertiary }
-              : { tint: theme.primary, onPress: () => add(folder) })}
+            {...(inert ? { tint: theme.tertiary } : { onPress: () => add(folder) })}
           />
         )),
       ]}
