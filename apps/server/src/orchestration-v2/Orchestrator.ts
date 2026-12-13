@@ -4011,7 +4011,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         left.afterRunOrdinal - right.afterRunOrdinal || left.item.ordinal - right.item.ordinal,
     );
     for (const { run, message, steer, afterRunOrdinal } of placed) {
-      yield* dispatchWithReceiptEffect({
+      const followUp = {
         type: "message.dispatch",
         commandId: CommandId.make(`command:unread-steer:${run.id}:${message.id}`),
         threadId,
@@ -4036,7 +4036,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : { scheduledTaskId: message.scheduledTaskId }),
         ...(message.senderThreadId === undefined ? {} : { senderThreadId: message.senderThreadId }),
         ...(message.linkedSender === undefined ? {} : { linkedSender: message.linkedSender }),
-      }).pipe(
+      } as const;
+      yield* dispatchWithReceiptEffect(followUp).pipe(
+        // Older servers recorded planning failures permanently. Only a confirmed
+        // rejection may switch IDs, and recovery must reuse the same retry ID.
+        Effect.catchTags({
+          OrchestratorCommandPreviouslyRejectedError: () =>
+            dispatchWithReceiptEffect({
+              ...followUp,
+              commandId: CommandId.make(`command:unread-steer-retry:${run.id}:${message.id}`),
+            }),
+        }),
+        Effect.retry({ times: 1, while: (cause) => cause._tag === "OrchestratorProjectionError" }),
         Effect.catchCause((cause) =>
           Effect.logWarning("Failed to requeue an unread steer", {
             threadId,
@@ -8277,11 +8288,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       projection = applyToProjection(projection, event);
     }
 
-    // A run the thread queues for itself continues the task of the run that sent it.
+    // Ordinary steers follow their target. A delegated wake belongs to the task that
+    // spawned the work, which delegatedTaskRuns traces through its delivery message.
+    const taskSourceRunId =
+      command.restartContinuationOfRunId ??
+      (command.delegatedCompletion === undefined ? command.steerFollowUpOfRunId : undefined);
     const continuedTaskId = projection.runs.find((run) =>
-      command.restartContinuationOfRunId === undefined
+      taskSourceRunId === undefined
         ? command.senderThreadId === command.threadId && isActiveRun(run)
-        : run.id === command.restartContinuationOfRunId,
+        : run.id === taskSourceRunId,
     )?.delegatedTaskId;
 
     if (projection.thread.settledOverride !== null) {
@@ -18606,6 +18621,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               maxRuntimeMode,
               organization,
             });
+          }
+          // The steer was already accepted. Its pending message drives recovery until
+          // a follow-up commits, so a failed plan must not consume its command ID.
+          if (command.type === "message.dispatch" && command.steerFollowUpOfRunId !== undefined) {
+            return yield* cause;
           }
           const rejectedAt = yield* DateTime.now;
           const receipt = yield* eventSink

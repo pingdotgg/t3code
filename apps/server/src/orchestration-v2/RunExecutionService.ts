@@ -2337,11 +2337,10 @@ export const layer: Layer.Layer<
                               ).pipe(Effect.as(false)),
                             ),
                             Effect.map((interrupted) => {
-                              // Commit held usage with the failure, but leave the turn running
-                              // so the next start retries the failed interrupt.
-                              if (!interrupted) return pendingTurn ?? null;
-                              // A terminal snapshot cached before a failed write still needs replay.
+                              // Replay even a snapshot that superseded held counters before its
+                              // write failed. A failed interrupt must leave a live turn retryable.
                               if (
+                                !interrupted ||
                                 rootProviderTurn === null ||
                                 isTerminalProviderTurnStatus(rootProviderTurn.status)
                               ) {

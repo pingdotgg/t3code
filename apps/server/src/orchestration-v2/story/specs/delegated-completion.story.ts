@@ -13,13 +13,22 @@ describe("Spec: Delegated Completion Delivery", () => {
       Story.when(Thread.delegate(parent, "review diff", { as: child, completionWake: "always" })),
       Story.turnStarts(child),
       Story.emit(Provider.turnCompleted(parent)),
+      Story.emit(Provider.assistantMessage(child, "DIFF_REVIEWED")),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.turnStarts(parent, /DIFF_REVIEWED/),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.when(Thread.send(child, "review the follow-up")),
+      Story.turnStarts(child, "review the follow-up"),
       Story.when(Thread.steer(child, "check the tests too")),
       Story.call(Provider.steerTurn, { threadId: child }),
       Story.succeed(Provider.steerTurn),
       Story.emit(Provider.steerUpdated(child, { status: "pending" })),
       Story.emit(Provider.turnCompleted(child)),
       Story.turnStarts(child, "check the tests too"),
-      Story.projection(parent, (p) => assert.isNull(p.subagents[0]?.result)),
+      Story.projection(parent, (p) => {
+        assert.lengthOf(p.subagents, 2);
+        assert.isNull(p.subagents[1]?.result);
+      }),
       Story.emit(Provider.assistantMessage(child, "TESTS_REVIEWED")),
       Story.emit(Provider.turnCompleted(child)),
       Story.turnStarts(parent, /TESTS_REVIEWED/),
