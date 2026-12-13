@@ -500,8 +500,10 @@ describe("model mention chips", () => {
 
   it.each([
     ["Ask model:codex/gpt-6.1 now", [chip]],
+    ["请用（model:codex/gpt-6.1）、‘model:codex/gpt-6.1’", [chip, chip]],
     // Still being typed: `gpt-6` must not chip on the way to `gpt-6.1`.
     ["Ask model:codex/gpt-6.1", []],
+    ["Ask model:codex/gpt-6.1.", []],
     ["`（model:codex/gpt-6.1）` and ``（model:codex/gpt-6.1）``", []],
   ])("chips only confirmed model references outside code: %s", (value, expected) => {
     const doc = ProseMirrorNode.fromJSON(

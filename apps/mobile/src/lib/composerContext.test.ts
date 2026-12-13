@@ -191,13 +191,11 @@ describe("mobile composer context", () => {
   });
 
   it("chips CJK-bounded models outside inline code while keeping backtick-wrapped references literal", () => {
-    const known = new Set(["model:codex/gpt-5.4"]);
-    expect(collectComposerModelTokens("`（model:codex/gpt-5.4）`", known)).toEqual([]);
-    expect(
-      collectComposerModelTokens("`（model:codex/gpt-5.4）` 和（model:codex/gpt-5.4）", known).map(
-        (token) => ({ source: token.source, start: token.start }),
-      ),
-    ).toEqual([{ source: "model:codex/gpt-5.4", start: 26 }]);
+    const source = "model:codex/gpt-5.4";
+    const text = "`（model:codex/gpt-5.4）` 和（model:codex/gpt-5.4）";
+    expect(collectComposerModelTokens(text, new Set([source]))).toMatchObject([
+      { source, start: text.lastIndexOf(source) },
+    ]);
   });
 
   it("removes deleted payloads but keeps the screenshot linked to a remaining annotation", () => {

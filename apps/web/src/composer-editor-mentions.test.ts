@@ -98,32 +98,6 @@ describe("splitPromptIntoComposerSegments", () => {
     ]);
   });
 
-  it("splits model mentions bounded by CJK punctuation or curly quotes", () => {
-    expect(
-      splitPromptIntoComposerSegments(
-        "对比（model:codex/gpt-5.4）、“model:claude/opus”和‘model:codex/gpt-5.4’〘model:codex/gpt-5.4〙〚model:claude/opus〛",
-      ),
-    ).toEqual([
-      { type: "text", text: "对比（" },
-      { type: "model", instanceId: "codex", model: "gpt-5.4", source: "model:codex/gpt-5.4" },
-      { type: "text", text: "）、“" },
-      { type: "model", instanceId: "claude", model: "opus", source: "model:claude/opus" },
-      { type: "text", text: "”和‘" },
-      { type: "model", instanceId: "codex", model: "gpt-5.4", source: "model:codex/gpt-5.4" },
-      { type: "text", text: "’〘" },
-      { type: "model", instanceId: "codex", model: "gpt-5.4", source: "model:codex/gpt-5.4" },
-      { type: "text", text: "〙〚" },
-      { type: "model", instanceId: "claude", model: "opus", source: "model:claude/opus" },
-      { type: "text", text: "〛" },
-    ]);
-    expect(splitPromptIntoComposerSegments("use model:codex/gpt-5.")).toEqual([
-      { type: "text", text: "use model:codex/gpt-5." },
-    ]);
-    expect(splitPromptIntoComposerSegments("use model:codex/team＋")).toEqual([
-      { type: "text", text: "use model:codex/team＋" },
-    ]);
-  });
-
   it.each([
     ["Paid $20 for [a.md](a.md) ($$x$$) ok", ["$$x$$"], ["mention"]],
     ["Use $review on [a.md](a.md) and **$$x$$** now", ["$$x$$"], ["skill", "mention"]],

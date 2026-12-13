@@ -124,45 +124,20 @@ describe("collectComposerModelMentions", () => {
   });
 
   it("prefers exact configured custom model slugs containing punctuation before prose fallback", () => {
-    const known = new Set([
-      "codex/team",
-      "codex/team：preview",
-      "codex/beta’",
-      "codex/：preview",
-      "claude/opus",
-    ]);
-    const isKnownModel = (instanceId: string, model: string) => known.has(`${instanceId}/${model}`);
-    expect(
-      collectComposerModelMentions(
-        "对比（model:codex/team：preview）、model:codex/beta’ model:codex/team：preview… model:codex/：preview ",
-        { isKnownModel },
-      ).map(({ instanceId, model }) => `${instanceId}/${model}`),
-    ).toEqual(["codex/team：preview", "codex/beta’", "codex/team：preview", "codex/：preview"]);
-    expect(
-      collectComposerModelMentions("请用 model:codex/team：解释一下", { isKnownModel }).map(
-        ({ instanceId, model }) => `${instanceId}/${model}`,
-      ),
-    ).toEqual(["codex/team"]);
-    expect(
-      collectComposerModelMentionCandidates(
-        "model:codex/team：preview model:codex/beta’ model:codex/：preview ",
-      ),
-    ).toEqual(
-      expect.arrayContaining([
-        "model:codex/team",
-        "model:codex/team：preview",
-        "model:codex/beta’",
-        "model:codex/：preview",
-      ]),
-    );
-    const linkRegex = new RegExp(
-      composerModelMentionLinkPattern([
-        "model:codex/team",
-        "model:codex/team：preview",
-        "model:codex/beta’",
-      ])!,
-      "u",
-    );
+    const slugs = ["team", "team：preview", "beta’", "：preview"];
+    const sources = slugs.map((slug) => `model:codex/${slug}`);
+    const matches = (input: string, known = slugs) =>
+      collectComposerModelMentions(input, {
+        isKnownModel: (instanceId, model) => instanceId === "codex" && known.includes(model),
+      }).map(({ model }) => model);
+
+    const text =
+      "对比（model:codex/team：preview）、model:codex/beta’ model:codex/team：preview… model:codex/：preview ";
+    expect(matches(text)).toEqual(["team：preview", "beta’", "team：preview", "：preview"]);
+    expect(matches("请用 model:codex/team：解释一下")).toEqual(["team"]);
+    expect(collectComposerModelMentionCandidates(text)).toEqual(expect.arrayContaining(sources));
+
+    const linkRegex = new RegExp(composerModelMentionLinkPattern(sources)!, "u");
     expect(linkRegex.exec("请用（model:codex/team：preview）")?.[0]).toBe(
       "model:codex/team：preview",
     );
@@ -170,30 +145,16 @@ describe("collectComposerModelMentions", () => {
     expect(linkRegex.test("model:codex/team’éclair")).toBe(false);
     expect(linkRegex.exec("‘model:codex/team’继续")?.[0]).toBe("model:codex/team");
     expect(linkRegex.exec("model:codex/team’。")?.[0]).toBe("model:codex/team");
-    const withEllipsisId = (instanceId: string, model: string) =>
-      instanceId === "codex" &&
-      (model === "team" || model === "team：preview" || model === "team：preview…");
-    expect(
-      collectComposerModelMentions("model:codex/team：preview……", {
-        isKnownModel: withEllipsisId,
-      }).map(({ instanceId, model }) => `${instanceId}/${model}`),
-    ).toEqual(["codex/team：preview…"]);
-    expect(collectComposerModelMentionCandidates("model:codex/team：preview……")).toContain(
-      "model:codex/team：preview…",
-    );
 
     for (const [slug, suffix] of [
+      ["team：preview…", "…"],
       ["team：" + "preview".repeat(40), " "],
       ["a：".repeat(20) + "b", "：解释"],
       ["team：model:v1", " "],
     ] as const) {
-      const text = `model:codex/${slug}${suffix}`;
-      expect(
-        collectComposerModelMentions(text, {
-          isKnownModel: (instanceId, model) => instanceId === "codex" && model === slug,
-        }).map(({ model }) => model),
-      ).toEqual([slug]);
-      expect(collectComposerModelMentionCandidates(text)).toContain(`model:codex/${slug}`);
+      const input = `model:codex/${slug}${suffix}`;
+      expect(matches(input, [...slugs, slug])).toEqual([slug]);
+      expect(collectComposerModelMentionCandidates(input)).toContain(`model:codex/${slug}`);
     }
   });
 });

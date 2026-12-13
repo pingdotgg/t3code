@@ -118,19 +118,27 @@ describe("resolveQueuedEditPayload", () => {
 });
 
 describe("beginQueuedRunEdit", () => {
-  it("silently drops an untouched edit when its run starts", () => {
+  it.each([
+    ["original", "original"],
+    ["model:codex/team：preview", "model:codex/team：preview "],
+    ["model:codex/beta’", "model:codex/beta’ "],
+    ["（model:codex/gpt-5.4）", "（model:codex/gpt-5.4）"],
+  ])("restores %s and drops the untouched edit when its run starts", (originalText, expected) => {
     const threadKey = "env-exit:thread-untouched";
-    const runId = RunId.make("run-1");
+    const message = { ...edit([]), originalText };
+    const { runId } = message;
+    const draftKey = queuedEditDraftKey(threadKey, runId);
     const runs = Atom.make<ReadonlyArray<{ readonly id: RunId; readonly status: string }> | null>([
       { id: runId, status: "queued" },
     ]);
-    beginQueuedRunEdit(threadKey, edit([]), runs);
+    beginQueuedRunEdit(threadKey, message, runs);
+    expect(getComposerDraftSnapshot(draftKey).text).toBe(expected);
 
     appAtomRegistry.set(runs, [{ id: runId, status: "running" }]);
 
     expect(getQueuedRunEdit(threadKey)).toBeNull();
     expect(getComposerDraftSnapshot(threadKey).text).toBe("");
-    expect(getComposerDraftSnapshot(queuedEditDraftKey(threadKey, runId)).text).toBe("");
+    expect(getComposerDraftSnapshot(draftKey).text).toBe("");
     expect(appAtomRegistry.get(threadComposerErrorsAtom)[threadKey]?.message).toBeUndefined();
   });
 
@@ -172,24 +180,5 @@ describe("beginQueuedRunEdit", () => {
     expect(appAtomRegistry.get(threadComposerErrorsAtom)[threadKey]?.message).toBe(
       "That message already started, so the edit was discarded.",
     );
-  });
-
-  it("restores a trailing space for bare custom model mentions without adding one after closing punctuation", () => {
-    for (const [index, [originalText, expected]] of (
-      [
-        ["model:codex/team：preview", "model:codex/team：preview "],
-        ["model:codex/beta’", "model:codex/beta’ "],
-        ["（model:codex/gpt-5.4）", "（model:codex/gpt-5.4）"],
-      ] as const
-    ).entries()) {
-      const threadKey = `env-exit:thread-model-restore-${index}`;
-      const runId = RunId.make(`run-restore-${index}`);
-      const runs = Atom.make<ReadonlyArray<{ readonly id: RunId; readonly status: string }> | null>(
-        [{ id: runId, status: "queued" }],
-      );
-      beginQueuedRunEdit(threadKey, { ...edit([]), runId, originalText }, runs);
-      expect(getComposerDraftSnapshot(queuedEditDraftKey(threadKey, runId)).text).toBe(expected);
-      appAtomRegistry.set(runs, [{ id: runId, status: "running" }]);
-    }
   });
 });
