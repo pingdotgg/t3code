@@ -442,11 +442,16 @@ private constructor(
     palette: AndroidNavigationChrome.Palette,
     label: String,
   ): View {
+    val subtitle = leadingSubtitle
     val row = LinearLayout(context).apply {
       tag = CUSTOM_TITLE_TAG
       orientation = LinearLayout.HORIZONTAL
       gravity = Gravity.CENTER_VERTICAL
-      contentDescription = leadingSubtitle?.let { "$label, $it" } ?: "$label, switch list"
+      contentDescription = when (subtitle) {
+        null -> "$label, switch list"
+        "" -> label
+        else -> "$label, $subtitle"
+      }
       setPadding(0, dp(context, 6f), dp(context, 8f), dp(context, 6f))
       setOnClickListener { anchor ->
         val popup = PopupMenu(anchor.context, anchor, Gravity.START)
@@ -474,7 +479,6 @@ private constructor(
       maxLines = 1
       ellipsize = TextUtils.TruncateAt.END
     }
-    val subtitle = leadingSubtitle
     if (subtitle.isNullOrEmpty()) {
       row.addView(text)
     } else {
@@ -493,7 +497,10 @@ private constructor(
           },
         )
       }
-      row.addView(titles, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+      row.addView(
+        titles,
+        LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+      )
     }
     val chevronId = context.resources.getIdentifier("ic_t3_chevron_down", "drawable", context.packageName)
     if (chevronId != 0) {

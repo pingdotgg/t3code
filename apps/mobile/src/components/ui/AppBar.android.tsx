@@ -12,6 +12,7 @@ import { InspectorCloseContext } from "../../features/layout/inspector-bar-store
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import { AndroidHeaderIconButton, AndroidScreenHeader } from "./AndroidScreenHeader.android";
 import { AndroidAnchoredMenu } from "./AndroidAnchoredMenu.android";
+import { SymbolView } from "./AppSymbol";
 import { AppText } from "./AppText";
 import { ScreenHeaderButton } from "./ScreenHeaderButton.android";
 import { Button } from "./Button";
@@ -161,9 +162,12 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
       actions={menuActionsFromAppBarItems(titleMenu)}
       onPressAction={({ nativeEvent }) => selectMenuItem(titleMenu, nativeEvent.event)}
     >
-      <AppText textRole="title" numberOfLines={1} className="text-header-foreground">
-        {props.title}
-      </AppText>
+      <View className="flex-row items-center gap-1.5">
+        <AppText textRole="title" numberOfLines={1} className="shrink text-header-foreground">
+          {props.title}
+        </AppText>
+        <SymbolView name="chevron.down" size={12} tintColorClassName="accent-icon-muted" />
+      </View>
       {props.subtitle ? (
         <AppText
           textRole="label"

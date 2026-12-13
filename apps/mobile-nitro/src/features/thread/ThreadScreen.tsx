@@ -111,6 +111,7 @@ import {
 import { environmentPresentations } from "../../state/environments.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
 import { notifyClipboardWriteStart, subscribeClipboardWriteStart } from "../../platform/native.ts";
+import { useIOSChromePosture } from "../../ui/chromePosture.ts";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
@@ -390,6 +391,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const theme = useTheme();
   const insets = useSafeArea("bottom");
   const contentSides = useThreadContentInsets();
+  const posture = useIOSChromePosture();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const routeParams = useRoute().params as DetailRoutes["Thread"];
   const inspectorPreview = props?.inspectorPreview;
@@ -1558,7 +1560,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         ? `${projectTitle} · ${environmentLabel}`
         : projectTitle);
   const header =
-    titleMenu && Platform.OS === "ios"
+    titleMenu && Platform.OS === "ios" && !posture.startsWith("duo")
       ? iosThreadMenuTitle(
           title,
           subtitle,

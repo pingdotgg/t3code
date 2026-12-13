@@ -21,7 +21,7 @@ import {
   type EnvironmentThreadShell,
 } from "./models.ts";
 import { createInboxReturnTracker } from "./threadInbox.ts";
-import { limitRecoveryOwnsSnooze } from "./threadExecution.ts";
+import { threadLimitRecoveryOwnsSnooze } from "./threadExecution.ts";
 import { threadHandoffClosesComposer } from "./peerLinks.ts";
 import {
   createMemoizedSettledThreadSorter,
@@ -163,15 +163,7 @@ export function threadTitleActions(thread: EnvironmentThreadShell, now: string) 
 
   if (effectiveSnoozed(thread, { now })) {
     // The usage-limit card wakes its own snooze by updating the recovery schedule.
-    if (
-      limitRecoveryOwnsSnooze({
-        runId: thread.latestRun?.runId,
-        resetAt: thread.limitRecovery?.resetAt,
-        recovery: thread.limitRecovery,
-        snoozedUntil: thread.snoozedUntil,
-      })
-    )
-      return null;
+    if (threadLimitRecoveryOwnsSnooze(thread)) return null;
     return { primary: "unsnooze", secondary: null } as const;
   }
   return {
