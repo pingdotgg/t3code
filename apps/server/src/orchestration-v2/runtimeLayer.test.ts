@@ -3521,6 +3521,176 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
+  it.effect("does not restore a dismissed pull request through replacement sync", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const maintenance = yield* ProjectionReplay.ProjectionReplay;
+      const threadId = ThreadId.make("dismissed-pr-replacement-sync");
+      const projectId = ProjectId.make("dismissed-pr-replacement-project");
+      const workspaceRoot = "/workspace/dismissed-pr-replacement";
+      const branch = "feature/dismissed-pr-replacement";
+      yield* seedProject({
+        projectId,
+        title: "Dismissed PR replacement",
+        workspaceRoot,
+        defaultModelSelection: null,
+        createdAt: "2026-09-17T00:00:00.000Z",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("dismissed-pr-replacement-create"),
+        threadId,
+        projectId,
+        title: "Dismissed PR replacement",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch,
+        worktreePath: null,
+      });
+      const key = { host: "GitHub.com", repository: "Pingdotgg/T3code" };
+      const dismissed = {
+        projectId,
+        repository: "pingdotgg/t3code",
+        number: 1,
+        url: "https://github.com/pingdotgg/t3code/pull/1",
+      };
+      yield* orchestrator.dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make("dismissed-pr-replacement-link"),
+        threadId,
+        linkedPullRequest: dismissed,
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make("dismissed-pr-replacement-unlink"),
+        threadId,
+        linkedPullRequest: null,
+      });
+      assert.deepEqual(
+        (yield* orchestrator.getThreadProjection(threadId)).thread.dismissedPullRequests?.map(
+          ({ number }) => number,
+        ),
+        [dismissed.number],
+      );
+      const previous = {
+        projectId,
+        repository: "pingdotgg/t3code",
+        number: 2,
+        url: "https://github.com/pingdotgg/t3code/pull/2",
+      };
+      yield* orchestrator.dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make("dismissed-pr-replacement-previous"),
+        threadId,
+        linkedPullRequest: previous,
+      });
+      const snapshot = yield* orchestrator.getShellSnapshot();
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.sync",
+        commandId: CommandId.make("dismissed-pr-replacement-sync"),
+        threadId,
+        projectId,
+        snapshotSequence: snapshot.snapshotSequence,
+        expected: {
+          workspaceRoot,
+          branch,
+          worktreePath: null,
+          linkedPullRequest: previous,
+          branchPullRequest: null,
+        },
+        branchPullRequest: dismissed,
+        linkedPullRequest: dismissed,
+      });
+      const projection = yield* orchestrator.getThreadProjection(threadId);
+      assert.deepEqual(projection.thread.linkedPullRequest, previous);
+      assert.deepEqual(
+        projection.thread.pullRequests?.map(({ number }) => number),
+        [previous.number],
+      );
+      assert.isNull(projection.thread.branchPullRequest);
+      assert.isTrue((yield* maintenance.rebuild).valid);
+      const rebuilt = yield* orchestrator.getThreadProjection(threadId);
+      assert.deepEqual(rebuilt.thread.linkedPullRequest, previous);
+      assert.deepEqual(rebuilt.thread.pullRequests, projection.thread.pullRequests);
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.link",
+        commandId: CommandId.make("dismissed-pr-replacement-rediscover"),
+        threadId,
+        ...key,
+        number: dismissed.number,
+        url: dismissed.url,
+        source: "created",
+        discovered: true,
+      });
+      assert.deepEqual(
+        (yield* orchestrator.getThreadProjection(threadId)).thread.pullRequests?.map(
+          ({ number }) => number,
+        ),
+        [previous.number],
+      );
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.link",
+        commandId: CommandId.make("dismissed-pr-replacement-relink"),
+        threadId,
+        ...key,
+        number: dismissed.number,
+        url: dismissed.url,
+        source: "manual",
+      });
+      assert.deepEqual(
+        (yield* orchestrator.getThreadProjection(threadId)).thread.pullRequests?.map(
+          ({ number }) => number,
+        ),
+        [previous.number, dismissed.number],
+      );
+      for (const pr of [dismissed, previous]) {
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request.unlink",
+          commandId: CommandId.make(`dismiss-again-${pr.number}`),
+          threadId,
+          ...key,
+          number: pr.number,
+        });
+      }
+      yield* orchestrator.dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make("old-client-detected-dismissed"),
+        threadId,
+        linkedPullRequest: dismissed,
+      });
+      assert.isNull((yield* orchestrator.getThreadProjection(threadId)).thread.linkedPullRequest);
+      yield* orchestrator.dispatch({
+        type: "thread.metadata.update",
+        restoreDismissedPullRequest: true,
+        commandId: CommandId.make("restore-through-metadata"),
+        threadId,
+        linkedPullRequest: dismissed,
+      });
+      assert.deepEqual(
+        (yield* orchestrator.getThreadProjection(threadId)).thread.dismissedPullRequests?.map(
+          ({ number }) => number,
+        ),
+        [previous.number],
+      );
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.watch",
+        commandId: CommandId.make("restore-through-watch"),
+        threadId,
+        ...key,
+        number: previous.number,
+        watching: true,
+        link: { url: previous.url, source: "manual" },
+      });
+      assert.deepEqual(
+        (yield* orchestrator.getThreadProjection(threadId)).thread.dismissedPullRequests,
+        [],
+      );
+    }),
+  );
+
   it.effect.each([
     ["completed", "shell", false],
     ["cancelled", "shell", false],
