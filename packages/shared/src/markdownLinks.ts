@@ -493,7 +493,10 @@ export function parseMarkdownSandboxFileLink(href: string): FilePathPosition | n
   // A sandbox URI names a local file on the thread host, never a network share.
   if (
     !/^(?:\/|[A-Za-z]:[\\/])/.test(path) ||
-    path.length < 2 || isNetworkPath(path) || path.includes("\0") || /[\t\r\n]/.test(path)
+    path.length < 2 ||
+    isNetworkPath(path) ||
+    path.includes("\0") ||
+    /[\t\r\n]/.test(path)
   ) {
     return null;
   }
