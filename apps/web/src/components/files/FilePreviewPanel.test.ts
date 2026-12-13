@@ -183,6 +183,19 @@ describe("document preview contents", () => {
     }
   });
 
+  it("decodes ISO-8859 RTF text from document and font code pages", () => {
+    for (const [source, text] of [
+      [String.raw`{\rtf1\ansi\ansicpg28595 \'bf\'e0\'d8}`, "При"],
+      [String.raw`{\rtf1\ansi{\fonttbl{\f0\cpg28595 I;}}\f0 \'bf\'e0\'d8}`, "При"],
+      [String.raw`{\rtf1\ansi\ansicpg28592 \'e8}`, "č"],
+      [String.raw`{\rtf1\ansi{\fonttbl{\f0\cpg28592 I;}}\f0 \'e8}`, "č"],
+    ] as const) {
+      const result = openRtf(bytes(source));
+      if (result.type !== "document") throw new Error("Expected document");
+      expect(result.pages[0]!.html).toBe(`<p data-rtf-whitespace>${text}</p>`);
+    }
+  });
+
   it("keeps a UTF-8 U+FEFF that starts a formatted run", () => {
     for (const source of [
       String.raw`{\rtf1\ansi\ansicpg65001 A{\b \'ef\'bb\'bfB}}`,
