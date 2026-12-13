@@ -46,6 +46,7 @@ import {
   subscribeDynamicWithInput,
   subscriptionRetryDelay,
 } from "../rpc/client.ts";
+import type { RpcSession } from "../rpc/session.ts";
 import { parseThreadKey, threadKey } from "./entities.ts";
 import {
   applyOrchestrationV2ProjectionEvent,
@@ -81,6 +82,11 @@ import {
 } from "./threadState.ts";
 
 const THREAD_SUBSCRIPTION_RETRY_DELAY = "250 millis";
+/**
+ * Maximum wait for a thread subscription's completion marker before resubscribing. Bounds stalls
+ * where the socket's ping/pong stays alive while `subscribeThread` hangs.
+ */
+const THREAD_SYNC_COMPLETION_TIMEOUT = "30 seconds";
 const MAX_TEXT_DELTA_RESYNCS = 2;
 
 function statusWithoutLiveData(
@@ -919,10 +925,14 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   // A new attempt drops the previous attempt's held and late items (unapplied, so its cursor
   // replays them). Both run under applyLock: each batch lands wholly before or after an attempt.
   let attempt: unknown;
+  let attemptGeneration = 0;
   let catchUp: OrchestrationV2ThreadStreamItem[] = [];
+  // Only a completion marker resets this, so a stream that sends items but never completes backs off.
+  let completionRetries = 0;
   const startAttempt = applyLock.withPermits(1)(
     Effect.sync(() => {
       attempt = undefined;
+      attemptGeneration += 1;
       catchUp = [];
     }),
   );
@@ -971,7 +981,10 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           }
           events = [];
           yield* applyItemLocked(item);
-          if (item.kind === "synchronized") live = true;
+          if (item.kind === "synchronized") {
+            live = true;
+            completionRetries = 0;
+          }
         }
         if (!resyncing) {
           resyncing = yield* applyEventsLocked(events, live);
@@ -1515,6 +1528,52 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     defectRetries += 1;
     return setStreamError(THREAD_SYNC_ERROR).pipe(Effect.andThen(Effect.sleep(retryDelay)));
   });
+  // An attempt that never sends its completion marker would hold "synchronizing" while the socket
+  // stays healthy. Drop it and resubscribe only this thread, unless a newer attempt or session took over.
+  const threadScope = yield* Scope.Scope;
+  const isCurrentSession = (session: RpcSession) =>
+    SubscriptionRef.get(supervisor.session).pipe(
+      Effect.map((current) => Option.getOrNull(current) === session),
+    );
+  const recoverIncompleteAttempt = Effect.fnUntraced(function* (
+    session: RpcSession,
+    generation: number,
+  ) {
+    const dropped = yield* applyLock.withPermits(1)(
+      Effect.gen(function* () {
+        if (
+          generation !== attemptGeneration ||
+          attempt === undefined ||
+          !(yield* Ref.get(awaitingCompletion)) ||
+          !(yield* isCurrentSession(session))
+        ) {
+          return false;
+        }
+        attempt = undefined;
+        catchUp = [];
+        yield* setStreamError(THREAD_SYNC_ERROR);
+        return true;
+      }),
+    );
+    if (!dropped) return;
+    yield* Effect.sleep(
+      subscriptionRetryDelay(THREAD_SUBSCRIPTION_RETRY_DELAY, completionRetries++),
+    );
+    if (generation === attemptGeneration && (yield* isCurrentSession(session))) {
+      yield* Queue.offer(resubscribes, undefined);
+    }
+  });
+  let completionWatchdog: Fiber.Fiber<void> | undefined;
+  const armCompletionWatchdog = Effect.fnUntraced(function* (
+    session: RpcSession,
+    generation: number,
+  ) {
+    if (completionWatchdog !== undefined) yield* Fiber.interrupt(completionWatchdog);
+    completionWatchdog = yield* Effect.sleep(THREAD_SYNC_COMPLETION_TIMEOUT).pipe(
+      Effect.andThen(recoverIncompleteAttempt(session, generation)),
+      Effect.forkIn(threadScope),
+    );
+  });
   const followThread = (): Effect.Effect<
     void,
     never,
@@ -1611,7 +1670,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           }
         }
 
-        return yield* applyLock.withPermits(1)(
+        const [input, generation] = yield* applyLock.withPermits(1)(
           Effect.gen(function* () {
             const latest = yield* SubscriptionRef.get(state);
             const sequence = yield* SubscriptionRef.get(lastSequence);
@@ -1640,9 +1699,11 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               acceptCompactItemBodies: true as const,
             };
             attempt = input;
-            return input;
+            return [input, attemptGeneration] as const;
           }),
         );
+        yield* armCompletionWatchdog(session, generation);
+        return input;
       }),
       {
         // A socket-only open that fails retries over HTTP, which tells a
@@ -1666,6 +1727,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           const retryOverHttp = !isAuthorizationFailure(cause) && (yield* failedSocketOnlyOpen);
           if (!retryOverHttp) yield* setStreamError(formatThreadError(cause));
         }),
+        // A clean EOF before the completion marker would otherwise park the thread in "synchronizing".
+        onComplete: (session) =>
+          Effect.suspend(() => recoverIncompleteAttempt(session, attemptGeneration)),
         retryExpectedFailureAfter: THREAD_SUBSCRIPTION_RETRY_DELAY,
         resubscribe: Stream.merge(foregroundResubscriptions, Stream.fromQueue(resubscribes)),
       },

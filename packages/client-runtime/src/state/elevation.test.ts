@@ -102,4 +102,49 @@ describe("followPendingElevationRequests", () => {
       yield* Fiber.interrupt(fiber);
     }),
   );
+
+  it.effect("stops trusting the old list when a replacement socket hands over seamlessly", () =>
+    Effect.gen(function* () {
+      const session = yield* SubscriptionRef.make<Option.Option<string>>(Option.some("old"));
+      type Server = Queue.Queue<{ requests: ElevationPendingRequest[] }>;
+      const subscriptions = yield* Queue.unbounded<Server>();
+      const subscribe = Stream.unwrap(
+        Effect.gen(function* () {
+          const server = yield* Queue.unbounded<{ requests: ElevationPendingRequest[] }>();
+          yield* Queue.offer(subscriptions, server);
+          return Stream.fromQueue(server);
+        }),
+      );
+      const seen = yield* Queue.unbounded<{ ids: readonly string[]; live: boolean }>();
+      const fiber = yield* followPendingElevationRequests(
+        SubscriptionRef.changes(session),
+        subscribe,
+      ).pipe(
+        Stream.runForEach((value) =>
+          Queue.offer(seen, {
+            ids: value.requests.map((entry) => entry.requestId),
+            live: value.live,
+          }),
+        ),
+        Effect.forkChild,
+      );
+      const old = yield* Queue.take(subscriptions);
+      yield* Queue.offer(old, { requests: [request("a", 1, "t")] });
+      expect(yield* Queue.take(seen)).toEqual({ ids: ["a"], live: true });
+
+      yield* SubscriptionRef.set(session, Option.some("new"));
+      expect(yield* Queue.take(seen)).toEqual({ ids: [], live: false });
+      const replacement = yield* Queue.take(subscriptions);
+      yield* Queue.offer(replacement, { requests: [request("b", 2, "t")] });
+      expect(yield* Queue.take(seen)).toEqual({ ids: ["b"], live: true });
+
+      // Republishing the same session is not a handover.
+      yield* SubscriptionRef.set(session, Option.some("new"));
+      yield* SubscriptionRef.set(session, Option.none());
+      expect(yield* Queue.take(seen)).toEqual({ ids: [], live: false });
+      expect(yield* Queue.size(seen)).toBe(0);
+      expect(yield* Queue.size(subscriptions)).toBe(0);
+      yield* Fiber.interrupt(fiber);
+    }),
+  );
 });

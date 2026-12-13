@@ -86,13 +86,21 @@ export function followPendingElevationRequests<E, R>(
   requests: Stream.Stream<ElevationPendingRequests, E, R>,
 ): Stream.Stream<PendingElevationList, E, R> {
   return sessions.pipe(
-    Stream.map(Option.isSome),
-    Stream.changes,
-    Stream.switchMap((connected) =>
-      connected
-        ? requests.pipe(Stream.map((list): PendingElevationList => ({ ...list, live: true })))
-        : Stream.succeed(NO_PENDING),
+    Stream.map(Option.getOrNull),
+    Stream.changesWith((previous, next) => previous === next),
+    // A replacement socket can publish its session with no `None` between, so drop the old
+    // session's list until the new subscription sends its own.
+    Stream.mapAccum(
+      (): unknown => null,
+      (previous, session) => [session, [{ session, replacing: previous !== null }]] as const,
     ),
+    Stream.switchMap(({ session, replacing }) => {
+      if (session === null) return Stream.succeed(NO_PENDING);
+      const live = requests.pipe(
+        Stream.map((list): PendingElevationList => ({ ...list, live: true })),
+      );
+      return replacing ? Stream.concat(Stream.succeed(NO_PENDING), live) : live;
+    }),
   );
 }
 
