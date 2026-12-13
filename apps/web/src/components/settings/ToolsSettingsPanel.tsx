@@ -216,9 +216,7 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
           id="mcp-failures"
           title={gt`Needs attention`}
           headerAction={
-            removableFailures.length > 1 ? (
-              <RemoveAllMcpServers environmentId={environmentId} servers={removableFailures} />
-            ) : null
+            <RemoveAllMcpServers environmentId={environmentId} servers={removableFailures} />
           }
         >
           {failures.map(
@@ -581,12 +579,14 @@ function RemoveAllMcpServers({
   const m = useMessages();
   const removeServer = useRemoveMcpServerCommand(environmentId);
   const [removing, setRemoving] = useState<"confirm" | "busy" | null>(null);
-  const count = servers.length;
+  // The list is fixed when the dialog opens: rows leave Needs attention as they are removed.
+  const [confirmed, setConfirmed] = useState(servers);
+  const count = confirmed.length;
   const remove = async () => {
     setRemoving("busy");
     const failed: Array<{ name: string; description: string }> = [];
     // One at a time: each removal saves settings, and HTTP servers sign out first.
-    for (const { name, source } of servers) {
+    for (const { name, source } of confirmed) {
       const result = await removeServer(name, source);
       if (result._tag === "Failure") {
         failed.push({ name, description: formatEnvironmentQueryError(result.cause, m) });
@@ -608,9 +608,18 @@ function RemoveAllMcpServers({
     );
   };
 
+  if (removing === null && servers.length < 2) return null;
   return (
     <>
-      <Button size="sm" variant="outline" onClick={() => setRemoving("confirm")}>
+      <Button
+        size="sm"
+        variant="outline"
+        disabled={removing !== null}
+        onClick={() => {
+          setConfirmed(servers);
+          setRemoving("confirm");
+        }}
+      >
         <Trash2Icon aria-hidden />
         <T>Remove all</T>
       </Button>
@@ -631,7 +640,7 @@ function RemoveAllMcpServers({
                 </T>
               </span>
               <span className="mt-2 block max-h-40 overflow-y-auto break-all">
-                {servers.map(({ name }) => name).join(", ")}
+                {confirmed.map(({ name }) => name).join(", ")}
               </span>
             </AlertDialogDescription>
           </AlertDialogHeader>
