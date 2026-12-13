@@ -3904,14 +3904,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const hasUnsettledCheckpointCapture = Effect.fn("Orchestrator.hasUnsettledCheckpointCapture")(
     (threadId: ThreadId) =>
       effectOutbox
-        .hasUnsettledCheckpoint(threadId, "capture")
+        .hasUnsettledCheckpointCapture(threadId)
         .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause }))),
   );
 
   // A restore can be waiting on the provider after it checked which checkout to write.
   const hasUnsettledFileRestore = (threadId: ThreadId) =>
     effectOutbox
-      .hasUnsettledCheckpoint(threadId, "restore")
+      .hasUnsettledFileRestore(threadId)
       .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
 
   const getWorkspaceMoveBlocker: OrchestratorV2Shape["getWorkspaceMoveBlocker"] = Effect.fn(
