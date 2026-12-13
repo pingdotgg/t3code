@@ -22,6 +22,60 @@ struct SourceScroll: Codable {
     var lineDigest: Data?
 }
 
+#if canImport(UIKit, _version: 9127.0.85)
+@available(iOS 27.0, *)
+private final class SourceLayoutManager: NSTextLayoutManager {
+    private lazy var page = SourceViewport(textLayoutManager: self)
+    override var textViewportLayoutController: NSTextViewportLayoutController { page }
+
+    override func invalidateLayout(for range: NSTextRange) {
+        page.previous = .null
+        super.invalidateLayout(for: range)
+    }
+
+    override func invalidateRenderingAttributes(for range: NSTextRange) {
+        page.previous = .null
+        super.invalidateRenderingAttributes(for: range)
+    }
+}
+
+// TextKit can redraw every visible paragraph on a one-point scroll. Lay out
+// a few more rows in the direction of travel and reuse that page while it fits.
+@available(iOS 27.0, *)
+private final class SourceViewport: NSTextViewportLayoutController {
+    var previous = CGRect.null
+    private(set) var extra: CGFloat = 0
+
+    override func layoutViewport() {
+        guard let view = delegate as? InlineSourceTextView, view.canReuseSourcePage else {
+            // A distant drag away from a caret can keep the previous page's
+            // estimated origin. Hit testing then returns the end of the file.
+            if let view = delegate as? InlineSourceTextView, view.readingPastCaret,
+               !viewportBounds.isEmpty, !viewportBounds.intersects(view.viewportBounds(for: self)),
+               let start = textLayoutManager?.textContentManager?.documentRange.location {
+                relocateViewport(to: start)
+            }
+            previous = .null
+            super.layoutViewport()
+            return
+        }
+        let rect = view.viewportBounds(for: self)
+        let last = previous
+        previous = rect
+        let step = rect.minY - last.minY
+        // Subtracting fractional offsets can change the last bit of the height.
+        let vertical = !rect.isEmpty && last.minX == rect.minX && last.width == rect.width &&
+            abs(last.height - rect.height) < 0.5 && abs(step) < rect.height
+        if vertical, step != 0 || view.isTracking || view.isDragging || view.isDecelerating,
+           viewportRange != nil, viewportBounds.contains(rect) { return }
+
+        if vertical, step != 0 { extra = min(120, rect.height / 3) * (step > 0 ? 1 : -1) }
+        defer { extra = 0 }
+        super.layoutViewport()
+    }
+}
+#endif
+
 final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutManagerDelegate {
     weak var searchBar: ToolFindBar?
     weak var columns: TextColumns?
@@ -32,6 +86,7 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
         super.usesReadingWindow || (!isEditable && lineStarts.count > 64)
     }
 
+    private var sourceStorage: NSTextContentStorage?
     private var labels: [UILabel] = []
     private var numberFont = UIFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
     private var gutterWidth: CGFloat = 12
@@ -45,6 +100,7 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
     private var match: NSRange?
     private var followsMatch = false
     private var markers: [UIView] = []
+    fileprivate var readingPastCaret = false
     private var reading: SourcePosition?
     private var positioning = false
     private var repairedViewport = false
@@ -55,7 +111,18 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
 
     init() {
         // UITextView's class factory can bypass Swift subclass initialization.
-        super.init(frame: .zero, textContainer: nil)
+        #if canImport(UIKit, _version: 9127.0.85)
+        if #available(iOS 27.0, *) {
+            let storage = NSTextContentStorage()
+            let layout = SourceLayoutManager()
+            let container = NSTextContainer(size: CGSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
+            storage.addTextLayoutManager(layout)
+            layout.textContainer = container
+            container.widthTracksTextView = true
+            sourceStorage = storage
+        }
+        #endif
+        super.init(frame: .zero, textContainer: sourceStorage?.textLayoutManagers.first?.textContainer)
         backgroundColor = .appBackground
         textColor = .appText
         textContainerInset = UIEdgeInsets(top: 12, left: 12, bottom: 24, right: 12)
@@ -100,6 +167,7 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
     }
 
     func revealSelectionOnLayout() {
+        readingPastCaret = false
         repairedViewport = false
         reading = nil
         pannedLink = false
@@ -112,6 +180,7 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
     }
 
     func rememberReadingPosition() {
+        readingPastCaret = false
         if pannedLink, !isEditable, followedSelection?.range == selectedRange { return }
         // A deliberate scroll chooses the top line even if the caret is still visible.
         reading = sourcePosition
@@ -125,6 +194,7 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
     }
 
     func beginReadingScroll(sideways: Bool = false) {
+        readingPastCaret = isEditable && isFirstResponder
         // Panning to read the end of a linked line changes only the column.
         if sideways, !isEditable, followedSelection?.range == selectedRange {
             pannedLink = true
@@ -738,12 +808,35 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
         // Position the gutter once, with the final fragments and bounds.
         let nested = positioning
         positioning = true
+        if sourceStorage != nil, lastSize.width > 0, lastSize.width != bounds.width, isEditable,
+           let layout = textLayoutManager, let content = layout.textContentManager {
+            layout.textViewportLayoutController.relocateViewport(to: content.documentRange.location)
+        }
         super.layoutSubviews()
         positioning = nested
         positionLines()
     }
 
     #if canImport(UIKit, _version: 9127.0.85)
+    fileprivate var canReuseSourcePage: Bool {
+        // Avoid extending the drawing surfaces of a file wider than its pane.
+        if let columns, bounds.width > columns.bounds.width + 0.5 { return false }
+        return hasLineNumbers && !isEditable && !isFirstResponder && selectedRange.length == 0 &&
+            reading == nil && followedSelection == nil && !followsMatch
+    }
+
+    @available(iOS 27.0, *)
+    override func viewportBounds(for controller: NSTextViewportLayoutController) -> CGRect {
+        let rect = super.viewportBounds(for: controller)
+        guard let page = controller as? SourceViewport else { return rect }
+        if page.extra != 0 { return rect.union(rect.offsetBy(dx: 0, dy: page.extra)) }
+        // Measure around a saved line before the first drag after a fold.
+        if !isEditable, reading != nil || followedSelection != nil || followsMatch {
+            return rect.insetBy(dx: 0, dy: -rect.height / 2)
+        }
+        return rect
+    }
+
     // TextKit can replace several estimated heights after the view has laid out.
     @available(iOS 27.0, *)
     override func textViewportLayoutControllerDidLayout(_ controller: NSTextViewportLayoutController) {
