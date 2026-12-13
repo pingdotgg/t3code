@@ -422,10 +422,13 @@ and its brief is what keeps it from pushing, opening pull requests, commenting o
 
 ## Schedules
 
-Nothing to build. A scheduled task (Settings → Scheduled tasks) with the destination **One thread (continue
-conversation)**, pointed at the room's thread, sends its prompt into the room at each run: `@docs check the README's
-setup steps against the code`, say. The keeper passes it on like any other message. Settle the room's thread, never
-archive it: a scheduled run fails on an archived thread.
+A scheduled task (Settings → Scheduled tasks) with the destination **One thread (continue conversation)**, pointed at
+the room's thread, sends its prompt into the room at each run: `@docs check the README's setup steps against the code`,
+say. In a room the Bots panel opened (no keeper), the run sends it as the panel does, through `bots.send`, once per run
+(`apps/server/src/fork/scheduledRoomSend.ts`): the room's thread starts no turn of its own, so a message dispatched into
+it would be refused. In a keeper room, the keeper passes it on like any other message. A task pointed at a room that is
+no longer its project's room fails, saying to open the room again and point the task at it. Settle the room's thread,
+never archive it: a scheduled run fails on an archived thread.
 
 ## Trying it on inv2a
 
