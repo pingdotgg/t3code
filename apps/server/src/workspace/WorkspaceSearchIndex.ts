@@ -307,11 +307,16 @@ function isGrepFilterWord(word: string): boolean {
   return word.endsWith("/") || word.startsWith("type:") || isGrepGlob(word);
 }
 
-function buildCaseInsensitiveRegexQuery(query: string): string {
-  const words = [...query.matchAll(/\S+/g)];
+function isGrepTextWordIn(query: string): (word: string) => boolean {
+  const words = query.match(/\S+/g) ?? [];
   // fff greps a lone `src/` or `/src` folder word as text.
-  const lonePath = words.length === 1 && /^\/.*[^/]|^[^*!].*\/$/s.test(words[0]![0]);
-  const searchWord = lonePath ? words[0] : words.find(([word]) => !isGrepFilterWord(word));
+  const lonePath = words.length === 1 && /^\/.*[^/]|^[^*!].*\/$/s.test(words[0]!);
+  return (word) => lonePath || !isGrepFilterWord(word);
+}
+
+function buildCaseInsensitiveRegexQuery(query: string): string {
+  const isTextWord = isGrepTextWordIn(query);
+  const searchWord = [...query.matchAll(/\S+/g)].find(([word]) => isTextWord(word));
   if (!searchWord) return query;
   const flag = isGrepFilterWord(`(?i)${searchWord[0]}`) ? String.raw`\x00{0}(?i)` : "(?i)";
   return `${query.slice(0, searchWord.index)}${flag}${query.slice(searchWord.index)}`;
@@ -332,16 +337,14 @@ function buildContentSearchQuery(input: Omit<ProjectSearchContentsInput, "cwd">)
     : { searchQuery: input.query.toLowerCase(), regexMode: false };
 }
 
-// fff's plain search only folds ASCII, so accented letters need an explicit pattern.
-// Queries with filter words (`*.ts`, `!dist`) stay plain, as fff reads those itself. A query that
-// lowercasing cannot break also leaves `src/` and `type:` words to fff; a slash inside one word is text.
+// fff's plain search only folds ASCII, so accented letters in search words need an explicit pattern.
+// Filter words (`*.ts`, `!dist`, `src/`, `type:rust`) stay as typed for fff to read.
 function foldsCase(query: string): boolean {
-  if (/(?:^|\s)!|[*?{]/.test(query)) return false;
-  const letters = Array.from(query).filter((letter) => letter > "\x7f");
-  if (letters.some((letter) => letter.toLowerCase() !== letter)) return true;
-  return (
-    letters.some((letter) => caseForms(letter).length > 1) &&
-    !/(?:^|\s)type:|\/$|\/.*\s|\s.*\//.test(query)
+  const isTextWord = isGrepTextWordIn(query);
+  return (query.match(/\S+/g) ?? []).some(
+    (word) =>
+      isTextWord(word) &&
+      Array.from(word).some((letter) => letter > "\x7f" && caseForms(letter).length > 1),
   );
 }
 
@@ -358,11 +361,17 @@ function caseForms(letter: string): ReadonlyArray<string> {
 }
 
 function foldCaseForLiteralSearch(query: string): string {
-  return Array.from(query, (letter) => {
-    if (/[a-z]/i.test(letter)) return `[${letter.toLowerCase()}${letter.toUpperCase()}]`;
-    const forms = caseForms(letter);
-    return forms.length === 1 ? escapeRegExp(letter) : `(?:${forms.map(escapeRegExp).join("|")})`;
-  }).join("");
+  const isTextWord = isGrepTextWordIn(query);
+  return query.replace(/\S+/g, (word) => {
+    if (!isTextWord(word)) return word;
+    const folded = Array.from(word, (letter) => {
+      if (/[a-z]/i.test(letter)) return `[${letter.toLowerCase()}${letter.toUpperCase()}]`;
+      const forms = caseForms(letter);
+      return forms.length === 1 ? escapeRegExp(letter) : `(?:${forms.map(escapeRegExp).join("|")})`;
+    }).join("");
+    // A leading backslash keeps a folded word that reads as a filter (`api/x`, `!ab`) text to fff.
+    return isGrepFilterWord(folded) ? String.raw`\x00{0}${folded}` : folded;
+  });
 }
 
 const ASCII_WORD = /^\w+$/;

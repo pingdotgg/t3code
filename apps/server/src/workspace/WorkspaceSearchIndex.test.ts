@@ -555,7 +555,7 @@ it.live("finds non-ASCII capitals as typed with match case off", () =>
     );
 
     yield* fileSystem.makeDirectory(path.join(cwd, "src"));
-    yield* fileSystem.writeFileString(path.join(cwd, "src", "notes.rs"), "café");
+    yield* fileSystem.writeFileString(path.join(cwd, "src", "notes.rs"), "café\nCAFÉ\napi/CAFÉ\n");
     const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
     const search = (query: string, wholeWord = false, caseSensitive = false) =>
       searchIndex
@@ -604,18 +604,27 @@ it.live("finds non-ASCII capitals as typed with match case off", () =>
     ];
     expect(yield* search("ÉCOLE/X")).toEqual(school);
     expect(yield* search("école/x")).toEqual(school);
-    for (const query of ["src/ café", "café src/", "*.rs café"]) {
-      const result = yield* searchIndex.searchContents({
-        query,
-        limit: 10,
-        caseSensitive: false,
-        wholeWord: false,
-        useRegex: false,
-      });
-      expect(result.matches.map(({ path, lineNumber }) => [path, lineNumber])).toEqual([
+    const searchFiltered = (query: string) =>
+      searchIndex
+        .searchContents({
+          query,
+          limit: 10,
+          caseSensitive: false,
+          wholeWord: false,
+          useRegex: false,
+        })
+        .pipe(
+          Effect.map((result) => result.matches.map(({ path, lineNumber }) => [path, lineNumber])),
+        );
+    // Filter words stay filters around an accented word in either case.
+    for (const query of ["src/ café", "CAFÉ src/", "/src CAFÉ", "*.rs CAFÉ", "!notes.md CAFÉ"]) {
+      expect(yield* searchFiltered(query)).toEqual([
         ["src/notes.rs", 1],
+        ["src/notes.rs", 2],
+        ["src/notes.rs", 3],
       ]);
     }
+    expect(yield* searchFiltered("src/ api/café")).toEqual([["src/notes.rs", 3]]);
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
 
