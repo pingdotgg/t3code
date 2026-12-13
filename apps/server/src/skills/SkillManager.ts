@@ -1,3 +1,4 @@
+import * as NodeUtil from "node:util";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import {
@@ -23,6 +24,7 @@ import {
   type SkillCopyPreview,
 } from "@t3tools/contracts";
 import { makeDrainableWorker } from "@t3tools/shared/DrainableWorker";
+import { routineSpan } from "@t3tools/shared/observability";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -237,7 +239,9 @@ const make = Effect.gen(function* () {
     if (!skill) return yield* new SkillManagerError({ operation: "read", reason: "not-found" });
     return skill;
   });
-  const canonicalDirectory = Effect.fn("SkillManager.canonicalDirectory")((directory: string) =>
+  const canonicalDirectory = Effect.fn("SkillManager.canonicalDirectory", {
+    attributes: routineSpan,
+  })((directory: string) =>
     fs.realPath(directory).pipe(Effect.orElseSucceed(() => path.resolve(directory))),
   );
   const resolveTargets = Effect.gen(function* () {
@@ -318,7 +322,9 @@ const make = Effect.gen(function* () {
   });
   const linkPath = (skill: ManagedSkill, target: SkillTarget & { readonly entryName?: string }) =>
     path.join(target.directory, target.entryName ?? skill.name);
-  const readLink = Effect.fn("SkillManager.readLink")(function* (file: string) {
+  const readLink = Effect.fn("SkillManager.readLink", { attributes: routineSpan })(function* (
+    file: string,
+  ) {
     return yield* fs.readLink(file).pipe(
       Effect.map((target) => path.resolve(path.dirname(file), target)),
       Effect.catchTags({
@@ -336,7 +342,9 @@ const make = Effect.gen(function* () {
       }),
     );
   });
-  const filePresent = Effect.fn("SkillManager.filePresent")(function* (file: string) {
+  const filePresent = Effect.fn("SkillManager.filePresent", { attributes: routineSpan })(function* (
+    file: string,
+  ) {
     return (yield* readLink(file)) !== null || (yield* fs.exists(file));
   });
   const externalPluginDirectory = /(?:^|[/\\])(?:plugins|\.system|\.plugin-cache)(?:[/\\]|$)/;
@@ -2634,23 +2642,32 @@ const make = Effect.gen(function* () {
   );
   const startup = yield* Ref.get(state);
   for (const skill of startup.skills) {
-    if (!skill.policyOrigin) yield* replace({ ...skill, policyOrigin: "legacy" });
-    if (skill.adoptionState === "preparing") {
-      const restored = yield* abortAdoption(skill).pipe(Effect.result);
+    const policyOriginMissing = !skill.policyOrigin;
+    const normalized: ManagedSkill = policyOriginMissing
+      ? { ...skill, policyOrigin: "legacy" }
+      : skill;
+    if (normalized.adoptionState === "preparing") {
+      const restored = yield* abortAdoption(normalized).pipe(Effect.result);
       if (restored._tag === "Failure")
         yield* replace({
-          ...skill,
+          ...normalized,
           status: "failed",
           failureReason: "conflict",
           failure: skillFailureMessage("conflict"),
         });
-    } else if (skill.pendingUnmanage)
+      else if (
+        policyOriginMissing &&
+        (yield* Ref.get(state)).skills.some((entry) => entry.id === normalized.id)
+      )
+        yield* replace(normalized);
+    } else if (normalized.pendingUnmanage) {
+      if (policyOriginMissing) yield* replace(normalized);
       yield* enqueue(
-        { type: "unmanage", id: skill.id, restore: skill.pendingUnmanage.restore },
+        { type: "unmanage", id: normalized.id, restore: normalized.pendingUnmanage.restore },
         "recovery",
       );
-    else if (skill.pendingActivation && !(yield* host.busy)) {
-      const { pendingActivation, ...previous } = skill;
+    } else if (normalized.pendingActivation && !(yield* host.busy)) {
+      const { pendingActivation, ...previous } = normalized;
       const linked = yield* switchActive({
         ...previous,
         activeDigest: pendingActivation.digest,
@@ -2667,26 +2684,27 @@ const make = Effect.gen(function* () {
         });
       else
         yield* replace({
-          ...skill,
+          ...normalized,
           status: "failed",
           failureReason: "interrupted",
           failure: skillFailureMessage("interrupted"),
         });
-    } else if (skill.status === "removing")
-      yield* enqueue({ type: "remove", id: skill.id }, "recovery");
-    else if (skill.status === "fetching")
+    } else if (normalized.status === "removing") {
+      if (policyOriginMissing) yield* replace(normalized);
+      yield* enqueue({ type: "remove", id: normalized.id }, "recovery");
+    } else if (normalized.status === "fetching")
       yield* replace({
-        ...skill,
+        ...normalized,
         status: "failed",
         failure: skillFailureMessage("interrupted"),
         failureReason: "interrupted",
       });
-    else if (skill.activeDigest && !(yield* host.busy)) {
-      const result = yield* switchActive(skill).pipe(Effect.result);
+    else if (normalized.activeDigest && !(yield* host.busy)) {
+      const result = yield* switchActive(normalized).pipe(Effect.result);
       if (result._tag === "Success") {
         const linked = result.success;
         const failed = linked.bindings.some((binding) => binding.status !== "linked");
-        yield* replace({
+        const updated: ManagedSkill = {
           ...linked,
           policyOrigin: linked.policyOrigin ?? "legacy",
           status:
@@ -2709,9 +2727,17 @@ const make = Effect.gen(function* () {
             : linked.failureReason === "conflict"
               ? null
               : (linked.failureReason ?? null),
-        });
+        };
+        const persisted =
+          (yield* Ref.get(state)).skills.find((entry) => entry.id === normalized.id) ?? skill;
+        if (!NodeUtil.isDeepStrictEqual(persisted, updated)) yield* replace(updated);
+      } else if (policyOriginMissing) {
+        const persisted = (yield* Ref.get(state)).skills.find(
+          (entry) => entry.id === normalized.id,
+        );
+        if (!persisted?.policyOrigin) yield* replace(normalized);
       }
-    }
+    } else if (policyOriginMissing) yield* replace(normalized);
   }
   if (!(yield* host.busy)) {
     yield* reconcileAllSkills().pipe(

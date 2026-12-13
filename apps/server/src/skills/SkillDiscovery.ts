@@ -97,7 +97,7 @@ export const makeSkillDiscovery = Effect.gen(function* () {
     const found = new Map<string, DiscoveredSkill>();
     const populatedDirectories = new Set<string>();
     const locations = new Map(targets.map((target) => [target.directory, target.directory]));
-    const add = Effect.fn("SkillDiscovery.add")(function* (
+    const add = Effect.fn("SkillDiscovery.add", { attributes: routineSpan })(function* (
       file: string,
       provider: string,
       targetId?: string,

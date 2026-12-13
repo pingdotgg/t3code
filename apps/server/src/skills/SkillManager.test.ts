@@ -3456,4 +3456,58 @@ if (selected === "*" || !selected) {
         expect(current.failureReason).toBe("io");
       }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
+
+  it.effect("skips redundant skill_catalog writes on restart for healthy active skills", () =>
+    Effect.gen(function* () {
+      const { fs, target, install, sql, restart } = yield* harness;
+      yield* fs.makeDirectory(target, { recursive: true });
+      yield* install;
+      yield* sql`CREATE TABLE catalog_writes (n INTEGER)`;
+      yield* sql`CREATE TRIGGER track_catalog_insert AFTER INSERT ON skill_catalog BEGIN INSERT INTO catalog_writes VALUES (1); END`;
+      yield* sql`CREATE TRIGGER track_catalog_update AFTER UPDATE ON skill_catalog BEGIN INSERT INTO catalog_writes VALUES (1); END`;
+
+      const restarted = yield* restart;
+      yield* restarted.drain;
+
+      const writes = yield* sql<{ readonly count: number }>`
+          SELECT COUNT(*) AS count FROM catalog_writes
+        `;
+      expect(writes[0]?.count).toBe(0);
+      expect((yield* restarted.snapshot).skills[0]).toMatchObject({
+        status: "ready",
+        policyOrigin: "default",
+      });
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
+  it.effect(
+    "preserves backfilled legacy policyOrigin when recovering an interrupted fetching skill",
+    () =>
+      Effect.gen(function* () {
+        const { fs, target, install, sql, restart } = yield* harness;
+        yield* fs.makeDirectory(target, { recursive: true });
+        yield* install;
+        const rows = yield* sql<{ readonly payload: string }>`SELECT payload FROM skill_catalog`;
+        const catalog = JSON.parse(rows[0]!.payload);
+        delete catalog.skills[0].policyOrigin;
+        catalog.skills[0].status = "fetching";
+        yield* sql`UPDATE skill_catalog SET payload = ${JSON.stringify(catalog)}`;
+        yield* sql`CREATE TABLE catalog_writes (n INTEGER)`;
+        yield* sql`CREATE TRIGGER track_catalog_insert AFTER INSERT ON skill_catalog BEGIN INSERT INTO catalog_writes VALUES (1); END`;
+        yield* sql`CREATE TRIGGER track_catalog_update AFTER UPDATE ON skill_catalog BEGIN INSERT INTO catalog_writes VALUES (1); END`;
+
+        const restarted = yield* restart;
+        yield* restarted.drain;
+
+        const writes = yield* sql<{ readonly count: number }>`
+          SELECT COUNT(*) AS count FROM catalog_writes
+        `;
+        expect(writes[0]?.count).toBe(1);
+        expect((yield* restarted.snapshot).skills[0]).toMatchObject({
+          status: "failed",
+          failureReason: "interrupted",
+          policyOrigin: "legacy",
+        });
+      }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
 });

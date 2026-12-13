@@ -1,4 +1,5 @@
 import type { HtmlPreviewTheme } from "@t3tools/contracts";
+import { routineSpan } from "@t3tools/shared/observability";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -20,7 +21,9 @@ export const layer = Layer.sync(ThreadViewers, () => {
   const viewers = new Map<string, number>();
   const previewThemes = new Map<string, Set<HtmlPreviewTheme>>();
   return ThreadViewers.of({
-    view: Effect.fn("ThreadViewers.view")(function* (threadId: string) {
+    view: Effect.fn("ThreadViewers.view", { attributes: routineSpan })(function* (
+      threadId: string,
+    ) {
       yield* Effect.acquireRelease(
         Effect.sync(() => {
           viewers.set(threadId, (viewers.get(threadId) ?? 0) + 1);
