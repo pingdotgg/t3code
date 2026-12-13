@@ -2258,6 +2258,8 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
     Schema.Struct({
       ...base,
       type: Schema.Literal("run_interrupt_request"),
+      /** Hold buffered wakes until the run settles or a client releases the queue. */
+      holdQueue: Schema.optionalKey(Schema.Literal(true)),
       message: Schema.String,
       /** Set when the provider did not confirm the stop in time; clients then offer Force stop. */
       unresponsiveAt: Schema.optionalKey(timestamp),

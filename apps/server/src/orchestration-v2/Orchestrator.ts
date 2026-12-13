@@ -8934,11 +8934,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.createdBy === "user" &&
       (command.creationSource === "web" || command.creationSource === "mobile") &&
       command.scheduledTaskId === undefined;
-    const heldRunsToRelease =
-      sentByUserFromClient && startsOrQueuesRun && !worktreeSetupUnresolved
-        ? projection.runs.filter((run) => run.status === "queued" && run.queueHeld === true)
-        : [];
+    const releasesQueue = sentByUserFromClient && startsOrQueuesRun && !worktreeSetupUnresolved;
+    const heldRunsToRelease = releasesQueue
+      ? projection.runs.filter((run) => run.status === "queued" && run.queueHeld === true)
+      : [];
     const releasedAt = yield* DateTime.now;
+    if (releasesQueue && activeRun !== undefined) {
+      yield* updateStopHold(command, events, activeRun, releasedAt);
+    }
     for (const held of heldRunsToRelease) {
       yield* emit(
         events,
@@ -9051,18 +9054,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   }),
               ),
             );
-      const queueIsHeld = projection.runs.some(
+      let queueIsHeld = projection.runs.some(
         (candidate) => candidate.status === "queued" && candidate.queueHeld === true,
       );
-      // Buffered wakes need a T3 run for output the CLI already started producing.
-      // Stop still holds wakes that arrive before the active run settles.
-      const wakeSkipsHold =
+      // Provider output bypasses an older hold unless interrupted. Stop can also
+      // hold the first buffered wake when there was nothing queued yet.
+      if (
         !worktreeSetupUnresolved &&
         activeRun !== undefined &&
-        queueIsHeld &&
         command.createdBy === "agent" &&
-        command.creationSource === "provider" &&
-        !(yield* stopReachedRun(command, command.threadId, activeRun.id));
+        command.creationSource === "provider"
+      ) {
+        queueIsHeld = queueIsHeld
+          ? yield* stopReachedRun(command, command.threadId, activeRun.id)
+          : isBufferedProviderNotification(incomingMessage) &&
+            (yield* runInterruptRequest(command, activeRun.id))?.holdQueue === true;
+      }
       let steerFollowUpQueuePosition: number | undefined;
       if (command.steerFollowUpAfterRunOrdinal !== undefined) {
         const afterRunOrdinal = command.steerFollowUpAfterRunOrdinal;
@@ -9105,10 +9112,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         // A restart cancels its run; nobody knows whether the provider read the steer, so a person decides.
         ...(worktreeMissingRun !== undefined ||
         steerFollowUpSource?.status === "cancelled" ||
-        (heldRunsToRelease.length === 0 &&
-          queueIsHeld &&
-          !wakeSkipsHold &&
-          queuedRunStop?.skipsHeldQueue !== true)
+        (heldRunsToRelease.length === 0 && queueIsHeld && queuedRunStop?.skipsHeldQueue !== true)
           ? { queueHeld: true }
           : {}),
         queuePosition:
@@ -14937,6 +14941,46 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     runId: RunId,
   ) => projectionStore.hasRunInterruptRequest(threadId, runId).pipe(mapDispatchError(command));
 
+  const runInterruptRequest = Effect.fnUntraced(function* (
+    command: OrchestrationV2ServerCommand & { readonly threadId: ThreadId },
+    runId: RunId,
+  ) {
+    const item = yield* projectionStore
+      .getTurnItem({
+        threadId: command.threadId,
+        itemId: idAllocator.derive.runSignalTurnItem({ runId, signal: "interrupt-request" }),
+      })
+      .pipe(mapDispatchError(command));
+    return item?.type === "run_interrupt_request" && item.status !== "cancelled" ? item : undefined;
+  });
+
+  const updateStopHold = Effect.fnUntraced(function* (
+    command: Extract<
+      OrchestrationV2ServerCommand,
+      { readonly type: "message.dispatch" | "queue.resume" | "thread.stop" }
+    >,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    run: OrchestrationV2Run,
+    now: DateTime.Utc,
+  ) {
+    const request = yield* runInterruptRequest(command, run.id);
+    const hold = command.type === "thread.stop";
+    if (request === undefined || (request.holdQueue ?? false) === hold) return;
+    const { holdQueue: _, ...interrupt } = request;
+    yield* emit(
+      events,
+      command,
+    )({
+      type: "turn-item.updated",
+      threadId: command.threadId,
+      runId: run.id,
+      ...(request.nodeId === null ? {} : { nodeId: request.nodeId }),
+      providerInstanceId: run.providerInstanceId,
+      occurredAt: now,
+      payload: { ...interrupt, ...(hold ? { holdQueue: true } : {}), updatedAt: now },
+    });
+  });
+
   const markStoppedRun = Effect.fnUntraced(function* (input: {
     readonly command: Extract<
       OrchestrationV2ServerCommand,
@@ -14953,10 +14997,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const pendingItems = (yield* Ref.get(events)).flatMap((event) =>
       event.type === "turn-item.updated" ? [event.payload] : [],
     );
-    if (
-      pendingItems.some((item) => item.runId === run.id && item.type === "run_interrupt_request") ||
-      (yield* stopReachedRun(command, thread.id, run.id))
-    ) {
+    if (pendingItems.some((item) => item.runId === run.id && item.type === "run_interrupt_request"))
+      return;
+    if (yield* stopReachedRun(command, thread.id, run.id)) {
+      if (command.type === "thread.stop" && isActiveRun(run)) {
+        yield* updateStopHold(command, events, run, now);
+      }
       return;
     }
     yield* emit(
@@ -14986,6 +15032,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         completedAt: now,
         updatedAt: now,
         type: "run_interrupt_request",
+        ...(command.type === "thread.stop" || command.holdQueue === true
+          ? { holdQueue: true }
+          : {}),
         message: command.reason ?? RUN_STOPPED_BY_USER_REASON,
       },
     });
@@ -15639,6 +15688,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
 
     const emitEvent = emit(events, command);
+    // A fresh interrupt replaces the same item. Only a queue release clears Stop's hold.
+    const holdQueue =
+      command.holdQueue === true ||
+      (yield* runInterruptRequest(command, run.id))?.holdQueue === true;
     const interruptRequestItem: OrchestrationV2TurnItem = {
       id: idAllocator.derive.runSignalTurnItem({
         runId: run.id,
@@ -15658,6 +15711,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       completedAt: now,
       updatedAt: now,
       type: "run_interrupt_request",
+      ...(holdQueue ? { holdQueue: true } : {}),
       message: command.reason ?? RUN_STOPPED_BY_USER_REASON,
     };
 
@@ -18317,6 +18371,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           });
         }
         const now = yield* DateTime.now;
+        const activeRun = runs.find(isActiveRun);
+        if (command.type === "queue.resume" && activeRun !== undefined) {
+          yield* updateStopHold(command, events, activeRun, now);
+        }
         // A turn-end capture can defer the start; the selected message stays next in line.
         const messageOrder =
           selectedRun === undefined

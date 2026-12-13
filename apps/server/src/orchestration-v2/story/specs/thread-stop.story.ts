@@ -25,6 +25,32 @@ describe("Spec: Thread Stop & Held Queues", () => {
     );
   });
 
+  it.effect("Stop holds the first buffered provider wake until the queue resumes", () => {
+    const t1 = Thread.ref("stop-empty-queue");
+    return story(
+      Story.runningTurn(t1, "first"),
+      Story.when(Thread.stop(t1)),
+      Story.call(Provider.interruptTurn, { threadId: t1 }),
+      Story.when(
+        Thread.queue(t1, "wake", {
+          createdBy: "agent",
+          creationSource: "provider",
+          notification: {
+            source: { kind: "background_task" },
+            outcome: "updated",
+            summary: "Background activity updated",
+          },
+        }),
+      ),
+      Story.succeed(Provider.interruptTurn),
+      Story.emit(Provider.turnInterrupted(t1)),
+      Story.resumeQueuedRuns(),
+      Story.runs(t1, ["interrupted", "queued:held"]),
+      Story.when(Thread.resumeQueue(t1)),
+      Story.turnStarts(t1, "wake"),
+    );
+  });
+
   it.effect(
     "settles an unconfirmed stop after the 2s bound and holds a provider wake that raced it",
     () => {
