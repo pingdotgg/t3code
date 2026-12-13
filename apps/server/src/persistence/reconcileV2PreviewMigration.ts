@@ -4,16 +4,20 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import PullRequestFilesViewed from "./Migrations/053_PullRequestFilesViewed.ts";
 import AutoSettleDisabledAt from "./Migrations/054_ProjectionThreadsAutoSettleDisabledAt.ts";
+import DropUnusedNodeAndTurnItemIndexes from "./Migrations/136_DropUnusedNodeAndTurnItemIndexes.ts";
 
 type MigrationRow = { readonly id: number; readonly name: string };
 
-// Previews used V2 ids 53/54; preserve their schema and import progress while reserving main's ids.
+// Only known preview histories can move. Unexpected later migrations still block startup.
 function v2PreviewId(history: ReadonlyArray<MigrationRow>): number | "invalid" | undefined {
   const later = history.filter((row) => row.id >= 53);
   const legacy = later.find(
     (row) => row.name === "OrchestrationV2" && (row.id === 53 || row.id === 54),
   );
-  if (!legacy) return undefined;
+  if (!legacy) {
+    const last = later.at(-1);
+    return last?.id === 136 && last.name === "PeerDelegationLaunches" ? 136 : undefined;
+  }
   const valid = later.every(
     (row) =>
       row === legacy ||
@@ -27,10 +31,16 @@ function v2PreviewId(history: ReadonlyArray<MigrationRow>): number | "invalid" |
 /** The history as startup's preview reconciliation leaves it, or null when startup rejects it. */
 export function reconciledV2PreviewHistory(
   history: ReadonlyArray<MigrationRow>,
+  throughId: number,
 ): ReadonlyArray<MigrationRow> | null {
   const previewId = v2PreviewId(history);
   if (previewId === undefined) return history;
   if (previewId === "invalid") return null;
+  if (previewId === 136) {
+    return throughId < 136
+      ? history
+      : [...history.slice(0, -1), { id: 136, name: "DropUnusedNodeAndTurnItemIndexes" }];
+  }
   return [
     ...history.filter((row) => row.id < 53),
     { id: 53, name: "PullRequestFilesViewed" },
@@ -51,7 +61,7 @@ export const reconcileV2PreviewMigration = Effect.fn("reconcileV2PreviewMigratio
       `;
       if (tables.length === 0) return [];
       const history = yield* sql<{ readonly migration_id: number; readonly name: string }>`
-        SELECT migration_id, name FROM effect_sql_migrations WHERE migration_id >= 53
+        SELECT migration_id, name FROM effect_sql_migrations WHERE migration_id >= 53 ORDER BY migration_id
       `;
       const previewId = v2PreviewId(
         history.map((row) => ({ id: row.migration_id, name: row.name })),
@@ -64,6 +74,15 @@ export const reconcileV2PreviewMigration = Effect.fn("reconcileV2PreviewMigratio
         });
       }
       const executed: Array<readonly [number, string]> = [];
+      if (previewId === 136) {
+        // The draft installed the launch table at 136. Apply main's 136 atomically with
+        // the history correction. The idempotent 137 keeps the existing launch rows.
+        yield* DropUnusedNodeAndTurnItemIndexes;
+        yield* sql`UPDATE effect_sql_migrations SET name = 'DropUnusedNodeAndTurnItemIndexes'
+          WHERE migration_id = 136 AND name = 'PeerDelegationLaunches'`;
+        executed.push([136, "DropUnusedNodeAndTurnItemIndexes"]);
+        return executed;
+      }
       if (previewId === 53) {
         yield* PullRequestFilesViewed;
         executed.push([53, "PullRequestFilesViewed"]);

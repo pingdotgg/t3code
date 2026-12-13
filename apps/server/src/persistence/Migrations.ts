@@ -338,7 +338,7 @@ export function checkMigrationHistory(
 
   // Preview ids move before the migrator skips everything up to the highest recorded id.
   const history =
-    throughId < FIRST_V2_MIGRATION_ID ? recorded : reconciledV2PreviewHistory(recorded);
+    throughId < FIRST_V2_MIGRATION_ID ? recorded : reconciledV2PreviewHistory(recorded, throughId);
   if (history === null) {
     return {
       reason:
