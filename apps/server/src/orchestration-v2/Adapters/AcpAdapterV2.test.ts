@@ -3697,6 +3697,117 @@ describe("AcpAdapterV2", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("stores a bounded number of snapshots for a running tool's streamed output", () =>
+    Effect.gen(function* () {
+      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const mockAgentPath = yield* bundledMockAgentPath;
+      type Runtime = AcpSessionRuntime.AcpSessionRuntime["Service"];
+      let handler: Parameters<Runtime["handleSessionUpdate"]>[0] | undefined;
+      // Kimi and Command Code resend the whole output so far on every chunk.
+      const chunks = 200;
+      const lines = Array.from({ length: chunks }, (_, index) => `line ${index + 1}\n`);
+      const output = (count: number) => [
+        {
+          type: "content" as const,
+          content: { type: "text" as const, text: lines.slice(0, count).join("") },
+        },
+      ];
+      const instanceId = ProviderInstanceId.make("acp-streamed-output");
+      const adapter = yield* makeAcpAdapterV2({
+        instanceId,
+        selfInvocation: yield* resolveSelfInvocation(),
+        flavor: {
+          driver: ACP_TEST_DRIVER,
+          capabilities: AcpProviderCapabilitiesV2,
+          makeRuntime: makeMockRuntime({
+            childProcessSpawner,
+            mockAgentPath,
+            wrapRuntime: (runtime) => ({
+              ...runtime,
+              handleSessionUpdate: (next) =>
+                Effect.sync(() => {
+                  handler = next;
+                }).pipe(Effect.andThen(runtime.handleSessionUpdate(next))),
+              prompt: () =>
+                Effect.gen(function* () {
+                  const updates = [
+                    {
+                      sessionUpdate: "tool_call",
+                      toolCallId: "shell",
+                      title: "Bash",
+                      kind: "execute",
+                      status: "pending",
+                    },
+                    {
+                      sessionUpdate: "tool_call_update",
+                      toolCallId: "shell",
+                      title: "Running: seq",
+                      status: "in_progress",
+                      rawInput: { command: "seq" },
+                    },
+                    ...Array.from({ length: chunks }, (_, index) => ({
+                      sessionUpdate: "tool_call_update" as const,
+                      toolCallId: "shell",
+                      content: output(index + 1),
+                    })),
+                    {
+                      sessionUpdate: "tool_call_update",
+                      toolCallId: "shell",
+                      status: "completed",
+                      content: output(chunks),
+                    },
+                  ] satisfies Array<EffectAcpSchema.SessionUpdate>;
+                  for (const update of updates)
+                    yield* handler!({ sessionId: "mock-session-1", update });
+                  return { stopReason: "end_turn" as const };
+                }),
+            }),
+          }),
+        },
+      });
+      const threadId = ThreadId.make("acp-streamed-output");
+      const modelSelection = { instanceId, model: "default" };
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: process.cwd(),
+      });
+      const runtime = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("acp-streamed-output-session"),
+        modelSelection,
+        runtimePolicy,
+      });
+      const providerThread = yield* runtime.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy,
+      });
+      yield* runtime.startTurn(
+        makeTurnInput({
+          threadId,
+          providerThread,
+          instanceId,
+          runtimePolicy,
+          now: yield* DateTime.now,
+        }),
+      );
+      const snapshots = Array.from(
+        yield* runtime.events.pipe(
+          Stream.takeUntil((event) => event.type === "turn.terminal"),
+          Stream.runCollect,
+        ),
+      ).flatMap((event) =>
+        event.type === "turn_item.updated" && event.turnItem.nativeItemRef?.nativeId === "shell"
+          ? [event.turnItem]
+          : [],
+      );
+      assert.equal(snapshots.at(-1)?.status, "completed");
+      assert.include(JSON.stringify(snapshots.at(-1)), `line ${chunks}\\n`);
+      assert.isAtMost(snapshots.length, chunks / 5);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("keeps Devin parent paragraphs intact while projecting native child work", () =>
     Effect.gen(function* () {
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
