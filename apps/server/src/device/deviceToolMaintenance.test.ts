@@ -5,7 +5,15 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeUtil from "node:util";
-import { deviceToolMaintenanceScript } from "./deviceToolMaintenance.ts";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as ProcessRunner from "../processRunner.ts";
+import { DEVICE_HUB_VERSION } from "./DeviceToolchain.ts";
+import { deviceToolMaintenanceScript, ensureLocalDeviceTool } from "./deviceToolMaintenance.ts";
 
 const exec = NodeUtil.promisify(NodeChildProcess.execFile);
 
@@ -48,3 +56,57 @@ describe.each([false, true])("device tool cleanup, flat=%s", (flat) => {
     }
   });
 });
+
+it.effect("an install with no helper start prunes all but the pinned and previous versions", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const runner = yield* ProcessRunner.ProcessRunner;
+    const base = yield* fs.makeTempDirectoryScoped({ prefix: "t3-device-update-" });
+    const hubRoot = path.join(base, "tools", "expo-device-hub");
+    const writeInstall = Effect.fn("test.writeInstall")(function* (dir: string, version: string) {
+      const entryDir = path.join(dir, "node_modules/expo-device-hub/dist/server");
+      yield* fs.makeDirectory(entryDir, { recursive: true });
+      yield* fs.writeFileString(path.join(entryDir, "cli.mjs"), "");
+      yield* fs.writeFileString(path.join(dir, ".install-complete"), version);
+    });
+    for (const [version, installedAt] of [
+      ["0.8.0", 1],
+      ["0.9.0", 2],
+    ] as const) {
+      yield* writeInstall(path.join(hubRoot, version), version);
+      yield* fs.utimes(path.join(hubRoot, version, ".install-complete"), installedAt, installedAt);
+    }
+
+    yield* ensureLocalDeviceTool(base, "hub").pipe(
+      Effect.provideService(ProcessRunner.ProcessRunner, {
+        run: (input) =>
+          input.command !== "npm"
+            ? runner.run(input)
+            : writeInstall(
+                input.args[input.args.indexOf("--prefix") + 1]!,
+                DEVICE_HUB_VERSION,
+              ).pipe(
+                Effect.orDie,
+                Effect.as({
+                  code: ChildProcessSpawner.ExitCode(0),
+                  stdout: "",
+                  stderr: "",
+                  timedOut: false,
+                  stdoutTruncated: false,
+                  stderrTruncated: false,
+                  stdoutInvalidUtf8: false,
+                  stderrInvalidUtf8: false,
+                }),
+              ),
+      }),
+    );
+
+    expect((yield* fs.readDirectory(hubRoot)).toSorted()).toEqual(
+      ["0.9.0", DEVICE_HUB_VERSION].toSorted(),
+    );
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(ProcessRunner.layer.pipe(Layer.provideMerge(NodeServices.layer))),
+  ),
+);

@@ -761,6 +761,16 @@ describe("AcpRegistrySupport", () => {
       yield* spawner.spawn(ChildProcess.make("sh", ["-c", "sleep 30", executable("1.2.6")]));
       yield* update("1.2.7");
       expect((yield* fileSystem.readDirectory(agentRoot)).toSorted()).toEqual(["1.2.6", "1.2.7"]);
+
+      yield* saveSiblingInstance({
+        config: { source: "local", commandPath: "sh", commandArgs: [executable("1.2.7")] },
+      });
+      yield* update("1.2.8");
+      expect((yield* fileSystem.readDirectory(agentRoot)).toSorted()).toEqual([
+        "1.2.6",
+        "1.2.7",
+        "1.2.8",
+      ]);
     }).pipe(
       Effect.scoped,
       Effect.provide(

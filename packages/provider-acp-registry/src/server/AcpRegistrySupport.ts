@@ -1542,8 +1542,9 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     },
   );
 
-  // Executables that provider instances launch instead of the managed install. Every server
-  // sharing this tools directory keeps its settings in a sibling of it, so all of them count.
+  // Paths that provider instances launch instead of the managed install: the command, and
+  // arguments naming a file (an interpreter's script). Every server sharing this tools directory
+  // keeps its settings in a sibling of it, so all of them count.
   const configuredExecutables = Effect.fn("AcpRegistryCatalog.configuredExecutables")(function* () {
     const sharedRoot = path.dirname(installsDirectory);
     const instances: Array<{
@@ -1562,17 +1563,28 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     }
     const executables: Array<string> = [];
     for (const { config, environment } of instances) {
-      if (config === null || typeof config !== "object" || !("commandPath" in config)) continue;
-      const command = typeof config.commandPath === "string" ? config.commandPath.trim() : "";
-      if (command.length === 0) continue;
-      const resolved = yield* resolveExecutable(
-        command,
-        yield* mergeProviderInstanceEnvironment(environment, hostEnvironment),
-      );
-      for (const candidate of resolved === undefined ? [command] : [command, resolved]) {
-        const absolute = path.resolve(candidate);
-        executables.push(absolute);
-        const real = yield* fileSystem.realPath(absolute).pipe(Effect.option);
+      if (config === null || typeof config !== "object") continue;
+      const candidates: Array<string> = [];
+      const command =
+        "commandPath" in config && typeof config.commandPath === "string"
+          ? config.commandPath.trim()
+          : "";
+      if (command.length > 0) {
+        const resolved = yield* resolveExecutable(
+          command,
+          yield* mergeProviderInstanceEnvironment(environment, hostEnvironment),
+        );
+        candidates.push(path.resolve(command));
+        if (resolved !== undefined) candidates.push(path.resolve(resolved));
+      }
+      if ("commandArgs" in config && Array.isArray(config.commandArgs)) {
+        for (const argument of config.commandArgs) {
+          if (typeof argument === "string") candidates.push(argument);
+        }
+      }
+      for (const candidate of candidates) {
+        executables.push(candidate);
+        const real = yield* fileSystem.realPath(candidate).pipe(Effect.option);
         if (Option.isSome(real)) executables.push(real.value);
       }
     }
@@ -1630,7 +1642,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
           prefixes.some(
             (prefix) =>
               commandLines.includes(prefix) ||
-              executables.some((executable) => executable.startsWith(prefix)),
+              executables.some((executable) => executable.includes(prefix)),
           )
         ) {
           continue;

@@ -37,11 +37,8 @@ import { SshCommandError } from "@t3tools/ssh/errors";
 import * as FileSystem from "effect/FileSystem";
 import { resolveNodeExecutable, nodeRuntimeUnavailableMessage } from "@t3tools/shared/nodeRuntime";
 import * as Path from "effect/Path";
-import {
-  DeviceToolchainInstallError,
-  ensureAgentDevice,
-  ensureDeviceHub,
-} from "./DeviceToolchain.ts";
+import { DeviceToolchainInstallError } from "./DeviceToolchain.ts";
+import { ensureLocalDeviceTool } from "./deviceToolMaintenance.ts";
 import {
   agentDeviceCloseOutcome,
   bindAgentDeviceLauncher,
@@ -1598,7 +1595,7 @@ export const make = Effect.gen(function* () {
     ),
   );
   const agentCli = resolveNodeExecutable("Device automation").pipe(
-    Effect.andThen(ensureAgentDevice(config.baseDir)),
+    Effect.andThen(ensureLocalDeviceTool(config.baseDir, "agent")),
     Effect.provideService(FileSystem.FileSystem, fs),
     Effect.provideService(Path.Path, path),
     Effect.provideService(ProcessRunner.ProcessRunner, runner),
@@ -1718,7 +1715,7 @@ export const make = Effect.gen(function* () {
       ),
     configureAgent,
     (tool) =>
-      (tool === "hub" ? ensureDeviceHub(config.baseDir) : ensureAgentDevice(config.baseDir)).pipe(
+      ensureLocalDeviceTool(config.baseDir, tool).pipe(
         Effect.provideService(FileSystem.FileSystem, fs),
         Effect.provideService(Path.Path, path),
         Effect.provideService(ProcessRunner.ProcessRunner, runner),
@@ -1745,7 +1742,7 @@ export const make = Effect.gen(function* () {
   const simlockAgentCli = Effect.fn("DeviceService.simlockAgentCli")(
     function* (hostId: string) {
       const nodePath = yield* resolveNodeExecutable("Device automation");
-      const tool = yield* ensureAgentDevice(config.baseDir).pipe(
+      const tool = yield* ensureLocalDeviceTool(config.baseDir, "agent").pipe(
         Effect.mapError(
           (cause) =>
             new DeviceHost.DeviceHostError({ hostId, step: "installing agent tools", cause }),

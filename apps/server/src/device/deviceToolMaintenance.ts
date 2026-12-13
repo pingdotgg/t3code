@@ -3,7 +3,15 @@ import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
 import * as ProcessRunner from "../processRunner.ts";
-import { AGENT_DEVICE_VERSION, DEVICE_HUB_VERSION } from "./DeviceToolchain.ts";
+import { resolveNodeExecutable } from "@t3tools/shared/nodeRuntime";
+import {
+  AGENT_DEVICE_VERSION,
+  DEVICE_HUB_VERSION,
+  ensureAgentDevice,
+  ensureDeviceHub,
+  isAgentDeviceInstalled,
+  isDeviceHubInstalled,
+} from "./DeviceToolchain.ts";
 
 export const deviceToolMaintenanceScript = String.raw`
 const maintenanceFs = require('node:fs');
@@ -147,4 +155,22 @@ export const pruneLocalDeviceTools = Effect.fn("DeviceToolchain.prune")(function
     "prune",
     tool,
   );
+});
+
+/** Installs the pinned version when it is missing, then prunes. For installs no helper start follows. */
+export const ensureLocalDeviceTool = Effect.fn("DeviceToolchain.ensureAndPrune")(function* (
+  baseDir: string,
+  tool: "hub" | "agent",
+) {
+  const installed = yield* (tool === "hub" ? isDeviceHubInstalled : isAgentDeviceInstalled)(
+    baseDir,
+  );
+  const paths = yield* (tool === "hub" ? ensureDeviceHub : ensureAgentDevice)(baseDir);
+  if (!installed) {
+    yield* resolveNodeExecutable("Device automation").pipe(
+      Effect.flatMap((nodePath) => pruneLocalDeviceTools(baseDir, nodePath, tool)),
+      Effect.ignore,
+    );
+  }
+  return paths;
 });
