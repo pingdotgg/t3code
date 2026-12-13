@@ -13,6 +13,7 @@ import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
 import {
   foldSearchQuery,
+  foldWords,
   messageSearchTokens,
   THREAD_OPEN_DEDUPE_MS,
   type ThreadSearchSubject,
@@ -81,18 +82,18 @@ export interface ThreadSearchResultsState {
   }>;
 }
 
-// Locale-free like the server: Turkish casing would turn the folded "I" of "İ" into "ı".
-const foldTitle = (text: string) => foldLatinDiacritics(text).toLowerCase();
-
 /**
  * Local title filter for pickers that also show server title search results.
- * Folds accents like the server search, so it keeps the older threads that search returned.
+ * Folds like the server search, so it keeps the older threads that search returned.
  */
 export function threadTitleMatchesQuery(title: string, query: string): boolean {
-  const trimmed = query.trim();
-  // An exact query ("fix sidebar") matches its words as typed, without its quotes.
-  const needle = foldSearchQuery(trimmed).startsWith('"') ? trimmed.slice(1, -1).trim() : trimmed;
-  return foldTitle(title).includes(foldTitle(needle));
+  // Locale-free like the server: Turkish casing would turn the folded "I" of "İ" into "ı".
+  const needle = foldSearchQuery(foldLatinDiacritics(query));
+  if (needle.length === 0) return true;
+  // An exact query ("fix sidebar") matches its words together; otherwise each word matches anywhere.
+  const words = needle.startsWith('"') ? [needle.slice(1, -1)] : needle.split(" ");
+  const folded = foldWords(foldLatinDiacritics(title));
+  return words.every((word) => folded.includes(word));
 }
 
 /**
