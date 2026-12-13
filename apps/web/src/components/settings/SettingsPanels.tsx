@@ -88,8 +88,10 @@ import { useTextGenerationTargets } from "../../textGenerators";
 import { ensureLocalApi, readLocalApi } from "../../localApi";
 import { isDefaultSidebarRowLayout, resolveSidebarRowLayout } from "../sidebar/sidebarRowLayout";
 import {
+  isDefaultThreadDetailsCollapsedGroups,
   isDefaultThreadDetailsOrder,
   isDefaultThreadDetailsVisibility,
+  resolveThreadDetailsCollapsedGroups,
   resolveThreadDetailsOrder,
   resolveThreadDetailsVisibility,
   RESET_THREAD_DETAILS_ITEMS,
@@ -597,7 +599,8 @@ export function useSettingsRestore(onRestored?: () => void) {
       ? [gt`Sidebar thread rows`]
       : []),
     ...(!isDefaultThreadDetailsVisibility(resolveThreadDetailsVisibility(settings)) ||
-    !isDefaultThreadDetailsOrder(resolveThreadDetailsOrder(settings))
+    !isDefaultThreadDetailsOrder(resolveThreadDetailsOrder(settings)) ||
+    !isDefaultThreadDetailsCollapsedGroups(resolveThreadDetailsCollapsedGroups(settings))
       ? [gt`Thread details`]
       : []),
     ...(settings.diffFilesCollapsed !== DEFAULT_UNIFIED_SETTINGS.diffFilesCollapsed

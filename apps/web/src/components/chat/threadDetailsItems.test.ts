@@ -5,6 +5,7 @@ import {
   resolveThreadDetailsOrder,
   resolveThreadDetailsVisibility,
   setThreadDetailsItem,
+  THREAD_DETAILS_GROUPS,
   THREAD_DETAILS_ITEMS,
 } from "./threadDetailsItems";
 
@@ -88,5 +89,11 @@ describe("thread details items", () => {
       "openIn",
       "environment",
     ]);
+  });
+
+  it("groups every item exactly once", () => {
+    const grouped = THREAD_DETAILS_GROUPS.flatMap((group) => group.itemIds);
+    expect(new Set(grouped).size).toBe(THREAD_DETAILS_ITEMS.length);
+    expect([...grouped].sort()).toEqual(THREAD_DETAILS_ITEMS.map((item) => item.id).sort());
   });
 });
