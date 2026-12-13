@@ -19,7 +19,11 @@ export async function runCliCommand() {
   extendConnectionAttemptTimeout();
   if (command === "__remove-worktree-contents") {
     const { removeWorktreeContents } = await import("./vcs/worktreeContentsWorker.ts");
-    const result = await removeWorktreeContents(process.argv[3]!, process.argv[4] === "--verify");
+    const result = await removeWorktreeContents(
+      process.argv[3]!,
+      process.argv[4] === "--verify",
+      process.argv.slice(5),
+    );
     if (result === "nested") process.exitCode = 2;
     if (result === "changed") process.exitCode = 3;
     if (typeof result === "object") {

@@ -8189,6 +8189,41 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect("keeps a clean submodule with a local commit only in its reflog", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const library = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        yield* initRepoWithCommit(library);
+        yield* git(cwd, ["submodule", "add", NodeURL.pathToFileURL(library).href, "lib"]);
+        yield* git(cwd, ["commit", "-m", "add library"]);
+        const path = yield* makeTmpDir("git-worktree-");
+        yield* git(cwd, ["worktree", "add", "--detach", path]);
+        yield* git(path, ["submodule", "update", "--init"]);
+        const lib = NodePath.join(path, "lib");
+        yield* git(lib, [
+          "-c",
+          "user.name=Test",
+          "-c",
+          "user.email=test@example.test",
+          "commit",
+          "--allow-empty",
+          "-m",
+          "local",
+        ]);
+        const local = yield* git(lib, ["rev-parse", "HEAD"]);
+        yield* git(lib, ["checkout", "HEAD^"]);
+        assert.equal(yield* git(path, ["status", "--porcelain"]), "");
+
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        yield* driver.removeWorktree({ cwd, path }).pipe(Effect.flip);
+        assert.equal(yield* git(lib, ["rev-parse", "HEAD@{1}"]), local);
+        yield* git(lib, ["update-ref", "refs/remotes/origin/saved", local]);
+        yield* driver.removeWorktree({ cwd, path });
+        assert.isFalse(NodeFS.existsSync(path));
+      }).pipe(withGitFileProtocol),
+    );
+
     it.effect("keeps an ignored nested checkout and its worktree registration", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();

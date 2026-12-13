@@ -1079,7 +1079,7 @@ const make = Effect.gen(function* () {
           const gitlinks: Gitlink[] = [];
           const hidden = yield* hiddenTrackedChange(cwd, execute, gitlinks);
           if (hidden !== null) return yield* keep(cwd, `The checkout ${hidden}.`);
-          const blocker = yield* manualRemovalBlocker(adminDir, gitlinks, execute, registered);
+          const blocker = yield* manualRemovalBlocker(adminDir, gitlinks, execute, { registered });
           if (blocker !== null) return yield* keep(cwd, blocker);
           // A layout can put the checkout behind a symlink. Start its walk at the verified path.
           pending.push({ directory: cwd, insideCheckout: true });

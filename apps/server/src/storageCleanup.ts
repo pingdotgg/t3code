@@ -69,6 +69,7 @@ import { isNonRepositoryGitStderr } from "./vcs/GitVcsDriverCore.ts";
 import {
   type Gitlink,
   hasEditorBackup,
+  SUBMODULE_HISTORY,
   hiddenTrackedChange,
   isLinkedWorktree,
   removeLinkedWorktree,
@@ -1083,15 +1084,7 @@ const make = Effect.gen(function* () {
             directory,
             "--work-tree",
             cwd,
-            "rev-list",
-            "--max-count=1",
-            "HEAD",
-            // Checkpoint refs hold workspace snapshots, not commits a user could lose.
-            "--exclude=refs/t3/*",
-            "--all",
-            "--reflog",
-            "--not",
-            "--remotes",
+            ...SUBMODULE_HISTORY,
           ]);
           if (unpushed.stdoutTruncated || unpushed.stderrTruncated)
             return { force: false, reason: "submodule inspection exceeded the limit" };

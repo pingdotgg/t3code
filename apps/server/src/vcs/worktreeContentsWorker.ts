@@ -9,11 +9,16 @@ import { containsRepository, EDITOR_IGNORE_RULE, editorSaveContents } from "./wo
  * emptied directory removed. A file that cannot move, or a directory a running process keeps
  * writing into, stops that. Rollback leaves any conflicting copies in the temporary folder.
  */
-export async function removeWorktreeContents(worktreePath: string, verify: boolean) {
+export async function removeWorktreeContents(
+  worktreePath: string,
+  verify: boolean,
+  submodules: ReadonlyArray<string> = [],
+) {
   // Electron's `node:fs` never unlinks `.asar` files; `original-fs` is its unpatched fs.
   const fs =
     (process.getBuiltinModule("original-fs") as typeof NodeFS | undefined) ??
     process.getBuiltinModule("node:fs");
+  const registered = new Set(submodules.map((file) => NodePath.join(worktreePath, file)));
   const nested = new Error("Nested Git repository");
   const changed = new Error("Worktree changed");
   let collision = false;
@@ -43,6 +48,7 @@ export async function removeWorktreeContents(worktreePath: string, verify: boole
       verify &&
       !restoring &&
       from !== worktreePath &&
+      !registered.has(from) &&
       containsRepository(entries, (entry) => entry.isFile())
     )
       throw nested;

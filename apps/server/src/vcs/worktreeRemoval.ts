@@ -68,6 +68,7 @@ export const isLinkedWorktree = Effect.fn("WorktreeRemoval.isLinkedWorktree")(fu
 const removeFolder = Effect.fn("WorktreeRemoval.removeFolder")(function* (
   worktreePath: string,
   verify?: (aside: string) => Effect.Effect<boolean, never, FileSystem.FileSystem | Path.Path>,
+  submodules: ReadonlyArray<string> = [],
 ) {
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -84,7 +85,7 @@ const removeFolder = Effect.fn("WorktreeRemoval.removeFolder")(function* (
         ...((yield* HostProcess.IsExecutable) ? [] : [entry]),
         "__remove-worktree-contents",
         worktreePath,
-        ...(verify ? ["--verify"] : []),
+        ...(verify ? ["--verify", ...submodules] : []),
       ],
       {
         env: { ...(yield* HostProcess.Environment), ELECTRON_RUN_AS_NODE: "1" },
@@ -274,13 +275,16 @@ export const manualRemovalBlocker = Effect.fn("WorktreeRemoval.manualRemovalBloc
   adminDir: string,
   gitlinks: ReadonlyArray<Gitlink>,
   execute: GitVcsDriver.GitVcsDriver["Service"]["execute"],
-  registered?: ReadonlySet<string>,
+  options?: {
+    readonly registered?: ReadonlySet<string>;
+    readonly checkedModules?: boolean;
+  },
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const metadata = yield* fs.readDirectory(adminDir);
   if (metadata.includes("locked")) return LOCKED;
-  if (metadata.includes("modules"))
+  if (metadata.includes("modules") && !options?.checkedModules)
     return "The worktree contains submodules. Save them before removing it.";
   const paused = "A Git operation is in progress. Finish or abort it before removing the worktree.";
   const refs = ["CHERRY_PICK_HEAD", "REVERT_HEAD"];
@@ -330,7 +334,7 @@ export const manualRemovalBlocker = Effect.fn("WorktreeRemoval.manualRemovalBloc
   for (const { repository, file } of gitlinks) {
     if (file.includes("\uFFFD")) return "Could not inspect the submodule path.";
     const target = path.resolve(repository, file);
-    if (registered?.has(target)) continue;
+    if (options?.registered?.has(target)) continue;
     const info = yield* fs
       .lstat(target)
       .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)));
@@ -340,6 +344,94 @@ export const manualRemovalBlocker = Effect.fn("WorktreeRemoval.manualRemovalBloc
   }
   return null;
 });
+
+// A submodule's admin directory goes with the worktree. Its reflog or another
+// local ref can hold the only copy of a commit even with a clean checkout.
+export const SUBMODULE_HISTORY = [
+  "rev-list",
+  "--max-count=1",
+  "HEAD",
+  // Checkpoint refs hold workspace snapshots, not user commits.
+  "--exclude=refs/t3/*",
+  "--all",
+  "--reflog",
+  "--not",
+  "--remotes",
+];
+
+// Only initialized gitlinks with their own verified store under this worktree can go.
+// Keep detached stores, independent nested checkouts and unfamiliar layouts intact.
+const cleanSubmodules = Effect.fn("WorktreeRemoval.cleanSubmodules")(
+  function* (
+    adminDir: string,
+    cwd: string,
+    files: ReadonlyArray<string>,
+    execute: GitVcsDriver.GitVcsDriver["Service"]["execute"],
+  ) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const modules = path.join(adminDir, "modules");
+    const stores = new Map(files.map((file) => [path.join(modules, file), file]));
+    const pending = [modules];
+    let inspected = 0;
+    while (pending.length) {
+      const directory = pending.pop()!;
+      if (++inspected > 10_000 || (yield* fs.lstat(directory)).type !== "Directory") return false;
+      const file = stores.get(directory);
+      if (!file) {
+        const names = yield* fs.readDirectory(directory);
+        if (names.length === 0 || inspected + names.length + pending.length > 10_000) return false;
+        for (const name of names) pending.push(path.join(directory, name));
+        continue;
+      }
+      stores.delete(directory);
+      const checkout = path.join(cwd, file);
+      const pointer = path.join(checkout, ".git");
+      const stat = yield* fs.lstat(pointer);
+      if (
+        (yield* fs.realPath(checkout)) !== checkout ||
+        stat.type !== "File" ||
+        Number(stat.size) > STATUS_CHECK_MAX_BYTES ||
+        (yield* fs.exists(path.join(directory, "worktrees")))
+      )
+        return false;
+      const contents = (yield* fs.readFileString(pointer)).replace(/[\r\n]+$/u, "");
+      if (
+        !contents.startsWith("gitdir: ") ||
+        path.resolve(checkout, contents.slice(8)) !== directory
+      )
+        return false;
+      // After the move, Git's core.worktree still points to the original checkout.
+      const run: typeof execute = (command) =>
+        execute({ ...command, env: reviewEnvironment(directory, checkout) });
+      const read = (args: ReadonlyArray<string>) =>
+        run({
+          operation: "WorktreeRemoval.submodule",
+          cwd: checkout,
+          args,
+          maxOutputBytes: STATUS_CHECK_MAX_BYTES,
+        });
+      const status = yield* read([
+        ...REVIEW_STATUS_CONFIG,
+        "status",
+        "--porcelain",
+        "--ignored",
+        "--untracked-files=all",
+        "--ignore-submodules=none",
+      ]);
+      if (status.stdout || status.stderr || status.stdoutTruncated || status.stderrTruncated)
+        return false;
+      const links: Gitlink[] = [];
+      if ((yield* hiddenTrackedChange(checkout, run, links)) !== null) return false;
+      if ((yield* manualRemovalBlocker(directory, links, run)) !== null) return false;
+      const local = yield* read(SUBMODULE_HISTORY);
+      if (local.stdout || local.stderr || local.stdoutTruncated || local.stderrTruncated)
+        return false;
+    }
+    return stores.size === 0;
+  },
+  Effect.orElseSucceed(() => false),
+);
 
 // Include staged blob IDs and the actual bytes on disk. A status code can stay the same
 // while an editor or agent replaces a file, including an untracked file.
@@ -566,16 +658,21 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
   const recovery = `Commit or copy your work before removing this folder with Git.\n${worktreePath}`;
   const incomplete = `Could not inspect all changes. ${recovery}`;
   const changed = `Files changed after confirmation. ${recovery}`;
+  const initialized: string[] = [];
   const inspect = Effect.fnUntraced(function* (cwd: string) {
     // Bound like Git's own check, so `core.worktree` can't point it elsewhere.
     const boundEnv = input.review
       ? reviewEnvironment(adminDir, cwd)
       : { GIT_DIR: gitFile, GIT_WORK_TREE: worktreePath };
-    const submodules = refuse("working trees containing submodules cannot be moved or removed");
+    const submodules = refuse(
+      input.review
+        ? "A submodule has local files, unpushed commits or metadata that could not be verified. Check the submodules before removing this worktree."
+        : "working trees containing submodules cannot be moved or removed",
+    );
     // An unreadable path counts as present, so a doubt refuses.
     const present = (target: string) =>
       fileSystem.exists(target).pipe(Effect.orElseSucceed(() => true));
-    if (yield* present(path.join(adminDir, "modules"))) return yield* submodules;
+    if (!input.review && (yield* present(path.join(adminDir, "modules")))) return yield* submodules;
     const index = yield* gitOutput(cwd, ["ls-files", "--stage", "-v", "-z"], boundEnv);
     const entries = index.split("\0");
     if (input.review && entries.some((entry) => /^[a-zS] /.test(entry))) {
@@ -590,15 +687,30 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
       if (hidden !== null) return yield* refuse(`The worktree ${hidden}.`);
     }
     const gitlinks: Gitlink[] = [];
+    const populated: string[] = [];
     for (const entry of entries) {
       if (!entry.startsWith("160000 ", 2)) continue;
       const submodule = entry.slice(entry.indexOf("\t") + 1);
-      if (yield* present(path.join(cwd, submodule, ".git"))) return yield* submodules;
-      gitlinks.push({ repository: cwd, file: submodule });
+      if (yield* present(path.join(cwd, submodule, ".git"))) {
+        if (!input.review || submodule.includes("\uFFFD") || populated.length >= 10_000)
+          return yield* submodules;
+        populated.push(submodule);
+      } else gitlinks.push({ repository: cwd, file: submodule });
     }
     if (input.review) {
-      const blocker = yield* manualRemovalBlocker(adminDir, gitlinks, (command) =>
-        input.execute({ ...command, env: boundEnv }),
+      if (cwd === worktreePath) initialized.push(...populated);
+      else if (
+        populated.length !== initialized.length ||
+        populated.some((file, i) => initialized[i] !== file)
+      )
+        return yield* refuse(changed);
+      if (populated.length && !(yield* cleanSubmodules(adminDir, cwd, populated, input.execute)))
+        return yield* submodules;
+      const blocker = yield* manualRemovalBlocker(
+        adminDir,
+        gitlinks,
+        (command) => input.execute({ ...command, env: boundEnv }),
+        { checkedModules: populated.length > 0 },
       ).pipe(
         Effect.catchTags({ PlatformError: (cause) => Effect.fail(refuse(incomplete, cause)) }),
       );
@@ -618,7 +730,8 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
           : input.review
             ? "--untracked-files=all"
             : "--untracked-files=normal",
-        "--ignore-submodules=none",
+        // Check gitlink commits here. Each populated checkout was inspected directly above.
+        populated.length ? "--ignore-submodules=dirty" : "--ignore-submodules=none",
       ],
       maxOutputBytes: input.review ? REVIEW_STATUS_MAX_BYTES : STATUS_CHECK_MAX_BYTES,
       appendTruncationMarker: true,
@@ -681,6 +794,7 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
             Effect.orElseSucceed(() => false),
           )
       : undefined,
+    initialized,
   ).pipe(
     Effect.uninterruptible,
     Effect.mapError(failedToDelete),
