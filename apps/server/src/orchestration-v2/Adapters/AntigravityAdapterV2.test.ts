@@ -2018,7 +2018,9 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
     readonly skipInitialReply?: boolean;
     readonly skipInitialUsage?: boolean;
     readonly runtimeMode?: "full-access" | "approval-required";
-    readonly hasPendingReply?: () => Effect.Effect<boolean>;
+    readonly hasPendingReply?: (options?: {
+      readonly includePendingUserInput?: boolean;
+    }) => Effect.Effect<boolean>;
     readonly onSteerPrompt?: (input: {
       readonly attempt: number;
       readonly prompt: ReadonlyArray<EffectAcpSchema.ContentBlock>;
@@ -2193,7 +2195,10 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
             ...baseFlavor,
             ...(options?.hasPendingReply === undefined
               ? {}
-              : { hasPendingReply: () => options.hasPendingReply!() }),
+              : {
+                  hasPendingReply: (_sessionId, pendingOptions) =>
+                    options.hasPendingReply!(pendingOptions),
+                }),
             ...(finalizeGate === undefined
               ? {}
               : {
@@ -3640,6 +3645,71 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           yield* opened.releaseSteer;
           yield* Fiber.join(stop);
           const run = yield* until((event) => event.type === "turn.terminal");
+          assert.deepEqual(steerEvents(run), [[steerId, "pending", false]]);
+        }).pipe(Effect.provide(layerSession)),
+    );
+
+    it.effect(
+      "leaves an unanswered steer pending for requeue when the open-reply quiet limit expires",
+      () =>
+        Effect.gen(function* () {
+          const observedIncludeUserInput: Array<boolean> = [];
+          const opened = yield* openSessionWithRunningCommand(
+            {},
+            undefined,
+            { agentVersion: "1.5.11", holdsFirstPrompt: true },
+            {
+              initialToolCalls: [],
+              skipInitialReply: true,
+              skipInitialUsage: true,
+              hasPendingReply: (pendingOptions) =>
+                Effect.sync(() => {
+                  const include = pendingOptions?.includePendingUserInput === true;
+                  observedIncludeUserInput.push(include);
+                  return include;
+                }),
+            },
+          );
+          const { session, providerThread, usage, send, startTurn, until } = opened;
+          const steerId = MessageId.make("message-antigravity-dropped-steer");
+
+          yield* startTurn(1, false);
+          yield* send({
+            sessionUpdate: "agent_thought_chunk",
+            content: { type: "text", text: "Working on prompt 1." },
+          });
+          const started = yield* until(
+            (event) => event.type === "turn_item.updated" && event.turnItem.type === "reasoning",
+          );
+          const providerTurnId = started.flatMap((event) =>
+            event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+          )[0]!;
+
+          yield* session.steerTurn({
+            threadId: ThreadId.make("thread-antigravity-wake"),
+            runId: RunId.make("run-antigravity-wake-1"),
+            providerThread,
+            providerTurnId,
+            message: makeSteerMessage(steerId, "Did you see this follow-up?"),
+          });
+          // Prior reply finishes and the prompt settles before agy ever replies to the steer.
+          yield* send({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Reply to prompt 1." },
+          });
+          yield* send(usage);
+          yield* opened.releaseSteer;
+
+          yield* Queue.take(opened.promptSettledWithBackgroundWork);
+          yield* TestClock.adjust("2 minutes");
+          const run = yield* until((event) => event.type === "turn.terminal");
+          const terminal = run.at(-1);
+          assert.equal(
+            terminal?.type === "turn.terminal" ? terminal.status : undefined,
+            "completed",
+          );
+          assert.isAtLeast(observedIncludeUserInput.filter(Boolean).length, 2);
+          // Steer stays pending (never falsely marked completed) so Orchestrator requeues it.
           assert.deepEqual(steerEvents(run), [[steerId, "pending", false]]);
         }).pipe(Effect.provide(layerSession)),
     );
