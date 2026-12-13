@@ -1,7 +1,7 @@
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import { WebSocket } from "@effect/platform-node/NodeWS";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Bind an isolated WebSocket negotiation fixture.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Bind an isolated WebSocket negotiation fixture.
 import * as NodeHttp from "node:http";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -143,6 +143,7 @@ import * as ManagedProjectFolders from "./project/ManagedProjectFolders.ts";
 import * as ThreadWorkspaceService from "./project/ThreadWorkspaceService.ts";
 import * as McpAppRequests from "./mcpApps/McpAppRequests.ts";
 import * as AgentMcpServers from "./mcp/AgentMcpServers.ts";
+import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as McpSignIn from "./mcpApps/McpSignIn.ts";
 import * as ModelManifest from "./provider/ModelManifest.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
@@ -1138,7 +1139,8 @@ it.live.each(["events", "changes", "live", "live-compact-deltas"] as const)(
       for (let index = 0; index < filtered; index++) yield* insert(child.id, true);
       let wake = isLiveWake ? 0 : yield* work("Working");
       const highWater = yield* store.latestApplicationSequence;
-      yield* publish(0);
+      // Leave the log cold in the stored-event case, as after a server restart.
+      if (mode !== "events") yield* publish(0);
 
       let again = 0;
       const items = yield* subscribeOrchestrationV2Shell({
@@ -1638,6 +1640,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(HostResources.HostResources)({}),
   Layer.mock(McpAppRequests.McpAppRequests)({}),
   Layer.mock(McpSignIn.McpSignIn)({}),
+  McpProviderSessions.layer,
   Layer.mock(AgentMcpServers.AgentMcpServers)({}),
   Layer.mock(ModelManifest.ModelManifest)({}),
   Layer.mock(OrchestrationEventStore.OrchestrationEventStore)({}),
@@ -1721,7 +1724,7 @@ const layerConfigSources = Layer.mergeAll(
       ServerConfigModule.layerTest(process.cwd(), { prefix: "t3-config-subscription-test-" }),
     ),
   ),
-  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.layer)),
 );
 
 it.live.each([

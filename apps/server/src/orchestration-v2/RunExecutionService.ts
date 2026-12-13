@@ -34,10 +34,12 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import * as SqlError from "effect/sql/SqlError";
 import * as Stream from "effect/Stream";
 
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
@@ -404,6 +406,53 @@ export function makeProviderEventRoutingState(input: {
   };
 }
 
+// The pump can run ahead of ingestion. Keep every possible child from the point it is
+// announced, even across handoffs. The ordered router still checks ownership at consumption.
+export function makeProviderSnapshotFilter(
+  identity: ProviderEventRouteIdentity,
+  relatedThreadIds: ReadonlyArray<ThreadId> = [],
+  initialTurnId: ProviderTurnId | null = null,
+) {
+  const threads = new Set([identity.threadId, ...relatedThreadIds]);
+  let rootTurnId = initialTurnId;
+  let ended = false;
+  const possibleOwner = (item: {
+    readonly threadId: ThreadId;
+    readonly runId: OrchestrationV2Run["id"] | null;
+  }) => item.runId === identity.runId || threads.has(item.threadId);
+  return (event: ProviderAdapter.ProviderAdapterV2Event) => {
+    // Once the root ends, even a rejected event can wake a pending background-work check.
+    if (ended) return true;
+    switch (event.type) {
+      case "app_thread.created": {
+        const parent = event.appThread.lineage.parentThreadId;
+        if (parent !== null && threads.has(parent)) threads.add(event.appThread.id);
+        break;
+      }
+      case "subagent.updated":
+        if (event.subagent.runId === identity.runId && event.subagent.childThreadId !== null)
+          threads.add(event.subagent.childThreadId);
+        break;
+      case "provider_turn.updated":
+        if (event.providerTurn.runAttemptId === identity.attemptId)
+          rootTurnId = event.providerTurn.id;
+        break;
+      case "turn.terminal":
+        if (event.providerTurnId === rootTurnId) ended = true;
+        break;
+      case "message.updated":
+        return possibleOwner(event.message);
+      case "turn_item.updated":
+        return possibleOwner(event.turnItem);
+      case "node.updated":
+        return possibleOwner(event.node);
+      case "plan.updated":
+        return possibleOwner(event.plan);
+    }
+    return true;
+  };
+}
+
 export function routeProviderEvent(
   event: ProviderAdapter.ProviderAdapterV2Event,
   input: ProviderEventRouteIdentity,
@@ -624,6 +673,17 @@ export class RunExecutionIngestError extends Schema.TaggedError<RunExecutionInge
   }
 }
 const isRunExecutionIngestError = Schema.is(RunExecutionIngestError);
+
+function hasUniqueViolation(cause: Cause.Cause<unknown>): boolean {
+  const seen = new Set<unknown>();
+  let value: unknown = Cause.squash(cause);
+  while (Predicate.isObject(value) && !seen.has(value)) {
+    seen.add(value);
+    if (SqlError.isSqlError(value) && value.reason._tag === "UniqueViolation") return true;
+    value = value.cause;
+  }
+  return false;
+}
 
 export const RunExecutionServiceV2Error = Schema.Union([
   RunExecutionStartError,
@@ -882,25 +942,23 @@ export const layer: Layer.Layer<
         const checkpointCaptureCommandId = CommandId.make(
           `command:effect:checkpoint.capture:${input.run.id}`,
         );
-        // Stopped runs capture rollback points for the next message; enqueue before later starts on this effect lane.
+        // Every settled run, failed or stopped included, captures a rollback point for the next message; enqueue before later starts on this effect lane.
         const finalization = {
-          effects:
-            input.terminal.status === "completed" ||
-            input.terminal.status === "interrupted" ||
-            input.terminal.status === "cancelled"
-              ? [
-                  {
-                    id: `effect:checkpoint.capture:${input.run.id}`,
-                    commandId: checkpointCaptureCommandId,
-                    threadId: input.run.threadId,
-                    request: {
-                      type: "checkpoint.capture" as const,
-                      runId: input.run.id,
-                      scopeId: input.checkpointScope.id,
-                    },
-                  },
-                ]
-              : [],
+          // Stored usage is never older than this run's snapshot, and a report that arrived
+          // after the turn settled may only be in the store.
+          keepStoredContextUsage: true,
+          effects: [
+            {
+              id: `effect:checkpoint.capture:${input.run.id}`,
+              commandId: checkpointCaptureCommandId,
+              threadId: input.run.threadId,
+              request: {
+                type: "checkpoint.capture" as const,
+                runId: input.run.id,
+                scopeId: input.checkpointScope.id,
+              },
+            },
+          ],
           events: [
             ...cascadedSubagentEvents,
             ...(yield* interruptLostToolCalls({
@@ -1070,6 +1128,7 @@ export const layer: Layer.Layer<
               : {}),
             events: finalization.events,
             effects: finalization.effects,
+            keepStoredContextUsage: true,
           });
           if (!result.committed) {
             if (restoredHandoffEvents.length > 0) {
@@ -1258,7 +1317,16 @@ export const layer: Layer.Layer<
         const eventSubscription =
           input.session.subscribeEvents === undefined
             ? { events: input.session.events, close: Effect.void }
-            : yield* input.session.subscribeEvents;
+            : yield* input.session.subscribeEvents(
+                input.session.providerSession.capabilities.sessions
+                  .supportsMultipleProviderThreadsPerSession
+                  ? makeProviderSnapshotFilter(
+                      routeIdentity,
+                      input.relatedThreadIds,
+                      input.attempt.providerTurnId,
+                    )
+                  : undefined,
+              );
         const inheritedBackgroundTurnItems = yield* (
           input.loadInheritedBackgroundTurnItems?.() ?? Effect.succeed([])
         ).pipe(
@@ -2061,12 +2129,17 @@ export const layer: Layer.Layer<
               event: ProviderAdapter.ProviderAdapterV2Event | { readonly type: "idle_flush" },
             ) {
               if (event.type === "idle_flush" || (yield* Ref.get(rootTerminalSeen))) return false;
-              // The first held snapshot of a turn item still reserves its position.
-              if (
-                event.type === "turn_item.updated" &&
-                !reservedHeldTurnItemIds.has(event.turnItem.id)
-              )
-                return true;
+              if (event.type === "turn_item.updated") {
+                // Completing an inherited item revokes its route. A later replay must not
+                // coalesce away that transition when unrelated snapshots no longer intervene.
+                if (
+                  inheritedBackgroundTurnItemsById.has(event.turnItem.id) &&
+                  isSettledTurnItemStatus(event.turnItem.status)
+                )
+                  return false;
+                // The first held snapshot of a turn item still reserves its position.
+                if (!reservedHeldTurnItemIds.has(event.turnItem.id)) return true;
+              }
               return !assistantStreaming.holds(event, DateTime.toEpochMillis(yield* DateTime.now));
             }),
             { threadId: input.run.threadId, delegated: isDelegatedAppThread(input.appThread) },
@@ -2215,39 +2288,48 @@ export const layer: Layer.Layer<
                       )
                     : [];
                   let nextRetryWarningAt = completedAt;
-                  yield* writeFinalRunEvents({
-                    run: input.run,
-                    rootNode: input.rootNode,
-                    checkpointScope: input.checkpointScope,
-                    providerThread,
-                    attempt: input.attempt,
-                    writeIfRunCurrent: {
-                      activeAttemptId: input.attempt.id,
-                      expectedStatus: "running",
-                    },
-                    openRunOwnedSubagents: openSubagents,
-                    ...(abandonedProviderTurn === null ? {} : { abandonedProviderTurn }),
-                    ...(recoveredHandoffs === undefined
-                      ? {}
-                      : { restoredHandoffs: recoveredHandoffs }),
-                    lostToolCalls,
-                    completedAt,
-                    terminal: {
-                      ...makeFailedTerminalEvent(
-                        makeProviderFailure({
-                          cause: squashed,
-                          message:
-                            knownProviderFailureMessage(squashed) ??
-                            userFacingDatabaseErrorMessage(squashed),
-                          class: "unknown",
-                        }),
-                        latestItemOrdinal + 1,
-                      ),
-                      ...(droppedPrompt ? { promptDropped: true as const } : {}),
-                    },
-                    failureItemPersisted: false,
-                    refreshAfterTurn,
-                  }).pipe(
+                  const writeFailedRun = (snapshot: typeof abandonedProviderTurn) =>
+                    writeFinalRunEvents({
+                      run: input.run,
+                      rootNode: input.rootNode,
+                      checkpointScope: input.checkpointScope,
+                      providerThread,
+                      attempt: input.attempt,
+                      writeIfRunCurrent: {
+                        activeAttemptId: input.attempt.id,
+                        expectedStatus: "running",
+                      },
+                      openRunOwnedSubagents: openSubagents,
+                      ...(snapshot === null ? {} : { abandonedProviderTurn: snapshot }),
+                      ...(recoveredHandoffs === undefined
+                        ? {}
+                        : { restoredHandoffs: recoveredHandoffs }),
+                      lostToolCalls,
+                      completedAt,
+                      terminal: {
+                        ...makeFailedTerminalEvent(
+                          makeProviderFailure({
+                            cause: squashed,
+                            message:
+                              knownProviderFailureMessage(squashed) ??
+                              userFacingDatabaseErrorMessage(squashed),
+                            class: "unknown",
+                          }),
+                          latestItemOrdinal + 1,
+                        ),
+                        ...(droppedPrompt ? { promptDropped: true as const } : {}),
+                      },
+                      failureItemPersisted: false,
+                      refreshAfterTurn,
+                    });
+                  yield* writeFailedRun(abandonedProviderTurn).pipe(
+                    // A unique violation repeats on every retry, and the turn snapshot is the one
+                    // row keyed by provider data: settle without it, and stop if that still collides.
+                    Effect.catchCauseIf(
+                      (writeCause) =>
+                        abandonedProviderTurn !== null && hasUniqueViolation(writeCause),
+                      () => writeFailedRun(null),
+                    ),
                     // Storage failures can be defects; retry both failure channels.
                     Effect.catchCause((writeCause) =>
                       Effect.gen(function* () {
@@ -2277,6 +2359,7 @@ export const layer: Layer.Layer<
                           Effect.succeed(Duration.min(duration, Duration.seconds(30))),
                         ),
                       ),
+                      while: (failure) => !(Cause.isCause(failure) && hasUniqueViolation(failure)),
                     }),
                     // Startup may cancel the consumer and fail its own terminal
                     // write. Only service shutdown or the atomic gate ends recovery.
