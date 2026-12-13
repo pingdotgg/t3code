@@ -177,7 +177,8 @@ function descriptor(descriptors: ReadonlyArray<ProviderOptionDescriptor>, id: st
 export function useModelSummary(ref: ThreadRef) {
   const m = useMessages();
   const { current, selection } = useThreadPicks(ref);
-  const effort = descriptor(optionDescriptors(current, selection), "effort");
+  const descriptors = optionDescriptors(current, selection);
+  const effort = descriptor(descriptors, "effort") ?? descriptor(descriptors, "reasoningEffort");
   const effortValue = getProviderOptionCurrentValue(effort, selection);
   const effortLabel =
     effort?.type === "select"
