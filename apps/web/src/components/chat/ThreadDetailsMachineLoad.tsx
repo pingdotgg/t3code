@@ -177,9 +177,12 @@ export function useMachineLoad(environmentId: EnvironmentId, active: boolean): M
 export function MachineLoadGauges({
   load,
   tooltipSide = "left",
+  allDisks = false,
 }: {
   readonly load: MachineLoad;
   readonly tooltipSide?: "left" | "top";
+  /** One row per mounted disk instead of T3's disk with the rest in its tooltip. */
+  readonly allDisks?: boolean;
 }) {
   const gt = useGT();
   const { snapshot, pressure } = load;
@@ -232,7 +235,32 @@ export function MachineLoadGauges({
           </span>
         }
       />
-      {storage !== null ? (
+      {allDisks && storage !== null && storage.disks.length > 1 ? (
+        storage.disks.map((disk, index) => (
+          <UsageRow
+            key={disk.mount}
+            label={disk.displayName}
+            fill={disk.usedPercent}
+            tone={disk.isT3Storage ? toneOf(pressure?.disk) : null}
+            muted
+            tooltipSide={tooltipSide}
+            // Extra disks stack under the first one when rows sit side by side.
+            className={index > 0 ? "col-start-[-4]" : undefined}
+            value={`${formatBytes(disk.usedBytes)} / ${formatBytes(disk.totalBytes)}`}
+            ariaValue={gt`${{ used: formatBytes(disk.usedBytes) }} of ${{ total: formatBytes(disk.totalBytes) }} used, ${{ free: formatBytes(disk.freeBytes) }} free`}
+            tooltip={
+              <>
+                <span className="text-foreground">
+                  {gt`${{ free: formatBytes(disk.freeBytes) }} free of ${{ total: formatBytes(disk.totalBytes) }}`}
+                </span>
+                {disk.isT3Storage ? (
+                  <span className="text-muted-foreground">{gt`T3 Code keeps its data here`}</span>
+                ) : null}
+              </>
+            }
+          />
+        ))
+      ) : storage !== null ? (
         <UsageRow
           label={gt({ context: "machine load row label" })`Disk`}
           fill={storage.primary.usedPercent}

@@ -15,7 +15,7 @@ export function EnvironmentMachineLoad({
   return (
     <div className="@container/machine-load">
       <div className="-mx-2.5 mt-1 grid grid-cols-[auto_minmax(1.5rem,1fr)_auto] gap-x-3 text-xs @min-[36rem]/machine-load:grid-cols-[repeat(3,auto_minmax(1.5rem,1fr)_auto)]">
-        <MachineLoadGauges load={load} tooltipSide="top" />
+        <MachineLoadGauges load={load} tooltipSide="top" allDisks />
       </div>
     </div>
   );
