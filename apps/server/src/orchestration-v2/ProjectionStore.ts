@@ -6582,7 +6582,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           switch (kind) {
             case "restart-holds":
               return sql`
-                SELECT thread_id FROM orchestration_v2_projection_runs
+                SELECT thread_id FROM (${recoveryRuns})
                 WHERE status = 'queued'
                   AND CASE WHEN json_valid(payload_json)
                     THEN json_extract(payload_json, '$.queueHoldOwner.reason') = 'restart'
