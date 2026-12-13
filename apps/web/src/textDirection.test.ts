@@ -32,6 +32,7 @@ describe("textDirection", () => {
     ["an Arabic name with a longer English tag", "حساب العمل (Pro Plus Team)", "rtl"],
     ["an English name with a longer Arabic tag", "Work account (حساب العمل الجديد)", "ltr"],
     ["only a parenthetical", "(مسودة جديدة)", "rtl"],
+    ["an English name with a nested Arabic tag", "Work (حساب العمل (Pro Plus))", "ltr"],
   ])("reads %s", (_, text, direction) => {
     expect(textDirection(text)).toBe(direction);
   });

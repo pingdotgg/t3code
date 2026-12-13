@@ -42,9 +42,14 @@ function wordDirection(word: string): TextDirection | undefined {
 // A parenthetical is an aside, so `حساب العمل (Pro Plus Team)` follows the words outside it.
 const PARENTHETICAL = /\([^()]*\)/g;
 
+function withoutParentheticals(text: string): string {
+  const stripped = text.replace(PARENTHETICAL, " ");
+  return stripped === text ? text : withoutParentheticals(stripped);
+}
+
 function wordMajority(text: string): TextDirection | undefined {
   const vote = (words: string) => majority(words.split(WORD_SEPARATOR).map(wordDirection));
-  return vote(text.replace(PARENTHETICAL, " ")) ?? vote(text);
+  return vote(withoutParentheticals(text)) ?? vote(text);
 }
 
 /**
