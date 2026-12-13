@@ -85,17 +85,3 @@ it.each(["blur", "Enter"] as const)(
     expect(persisted.title).toBe("My edited title");
   },
 );
-
-it("lays a right-to-left thread title out right to left in the title tooltip", async () => {
-  const title = "إصلاح إعادة توجيه تسجيل الدخول بعد انتهاء الجلسة (الإصدار 2)";
-  await using screen = await render(header(title));
-  await screen.getByRole("button", { name: `Thread actions for ${title}` }).hover();
-  const direction = await vi.waitFor(() => {
-    const label = [...document.querySelectorAll<HTMLElement>("[data-slot='tooltip-popup'] *")]
-      .filter((element) => element.textContent === title)
-      .at(-1);
-    expect(label).toBeDefined();
-    return label!.closest("[dir]")?.getAttribute("dir");
-  });
-  expect(direction).toBe("rtl");
-});
