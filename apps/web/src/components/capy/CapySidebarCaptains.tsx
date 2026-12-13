@@ -68,7 +68,7 @@ export function CapySectionIconButton({
           type="button"
           aria-label={label}
           onClick={onClick}
-          className="flex size-7 shrink-0 items-center justify-center rounded-md text-(--sidebar-icon-color) hover:bg-sidebar-row-hover hover:text-sidebar-foreground [&_svg]:size-4"
+          className="flex size-7 shrink-0 items-center justify-center rounded-md text-(--sidebar-icon-color) hover:bg-sidebar-row-hover hover:text-sidebar-foreground [&_svg]:size-3.5"
           {...rest}
         />
       }
@@ -144,7 +144,7 @@ function CaptainRow({ threadKey, profile }: { threadKey: string; profile: Captai
                 className="min-w-0 flex-1 rounded bg-sidebar-control-surface px-1 text-sm text-sidebar-foreground outline-none ring-1 ring-ring"
               />
             ) : (
-              <span className="min-w-0 flex-1 truncate text-sm text-sidebar-foreground">
+              <span className="min-w-0 flex-1 truncate text-sm leading-5 text-sidebar-foreground">
                 {profile.name}
               </span>
             )}
@@ -154,7 +154,7 @@ function CaptainRow({ threadKey, profile }: { threadKey: string; profile: Captai
           </span>
           <span
             className={cn(
-              "truncate text-ui leading-4",
+              "truncate text-xs leading-4",
               shell?.hasPendingApprovals || shell?.hasPendingUserInput
                 ? "text-primary"
                 : "text-sidebar-muted-foreground",
@@ -310,7 +310,7 @@ export function CapySidebarCaptains() {
 
   return (
     <div
-      className="hidden shrink-0 flex-col pt-3 pb-2 md:flex"
+      className="hidden shrink-0 flex-col pt-5 pb-1 md:flex"
       style={{ paddingInline: "var(--sidebar-content-inset)" }}
     >
       <CapySectionHeader title={gt`Captains`}>
@@ -327,7 +327,7 @@ export function CapySidebarCaptains() {
               />
             }
           >
-            <EllipsisIcon className="size-4" />
+            <EllipsisIcon className="size-3.5" />
           </MenuTrigger>
           <MenuPopup align="end">
             <MenuItem onClick={() => setHidden(!hidden)}>

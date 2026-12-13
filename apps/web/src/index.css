@@ -213,6 +213,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --color-capy-tab-foreground: var(--capy-tab-inactive-foreground);
   --color-capy-tab-hover-foreground: var(--capy-tab-hover-foreground);
   --color-capy-raised: var(--surface-raised);
+  --color-capy-hairline: var(--capy-hairline);
   --shadow-capy-card: var(--capy-shadow-card);
   --shadow-capy-composer: var(--capy-shadow-composer);
   /* Motion. drawer is the decelerating curve for surfaces that slide or pop in
@@ -1212,6 +1213,11 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 /* Grain texture for chrome surfaces that float above the body (see the
    --surface-grain note). Layered over the element's background-color, so it
    composes with bg-* utilities. */
+/* Capy's half-pixel hairline borders on tabs and the main panel. */
+@utility border-hairline {
+  border-width: 0.5px;
+}
+
 @utility surface-grain {
   background-image: var(--surface-grain);
   background-repeat: repeat;
@@ -3008,14 +3014,16 @@ code {
    main pane as an inset panel. Phones keep the full-bleed layout. */
 :root {
   --capy-strip-height: 0px;
-  --capy-tab-surface: rgb(0 0 0 / 4%);
-  --capy-tab-active: #ffffff;
+  --capy-tab-surface: var(--background);
+  --capy-tab-active: var(--popover);
+  --capy-hairline: rgb(0 0 0 / 8%);
   --capy-tab-inactive-foreground: #5a5a5c;
   --capy-tab-hover-foreground: #1e1e20;
 
   @variant dark {
-    --capy-tab-surface: rgb(255 255 255 / 5%);
-    --capy-tab-active: rgb(255 255 255 / 11%);
+    --capy-tab-surface: var(--background);
+    --capy-tab-active: var(--popover);
+    --capy-hairline: rgb(255 255 255 / 8%);
     --capy-tab-inactive-foreground: #949496;
     --capy-tab-hover-foreground: #d2d2d4;
   }
@@ -3044,6 +3052,11 @@ code {
     display: none;
   }
 
+  [data-capy-shell] [data-app-sidebar] [data-sidebar="footer"] {
+    border-top: 0.5px solid var(--capy-hairline);
+    padding: 0.5rem;
+  }
+
   [data-capy-shell] [data-app-sidebar][data-slot="sidebar-container"],
   [data-capy-shell] [data-slot="sidebar-container"] {
     top: var(--capy-strip-height);
@@ -3056,8 +3069,8 @@ code {
     height: auto !important;
     min-height: 0;
     margin: 0 8px 8px 0;
-    border: 1px solid var(--border);
-    border-radius: 10px;
+    border: 0.5px solid var(--capy-hairline);
+    border-radius: 0.75rem;
     overflow: hidden;
     box-shadow: var(--capy-shadow-card);
   }

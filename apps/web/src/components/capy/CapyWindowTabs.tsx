@@ -78,11 +78,11 @@ function WindowTabButton({
         }
       }}
       className={cn(
-        "group/tab relative flex h-7 w-56 min-w-16 shrink cursor-pointer items-center gap-2 overflow-hidden rounded-lg pr-1 pl-2.5 text-ui font-medium select-none [-webkit-app-region:no-drag]",
+        "group/tab relative flex h-7 w-56 min-w-16 shrink cursor-pointer items-center gap-1.5 overflow-hidden rounded-lg border-hairline px-2.5 text-ui font-medium select-none [-webkit-app-region:no-drag]",
         "outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
         active
-          ? "bg-capy-tab-active text-foreground shadow-capy-card"
-          : "bg-capy-tab text-capy-tab-foreground hover:text-capy-tab-hover-foreground",
+          ? "border-capy-hairline bg-capy-tab-active text-foreground shadow-capy-card"
+          : "border-transparent bg-capy-tab text-capy-tab-foreground hover:text-capy-tab-hover-foreground",
       )}
     >
       <Icon className="size-3.5 shrink-0 opacity-80" />
@@ -95,11 +95,11 @@ function WindowTabButton({
           onClose();
         }}
         className={cn(
-          "flex size-5 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground",
-          active ? "opacity-100" : "opacity-0 group-hover/tab:opacity-100",
+          "absolute right-1 flex size-5 shrink-0 items-center justify-center rounded bg-capy-tab text-muted-foreground opacity-0 group-hover/tab:opacity-100 hover:text-foreground focus-visible:opacity-100",
+          active && "bg-capy-tab-active",
         )}
       >
-        <XIcon className="size-3" />
+        <XIcon className="size-3.5" />
       </button>
     </div>
   );
@@ -169,7 +169,7 @@ export function CapyWindowTabs() {
     >
       <div
         className={cn(
-          "flex h-full shrink-0 items-center justify-end gap-0.5 pr-5.5",
+          "flex h-full shrink-0 items-center justify-end pr-2",
           "[[data-panel-animations=true]_&]:transition-[width] [[data-panel-animations=true]_&]:duration-(--panel-animation-duration)",
         )}
         style={{
@@ -198,7 +198,7 @@ export function CapyWindowTabs() {
       <div
         role="tablist"
         aria-label={gt`Open tabs`}
-        className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden"
+        className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden pr-2"
         style={{ paddingRight: "var(--workspace-native-controls-inset)" }}
       >
         {tabs.map((tab) => (

@@ -37,7 +37,6 @@ import { Button } from "../ui/button";
 import {
   SidebarFooter,
   SidebarMenu,
-  SidebarMenuButton,
   SidebarMenuItem,
   SidebarTrigger,
   useSidebarMobile,
@@ -242,7 +241,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
 
   return (
     <SidebarMenu className="flex-row items-center">
-      <SidebarMenuItem className="mr-auto shrink-0">
+      <SidebarMenuItem className="shrink-0">
         <Menu>
           <MenuTrigger
             render={
@@ -275,33 +274,36 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
           </MenuPopup>
         </Menu>
       </SidebarMenuItem>
-      <SidebarThreadUndoNotice />
-      <SidebarUpdatePill />
-      {visiblePages.map((page) => {
-        const info = CAPY_PAGE_INFO[page];
-        const Icon = info.icon;
-        const active =
-          pathname === info.href ||
-          pathname.startsWith(`${info.href}/`) ||
-          (page === "automations" && pathname.startsWith("/workflows"));
-        return (
-          <SidebarMenuItem key={page} className="shrink-0">
+      <li className="flex min-w-0 flex-1 justify-end overflow-hidden" data-capy-footer-nav="">
+        {visiblePages.map((page) => {
+          const info = CAPY_PAGE_INFO[page];
+          const Icon = info.icon;
+          const active =
+            pathname === info.href ||
+            pathname.startsWith(`${info.href}/`) ||
+            (page === "automations" && pathname.startsWith("/workflows"));
+          return (
             <SharedTooltipTrigger
+              key={page}
               render={
-                <SidebarMenuButton
+                <button
+                  type="button"
                   aria-label={pageLabel(page)}
-                  isActive={active}
+                  aria-current={active ? "page" : undefined}
                   onClick={() => go(page)}
-                  size="icon"
-                >
-                  <Icon />
-                </SidebarMenuButton>
+                  className={cn(
+                    "flex size-7 shrink-0 items-center justify-center rounded-md text-(--sidebar-icon-color) hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+                    active && "bg-sidebar-row-active text-sidebar-foreground",
+                  )}
+                />
               }
               label={pageLabel(page)}
-            />
-          </SidebarMenuItem>
-        );
-      })}
+            >
+              <Icon className="size-3.5" />
+            </SharedTooltipTrigger>
+          );
+        })}
+      </li>
     </SidebarMenu>
   );
 });
@@ -315,6 +317,10 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter() {
         <SidebarProviderUpdatePill />
         <SidebarUpdateArchitectureWarning />
       </div>
+      <SidebarMenu className="flex-row items-center empty:hidden" data-capy-footer-notices="">
+        <SidebarThreadUndoNotice />
+        <SidebarUpdatePill />
+      </SidebarMenu>
       <SidebarUtilityMenu />
     </SidebarFooter>
   );
