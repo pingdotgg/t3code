@@ -1,6 +1,7 @@
 import {
   type DisabledSkills,
   type DisabledSkillsProjectOverride,
+  isPlacementPick,
   type McpServerConfig,
   type McpServerProjectOverrides,
   type McpServers,
@@ -21,7 +22,7 @@ import {
 } from "@t3tools/contracts";
 import { readCustomModelEntries } from "./model.ts";
 import { isWindowsAbsolutePath, normalizeProjectPathForComparison } from "./path.ts";
-import { fallbackTextGenerationModelSelection } from "./serverSettings.ts";
+import { fallbackTextGenerationModelSelection, isPlacementProfilePick } from "./serverSettings.ts";
 
 export type ProjectSettingSource = "environment" | "project" | "t3.json";
 
@@ -133,6 +134,12 @@ function resolveProjectOverrides(
   if (Object.keys(overrides).length === 0) {
     return { settings, sources: ENVIRONMENT_SOURCES, overrides: EMPTY_OVERRIDES };
   }
+  const isSelectionEnabled = (selection: ModelSelection, textGeneration: boolean) =>
+    isPlacementPick(selection)
+      ? isPlacementProfilePick(settings, selection)
+      : (textGeneration
+          ? resolveTextGenerationSelectionEnabled
+          : resolveProjectProviderInstanceEnabled)(settings, projectId, selection.instanceId);
   const sources: Record<ProjectScopedServerSettingKey, ProjectSettingSource> = {
     ...ENVIRONMENT_SOURCES,
   };
@@ -162,11 +169,7 @@ function resolveProjectOverrides(
       (key === "textGenerationModelSelection" || key === "defaultModelSelection") &&
       value !== undefined &&
       value !== null &&
-      !(
-        key === "textGenerationModelSelection"
-          ? resolveTextGenerationSelectionEnabled
-          : resolveProjectProviderInstanceEnabled
-      )(settings, projectId, (value as ModelSelection).instanceId)
+      !isSelectionEnabled(value as ModelSelection, key === "textGenerationModelSelection")
     ) {
       continue;
     }
@@ -189,7 +192,7 @@ function resolveProjectOverrides(
     sources[key] = "project";
   }
   const textGeneration = effective.textGenerationModelSelection as ModelSelection;
-  if (!resolveTextGenerationSelectionEnabled(settings, projectId, textGeneration.instanceId)) {
+  if (!isSelectionEnabled(textGeneration, true)) {
     const fallback = fallbackTextGenerationModelSelection(
       settings.providerInstances,
       (instanceId) => resolveProjectProviderInstanceEnabled(settings, projectId, instanceId),

@@ -459,6 +459,43 @@ it.live("an agent's launch never starts work above the modes it asks for", () =>
   }),
 );
 
+it.live("records whether Auto machine selection placed a launched thread", () =>
+  withGitRepo("launch-auto-placed-", ({ repo }) => {
+    const fixture = makeLaunchFixture({ workspaceRoot: repo });
+    return Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const auto = yield* launches.launch({
+        ...launchInput({ command: "command:launch:auto", thread: "thread:launch:auto" }),
+        autoPlaced: true,
+      });
+      assert.isTrue((yield* threads.getThreadProjection(auto.threadId)).thread.autoPlaced);
+      assert.isTrue((yield* threads.getThreadShell(auto.threadId))?.autoPlaced);
+
+      const pinned = yield* launches.launch(
+        launchInput({ command: "command:launch:pinned", thread: "thread:launch:pinned" }),
+      );
+      assert.isUndefined((yield* threads.getThreadShell(pinned.threadId))?.autoPlaced);
+
+      // The host picker pins a started thread where it is, or hands it back to Auto.
+      yield* threads.dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make("command:launch:pin-auto"),
+        threadId: auto.threadId,
+        autoPlaced: false,
+      });
+      assert.isUndefined((yield* threads.getThreadShell(auto.threadId))?.autoPlaced);
+      yield* threads.dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make("command:launch:unpin"),
+        threadId: pinned.threadId,
+        autoPlaced: true,
+      });
+      assert.isTrue((yield* threads.getThreadShell(pinned.threadId))?.autoPlaced);
+    }).pipe(Effect.provide(fixture.layer));
+  }),
+);
+
 it.live("a run asked for a result stores what its agent submits once it fits the schema", () =>
   withGitRepo("launch-output-schema-", ({ repo }) => {
     const fixture = makeLaunchFixture({ workspaceRoot: repo, runSetup: () => Effect.never });

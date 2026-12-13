@@ -369,6 +369,9 @@ import {
   PreviewReportProfilesInput,
   PreviewStopLocalServerError,
   PreviewStopLocalServerInput,
+  PreviewPublicShareError,
+  PreviewPublicShareInput,
+  PreviewPublicShareResult,
   PreviewOpenInput,
   PreviewReportStatusInput,
   PreviewResizeInput,
@@ -612,6 +615,8 @@ export const WS_METHODS = {
   previewReportProfiles: "preview.reportProfiles",
   previewReportStatus: "preview.reportStatus",
   previewStopLocalServer: "preview.stopLocalServer",
+  previewSharePublicly: "preview.sharePublicly",
+  previewStopPublicShare: "preview.stopPublicShare",
 
   deviceConfigure: "device.configure",
   deviceList: "device.list",
@@ -1060,6 +1065,11 @@ const WsThreadHandoffStartRpc = Rpc.make(WS_METHODS.threadHandoffStart, {
     projectId: Schema.optional(ProjectId),
     /** The agent's request this accepts, when the move answers one. */
     turnItemId: Schema.optional(TurnItemId),
+    /**
+     * Auto machine selection makes this move, so an Auto-placed thread stays Auto-placed where
+     * it lands. Without it the move is the user's, and the thread lands pinned.
+     */
+    autoPlaced: Schema.optional(Schema.Boolean),
   }),
   success: OrchestrationV2ThreadHandoff,
   error: Schema.Union([ThreadHandoffError, EnvironmentAuthorizationError]),
@@ -2242,6 +2252,17 @@ const WsPreviewStopLocalServerRpc = Rpc.make(WS_METHODS.previewStopLocalServer, 
   error: Schema.Union([PreviewStopLocalServerError, EnvironmentAuthorizationError]),
 });
 
+const WsPreviewSharePubliclyRpc = Rpc.make(WS_METHODS.previewSharePublicly, {
+  payload: PreviewPublicShareInput,
+  success: PreviewPublicShareResult,
+  error: Schema.Union([PreviewPublicShareError, EnvironmentAuthorizationError]),
+});
+
+const WsPreviewStopPublicShareRpc = Rpc.make(WS_METHODS.previewStopPublicShare, {
+  payload: PreviewPublicShareInput,
+  error: EnvironmentAuthorizationError,
+});
+
 const WsSubscribeDiscoveredLocalServersRpc = Rpc.make(WS_METHODS.subscribeDiscoveredLocalServers, {
   payload: Schema.Struct({
     configuredUrls: Schema.optional(ConfiguredLocalServerUrls),
@@ -2942,6 +2963,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsSubscribePreviewEventsRpc,
   WsSubscribeHtmlPreviewThemeRpc,
   WsPreviewStopLocalServerRpc,
+  WsPreviewSharePubliclyRpc,
+  WsPreviewStopPublicShareRpc,
   WsSubscribeDiscoveredLocalServersRpc,
   WsDeviceConfigureRpc,
   WsDeviceListRpc,

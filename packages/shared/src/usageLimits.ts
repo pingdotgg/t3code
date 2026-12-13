@@ -24,58 +24,82 @@ import { isLocalLoopbackHost, isWildcardHost } from "./hostClassification.ts";
 
 const MINUTE = 60_000;
 
+/**
+ * A window at or past this percent is spent. Providers stop serving with a sliver left: on
+ * 2026-12-04 Antigravity refused every Gemini request ("Individual quota reached") while its
+ * weekly bucket read 99.768% for hours. Prism counts the same (`rank::PLACEMENT_SPENT_PERCENT`).
+ */
+const USAGE_SPENT_PERCENT = 99.5;
+
+/** Whether a window at `usedPercent` is spent ({@link USAGE_SPENT_PERCENT}). */
+export function isUsageSpent(usedPercent: number | undefined) {
+  return (usedPercent ?? 0) >= USAGE_SPENT_PERCENT;
+}
+
+/** A usage hub's account passes no `models`: it names its models directly, without aliases. */
+export function modelUsageWindows(
+  provider:
+    | (Pick<ServerProvider, "driver" | "usageLimits"> & Partial<Pick<ServerProvider, "models">>)
+    | undefined,
+  model: string,
+) {
+  const windows = provider?.usageLimits?.windows ?? [];
+  return windows.filter((window) => {
+    if (window.modelIds && !window.modelIds.includes(model)) return false;
+    if (window.providerIds && !window.providerIds.includes(model.split("/")[0] ?? "")) return false;
+    switch (provider?.driver) {
+      case "cursor":
+        return (
+          window.id === "apiPercentUsed" ||
+          (/^(auto|default|grok|composer)/.test(model) && window.id === "autoPercentUsed")
+        );
+      case "codex":
+        // Seat-based plans spend credits only past their plan windows.
+        return (
+          window.id !== "individual" ||
+          !windows.some((entry) => entry.id === "primary" || entry.id === "secondary")
+        );
+      case "opencode":
+        return !window.id.startsWith("go_") || model.startsWith("opencode-go/");
+      case "antigravity":
+        // A saved default is an alias of the model the instance advertises as its default.
+        return antigravityWindowLimitsModel(
+          window,
+          provider.models?.find((entry) => entry.aliases?.includes(model))?.slug ?? model,
+        );
+      default:
+        return true;
+    }
+  });
+}
+
 export function exhaustedUsageWindow(
   provider: ServerProvider | undefined,
   now: number,
   model?: string,
 ) {
-  const windows = provider?.usageLimits?.windows ?? [];
+  const windows =
+    model === undefined
+      ? (provider?.usageLimits?.windows ?? [])
+      : modelUsageWindows(provider, model);
   const exhausted = windows.filter(
     (window) =>
-      (window.usedPercent ?? 0) >= 100 &&
-      (model === undefined || window.modelIds === undefined || window.modelIds.includes(model)) &&
-      (model === undefined ||
-        window.providerIds === undefined ||
-        window.providerIds.includes(model.split("/")[0] ?? "")) &&
+      isUsageSpent(window.usedPercent) &&
       (!window.resetsAt ||
         !Number.isFinite(Date.parse(window.resetsAt)) ||
         Date.parse(window.resetsAt) > now),
   );
-  if (model === undefined) return exhausted[0];
-  switch (provider?.driver) {
-    case "cursor": {
-      const api = exhausted.find((window) => window.id === "apiPercentUsed");
-      const auto = exhausted.find((window) => window.id === "autoPercentUsed");
-      return /^(auto|default|grok|composer)/.test(model) ? auto && api : api;
-    }
-    case "antigravity": {
-      // `agy usage` meters Gemini and Claude/GPT ("3p-") models in separate buckets.
-      // A saved default is an alias of the model the instance advertises as its default.
-      const slug = provider.models.find((entry) => entry.aliases?.includes(model))?.slug ?? model;
-      const family = slug.match(/^(gemini|claude|gpt)-/)?.[1];
-      return exhausted.find((window) => {
-        const pool = window.id.match(/^(gemini|3p)-/)?.[1];
-        return (
-          pool === undefined ||
-          family === undefined ||
-          (pool === "gemini") === (family === "gemini")
-        );
-      });
-    }
-    case "codex": {
-      // Seat-based plans spend credits only past their plan windows, so the credit cap blocks only plans without them.
-      const hasPlanWindows = windows.some(
-        (window) => window.id === "primary" || window.id === "secondary",
-      );
-      return exhausted.find((window) => window.id !== "individual" || !hasPlanWindows);
-    }
-    case "opencode":
-      return exhausted.find(
-        (window) => !window.id.startsWith("go_") || model.startsWith("opencode-go/"),
-      );
-    default:
-      return exhausted[0];
+  if (
+    provider?.driver === "cursor" &&
+    model !== undefined &&
+    /^(auto|default|grok|composer)/.test(model)
+  ) {
+    return (
+      exhausted.find((window) => window.id === "autoPercentUsed") &&
+      exhausted.find((window) => window.id === "apiPercentUsed")
+    );
   }
+  return exhausted[0];
 }
 
 export function resolveNewThreadModelSelection(input: {
@@ -220,23 +244,19 @@ export function collectExternalUsageLinks(
   return [...links.values()];
 }
 
-function accountKey(
-  driver: ServerProvider["driver"],
-  email: string | undefined,
-  limits?: ServerProviderUsageLimits,
-): string | null {
-  const normalizedEmail = email?.trim().toLowerCase();
-  if (normalizedEmail) return `${driver}:${normalizedEmail}`;
-  return limits?.credentialFingerprint
-    ? `${driver}:credential:${limits.credentialFingerprint}`
-    : null;
-}
-
 interface AccountReport {
   readonly driver: ServerProvider["driver"];
   readonly email?: string | undefined;
   readonly workspaceId?: string | undefined;
   readonly usageLimits?: ServerProviderUsageLimits | undefined;
+  readonly hubKey?: string;
+}
+
+function accountKey(report: AccountReport): string | null {
+  const normalizedEmail = report.email?.trim().toLowerCase();
+  if (normalizedEmail) return `${report.driver}:${normalizedEmail}`;
+  const fingerprint = report.usageLimits?.credentialFingerprint;
+  return fingerprint ? `${report.driver}:credential:${fingerprint}` : (report.hubKey ?? null);
 }
 
 const nativeReport = (provider: ServerProvider): AccountReport => ({
@@ -250,13 +270,13 @@ const nativeReport = (provider: ServerProvider): AccountReport => ({
 function accountKeyResolver(reports: Iterable<AccountReport>) {
   const workspaces = new Map<string, Set<string>>();
   for (const report of reports) {
-    const key = accountKey(report.driver, report.email, report.usageLimits);
+    const key = accountKey(report);
     if (key && report.workspaceId) {
       workspaces.set(key, (workspaces.get(key) ?? new Set()).add(report.workspaceId));
     }
   }
   return (report: AccountReport): string | null => {
-    const key = accountKey(report.driver, report.email, report.usageLimits);
+    const key = accountKey(report);
     if (!key) return null;
     if (report.workspaceId) return `${key}:${report.workspaceId}`;
     const known = workspaces.get(key);
@@ -267,13 +287,26 @@ function accountKeyResolver(reports: Iterable<AccountReport>) {
 
 const hubAccountName = (account: { readonly id: string }) => account.id.replace(/\.json$/i, "");
 
+function hubReport(
+  environmentId: EnvironmentId,
+  source: UsageLimitSourceSnapshot,
+  account: UsageLimitSourceAccount,
+) {
+  return {
+    ...account,
+    hubKey: `${account.driver}:${hubIdentity(environmentId, source)}:${account.id}`,
+  };
+}
+
 function limitAccountKeyResolver(presentations: LimitPresentations) {
   return accountKeyResolver(
-    [...presentations.values()].flatMap((presentation) => [
+    [...presentations].flatMap(([environmentId, presentation]) => [
       ...(presentation.serverConfig?.providers ?? [])
         .filter((provider) => provider.enabled)
         .map(nativeReport),
-      ...(presentation.serverConfig?.usageLimitSources ?? []).flatMap((source) => source.accounts),
+      ...(presentation.serverConfig?.usageLimitSources ?? []).flatMap((source) =>
+        source.accounts.map((account) => hubReport(environmentId, source, account)),
+      ),
     ]),
   );
 }
@@ -284,14 +317,16 @@ const nativeRowKey = (
   provider: ServerProvider,
 ) => resolveKey(nativeReport(provider)) ?? `${environmentId}:${provider.instanceId}`;
 
-const hubRowKey = (
+function hubRowKey(
   resolveKey: ReturnType<typeof accountKeyResolver>,
   environmentId: EnvironmentId,
   source: UsageLimitSourceSnapshot,
   account: UsageLimitSourceAccount,
-) =>
-  resolveKey(account) ??
-  `${hubIdentity(environmentId, source)}:${account.id}${account.workspaceId ? `:${account.workspaceId}` : ""}`;
+) {
+  // A hub can omit the workspace when an optional probe fails.
+  const report = hubReport(environmentId, source, account);
+  return resolveKey(report) ?? report.hubKey;
+}
 
 // Source ids are environment-local, so only a remote endpoint names the same hub across environments.
 function hubIdentity(environmentId: EnvironmentId, source: UsageLimitSourceSnapshot): string {
@@ -400,7 +435,11 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
       ),
     ];
     const winner = fresher ? next : previous;
-    const creditSource = creditSources.get(key);
+    const hubRedeem = hubRedeems.get(key);
+    // Named grants must come from the account that will redeem them.
+    const creditSource = hubRedeem?.limits.resetCredits?.options
+      ? hubRedeem
+      : creditSources.get(key);
     // A hub e-mail names the account better than the driver's default instance name.
     const hubEmail = [previous, next].some(
       (account) => account.environments.length === 0 && account.email,
@@ -418,7 +457,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
       environments,
       sourceLabel: environments.length > 0 ? null : (previous.sourceLabel ?? next.sourceLabel),
       redeem:
-        hubRedeems.get(key)?.redeem ??
+        hubRedeem?.redeem ??
         (creditSource ? creditSource.redeem : (winner.redeem ?? previous.redeem ?? next.redeem)),
       limits: {
         ...winner.limits,
@@ -459,7 +498,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
         // A resolved account already has an identity; its public key must stay distinct from others'.
         const hub = resolved ? `${environmentId}:${source.id}` : hubIdentity(environmentId, source);
         const key = `${hub}:${account.id}${account.workspaceId ? `:${account.workspaceId}` : ""}`;
-        merge(hubRowKey(resolveKey, environmentId, source, account), {
+        merge(resolved ?? hubRowKey(resolveKey, environmentId, source, account), {
           key,
           driver: account.driver,
           displayName: account.email ? null : hubAccountName(account),
@@ -573,6 +612,16 @@ function hasDuplicateCursorTotal(pool: LimitPool): boolean {
 }
 
 export function displayLimitWindows(pool: LimitPool) {
+  if (pool.driver === "antigravity") {
+    return [...pool.windows].sort(
+      (left, right) =>
+        Number(!left.id.startsWith("gemini-")) - Number(!right.id.startsWith("gemini-")) ||
+        left.id
+          .replace(/-(5h|weekly|quota)$/, "")
+          .localeCompare(right.id.replace(/-(5h|weekly|quota)$/, "")) ||
+        WINDOW_KIND_ORDER[left.kind] - WINDOW_KIND_ORDER[right.kind],
+    );
+  }
   if (pool.driver !== "cursor") return pool.windows;
   const hasAuto = pool.windows.some((window) => window.id === "autoPercentUsed");
   const hasApi = pool.windows.some((window) => window.id === "apiPercentUsed");
@@ -1010,19 +1059,46 @@ export function instanceHubs(
   return endpoint === undefined ? [] : sources.filter((source) => source.origin === endpoint);
 }
 
+// Antigravity meters Gemini Argon, Gemini Carbon, other Gemini, and Claude/GPT models apart.
+function antigravityQuotaFamily(id: string) {
+  if (!id.startsWith("gemini")) return "shared";
+  return id.includes("argon") ? "argon" : id.includes("carbon") ? "carbon" : "gemini";
+}
+
+/** Each Antigravity quota blocks only the models it meters. */
+export function antigravityWindowLimitsModel(
+  window: Pick<ServerProviderUsageWindow, "id">,
+  model: string | null,
+): boolean {
+  // A hub can prefix model ids, such as "ag/gemini-3.1-pro".
+  const base = model?.slice(model.lastIndexOf("/") + 1);
+  // An alias such as "fast" may route to either quota, so both hold it back.
+  if (base === undefined || !/^(gemini|claude|gpt)/.test(base)) return true;
+  const pool = antigravityQuotaFamily(window.id);
+  const family = antigravityQuotaFamily(base);
+  // `agy usage` reports one Gemini pool; the hub splits Argon and Carbon out of it.
+  return pool === family || (pool === "gemini" && family !== "shared");
+}
+
 /** The hub accounts that serve a model: those that list it, else every account of the driver. */
+/** The model id a hub lists for `model`. */
+export function hubModelSlug(sources: UsageLimitSourceSnapshots, model: string): string {
+  // Claude Code's 1M-context suffix is not part of the model id a hub routes.
+  const full = model.replace(/\[1m\]$/i, "");
+  // The hub routes a thinking suffix such as "gpt-5.2(high)" by its base model when one lists it.
+  const base = full.replace(/\([^)]*\)$/, "");
+  const lists = sources.some((source) =>
+    source.accounts.some((account) => account.models?.includes(base)),
+  );
+  return lists ? base : full;
+}
+
 export function hubRoutes(
   sources: UsageLimitSourceSnapshots,
   driver: ServerProvider["driver"],
   model: string | null,
 ): (account: UsageLimitSourceAccount) => boolean {
-  // Claude Code's 1M-context suffix is not part of the model id a hub routes.
-  const full = model?.replace(/\[1m\]$/i, "");
-  // The hub routes a thinking suffix such as "gpt-5.2(high)" by its base model when one lists it.
-  const base = full?.replace(/\([^)]*\)$/, "");
-  const lists = (id: string | undefined) =>
-    sources.some((source) => source.accounts.some((account) => account.models?.includes(id ?? "")));
-  const slug = lists(base) ? base : full;
+  const slug = model === null ? undefined : hubModelSlug(sources, model);
   const listed = (account: UsageLimitSourceAccount) =>
     slug !== undefined && account.models?.includes(slug) === true;
   const serving = new Set(
@@ -1127,15 +1203,15 @@ export function collectProviderUsageLimits(
         (a, b) =>
           Date.parse(b.account.usageLimits.checkedAt) - Date.parse(a.account.usageLimits.checkedAt),
       )[0];
-    const hubCreditId = hubCredits?.account.usageLimits.resetCredits?.nextCreditId;
+    const hubResetCredits = hubCredits?.account.usageLimits.resetCredits;
+    const hubCreditId = hubResetCredits?.nextCreditId;
     const showHubCredits =
       hubCredits &&
       (!credits ||
+        (hubCreditId && hubResetCredits?.options) ||
         Date.parse(hubCredits.account.usageLimits.checkedAt) >
           Date.parse(credits.limits.checkedAt));
-    const shownCredits = showHubCredits
-      ? hubCredits.account.usageLimits.resetCredits
-      : credits?.limits.resetCredits;
+    const shownCredits = showHubCredits ? hubResetCredits : credits?.limits.resetCredits;
     const orderedLimits = withOrderedWindows(provider.driver, limits);
     accounts.push({
       id: provider.instanceId,

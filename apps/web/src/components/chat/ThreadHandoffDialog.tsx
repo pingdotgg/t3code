@@ -12,7 +12,11 @@ import { useState } from "react";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { useEnvironmentMachines } from "~/state/environments";
 import { useEnvironmentQuery } from "~/state/query";
-import { threadHandoffDialog, threadHandoffEnvironment } from "~/state/threadHandoff";
+import {
+  threadHandoffDialog,
+  threadHandoffDialogTargetAtom,
+  threadHandoffEnvironment,
+} from "~/state/threadHandoff";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { DialogWindow } from "../DialogWindow";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
@@ -33,20 +37,23 @@ import { stackedThreadToast, toastManager } from "../ui/toast";
 
 export function ThreadHandoffDialogHost() {
   const request = useAtomValue(threadHandoffDialog.atom);
+  const target = useAtomValue(threadHandoffDialogTargetAtom);
   if (request === null) return null;
   const close = () => threadHandoffDialog.close(request);
   return (
     <DialogWindow key={request.id} onWindowClosed={close}>
-      <ThreadHandoffDialog threadRef={request.threadRef} onClose={close} />
+      <ThreadHandoffDialog threadRef={request.threadRef} initialTarget={target} onClose={close} />
     </DialogWindow>
   );
 }
 
 function ThreadHandoffDialog({
   threadRef,
+  initialTarget,
   onClose,
 }: {
   readonly threadRef: ScopedThreadRef;
+  readonly initialTarget: EnvironmentId | null;
   readonly onClose: () => void;
 }) {
   const gt = useGT();
@@ -59,7 +66,7 @@ function ThreadHandoffDialog({
     }),
   );
   const start = useAtomCommand(threadHandoffEnvironment.start, { reportFailure: false });
-  const [picked, setPicked] = useState<EnvironmentId | null>(null);
+  const [picked, setPicked] = useState<EnvironmentId | null>(initialTarget);
   const options = targets.data?.options ?? [];
   const chosen = defaultHandoffTarget(options, picked);
   const needsProject = chosen?.projectSelectionRequired === true;
@@ -181,8 +188,11 @@ function ThreadHandoffDialog({
           <Button
             size="sm"
             onClick={() => {
-              if (project.clone) project.clone(move);
-              else move(project.projectId);
+              if (project.clone) {
+                // The clone shows its progress in a toast; the thread moves once it is set up.
+                project.clone(move);
+                onClose();
+              } else move(project.projectId);
             }}
             disabled={
               chosen === undefined || (needsProject && !project.projectId && !project.clone)
