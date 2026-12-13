@@ -6,12 +6,19 @@ export type AssetUrlFailureReason = "disconnected" | "failed" | "missing-file-ac
 export type AssetUrlState =
   | { readonly _tag: "Loading" }
   | { readonly _tag: "Failure"; readonly reason: AssetUrlFailureReason }
-  | Extract<SharedAssetUrlState, { readonly _tag: "Success" }>;
+  | LoadedAssetUrl;
 
-export function deriveAssetUrlState(input: {
+type LoadedAssetUrl = Extract<SharedAssetUrlState, { readonly _tag: "Success" }>;
+
+interface AssetUrlStateInput {
   readonly connectionPhase: EnvironmentConnectionPhase;
   readonly shared: SharedAssetUrlState;
-}): AssetUrlState {
+}
+
+const isTransientOutage = (phase: EnvironmentConnectionPhase) =>
+  phase === "offline" || phase === "reconnecting" || phase === "error";
+
+export function deriveAssetUrlState(input: AssetUrlStateInput): AssetUrlState {
   if (input.connectionPhase === "unsupported") {
     return { _tag: "Failure", reason: "disconnected" };
   }
@@ -19,11 +26,7 @@ export function deriveAssetUrlState(input: {
   if (input.shared._tag === "Success") {
     return input.shared;
   }
-  if (
-    input.connectionPhase === "offline" ||
-    input.connectionPhase === "reconnecting" ||
-    input.connectionPhase === "error"
-  ) {
+  if (isTransientOutage(input.connectionPhase)) {
     return { _tag: "Failure", reason: "disconnected" };
   }
   switch (input.connectionPhase) {
@@ -39,4 +42,24 @@ export function deriveAssetUrlState(input: {
         ? { _tag: "Failure", reason: input.shared.reason ?? "failed" }
         : { _tag: "Loading" };
   }
+}
+
+/**
+ * {@link deriveAssetUrlState} that keeps showing the last URL an asset loaded through a transient
+ * outage: the supervisor drops the prepared connection in backoff and offline, which loses the URL.
+ * Holds one small entry per asset shown, for the life of the app.
+ */
+export function makeAssetUrlStateDeriver() {
+  const lastLoaded = new Map<string, LoadedAssetUrl>();
+  return (key: string | null, input: AssetUrlStateInput): AssetUrlState => {
+    const state = deriveAssetUrlState(input);
+    if (key === null) return state;
+    if (state._tag === "Success") {
+      lastLoaded.set(key, state);
+      return state;
+    }
+    if (isTransientOutage(input.connectionPhase)) return lastLoaded.get(key) ?? state;
+    if (state._tag === "Failure") lastLoaded.delete(key);
+    return state;
+  };
 }

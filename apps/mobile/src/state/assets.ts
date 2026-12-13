@@ -21,7 +21,7 @@ import { Atom, AsyncResult } from "effect/reactivity";
 import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { projectFaviconDatabaseCache } from "../lib/projectFaviconDatabaseCache";
-import { type AssetUrlState, deriveAssetUrlState } from "./asset-url-state";
+import { type AssetUrlState, makeAssetUrlStateDeriver } from "./asset-url-state";
 import { appAtomRegistry } from "./atom-registry";
 import { environmentProjectCloneListAtom } from "./projectClones";
 import { environmentSession, usePreparedConnection } from "./session";
@@ -41,6 +41,7 @@ export const projectFaviconUrlAtom = createProjectFaviconUrlAtomFamily({
 });
 
 const revisionedAssetUrl = makeRevisionedAssetUrlFamily(assetEnvironment.createUrl);
+const deriveAssetUrlState = makeAssetUrlStateDeriver();
 
 /**
  * Pass `revision` for a host file whose bytes can change under the same path; each new
@@ -81,7 +82,11 @@ export function useAssetUrlState(
       result,
       preparedConnection._tag === "Some" ? preparedConnection.value.httpBaseUrl : null,
     );
-  return deriveAssetUrlState({
+  const key =
+    environmentId === null || resource === null
+      ? null
+      : JSON.stringify([environmentId, resource, revision ?? null]);
+  return deriveAssetUrlState(key, {
     connectionPhase,
     shared: shared._tag === "Failure" && result.waiting ? { _tag: "Loading" } : shared,
   });
