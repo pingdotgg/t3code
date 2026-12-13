@@ -8,9 +8,11 @@ import {
   GitCommandError,
   isLiveSubagentShell,
   MessageId,
+  type ModelSelection,
   NodeId,
   ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
   type OrchestratorMcpCapabilitiesResult,
+  OrchestratorMcpFailure,
   type Project,
   OrchestratorMcpTarget,
   type OrchestrationV2ThreadShell,
@@ -3806,6 +3808,632 @@ describe("OrchestratorMcpService provider resolution", () => {
         }
       }),
   );
+
+  describe("defaultDelegateModelSelection", () => {
+    const antigravityId = ProviderInstanceId.make("antigravity");
+    const antigravityDriver = ProviderDriverKind.make("antigravity");
+    const codexDriver = ProviderDriverKind.make("codex");
+    const thoughtLevelDescriptor = {
+      id: "thought_level",
+      label: "Thinking",
+      type: "select" as const,
+      role: "reasoning" as const,
+      options: [
+        { id: "low", label: "Low" },
+        { id: "medium", label: "Medium" },
+        { id: "high", label: "High" },
+      ],
+      defaultValue: "medium",
+    };
+    const reasoningEffortDescriptor = {
+      id: "reasoningEffort",
+      label: "Reasoning",
+      type: "select" as const,
+      role: "reasoning" as const,
+      options: [
+        { id: "low", label: "Low" },
+        { id: "high", label: "High" },
+      ],
+      defaultValue: "low",
+    };
+    const parentSelection = {
+      instanceId: codexInstanceId,
+      model: "gpt-5.4",
+      options: [{ id: "reasoningEffort", value: "high" as const }],
+    };
+    const antigravityDefault = {
+      instanceId: antigravityId,
+      model: "gemini-4-neon",
+      options: [{ id: "thought_level", value: "high" as const }],
+    };
+
+    const makeHarness = (input: {
+      readonly defaultDelegateModelSelection: ModelSelection | null;
+      readonly defaultDelegateEnvironment?: {
+        readonly environmentId: EnvironmentId;
+        readonly projectId?: ProjectId;
+      } | null;
+      readonly remoteEnvironmentStatus?: {
+        readonly label: string | null;
+        readonly reachable: boolean;
+        readonly unreachableMessage?: string;
+      };
+      readonly remoteDelegateWarning?: string;
+      readonly antigravityEnabled?: boolean;
+      readonly antigravityProjectEnabled?: boolean;
+      readonly antigravityModels?: ReadonlyArray<ServerProvider["models"][number]>;
+    }) => {
+      const antigravityEnabled = input.antigravityEnabled ?? true;
+      const antigravityProjectEnabled = input.antigravityProjectEnabled ?? true;
+      const remoteCalls = Ref.makeUnsafe<ReadonlyArray<unknown>>([]);
+      const remoteStatus = input.remoteEnvironmentStatus ?? {
+        label: "GCP-DevBox",
+        reachable: true,
+      };
+      const codexProvider: ServerProvider = {
+        ...providerSnapshot({ instanceId: codexInstanceId, driver: codexDriver }),
+        models: [
+          {
+            slug: "gpt-5.4",
+            name: "GPT-5.4",
+            isCustom: false,
+            capabilities: { optionDescriptors: [reasoningEffortDescriptor] },
+          },
+          {
+            slug: "gpt-5.4-mini",
+            name: "GPT-5.4 Mini",
+            isCustom: false,
+            capabilities: { optionDescriptors: [reasoningEffortDescriptor] },
+          },
+        ],
+      };
+      const antigravityProvider: ServerProvider = {
+        ...providerSnapshot({
+          instanceId: antigravityId,
+          driver: antigravityDriver,
+          enabled: antigravityEnabled,
+        }),
+        models: input.antigravityModels ?? [
+          {
+            slug: "gemini-4-neon",
+            name: "Gemini 4 Neon",
+            isCustom: false,
+            capabilities: { optionDescriptors: [thoughtLevelDescriptor] },
+          },
+          {
+            slug: "gemini-3.5-flash",
+            name: "Gemini 3.5 Flash",
+            isCustom: false,
+            capabilities: { optionDescriptors: [thoughtLevelDescriptor] },
+          },
+        ],
+      };
+      const providers = [codexProvider, antigravityProvider];
+      const dispatched = Ref.makeUnsafe<ReadonlyArray<unknown>>([]);
+      let delegated = false;
+      const taskRecord: Record<string, unknown> = {
+        id: taskId,
+        threadId: parentThreadId,
+        runId: parentRunId,
+        parentNodeId,
+        origin: "app_owned",
+        createdBy: "agent",
+        driver: antigravityDriver,
+        providerInstanceId: antigravityId,
+        providerThreadId: null,
+        childThreadId,
+        nativeTaskRef: null,
+        prompt: "Do the work.",
+        title: null,
+        model: "gemini-4-neon",
+        status: "running",
+        result: null,
+        startedAt: null,
+        completedAt: null,
+      };
+      const layerDependencies = Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          hasReceipt: () => Effect.succeed(false),
+          assertProviderInstanceEnabled: () => Effect.void,
+          isProviderInstanceEnabledForProject: ({ instanceId }) =>
+            Effect.succeed(instanceId === antigravityId ? antigravityProjectEnabled : true),
+          getThreadRecords: (threadId) =>
+            Effect.succeed(
+              threadId === parentThreadId
+                ? parentProjection(delegated ? [taskRecord] : [], parentSelection)
+                : ({
+                    ...childProjection,
+                    thread: {
+                      ...childProjection.thread,
+                      id: threadId,
+                      projectId,
+                      createdBy: "agent",
+                      creationSource: "mcp",
+                      modelSelection: parentSelection,
+                      runtimeMode: "full-access",
+                      interactionMode: "default",
+                      branch: null,
+                      worktreePath: null,
+                    },
+                  } as unknown as OrchestrationV2ThreadProjection),
+            ),
+          dispatch: (command) =>
+            Ref.update(dispatched, (commands) => [...commands, command]).pipe(
+              Effect.andThen(
+                Effect.sync(() => {
+                  delegated = true;
+                  const request = command as {
+                    type: string;
+                    modelSelection?: {
+                      instanceId: ProviderInstanceId;
+                      model: string;
+                      options?: ReadonlyArray<{ id: string; value: string | boolean }>;
+                    };
+                  };
+                  if (request.type === "delegated_task.request" && request.modelSelection) {
+                    taskRecord.providerInstanceId = request.modelSelection.instanceId;
+                    taskRecord.model = request.modelSelection.model;
+                  }
+                }),
+              ),
+              Effect.as({
+                sequence: 1,
+                storedEvents: [
+                  {
+                    sequence: 1,
+                    commandId: null,
+                    event: { type: "subagent.updated", payload: taskRecord },
+                  },
+                ],
+              } as never),
+            ),
+        }),
+        ServerSettings.layerTest({
+          defaultDelegateModelSelection: input.defaultDelegateModelSelection,
+          defaultDelegateEnvironment: input.defaultDelegateEnvironment ?? null,
+        }),
+        providerRegistryLayer(providers),
+        adapterRegistryLayer([codexInstanceId, antigravityId]),
+        Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
+        Layer.mock(SecretRequests.SecretRequests)({}),
+        Layer.mock(RemoteDelegation.RemoteDelegation)({
+          checkEnvironment: () =>
+            Effect.succeed({
+              label: remoteStatus.label,
+              reachable: remoteStatus.reachable,
+            }),
+          ensureReachable: (environmentId) =>
+            remoteStatus.reachable
+              ? Effect.succeed({ label: remoteStatus.label ?? environmentId, woke: false })
+              : Effect.fail(
+                  new OrchestratorMcpFailure({
+                    code: "orchestration_error",
+                    message:
+                      remoteStatus.unreachableMessage ??
+                      `${remoteStatus.label ?? environmentId} did not answer. No wake command is configured.`,
+                  }),
+                ),
+          delegate: (_scope, request) =>
+            Ref.update(remoteCalls, (calls) => [...calls, request]).pipe(
+              Effect.andThen(
+                Effect.sync(() => {
+                  delegated = true;
+                  taskRecord.childThreadId = null;
+                  taskRecord.remoteChild = {
+                    environmentId: request.target.environmentId,
+                    threadId: ThreadId.make("thread:remote-child"),
+                    label: remoteStatus.label ?? request.target.environmentId,
+                  };
+                }),
+              ),
+              Effect.as({
+                taskId,
+                ...(input.remoteDelegateWarning === undefined
+                  ? {}
+                  : { warning: input.remoteDelegateWarning }),
+              }),
+            ),
+          runStatus: () => Effect.succeed(null),
+        }),
+        Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+        Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+          isNonGitProject: () => Effect.succeed(true),
+          childWorktreeRepositories: () => Effect.undefined,
+        }),
+        Layer.mock(GitVcsDriver.GitVcsDriver)({}),
+      );
+      return {
+        dispatched,
+        remoteCalls,
+        layer: OrchestratorMcpService.layer.pipe(Layer.provide(layerDependencies)),
+      };
+    };
+
+    it.effect("exposes defaultDelegateTarget in orchestrator_capabilities", () =>
+      Effect.gen(function* () {
+        const unset = makeHarness({ defaultDelegateModelSelection: null });
+        const unsetCaps = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
+          Effect.flatMap((service) => service.capabilities(scope)),
+          Effect.provide(unset.layer),
+        );
+        assert.isNull(unsetCaps.defaultDelegateTarget);
+
+        const configured = makeHarness({
+          defaultDelegateModelSelection: {
+            ...antigravityDefault,
+            options: [
+              { id: "thought_level", value: "high" },
+              { id: "staleOption", value: "ignored" },
+            ],
+          },
+        });
+        const configuredCaps = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
+          Effect.flatMap((service) => service.capabilities(scope)),
+          Effect.provide(configured.layer),
+        );
+        assert.deepEqual(configuredCaps.defaultDelegateTarget, {
+          providerInstanceId: antigravityId,
+          model: "gemini-4-neon",
+          options: [{ id: "thought_level", value: "high" }],
+          environmentId: null,
+          environmentReachable: true,
+        });
+
+        const gcpEnvId = EnvironmentId.make("env-gcp-devbox");
+        const gcpProjectId = ProjectId.make("project:gcp");
+        const remoteConfigured = makeHarness({
+          defaultDelegateModelSelection: antigravityDefault,
+          defaultDelegateEnvironment: { environmentId: gcpEnvId, projectId: gcpProjectId },
+          remoteEnvironmentStatus: { label: "GCP-DevBox", reachable: false },
+        });
+        const remoteCaps = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
+          Effect.flatMap((service) => service.capabilities(scope)),
+          Effect.provide(remoteConfigured.layer),
+        );
+        assert.deepEqual(remoteCaps.defaultDelegateTarget, {
+          providerInstanceId: antigravityId,
+          model: "gemini-4-neon",
+          options: [{ id: "thought_level", value: "high" }],
+          environmentId: gcpEnvId,
+          environmentLabel: "GCP-DevBox",
+          environmentReachable: false,
+          projectId: gcpProjectId,
+        });
+
+        const remoteOnly = makeHarness({
+          defaultDelegateModelSelection: null,
+          defaultDelegateEnvironment: { environmentId: gcpEnvId },
+          remoteEnvironmentStatus: { label: "GCP-DevBox", reachable: true },
+        });
+        const remoteOnlyCaps = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
+          Effect.flatMap((service) => service.capabilities(scope)),
+          Effect.provide(remoteOnly.layer),
+        );
+        assert.deepEqual(remoteOnlyCaps.defaultDelegateTarget, {
+          providerInstanceId: null,
+          model: null,
+          options: [],
+          environmentId: gcpEnvId,
+          environmentLabel: "GCP-DevBox",
+          environmentReachable: true,
+        });
+      }),
+    );
+
+    it.effect(
+      "routes delegate_task to defaultDelegateEnvironment and falls back to local with a warning when unreachable or worktree-isolated",
+      () =>
+        Effect.gen(function* () {
+          const gcpEnvId = EnvironmentId.make("env-gcp-devbox");
+          const otherEnvId = EnvironmentId.make("env-other");
+          const gcpProjectId = ProjectId.make("project:gcp");
+
+          // Omitted environmentId uses defaultDelegateEnvironment and forwards defaultDelegateModelSelection + projectId.
+          const remoteReachable = makeHarness({
+            defaultDelegateModelSelection: antigravityDefault,
+            defaultDelegateEnvironment: { environmentId: gcpEnvId, projectId: gcpProjectId },
+            remoteEnvironmentStatus: { label: "GCP-DevBox", reachable: true },
+          });
+          const remoteResult = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
+            Effect.flatMap((service) =>
+              service.delegateTask(scope, {
+                task: "Build remotely.",
+                mode: "async",
+                clientRequestId: "default-env-remote",
+              }),
+            ),
+            Effect.provide(remoteReachable.layer),
+          );
+          assert.isUndefined(remoteResult.warning);
+          const remoteCalls = yield* Ref.get(remoteReachable.remoteCalls);
+          assert.equal(remoteCalls.length, 1);
+          assert.deepEqual(
+            (
+              remoteCalls[0] as {
+                target: unknown;
+                defaultModelSelection: unknown;
+              }
+            ).target,
+            { environmentId: gcpEnvId, projectId: gcpProjectId },
+          );
+          assert.deepEqual(
+            (remoteCalls[0] as { defaultModelSelection: unknown }).defaultModelSelection,
+            antigravityDefault,
+          );
+
+          // Explicit local environmentId overrides defaultDelegateEnvironment and runs locally.
+          const explicitLocal = makeHarness({
+            defaultDelegateModelSelection: antigravityDefault,
+            defaultDelegateEnvironment: { environmentId: gcpEnvId, projectId: gcpProjectId },
+            remoteEnvironmentStatus: { label: "GCP-DevBox", reachable: true },
+          });
+          const localResult = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
+            Effect.flatMap((service) =>
+              service.delegateTask(scope, {
+                task: "Run locally.",
+                target: { environmentId: scope.environmentId },
+                mode: "async",
+                clientRequestId: "explicit-local-overrides-default-env",
+              }),
+            ),
+            Effect.provide(explicitLocal.layer),
+          );
+          assert.isUndefined(localResult.warning);
+          assert.equal((yield* Ref.get(explicitLocal.remoteCalls)).length, 0);
+          assert.equal((yield* Ref.get(explicitLocal.dispatched)).length, 1);
+
+          // Explicit different remote environmentId does not inherit defaultDelegateEnvironment.projectId.
+          const explicitOther = makeHarness({
+            defaultDelegateModelSelection: antigravityDefault,
+            defaultDelegateEnvironment: { environmentId: gcpEnvId, projectId: gcpProjectId },
+            remoteEnvironmentStatus: { label: "Other", reachable: true },
+          });
+          yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
+            Effect.flatMap((service) =>
+              service.delegateTask(scope, {
+                task: "Run elsewhere.",
+                target: { environmentId: otherEnvId },
+                mode: "async",
+                clientRequestId: "explicit-other-remote",
+              }),
+            ),
+            Effect.provide(explicitOther.layer),
+          );
+          const otherCalls = yield* Ref.get(explicitOther.remoteCalls);
+          assert.equal(otherCalls.length, 1);
+          assert.deepEqual((otherCalls[0] as { target: unknown }).target, {
+            environmentId: otherEnvId,
+          });
+
+          // Unreachable defaultDelegateEnvironment falls back to local execution with a warning.
+          const remoteDown = makeHarness({
+            defaultDelegateModelSelection: antigravityDefault,
+            defaultDelegateEnvironment: { environmentId: gcpEnvId },
+            remoteEnvironmentStatus: {
+              label: "GCP-DevBox",
+              reachable: false,
+              unreachableMessage: "GCP-DevBox did not answer. No wake command is configured.",
+            },
+          });
+          const fallbackResult = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
+            Effect.flatMap((service) =>
+              service.delegateTask(scope, {
+                task: "Fallback when down.",
+                mode: "async",
+                clientRequestId: "default-env-unreachable-fallback",
+              }),
+            ),
+            Effect.provide(remoteDown.layer),
+          );
+          assert.isDefined(fallbackResult.warning);
+          assert.include(fallbackResult.warning!, gcpEnvId);
+          assert.include(fallbackResult.warning!, "fell back to local execution");
+          assert.equal((yield* Ref.get(remoteDown.remoteCalls)).length, 0);
+          assert.equal((yield* Ref.get(remoteDown.dispatched)).length, 1);
+
+          // Default environment with isolation="worktree" falls back to local with a warning.
+          const worktreeFallback = makeHarness({
+            defaultDelegateModelSelection: antigravityDefault,
+            defaultDelegateEnvironment: { environmentId: gcpEnvId },
+            remoteEnvironmentStatus: { label: "GCP-DevBox", reachable: true },
+          });
+          const worktreeResult = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
+            Effect.flatMap((service) =>
+              service.delegateTask(scope, {
+                task: "Isolated worktree.",
+                mode: "async",
+                isolation: "worktree",
+                clientRequestId: "default-env-worktree-fallback",
+              }),
+            ),
+            Effect.provide(worktreeFallback.layer),
+          );
+          assert.isDefined(worktreeResult.warning);
+          assert.include(worktreeResult.warning!, "worktree isolation");
+          assert.equal((yield* Ref.get(worktreeFallback.remoteCalls)).length, 0);
+          assert.equal((yield* Ref.get(worktreeFallback.dispatched)).length, 1);
+        }),
+    );
+
+    it.effect(
+      "uses defaultDelegateModelSelection when target omits provider and model, while explicit target takes precedence",
+      () =>
+        Effect.gen(function* () {
+          const scenarios = [
+            {
+              name: "omitted-target",
+              target: undefined,
+              expected: antigravityDefault,
+            },
+            {
+              name: "empty-target",
+              target: {},
+              expected: antigravityDefault,
+            },
+            {
+              name: "options-override-default",
+              target: { options: [{ id: "thought_level", value: "low" as const }] },
+              expected: {
+                instanceId: antigravityId,
+                model: "gemini-4-neon",
+                options: [{ id: "thought_level", value: "low" }],
+              },
+            },
+            {
+              name: "empty-options-clears-default-options",
+              target: { options: [] },
+              expected: {
+                instanceId: antigravityId,
+                model: "gemini-4-neon",
+                options: [],
+              },
+            },
+            {
+              name: "explicit-provider-and-model-wins",
+              target: { providerInstanceId: codexInstanceId, model: "gpt-5.4-mini" },
+              expected: {
+                instanceId: codexInstanceId,
+                model: "gpt-5.4-mini",
+              },
+            },
+            {
+              name: "explicit-different-provider-without-model-ignores-default",
+              target: { providerInstanceId: codexInstanceId },
+              expected: parentSelection,
+            },
+            {
+              name: "explicit-model-without-provider-uses-parent-provider",
+              target: { model: "gpt-5.4-mini" },
+              expected: {
+                instanceId: codexInstanceId,
+                model: "gpt-5.4-mini",
+              },
+            },
+            {
+              name: "explicit-matching-provider-without-model-uses-default-model",
+              target: { providerInstanceId: antigravityId },
+              expected: antigravityDefault,
+            },
+          ] as const;
+
+          for (const scenario of scenarios) {
+            const harness = makeHarness({ defaultDelegateModelSelection: antigravityDefault });
+            yield* Effect.gen(function* () {
+              const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+              const result = yield* service.delegateTask(scope, {
+                task: "Do the work.",
+                ...(scenario.target === undefined ? {} : { target: scenario.target }),
+                mode: "async",
+                clientRequestId: `default-delegate-${scenario.name}`,
+              });
+              assert.isUndefined(result.warning, scenario.name);
+              const commands = yield* Ref.get(harness.dispatched);
+              assert.equal(commands.length, 1, scenario.name);
+              assert.deepEqual(
+                (commands[0] as { modelSelection: unknown }).modelSelection,
+                scenario.expected,
+                scenario.name,
+              );
+            }).pipe(Effect.provide(harness.layer));
+          }
+        }),
+    );
+
+    it.effect(
+      "falls back to parent model with a warning when default provider is disabled or model is unavailable",
+      () =>
+        Effect.gen(function* () {
+          const failureCases = [
+            {
+              name: "provider-disabled-globally",
+              harness: makeHarness({
+                defaultDelegateModelSelection: antigravityDefault,
+                antigravityEnabled: false,
+              }),
+              expectedWarningPart: "disabled",
+            },
+            {
+              name: "provider-disabled-for-project",
+              harness: makeHarness({
+                defaultDelegateModelSelection: antigravityDefault,
+                antigravityProjectEnabled: false,
+              }),
+              expectedWarningPart: "disabled for this project",
+            },
+            {
+              name: "model-unavailable",
+              harness: makeHarness({
+                defaultDelegateModelSelection: {
+                  instanceId: antigravityId,
+                  model: "gemini-retired",
+                  options: [{ id: "thought_level", value: "high" }],
+                },
+              }),
+              expectedWarningPart: "gemini-retired",
+            },
+          ] as const;
+
+          for (const testCase of failureCases) {
+            yield* Effect.gen(function* () {
+              const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+              const result = yield* service.delegateTask(scope, {
+                task: "Do the work.",
+                mode: "async",
+                clientRequestId: `fallback-${testCase.name}`,
+              });
+              assert.isDefined(result.warning, testCase.name);
+              assert.include(result.warning!, testCase.expectedWarningPart, testCase.name);
+              assert.include(result.warning!, "gpt-5.4", testCase.name);
+              const commands = yield* Ref.get(testCase.harness.dispatched);
+              assert.equal(commands.length, 1, testCase.name);
+              assert.deepEqual(
+                (commands[0] as { modelSelection: unknown }).modelSelection,
+                parentSelection,
+                testCase.name,
+              );
+            }).pipe(Effect.provide(testCase.harness.layer));
+          }
+
+          // Explicitly requesting a disabled provider still fails instead of falling back.
+          const disabledExplicit = makeHarness({
+            defaultDelegateModelSelection: antigravityDefault,
+            antigravityEnabled: false,
+          });
+          const explicitError = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
+            Effect.flatMap((service) =>
+              service.delegateTask(scope, {
+                task: "Do the work.",
+                target: { providerInstanceId: antigravityId },
+                mode: "async",
+                clientRequestId: "explicit-disabled-provider",
+              }),
+            ),
+            Effect.flip,
+            Effect.provide(disabledExplicit.layer),
+          );
+          assert.equal(explicitError.code, "provider_unavailable");
+
+          // create_threads continues inheriting the parent thread model, unaffected by defaultDelegateModelSelection.
+          const threadsHarness = makeHarness({ defaultDelegateModelSelection: antigravityDefault });
+          yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
+            Effect.flatMap((service) =>
+              service.createThreads(scope, {
+                threads: [{ prompt: "Independent thread" }],
+                clientRequestId: "create-threads-ignores-default-delegate",
+              }),
+            ),
+            Effect.provide(threadsHarness.layer),
+          );
+          const threadCommands = yield* Ref.get(threadsHarness.dispatched);
+          assert.deepEqual(
+            (threadCommands[0] as { modelSelection: unknown }).modelSelection,
+            parentSelection,
+          );
+        }),
+    );
+  });
 
   describe("scheduled tasks at modes above the caller's", () => {
     const projectId = ProjectId.make("project:scheduled");

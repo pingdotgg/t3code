@@ -1451,6 +1451,21 @@ export const CloudSpeechCredentials = Schema.Struct({
   elevenlabs: CloudSpeechCredential,
 });
 
+export const DefaultDelegateEnvironment = Schema.Struct({
+  environmentId: EnvironmentId,
+  projectId: Schema.optionalKey(ProjectId),
+});
+export type DefaultDelegateEnvironment = typeof DefaultDelegateEnvironment.Type;
+
+export const DEFAULT_PEER_LINK_WAKE_TIMEOUT_SECONDS = 90;
+export const PeerLinkWakeConfig = Schema.Struct({
+  command: TrimmedNonEmptyString,
+  timeoutSeconds: Schema.optionalKey(
+    Schema.Int.check(Schema.isBetween({ minimum: 5, maximum: 600 })),
+  ),
+});
+export type PeerLinkWakeConfig = typeof PeerLinkWakeConfig.Type;
+
 export const ServerSettings = Schema.Struct({
   // Null means unmigrated; empty is authoritative and must not resurrect cleared preferences.
   favorites: Schema.NullOr(ModelFavorites).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
@@ -1525,6 +1540,15 @@ export const ServerSettings = Schema.Struct({
   ),
   fallbackModelSelection: Schema.NullOr(ModelSelection).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+  defaultDelegateModelSelection: Schema.NullOr(ModelSelection).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+  defaultDelegateEnvironment: Schema.NullOr(DefaultDelegateEnvironment).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+  peerLinkWakeCommands: Schema.Record(EnvironmentId, PeerLinkWakeConfig).pipe(
+    Schema.withDecodingDefault(Effect.succeed({})),
   ),
   defaultRuntimeMode: RuntimeMode.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_RUNTIME_MODE)),
@@ -2266,6 +2290,11 @@ export const ServerSettingsPatch = Schema.Struct({
   defaultModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
   defaultRuntimeMode: Schema.optionalKey(RuntimeMode),
   fallbackModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
+  defaultDelegateModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
+  defaultDelegateEnvironment: Schema.optionalKey(Schema.NullOr(DefaultDelegateEnvironment)),
+  peerLinkWakeCommands: Schema.optionalKey(
+    Schema.Record(EnvironmentId, Schema.NullOr(PeerLinkWakeConfig)),
+  ),
   /** Replaces each project's override set; null removes it. Omitted providerInstances retains its stored value. */
   projectSettingsOverrides: Schema.optionalKey(
     Schema.Record(
@@ -2408,6 +2437,11 @@ function carriesProjectScripts(patch: ServerSettingsPatch): boolean {
   );
 }
 
+/** A linked environment wake command runs on this host when delegating to an unreachable peer. */
+function carriesPeerLinkWakeCommands(patch: ServerSettingsPatch): boolean {
+  return Object.values(patch.peerLinkWakeCommands ?? {}).some((entry) => entry !== null);
+}
+
 export function requiredScopesForServerSettingsPatch(
   patch: ServerSettingsPatch,
 ): ReadonlyArray<AuthEnvironmentScope> {
@@ -2416,7 +2450,11 @@ export function requiredScopesForServerSettingsPatch(
   let changesAccess = false;
   for (const [key, value] of Object.entries(patch)) {
     if (value === undefined) continue;
-    if (key === "requireConnectDeviceApproval" || key === "enablePreviewTunnel") {
+    if (
+      key === "requireConnectDeviceApproval" ||
+      key === "enablePreviewTunnel" ||
+      key === "peerLinkWakeCommands"
+    ) {
       changesAccess = true;
     } else if (
       key === "providers" ||
@@ -2450,8 +2488,10 @@ export function requiredScopesForServerSettingsPatch(
     ...(changesSettings || (!changesProviders && !changesAccess) ? [AuthSettingsWriteScope] : []),
     ...(changesProviders ? [AuthProvidersManageScope] : []),
     ...(changesAccess ? [AuthAccessWriteScope] : []),
-    // Saving a script is choosing a command for the host to run, wherever the patch carries it.
-    ...(carriesProjectScripts(patch) ? [AuthOrchestrationOperateScope] : []),
+    // Saving a script or wake command chooses a command for the host to run, wherever the patch carries it.
+    ...(carriesProjectScripts(patch) || carriesPeerLinkWakeCommands(patch)
+      ? [AuthOrchestrationOperateScope]
+      : []),
   ];
 }
 

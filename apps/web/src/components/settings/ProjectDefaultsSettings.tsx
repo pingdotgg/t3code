@@ -1,22 +1,34 @@
+import { useAtomValue } from "@effect/atom-react";
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
+import { linkedEnvironmentNames } from "@t3tools/client-runtime/link-request";
 import {
   DEFAULT_SERVER_SETTINGS,
+  type EnvironmentId,
   type ModelSelection,
+  type ProjectId,
   type WorktreeSubmodules,
 } from "@t3tools/contracts";
 import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { useNavigate } from "@tanstack/react-router";
+import { Atom } from "effect/reactivity";
 import { T, useGT, useMessages } from "gt-react";
 
-import { useClientSettings } from "../../hooks/useSettings";
+import { useClientSettings, useMergedSettings } from "../../hooks/useSettings";
 import {
   defaultModelSelectionsAreMixed,
   getCustomModelOptionsByInstance,
 } from "../../modelSelection";
 import { providerInstanceEntriesFor } from "../../providerInstances";
-import { useEnvironmentProviders, useEnvironments } from "../../state/environments";
+import { useProjects } from "../../state/entities";
+import {
+  useEnvironmentIdentities,
+  useEnvironmentProviders,
+  useEnvironments,
+} from "../../state/environments";
 import { firstManagedDenial } from "../../state/managedPolicy";
+import { offersLinkedEnvironmentsAtom, peerLinkEnvironment } from "../../state/peerLinks";
+import { useEnvironmentQuery } from "../../state/query";
 import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
 import { resolveEnvModeLabel, WORKTREE_SUBMODULES_LABELS } from "../BranchToolbar.logic";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
@@ -26,7 +38,11 @@ import { TraitsPicker } from "../chat/TraitsPicker";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { toastManager } from "../ui/toast";
 import { Switch } from "../ui/switch";
-import { resolveDefaultModelSettingsPresentation } from "./ProjectDefaultsSettings.logic";
+import {
+  resolveDefaultDelegateEnvironmentPresentation,
+  resolveDefaultDelegateModelSettingsPresentation,
+  resolveDefaultModelSettingsPresentation,
+} from "./ProjectDefaultsSettings.logic";
 import type { ProjectSettingsCategory } from "./ProjectSettingsPanel";
 import { useSearchableSetting } from "./settingsSearch";
 import { useSettingsScope } from "./SettingsScopeContext";
@@ -43,6 +59,12 @@ import {
   useScopedSettingSource,
   useUpdateScopedSettings,
 } from "./useScopedSettings";
+
+const LOCAL_DELEGATE_ENVIRONMENT_VALUE = "__local__";
+const AUTO_DELEGATE_PROJECT_VALUE = "__auto__";
+const OFFERS_NO_LINKS_ATOM = Atom.make(false).pipe(
+  Atom.withLabel("project-defaults:offers-no-links"),
+);
 
 const WORKTREE_SUBMODULES_OPTIONS = ["recursive", "top-level", "none"] as const;
 function isWorktreeSubmodules(value: string | null): value is WorktreeSubmodules {
@@ -105,6 +127,112 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
     fallbackSelection?.instanceId,
     fallbackSelection?.model,
   );
+  const mixedDefaultDelegate = useScopedSettingsMixed(["defaultDelegateModelSelection"]);
+  const mixedDefaultDelegateEnvironment = useScopedSettingsMixed(["defaultDelegateEnvironment"]);
+  const allProjects = useProjects();
+  const environmentIdentities = useEnvironmentIdentities();
+  const representativeEnvId = representative?.environmentId ?? null;
+  const offersLinks = useAtomValue(
+    representativeEnvId === null
+      ? OFFERS_NO_LINKS_ATOM
+      : offersLinkedEnvironmentsAtom(representativeEnvId),
+  );
+  const linkedNamesQuery = useEnvironmentQuery(
+    offersLinks && representativeEnvId !== null
+      ? peerLinkEnvironment.names({ environmentId: representativeEnvId, input: {} })
+      : null,
+  );
+  const linkedEnvironments = linkedEnvironmentNames({
+    links: offersLinks ? (linkedNamesQuery.data?.links ?? []) : [],
+    environments: environmentIdentities,
+  });
+  const knownEnvironmentLabels = new Map(
+    environments.map((environment) => [environment.environmentId, environment.label]),
+  );
+  const defaultDelegateEnvPresentation = resolveDefaultDelegateEnvironmentPresentation(
+    {
+      settings,
+      linkedEnvironments,
+      knownEnvironmentLabels,
+      linksLoaded: !offersLinks || linkedNamesQuery.data !== undefined,
+    },
+    m,
+  );
+  const remoteDelegateTargetEnv =
+    !mixedDefaultDelegateEnvironment && settings.defaultDelegateEnvironment !== null
+      ? environments.find(
+          (environment) =>
+            environment.environmentId === settings.defaultDelegateEnvironment?.environmentId,
+        )
+      : undefined;
+  const remoteDelegateServerConfig = remoteDelegateTargetEnv?.serverConfig ?? null;
+  const remoteDelegateMergedSettings = useMergedSettings(
+    remoteDelegateServerConfig?.settings ?? DEFAULT_SERVER_SETTINGS,
+  );
+  const remoteDelegateProviders =
+    remoteDelegateServerConfig !== null && remoteDelegateTargetEnv !== undefined
+      ? providersByEnvironment.get(remoteDelegateTargetEnv.environmentId)
+      : undefined;
+  const usesRemoteDelegateProviders =
+    remoteDelegateServerConfig !== null &&
+    remoteDelegateTargetEnv !== undefined &&
+    remoteDelegateProviders !== undefined &&
+    remoteDelegateProviders.length > 0;
+  const delegatePickerEnvId = usesRemoteDelegateProviders
+    ? remoteDelegateTargetEnv.environmentId
+    : (representative?.environmentId ?? null);
+  const delegatePickerProviders = usesRemoteDelegateProviders ? remoteDelegateProviders : providers;
+  const delegatePickerSettings = usesRemoteDelegateProviders
+    ? remoteDelegateMergedSettings
+    : settings;
+  const delegatePickerEntries = providerInstanceEntriesFor(
+    delegatePickerProviders,
+    delegatePickerSettings,
+    null,
+  );
+  const defaultDelegatePresentation = resolveDefaultDelegateModelSettingsPresentation(
+    {
+      entries: delegatePickerEntries,
+      providers: delegatePickerProviders,
+      settings,
+      targetEnvironmentProvidersLoaded:
+        settings.defaultDelegateEnvironment === null || usesRemoteDelegateProviders,
+    },
+    m,
+  );
+  const defaultDelegateFallbackSelection = usesRemoteDelegateProviders
+    ? resolveDefaultModelSettingsPresentation(
+        {
+          entries: delegatePickerEntries,
+          providers: delegatePickerProviders,
+          settings: delegatePickerSettings,
+          projectId: null,
+        },
+        m,
+      ).selection
+    : selection;
+  const defaultDelegateSelection =
+    defaultDelegatePresentation.selection ?? defaultDelegateFallbackSelection;
+  const defaultDelegateEntry = delegatePickerEntries.find(
+    (entry) => entry.instanceId === defaultDelegateSelection?.instanceId,
+  );
+  const defaultDelegateModelOptions = getCustomModelOptionsByInstance(
+    delegatePickerSettings,
+    delegatePickerProviders,
+    defaultDelegateSelection?.instanceId,
+    defaultDelegateSelection?.model,
+  );
+  const remoteDelegateProjects =
+    !mixedDefaultDelegateEnvironment && settings.defaultDelegateEnvironment !== null
+      ? allProjects
+          .filter(
+            (project) =>
+              project.environmentId === settings.defaultDelegateEnvironment?.environmentId &&
+              !project.archivedAt &&
+              !project.isScratch,
+          )
+          .toSorted((left, right) => left.title.localeCompare(right.title))
+      : [];
   const mixedPermissions = useScopedSettingsMixed(["defaultRuntimeMode"]);
   const PermissionIcon = runtimeModeConfig[settings.defaultRuntimeMode].icon;
   const mixedWorkspace = useScopedSettingsMixed(["defaultThreadEnvMode"]);
@@ -122,6 +250,13 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
   const effortDisabledReason = selection
     ? modelDisabledReason(selection.instanceId, selection.model)
     : null;
+  const defaultDelegateDisabledReason =
+    settings.defaultDelegateModelSelection !== null && settings.defaultDelegateEnvironment === null
+      ? modelDisabledReason(
+          settings.defaultDelegateModelSelection.instanceId,
+          settings.defaultDelegateModelSelection.model,
+        )
+      : null;
 
   const setModel = (value: ModelSelection | null) => {
     const reason = value ? modelDisabledReason(value.instanceId, value.model) : null;
@@ -348,6 +483,224 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
     />
   ) : null;
 
+  const defaultDelegateRow = !isProjectScope ? (
+    <SettingsRow
+      serverScoped
+      settingKeys={["defaultDelegateModelSelection"]}
+      mixed={mixedDefaultDelegate}
+      {...searchableSetting("default-delegate-model")}
+      description={gt`Used by delegate_task when no target provider or model is specified. Unset inherits the parent thread's model.`}
+      status={
+        mixedDefaultDelegate
+          ? gt`Defaults differ. Select one environment or choose a shared model to edit options.`
+          : (defaultDelegatePresentation.providerNote ?? defaultDelegateDisabledReason)
+      }
+      resetAction={
+        mixedDefaultDelegate || settings.defaultDelegateModelSelection !== null ? (
+          <SettingResetButton
+            ariaLabel={gt`Reset default delegate model to default`}
+            onClick={() => updateSettings({ defaultDelegateModelSelection: null })}
+          />
+        ) : null
+      }
+      control={
+        defaultDelegateSelection ? (
+          <div className="flex min-w-0 flex-wrap items-center justify-end gap-1.5">
+            <ProviderModelPicker
+              environmentId={delegatePickerEnvId}
+              activeInstanceId={defaultDelegateSelection.instanceId}
+              model={defaultDelegateSelection.model}
+              lockedProvider={null}
+              instanceEntries={delegatePickerEntries}
+              modelOptionsByInstance={defaultDelegateModelOptions}
+              triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+              triggerAriaLabel={gt`Default delegate model`}
+              {...(mixedDefaultDelegate
+                ? { triggerLabel: gt({ context: "values differ across targets" })`Mixed` }
+                : settings.defaultDelegateModelSelection === null
+                  ? {
+                      triggerLabel: gt({
+                        context: "no default delegate model",
+                      })`Inherit parent model`,
+                    }
+                  : {})}
+              {...(settings.defaultDelegateEnvironment === null
+                ? { getModelDisabledReason: modelDisabledReason }
+                : {})}
+              onOpenProviderSetup={(instanceId) => {
+                if (delegatePickerEnvId)
+                  void navigate({
+                    to: "/settings/providers",
+                    search: { environmentId: delegatePickerEnvId, instanceId },
+                  });
+              }}
+              onInstanceModelChange={(instanceId, model) => {
+                const reason =
+                  settings.defaultDelegateEnvironment === null
+                    ? modelDisabledReason(instanceId, model)
+                    : null;
+                if (reason) {
+                  toastManager.add({
+                    type: "error",
+                    title: gt`Default delegate model not saved`,
+                    description: reason,
+                  });
+                  return;
+                }
+                updateSettings({
+                  defaultDelegateModelSelection: pickModelSelection(
+                    mixedDefaultDelegate ? null : settings.defaultDelegateModelSelection,
+                    instanceId,
+                    model,
+                  ),
+                });
+              }}
+            />
+            {settings.defaultDelegateModelSelection !== null &&
+            defaultDelegateEntry &&
+            !mixedDefaultDelegate &&
+            !defaultDelegatePresentation.providerNote &&
+            !defaultDelegateDisabledReason ? (
+              <TraitsPicker
+                provider={defaultDelegateEntry.driverKind}
+                models={defaultDelegateEntry.models}
+                model={defaultDelegateSelection.model}
+                modelOptions={defaultDelegateSelection.options ?? []}
+                allowPromptInjectedEffort={false}
+                triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+                onModelOptionsChange={(options) =>
+                  updateSettings({
+                    defaultDelegateModelSelection: createModelSelection(
+                      defaultDelegateSelection.instanceId,
+                      defaultDelegateSelection.model,
+                      options,
+                    ),
+                  })
+                }
+              />
+            ) : null}
+          </div>
+        ) : (
+          <span className="text-sm text-muted-foreground">
+            <T>No providers available</T>
+          </span>
+        )
+      }
+    />
+  ) : null;
+
+  const defaultDelegateEnvironmentRow = !isProjectScope ? (
+    <SettingsRow
+      serverScoped
+      settingKeys={["defaultDelegateEnvironment"]}
+      mixed={mixedDefaultDelegateEnvironment}
+      {...searchableSetting("default-delegate-environment")}
+      description={gt`Where delegate_task runs when no target environment is specified. Unset runs on this environment.`}
+      status={
+        mixedDefaultDelegateEnvironment
+          ? gt`Defaults differ. Select one environment or choose a shared target.`
+          : defaultDelegateEnvPresentation.note
+      }
+      resetAction={
+        mixedDefaultDelegateEnvironment || settings.defaultDelegateEnvironment !== null ? (
+          <SettingResetButton
+            ariaLabel={gt`Reset default delegate environment to default`}
+            onClick={() => updateSettings({ defaultDelegateEnvironment: null })}
+          />
+        ) : null
+      }
+      control={
+        <div className="flex min-w-0 flex-wrap items-center justify-end gap-1.5">
+          <Select
+            value={
+              mixedDefaultDelegateEnvironment
+                ? null
+                : (settings.defaultDelegateEnvironment?.environmentId ??
+                  LOCAL_DELEGATE_ENVIRONMENT_VALUE)
+            }
+            onValueChange={(value) => {
+              if (!value) return;
+              if (value === LOCAL_DELEGATE_ENVIRONMENT_VALUE) {
+                updateSettings({ defaultDelegateEnvironment: null });
+                return;
+              }
+              updateSettings({
+                defaultDelegateEnvironment: { environmentId: value as EnvironmentId },
+              });
+            }}
+          >
+            <SelectTrigger size="sm" aria-label={gt`Default delegate environment`}>
+              <SelectValue>
+                {mixedDefaultDelegateEnvironment
+                  ? gt({ context: "values differ across targets" })`Mixed`
+                  : (defaultDelegateEnvPresentation.environmentLabel ?? gt`This environment`)}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectPopup align="end">
+              <SelectItem value={LOCAL_DELEGATE_ENVIRONMENT_VALUE}>
+                <T>This environment</T>
+              </SelectItem>
+              {[...linkedEnvironments.entries()].map(([envId, label]) => (
+                <SelectItem key={envId} value={envId}>
+                  {label}
+                </SelectItem>
+              ))}
+              {defaultDelegateEnvPresentation.environmentId !== null &&
+              !linkedEnvironments.has(defaultDelegateEnvPresentation.environmentId) ? (
+                <SelectItem value={defaultDelegateEnvPresentation.environmentId}>
+                  {defaultDelegateEnvPresentation.environmentLabel}
+                </SelectItem>
+              ) : null}
+            </SelectPopup>
+          </Select>
+          {!mixedDefaultDelegateEnvironment && settings.defaultDelegateEnvironment !== null ? (
+            <Select
+              value={settings.defaultDelegateEnvironment.projectId ?? AUTO_DELEGATE_PROJECT_VALUE}
+              onValueChange={(value) => {
+                if (!value || settings.defaultDelegateEnvironment === null) return;
+                const environmentId = settings.defaultDelegateEnvironment.environmentId;
+                updateSettings({
+                  defaultDelegateEnvironment:
+                    value === AUTO_DELEGATE_PROJECT_VALUE
+                      ? { environmentId }
+                      : { environmentId, projectId: value as ProjectId },
+                });
+              }}
+            >
+              <SelectTrigger size="sm" aria-label={gt`Default delegate project`}>
+                <SelectValue>
+                  {defaultDelegateEnvPresentation.projectId === null
+                    ? gt`Auto project`
+                    : (remoteDelegateProjects.find(
+                        (project) => project.id === defaultDelegateEnvPresentation.projectId,
+                      )?.title ?? defaultDelegateEnvPresentation.projectId)}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end">
+                <SelectItem value={AUTO_DELEGATE_PROJECT_VALUE}>
+                  <T>Auto (match repo or sole project)</T>
+                </SelectItem>
+                {remoteDelegateProjects.map((project) => (
+                  <SelectItem key={project.id} value={project.id}>
+                    {project.title}
+                  </SelectItem>
+                ))}
+                {defaultDelegateEnvPresentation.projectId !== null &&
+                !remoteDelegateProjects.some(
+                  (project) => project.id === defaultDelegateEnvPresentation.projectId,
+                ) ? (
+                  <SelectItem value={defaultDelegateEnvPresentation.projectId}>
+                    {defaultDelegateEnvPresentation.projectId}
+                  </SelectItem>
+                ) : null}
+              </SelectPopup>
+            </Select>
+          ) : null}
+        </div>
+      }
+    />
+  ) : null;
+
   return (
     <SettingsSection
       id={category === "source-control" ? "source-control-defaults" : "project-defaults"}
@@ -357,12 +710,16 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
         <>
           {modelRow}
           {fallbackRow}
+          {defaultDelegateRow}
+          {defaultDelegateEnvironmentRow}
           {workspaceRow}
         </>
       ) : category === "general" ? (
         <>
           {modelRow}
           {fallbackRow}
+          {defaultDelegateRow}
+          {defaultDelegateEnvironmentRow}
           <SettingsRow
             serverScoped
             settingKeys={["defaultRuntimeMode"]}

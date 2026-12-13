@@ -1,5 +1,6 @@
 import {
   DEFAULT_SERVER_SETTINGS,
+  EnvironmentId,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -732,5 +733,76 @@ describe("resolveSpeechPostProcessingModelSelection", () => {
       applyServerSettingsPatch(pinned, { speechPostProcessingModelSelection: null })
         .speechPostProcessingModelSelection,
     ).toBeNull();
+  });
+});
+
+describe("defaultDelegateModelSelection", () => {
+  it("defaults to null, replaces whole selection on patch, and resets to null", () => {
+    expect(DEFAULT_SERVER_SETTINGS.defaultDelegateModelSelection).toBeNull();
+    const antigravity = createModelSelection(
+      ProviderInstanceId.make("antigravity"),
+      "gemini-4-neon",
+      [{ id: "thought_level", value: "high" }],
+    );
+    const patched = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      defaultDelegateModelSelection: antigravity,
+    });
+    expect(patched.defaultDelegateModelSelection).toEqual(antigravity);
+
+    const switched = applyServerSettingsPatch(patched, {
+      defaultDelegateModelSelection: createModelSelection(
+        ProviderInstanceId.make("codex"),
+        "gpt-5.4",
+      ),
+    });
+    expect(switched.defaultDelegateModelSelection).toEqual({
+      instanceId: ProviderInstanceId.make("codex"),
+      model: "gpt-5.4",
+    });
+
+    const cleared = applyServerSettingsPatch(switched, {
+      defaultDelegateModelSelection: null,
+    });
+    expect(cleared.defaultDelegateModelSelection).toBeNull();
+  });
+
+  it("patches and clears defaultDelegateEnvironment and peerLinkWakeCommands", () => {
+    const gcp = EnvironmentId.make("env-gcp");
+    const mac = EnvironmentId.make("env-mac");
+    const project = ProjectId.make("project-gcp-1");
+
+    expect(DEFAULT_SERVER_SETTINGS.defaultDelegateEnvironment).toBeNull();
+    expect(DEFAULT_SERVER_SETTINGS.peerLinkWakeCommands).toEqual({});
+
+    const withEnv = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      defaultDelegateEnvironment: { environmentId: gcp, projectId: project },
+      peerLinkWakeCommands: {
+        [gcp]: { command: "start-box.sh", timeoutSeconds: 120 },
+        [mac]: { command: "wakeonlan 00:11:22:33:44:55" },
+      },
+    });
+    expect(withEnv.defaultDelegateEnvironment).toEqual({
+      environmentId: gcp,
+      projectId: project,
+    });
+    expect(withEnv.peerLinkWakeCommands).toEqual({
+      [gcp]: { command: "start-box.sh", timeoutSeconds: 120 },
+      [mac]: { command: "wakeonlan 00:11:22:33:44:55" },
+    });
+
+    // Replacing defaultDelegateEnvironment without projectId drops the old projectId.
+    const switchedEnv = applyServerSettingsPatch(withEnv, {
+      defaultDelegateEnvironment: { environmentId: mac },
+      peerLinkWakeCommands: { [gcp]: null },
+    });
+    expect(switchedEnv.defaultDelegateEnvironment).toEqual({ environmentId: mac });
+    expect(switchedEnv.peerLinkWakeCommands).toEqual({
+      [mac]: { command: "wakeonlan 00:11:22:33:44:55" },
+    });
+
+    const clearedEnv = applyServerSettingsPatch(switchedEnv, {
+      defaultDelegateEnvironment: null,
+    });
+    expect(clearedEnv.defaultDelegateEnvironment).toBeNull();
   });
 });

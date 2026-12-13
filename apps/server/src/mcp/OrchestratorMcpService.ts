@@ -4,6 +4,7 @@ import {
   type RunId,
   idleCompactionOf,
   isProviderAvailable,
+  linkOriginIsFenced,
   MessageId,
   type ModelSelection,
   NodeId,
@@ -96,6 +97,7 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
@@ -149,6 +151,7 @@ import {
   resolveRuntimeMode,
   runtimeModeRank,
   taskPrompt,
+  withoutAgentModePicks,
 } from "./delegatedTaskModes.ts";
 import {
   assertSendableThread,
@@ -576,6 +579,20 @@ function knownOptions(
 ): ReadonlyArray<ProviderOptionSelection> | undefined {
   if (options === undefined || descriptors === undefined) return options;
   return options.filter((option) => descriptors.some((descriptor) => descriptor.id === option.id));
+}
+
+/** Filter persisted default options to those still valid against a model's advertised descriptors. */
+function validKnownOptions(
+  options: ReadonlyArray<ProviderOptionSelection> | undefined,
+  descriptors: ReadonlyArray<ProviderOptionDescriptor> | undefined,
+): ReadonlyArray<ProviderOptionSelection> | undefined {
+  if (options === undefined || descriptors === undefined) return options;
+  return options.filter((option) => {
+    const descriptor = descriptors.find((candidate) => candidate.id === option.id);
+    if (descriptor === undefined) return false;
+    if (descriptor.type === "boolean") return typeof option.value === "boolean";
+    return descriptor.options.some((choice) => choice.id === option.value);
+  });
 }
 
 /** Skip checks without descriptors; reject duplicate IDs because consumers disagree on precedence. */
@@ -1855,7 +1872,7 @@ const make = Effect.gen(function* () {
     const instanceId =
       input.target?.providerInstanceId ??
       (input.target?.driverKind === undefined
-        ? input.parent.thread.modelSelection.instanceId
+        ? (input.baseSelection ?? input.parent.thread.modelSelection).instanceId
         : undefined);
     const resolved = resolveTarget({
       ...input,
@@ -1879,6 +1896,124 @@ const make = Effect.gen(function* () {
       ),
     );
   };
+
+  /**
+   * Resolve the target for `delegate_task`, applying `settings.defaultDelegateModelSelection`
+   * when the caller omits provider/model, and falling back to parent inheritance with a warning
+   * when the default provider is disabled or its model is unavailable.
+   */
+  const resolveDelegateTarget = Effect.fn("OrchestratorMcpService.resolveDelegateTarget")(
+    function* (input: {
+      readonly parent: Pick<OrchestrationV2ThreadProjection, "thread">;
+      readonly target: OrchestratorMcpTarget | undefined;
+      readonly providers: ReadonlyArray<ServerProvider>;
+      readonly cwd: string | undefined;
+      readonly skipProjectEnablementFilter?: boolean;
+      readonly skipAgentModeRefusal?: boolean;
+    }): Effect.fn.Return<
+      { readonly target: ResolvedTarget; readonly warning: string | undefined },
+      OrchestratorMcpFailure
+    > {
+      const resolveDefault = () =>
+        resolveTargetRechecking({
+          parent: input.parent,
+          target: input.target,
+          providers: input.providers,
+          cwd: input.cwd,
+          ...(input.skipProjectEnablementFilter === undefined
+            ? {}
+            : { skipProjectEnablementFilter: input.skipProjectEnablementFilter }),
+          ...(input.skipAgentModeRefusal === undefined
+            ? {}
+            : { skipAgentModeRefusal: input.skipAgentModeRefusal }),
+        });
+
+      const settings = yield* serverSettings.getSettings.pipe(
+        Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
+      );
+      const defaultDelegate = settings.defaultDelegateModelSelection;
+      const hasExplicitModel = input.target?.model !== undefined;
+      const hasExplicitProvider =
+        input.target?.providerInstanceId !== undefined || input.target?.driverKind !== undefined;
+
+      if (
+        defaultDelegate === null ||
+        input.skipProjectEnablementFilter === true ||
+        hasExplicitModel
+      ) {
+        return { target: yield* resolveDefault(), warning: undefined };
+      }
+
+      if (
+        input.target?.providerInstanceId !== undefined &&
+        input.target.providerInstanceId !== defaultDelegate.instanceId
+      ) {
+        return { target: yield* resolveDefault(), warning: undefined };
+      }
+
+      const defaultProvider = input.providers.find(
+        (provider) => provider.instanceId === defaultDelegate.instanceId,
+      );
+      if (
+        input.target?.driverKind !== undefined &&
+        defaultProvider?.driver !== input.target.driverKind
+      ) {
+        return { target: yield* resolveDefault(), warning: undefined };
+      }
+
+      const fallbackWithWarning = Effect.fn(
+        "OrchestratorMcpService.resolveDelegateTarget.fallback",
+      )(function* (code: OrchestratorMcpFailure["code"], reason: string) {
+        const fallback = yield* resolveDefault();
+        const warning = `Default delegate model ${defaultDelegate.instanceId}/${defaultDelegate.model} is unavailable (${reason}); fell back to ${fallback.modelSelection.instanceId}/${fallback.modelSelection.model}.`;
+        yield* Effect.logWarning("orchestrator-mcp.delegate-task.default-target-fallback", {
+          defaultInstanceId: defaultDelegate.instanceId,
+          defaultModel: defaultDelegate.model,
+          fallbackInstanceId: fallback.modelSelection.instanceId,
+          fallbackModel: fallback.modelSelection.model,
+          code,
+          reason,
+        });
+        return { target: fallback, warning };
+      });
+
+      if (!hasExplicitProvider) {
+        const enabledForProject = yield* threadManagement.isProviderInstanceEnabledForProject({
+          projectId: input.parent.thread.projectId,
+          instanceId: defaultDelegate.instanceId,
+        });
+        if (!enabledForProject) {
+          return yield* fallbackWithWarning(
+            "provider_unavailable",
+            `Provider instance ${defaultDelegate.instanceId} is disabled for this project.`,
+          );
+        }
+      }
+
+      return yield* resolveTargetRechecking({
+        parent: input.parent,
+        target: input.target,
+        providers: input.providers,
+        cwd: input.cwd,
+        baseSelection: defaultDelegate,
+        requireBaseModelAdvertised: true,
+        ...(input.skipProjectEnablementFilter === undefined
+          ? {}
+          : { skipProjectEnablementFilter: input.skipProjectEnablementFilter }),
+        ...(input.skipAgentModeRefusal === undefined
+          ? {}
+          : { skipAgentModeRefusal: input.skipAgentModeRefusal }),
+      }).pipe(
+        Effect.map((target) => ({ target, warning: undefined as string | undefined })),
+        Effect.catchIf(
+          (error) =>
+            error.code === "model_unavailable" ||
+            (!hasExplicitProvider && error.code === "provider_unavailable"),
+          (error) => fallbackWithWarning(error.code, error.message),
+        ),
+      );
+    },
+  );
 
   /**
    * The user's top starred model on this instance, else their top visible model. With every model
@@ -1907,6 +2042,10 @@ const make = Effect.gen(function* () {
     readonly parent: Pick<OrchestrationV2ThreadProjection, "thread">;
     readonly target: OrchestratorMcpTarget | undefined;
     readonly providers: ReadonlyArray<ServerProvider>;
+    /** Default base selection when omitted in `target`; defaults to `parent.thread.modelSelection`. */
+    readonly baseSelection?: ModelSelection;
+    /** Verify `baseSelection.model` is advertised when used as the fallback model. */
+    readonly requireBaseModelAdvertised?: boolean;
     /** Receipt replays bypass current settings because they start no work. Dispatch must reuse the checked command ID. */
     readonly skipProjectEnablementFilter?: boolean;
     /** A retry replays its accepted command; refusing it here would lose that replay. */
@@ -1914,6 +2053,8 @@ const make = Effect.gen(function* () {
   }): Effect.fn.Return<ResolvedTarget, OrchestratorMcpFailure> {
     const requestedInstanceId = input.target?.providerInstanceId;
     const requestedDriver = input.target?.driverKind;
+    const usesDefaultDelegateBase = input.baseSelection !== undefined;
+    const baseSelection = input.baseSelection ?? input.parent.thread.modelSelection;
     const orchestrationCapableInstanceIds = yield* loadOrchestrationCapableInstanceIds();
     let instanceId = requestedInstanceId;
 
@@ -1960,7 +2101,7 @@ const make = Effect.gen(function* () {
         );
       }
     }
-    instanceId ??= input.parent.thread.modelSelection.instanceId;
+    instanceId ??= baseSelection.instanceId;
 
     const provider = input.providers.find((candidate) => candidate.instanceId === instanceId);
     if (provider === undefined) {
@@ -1986,30 +2127,35 @@ const make = Effect.gen(function* () {
       );
     }
 
-    const inheritedSelection = input.parent.thread.modelSelection;
     const requestedModel = input.target?.model;
+    const effectiveModelInput =
+      requestedModel ?? (instanceId === baseSelection.instanceId ? baseSelection.model : undefined);
     const antigravityTarget =
-      requestedModel === undefined ? undefined : antigravitySuffixedModel(provider, requestedModel);
+      requestedModel !== undefined || (usesDefaultDelegateBase && effectiveModelInput !== undefined)
+        ? effectiveModelInput === undefined
+          ? undefined
+          : antigravitySuffixedModel(provider, effectiveModelInput)
+        : undefined;
     const model =
       antigravityTarget?.model ??
-      requestedModel ??
-      (instanceId === inheritedSelection.instanceId
-        ? inheritedSelection.model
-        : input.skipProjectEnablementFilter === true
-          ? // A retry only replays its accepted command, so it resolves as before preferences.
-            provider.models[0]?.slug
-          : yield* instanceDefaultModel(provider));
+      effectiveModelInput ??
+      (input.skipProjectEnablementFilter === true
+        ? // A retry only replays its accepted command, so it resolves as before preferences.
+          provider.models[0]?.slug
+        : yield* instanceDefaultModel(provider));
     if (model === undefined) {
       return yield* failure(
         "model_unavailable",
         `Provider ${instanceId} has no model available for inheritance.`,
       );
     }
-    const optionCatalogModel =
-      requestedModel === undefined
-        ? undefined
-        : modelCatalogSwitchedByOptions(provider, model, input.target?.options);
-    if (requestedModel !== undefined && optionCatalogModel === undefined) {
+    const requiresAdvertisedModel =
+      requestedModel !== undefined ||
+      (input.requireBaseModelAdvertised === true && instanceId === baseSelection.instanceId);
+    const optionCatalogModel = !requiresAdvertisedModel
+      ? undefined
+      : modelCatalogSwitchedByOptions(provider, model, input.target?.options);
+    if (requiresAdvertisedModel && optionCatalogModel === undefined) {
       yield* requireAdvertisedModel(provider, model);
     }
     const advertised = advertisedModel(provider, model);
@@ -2037,15 +2183,24 @@ const make = Effect.gen(function* () {
     }
 
     const inheritsOptions =
-      instanceId === inheritedSelection.instanceId &&
+      instanceId === baseSelection.instanceId &&
       (advertised?.slug ?? model) ===
-        (advertisedModel(provider, inheritedSelection.model)?.slug ?? inheritedSelection.model);
-    let options = inheritsOptions
-      ? knownOptions(
-          withLegacyUltracodeEffort(descriptors, inheritedSelection.options),
-          descriptors,
-        )
+        (advertisedModel(provider, baseSelection.model)?.slug ?? baseSelection.model);
+    let options: ReadonlyArray<ProviderOptionSelection> | undefined = inheritsOptions
+      ? usesDefaultDelegateBase
+        ? validKnownOptions(
+            withLegacyUltracodeEffort(descriptors, baseSelection.options),
+            descriptors,
+          )
+        : knownOptions(withLegacyUltracodeEffort(descriptors, baseSelection.options), descriptors)
       : undefined;
+    if (
+      usesDefaultDelegateBase &&
+      options !== undefined &&
+      input.parent.thread.runtimeMode !== "full-access"
+    ) {
+      options = withoutAgentModePicks(options, descriptors ?? []);
+    }
     if (requestedOptions !== undefined || antigravityTarget !== undefined) {
       const selections = new Map(
         (requestedOptions?.length === 0 ? [] : (options ?? [])).map((selection) => [
@@ -3124,6 +3279,45 @@ const make = Effect.gen(function* () {
         cwd,
       );
       const inherited = parent?.thread.modelSelection;
+      const defaultDelegate = settings.defaultDelegateModelSelection;
+      const defaultDelegateEnv = settings.defaultDelegateEnvironment;
+      const remoteDefaultEnvId =
+        defaultDelegateEnv === null
+          ? undefined
+          : PeerForwarding.remoteTarget(scope, defaultDelegateEnv.environmentId);
+      const defaultDelegateProvider =
+        defaultDelegate === null
+          ? undefined
+          : providers.find((provider) => provider.instanceId === defaultDelegate.instanceId);
+      const defaultDelegateDescriptors =
+        defaultDelegate === null || defaultDelegateProvider === undefined
+          ? undefined
+          : advertisedModel(defaultDelegateProvider, defaultDelegate.model)?.capabilities
+              ?.optionDescriptors;
+      let defaultDelegateTarget: OrchestratorMcpCapabilitiesResult["defaultDelegateTarget"] = null;
+      if (defaultDelegate !== null || defaultDelegateEnv !== null) {
+        const envCheck =
+          remoteDefaultEnvId === undefined
+            ? null
+            : yield* remoteDelegation.checkEnvironment(remoteDefaultEnvId);
+        const options =
+          defaultDelegate === null
+            ? []
+            : remoteDefaultEnvId === undefined
+              ? (knownOptions(defaultDelegate.options, defaultDelegateDescriptors) ?? [])
+              : [...(defaultDelegate.options ?? [])];
+        defaultDelegateTarget = {
+          providerInstanceId: defaultDelegate?.instanceId ?? null,
+          model: defaultDelegate?.model ?? null,
+          options,
+          environmentId: remoteDefaultEnvId ?? null,
+          ...(envCheck === null ? {} : { environmentLabel: envCheck.label }),
+          environmentReachable: envCheck === null ? true : envCheck.reachable,
+          ...(remoteDefaultEnvId !== undefined && defaultDelegateEnv?.projectId !== undefined
+            ? { projectId: defaultDelegateEnv.projectId }
+            : {}),
+        };
+      }
       const searchTerms =
         input.search?.normalize("NFD").toLowerCase().split(/\s+/).filter(Boolean) ?? [];
       const inspectedWorkspace =
@@ -3156,6 +3350,7 @@ const make = Effect.gen(function* () {
               ?.models.find((model) => model.slug === inherited?.model)?.capabilities
               ?.optionDescriptors,
           ) ?? [],
+        defaultDelegateTarget,
         runtimeMode: limits.runtimeMode,
         interactionMode: limits.interactionMode,
         ...(workspace === undefined ? {} : { workspace }),
@@ -3178,6 +3373,8 @@ const make = Effect.gen(function* () {
             isPinned: (model) =>
               model.isCustom ||
               (inherited?.instanceId === provider.instanceId && inherited.model === model.slug) ||
+              (defaultDelegate?.instanceId === provider.instanceId &&
+                defaultDelegate.model === model.slug) ||
               isFavorite(model),
           });
           return {
@@ -3219,24 +3416,95 @@ const make = Effect.gen(function* () {
     }),
     delegateTask: Effect.fn("OrchestratorMcpService.delegateTask")(function* (callerScope, input) {
       const title = firstLineTitle(input.title);
-      const environmentId =
-        input.target === undefined
-          ? undefined
-          : PeerForwarding.remoteTarget(callerScope, input.target.environmentId);
-      if (input.target !== undefined && environmentId !== undefined) {
+      const hasExplicitEnvironment = input.target?.environmentId !== undefined;
+      const explicitRemoteEnvId = hasExplicitEnvironment
+        ? PeerForwarding.remoteTarget(callerScope, input.target?.environmentId)
+        : undefined;
+      const settings = yield* serverSettings.getSettings.pipe(
+        Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
+      );
+      const defaultDelegateEnv = settings.defaultDelegateEnvironment;
+      const defaultRemoteEnvId =
+        !hasExplicitEnvironment && defaultDelegateEnv !== null
+          ? PeerForwarding.remoteTarget(callerScope, defaultDelegateEnv.environmentId)
+          : undefined;
+
+      if (explicitRemoteEnvId !== undefined) {
         yield* requireCapability(callerScope);
         const scope = yield* requireThreadScope(callerScope, "delegate_task");
+        const effectiveProjectId =
+          input.target?.projectId ??
+          (defaultDelegateEnv !== null && explicitRemoteEnvId === defaultDelegateEnv.environmentId
+            ? defaultDelegateEnv.projectId
+            : undefined);
         // The task's child runs as an ordinary thread there; this thread keeps the task.
-        const { taskId } = yield* remoteDelegation.delegate(scope, {
+        const { taskId, warning: remoteWarning } = yield* remoteDelegation.delegate(scope, {
           ...input,
           ...(title === undefined ? {} : { title }),
-          target: { ...input.target, environmentId },
+          target: {
+            ...input.target,
+            environmentId: explicitRemoteEnvId,
+            ...(effectiveProjectId === undefined ? {} : { projectId: effectiveProjectId }),
+          },
+          defaultModelSelection: settings.defaultDelegateModelSelection,
         });
-        return yield* input.mode === "wait"
+        const taskResult = yield* input.mode === "wait"
           ? awaitTask(scope, taskId, taskId, input.timeoutMs)
           : readTask(scope, taskId, false, true);
+        return remoteWarning === undefined ? taskResult : { ...taskResult, warning: remoteWarning };
       }
+
       const { scope, parent } = yield* loadThreadCaller(callerScope, "delegate_task");
+      const key = yield* requestKey(input.clientRequestId);
+      const commandId = stableCommandId({
+        scope,
+        requestKey: key,
+        operation: "delegate-task",
+      });
+      const isRetryOfAcceptedDelegation = yield* threadManagement.hasReceipt(commandId);
+      const callerIsFenced =
+        parent.thread.linkOrigin !== undefined && linkOriginIsFenced(parent.thread.linkOrigin);
+
+      let environmentFallbackWarning: string | undefined;
+      if (defaultRemoteEnvId !== undefined && !isRetryOfAcceptedDelegation && !callerIsFenced) {
+        if (input.isolation === "worktree") {
+          environmentFallbackWarning = `Default delegate environment ${defaultRemoteEnvId} does not support worktree isolation; fell back to local execution.`;
+        } else {
+          const reachability = yield* remoteDelegation
+            .ensureReachable(defaultRemoteEnvId)
+            .pipe(Effect.result);
+          if (Result.isFailure(reachability)) {
+            environmentFallbackWarning = `Default delegate environment ${defaultRemoteEnvId} is unavailable (${reachability.failure.message}); fell back to local execution.`;
+            yield* Effect.logWarning(
+              "orchestrator-mcp.delegate-task.default-environment-fallback",
+              {
+                defaultEnvironmentId: defaultRemoteEnvId,
+                code: reachability.failure.code,
+              },
+            );
+          } else {
+            const effectiveProjectId = input.target?.projectId ?? defaultDelegateEnv?.projectId;
+            const { taskId, warning: remoteWarning } = yield* remoteDelegation.delegate(scope, {
+              ...input,
+              ...(title === undefined ? {} : { title }),
+              target: {
+                ...input.target,
+                environmentId: defaultRemoteEnvId,
+                ...(effectiveProjectId === undefined ? {} : { projectId: effectiveProjectId }),
+              },
+              defaultModelSelection: settings.defaultDelegateModelSelection,
+              alreadyReachable: true,
+            });
+            const taskResult = yield* input.mode === "wait"
+              ? awaitTask(scope, taskId, taskId, input.timeoutMs)
+              : readTask(scope, taskId, false, true);
+            return remoteWarning === undefined
+              ? taskResult
+              : { ...taskResult, warning: remoteWarning };
+          }
+        }
+      }
+
       if (
         input.target?.projectId !== undefined &&
         input.target.projectId !== parent.thread.projectId
@@ -3260,14 +3528,7 @@ const make = Effect.gen(function* () {
         );
       }
       const providers = yield* loadProviders;
-      const key = yield* requestKey(input.clientRequestId);
-      const commandId = stableCommandId({
-        scope,
-        requestKey: key,
-        operation: "delegate-task",
-      });
-      const isRetryOfAcceptedDelegation = yield* threadManagement.hasReceipt(commandId);
-      const target = yield* resolveTargetRechecking({
+      const { target, warning: targetWarning } = yield* resolveDelegateTarget({
         parent,
         target: input.target,
         providers,
@@ -3275,6 +3536,8 @@ const make = Effect.gen(function* () {
         skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
         skipAgentModeRefusal: isRetryOfAcceptedDelegation,
       });
+      const combinedWarning =
+        [environmentFallbackWarning, targetWarning].filter(Boolean).join(" ") || undefined;
       const runtimeMode = yield* resolveRuntimeMode(
         parent.thread.runtimeMode,
         input.runtimeMode,
@@ -3590,9 +3853,13 @@ const make = Effect.gen(function* () {
           const taskResult = yield* input.mode === "wait"
             ? awaitTask(scope, taskId, key, input.timeoutMs, restore)
             : restore(readTask(scope, taskId, false, true));
-          return isolationFallback === undefined || taskResult.isolationFallback !== undefined
-            ? taskResult
-            : { ...taskResult, isolationFallback };
+          const withFallback =
+            isolationFallback === undefined || taskResult.isolationFallback !== undefined
+              ? taskResult
+              : { ...taskResult, isolationFallback };
+          return combinedWarning === undefined
+            ? withFallback
+            : { ...withFallback, warning: combinedWarning };
         }),
       );
     }),

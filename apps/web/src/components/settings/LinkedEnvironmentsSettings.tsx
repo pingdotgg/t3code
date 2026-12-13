@@ -13,9 +13,12 @@ import {
 } from "@t3tools/client-runtime/link-request";
 import {
   AuthAccessWriteScope,
+  AuthOrchestrationOperateScope,
+  DEFAULT_PEER_LINK_WAKE_TIMEOUT_SECONDS,
   type AuthMcpClientAccess,
   type EnvironmentId,
   type PeerLinkSummary,
+  type PeerLinkWakeConfig,
 } from "@t3tools/contracts";
 import {
   isAtomCommandInterrupted,
@@ -30,6 +33,7 @@ import { T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { type ReactNode, useId, useRef, useState } from "react";
 
 import { requestConfirmDialog } from "~/confirmDialog";
+import { useUpdateEnvironmentSettings } from "~/hooks/useSettings";
 import { useEnvironment } from "~/state/environments";
 import { mintPairingCodeOn } from "~/state/peerPairingCode";
 import {
@@ -179,7 +183,13 @@ function LinkedEnvironmentRow({
   const m = useMessages();
   const nowMinute = useNowMinute();
   const health = peerLinkHealth(link, DateTime.makeUnsafe(nowMinute));
+  const environment = useEnvironment(environmentId);
+  const wakeConfig =
+    environment?.serverConfig?.settings.peerLinkWakeCommands[link.environmentId] ?? null;
   const canUnlink = useAtomValue(peerLinkEnvironment.unlink.permissionAtom(environmentId));
+  const canWriteAccess = useEnvironmentScope(environmentId, AuthAccessWriteScope);
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const canEditWake = canWriteAccess && canOperate;
   const { busy, forget } = useForgetPeerLink(environmentId, link);
   const status = peerLinkStatusText(health, gt);
   return (
@@ -206,21 +216,176 @@ function LinkedEnvironmentRow({
             {m(accessConfig[link.access].label)} · {status}
           </p>
           <p className="truncate text-xs text-muted-foreground/80">{link.urls.join(", ")}</p>
+          {wakeConfig ? (
+            <p className="truncate text-xs text-muted-foreground/80">
+              <T>
+                Wake command:{" "}
+                <code className="font-mono">
+                  <Var>{wakeConfig.command}</Var>
+                </code>{" "}
+                (<Var>{wakeConfig.timeoutSeconds ?? DEFAULT_PEER_LINK_WAKE_TIMEOUT_SECONDS}</Var>s)
+              </T>
+            </p>
+          ) : null}
         </div>
-        {canUnlink ? (
+        {canEditWake || canUnlink ? (
           <div className="flex w-full shrink-0 items-center gap-2 sm:w-auto sm:justify-end">
-            <Button
-              size="xs"
-              variant="destructive-outline"
-              disabled={busy}
-              onClick={() => void forget()}
-            >
-              {busy ? gt`Forgetting…` : gt`Forget`}
-            </Button>
+            {canEditWake ? (
+              <WakeCommandAction
+                environmentId={environmentId}
+                link={link}
+                wakeConfig={wakeConfig}
+              />
+            ) : null}
+            {canUnlink ? (
+              <Button
+                size="xs"
+                variant="destructive-outline"
+                disabled={busy}
+                onClick={() => void forget()}
+              >
+                {busy ? gt`Forgetting…` : gt`Forget`}
+              </Button>
+            ) : null}
           </div>
         ) : null}
       </div>
     </div>
+  );
+}
+
+const MIN_WAKE_TIMEOUT_SECONDS = 5;
+const MAX_WAKE_TIMEOUT_SECONDS = 600;
+
+function WakeCommandAction({
+  environmentId,
+  link,
+  wakeConfig,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly link: PeerLinkSummary;
+  readonly wakeConfig: PeerLinkWakeConfig | null;
+}) {
+  const gt = useGT();
+  const updateSettings = useUpdateEnvironmentSettings(environmentId);
+  const [open, setOpen] = useState(false);
+  const [command, setCommand] = useState(wakeConfig?.command ?? "");
+  const [timeoutInput, setTimeoutInput] = useState(
+    String(wakeConfig?.timeoutSeconds ?? DEFAULT_PEER_LINK_WAKE_TIMEOUT_SECONDS),
+  );
+  const formId = useId();
+  const commandId = `${formId}-command`;
+  const timeoutId = `${formId}-timeout`;
+
+  const handleOpenChange = (nextOpen: boolean) => {
+    if (nextOpen) {
+      setCommand(wakeConfig?.command ?? "");
+      setTimeoutInput(String(wakeConfig?.timeoutSeconds ?? DEFAULT_PEER_LINK_WAKE_TIMEOUT_SECONDS));
+    }
+    setOpen(nextOpen);
+  };
+
+  const trimmedCommand = command.trim();
+  const parsedTimeout = Number.parseInt(timeoutInput.trim(), 10);
+  const validTimeout =
+    Number.isInteger(parsedTimeout) &&
+    parsedTimeout >= MIN_WAKE_TIMEOUT_SECONDS &&
+    parsedTimeout <= MAX_WAKE_TIMEOUT_SECONDS;
+
+  const handleSave = (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!trimmedCommand || !validTimeout) return;
+    updateSettings(
+      {
+        peerLinkWakeCommands: {
+          [link.environmentId]: {
+            command: trimmedCommand,
+            ...(parsedTimeout === DEFAULT_PEER_LINK_WAKE_TIMEOUT_SECONDS
+              ? {}
+              : { timeoutSeconds: parsedTimeout }),
+          },
+        },
+      },
+      { onSaved: () => setOpen(false) },
+    );
+  };
+
+  const handleClear = () => {
+    updateSettings(
+      { peerLinkWakeCommands: { [link.environmentId]: null } },
+      { onSaved: () => setOpen(false) },
+    );
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={handleOpenChange}>
+      <DialogTrigger
+        render={
+          <Button size="xs" variant="outline">
+            {wakeConfig ? gt`Edit wake` : gt`Wake command`}
+          </Button>
+        }
+      />
+      <DialogPopup className="max-w-md">
+        <DialogHeader>
+          <DialogTitle>{gt`Wake command · ${{ label: link.label }}`}</DialogTitle>
+          <DialogDescription>
+            {gt`Optional shell command run on this host when delegating to this linked environment while it is unreachable.`}
+          </DialogDescription>
+        </DialogHeader>
+        <form id={formId} onSubmit={handleSave}>
+          <DialogPanel>
+            <div className="space-y-3">
+              <div className="space-y-1.5">
+                <label htmlFor={commandId} className="text-xs font-medium text-foreground">
+                  <T>Command</T>
+                </label>
+                <Input
+                  id={commandId}
+                  size="sm"
+                  value={command}
+                  onChange={(event) => setCommand(event.target.value)}
+                  placeholder={gt`e.g. wakeonlan AA:BB:CC:DD:EE:FF or a start script`}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <label htmlFor={timeoutId} className="text-xs font-medium text-foreground">
+                  <T>Timeout (seconds)</T>
+                </label>
+                <Input
+                  id={timeoutId}
+                  type="number"
+                  size="sm"
+                  min={MIN_WAKE_TIMEOUT_SECONDS}
+                  max={MAX_WAKE_TIMEOUT_SECONDS}
+                  value={timeoutInput}
+                  onChange={(event) => setTimeoutInput(event.target.value)}
+                />
+                <p className="text-xs text-muted-foreground">
+                  <T>
+                    Wait up to this long for the command to finish and the linked environment to
+                    answer (5–600s).
+                  </T>
+                </p>
+              </div>
+            </div>
+          </DialogPanel>
+          <DialogFooter>
+            {wakeConfig ? (
+              <Button type="button" size="sm" variant="destructive-outline" onClick={handleClear}>
+                <T>Clear</T>
+              </Button>
+            ) : null}
+            <DialogClose render={<Button type="button" size="sm" variant="outline" />}>
+              <T>Cancel</T>
+            </DialogClose>
+            <Button type="submit" size="sm" disabled={!trimmedCommand || !validTimeout}>
+              <T>Save</T>
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogPopup>
+    </Dialog>
   );
 }
 

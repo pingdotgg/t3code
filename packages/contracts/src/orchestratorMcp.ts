@@ -323,6 +323,10 @@ export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
   }),
   isolationFallback: Schema.optional(OrchestratorMcpIsolationFallback),
   next: Schema.optional(OrchestratorMcpRunningTaskNext),
+  warning: Schema.optional(Schema.String).annotate({
+    description:
+      "Notice emitted when delegation fell back from the configured default delegate target.",
+  }),
 });
 export type OrchestratorMcpDelegateTaskResult = typeof OrchestratorMcpDelegateTaskResult.Type;
 
@@ -915,11 +919,23 @@ export const OrchestratorMcpWorkspaceCapability = Schema.Struct({
 });
 export type OrchestratorMcpWorkspaceCapability = typeof OrchestratorMcpWorkspaceCapability.Type;
 
+export const OrchestratorMcpDefaultDelegateTarget = Schema.Struct({
+  providerInstanceId: Schema.NullOr(ProviderInstanceId),
+  model: Schema.NullOr(Schema.String),
+  options: Schema.optional(Schema.Array(ProviderOptionSelection)),
+  environmentId: Schema.NullOr(EnvironmentId),
+  environmentLabel: Schema.optional(Schema.NullOr(Schema.String)),
+  environmentReachable: Schema.Boolean,
+  projectId: Schema.optional(ProjectId),
+});
+export type OrchestratorMcpDefaultDelegateTarget = typeof OrchestratorMcpDefaultDelegateTarget.Type;
+
 export const OrchestratorMcpCapabilitiesResult = Schema.Struct({
   parentThreadId: Schema.NullOr(ThreadId),
   inheritedProviderInstanceId: Schema.NullOr(ProviderInstanceId),
   inheritedModel: Schema.NullOr(Schema.String),
   inheritedOptions: Schema.optional(Schema.Array(ProviderOptionSelection)),
+  defaultDelegateTarget: Schema.optional(Schema.NullOr(OrchestratorMcpDefaultDelegateTarget)),
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
   /** Absent outside a thread scope or from linked environments on older versions. */

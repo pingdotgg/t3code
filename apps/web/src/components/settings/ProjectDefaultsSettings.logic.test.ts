@@ -1,10 +1,20 @@
-import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type ServerProvider,
+} from "@t3tools/contracts";
 import { DEFAULT_UNIFIED_SETTINGS, type UnifiedSettings } from "@t3tools/contracts/settings";
 import { createModelSelection } from "@t3tools/shared/model";
 import { describe, expect, it } from "vite-plus/test";
 
 import { providerInstanceEntriesFor } from "../../providerInstances";
-import { resolveDefaultModelSettingsPresentation } from "./ProjectDefaultsSettings.logic";
+import {
+  resolveDefaultDelegateEnvironmentPresentation,
+  resolveDefaultDelegateModelSettingsPresentation,
+  resolveDefaultModelSettingsPresentation,
+} from "./ProjectDefaultsSettings.logic";
 
 const claudeId = ProviderInstanceId.make("claudeAgent");
 const high = [{ id: "effort", value: "high" }];
@@ -84,6 +94,184 @@ describe("resolveDefaultModelSettingsPresentation", () => {
     expect(present(withoutClaude)).toEqual({
       selection: savedClaude,
       providerNote: "This provider is not available on this environment.",
+    });
+  });
+});
+
+describe("resolveDefaultDelegateModelSettingsPresentation", () => {
+  const antigravityId = ProviderInstanceId.make("antigravity");
+  const savedDelegate = createModelSelection(antigravityId, "gemini-4-neon", [
+    { id: "thought_level", value: "high" },
+  ]);
+  const providersWithAntigravity = [
+    ...claudeAndCodex,
+    provider({
+      instanceId: "antigravity",
+      driver: "antigravity",
+      models: ["gemini-4-neon"],
+    }),
+  ];
+
+  function presentDelegate(
+    providers: ReadonlyArray<ServerProvider>,
+    overrides: Partial<UnifiedSettings> = {},
+  ) {
+    const settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      ...overrides,
+    };
+    return resolveDefaultDelegateModelSettingsPresentation({
+      entries: providerInstanceEntriesFor(providers, settings, null),
+      providers,
+      settings,
+    });
+  }
+
+  it("returns null selection and no note when unset", () => {
+    expect(presentDelegate(providersWithAntigravity)).toEqual({
+      selection: null,
+      providerNote: null,
+    });
+  });
+
+  const antigravityOn: Partial<UnifiedSettings> = {
+    providerInstances: {
+      [antigravityId]: { driver: ProviderDriverKind.make("antigravity"), enabled: true },
+    },
+  };
+
+  it("keeps the saved selection with options when its provider is ready", () => {
+    expect(
+      presentDelegate(providersWithAntigravity, {
+        ...antigravityOn,
+        defaultDelegateModelSelection: savedDelegate,
+      }),
+    ).toEqual({
+      selection: savedDelegate,
+      providerNote: null,
+    });
+  });
+
+  it("keeps the saved selection and reports why when its provider cannot run", () => {
+    const antigravityOff: Partial<UnifiedSettings> = {
+      defaultDelegateModelSelection: savedDelegate,
+      providerInstances: {
+        [antigravityId]: { driver: ProviderDriverKind.make("antigravity"), enabled: false },
+      },
+    };
+    expect(presentDelegate(providersWithAntigravity, antigravityOff)).toEqual({
+      selection: savedDelegate,
+      providerNote: "Antigravity is turned off.",
+    });
+    const antigravityUnavailable = providersWithAntigravity.map((entry) =>
+      entry.instanceId === antigravityId
+        ? { ...entry, availability: "unavailable" as const }
+        : entry,
+    );
+    expect(
+      presentDelegate(antigravityUnavailable, {
+        ...antigravityOn,
+        defaultDelegateModelSelection: savedDelegate,
+      }),
+    ).toEqual({
+      selection: savedDelegate,
+      providerNote: "Antigravity is unavailable.",
+    });
+    expect(
+      presentDelegate(claudeAndCodex, {
+        ...antigravityOn,
+        defaultDelegateModelSelection: savedDelegate,
+      }),
+    ).toEqual({
+      selection: savedDelegate,
+      providerNote: "This provider is not available on this environment.",
+    });
+  });
+
+  it("suppresses local provider availability errors when remote target providers are not loaded", () => {
+    const settings: UnifiedSettings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      ...antigravityOn,
+      defaultDelegateModelSelection: savedDelegate,
+    };
+    expect(
+      resolveDefaultDelegateModelSettingsPresentation({
+        entries: providerInstanceEntriesFor(claudeAndCodex, settings, null),
+        providers: claudeAndCodex,
+        settings,
+        targetEnvironmentProvidersLoaded: false,
+      }),
+    ).toEqual({
+      selection: savedDelegate,
+      providerNote: null,
+    });
+  });
+});
+
+describe("resolveDefaultDelegateEnvironmentPresentation", () => {
+  const gcp = EnvironmentId.make("env-gcp");
+  const project = ProjectId.make("project-1");
+
+  it("returns local defaults when unset", () => {
+    expect(
+      resolveDefaultDelegateEnvironmentPresentation({
+        settings: DEFAULT_UNIFIED_SETTINGS,
+        linkedEnvironments: new Map([[gcp, "GCP-DevBox"]]),
+        knownEnvironmentLabels: new Map(),
+        linksLoaded: true,
+      }),
+    ).toEqual({
+      environmentId: null,
+      environmentLabel: null,
+      projectId: null,
+      note: null,
+    });
+  });
+
+  it("resolves linked environment label and optional projectId without warning when linked", () => {
+    expect(
+      resolveDefaultDelegateEnvironmentPresentation({
+        settings: {
+          ...DEFAULT_UNIFIED_SETTINGS,
+          defaultDelegateEnvironment: { environmentId: gcp, projectId: project },
+        },
+        linkedEnvironments: new Map([[gcp, "GCP-DevBox"]]),
+        knownEnvironmentLabels: new Map(),
+        linksLoaded: true,
+      }),
+    ).toEqual({
+      environmentId: gcp,
+      environmentLabel: "GCP-DevBox",
+      projectId: project,
+      note: null,
+    });
+  });
+
+  it("warns once links finish loading if the saved environment is no longer linked", () => {
+    const settings: UnifiedSettings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      defaultDelegateEnvironment: { environmentId: gcp },
+    };
+    expect(
+      resolveDefaultDelegateEnvironmentPresentation({
+        settings,
+        linkedEnvironments: new Map(),
+        knownEnvironmentLabels: new Map([[gcp, "GCP-DevBox"]]),
+        linksLoaded: false,
+      }).note,
+    ).toBeNull();
+    expect(
+      resolveDefaultDelegateEnvironmentPresentation({
+        settings,
+        linkedEnvironments: new Map(),
+        knownEnvironmentLabels: new Map([[gcp, "GCP-DevBox"]]),
+        linksLoaded: true,
+      }),
+    ).toEqual({
+      environmentId: gcp,
+      environmentLabel: "GCP-DevBox",
+      projectId: null,
+      note: "This environment is not currently linked. Delegation will fall back to this environment.",
     });
   });
 });

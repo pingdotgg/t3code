@@ -244,8 +244,8 @@ const boxProjects: ReadonlyArray<Project> = [
   },
 ];
 
-const serveBox = (thread: BoxThread) => {
-  return servePeer(box, boxToolkitLayer(thread));
+const serveBox = (thread: BoxThread, projects: ReadonlyArray<Project> = boxProjects) => {
+  return servePeer(box, boxToolkitLayer(thread, projects));
 };
 
 const boxRunId = RunId.make("run:box");
@@ -254,7 +254,10 @@ const boxQueuedRunId = RunId.make("run:box-queued");
 const boxWakeRunId = RunId.make("run:box-wake");
 const continuationOf = (runId: RunId) => RunId.make(`${runId}:restarted`);
 
-const boxToolkitLayer = (thread: BoxThread) => {
+const boxToolkitLayer = (
+  thread: BoxThread,
+  remoteProjects: ReadonlyArray<Project> = boxProjects,
+) => {
   const runId = boxRunId;
   const interrupts = new Set<string>();
   const shellOf = (threadId: ThreadId) =>
@@ -715,12 +718,12 @@ const boxToolkitLayer = (thread: BoxThread) => {
     Layer.provide(
       Layer.mock(ProjectService.ProjectService)({
         getById: (id) =>
-          Effect.succeed(Option.fromNullishOr(boxProjects.find((project) => project.id === id))),
+          Effect.succeed(Option.fromNullishOr(remoteProjects.find((project) => project.id === id))),
         // More than a page, so finding the project with this repository pages.
         listPage: ({ cursor, limit }) =>
           Effect.succeed({
-            projects: boxProjects.slice(cursor, cursor + limit),
-            nextCursor: cursor + limit < boxProjects.length ? cursor + limit : null,
+            projects: remoteProjects.slice(cursor, cursor + limit),
+            nextCursor: cursor + limit < remoteProjects.length ? cursor + limit : null,
           }),
       }),
     ),
@@ -784,9 +787,24 @@ const makeLaptop = (
   kept?: Context.Context<Layer.Success<ReturnType<typeof layerLinkingEnvironment>>>,
   /** Runs as each follow attempt here starts, on its follower's fiber. */
   beforeFollow: Effect.Effect<void, Orchestrator.OrchestratorV2Error> = Effect.void,
+  options?: {
+    readonly workspaceRoot?: string;
+    readonly serverSettings?: Parameters<typeof ServerSettings.layerTest>[0];
+  },
 ) =>
   Effect.gen(function* () {
-    const linking = kept ?? (yield* layerLinkingEnvironment(laptop).pipe(Layer.build));
+    const linking =
+      kept ??
+      (yield* layerLinkingEnvironment(
+        laptop,
+        undefined,
+        undefined,
+        ServerSettings.layerTest(options?.serverSettings),
+      ).pipe(Layer.build));
+    const laptopSettingsLayer = Layer.succeed(
+      ServerSettings.ServerSettingsService,
+      Context.get(linking, ServerSettings.ServerSettingsService),
+    );
     const layerDatabase = Layer.succeedContext(database);
     const layerOrchestrator = Layer.mergeAll(
       layerDatabase,
@@ -809,7 +827,7 @@ const makeLaptop = (
     );
     const layerThreads = ThreadManagement.layer.pipe(
       Layer.provide(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
-      Layer.provideMerge(Layer.merge(layerOrchestrator, ServerSettings.layerTest())),
+      Layer.provideMerge(Layer.merge(layerOrchestrator, laptopSettingsLayer)),
     );
     const layerHere = McpHttpServer.layerOrchestratorToolkit.pipe(
       Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
@@ -834,7 +852,7 @@ const makeLaptop = (
               // A cold enrichment cache: the project itself reports no identity yet.
               getById: () =>
                 Effect.succeedSome({
-                  workspaceRoot: "/home/me/app",
+                  workspaceRoot: options?.workspaceRoot ?? "/home/me/app",
                   repositoryIdentity: null,
                 } as never),
             }),
@@ -2637,4 +2655,164 @@ it.effect("a task cancelled while the box is unreachable is stopped there after 
       expect(yield* taskResult(after, delegated.taskId)).toMatchObject({ status: "cancelled" });
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+const soleBoxProject: Project = {
+  id: ProjectId.make("project:box-sole"),
+  title: "Workspace",
+  workspaceRoot: "/srv/workspace",
+  repositoryIdentity: null,
+  defaultModelSelection: null,
+  scripts: [],
+  createdAt: "2026-10-01T00:00:00.000Z",
+  updatedAt: "2026-10-01T00:00:00.000Z",
+  deletedAt: null,
+};
+
+const secondBoxProject: Project = {
+  ...soleBoxProject,
+  id: ProjectId.make("project:box-second"),
+  title: "Firmware",
+  workspaceRoot: "/srv/firmware",
+};
+
+it.effect(
+  "auto-selects a linked environment's sole project when the local project has no repository",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const thread = yield* makeBoxThread;
+        const b = yield* serveBox(thread, [soleBoxProject]);
+        const offers = yield* SubscriptionRef.make<
+          ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+        >([]);
+        const db = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+        const a = yield* makeLaptop(db, offers, undefined, Effect.void, {
+          workspaceRoot: "/home/me/non-git-folder",
+        });
+        yield* linkTo(a.links, b, "full-access");
+        yield* seedParent(a);
+        const delegated = yield* delegateToBox(a);
+        expect(delegated.remoteChild?.environmentId).toBe(box.environmentId);
+        expect(yield* Ref.get(thread.launched)).not.toBeNull();
+        yield* Ref.set(thread.status, "completed");
+        yield* Deferred.succeed(thread.finished, undefined);
+        expect(yield* taskResult(a, delegated.taskId)).toMatchObject({ status: "completed" });
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect(
+  "lists candidate remote projects in target_required when the local project has no repository and remote has multiple projects",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const thread = yield* makeBoxThread;
+        const b = yield* serveBox(thread, [soleBoxProject, secondBoxProject]);
+        const offers = yield* SubscriptionRef.make<
+          ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+        >([]);
+        const db = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+        const a = yield* makeLaptop(db, offers, undefined, Effect.void, {
+          workspaceRoot: "/home/me/non-git-folder",
+        });
+        yield* linkTo(a.links, b, "full-access");
+        yield* seedParent(a);
+        const failed = yield* a.call("delegate_task", {
+          task: "Run on box.",
+          target: { environmentId: box.environmentId },
+          mode: "async",
+          clientRequestId: "multi-project-candidates",
+        });
+        expect(failed.isError).toBe(true);
+        const failurePayload = JSON.parse((failed.content[0] as { text: string }).text) as {
+          code: string;
+          message: string;
+        };
+        expect(failurePayload.code).toBe("target_required");
+        expect(failurePayload.message).toContain("Workspace (project:box-sole)");
+        expect(failurePayload.message).toContain("Firmware (project:box-second)");
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("applies defaultDelegateModelSelection on remote delegation when available there", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const thread = yield* makeBoxThread;
+      const b = yield* serveBox(thread);
+      const offers = yield* SubscriptionRef.make<
+        ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+      >([]);
+      const db = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+      const a = yield* makeLaptop(db, offers, undefined, Effect.void, {
+        serverSettings: {
+          defaultDelegateEnvironment: { environmentId: box.environmentId },
+          defaultDelegateModelSelection: {
+            instanceId: boxClaude.instanceId,
+            model: "claude-sonnet-4-6",
+          },
+        },
+      });
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedParent(a);
+      const okCall = yield* a.call("delegate_task", {
+        task: "Use default model on box.",
+        mode: "async",
+        clientRequestId: "remote-default-model-ok",
+      });
+      expect(okCall.isError, JSON.stringify(okCall.content)).toBe(false);
+      const okResult = okCall.structuredContent as { taskId: NodeId; warning?: string };
+      expect(okResult.warning).toBeUndefined();
+      expect((yield* Ref.get(thread.launchedWith))?.modelSelection).toEqual({
+        instanceId: boxClaude.instanceId,
+        model: "claude-sonnet-4-6",
+      });
+      yield* Ref.set(thread.status, "completed");
+      yield* Deferred.succeed(thread.finished, undefined);
+      expect(yield* taskResult(a, okResult.taskId)).toMatchObject({ status: "completed" });
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect(
+  "falls back to parent model with a warning when defaultDelegateModelSelection is unavailable on remote",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const thread = yield* makeBoxThread;
+        const b = yield* serveBox(thread);
+        const offers = yield* SubscriptionRef.make<
+          ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+        >([]);
+        const db = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+        const a = yield* makeLaptop(db, offers, undefined, Effect.void, {
+          serverSettings: {
+            defaultDelegateEnvironment: { environmentId: box.environmentId },
+            defaultDelegateModelSelection: {
+              instanceId: ProviderInstanceId.make("antigravity"),
+              model: "gemini-4-neon",
+            },
+          },
+        });
+        yield* linkTo(a.links, b, "full-access");
+        yield* seedParent(a);
+        const fallbackCall = yield* a.call("delegate_task", {
+          task: "Fallback on box.",
+          mode: "async",
+          clientRequestId: "remote-default-model-fallback",
+        });
+        expect(fallbackCall.isError, JSON.stringify(fallbackCall.content)).toBe(false);
+        const fallbackResult = fallbackCall.structuredContent as {
+          taskId: NodeId;
+          warning?: string;
+        };
+        expect(fallbackResult.warning).toContain("antigravity/gemini-4-neon");
+        expect(fallbackResult.warning).toContain("gpt-5.4");
+        expect((yield* Ref.get(thread.launchedWith))?.modelSelection).toEqual(modelSelection);
+        yield* Ref.set(thread.status, "completed");
+        yield* Deferred.succeed(thread.finished, undefined);
+        expect(yield* taskResult(a, fallbackResult.taskId)).toMatchObject({ status: "completed" });
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

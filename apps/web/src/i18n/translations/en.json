@@ -23254,5 +23254,49 @@
     }
   ],
   "cc9d52e2bd44d24c": "Provider process is gone. Open the worker thread to continue.",
-  "300e9670d16701f5": "Submit answer"
+  "300e9670d16701f5": "Submit answer",
+  "38bc4b8554adb41f": "Used by delegate_task when no target provider or model is specified. Unset inherits the parent thread's model.",
+  "f29990f03894e00f": "Defaults differ. Select one environment or choose a shared model to edit options.",
+  "b046fa0ca0a5d483": "Reset default delegate model to default",
+  "77f1e22a701d39bd": "Default delegate model",
+  "b27c9078ce11c2a6": "Inherit parent model",
+  "103b035d1c0683af": "Default delegate model not saved",
+  "0c70ebf758b7d37a": "Inherit parent model",
+  "df3e7538fd32c935": "delegate subagent worker target provider reasoning effort",
+  "8e569d9cae970615": "Edit wake",
+  "d3590d94a8e489b9": "Wake command",
+  "066901ab5117ab26": ["Wake command · ", ["label"]],
+  "ed163f3a580b8050": "Optional shell command run on this host when delegating to this linked environment while it is unreachable.",
+  "5d641044eedabebe": "e.g. wakeonlan AA:BB:CC:DD:EE:FF or a start script",
+  "879c469f533c717e": [
+    "Wake command: ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " (",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    "s)"
+  ],
+  "e51a2c52fc99aa30": "Timeout (seconds)",
+  "5895f08d7f085904": "Wait up to this long for the command to finish and the linked environment to answer (5–600s).",
+  "4f113bb0bc732b3d": "Clear",
+  "2e075d240bffba8b": "This environment is not currently linked. Delegation will fall back to this environment.",
+  "49fb83735a9bdc10": "Where delegate_task runs when no target environment is specified. Unset runs on this environment.",
+  "14710435cff84bff": "Defaults differ. Select one environment or choose a shared target.",
+  "5152e2aea5b14143": "Reset default delegate environment to default",
+  "32953bb4267bb218": "Default delegate environment",
+  "51193c00b6c7443c": "This environment",
+  "b9e1fdf52af654c5": "Default delegate project",
+  "7c3a1c30c42dfec2": "Auto project",
+  "747583fbed1a064f": "This environment",
+  "c08b51ef4bb6ab62": "Auto (match repo or sole project)",
+  "829ab22d9410d039": "delegate subagent worker target linked environment remote project"
 }

@@ -1,4 +1,4 @@
-import type { ModelSelection, ProjectId, ServerProvider } from "@t3tools/contracts";
+import type { EnvironmentId, ModelSelection, ProjectId, ServerProvider } from "@t3tools/contracts";
 import type { UnifiedSettings } from "@t3tools/contracts/settings";
 import { msg } from "gt-react";
 
@@ -53,6 +53,80 @@ export function resolveDefaultModelSettingsPresentation(
   return {
     selection: resolveEffectiveDefaultModelSelection(input.settings, input.providers, resolved),
     providerNote: null,
+  };
+}
+
+export function resolveDefaultDelegateModelSettingsPresentation(
+  input: {
+    readonly entries: ReadonlyArray<ProviderInstanceEntry>;
+    readonly providers: ReadonlyArray<ServerProvider>;
+    readonly settings: UnifiedSettings;
+    /** False when targeting a linked environment whose providers are not loaded on this client. */
+    readonly targetEnvironmentProvidersLoaded?: boolean;
+  },
+  resolve: MessageResolver = m,
+): DefaultModelSettingsPresentation {
+  const saved = input.settings.defaultDelegateModelSelection;
+  if (saved === null) {
+    return { selection: null, providerNote: null };
+  }
+  if (input.targetEnvironmentProvidersLoaded === false) {
+    return { selection: saved, providerNote: null };
+  }
+
+  const savedEntry = input.entries.find((entry) => entry.instanceId === saved.instanceId);
+  const resolved = resolveDefaultProviderModelSelection(input.providers, saved);
+  // Settings can turn a provider off before the server snapshot catches up, so check both.
+  if (
+    !savedEntry?.enabled ||
+    !savedEntry.isAvailable ||
+    resolved?.instanceId !== saved.instanceId
+  ) {
+    return { selection: saved, providerNote: providerNote(savedEntry, resolve) };
+  }
+  return {
+    selection: saved,
+    providerNote: null,
+  };
+}
+
+interface DefaultDelegateEnvironmentPresentation {
+  readonly environmentId: EnvironmentId | null;
+  readonly environmentLabel: string | null;
+  readonly projectId: ProjectId | null;
+  readonly note: string | null;
+}
+
+export function resolveDefaultDelegateEnvironmentPresentation(
+  input: {
+    readonly settings: UnifiedSettings;
+    readonly linkedEnvironments: ReadonlyMap<EnvironmentId, string>;
+    readonly knownEnvironmentLabels: ReadonlyMap<EnvironmentId, string>;
+    readonly linksLoaded: boolean;
+  },
+  resolve: MessageResolver = m,
+): DefaultDelegateEnvironmentPresentation {
+  const saved = input.settings.defaultDelegateEnvironment;
+  if (saved === null) {
+    return { environmentId: null, environmentLabel: null, projectId: null, note: null };
+  }
+  const environmentLabel =
+    input.linkedEnvironments.get(saved.environmentId) ??
+    input.knownEnvironmentLabels.get(saved.environmentId) ??
+    saved.environmentId;
+  const note =
+    input.linksLoaded && !input.linkedEnvironments.has(saved.environmentId)
+      ? resolve(
+          msg(
+            "This environment is not currently linked. Delegation will fall back to this environment.",
+          ),
+        )
+      : null;
+  return {
+    environmentId: saved.environmentId,
+    environmentLabel,
+    projectId: saved.projectId ?? null,
+    note,
   };
 }
 
