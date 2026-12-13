@@ -16677,6 +16677,7 @@
   "1b604ba15b1939c0": "Otwórz na hoście",
   "90affb45e8855742": ["Otwórz na ", ["host"]],
   "3e8600bbd366d3b6": "Kopiuj link",
+  "dbffeb94bb6f66bb": "Kopiuj inne",
   "6a3ad942ccef649c": "Nie udało się skopiować linku",
   "aa33f1bf18961089": "Zażądano przeglądu",
   "01ae2533bad86ff9": "Autorstwo",
@@ -22925,7 +22926,6 @@
   "975137f883225ea8": "Tylko foldery można dodawać jako projekty",
   "b1334089f58d4000": "Upuść pliki na wątek, aby je załączyć.",
   "ba96aa0a018ba351": "Upuść foldery, aby dodać projekty",
-  "48fd5559566d388a": "Odrzuć powiadomienie",
   "8331636ba4228be0": [["agent"], " (współdzielony)"],
   "c153f5c952ec25fd": [
     [
@@ -25050,7 +25050,6 @@
   "3929694003d683ca": "Usuń…",
   "fcdec2506ba52c87": "Uporządkuj",
   "73d28359cd450c43": "Zmień nazwę…",
-  "5d17cc8341b19ee1": "Link do wątku",
   "1d0c0c1419decff5": "Przypnij",
   "aefb74928bd5de6a": "Dokończ",
   "4412f47232ce48f8": "Przekaż",
