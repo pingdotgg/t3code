@@ -164,7 +164,9 @@ export function createKeybindingShortcutMatcher(
 ): KeybindingShortcutMatcher {
   const isMac = isMacPlatform(platform);
   const keys =
-    !isMac && event.getModifierState?.("AltGraph") && !/^[a-z0-9]$/i.test(event.key)
+    !isMac &&
+    event.getModifierState?.("AltGraph") &&
+    ((!event.ctrlKey && !event.altKey) || !/^[a-z0-9]$/i.test(event.key))
       ? new Set<string>()
       : resolveEventKeys(event, isMac && event.altKey ? keyboardLayoutMap : undefined);
   return {
