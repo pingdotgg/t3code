@@ -36,6 +36,7 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
+import { msg } from "gt-i18n";
 
 import * as DesktopConfig from "../app/DesktopConfig.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
@@ -43,6 +44,7 @@ import * as DesktopObservability from "../app/DesktopObservability.ts";
 import * as DesktopState from "../app/DesktopState.ts";
 import * as DesktopBackendManager from "../backend/DesktopBackendManager.ts";
 import * as DesktopBackendPool from "../backend/DesktopBackendPool.ts";
+import { m, onLocaleChange } from "../i18n/messages.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as IpcChannels from "../ipc/channels.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
@@ -260,7 +262,11 @@ function resolveDesktopDisabledReason(args: {
     return "Automatic updates are disabled by the T3CODE_DISABLE_AUTO_UPDATE setting.";
   if (args.assetKey === null) {
     return args.platform === "linux"
-      ? "Automatic updates on Linux require the AppImage or the .deb package."
+      ? m(
+          msg(
+            "If you extracted an AppImage, point your shortcut to the original AppImage or install the .deb on Ubuntu or Debian. If you used a package manager, update through it.",
+          ),
+        )
       : "Automatic updates are not available for this platform architecture.";
   }
   if (!args.baseUrlResolution.ok) {
@@ -897,7 +903,24 @@ const make = Effect.gen(function* () {
           Effect.forkScoped,
         );
       }
-      if (!base.enabled) return;
+      if (!base.enabled) {
+        // The menu loads the saved language after the updater publishes its initial state.
+        const refreshMessage = Effect.gen(function* () {
+          const state = yield* Ref.get(updateStateRef);
+          if (state.status !== "disabled") return;
+          const message = Option.getOrNull(
+            resolveBaseConfig(state.mirrorUrl ?? null).disabledReason,
+          );
+          if (state.message !== message) {
+            yield* setState({ ...state, message });
+          }
+        });
+        const unsubscribe = onLocaleChange(() => {
+          Effect.runFork(refreshMessage);
+        });
+        yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
+        return;
+      }
 
       yield* Effect.sleep(AUTO_UPDATE_STARTUP_DELAY).pipe(
         Effect.andThen(checkForUpdates("startup")),

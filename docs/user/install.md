@@ -8,6 +8,9 @@ You need an installed, authenticated provider CLI before starting a thread, or y
 
 Prebuilt releases are published on [`redwolf2019/AgentVela` GitHub Releases](https://github.com/redwolf2019/AgentVela/releases/latest) for Desktop (macOS arm64 DMG, Linux x64/arm64 AppImage & `.deb`, Windows x64 NSIS), Server CLI archives, and Android (`arm64-v8a` APK).
 
+- **Ubuntu and Debian**: Install the `.deb` package. AgentVela asks for your password when it installs an update.
+- **Linux AppImage**: Make the file executable and run it directly (`chmod +x ./AgentVela-*.AppImage && ./AgentVela-*.AppImage`). Extracted copies cannot update themselves. If you already extracted the app, point your shortcut to the original AppImage. On Ubuntu or Debian, you can also install the `.deb` and use its launcher.
+
 ## Install prebuilt binaries
 
 ### CLI & background service (`agentvela`)
