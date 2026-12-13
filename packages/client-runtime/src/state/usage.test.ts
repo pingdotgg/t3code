@@ -1,11 +1,14 @@
 import {
   EnvironmentId,
+  ProviderDriverKind,
+  ProviderInstanceId,
   UsageDay,
   USAGE_CONTRACT_VERSION,
   type UsageModelFilter,
   type UsageSummary,
   type UsageSummaryInput,
 } from "@t3tools/contracts";
+import { collectLimitAccounts } from "@t3tools/shared/usageLimits";
 import * as Effect from "effect/Effect";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
@@ -15,7 +18,12 @@ import type {
   EnvironmentPresentation,
 } from "../connection/presentation.ts";
 import type { EnvironmentPresentationWithProviders } from "./presentation.ts";
-import { refreshUsage, refreshUsageLimits, selectEnvironmentsForUsageLimits } from "./usage.ts";
+import {
+  limitAccountRouteKey,
+  refreshUsage,
+  refreshUsageLimits,
+  selectEnvironmentsForUsageLimits,
+} from "./usage.ts";
 
 const input = {
   sinceDay: UsageDay.make("2026-09-05"),
@@ -162,19 +170,53 @@ describe("limits refresh cooldown", () => {
 });
 
 describe("usage limits environments", () => {
-  const host = (phase: EnvironmentConnectionPhase) =>
-    ({ connection: { phase } }) as unknown as EnvironmentPresentationWithProviders;
-  const live = EnvironmentId.make("live");
+  const host = (phase: EnvironmentConnectionPhase, checkedAt: string) =>
+    ({
+      connection: { phase },
+      entry: { target: { label: phase } },
+      serverConfig: {
+        providers: [
+          {
+            instanceId: ProviderInstanceId.make("claude"),
+            driver: ProviderDriverKind.make("claudeAgent"),
+            enabled: true,
+            installed: true,
+            version: null,
+            status: "ready",
+            auth: { status: "authenticated", email: "same@example.com" },
+            checkedAt,
+            models: [],
+            slashCommands: [],
+            skills: [],
+            usageLimits: {
+              checkedAt,
+              windows: [{ id: "five_hour", kind: "session", label: "Session", usedPercent: 40 }],
+            },
+          },
+        ],
+      },
+    }) as unknown as EnvironmentPresentationWithProviders;
   const offline = EnvironmentId.make("offline");
+  const live = EnvironmentId.make("live");
+  // The offline duplicate comes first, so it would win the account's environment-scoped key.
+  const presentations = new Map([
+    [offline, host("offline", "2026-09-05T10:00:00Z")],
+    [live, host("connected", "2026-09-05T12:00:00Z")],
+  ]);
 
   it("pools only connected environments and falls back to saved readings when none are", () => {
-    const presentations = new Map([
-      [live, host("connected")],
-      [offline, host("offline")],
-    ]);
     expect([...selectEnvironmentsForUsageLimits(presentations).keys()]).toEqual([live]);
     expect([...selectEnvironmentsForUsageLimits(presentations, new Set([offline])).keys()]).toEqual(
       [offline],
     );
+  });
+
+  it("resolves a listed account in detail whichever of its hosts is connected", () => {
+    const [listed] = collectLimitAccounts(selectEnvironmentsForUsageLimits(presentations));
+    const routeKey = limitAccountRouteKey(listed!);
+    for (const detailSet of [selectEnvironmentsForUsageLimits(presentations), presentations]) {
+      const accounts = collectLimitAccounts(detailSet);
+      expect(accounts.map(limitAccountRouteKey)).toEqual([routeKey]);
+    }
   });
 });

@@ -827,6 +827,7 @@ describe("pools", () => {
       [
         ...collectLimitAccounts(input),
         {
+          identity: "go",
           key: "go",
           driver: claude,
           displayName: "Go",
@@ -876,6 +877,7 @@ describe("pools", () => {
       for (const order of [resetTimes, [...resetTimes].reverse()]) {
         const [pooled] = collectLimitPools(
           readings.map((usedPercent, index) => ({
+            identity: `pooled-${index}`,
             key: `pooled-${index}`,
             driver: claude,
             displayName: `Pooled ${index}`,
@@ -904,6 +906,7 @@ describe("pooled account columns", () => {
     windowDurationMins: 7 * 24 * 60,
   } as const;
   const account = (key: string, windows: LimitAccount["limits"]["windows"]): LimitAccount => ({
+    identity: key,
     key,
     driver: ProviderDriverKind.make("claudeAgent"),
     displayName: key,
@@ -1012,6 +1015,7 @@ describe("pooled account columns", () => {
     const [pool] = collectLimitPools(
       [
         {
+          identity: "antigravity:a@example.com",
           key: "antigravity:a@example.com",
           driver: antigravity,
           displayName: "Antigravity",
