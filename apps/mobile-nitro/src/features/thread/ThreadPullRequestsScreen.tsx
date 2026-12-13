@@ -16,9 +16,8 @@ import {
   planThreadPullRequestMutation,
 } from "@t3tools/client-runtime/thread-pull-request-compatibility";
 import {
+  openFirstPullRequestListLines,
   type PullRequestListLine,
-  pullRequestListLines,
-  resolveThreadPullRequestChains,
   threadPullRequestKeyOf,
 } from "@t3tools/client-runtime/thread-pull-requests";
 import {
@@ -93,7 +92,13 @@ function LinkedPullRequestRow(props: {
       <View layout={{ flex: 1, gap: 4, paddingTop: 10, paddingBottom: 10 }}>
         <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
           {snapshot?.author ? <PullRequestAvatar actor={snapshot.author} size={16} /> : null}
-          <Text fontSize={12} color={theme.muted} numberOfLines={1} layout={{ flexShrink: 1 }}>
+          <Text
+            fontSize={12}
+            color={theme.muted}
+            numberOfLines={1}
+            iosRenderer="label"
+            layout={{ flexShrink: 1 }}
+          >
             {link.repository}
           </Text>
           <Text fontSize={12} color={theme.tertiary}>
@@ -157,11 +162,7 @@ export function ThreadPullRequestsScreen() {
     threadRef.environmentId,
     thread?.pullRequests,
   );
-  const chains = resolveThreadPullRequestChains(capabilities === undefined ? [] : pullRequests);
-  const lines = [
-    ...pullRequestListLines(chains.filter((chain) => chain.layers.some(isOpenLink))),
-    ...pullRequestListLines(chains.filter((chain) => !chain.layers.some(isOpenLink))),
-  ];
+  const lines = openFirstPullRequestListLines(capabilities === undefined ? [] : pullRequests);
   const openCount = lines.filter((line) => isOpenLink(line.link)).length;
 
   const setLinked = (

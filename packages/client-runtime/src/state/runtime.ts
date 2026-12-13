@@ -129,7 +129,7 @@ export type QueryAnswerHandler<Input, A> = (
 interface EnvironmentSubscriptionAtomOptions<Input, A, E, R> {
   readonly sensitiveInput?: boolean;
   readonly label: string;
-  readonly subscribe: (input: Input) => Stream.Stream<A, E, R>;
+  readonly subscribe: (input: Input, environmentId: EnvironmentIdType) => Stream.Stream<A, E, R>;
   readonly completeWhen?: (value: A) => boolean;
   readonly idleTtlMs?: number;
   /** Keeps a completed value this long after its last reader leaves, so reopening skips a resubscribe. */
@@ -610,7 +610,7 @@ const refreshEveryUntilFinal =
       (get) => {
         const value = get(self);
         if (!isFinal(value)) {
-          // @effect-diagnostics-next-line globalTimers:off - Mirrors `Atom.withRefresh`, outside an Effect runtime.
+          // oxlint-disable-next-line effecttsgo/global-timers -- Mirrors `Atom.withRefresh`, outside an Effect runtime.
           const handle = setTimeout(() => get.refresh(self), intervalMs);
           get.addFinalizer(() => clearTimeout(handle));
         }
@@ -624,7 +624,7 @@ const isStale = (result: AsyncResult.AsyncResult<unknown, unknown>, staleTimeMs:
   const success =
     result._tag === "Failure" ? Option.getOrUndefined(result.previousSuccess) : result;
   if (success?._tag !== "Success") return result._tag === "Failure";
-  // @effect-diagnostics-next-line globalDate:off - `AsyncResult` timestamps come from `Date.now`.
+  // oxlint-disable-next-line effecttsgo/global-date -- `AsyncResult` timestamps come from `Date.now`.
   return Date.now() - success.timestamp >= staleTimeMs;
 };
 
@@ -967,7 +967,10 @@ export function createEnvironmentSubscriptionAtomFamily<R, ER, Input, A, E>(
     return runtime
       .atom(
         Stream.suspend(() =>
-          followStreamInEnvironment(target.environmentId, options.subscribe(target.input)),
+          followStreamInEnvironment(
+            target.environmentId,
+            options.subscribe(target.input, target.environmentId),
+          ),
         ).pipe(options.completeWhen ? Stream.takeUntil(options.completeWhen) : (stream) => stream),
       )
       .pipe(Atom.setIdleTTL(idleTtlMs), Atom.withLabel(label(key)));

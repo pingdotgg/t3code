@@ -108,7 +108,11 @@ describe("handoff budget", () => {
     });
     assert.equal(projected.summaryText, "");
     assert.isUndefined(projected.history);
-    assert.isUndefined(projected.delivery);
+    assert.deepEqual(projected.delivery, {
+      nativeThreadId: "native:target",
+      status: "injected",
+      itemIds: [],
+    });
     assert.equal(decodeHandoff(projected).id, handoff.id);
     assert.deepEqual(handoff.history?.messages, messages);
   });
@@ -612,7 +616,11 @@ describe("handoff delivery", () => {
         id: ContextHandoffId.make("handoff:two"),
         history: {
           ...handoff.history!,
-          messages: [...messages, message("item:three", "assistant", "Latest result")],
+          messages: [
+            ...messages,
+            message("item:three", "assistant", "Latest result"),
+            { ...message("item:four", "user", "Continue"), runId: RunId.make("run:next") },
+          ],
         },
       };
       let delivered: ReadonlyArray<unknown> = [];
@@ -633,6 +641,9 @@ describe("handoff delivery", () => {
       assert.notInclude(serialized, "Preserve every line");
       assert.equal(serialized.split("Partial work").length - 1, 1);
       assert.include(serialized, "Latest result");
+      assert.equal(serialized.split("run=run:source").length - 1, 1);
+      assert.include(serialized, "item=item:three");
+      assert.include(serialized, "run=run:next");
     }),
   );
 

@@ -115,7 +115,13 @@ export function ThreadGuestShareBar(props: {
       }}
     >
       <Icon name="person.2" size={12} color={theme.muted} />
-      <Text fontSize={12} color={theme.muted} numberOfLines={1} layout={{ flex: 1, minWidth: 0 }}>
+      <Text
+        fontSize={12}
+        color={theme.muted}
+        numberOfLines={1}
+        iosRenderer="label"
+        layout={{ flex: 1, minWidth: 0 }}
+      >
         {expiredAt === share.expiresAt
           ? m(msg("Guest link expired"))
           : share.guestName === null
