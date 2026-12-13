@@ -54,6 +54,12 @@ export const tweets = [
     link: "https://x.com/shadcn/status/2114972098515096036",
   },
   {
+    handle: "d3layd",
+    content:
+      "Everyone needs to stop working on ADEs @theo and the gang already killed it with @t3dotcodes",
+    link: "https://x.com/d3layd/status/2131854199457739148",
+  },
+  {
     handle: "_winter_wonders",
     content: "Heartbreaking: AI-hater has to admit T3 Code is really good.",
     link: "https://x.com/_winter_wonders/status/2052350198764970434",
