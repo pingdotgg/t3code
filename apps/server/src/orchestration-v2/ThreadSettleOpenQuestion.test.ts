@@ -15,20 +15,25 @@ import * as Quiescence from "@t3tools/shared/Quiescence";
 import { assert, describe, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderRuntimeRecoveryService from "./ProviderRuntimeRecoveryService.ts";
 import * as Calls from "./story/Calls.ts";
@@ -443,28 +448,42 @@ describe("Regressions: Settling a Thread With an Open Question or Approval", () 
     name: string,
     databaseLayer: NonNullable<ProviderReplayHarness.ProviderReplayLayerOptions["databaseLayer"]>,
     scope: Scope.Closeable,
-  ) => {
-    const quiescence = Quiescence.makeController();
-    const calls = Calls.make(quiescence.tracker);
-    const turns = new Map<ThreadId, StubAdapter.StubTurn>();
-    const adapter = StubAdapter.make({ key: "codex", config: { driver: "codex" }, calls, turns });
-    return Layer.buildWithScope(
-      ProviderReplayHarness.layerWithRegistry(
-        { name },
-        ProviderAdapterRegistry.layerFromAdapters([adapter]),
-        {
-          databaseLayer,
-          runEffectWorker: false,
-          settings: {
-            providerInstances: {
-              [adapter.instanceId]: { driver: adapter.driver, enabled: true },
+    options?: Pick<ProviderReplayHarness.ProviderReplayLayerOptions, "wrapProjectionStore">,
+  ) =>
+    Effect.gen(function* () {
+      const sqlRuntime = yield* Layer.buildWithScope(databaseLayer, scope);
+      const sharedDatabaseLayer = Layer.succeed(
+        SqlClient.SqlClient,
+        Context.get(sqlRuntime, SqlClient.SqlClient),
+      );
+      const quiescence = Quiescence.makeController();
+      const calls = Calls.make(quiescence.tracker);
+      const turns = new Map<ThreadId, StubAdapter.StubTurn>();
+      const adapter = StubAdapter.make({ key: "codex", config: { driver: "codex" }, calls, turns });
+      const runtime = yield* Layer.buildWithScope(
+        Layer.merge(
+          ProviderReplayHarness.layerWithRegistry(
+            { name },
+            ProviderAdapterRegistry.layerFromAdapters([adapter]),
+            {
+              databaseLayer: sharedDatabaseLayer,
+              runEffectWorker: false,
+              ...(options?.wrapProjectionStore === undefined
+                ? {}
+                : { wrapProjectionStore: options.wrapProjectionStore }),
+              settings: {
+                providerInstances: {
+                  [adapter.instanceId]: { driver: adapter.driver, enabled: true },
+                },
+              },
             },
-          },
-        },
-      ).pipe(Layer.provide(Layer.succeed(Quiescence.Quiescence, quiescence.tracker))),
-      scope,
-    ).pipe(Effect.map((runtime) => ({ runtime, calls, turns, adapter, quiescence })));
-  };
+          ),
+          CommandReceiptStore.layer.pipe(Layer.provide(sharedDatabaseLayer)),
+        ).pipe(Layer.provide(Layer.succeed(Quiescence.Quiescence, quiescence.tracker))),
+        scope,
+      );
+      return { runtime, calls, turns, adapter, quiescence };
+    });
 
   const runOneWorkerTurnStart = (
     harness: {
@@ -1028,6 +1047,477 @@ describe("Regressions: Settling a Thread With an Open Question or Approval", () 
           }
         } finally {
           yield* Scope.close(dbScope, Exit.void);
+        }
+      }),
+  );
+
+  const completeInterruptAndConfirm = (
+    harness: {
+      readonly runtime: Context.Context<
+        | EffectWorker.OrchestrationEffectWorkerV2
+        | EventSink.EventSinkV2
+        | Orchestrator.OrchestratorV2
+      >;
+      readonly calls: Calls.Calls;
+      readonly quiescence: Quiescence.QuiescenceController;
+    },
+    scope: Scope.Closeable,
+    turn: StubAdapter.StubTurn,
+  ) =>
+    Effect.gen(function* () {
+      const worker = Context.get(harness.runtime, EffectWorker.OrchestrationEffectWorkerV2);
+      const eventSink = Context.get(harness.runtime, EventSink.EventSinkV2);
+      const handoff = harness.quiescence.tracker.enqueue();
+      const fiber = yield* Effect.forkIn(
+        harness.quiescence.tracker
+          .busy(Effect.sync(handoff).pipe(Effect.andThen(worker.runOnce())))
+          .pipe(
+            Effect.provideService(Quiescence.Quiescence, harness.quiescence.tracker),
+            Effect.ensuring(Effect.sync(handoff)),
+          ),
+        scope,
+      );
+      yield* harness.quiescence.awaitIdle;
+      yield* harness.calls.check(Provider.interruptTurn, { threadId: turn.threadId });
+      yield* harness.calls.answer(Provider.interruptTurn, () => Exit.succeed(undefined));
+      yield* emitProviderEventsAndAwait(
+        eventSink,
+        turn,
+        [
+          {
+            type: "turn.terminal",
+            driver: turn.driver,
+            providerThreadId: turn.providerThreadId,
+            providerTurnId: turn.providerTurnId,
+            runOrdinal: turn.runOrdinal,
+            status: "interrupted",
+            failure: null,
+            threadDisposition: "reusable",
+            retainedRuntimeRequestIds: [],
+          },
+        ],
+        (event) =>
+          event.type === "run.updated" &&
+          event.payload.id === turn.runId &&
+          event.payload.status === "interrupted",
+      );
+      yield* Fiber.join(fiber);
+    });
+
+  const startLiveTurnWithPendingApproval = (
+    harness: {
+      readonly runtime: Context.Context<
+        | EffectWorker.OrchestrationEffectWorkerV2
+        | EventSink.EventSinkV2
+        | Orchestrator.OrchestratorV2
+      >;
+      readonly calls: Calls.Calls;
+      readonly turns: Map<ThreadId, StubAdapter.StubTurn>;
+      readonly adapter: ReturnType<typeof StubAdapter.make>;
+      readonly quiescence: Quiescence.QuiescenceController;
+    },
+    scope: Scope.Closeable,
+    input: {
+      readonly prefix: string;
+      readonly threadId: ThreadId;
+      readonly projectId: ProjectId;
+      readonly requestId: RuntimeRequestId;
+    },
+  ) =>
+    Effect.gen(function* () {
+      const orchestrator = Context.get(harness.runtime, Orchestrator.OrchestratorV2);
+      const eventSink = Context.get(harness.runtime, EventSink.EventSinkV2);
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make(`${input.prefix}:create`),
+        threadId: input.threadId,
+        projectId: input.projectId,
+        title: input.prefix,
+        modelSelection: {
+          instanceId: ProviderInstanceId.make("codex"),
+          model: "test-model",
+        },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`${input.prefix}:send`),
+        threadId: input.threadId,
+        messageId: MessageId.make(`${input.prefix}:msg`),
+        text: "ask user",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* runOneWorkerTurnStart(harness, scope, input.threadId);
+
+      const turn = harness.turns.get(input.threadId)!;
+      const now = yield* DateTime.now;
+      yield* emitProviderEventsAndAwait(
+        eventSink,
+        turn,
+        [
+          runningProviderTurnEvent(turn),
+          {
+            type: "runtime_request.updated",
+            driver: harness.adapter.driver,
+            threadId: input.threadId,
+            runtimeRequest: {
+              id: input.requestId,
+              nodeId: turn.rootNodeId,
+              providerTurnId: turn.providerTurnId,
+              nativeRequestRef: {
+                driver: harness.adapter.driver,
+                nativeId: `native:${input.requestId}`,
+                strength: "strong",
+              },
+              kind: "command",
+              status: "pending",
+              responseCapability: {
+                type: "live",
+                providerSessionId: turn.providerSessionId,
+              },
+              createdAt: now,
+              resolvedAt: null,
+            },
+          },
+        ],
+        (event) => event.type === "runtime-request.updated" && event.payload.id === input.requestId,
+      );
+      return turn;
+    });
+
+  const isSettleDecisionRead = (fields: ReadonlyArray<ProjectionStore.ProjectionRecordField>) =>
+    fields.includes("runtimeRequests") && fields.includes("providerThreads");
+
+  it.effect(
+    "retries transient projection read errors during after-stop settlement without sealing the follow-up receipt or settling twice",
+    () =>
+      Effect.gen(function* () {
+        const databaseLayer = SqlitePersistence.layerMemory;
+        const scope = yield* Scope.make();
+        const threadId = ThreadId.make("thread:settle-transient-recovery");
+        const projectId = ProjectId.make("project:settle-transient-recovery");
+        const settleCommandId = CommandId.make("transient-recovery:settle");
+        const afterStopCommandId = CommandId.make(`${settleCommandId}:after-stop`);
+        const firstFailureSeen = yield* Deferred.make<void>();
+        const secondFailureSeen = yield* Deferred.make<void>();
+        let armed = false;
+        let failDecisionRecordsRemaining = 1;
+        let failProviderContextRemaining = 1;
+
+        try {
+          const harness = yield* makeHarnessRuntime(
+            "settle-transient-recovery",
+            databaseLayer,
+            scope,
+            {
+              wrapProjectionStore: (store) => ({
+                ...store,
+                getThreadRecords: (id, fields, filter) => {
+                  if (
+                    armed &&
+                    id === threadId &&
+                    isSettleDecisionRead(fields) &&
+                    failDecisionRecordsRemaining > 0
+                  ) {
+                    failDecisionRecordsRemaining -= 1;
+                    return Deferred.succeed(firstFailureSeen, undefined).pipe(
+                      Effect.andThen(
+                        Effect.fail(
+                          new ProjectionStore.ProjectionStoreReadError({
+                            threadId: id,
+                            cause: new Error("transient projection read failure"),
+                          }),
+                        ),
+                      ),
+                    );
+                  }
+                  return store.getThreadRecords(id, fields, filter);
+                },
+                getThreadProviderContext: (id, targetInstanceId) => {
+                  if (armed && id === threadId && failProviderContextRemaining > 0) {
+                    failProviderContextRemaining -= 1;
+                    return Deferred.succeed(secondFailureSeen, undefined).pipe(
+                      Effect.andThen(
+                        Effect.fail(
+                          new ProjectionStore.ProjectionStoreReadError({
+                            threadId: id,
+                            cause: new Error("transient provider context read failure"),
+                          }),
+                        ),
+                      ),
+                    );
+                  }
+                  return store.getThreadProviderContext(id, targetInstanceId);
+                },
+              }),
+            },
+          );
+          const orchestrator = Context.get(harness.runtime, Orchestrator.OrchestratorV2);
+          const eventSink = Context.get(harness.runtime, EventSink.EventSinkV2);
+          const receipts = Context.get(harness.runtime, CommandReceiptStore.CommandReceiptStoreV2);
+
+          const turn = yield* startLiveTurnWithPendingApproval(harness, scope, {
+            prefix: "transient-recovery",
+            threadId,
+            projectId,
+            requestId: RuntimeRequestId.make("req-transient-recovery"),
+          });
+
+          yield* orchestrator.dispatch({
+            type: "thread.settle",
+            commandId: settleCommandId,
+            threadId,
+          });
+
+          const settledStreamFiber = yield* Effect.forkIn(
+            eventSink.stream({ threadId }).pipe(
+              Stream.filter((stored) => stored.event.type === "thread.settled"),
+              Stream.runHead,
+            ),
+            scope,
+          );
+
+          armed = true;
+          yield* completeInterruptAndConfirm(harness, scope, turn);
+
+          // First attempt fails on getThreadRecords (OrchestratorProjectionError) without sealing.
+          yield* Deferred.await(firstFailureSeen);
+          assert.isTrue(Option.isNone(yield* receipts.getByCommandId(afterStopCommandId)));
+          const afterFirstFailure = yield* orchestrator.getThreadProjection(threadId);
+          assert.isNull(afterFirstFailure.thread.settledAt);
+          assert.equal(afterFirstFailure.thread.pendingSettlement?.commandId, settleCommandId);
+
+          // Second attempt runs after the first backoff step and fails on getThreadProviderContext.
+          yield* TestClock.adjust("250 millis");
+          yield* Deferred.await(secondFailureSeen);
+          assert.isTrue(Option.isNone(yield* receipts.getByCommandId(afterStopCommandId)));
+          const afterSecondFailure = yield* orchestrator.getThreadProjection(threadId);
+          assert.isNull(afterSecondFailure.thread.settledAt);
+          assert.equal(afterSecondFailure.thread.pendingSettlement?.commandId, settleCommandId);
+
+          // Third attempt succeeds after the exponential backoff step and settles the thread.
+          yield* TestClock.adjust("500 millis");
+          const settledEvent = yield* Fiber.join(settledStreamFiber);
+          assert.isTrue(Option.isSome(settledEvent));
+
+          const settled = yield* orchestrator.getThreadProjection(threadId);
+          assert.equal(settled.thread.settledOverride, "settled");
+          assert.isNotNull(settled.thread.settledAt);
+          assert.isNull(settled.thread.pendingSettlement ?? null);
+          const afterStopReceipt = yield* receipts.getByCommandId(afterStopCommandId);
+          assert.isTrue(Option.isSome(afterStopReceipt));
+          assert.equal(Option.getOrUndefined(afterStopReceipt)?.status, "accepted");
+
+          // Replaying the original settle and running recovery must not settle a second time.
+          const replayed = yield* orchestrator.dispatch({
+            type: "thread.settle",
+            commandId: settleCommandId,
+            threadId,
+          });
+          assert.isTrue(replayed.replayed);
+          yield* orchestrator.recoverDelegatedTasks;
+
+          const throughSequence = yield* eventSink.latestSequence({ threadId });
+          const settledEvents = yield* eventSink
+            .stream({ threadId, eventType: "thread.settled", throughSequence })
+            .pipe(Stream.runCollect);
+          assert.lengthOf(Array.from(settledEvents), 1);
+        } finally {
+          yield* Scope.close(scope, Exit.void);
+        }
+      }),
+  );
+
+  it.effect(
+    "cancels pending settlement backoff and never retries when intent is superseded during backoff",
+    () =>
+      Effect.gen(function* () {
+        const databaseLayer = SqlitePersistence.layerMemory;
+        const scope = yield* Scope.make();
+        const threadId = ThreadId.make("thread:settle-transient-superseded");
+        const projectId = ProjectId.make("project:settle-transient-superseded");
+        const settleCommandId = CommandId.make("transient-superseded:settle");
+        const afterStopCommandId = CommandId.make(`${settleCommandId}:after-stop`);
+        const firstFailureSeen = yield* Deferred.make<void>();
+        let armed = false;
+        let decisionAttempts = 0;
+
+        try {
+          const harness = yield* makeHarnessRuntime(
+            "settle-transient-superseded",
+            databaseLayer,
+            scope,
+            {
+              wrapProjectionStore: (store) => ({
+                ...store,
+                getThreadRecords: (id, fields, filter) => {
+                  if (armed && id === threadId && isSettleDecisionRead(fields)) {
+                    decisionAttempts += 1;
+                    if (decisionAttempts === 1) {
+                      return Deferred.succeed(firstFailureSeen, undefined).pipe(
+                        Effect.andThen(
+                          Effect.fail(
+                            new ProjectionStore.ProjectionStoreReadError({
+                              threadId: id,
+                              cause: new Error("transient read failure before pin"),
+                            }),
+                          ),
+                        ),
+                      );
+                    }
+                  }
+                  return store.getThreadRecords(id, fields, filter);
+                },
+              }),
+            },
+          );
+          const orchestrator = Context.get(harness.runtime, Orchestrator.OrchestratorV2);
+          const eventSink = Context.get(harness.runtime, EventSink.EventSinkV2);
+          const receipts = Context.get(harness.runtime, CommandReceiptStore.CommandReceiptStoreV2);
+
+          const turn = yield* startLiveTurnWithPendingApproval(harness, scope, {
+            prefix: "transient-superseded",
+            threadId,
+            projectId,
+            requestId: RuntimeRequestId.make("req-transient-superseded"),
+          });
+
+          yield* orchestrator.dispatch({
+            type: "thread.settle",
+            commandId: settleCommandId,
+            threadId,
+          });
+
+          armed = true;
+          yield* completeInterruptAndConfirm(harness, scope, turn);
+
+          yield* Deferred.await(firstFailureSeen);
+          assert.equal(decisionAttempts, 1);
+          assert.isTrue(Option.isNone(yield* receipts.getByCommandId(afterStopCommandId)));
+
+          // Supersede the pending settlement intent while retry backoff is sleeping.
+          yield* orchestrator.dispatch({
+            type: "thread.pin",
+            commandId: CommandId.make("transient-superseded:pin"),
+            threadId,
+          });
+
+          yield* TestClock.adjust("5 minutes");
+
+          assert.equal(decisionAttempts, 1);
+          const afterPin = yield* orchestrator.getThreadProjection(threadId);
+          assert.isNull(afterPin.thread.settledAt);
+          assert.isNotNull(afterPin.thread.pinnedAt);
+          assert.isNull(afterPin.thread.pendingSettlement ?? null);
+          const throughSequence = yield* eventSink.latestSequence({ threadId });
+          const settledEvents = yield* eventSink
+            .stream({ threadId, eventType: "thread.settled", throughSequence })
+            .pipe(Stream.runCollect);
+          assert.lengthOf(Array.from(settledEvents), 0);
+        } finally {
+          yield* Scope.close(scope, Exit.void);
+        }
+      }),
+  );
+
+  it.effect(
+    "bounds transient after-stop retries without sealing the receipt and settles on recovery once reads heal",
+    () =>
+      Effect.gen(function* () {
+        const databaseLayer = SqlitePersistence.layerMemory;
+        const scope = yield* Scope.make();
+        const threadId = ThreadId.make("thread:settle-transient-bounded");
+        const projectId = ProjectId.make("project:settle-transient-bounded");
+        const settleCommandId = CommandId.make("transient-bounded:settle");
+        const afterStopCommandId = CommandId.make(`${settleCommandId}:after-stop`);
+        const firstFailureSeen = yield* Deferred.make<void>();
+        let failDecisionReads = false;
+        let decisionAttempts = 0;
+
+        try {
+          const harness = yield* makeHarnessRuntime(
+            "settle-transient-bounded",
+            databaseLayer,
+            scope,
+            {
+              wrapProjectionStore: (store) => ({
+                ...store,
+                getThreadRecords: (id, fields, filter) => {
+                  if (failDecisionReads && id === threadId && isSettleDecisionRead(fields)) {
+                    decisionAttempts += 1;
+                    return Deferred.succeed(firstFailureSeen, undefined).pipe(
+                      Effect.andThen(
+                        Effect.fail(
+                          new ProjectionStore.ProjectionStoreReadError({
+                            threadId: id,
+                            cause: new Error("persistent transient read failure"),
+                          }),
+                        ),
+                      ),
+                    );
+                  }
+                  return store.getThreadRecords(id, fields, filter);
+                },
+              }),
+            },
+          );
+          const orchestrator = Context.get(harness.runtime, Orchestrator.OrchestratorV2);
+          const eventSink = Context.get(harness.runtime, EventSink.EventSinkV2);
+          const receipts = Context.get(harness.runtime, CommandReceiptStore.CommandReceiptStoreV2);
+
+          const turn = yield* startLiveTurnWithPendingApproval(harness, scope, {
+            prefix: "transient-bounded",
+            threadId,
+            projectId,
+            requestId: RuntimeRequestId.make("req-transient-bounded"),
+          });
+
+          yield* orchestrator.dispatch({
+            type: "thread.settle",
+            commandId: settleCommandId,
+            threadId,
+          });
+
+          failDecisionReads = true;
+          yield* completeInterruptAndConfirm(harness, scope, turn);
+
+          yield* Deferred.await(firstFailureSeen);
+
+          // Step past the entire bounded exponential backoff window.
+          for (let step = 0; step < 15; step += 1) {
+            yield* TestClock.adjust("30 seconds");
+          }
+          const exhaustedAttempts = decisionAttempts;
+          assert.isAbove(exhaustedAttempts, 1);
+
+          // Advancing further must not trigger unbounded retries.
+          yield* TestClock.adjust("10 minutes");
+          assert.equal(decisionAttempts, exhaustedAttempts);
+          assert.isTrue(Option.isNone(yield* receipts.getByCommandId(afterStopCommandId)));
+
+          // Once reads recover, startup recovery completes settlement without duplicate events.
+          failDecisionReads = false;
+          yield* orchestrator.recoverDelegatedTasks;
+
+          const settled = yield* orchestrator.getThreadProjection(threadId);
+          assert.equal(settled.thread.settledOverride, "settled");
+          assert.isNotNull(settled.thread.settledAt);
+          assert.isNull(settled.thread.pendingSettlement ?? null);
+          const throughSequence = yield* eventSink.latestSequence({ threadId });
+          const settledEvents = yield* eventSink
+            .stream({ threadId, eventType: "thread.settled", throughSequence })
+            .pipe(Stream.runCollect);
+          assert.lengthOf(Array.from(settledEvents), 1);
+        } finally {
+          yield* Scope.close(scope, Exit.void);
         }
       }),
   );

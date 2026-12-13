@@ -155,7 +155,12 @@ import {
   resolveMessageDispatch,
   resolveMessageDispatchIntent,
 } from "./CommandPolicy.ts";
-import { CommandReceiptStoreV2, type CommandReceiptV2 } from "./CommandReceiptStore.ts";
+import {
+  CommandReceiptStoreReadError,
+  CommandReceiptStoreV2,
+  CommandReceiptStoreWriteError,
+  type CommandReceiptV2,
+} from "./CommandReceiptStore.ts";
 import {
   ContextHandoffServiceV2,
   readForkHistoryItems,
@@ -179,7 +184,7 @@ import {
   isBufferedProviderNotification,
   isUndeliveredMailboxSteer,
 } from "./NotificationMailbox.ts";
-import { EventSinkV2 } from "./EventSink.ts";
+import { EventSinkStreamError, EventSinkV2, EventSinkWriteError } from "./EventSink.ts";
 import {
   decideGuestMessageSend,
   guestShareAfterCancelledSend,
@@ -206,7 +211,10 @@ import {
   emptyProjection,
   isSnoozed,
   threadShellFromProjection,
+  ProjectionStoreReadError,
+  ProjectionStoreThreadNotFoundError,
   ProjectionStoreV2,
+  type ProjectionStoreV2Error,
   type ProjectionRecordField,
   type ProjectionTimelinePage,
   type ProjectionTimelinePageOptions,
@@ -384,6 +392,48 @@ export class OrchestratorSteerBlockedByQuestionError extends Schema.TaggedError<
 }
 
 const isOrchestratorDispatchError = Schema.is(OrchestratorDispatchError);
+const isProjectionStoreReadError = Schema.is(ProjectionStoreReadError);
+const isProjectionStoreThreadNotFoundError = Schema.is(ProjectionStoreThreadNotFoundError);
+const isEffectOutboxError = Schema.is(EffectOutbox.EffectOutboxError);
+const isEventSinkWriteError = Schema.is(EventSinkWriteError);
+const isEventSinkStreamError = Schema.is(EventSinkStreamError);
+const isCommandReceiptStoreReadError = Schema.is(CommandReceiptStoreReadError);
+const isCommandReceiptStoreWriteError = Schema.is(CommandReceiptStoreWriteError);
+
+const PENDING_SETTLEMENT_RETRY_BASE_DELAY_MS = 250;
+const PENDING_SETTLEMENT_RETRY_MAX_DELAY_MS = 30_000;
+const PENDING_SETTLEMENT_MAX_TRANSIENT_RETRIES = 12;
+
+function pendingSettlementRetryDelay(attempt: number): Duration.Duration {
+  return Duration.millis(
+    Math.min(
+      PENDING_SETTLEMENT_RETRY_BASE_DELAY_MS * 2 ** attempt,
+      PENDING_SETTLEMENT_RETRY_MAX_DELAY_MS,
+    ),
+  );
+}
+
+function isTransientProjectionReadError(error: unknown): boolean {
+  let current = error;
+  while (isOrchestratorDispatchError(current)) current = current.cause;
+  if (isOrchestratorProjectionError(current)) {
+    return !isProjectionStoreThreadNotFoundError(current.cause);
+  }
+  return isProjectionStoreReadError(current);
+}
+
+function isTransientPendingSettlementError(error: unknown): boolean {
+  if (isTransientProjectionReadError(error)) return true;
+  let current = error;
+  while (isOrchestratorDispatchError(current)) current = current.cause;
+  return (
+    isEffectOutboxError(current) ||
+    isEventSinkWriteError(current) ||
+    isEventSinkStreamError(current) ||
+    isCommandReceiptStoreReadError(current) ||
+    isCommandReceiptStoreWriteError(current)
+  );
+}
 
 /** The ceiling refusal under however many dispatch errors wrapped it on the way out. */
 function runtimePolicyCeilingCause(error: unknown) {
@@ -5168,7 +5218,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.threadId,
           projection.runs.filter((run) => run.status === "queued").map((run) => run.userMessageId),
         )
-        .pipe(mapDispatchError(command));
+        .pipe(
+          Effect.mapError(
+            (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+          ),
+        );
       const automaticMessageIds = new Set(
         [...queuedMessages.values()]
           .filter(
@@ -18836,11 +18890,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       Effect.catch((cause) =>
         Effect.gen(function* () {
           // Refusals depend on modes or an open question the user can change; a recorded rejection
-          // would block the retry.
+          // would block the retry. Transient projection read errors during after-stop settlement
+          // must not permanently seal the follow-up command id either.
           if (
             cause._tag === "OrchestratorThreadAboveModeLimitError" ||
             cause._tag === "OrchestratorRuntimeModeAboveCeilingError" ||
-            cause._tag === "OrchestratorSteerBlockedByQuestionError"
+            cause._tag === "OrchestratorSteerBlockedByQuestionError" ||
+            (command.type === "thread.settle" &&
+              command.pendingSettlementCommandId !== undefined &&
+              isTransientProjectionReadError(cause))
           ) {
             return yield* cause;
           }
@@ -19102,6 +19160,49 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       );
 
+  const isPendingSettlementCurrent = (
+    projection: {
+      readonly thread: OrchestrationV2AppThread;
+      readonly runs: ReadonlyArray<OrchestrationV2Run>;
+    } | null,
+    pending: PendingSettlement,
+  ): boolean => {
+    if (
+      projection === null ||
+      projection.thread.deletedAt !== null ||
+      projection.thread.archivedAt !== null ||
+      projection.thread.pendingSettlement?.commandId !== pending.commandId
+    ) {
+      return false;
+    }
+    const latestRun = latestRunByOrdinal(projection.runs);
+    if (latestRun?.id !== pending.expectedLatestRunId) {
+      return false;
+    }
+    const stoppingRun = projection.runs.find((run) => run.id === pending.stoppingRunId);
+    if (
+      stoppingRun !== undefined &&
+      projection.runs.some(
+        (run) =>
+          run.ordinal > stoppingRun.ordinal &&
+          run.status !== "queued" &&
+          run.status !== "cancelled",
+      )
+    ) {
+      return false;
+    }
+    return true;
+  };
+
+  const pendingSettlementFromEvents = (storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>) =>
+    storedEvents.reduce<PendingSettlement | null>((current, stored) => {
+      if (stored.event.type === "thread.metadata-updated") {
+        return stored.event.payload.pendingSettlement ?? null;
+      }
+      if (stored.event.type === "thread.settled") return null;
+      return current;
+    }, null);
+
   const pendingSettlementTerminalOutcome = (
     event: OrchestrationV2DomainEvent,
     pending: PendingSettlement,
@@ -19114,6 +19215,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "run.created":
       case "thread.settled":
       case "thread.unsettled":
+      case "thread.snoozed":
       case "thread.pinned":
       case "thread.archived":
       case "thread.deleted":
@@ -19139,15 +19241,53 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ...(pending.settledAt === undefined ? {} : { settledAt: pending.settledAt }),
     }).pipe(
       Effect.asVoid,
-      Effect.catchTags({
-        OrchestratorDispatchError: () => Effect.void,
-        OrchestratorCommandPreviouslyRejectedError: () => Effect.void,
-      }),
+      // Domain refusals and prior rejections mean the intent is terminal or superseded.
+      Effect.catchIf(
+        (error) => !isTransientPendingSettlementError(error),
+        () => Effect.void,
+      ),
     );
   });
 
-  // Waits for the Stop's provider interrupt cleanup and the stopping run to end, then settles.
-  const completePendingSettlement = Effect.fn("Orchestrator.completePendingSettlement")(function* (
+  // Covered by completePendingSettlement's span.
+  const awaitPendingSettlementRetryDelay = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    pending: PendingSettlement,
+    delay: Duration.Duration,
+  ): Effect.fn.Return<"retry" | "aborted"> {
+    // Capture sequence before reading state so an aborting commit either appears in the read or
+    // arrives on the stream from this sequence.
+    const afterSequence = yield* eventSink.latestSequence({ threadId }).pipe(Effect.option);
+    const currentProjection = yield* projectionStore.getThreadRecords(threadId, ["runs"]).pipe(
+      Effect.catchIf(isTransientProjectionReadError, () => Effect.succeed("unknown" as const)),
+      Effect.orElseSucceed(() => null),
+    );
+    if (
+      currentProjection !== "unknown" &&
+      !isPendingSettlementCurrent(currentProjection, pending)
+    ) {
+      return "aborted";
+    }
+    if (Option.isNone(afterSequence)) {
+      yield* Effect.sleep(delay);
+      return "retry";
+    }
+    return yield* Effect.race(
+      Effect.sleep(delay).pipe(Effect.as("retry" as const)),
+      eventSink.stream({ threadId, afterSequence: afterSequence.value }).pipe(
+        Stream.filter(
+          (stored) => pendingSettlementTerminalOutcome(stored.event, pending) === "aborted",
+        ),
+        Stream.runHead,
+        Effect.as("aborted" as const),
+        // A transient stream failure must not short-circuit backoff; the next attempt rechecks state.
+        Effect.catch(() => Effect.never),
+      ),
+    );
+  });
+
+  // Covered by completePendingSettlement's span.
+  const completePendingSettlementOnce = Effect.fnUntraced(function* (
     threadId: ThreadId,
     pending: PendingSettlement,
   ) {
@@ -19163,15 +19303,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ProjectionStoreThreadNotFoundError: () => Effect.succeed(null),
       }),
     );
-    if (
-      projection === null ||
-      projection.thread.deletedAt !== null ||
-      projection.thread.archivedAt !== null ||
-      projection.thread.pendingSettlement?.commandId !== pending.commandId
-    ) {
+    if (!isPendingSettlementCurrent(projection, pending)) {
       return;
     }
-    const stoppingRun = projection.runs.find((run) => run.id === pending.stoppingRunId);
+    const stoppingRun = projection!.runs.find((run) => run.id === pending.stoppingRunId);
     if (stoppingRun !== undefined && isActiveRun(stoppingRun)) {
       const outcome = yield* eventSink.stream({ threadId, afterSequence }).pipe(
         Stream.map((stored) => pendingSettlementTerminalOutcome(stored.event, pending)),
@@ -19183,8 +19318,55 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     yield* dispatchPendingSettlementFollowUp(threadId, pending);
   });
 
-  const schedulePendingSettlement = (threadId: ThreadId, pending: PendingSettlement) =>
-    completePendingSettlement(threadId, pending).pipe(
+  // Waits for the Stop's provider interrupt cleanup and the stopping run to end, then settles.
+  const completePendingSettlement = Effect.fn("Orchestrator.completePendingSettlement")(function* (
+    threadId: ThreadId,
+    pending: PendingSettlement,
+    options?: { readonly delayFirstAttempt?: boolean },
+  ) {
+    let retryAttempt = 0;
+    if (options?.delayFirstAttempt === true) {
+      const next = yield* awaitPendingSettlementRetryDelay(
+        threadId,
+        pending,
+        pendingSettlementRetryDelay(retryAttempt),
+      );
+      if (next === "aborted") return;
+      retryAttempt += 1;
+    }
+    while (true) {
+      const result = yield* completePendingSettlementOnce(threadId, pending).pipe(Effect.result);
+      if (Result.isSuccess(result)) return;
+      const error = result.failure;
+      if (
+        !isTransientPendingSettlementError(error) ||
+        retryAttempt >= PENDING_SETTLEMENT_MAX_TRANSIENT_RETRIES
+      ) {
+        return yield* error;
+      }
+      const delay = pendingSettlementRetryDelay(retryAttempt);
+      yield* Effect.logWarning(
+        "thread.settle hit a transient failure after stopping the turn; retrying",
+        {
+          threadId,
+          commandId: pending.commandId,
+          retryAttempt: retryAttempt + 1,
+          delayMs: Duration.toMillis(delay),
+          cause: error,
+        },
+      );
+      const next = yield* awaitPendingSettlementRetryDelay(threadId, pending, delay);
+      if (next === "aborted") return;
+      retryAttempt += 1;
+    }
+  });
+
+  const schedulePendingSettlement = (
+    threadId: ThreadId,
+    pending: PendingSettlement,
+    options?: { readonly delayFirstAttempt?: boolean },
+  ) =>
+    completePendingSettlement(threadId, pending, options).pipe(
       Effect.catchCause((cause) =>
         Effect.logWarning("thread.settle could not settle after stopping the turn", {
           threadId,
@@ -19195,31 +19377,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       Effect.asVoid,
     );
 
-  const pendingSettlementReadyNow = Effect.fn("Orchestrator.pendingSettlementReadyNow")(function* (
+  const pendingSettlementState = Effect.fn("Orchestrator.pendingSettlementState")(function* (
     threadId: ThreadId,
     pending: PendingSettlement,
-  ) {
-    const interruptEffects = yield* pendingInterruptEffects(pending.commandId);
-    if (
-      interruptEffects.some((effect) => effect.status === "pending" || effect.status === "running")
-    ) {
-      return false;
-    }
+  ): Effect.fn.Return<
+    "ready" | "waiting" | "aborted",
+    ProjectionStoreV2Error | EffectOutbox.EffectOutboxError
+  > {
     const projection = yield* projectionStore.getThreadRecords(threadId, ["runs"]).pipe(
       Effect.catchTags({
         ProjectionStoreThreadNotFoundError: () => Effect.succeed(null),
       }),
     );
-    if (
-      projection === null ||
-      projection.thread.deletedAt !== null ||
-      projection.thread.archivedAt !== null ||
-      projection.thread.pendingSettlement?.commandId !== pending.commandId
-    ) {
-      return false;
+    if (!isPendingSettlementCurrent(projection, pending)) {
+      return "aborted";
     }
-    const stoppingRun = projection.runs.find((run) => run.id === pending.stoppingRunId);
-    return stoppingRun === undefined || !isActiveRun(stoppingRun);
+    const interruptEffects = yield* pendingInterruptEffects(pending.commandId);
+    if (
+      interruptEffects.some((effect) => effect.status === "pending" || effect.status === "running")
+    ) {
+      return "waiting";
+    }
+    const stoppingRun = projection!.runs.find((run) => run.id === pending.stoppingRunId);
+    return stoppingRun === undefined || !isActiveRun(stoppingRun) ? "ready" : "waiting";
   });
 
   const recoverPendingSettlement = Effect.fn("Orchestrator.recoverPendingSettlement")(function* (
@@ -19235,11 +19415,37 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       return;
     }
-    if (yield* pendingSettlementReadyNow(threadId, pending)) {
-      yield* dispatchPendingSettlementFollowUp(threadId, pending);
+    let transientCheckFailure = false;
+    const state = yield* pendingSettlementState(threadId, pending).pipe(
+      Effect.catchIf(isTransientPendingSettlementError, () => {
+        transientCheckFailure = true;
+        return Effect.succeed("waiting" as const);
+      }),
+    );
+    if (state === "aborted") return;
+    if (state === "ready") {
+      const failedTransiently = yield* dispatchPendingSettlementFollowUp(threadId, pending).pipe(
+        Effect.as(false),
+        Effect.catchIf(isTransientPendingSettlementError, (cause) =>
+          Effect.logWarning(
+            "thread.settle hit a transient failure during recovery; scheduling retry",
+            {
+              threadId,
+              commandId: pending.commandId,
+              cause,
+            },
+          ).pipe(Effect.as(true)),
+        ),
+      );
+      if (!failedTransiently) return;
+      yield* schedulePendingSettlement(threadId, pending, { delayFirstAttempt: true });
       return;
     }
-    yield* schedulePendingSettlement(threadId, pending);
+    yield* schedulePendingSettlement(
+      threadId,
+      pending,
+      transientCheckFailure ? { delayFirstAttempt: true } : undefined,
+    );
   });
 
   const rearmPendingSettlement = Effect.fn("Orchestrator.rearmPendingSettlement")(function* (
@@ -19248,18 +19454,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   ) {
     if (command.pendingSettlementCommandId !== undefined) return;
     if (result.replayed !== true) {
-      const pending = result.storedEvents.reduce<PendingSettlement | null>((current, stored) => {
-        if (stored.event.type === "thread.metadata-updated") {
-          return stored.event.payload.pendingSettlement ?? null;
-        }
-        if (stored.event.type === "thread.settled") return null;
-        return current;
-      }, null);
+      const pending = pendingSettlementFromEvents(result.storedEvents);
       if (pending?.commandId !== command.commandId) return;
       yield* schedulePendingSettlement(command.threadId, pending);
       return;
     }
-    const thread = yield* findThread(command.threadId).pipe(Effect.orElseSucceed(() => null));
+    const threadResult = yield* findThread(command.threadId).pipe(Effect.result);
+    if (Result.isFailure(threadResult)) {
+      if (isTransientPendingSettlementError(threadResult.failure)) {
+        const pending = pendingSettlementFromEvents(result.storedEvents);
+        if (pending?.commandId === command.commandId) {
+          yield* schedulePendingSettlement(command.threadId, pending, {
+            delayFirstAttempt: true,
+          });
+        }
+      }
+      return;
+    }
+    const thread = threadResult.success;
     const pending = thread?.pendingSettlement;
     if (
       thread === null ||
@@ -19269,22 +19481,47 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       return;
     }
-    if (
-      yield* pendingSettlementReadyNow(command.threadId, pending).pipe(
-        Effect.orElseSucceed(() => false),
-      )
-    ) {
-      yield* dispatchPendingSettlementFollowUp(command.threadId, pending).pipe(
+    let transientCheckFailure = false;
+    const state = yield* pendingSettlementState(command.threadId, pending).pipe(
+      Effect.catchIf(isTransientPendingSettlementError, () => {
+        transientCheckFailure = true;
+        return Effect.succeed("waiting" as const);
+      }),
+      Effect.orElseSucceed(() => "aborted" as const),
+    );
+    if (state === "aborted") return;
+    if (state === "ready") {
+      const failedTransiently = yield* dispatchPendingSettlementFollowUp(
+        command.threadId,
+        pending,
+      ).pipe(
+        Effect.as(false),
+        Effect.catchIf(isTransientPendingSettlementError, (cause) =>
+          Effect.logWarning(
+            "thread.settle hit a transient failure after stopping the turn; retrying",
+            {
+              threadId: command.threadId,
+              commandId: pending.commandId,
+              cause,
+            },
+          ).pipe(Effect.as(true)),
+        ),
         Effect.catchCause((cause) =>
           Effect.logWarning("thread.settle could not settle after stopping the turn", {
             threadId: command.threadId,
             cause,
-          }),
+          }).pipe(Effect.as(false)),
         ),
       );
+      if (!failedTransiently) return;
+      yield* schedulePendingSettlement(command.threadId, pending, { delayFirstAttempt: true });
       return;
     }
-    yield* schedulePendingSettlement(command.threadId, pending);
+    yield* schedulePendingSettlement(
+      command.threadId,
+      pending,
+      transientCheckFailure ? { delayFirstAttempt: true } : undefined,
+    );
   });
 
   // dispatchCommandWithReceipt owns the dispatch span; this wrapper selects the thread locks.
