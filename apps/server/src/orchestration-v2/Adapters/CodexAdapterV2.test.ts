@@ -652,6 +652,8 @@ const openCodexHarness = Effect.fn("CodexAdapterV2.test.openCodexHarness")(funct
     readonly compatibility?: CodexAdapterV2.CodexAdapterV2Options["compatibility"];
     readonly onUsageLimits?: CodexAdapterV2.CodexAdapterV2Options["onUsageLimits"];
     readonly snapshot?: CodexAdapterV2.CodexAdapterV2Options["snapshot"];
+    readonly refreshSnapshot?: CodexAdapterV2.CodexAdapterV2Options["refreshSnapshot"];
+    readonly resolveRuntime?: CodexAdapterV2.CodexAdapterV2Options["resolveRuntime"];
     readonly promptSuggestions?: Effect.Effect<boolean>;
     readonly backgroundCompaction?: Effect.Effect<boolean>;
     readonly attachmentsDir?: string;
@@ -679,6 +681,8 @@ const openCodexHarness = Effect.fn("CodexAdapterV2.test.openCodexHarness")(funct
     ...(options.compatibility === undefined ? {} : { compatibility: options.compatibility }),
     ...(options.onUsageLimits === undefined ? {} : { onUsageLimits: options.onUsageLimits }),
     snapshot: options.snapshot ?? apiKeySnapshot(),
+    ...(options.refreshSnapshot ? { refreshSnapshot: options.refreshSnapshot } : {}),
+    ...(options.resolveRuntime ? { resolveRuntime: options.resolveRuntime } : {}),
     digest: yield* Digest.Digest,
     fileSystem: yield* FileSystem.FileSystem,
     idAllocator: yield* IdAllocator.IdAllocatorV2,
@@ -823,6 +827,58 @@ describe("CodexAdapterV2 session lifecycle & initialize", () => {
     }
     return Predicate.isTagged(error, "CodexAppServerUnresponsiveError");
   };
+
+  it.effect("reuses a slow managed catalog check after a turn times out", () =>
+    Effect.gen(function* () {
+      const checking = yield* Deferred.make<void>();
+      const pending = {
+        status: "error",
+        auth: { status: "authenticated", type: "chatgpt" },
+        models: [],
+        version: "0.200.0",
+      } as const;
+      const slug = CODEX_TEST_MODEL_SELECTION.model;
+      const available = {
+        ...pending,
+        status: "ready",
+        models: [{ slug, name: slug, capabilities: null, isCustom: false }],
+      } as const;
+      let published = false;
+      let probes = 0;
+      const { thread, controller } = yield* openCodexHarness({
+        scenario: "slow-catalog",
+        resolveRuntime: Effect.succeed({
+          config: DEFAULT_CODEX_SETTINGS,
+          environment: {},
+          revision: "account",
+        }),
+        snapshot: Effect.sync(() => (published ? available : pending)),
+        refreshSnapshot: Effect.gen(function* () {
+          probes++;
+          yield* Deferred.succeed(checking, undefined);
+          yield* Effect.sleep("4 seconds");
+          published = true;
+          return available;
+        }),
+        client: {
+          onRequest: (method, _params, _controller, fallback) =>
+            method === "model/list"
+              ? Effect.succeed({ data: [{ id: slug, model: slug, displayName: slug, supportedReasoningEfforts: [] }] })
+              : fallback(),
+        },
+      });
+      const turn = yield* thread.startTurn("Hello").pipe(Effect.exit, Effect.forkChild);
+      yield* Deferred.await(checking);
+      yield* TestClock.adjust("3 seconds");
+      assert.isTrue(Exit.isFailure(yield* Fiber.join(turn)));
+      assert.isFalse(published);
+      yield* TestClock.adjust("1 second");
+      assert.isTrue(published);
+      yield* thread.turn("Retry");
+      assert.equal(probes, 1);
+      assert.equal(controller.requests().filter((r) => r.method === "turn/start").length, 1);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
 
   // regression: #24300 a wedged shared app-server left thread/start pending and stayed ready
   it.effect("fails and retires a shared app-server that never answers thread/start", () =>

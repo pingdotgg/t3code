@@ -1,5 +1,6 @@
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
 import { CodexSettings, ProviderDriverKind } from "@t3tools/contracts";
+import { codexModelFamily } from "@t3tools/shared/model";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import type * as Signature from "effect/crypto/Signature";
@@ -282,6 +283,12 @@ export const CodexDriver: ProviderDriver<
       {
         onUsageLimits: (update) => snapshot.applyUsageLimits(update),
         snapshot: Effect.suspend(() => snapshot.getSnapshot).pipe(Effect.map(catalog.forSession)),
+        isCatalogModel: (slug) =>
+          currentCatalog.pipe(
+            Effect.map((catalog) =>
+              catalog?.models.some((model) => model.slug === codexModelFamily(slug)),
+            ),
+          ),
         compatibility: installation.compatibility,
       },
     ).pipe(

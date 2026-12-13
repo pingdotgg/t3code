@@ -1193,13 +1193,13 @@ export const codexAccountChanged = (prior: ServerProvider["auth"], auth: ServerP
 // A session can miss a successful refresh between turns. Preserve the last confirmed list
 // on transient failures here, where every probe runs, so a removed model stays removed.
 export function makeCodexCatalog() {
-  let previous: Pick<ServerProvider, "auth" | "models"> | undefined;
+  let previous: Pick<ServerProvider, "auth" | "models" | "version"> | undefined;
   const observe = (provider: ServerProvider) => {
     const { auth, models } = provider;
     if (!provider.enabled || auth.status === "unauthenticated") {
       previous = undefined;
     } else if (!codexModelsIncomplete(provider)) {
-      previous = { auth, models };
+      previous = { auth, models, version: provider.version };
     } else if (previous && auth.status === "authenticated") {
       const prior = previous.auth;
       if (codexAccountChanged(prior, auth)) {
@@ -1218,7 +1218,7 @@ export function makeCodexCatalog() {
     // With unknown auth the last catalog may rule out a model, but cannot grant access.
     forSession: (provider: ServerProvider) =>
       previous && codexModelsIncomplete(provider)
-        ? { ...provider, lastCatalog: previous.models }
+        ? { ...provider, lastCatalog: previous }
         : provider,
   };
 }
