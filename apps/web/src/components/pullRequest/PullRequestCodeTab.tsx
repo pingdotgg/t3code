@@ -14,6 +14,7 @@ import {
   resolvePullRequestAnchorRange,
 } from "@t3tools/shared/pullRequestAnchor";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { textDirection } from "~/textDirection";
 import type {
   CodeViewItem,
   DiffLineAnnotation,
@@ -1539,7 +1540,10 @@ function PullRequestCodeTab({
               className="min-w-0 max-w-64 shrink-[999]"
               aria-label={gt`Diff scope: ${{ scope: scopeLabel }}`}
             >
-              <span className={cn("truncate", selectedCommit && "hidden @xl:inline")}>
+              <span
+                className={cn("truncate", selectedCommit && "hidden @xl:inline")}
+                dir={textDirection(scopeLabel)}
+              >
                 {scopeLabel}
               </span>
               {selectedCommit ? (
@@ -1563,7 +1567,14 @@ function PullRequestCodeTab({
                   <DropdownMenuRadioItem key={entry.oid} value={entry.oid} closeOnClick>
                     <span className="flex items-center gap-2">
                       <SharedTooltipTrigger
-                        render={<span className="min-w-0 truncate">{entry.messageHeadline}</span>}
+                        render={
+                          <span
+                            className="min-w-0 truncate"
+                            dir={textDirection(entry.messageHeadline)}
+                          >
+                            {entry.messageHeadline}
+                          </span>
+                        }
                         label={entry.messageHeadline}
                       />
                       <span className="ml-auto shrink-0 font-mono text-xs text-muted-foreground">
