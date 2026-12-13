@@ -12,6 +12,7 @@ import {
   DownloadIcon,
   ExternalLinkIcon,
   LayersIcon,
+  PencilIcon,
   PlusIcon,
   Trash2Icon,
   XIcon,
@@ -48,6 +49,7 @@ import { normalizeProviderAccentColor } from "../../providerInstances";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { DraftInput } from "../ui/draft-input";
+import { Input } from "../ui/input";
 import { SecretSourceInput, type SecretSource } from "./SecretSourceInput";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Switch } from "../ui/switch";
@@ -485,7 +487,7 @@ export function ProviderEnvironmentSection(props: {
 
   return (
     <SettingsRow
-      title={t("Variables")}
+      title={t("Environment variables")}
       description={t("API keys, base URLs, and other per-instance CLI settings.")}
       control={
         <Button type="button" size="sm" variant="outline" onClick={addVariable}>
@@ -975,14 +977,54 @@ export function ProviderInstanceCard({
     },
   });
 
-  const updateDisplayName = (value: string) => {
-    const trimmed = value.trim();
-    const { displayName: _omit, ...rest } = instance;
-    onUpdate(
-      trimmed.length > 0
-        ? ({ ...rest, displayName: trimmed } as ProviderInstanceConfig)
-        : (rest as ProviderInstanceConfig),
+  const [headerEdit, setHeaderEdit] = useState<{
+    readonly instanceId: ProviderInstanceId;
+    readonly name: string;
+    readonly accentColor: string | undefined;
+    readonly saving: boolean;
+  } | null>(null);
+  const isEditingHeader = mode === "editor" && !readOnly && headerEdit?.instanceId === instanceId;
+  const headerDisplayName = isEditingHeader
+    ? headerEdit.name.trim() || driverOption?.label || String(instance.driver)
+    : displayName;
+  const headerAccentColor = isEditingHeader ? headerEdit.accentColor : accentColor;
+
+  const startHeaderEdit = () => {
+    if (readOnly) return;
+    setHeaderEdit({
+      instanceId,
+      name: instance.displayName ?? "",
+      accentColor,
+      saving: false,
+    });
+  };
+
+  const cancelHeaderEdit = () => {
+    setHeaderEdit((current) => (current?.instanceId === instanceId ? null : current));
+  };
+
+  const commitHeaderEdit = async () => {
+    if (!headerEdit || headerEdit.instanceId !== instanceId || headerEdit.saving) return;
+    const nextDisplayName = headerEdit.name.trim();
+    const currentDisplayName = instance.displayName?.trim() ?? "";
+    const nextAccentColor = normalizeProviderAccentColor(headerEdit.accentColor);
+    if (nextDisplayName === currentDisplayName && nextAccentColor === accentColor) {
+      setHeaderEdit(null);
+      return;
+    }
+    setHeaderEdit((current) =>
+      current && current.instanceId === instanceId ? { ...current, saving: true } : current,
     );
+    const { displayName: _omitName, accentColor: _omitColor, ...rest } = instance;
+    const saved = await onUpdate({
+      ...rest,
+      ...(nextDisplayName.length > 0 ? { displayName: nextDisplayName } : {}),
+      ...(nextAccentColor ? { accentColor: nextAccentColor } : {}),
+    } as ProviderInstanceConfig);
+    setHeaderEdit((current) => {
+      if (!current || current.instanceId !== instanceId) return current;
+      return saved === false ? { ...current, saving: false } : null;
+    });
   };
 
   const updateEnabled = (value: boolean) => {
@@ -998,16 +1040,6 @@ export function ProviderInstanceCard({
   );
   const updateUsageAccess = (allowed: boolean) =>
     onUpdate({ ...instance, usageAccess: allowed ? "allowed" : "denied" });
-
-  const updateAccentColor = (value: string) => {
-    const normalized = normalizeProviderAccentColor(value);
-    const { accentColor: _omit, ...rest } = instance;
-    onUpdate(
-      normalized
-        ? ({ ...rest, accentColor: normalized } as ProviderInstanceConfig)
-        : (rest as ProviderInstanceConfig),
-    );
-  };
 
   const updateConfig = (nextConfig: Record<string, unknown> | undefined) => {
     const { config: _omit, ...rest } = instance;
@@ -1083,8 +1115,8 @@ export function ProviderInstanceCard({
   const titleIconNode = (
     <ProviderInstanceIcon
       driverKind={instance.driver}
-      displayName={displayName}
-      accentColor={accentColor}
+      displayName={headerDisplayName}
+      accentColor={headerAccentColor}
       acpRegistryAgentId={
         readConfigString(instance.config, "source") === "local"
           ? undefined
@@ -1095,7 +1127,7 @@ export function ProviderInstanceCard({
           ? undefined
           : (readConfigString(instance.config, "registryIconUrl") ?? undefined)
       }
-      showBadge={Boolean(accentColor)}
+      showBadge={Boolean(headerAccentColor)}
       className="size-5"
       iconClassName="size-4 text-foreground/80"
       badgeClassName="right-[-0.125rem] bottom-[-0.125rem] h-3 min-w-3 px-0.5 text-5xs"
@@ -1496,6 +1528,52 @@ export function ProviderInstanceCard({
     );
   const showCodexRuntimeSource =
     instance.driver === "codex" && Boolean(environmentId) && showsConnectionControls;
+  const isCodexManaged =
+    instance.driver === "codex" && readCodexSetupMode(instance.config) === "managed";
+  const hasRuntimeFields =
+    !driverOption || deriveProviderSettingsFields(driverOption, undefined, m).length > 0;
+  const foldsRuntimeIntoAdvanced =
+    isCodexManaged || instance.driver === "claudeAgent" || instance.driver === "codex";
+  const usageAccessRow = readsUsage ? (
+    <SettingsRow
+      title={gt`Usage access`}
+      description={<UsageAccessReads driver={instance.driver} />}
+      control={
+        <Switch
+          checked={instance.usageAccess === "allowed"}
+          disabled={readOnly}
+          onCheckedChange={(checked) => updateUsageAccess(Boolean(checked))}
+          aria-label={gt`Usage access for ${{ provider: displayName }}`}
+        />
+      }
+    />
+  ) : null;
+  const environmentVariablesBlock = (
+    <div
+      inert={instanceLocks?.wholeEnvironment || undefined}
+      aria-disabled={instanceLocks?.wholeEnvironment || undefined}
+    >
+      {instanceLocks?.wholeEnvironment ? (
+        <div className="px-4 py-2 sm:px-6">
+          <ManagedNotice>{instanceLocks.reason}</ManagedNotice>
+        </div>
+      ) : null}
+      <div className={instanceLocks?.wholeEnvironment ? "opacity-50" : undefined}>
+        <ProviderEnvironmentSection
+          environment={genericEnvironment}
+          onChange={updateGenericEnvironment}
+          secretSources={secretSources}
+          environmentId={environmentId}
+          managed={
+            instanceLocks && {
+              names: instanceLocks.environmentNames,
+              reason: instanceLocks.reason,
+            }
+          }
+        />
+      </div>
+    </div>
+  );
 
   return (
     <>
@@ -1504,73 +1582,140 @@ export function ProviderInstanceCard({
         className="flex flex-col gap-2 px-4 pt-5 pb-4 sm:px-6 sm:pt-6 sm:pb-5"
       >
         <div className="flex min-h-7 flex-wrap items-center justify-between gap-x-4 gap-y-2">
-          <div className="flex min-w-0 items-center gap-2">
-            {titleIconNode}
-            <h2 className="truncate text-lg font-semibold tracking-tight text-foreground">
-              {displayName}
-            </h2>
-            <div className="ms-1 shrink-0 empty:hidden">
-              <ProviderUsageBadge
-                environmentId={environmentId ?? null}
-                instanceId={instanceId}
-                displayName={displayName}
-                limits={liveProvider?.usageLimits}
-                hideWhenUnavailable={!readsUsage}
+          {isEditingHeader ? (
+            <div
+              role="group"
+              aria-label={t("Display name")}
+              className="flex min-w-0 flex-1 items-center gap-1.5"
+              onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                if (event.key === "Escape" && !event.defaultPrevented) {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  cancelHeaderEdit();
+                }
+              }}
+            >
+              {titleIconNode}
+              <span
+                inert={headerEdit.saving || undefined}
+                className={cn("inline-flex shrink-0", headerEdit.saving && "opacity-64")}
+              >
+                <ProviderAccentColorPicker
+                  layout="inline"
+                  displayName={headerDisplayName}
+                  value={headerEdit.accentColor}
+                  onCommit={(nextColor) =>
+                    setHeaderEdit((current) =>
+                      current && current.instanceId === instanceId
+                        ? { ...current, accentColor: normalizeProviderAccentColor(nextColor) }
+                        : current,
+                    )
+                  }
+                />
+              </span>
+              <Input
+                id={`provider-instance-${instanceId}-display-name`}
+                size="sm"
+                className="min-w-28 max-w-60 flex-1"
+                value={headerEdit.name}
+                disabled={headerEdit.saving}
+                onChange={(event) => {
+                  const nextName = event.currentTarget.value;
+                  setHeaderEdit((current) =>
+                    current && current.instanceId === instanceId
+                      ? { ...current, name: nextName }
+                      : current,
+                  );
+                }}
+                onKeyDown={(event) => {
+                  if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    void commitHeaderEdit();
+                  }
+                }}
+                placeholder={driverOption?.label ?? gt`Instance label`}
+                aria-label={t("Display name")}
+                spellCheck={false}
+                autoFocus
+              />
+              <SharedTooltipTrigger
+                render={
+                  <Button
+                    type="button"
+                    size="icon-sm"
+                    variant="outline"
+                    disabled={headerEdit.saving}
+                    onClick={() => void commitHeaderEdit()}
+                    aria-label={t("Save")}
+                  >
+                    <CheckIcon aria-hidden className="size-3.5" />
+                  </Button>
+                }
+                label={t("Save")}
+                side="top"
+              />
+              <SharedTooltipTrigger
+                render={
+                  <Button
+                    type="button"
+                    size="icon-sm"
+                    variant="ghost-muted"
+                    disabled={headerEdit.saving}
+                    onClick={cancelHeaderEdit}
+                    aria-label={t("Cancel")}
+                  >
+                    <XIcon aria-hidden className="size-3.5" />
+                  </Button>
+                }
+                label={t("Cancel")}
+                side="top"
               />
             </div>
-          </div>
+          ) : (
+            <div className="group/provider-title flex min-w-0 items-center gap-2">
+              {titleIconNode}
+              <h2 className="truncate text-lg font-semibold tracking-tight text-foreground">
+                {displayName}
+              </h2>
+              <div className="ms-1 shrink-0 empty:hidden">
+                <ProviderUsageBadge
+                  environmentId={environmentId ?? null}
+                  instanceId={instanceId}
+                  displayName={displayName}
+                  limits={liveProvider?.usageLimits}
+                  hideWhenUnavailable={!readsUsage}
+                />
+              </div>
+              {!readOnly ? (
+                <span className="flex shrink-0 opacity-0 transition-opacity pointer-coarse:opacity-100 group-hover/provider-title:opacity-100 group-focus-within/provider-title:opacity-100 focus-within:opacity-100 motion-reduce:transition-none">
+                  <SharedTooltipTrigger
+                    render={
+                      <Button
+                        type="button"
+                        size="icon-xs"
+                        variant="ghost-muted"
+                        onClick={startHeaderEdit}
+                        aria-label={gt`Edit name and color for ${{ provider: displayName }}`}
+                      >
+                        <PencilIcon aria-hidden className="size-3.5" />
+                      </Button>
+                    }
+                    label={gt`Edit name and color`}
+                    side="top"
+                  />
+                </span>
+              ) : null}
+            </div>
+          )}
           {editorHeaderAction}
         </div>
         <div className="flex flex-col gap-2 text-xs text-muted-foreground">{statusContent}</div>
       </header>
-      <SettingsSection title={t("Display name")} hideTitle>
-        <SettingsRow
-          title={t("Display name")}
-          control={
-            <div
-              inert={readOnly}
-              aria-disabled={readOnly || undefined}
-              className={cn(
-                "flex w-full min-w-0 items-center justify-end gap-2 @min-[32rem]/settings-row:w-auto",
-                readOnly && "opacity-50 select-none",
-              )}
-            >
-              <ProviderAccentColorPicker
-                layout="inline"
-                displayName={displayName}
-                value={accentColor}
-                onCommit={updateAccentColor}
-              />
-              <DraftInput
-                id={`provider-instance-${instanceId}-display-name`}
-                size="sm"
-                className="min-w-0 flex-1 @min-[32rem]/settings-row:w-72 @min-[32rem]/settings-row:flex-none"
-                value={instance.displayName ?? ""}
-                onCommit={updateDisplayName}
-                placeholder={driverOption?.label ?? gt`Instance label`}
-                spellCheck={false}
-              />
-            </div>
-          }
-        />
-        {readsUsage ? (
-          <SettingsRow
-            title={gt`Usage access`}
-            description={<UsageAccessReads driver={instance.driver} />}
-            control={
-              <Switch
-                checked={instance.usageAccess === "allowed"}
-                disabled={readOnly}
-                onCheckedChange={(checked) => updateUsageAccess(Boolean(checked))}
-                aria-label={gt`Usage access for ${{ provider: displayName }}`}
-              />
-            }
-          />
-        ) : null}
-      </SettingsSection>
 
-      {hasConnectionSelector || connectionBody ? (
-        <SettingsSection title={hasConnectionSelector ? t("Connection") : gt`Setup`}>
+      {hasConnectionSelector || connectionBody || readsUsage ? (
+        <SettingsSection title={t("Connection")}>
           {hasConnectionSelector && environmentId ? (
             <ProviderConnectionModeRow
               codex={instance.driver === "codex"}
@@ -1582,6 +1727,7 @@ export function ProviderInstanceCard({
             />
           ) : null}
           {connectionBody}
+          {usageAccessRow}
         </SettingsSection>
       ) : null}
 
@@ -1631,66 +1777,39 @@ export function ProviderInstanceCard({
         </SettingsSection>
       ) : null}
 
-      {instance.driver === "codex" && readCodexSetupMode(instance.config) === "managed" ? (
+      {!foldsRuntimeIntoAdvanced && hasRuntimeFields ? (
         <div
           inert={readOnly}
           aria-disabled={readOnly || undefined}
           className={readOnly ? "opacity-50 select-none" : undefined}
         >
-          <FoldedSettingsSection
-            key={instanceId}
-            id={`provider-instance-${instanceId}-runtime`}
-            title={showCodexRuntimeSource || runtimeInstall ? t("Advanced settings") : t("Runtime")}
-            headerPlacement="outside"
-          >
-            {runtime ?? runtimeFields}
-          </FoldedSettingsSection>
-        </div>
-      ) : !driverOption || deriveProviderSettingsFields(driverOption, undefined, m).length > 0 ? (
-        <div
-          inert={readOnly}
-          aria-disabled={readOnly || undefined}
-          className={readOnly ? "opacity-50 select-none" : undefined}
-        >
-          {instance.driver === "claudeAgent" || instance.driver === "codex" ? (
-            <FoldedSettingsSection
-              key={instanceId}
-              id={`provider-instance-${instanceId}-runtime`}
-              title={t("Advanced settings")}
-              headerPlacement="outside"
-            >
-              {runtimeFields}
-            </FoldedSettingsSection>
-          ) : (
-            <SettingsSection title={t("Runtime")}>{runtimeFields}</SettingsSection>
-          )}
+          <SettingsSection title={t("Runtime")}>{runtimeFields}</SettingsSection>
         </div>
       ) : null}
 
-      <SettingsSection
-        title={t("Environment")}
-        inert={readOnly || instanceLocks?.wholeEnvironment}
-        aria-disabled={readOnly || instanceLocks?.wholeEnvironment || undefined}
-        className={readOnly ? "opacity-50 select-none" : undefined}
+      <FoldedSettingsSection
+        key={instanceId}
+        id={`provider-instance-${instanceId}-runtime`}
+        title={
+          isCodexManaged && !(showCodexRuntimeSource || runtimeInstall)
+            ? t("Runtime")
+            : t("Advanced settings")
+        }
+        headerPlacement="outside"
       >
-        {instanceLocks?.wholeEnvironment ? (
-          <ManagedNotice>{instanceLocks.reason}</ManagedNotice>
-        ) : null}
-        <div className={instanceLocks?.wholeEnvironment ? "opacity-50" : undefined}>
-          <ProviderEnvironmentSection
-            environment={genericEnvironment}
-            onChange={updateGenericEnvironment}
-            secretSources={secretSources}
-            environmentId={environmentId}
-            managed={
-              instanceLocks && {
-                names: instanceLocks.environmentNames,
-                reason: instanceLocks.reason,
-              }
-            }
-          />
+        <div
+          inert={readOnly}
+          aria-disabled={readOnly || undefined}
+          className={readOnly ? "opacity-50 select-none" : undefined}
+        >
+          {isCodexManaged
+            ? (runtime ?? runtimeFields)
+            : foldsRuntimeIntoAdvanced && hasRuntimeFields
+              ? runtimeFields
+              : null}
+          {environmentVariablesBlock}
         </div>
-      </SettingsSection>
+      </FoldedSettingsSection>
       {environmentId !== undefined && liveProvider?.driver === "acpRegistry" ? (
         <AcpSessionManagementSection
           environmentId={environmentId}
