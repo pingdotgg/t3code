@@ -420,6 +420,23 @@ describe("fix findings handoff", () => {
     });
     expect(spaceAtCut.reviewComments[1]?.text).toBe(`reviewer: ${"x".repeat(986)}...`);
   });
+
+  it("keeps a flag or joined emoji at the cut whole", () => {
+    const flagAtCut = buildFixFindingsHandoff({
+      ...base,
+      reviewThreads: [thread(`${"x".repeat(985)}\u{1F1E7}\u{1F1E9} and more of the review.`)],
+      checks: [],
+    });
+    expect(flagAtCut.reviewComments[1]?.text).toBe(`reviewer: ${"x".repeat(985)}...`);
+    const familyAtCut = buildFixFindingsHandoff({
+      ...base,
+      reviewThreads: [
+        thread(`${"x".repeat(983)}\u{1F468}\u200D\u{1F469}\u200D\u{1F467} and more of the review.`),
+      ],
+      checks: [],
+    });
+    expect(familyAtCut.reviewComments[1]?.text).toBe(`reviewer: ${"x".repeat(983)}...`);
+  });
 });
 
 describe("findings that cannot be attached", () => {
