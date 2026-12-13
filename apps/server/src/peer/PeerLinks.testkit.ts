@@ -93,7 +93,7 @@ export const servePeer = <E, R, E2 = never, R2 = never>(
     const probes = yield* Ref.make(0);
     const asleep = yield* Ref.make(false);
     const quietOnKeptConnections = yield* Ref.make(false);
-    const answeredOn = new WeakSet<object>();
+    const seenConnections = new WeakSet<object>();
     const unanswered = yield* Queue.unbounded<void>();
     const wake = yield* Deferred.make<void>();
     const layerEnvironment = Layer.succeed(ServerEnvironment.ServerEnvironment, {
@@ -108,8 +108,8 @@ export const servePeer = <E, R, E2 = never, R2 = never>(
           if (request.url.startsWith("/.well-known/t3/environment")) {
             yield* Ref.update(probes, (count) => count + 1);
             const connection = NodeHttpServerRequest.toIncomingMessage(request).socket;
-            const kept = answeredOn.has(connection);
-            answeredOn.add(connection);
+            const kept = seenConnections.has(connection);
+            seenConnections.add(connection);
             if ((yield* Ref.get(asleep)) || (kept && (yield* Ref.get(quietOnKeptConnections)))) {
               yield* Queue.offer(unanswered, undefined);
               yield* Deferred.await(wake);

@@ -496,9 +496,12 @@ it.effect("resolves a link on a new connection when its kept one stops answering
       yield* TestClock.adjust(Duration.seconds(1));
       expect((yield* Fiber.join(resolving)).url).toBe(b.url);
 
-      // The quiet connection is gone, so the next resolve does not wait on it.
-      expect((yield* a.links.resolve(box.environmentId)).url).toBe(b.url);
-      expect(yield* Queue.size(b.unanswered)).toBe(0);
+      // The quiet connection is gone: a resolve that used it again would be left unanswered.
+      const next = yield* a.links.resolve(box.environmentId).pipe(
+        Effect.map((peer) => peer.url),
+        Effect.raceFirst(Queue.take(b.unanswered).pipe(Effect.as("left unanswered"))),
+      );
+      expect(next).toBe(b.url);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
