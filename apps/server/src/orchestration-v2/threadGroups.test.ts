@@ -36,4 +36,7 @@ it("pins a thread joining a pinned or settled group at the group's place", () =>
   assert.isTrue(restored! > "m" && restored! < "o", String(restored));
   // Archiving keeps a pin, but an archived thread (a fork's source) no longer lists the group.
   assert.isUndefined(joinedGroupPinKey([member("m", "archived")], []));
+  // Clients list an older keyless member at "mn", so a keyed newcomer ("mi") would sort above it.
+  assert.isNull(joinedGroupPinKey([member("m", "pinned"), member(null, "active")], ["m", "mp"]));
+  assert.isString(joinedGroupPinKey([member("m", "pinned"), member(null, "settled")], ["m"]));
 });

@@ -52,10 +52,9 @@ export const listedOnItsOwn = (
   thread.workflowRun == null;
 
 /**
- * The pin key for a thread joining a group whose other `members` are given, or undefined when the
- * group is not pinned. A group has no record of its own: it is pinned while a member is, and stays
- * pinned once every member settled remembering its key. The key sorts before the next of
- * `pinnedKeys`; null when no key can (it then lists with the group anyway).
+ * The pin key for a thread joining a group, or undefined when the group is not pinned: no member
+ * is, and not every member settled remembering its key. Null when no key fits before the next of
+ * `pinnedKeys` or a listed member has none; the thread then lists below the group's others.
  */
 export function joinedGroupPinKey(
   members: ReadonlyArray<
@@ -84,6 +83,13 @@ export function joinedGroupPinKey(
         ? listed
         : undefined;
   if (keyed === undefined) return undefined;
+  // Clients list a keyless member after the keys of members older than it, and a keyless
+  // newcomer after it. Any key here could sort the newcomer above it.
+  if (
+    pinned.length > 0 &&
+    listed.some((member) => member.settledOverride !== "settled" && member.pinOrderKey == null)
+  )
+    return null;
   // Clients list a group at its first key. A pinned group already holds it, so the thread joins
   // after its last; a settled one is listed by the joining thread alone, so it takes the first.
   let base: string | null = null;
