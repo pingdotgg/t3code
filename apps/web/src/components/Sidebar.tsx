@@ -1,3 +1,5 @@
+import { ForkSidebarReveal } from "./sidebar/ForkSidebarReveal";
+import { useThreadMotion } from "../lib/forkThreadMotion";
 import { openBotSettings } from "./bots/botSettingsState";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
@@ -1129,6 +1131,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const threadListRef = useRef<HTMLUListElement | null>(null);
   const searchResultsListRef = useRef<HTMLUListElement | null>(null);
   const sidebarContentRef = useRef<HTMLDivElement | null>(null);
+  const { effective: motionDuration, value: motionPreferences } = useThreadMotion();
+  const listDuration = motionPreferences.enabled ? motionDuration : undefined;
   const dragLabelOffsetRef = useRef(0);
   const dragCarriedRef = useRef<{ height: number; contentHeight: number } | null>(null);
   const listMotionRef = useRef<ReturnType<typeof createSidebarListMotion> | null>(null);
@@ -2452,8 +2456,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     // Expanding a shelf or hiding the empty state shifts offsets even for stationary rows.
     const shelvesUnchanged = previousShelfLayoutKeyRef.current === shelfLayoutKey;
     previousShelfLayoutKeyRef.current = shelfLayoutKey;
-    listMotionRef.current?.update(listMotionPass.animate && shelvesUnchanged);
-  }, [listMotionPass, shelfLayoutKey]);
+    listMotionRef.current?.update(listMotionPass.animate && shelvesUnchanged, listDuration);
+  }, [listMotionPass, shelfLayoutKey, listDuration]);
   const handleThreadDragOver = (event: DragOverEvent) => {
     const target = event.over
       ? resolveSidebarDropTarget(sidebarListItems, String(event.active.id), String(event.over.id))
@@ -3602,6 +3606,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   );
   return (
     <SidebarFolderDrop ref={attachSidebarTree}>
+      {motionDuration > 0 ? (
+        <ForkSidebarReveal content={sidebarContentRef} duration={motionDuration} />
+      ) : null}
       <SidebarChromeHeader
         isElectron={isElectron}
         actions={

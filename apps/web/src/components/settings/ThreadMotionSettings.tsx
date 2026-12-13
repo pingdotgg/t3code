@@ -18,7 +18,7 @@ export function ThreadMotionSettings() {
     <>
       <SettingsRow
         {...setting("fork-thread-motion")}
-        description={gt`Animate sidebar hovers and reveal messages in sequence when opening a thread. Off by default.`}
+        description={gt`Animate threads, the sidebar, Settings, sent messages and agent completion. Off by default.`}
         resetAction={
           value.enabled || value.override !== null ? (
             <SettingResetButton
@@ -39,7 +39,7 @@ export function ThreadMotionSettings() {
         {...setting("fork-thread-duration")}
         description={
           value.override === null
-            ? gt`Follows Appearance. Move the slider to override it for threads. Zero disables motion.`
+            ? gt`Follows Appearance. Move the slider to override it for these animations. Zero disables motion.`
             : gt`Custom timing. Reset to follow Appearance.`
         }
         resetAction={

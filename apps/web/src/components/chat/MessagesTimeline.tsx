@@ -1,4 +1,5 @@
-import { useThreadEntrance } from "../../lib/forkThreadMotion";
+import { useThreadEntrance, useThreadMotion } from "../../lib/forkThreadMotion";
+import { ForkRunCompletion } from "./ForkRunCompletion";
 import { readAloudController } from "../../speech/readAloud";
 import { setReadAloudRevealer } from "../../speech/readAloudHighlight";
 import { readAloudSourceAt } from "../../speech/readAloudHighlight";
@@ -876,7 +877,13 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const [timelineViewportElement, setTimelineViewportElement] = useState<HTMLDivElement | null>(
     null,
   );
-  useThreadEntrance(timelineViewportElement, listIdentityKey, !restoringThreadPosition);
+  const { effective: motionDuration } = useThreadMotion();
+  useThreadEntrance(
+    timelineViewportElement,
+    listIdentityKey,
+    !restoringThreadPosition,
+    motionDuration,
+  );
   const {
     target: readyCitationRequest,
     positioning: citationPositioning,
@@ -1729,6 +1736,13 @@ const ConversationTimeline = memo(function ConversationTimeline({
             // Scopes the find ::highlight rules in index.css to a timeline that is searching.
             data-thread-find-highlights={findActive ? "" : undefined}
           >
+            {motionDuration > 0 ? (
+              <ForkRunCompletion
+                thread={listIdentityKey}
+                run={latestRun}
+                duration={motionDuration}
+              />
+            ) : null}
             {(onCiteAssistantText || onAskAssistantTextInSideChat || readFromHere) &&
             citationThreadRef ? (
               <AssistantSelectionToolbar

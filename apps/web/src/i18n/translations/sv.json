@@ -56,10 +56,10 @@
     ". I Codex-tester minskade pauserna från 7–8 sekunder till cirka 20 ms. Codex kräver fjärrkomprimering v2 och tillämpar ändringar nästa tur."
   ],
   "59d4e2c2515ffd4f": "Trådanimeringar",
-  "48ff2c2149229270": "Aktivera trådanimeringar under Chatt och ställ in längden oberoende av Utseende.",
+  "d278c45685ff2d0d": "Aktivera trådanimeringar under Chatt för sidofältet, inställningarna och samtalen. Ett reglage styr alla tre.",
   "8b778f9ac61acc9b": "Animeringstid för trådar",
-  "a38f9bc388f72e7d": "Animera trådar när pekaren förs över dem i sidofältet och visa meddelanden i tur och ordning när en tråd öppnas. Av som standard.",
-  "28843aa7487cf92b": "Följer Utseende. Dra reglaget för att ändra tiden enbart för trådar. Noll stänger av animeringar.",
+  "c323a7fa56b5cee2": "Animera trådar, sidofältet, inställningar, skickade meddelanden och slutförda agentuppgifter. Av som standard.",
+  "515660df2b1344e5": "Följer Utseende. Dra reglaget för att ändra tiden för dessa animeringar. Noll stänger av dem.",
   "e5250fd67bb516ef": "Egen tid. Återställ för att följa Utseende.",
   "5d32a2f2dc3fa825": "Använd standard",
   "9166fb07e13f1ba7": "När du kommer tillbaka",

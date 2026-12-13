@@ -470,7 +470,7 @@ export function AppSidebarLayout({
       ? { "--workspace-controls-left": MACOS_TRAFFIC_LIGHTS_LEFT_INSET }
       : {}
   ) as CSSProperties;
-  const { effective: threadDuration } = useThreadMotion();
+  const { effective: threadDuration, value: motionPreferences } = useThreadMotion();
   const sidebarProviderStyle = {
     "--thread-motion-duration": `${threadDuration}ms`,
     "--sidebar-width": `${clampThreadSidebarWidth(sidebarWidth, sidebarMinimumWidth, sidebarMaximumWidth)}px`,
@@ -482,6 +482,7 @@ export function AppSidebarLayout({
     <PanelAnimationSuppressionProvider value={panelAnimationsSuppressed}>
       <SidebarProvider
         data-thread-motion={threadDuration > 0 ? "" : undefined}
+        data-fork-panels={motionPreferences.enabled ? "" : undefined}
         className="h-dvh! min-h-0!"
         data-panel-animations={routePanelAnimationsActive ? "true" : "false"}
         displayModes
@@ -495,6 +496,7 @@ export function AppSidebarLayout({
               side="left"
               collapsible="offcanvas"
               data-app-sidebar=""
+              motionDuration={motionPreferences.enabled ? threadDuration : undefined}
               {...sidebarArea}
               role="navigation"
               aria-label={gt`Threads`}

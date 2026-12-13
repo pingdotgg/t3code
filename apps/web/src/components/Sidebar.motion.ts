@@ -1,4 +1,4 @@
-const motionTiming = { duration: 150, easing: "ease-out" };
+const defaultTiming = { duration: 150, easing: "ease-out" };
 const rowTravel = (height: number) => Math.min(height, 40);
 // Fades clone removed rows and animate clones and entries; intervening layout reads force reflows.
 const MAX_FADED_ROWS_PER_UPDATE = 40;
@@ -24,6 +24,7 @@ function progress(animation: Animation) {
 
 /** Position the list so all direct children's offsetTop share an origin. */
 export function createSidebarListMotion(parent: HTMLUListElement) {
+  let motionTiming = defaultTiming;
   let positions: Map<HTMLElement, RowPosition> | null = null;
   let disposed = false;
   const reducedMotion = parent.ownerDocument.defaultView?.matchMedia(
@@ -155,8 +156,12 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
   };
 
   return {
-    update(animate: boolean) {
+    update(animate: boolean, duration?: number) {
       if (disposed) return;
+      motionTiming =
+        duration === undefined
+          ? defaultTiming
+          : { duration, easing: "cubic-bezier(.18,.86,.25,1)" };
       // A hidden list (the closed narrow sheet stays mounted) reports zero
       // offsets, which would make the first pass after it opens animate every row.
       if (parent.getClientRects().length === 0) {
@@ -203,6 +208,7 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
       const kept = (node: HTMLElement) => next.has(node) && !crossed.has(node);
       const shouldAnimate =
         animate &&
+        duration !== 0 &&
         positions !== null &&
         !reducedMotion?.matches &&
         fadeCount <= MAX_FADED_ROWS_PER_UPDATE;
@@ -259,6 +265,7 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
         if (!shouldAnimate || !next.has(node)) cancel(node);
       }
       if (shouldAnimate) {
+        let folderIndex = 0;
         for (const [index, node] of nextOrder.entries()) {
           const position = next.get(node)!;
           const previousTop = positions!.get(node)?.top;
@@ -270,12 +277,34 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
                 (n) => positions!.has(n) && !crossed.has(n),
               );
               const travel = delta === undefined ? -rowTravel(position.height) : delta;
+              const folderChild =
+                duration && node.querySelector('[data-sidebar-parent^="folder:"]');
+              const unfold =
+                duration &&
+                !crossed.has(node) &&
+                node.querySelector(
+                  '[data-sidebar-row^="draft:"], [data-sidebar-row][aria-current="page"]',
+                );
               const animation = node.animate(
                 [
-                  { opacity: 0, transform: `translateY(${travel}px)` },
-                  { opacity: 1, transform: "translateY(0px)" },
+                  {
+                    opacity: 0,
+                    transform: `translateY(${travel}px)`,
+                    ...(unfold ? { clipPath: "inset(0 0 100% 0)" } : {}),
+                  },
+                  {
+                    opacity: 1,
+                    transform: "translateY(0px)",
+                    ...(unfold ? { clipPath: "inset(0)" } : {}),
+                  },
                 ],
-                motionTiming,
+                folderChild
+                  ? {
+                      ...motionTiming,
+                      delay: motionTiming.duration * 0.1 * Math.min(folderIndex++, 5),
+                      fill: "backwards",
+                    }
+                  : motionTiming,
               );
               entering.set(node, { animation, travel });
               animation.addEventListener(

@@ -1,3 +1,4 @@
+import { animateSentBubble } from "../../lib/forkThreadMotion";
 import { copySnapshot as copySnapshotToClipboard } from "./copySnapshot";
 import { InlineAudioPreview } from "../files/InlineAudioPreview";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
@@ -1093,6 +1094,8 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
           folded && expanded && "w-full",
         )}
         data-user-message-bubble=""
+        data-sent-message-id={row.message.id}
+        ref={animateSentBubble}
       >
         {/* Outside the fold so a collapsed message still has a heading to navigate to. */}
         {mediaAboveText || filesAboveText ? null : (

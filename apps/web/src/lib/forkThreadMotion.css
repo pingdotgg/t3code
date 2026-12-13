@@ -1,4 +1,70 @@
+[data-fork-panels]:not([data-sidebar-drag-state]) [data-slot="sidebar"][data-side="left"] {
+  & > [data-slot="sidebar-gap"] {
+    transition-property: width;
+  }
+  & > [data-slot="sidebar-gap"],
+  & > [data-app-sidebar] {
+    transition-duration: calc(var(--thread-motion-duration) * 0.72);
+    transition-timing-function: cubic-bezier(0.18, 0.86, 0.25, 1);
+  }
+  &[data-state="collapsed"] > :is([data-slot="sidebar-gap"], [data-app-sidebar]) {
+    transition-duration: calc(var(--thread-motion-duration) * 0.5);
+  }
+}
+
+@keyframes fork-draft-in {
+  from {
+    opacity: 0.16;
+    translate: 0 14px;
+  }
+}
+
+@keyframes fork-done {
+  from {
+    opacity: 0.25;
+    scale: 0.65;
+  }
+  65% {
+    opacity: 1;
+    scale: 1.22;
+  }
+  to {
+    scale: 1;
+  }
+}
+
+[data-settings-motion] {
+  transition-property: opacity, scale, translate;
+  transition-duration: var(--thread-motion-duration);
+  transition-timing-function: cubic-bezier(0.18, 0.86, 0.25, 1);
+  &[data-starting-style],
+  &[data-ending-style] {
+    translate: 0 28px;
+  }
+  &[data-ending-style] {
+    transition-duration: calc(var(--thread-motion-duration) * 0.55);
+  }
+  & [data-settings-section] {
+    transition: background-color calc(var(--thread-motion-duration) * 0.6) ease-out;
+  }
+  & [data-slot="sidebar-menu-item"]:has(> [data-settings-section][aria-current="page"])::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: var(--radius-md);
+    background: var(--color-sidebar-row-selected);
+    pointer-events: none;
+    opacity: 0;
+  }
+}
+
 @media (prefers-reduced-motion: no-preference) {
+  [data-thread-motion] [data-draft-entrance] {
+    animation: fork-draft-in var(--thread-motion-duration) cubic-bezier(0.18, 0.86, 0.25, 1);
+  }
+  [data-thread-motion] [data-thread-status-icon="done"] {
+    animation: fork-done var(--thread-motion-duration) ease-out;
+  }
   [data-thread-motion] [data-thread-item] {
     & [data-sidebar-row] {
       transition-property: background-color, opacity;

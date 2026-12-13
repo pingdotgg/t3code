@@ -24,8 +24,12 @@ export function useThreadMotion() {
   return { value, setValue, duration, effective: value.enabled && !reduced ? duration : 0 };
 }
 
-export function useThreadEntrance(viewport: HTMLElement | null, key: string, ready: boolean) {
-  const { effective } = useThreadMotion();
+export function useThreadEntrance(
+  viewport: HTMLElement | null,
+  key: string,
+  ready: boolean,
+  effective: number,
+) {
   const opened = useRef<string | null>(null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Animate the visible DOM after the virtual list restores its scroll position.
@@ -61,4 +65,29 @@ export function useThreadEntrance(viewport: HTMLElement | null, key: string, rea
       for (const animation of animations) animation.cancel();
     };
   }, [effective, key, ready, viewport]);
+}
+
+// A virtualized row can mount again on scroll. Consume the local send once.
+let pendingSend: { id: string; at: number } | undefined;
+
+export function markLocalSend(id: string) {
+  pendingSend = { id, at: performance.now() };
+}
+
+export function animateSentBubble(node: HTMLElement | null) {
+  if (!node || !pendingSend || pendingSend.id !== node.dataset.sentMessageId) return;
+  const { at } = pendingSend;
+  pendingSend = undefined;
+  if (performance.now() - at > 2000 || !node.closest("[data-thread-motion]")) return;
+  const duration = parseFloat(getComputedStyle(node).getPropertyValue("--thread-motion-duration"));
+  if (!(duration > 0)) return;
+  const animation = node.animate(
+    [
+      { opacity: 0.38, translate: "-12px 48px", scale: 0.95 },
+      { opacity: 1, translate: "0 -2px", scale: 1, offset: 0.8 },
+      { opacity: 1, translate: "0 0", scale: 1 },
+    ],
+    { duration, easing: "cubic-bezier(.18,.86,.25,1)" },
+  );
+  return () => animation.cancel();
 }

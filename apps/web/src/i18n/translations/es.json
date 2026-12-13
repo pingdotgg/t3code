@@ -57,10 +57,10 @@
     ". En pruebas con Codex, las pausas pasaron de 7–8 segundos a unos 20 ms. Codex necesita compactación remota v2 y aplica los cambios en el siguiente turno."
   ],
   "59d4e2c2515ffd4f": "Animaciones de hilos",
-  "48ff2c2149229270": "En Chat, activa las animaciones de hilos y ajusta su duración independientemente de Apariencia.",
+  "d278c45685ff2d0d": "En Chat, activa las animaciones de hilos para la barra lateral, los ajustes y las conversaciones. Un solo control regula las tres.",
   "8b778f9ac61acc9b": "Duración de las animaciones de hilos",
-  "a38f9bc388f72e7d": "Anima los hilos al pasar el cursor por la barra lateral y muestra los mensajes en secuencia al abrir un hilo. Desactivado por defecto.",
-  "28843aa7487cf92b": "Usa el ajuste de Apariencia. Mueve el control para cambiar la duración solo en los hilos. Cero desactiva las animaciones.",
+  "c323a7fa56b5cee2": "Anima los hilos, la barra lateral, los ajustes, el envío de mensajes y la finalización de tareas del agente. Desactivado por defecto.",
+  "515660df2b1344e5": "Usa el ajuste de Apariencia. Mueve el control para cambiar la duración de estas animaciones. Cero las desactiva.",
   "e5250fd67bb516ef": "Duración personalizada. Restablece el valor para usar el de Apariencia.",
   "5d32a2f2dc3fa825": "Usar valor predeterminado",
   "9166fb07e13f1ba7": "Cuando vuelvas",

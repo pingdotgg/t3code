@@ -672,7 +672,11 @@ const TOP_STATUS_ICONS = {
 function TopStatusIcon(props: { icon: keyof typeof TOP_STATUS_ICONS; className: string }) {
   const Icon = TOP_STATUS_ICONS[props.icon];
   return (
-    <Icon aria-hidden data-thread-status-icon="" className={cn("shrink-0", props.className)} />
+    <Icon
+      aria-hidden
+      data-thread-status-icon={props.icon}
+      className={cn("shrink-0", props.className)}
+    />
   );
 }
 

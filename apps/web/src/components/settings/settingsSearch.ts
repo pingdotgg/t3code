@@ -460,7 +460,9 @@ const SETTINGS_SEARCH_ITEMS = [
     id: "fork-thread-motion",
     title: msg("Thread animations"),
     to: "/settings/fork",
-    searchTerms: ["sidebar hover stagger motion chat thread switching"],
+    searchTerms: [
+      "sidebar hover stagger motion chat thread switching settings categories send completion project folder",
+    ],
   },
   {
     id: "fork-thread-duration",

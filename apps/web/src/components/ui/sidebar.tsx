@@ -415,6 +415,7 @@ function resolveSidebarResizable({
 }
 
 function Sidebar({
+  motionDuration,
   side = "left",
   variant = "sidebar",
   collapsible = "offcanvas",
@@ -423,6 +424,7 @@ function Sidebar({
   children,
   ...props
 }: React.ComponentProps<"div"> & {
+  motionDuration?: number | undefined;
   side?: "left" | "right";
   variant?: "sidebar" | "floating" | "inset";
   collapsible?: "offcanvas" | "icon" | "none";
@@ -479,7 +481,11 @@ function Sidebar({
           {/* Children stay mounted while closed so their window shortcuts, like thread jumps, keep working. */}
           <SheetPopup
             keepMounted
-            {...(panelAnimationsActive ? {} : { transitionDurationMs: 0 })}
+            {...(motionDuration !== undefined
+              ? { transitionDurationMs: motionDuration }
+              : panelAnimationsActive
+                ? {}
+                : { transitionDurationMs: 0 })}
             className={cn(
               "w-(--sidebar-width) max-w-none bg-sidebar surface-grain p-0 text-sidebar-foreground",
               className,

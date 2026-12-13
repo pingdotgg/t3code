@@ -36,7 +36,7 @@ const FORK_FEATURES = [
   {
     title: msg("Thread animations"),
     description: msg(
-      "In Chat, enable thread animations and adjust their duration independently of Appearance.",
+      "In Chat, turn on Thread animations for the sidebar, Settings and conversations. One slider controls all three.",
     ),
   },
   {

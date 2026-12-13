@@ -57,10 +57,10 @@
     ". Nos testes com o Codex, as pausas caíram de 7–8 segundos para cerca de 20 ms. O Codex requer compactação remota v2 e aplica as alterações no próximo turno."
   ],
   "59d4e2c2515ffd4f": "Animações de conversas",
-  "48ff2c2149229270": "Em Chat, ative as animações de conversas e ajuste a duração independentemente de Aparência.",
+  "d278c45685ff2d0d": "Em Chat, ative as animações de conversas para a barra lateral, as configurações e as conversas. Um único controle ajusta as três.",
   "8b778f9ac61acc9b": "Duração das animações de conversas",
-  "a38f9bc388f72e7d": "Anima as conversas ao passar o cursor na barra lateral e mostra as mensagens em sequência ao abrir uma conversa. Desativado por padrão.",
-  "28843aa7487cf92b": "Segue a configuração de Aparência. Mova o controle para ajustar só as conversas. Zero desativa as animações.",
+  "c323a7fa56b5cee2": "Anima as conversas, a barra lateral, as configurações, o envio de mensagens e a conclusão das tarefas do agente. Desativado por padrão.",
+  "515660df2b1344e5": "Segue a configuração de Aparência. Mova o controle para ajustar a duração dessas animações. Zero as desativa.",
   "e5250fd67bb516ef": "Duração personalizada. Redefina para seguir a configuração de Aparência.",
   "5d32a2f2dc3fa825": "Usar padrão",
   "9166fb07e13f1ba7": "Quando você voltar",
