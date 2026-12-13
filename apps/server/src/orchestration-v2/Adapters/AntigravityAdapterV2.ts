@@ -339,6 +339,9 @@ export function makeAntigravityAcpAdapterFlavor(
     restartRuntimeAfterInterrupt: true,
     // `agy acp` reads a prompt sent mid-turn as a steer; cancel-and-restart killed its subagents.
     steersWithPrompt: antigravitySteersWithPrompt,
+    isPromptBlockedByPendingRequest: (error) =>
+      error._tag === "AcpRequestError" &&
+      error.errorMessage.includes("waiting for a permission or question answer"),
     promptSteerBoundary: createAntigravityPromptSteerBoundary,
     ...(options.onSessionEvent === undefined ? {} : { onSessionEvent: options.onSessionEvent }),
     applyModelSelection: Effect.fn("AntigravityAdapterV2.applyModelSelection")(function* ({

@@ -5,6 +5,37 @@ import { Provider, Story, Thread } from "../Story.ts";
 describe("Spec: Delegated Completion Delivery", () => {
   const story = Story.make({ name: "delegated-completion" });
 
+  it.effect("answers a live question while a delegated result waits to reach the same turn", () => {
+    const parent = Thread.ref("waiting-parent");
+    const child = Thread.ref("reviewer");
+    return story(
+      Story.runningTurn(parent, "delegate a review"),
+      Story.when(Thread.delegate(parent, "review diff", { as: child, completionWake: "always" })),
+      Story.turnStarts(child, /review diff/),
+      Story.emit(Provider.userInputRequest(parent, { id: "branch" })),
+      Story.emit(Provider.assistantMessage(child, "Review complete")),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.call(Provider.steerTurn, { threadId: parent, text: /Review complete/ }),
+
+      // The title change must wait for the steer, but the answer unblocks it.
+      Story.when(Thread.updateMetadata(parent, { title: "Review" })),
+      Story.when(Thread.respond(parent, "branch", { answers: { branch: "dev" } })),
+      Story.call(Provider.respondToRuntimeRequest, {
+        threadId: parent,
+        answers: { branch: "dev" },
+      }),
+      Story.succeed(Provider.respondToRuntimeRequest),
+      Story.succeed(Provider.steerTurn),
+      Story.call(Provider.applyThreadTitle, { threadId: parent, title: "Review" }),
+      Story.succeed(Provider.applyThreadTitle),
+      Story.projection(parent, (p) => {
+        assert.equal(p.subagents[0]?.completionDelivery?.state, "delivered");
+      }),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.runs(parent, ["completed"]),
+    );
+  });
+
   it.effect(
     "wakes an idle parent when an async delegated child finishes and marks delivery delivered",
     () => {

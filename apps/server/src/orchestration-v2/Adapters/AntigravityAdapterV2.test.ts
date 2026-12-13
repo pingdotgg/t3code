@@ -2053,6 +2053,7 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
   type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
   let sessionUpdate: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
   let requestPermission: Parameters<RuntimeService["handleRequestPermission"]>[0] | undefined;
+  let onOutgoingResponse: AntigravityAdapterV2RuntimeInput["onOutgoingResponse"];
   const send = (update: EffectAcpSchema.SessionUpdate) =>
     sessionUpdate === undefined
       ? Effect.die("the adapter must handle session updates")
@@ -2064,6 +2065,8 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
     rawInput: { CommandLine: "node fetch_throughput.mjs", ...commandInput },
   } as const;
   let cancels = 0;
+  const cancelled = yield* Deferred.make<void>();
+  let runtimeStarts = 0;
   const prompts: Array<{
     readonly prompt: ReadonlyArray<EffectAcpSchema.ContentBlock>;
     readonly released: Deferred.Deferred<void> | undefined;
@@ -2087,6 +2090,8 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
     continuationRequests: { offer: (request) => Effect.sync(() => void offers.push(request)) },
     makeRuntime: (input) => {
       terminate = input.onTermination;
+      runtimeStarts += 1;
+      onOutgoingResponse = input.onOutgoingResponse;
       return makeAntigravityAcpRuntime({
         ...input,
         childProcessSpawner,
@@ -2103,8 +2108,9 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
         Effect.provideService(SecureRandom.SecureRandom, crypto),
         Effect.map((runtime): RuntimeService => ({
           ...runtime,
-          cancel: Effect.sync(() => {
+          cancel: Effect.gen(function* () {
             cancels += 1;
+            yield* Deferred.succeed(cancelled, undefined);
           }),
           handleSessionUpdate: (handler) =>
             Effect.sync(() => {
@@ -2125,15 +2131,15 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
                 yield* Deferred.succeed(promptOptions.dispatched, undefined);
               }
               if (prompts.length > 1) {
-                yield* Deferred.succeed(steered, undefined);
-                if (options?.onSteerPrompt !== undefined) {
-                  const handled = yield* options.onSteerPrompt({
+                const handled = yield* (
+                  options?.onSteerPrompt?.({
                     attempt: prompts.length - 1,
                     prompt: payload.prompt,
                     send,
-                  });
-                  if (handled !== undefined) return handled;
-                }
+                  }) ?? Effect.undefined
+                );
+                yield* Deferred.succeed(steered, undefined);
+                if (handled !== undefined) return handled;
                 yield* Deferred.await(releaseSteer);
                 return { stopReason: "end_turn" as const };
               }
@@ -2359,6 +2365,10 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
       requestPermission === undefined
         ? Effect.die("the adapter must handle permission requests")
         : requestPermission(...args),
+    flushResponse: (id: string) =>
+      onOutgoingResponse?.(id) ?? Effect.die("Missing ACP response callback"),
+    cancelled: Deferred.await(cancelled),
+    runtimeStarts: () => runtimeStarts,
     cancels: () => cancels,
     prompts,
     releaseSteer: Deferred.succeed(releaseSteer, undefined),
@@ -3185,6 +3195,146 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         ),
       ).pipe(Layer.provideMerge(layerSession));
     })();
+
+    const blockedPrompt = Effect.fail(
+      new EffectAcpErrors.AcpRequestError({
+        code: -32603,
+        method: "session/prompt",
+        errorMessage: "The running prompt is waiting for a permission or question answer",
+      }),
+    );
+
+    it.effect(
+      "sends a delegated result in the same turn once the question answer reaches agy",
+      () =>
+        Effect.gen(function* () {
+          const opened = yield* openSessionWithRunningCommand(
+            {},
+            undefined,
+            { agentVersion: "1.5.29", holdsFirstPrompt: true },
+            {
+              initialToolCalls: [],
+              skipInitialReply: true,
+              onSteerPrompt: ({ attempt }) => (attempt === 1 ? blockedPrompt : Effect.undefined),
+            },
+          );
+          const { session, startTurn, until, threadId, providerThread } = opened;
+          yield* startTurn(1, false);
+          const question = yield* opened
+            .requestPermission(
+              {
+                ...permissionRequest("interaction_1", [
+                  { optionId: "main", name: "main", kind: "allow_once" },
+                  { optionId: "dev", name: "dev", kind: "allow_once" },
+                ]),
+                sessionId: "mock-session-1",
+              },
+              { requestId: "question-1", method: "session/request_permission" },
+            )
+            .pipe(Effect.forkScoped);
+          const events = yield* until((event) => event.type === "runtime_request.updated");
+          const request = events.at(-1);
+          if (
+            request?.type !== "runtime_request.updated" ||
+            request.runtimeRequest.providerTurnId === null
+          ) {
+            return assert.fail("Expected a question on the active turn");
+          }
+          const steerId = MessageId.make("delegated-result");
+          const steer = yield* session
+            .steerTurn({
+              threadId,
+              providerThread,
+              providerTurnId: request.runtimeRequest.providerTurnId,
+              runId: RunId.make("run-antigravity-wake-1"),
+              message: {
+                ...makeSteerMessage(steerId, "The delegated task finished"),
+                createdBy: "agent",
+                creationSource: "server",
+              },
+            })
+            .pipe(Effect.forkScoped);
+          const waiting = yield* until((event) => event.type === "steer.updated");
+          assert.deepEqual(steerEvents(waiting), [[steerId, "pending", false]]);
+          assert.lengthOf(opened.prompts, 1, "the question is still open");
+          const answer = yield* session
+            .respondToRuntimeRequest({
+              requestId: request.runtimeRequest.id,
+              answers: { interaction_1: "dev" },
+            })
+            .pipe(Effect.forkScoped);
+          assert.deepEqual(yield* Fiber.join(question), {
+            outcome: { outcome: "selected", optionId: "dev" },
+          });
+          assert.lengthOf(opened.prompts, 1, "the transport has not sent the answer yet");
+          yield* opened.flushResponse("question-1");
+          yield* Fiber.join(answer);
+          yield* Fiber.join(steer);
+          yield* TestClock.adjust("1 second");
+          assert.lengthOf(opened.prompts, 3);
+          assert.deepEqual(opened.prompts.at(-1)?.prompt, [
+            { type: "text", text: "The delegated task finished" },
+          ]);
+          yield* opened.releaseSteer;
+          const rest = yield* opened.throughTerminal;
+          const terminal = rest.at(-1);
+          assert.equal(terminal?.type === "turn.terminal" && terminal.status, "completed");
+          assert.deepEqual(steerEvents(rest), [[steerId, "completed", false]]);
+          assert.equal(opened.cancels(), 0);
+        }).pipe(Effect.provide(layerSession)),
+    );
+
+    it.effect("replaces agy after a persistent refusal leaves the original prompt open", () =>
+      Effect.gen(function* () {
+        let refuse = true;
+        const opened = yield* openSessionWithRunningCommand(
+          {},
+          undefined,
+          { agentVersion: "1.5.29", holdsFirstPrompt: true },
+          {
+            skipInitialReply: true,
+            onSteerPrompt: () => (refuse ? blockedPrompt : Effect.undefined),
+          },
+        );
+        yield* opened.startTurn(1, false);
+        const started = yield* opened.until(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId === opened.command.toolCallId,
+        );
+        const turn = started.find((event) => event.type === "provider_turn.updated");
+        if (turn === undefined) return assert.fail("Expected an active turn");
+        const steerId = MessageId.make("blocked-result");
+        yield* opened.session.steerTurn({
+          threadId: opened.threadId,
+          runId: RunId.make("run-antigravity-wake-1"),
+          providerThread: opened.providerThread,
+          providerTurnId: turn.providerTurn.id,
+          message: makeSteerMessage(steerId, "Check the result"),
+        });
+        yield* TestClock.adjust("2 seconds");
+        const failed = yield* opened.throughTerminal;
+        const terminal = failed.at(-1);
+        assert.equal(terminal?.type === "turn.terminal" && terminal.status, "failed");
+        assert.deepEqual(steerEvents(failed), [[steerId, "pending", false]]);
+        assert.isTrue(
+          failed.some(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.nativeItemRef?.nativeId === opened.command.toolCallId &&
+              event.turnItem.status === "failed",
+          ),
+        );
+        yield* opened.cancelled;
+        assert.equal(opened.cancels(), 1);
+        refuse = false;
+        yield* opened.startTurn(2, false);
+        yield* opened.releaseSteer;
+        const next = (yield* opened.throughTerminal).at(-1);
+        assert.equal(next?.type === "turn.terminal" && next.status, "completed");
+        assert.equal(opened.runtimeStarts(), 2);
+      }).pipe(Effect.provide(layerSession)),
+    );
 
     it.effect(
       "orders a mid-reasoning steer after the first final reply in persisted projections",
