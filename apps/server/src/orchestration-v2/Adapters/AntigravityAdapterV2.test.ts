@@ -26,6 +26,7 @@ import {
   acpTransportError,
   defaultAcpInitializeResult,
   makeFakeAcpRuntime,
+  type FakeAcpRuntimeAttachment,
   type FakeAcpRuntimeController,
   type FakeAcpRuntimeOptions,
 } from "@t3tools/provider-acp/testing";
@@ -73,7 +74,6 @@ import * as ProviderEventIngestor from "../ProviderEventIngestor.ts";
 import * as ThreadCommandExecutor from "../ThreadCommandExecutor.ts";
 import {
   type AntigravityAdapterV2Options,
-  type AntigravityAdapterV2RuntimeInput,
   makeAntigravityAcpAdapterFlavor,
   makeAntigravityAdapterV2,
 } from "./AntigravityAdapterV2.ts";
@@ -376,7 +376,7 @@ interface OpenAgyOptions {
   readonly ensureThread?: boolean;
   readonly runtime?:
     | FakeAcpRuntimeOptions
-    | ((index: number, input: AntigravityAdapterV2RuntimeInput) => FakeAcpRuntimeOptions);
+    | ((index: number, input: FakeAcpRuntimeAttachment) => FakeAcpRuntimeOptions);
 }
 
 const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOptions = {}) {
@@ -2764,23 +2764,6 @@ describe("AntigravityAdapterV2 session system prompt", () => {
         assert.include(sent, "<pull_request_linking>");
         assert.isUndefined(agy.controller().attachedInput().sessionMeta?.(agyInit("1.5.1")));
       }).pipe(Effect.provide(layerSession)),
-  );
-});
-
-describe("AntigravityAdapterV2 eager MCP servers", () => {
-  it.effect("passes eagerMcpServers for t3-code to the runtime", () =>
-    Effect.gen(function* () {
-      let eagerMcpServers: ReadonlyArray<string> | undefined;
-      const agy = yield* openAgyHarness({
-        agentVersion: "1.5.26",
-        runtime: (_index, runtimeInput) => {
-          eagerMcpServers = runtimeInput.eagerMcpServers;
-          return {};
-        },
-      });
-      yield* agy.thread.turn("check eager MCP wiring");
-      assert.deepEqual(eagerMcpServers, ["t3-code"]);
-    }).pipe(Effect.provide(layerSession)),
   );
 });
 
