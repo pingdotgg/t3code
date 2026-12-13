@@ -96,7 +96,8 @@ export function VoiceLevelLine(props: {
       const drawn = prefersReducedMotion ? bars : bars + 1;
       for (let age = 0; age < drawn; age++) {
         const sample = history[history.length - 1 - age] ?? 0;
-        const x = (bars - 1 - age) * BAR_PITCH + offset;
+        // Whole device pixels: a 2px bar straddling two pixels dims and blurs, which shimmers as it slides.
+        const x = Math.round(((bars - 1 - age) * BAR_PITCH + offset) * scale) / scale;
         const level = prefersReducedMotion ? 0.4 : lift(sample);
         const barHeight = Math.max(MIN_BAR_HEIGHT, level * height);
         const position = bars > 1 ? Math.min(1, Math.max(0, x / span)) : 1;
@@ -121,7 +122,10 @@ export function VoiceLevelLine(props: {
       state.drawnAt = time;
       state.frame = draw(time) ? 0 : view.requestAnimationFrame(tick);
     };
-    tick(now);
+    // Later draws wait for a frame to keep the display's rhythm; the first is immediate so a
+    // remounted row never shows empty.
+    if (Number.isFinite(state.drawnAt)) state.frame = view.requestAnimationFrame(tick);
+    else tick(now);
     return () => {
       view.cancelAnimationFrame(state.frame);
       state.frame = 0;
