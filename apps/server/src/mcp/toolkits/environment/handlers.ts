@@ -1,5 +1,6 @@
 import {
   AuthSettingsWriteScope,
+  BackgroundActivityOverrides,
   ClientServerSettingsPatch,
   DEFAULT_SERVER_SETTINGS,
   globalIdleCompaction,
@@ -18,6 +19,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as SchemaTransformation from "effect/SchemaTransformation";
 import * as Struct from "effect/Struct";
 import * as Environment from "../../../environment/ServerEnvironment.ts";
 import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
@@ -39,9 +41,32 @@ import {
 } from "./settingsFields.ts";
 import { EnvironmentToolkit } from "./tools.ts";
 
-const AgentSettingsPatch = Schema.Struct(
-  Struct.pick(ClientServerSettingsPatch.fields, AGENT_WRITABLE_SETTING_KEYS),
-);
+// Agents only: Settings still takes any interval. Zero turns fetching or health checks off.
+const intervalAtLeast = (minimumMillis: number, zeroTurnsOff: boolean) => {
+  const atLeast = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(minimumMillis));
+  return (zeroTurnsOff ? Schema.Union([Schema.Literal(0), atLeast]) : atLeast).pipe(
+    Schema.decodeTo(Schema.Duration, SchemaTransformation.durationFromMillis),
+  );
+};
+const backgroundActivity = ClientServerSettingsPatch.fields.backgroundActivity.schema;
+const agentPatchFields = {
+  ...Struct.pick(ClientServerSettingsPatch.fields, AGENT_WRITABLE_SETTING_KEYS),
+  backgroundActivity: Schema.optionalKey(
+    backgroundActivity.mapFields((fields) => ({
+      ...fields,
+      overrides: Schema.optionalKey(
+        BackgroundActivityOverrides.mapFields((overrides) => ({
+          ...overrides,
+          automaticGitFetchInterval: Schema.optionalKey(intervalAtLeast(5_000, true)),
+          providerHealthRefreshInterval: Schema.optionalKey(intervalAtLeast(30_000, true)),
+          hostPowerMonitorActiveInterval: Schema.optionalKey(intervalAtLeast(5_000, false)),
+          hostPowerMonitorIdleInterval: Schema.optionalKey(intervalAtLeast(5_000, false)),
+        })),
+      ),
+    })),
+  ),
+};
+const AgentSettingsPatch = Schema.Struct(agentPatchFields);
 // The JSON codec, as `advertisedSchemaOf` describes it to the agent.
 const decodeAgentPatch = Schema.decodeUnknownEffect(Schema.toCodecJson(AgentSettingsPatch));
 const encodeSettings = Schema.encodeEffect(ServerSettings);
@@ -398,7 +423,7 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
           ? {}
           : {
               schema: advertisedSchemaOf(
-                Schema.Struct(Struct.pick(ClientServerSettingsPatch.fields, writable)),
+                Schema.Struct(Struct.pick(agentPatchFields, writable)),
               ) as Schema.Json,
             }),
       };

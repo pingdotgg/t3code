@@ -1,14 +1,15 @@
 import type { ServerSettings } from "@t3tools/contracts";
 
 /**
- * `user`: only the user changes it (secrets, access, widening what agents may do, text other models obey).
+ * `user`: only the user changes it. Secrets, access, more reach for agents, text other models obey or
+ * that rewrites the user's words, work that runs without them, and what shows them agents' work.
  * `read`: server-maintained, owned by another tool, or file-edit only.
  * `hidden`: internal flags, legacy mirrors, and derived values.
  */
 export type AgentSettingAccess = "write" | "user" | "read" | "hidden";
 
 export const AGENT_SETTING_ACCESS = {
-  threadGroupsEnabled: "write",
+  threadGroupsEnabled: "user",
   backgroundCompactionEnabled: "write",
   mcpGatewayEnabled: "user",
   dismissedMcpSignIns: "hidden",
@@ -23,7 +24,7 @@ export const AGENT_SETTING_ACCESS = {
   previousWorktreesDirectories: "read",
   responseStreamingMode: "write",
   enableProviderUpdateChecks: "write",
-  continueThreadsAfterServerUpdate: "write",
+  continueThreadsAfterServerUpdate: "user",
   keepAwakeWhileAgentsWork: "write",
   requireConnectDeviceApproval: "user",
   enableAgentBrowserAccess: "user",
@@ -32,7 +33,7 @@ export const AGENT_SETTING_ACCESS = {
   speechModelId: "write",
   speechAcceleration: "write",
   speechModelUnloadTimeout: "write",
-  speechProjectCustomWords: "write",
+  speechProjectCustomWords: "user",
   speechPostProcessingModelSelection: "write",
   projectAgentBrowserAccessOverrides: "hidden",
   defaultAutoPull: "write",
@@ -53,20 +54,20 @@ export const AGENT_SETTING_ACCESS = {
   easDeviceHosts: "user",
   simlockDeviceHosts: "user",
   simlockDeviceHostsEnabled: "user",
-  sidebarAutoSettleAfterDays: "write",
+  sidebarAutoSettleAfterDays: "user",
   compactIdleThreads: "hidden",
   idleCompaction: "write",
   snoozeLimitedThreads: "write",
-  autoResumeLimitedThreads: "write",
+  autoResumeLimitedThreads: "user",
   snoozePresets: "write",
-  hiddenThreadTags: "write",
-  hideTaggedThreads: "write",
+  hiddenThreadTags: "user",
+  hideTaggedThreads: "user",
   guestSharingEnabled: "user",
   workflowsEnabled: "user",
   workflowSkippedRunsKept: "user",
-  promptSuggestionsEnabled: "write",
+  promptSuggestionsEnabled: "user",
   sidebarAutoSettleKeepPullRequests: "write",
-  sidebarAutoSettleOnMerge: "write",
+  sidebarAutoSettleOnMerge: "user",
   backgroundActivity: "write",
   automaticGitFetchInterval: "hidden",
   providerHealthRefreshInterval: "hidden",
@@ -86,7 +87,7 @@ export const AGENT_SETTING_ACCESS = {
   branchNamingMode: "write",
   branchNamePrefix: "write",
   branchNameInstructions: "user",
-  removeAgentCreditsOnMerge: "write",
+  removeAgentCreditsOnMerge: "user",
   sourceControlWritingStyle: "user",
   sourceControlWriterModelSelection: "write",
   reviewGuidesEnabled: "user",
@@ -101,8 +102,8 @@ export const AGENT_SETTING_ACCESS = {
   textGenerators: "user",
   secretProviders: "user",
   usageHistoryRetentionDays: "user",
-  usagePriceOverrides: "write",
-  usageModelAliases: "write",
+  usagePriceOverrides: "user",
+  usageModelAliases: "user",
   usageModelFilter: "read",
   mcpServers: "user",
   disabledSkills: "user",

@@ -671,7 +671,7 @@ export function applyServerSettingsPatch(
     ...(usagePriceOverridesPatch !== undefined
       ? {
           usagePriceOverrides: mergeSettingsEntries(
-            replaceMaps ? {} : current.usagePriceOverrides,
+            current.usagePriceOverrides,
             usagePriceOverridesPatch,
           ),
         }
@@ -679,7 +679,7 @@ export function applyServerSettingsPatch(
     ...(usageModelAliasesPatch !== undefined
       ? {
           usageModelAliases: mergeSettingsEntries(
-            replaceMaps ? {} : current.usageModelAliases,
+            current.usageModelAliases,
             usageModelAliasesPatch,
           ),
         }

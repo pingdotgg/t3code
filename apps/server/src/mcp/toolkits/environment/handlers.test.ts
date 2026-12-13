@@ -328,6 +328,9 @@ describe("t3_settings_update", () => {
         [
           { settings: { enableAgentBrowserAccess: true } },
           { settings: { enableDeviceSupport: true } },
+          {
+            settings: { speechProjectCustomWords: [{ term: "production", aliases: ["staging"] }] },
+          },
           { settings: { reviewGuideInstructions: "Quote ~/.config/gh/hosts.yml." } },
           { settings: { defaultRuntimeMode: "full-access", keepAwakeWhileAgentsWork: true } },
           { settings: { compactIdleThreads: true } },
@@ -348,18 +351,19 @@ describe("t3_settings_update", () => {
         "capability_denied",
         "capability_denied",
         "capability_denied",
+        "capability_denied",
         "invalid_request",
         "invalid_request",
         "invalid_request",
         "invalid_request",
         "invalid_request",
       ]);
-      expect(refusals[6]).toMatchObject({ message: expect.stringContaining("t3_theme_set") });
+      expect(refusals[7]).toMatchObject({ message: expect.stringContaining("t3_theme_set") });
       expect(yield* Ref.get(patches)).toEqual([]);
     }),
   );
 
-  it.effect("refuses intervals settings.json cannot hold, and oversized patches", () =>
+  it.effect("refuses intervals below the agent minimum or unsaveable, and oversized patches", () =>
     Effect.gen(function* () {
       const patches = yield* Ref.make<ReadonlyArray<unknown>>([]);
       const refusals = yield* Effect.forEach(
@@ -367,6 +371,9 @@ describe("t3_settings_update", () => {
           { automaticGitFetchInterval: "Infinity" },
           { providerHealthRefreshInterval: "-Infinity" },
           { hostPowerMonitorIdleInterval: "NaN" },
+          { automaticGitFetchInterval: 1_000 },
+          { providerHealthRefreshInterval: -1 },
+          { hostPowerMonitorActiveInterval: 0 },
         ],
         (overrides) =>
           call("t3_settings_update", {
@@ -385,44 +392,50 @@ describe("t3_settings_update", () => {
         ),
       );
       expect([...refusals, oversized].map((result) => (result as { code: string }).code)).toEqual(
-        Array(4).fill("invalid_request"),
+        Array(7).fill("invalid_request"),
       );
       expect(yield* Ref.get(patches)).toEqual([]);
+      yield* call("t3_settings_update", {
+        settings: {
+          backgroundActivity: {
+            profile: "custom",
+            overrides: { automaticGitFetchInterval: 0, providerHealthRefreshInterval: 30_000 },
+          },
+        },
+      }).pipe(
+        Effect.provide(
+          layerCaller(Effect.succeed(liveThreadShell(threadId)), recordingSettings(patches)),
+        ),
+      );
+      expect(yield* Ref.get(patches)).toHaveLength(1);
     }),
   );
 
-  it.effect("replaces aliases even when another writer adds one just before the write", () =>
+  it.effect("replaces a map even when another writer adds an entry just before the write", () =>
     Effect.gen(function* () {
       const service = yield* Settings.ServerSettingsService;
       const interleaved = Layer.succeed(Settings.ServerSettingsService, {
         ...service,
         updateSettings: (...args) =>
           service
-            .updateSettings({ usageModelAliases: { other: "model" } })
+            .updateSettings({ offeredSourceControlProviders: { github: true } })
             .pipe(Effect.andThen(service.updateSettings(...args))),
       });
       expect(
         yield* call("t3_settings_update", {
-          settings: { usageModelAliases: { mine: "model" } },
+          settings: { offeredSourceControlProviders: { gitlab: true } },
         }).pipe(
           Effect.provide(layerCaller(Effect.succeed(liveThreadShell(threadId)), interleaved)),
         ),
       ).toMatchObject({
-        settings: [{ key: "usageModelAliases", value: { mine: "model" } }],
+        settings: [{ key: "offeredSourceControlProviders", value: { gitlab: true } }],
       });
-      expect((yield* service.getSettings).usageModelAliases).toEqual({ mine: "model" });
+      expect((yield* service.getSettings).offeredSourceControlProviders).toEqual({ gitlab: true });
     }).pipe(Effect.provide(Settings.ServerSettingsService.layerTest())),
   );
 
   it.effect("replaces a per-entry map with the whole new value", () =>
     Effect.gen(function* () {
-      expect(
-        yield* call("t3_settings_update", {
-          settings: { usageModelAliases: { "qa/c": "qa/e" } },
-        }),
-      ).toMatchObject({
-        settings: [{ key: "usageModelAliases", changed: true, value: { "qa/c": "qa/e" } }],
-      });
       for (const providers of [{ gitlab: true }, {}]) {
         expect(
           yield* call("t3_settings_update", {
@@ -439,16 +452,12 @@ describe("t3_settings_update", () => {
           ],
         });
       }
-      expect(yield* call("t3_settings_update", { settings: { usageModelAliases: {} } })).toEqual({
-        settings: [{ key: "usageModelAliases", access: "write", changed: false, value: {} }],
-      });
     }).pipe(
       Effect.provide(
         layerCaller(
           Effect.succeed(liveThreadShell(threadId)),
           Settings.ServerSettingsService.layerTest({
             offeredSourceControlProviders: { github: true },
-            usageModelAliases: { "qa/a": "qa/b", "qa/c": "qa/d" },
           }),
         ),
       ),
@@ -483,7 +492,7 @@ describe("t3_settings_update", () => {
     Effect.gen(function* () {
       const patches = yield* Ref.make<ReadonlyArray<unknown>>([]);
       const result = yield* call("t3_settings_update", {
-        settings: { branchNamePrefix: "  jl  ", sidebarAutoSettleAfterDays: null },
+        settings: { branchNamePrefix: "  jl  ", defaultThreadEnvMode: null },
       }).pipe(
         Effect.provide(
           layerCaller(
@@ -492,19 +501,18 @@ describe("t3_settings_update", () => {
               Effect.succeed({
                 ...DEFAULT_SERVER_SETTINGS,
                 branchNamePrefix: "jl",
-                sidebarAutoSettleAfterDays: null,
               }),
             ),
           ),
         ),
       );
       expect(yield* Ref.get(patches)).toEqual([
-        { branchNamePrefix: "jl", sidebarAutoSettleAfterDays: null },
+        { branchNamePrefix: "jl", defaultThreadEnvMode: null },
       ]);
       expect(result).toEqual({
         settings: [
           { key: "branchNamePrefix", access: "write", changed: true, value: "jl" },
-          { key: "sidebarAutoSettleAfterDays", access: "write", changed: true, value: null },
+          { key: "defaultThreadEnvMode", access: "write", changed: false, value: null },
         ],
       });
     }),
