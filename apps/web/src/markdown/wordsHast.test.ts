@@ -418,6 +418,9 @@ describe("wordsHast", () => {
     expect(dir("$x$")).toBe("ltr");
     expect(dir("- المتغيرات: $a$، $b$، $c$\n- القيم: $x$، $y$، $z$")).toBe("rtl");
     expect(dir("> الصيغة:\n>\n> $$\\text{total cost} = \\text{base price}$$")).toBe("ltr");
+    expect(dir("١٠ - ٣ = ٧؟")).toBeUndefined();
+    expect(dir("، ؛ ؟")).toBeUndefined();
+    expect(dir("10 - 3 = 7؟")).toBeUndefined();
   });
 
   it("keeps control bytes, blank lines, unclosed blocks, shell vars, and table dollars intact in math", () => {

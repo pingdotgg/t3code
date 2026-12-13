@@ -37,6 +37,9 @@ const BLOCK_TAGS = new Set([
 const isLtrIsland = (node: HastNode) =>
   node.tagName === "code" || node.properties?.dataMarkdownMath === "inline";
 
+const hasMarkdownMath = (node: HastNode): boolean =>
+  node.properties?.dataMarkdownMath !== undefined || (node.children ?? []).some(hasMarkdownMath);
+
 function proseText(node: HastNode): string {
   if (node.type === "text") return node.value ?? "";
   if (isLtrIsland(node)) return " ";
@@ -73,7 +76,10 @@ function blockTextDirections(tree: HastNode) {
     const authored = block.properties?.dir;
     if (typeof authored === "string" && /^(?:ltr|rtl)$/i.test(authored)) continue;
     const script = scriptOf(block);
-    const dir = script === "rtl" ? (textDirection(proseText(block)) ?? script) : script;
+    const dir =
+      script === "rtl"
+        ? (textDirection(proseText(block)) ?? (hasMarkdownMath(block) ? script : undefined))
+        : script;
     if (dir) block.properties = { ...block.properties, dir };
   }
 }
