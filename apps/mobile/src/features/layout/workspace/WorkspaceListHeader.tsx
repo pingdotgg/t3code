@@ -1,8 +1,12 @@
+import { useNavigation } from "@react-navigation/native";
 import { useGT, useMessages } from "gt-react-native";
 import { useRef } from "react";
 import type { SearchBarCommands } from "react-native-screens";
 
+import { useControlTheme } from "../../../components/ui/useControlTheme";
 import { NativeStackScreenOptions } from "../../../native/StackHeader";
+import { useWorkspaceConnectionState } from "../../../state/workspace";
+import { useFleetUpdateIndicator } from "../../updates/fleetUpdateStore";
 import { useHardwareKeyboardCommand } from "../../keyboard/hardwareKeyboardCommands";
 import { getConnectionAwareBrandHeaderOptions } from "./brand-header-options";
 import { createWorkspaceListHeaderItems } from "./workspace-list-header-items";
@@ -23,6 +27,10 @@ function SidebarColumnHeader(
 ) {
   const gt = useGT();
   const m = useMessages();
+  const navigation = useNavigation();
+  const { colors } = useControlTheme();
+  const connectionState = useWorkspaceConnectionState();
+  const updateIndicator = useFleetUpdateIndicator();
   const { search, sidebar } = props;
   const searchBarRef = useRef<SearchBarCommands>(null);
   const searchHistory = useThreadSearchHistory(
@@ -65,6 +73,25 @@ function SidebarColumnHeader(
           : []),
       ],
     },
+    ...(connectionState.hasConnections
+      ? {
+          fleetUpdate: {
+            accessibilityLabel:
+              updateIndicator === "running"
+                ? gt`Updating fleet`
+                : updateIndicator === "failed"
+                  ? gt`Fleet update failed`
+                  : gt`Update fleet`,
+            tintColor:
+              updateIndicator === "running"
+                ? colors["--color-primary-text"]
+                : updateIndicator === "failed"
+                  ? colors["--color-danger-foreground"]
+                  : undefined,
+            onPress: () => navigation.navigate("FleetUpdate"),
+          },
+        }
+      : {}),
     onOpenSettings: props.onOpenSettings,
     resolve: m,
   });

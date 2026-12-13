@@ -4,7 +4,9 @@ import { useNavigation, useNavigationState } from "@react-navigation/native";
 import { BackHandler, Keyboard, type TextInputInstance } from "react-native";
 
 import { AppBar } from "../../../components/ui/AppBar";
+import { useControlTheme } from "../../../components/ui/useControlTheme";
 import { useWorkspaceConnectionState } from "../../../state/workspace";
+import { useFleetUpdateIndicator } from "../../updates/fleetUpdateStore";
 import { useHardwareKeyboardCommand } from "../../keyboard/hardwareKeyboardCommands";
 import { WorkspaceBrandTitle } from "./WorkspaceBrandTitle";
 import { useWorkspaceTabControls, useWorkspaceTabsSelector } from "./WorkspaceTabsContext";
@@ -23,6 +25,8 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
   const homeFocused = useNavigationState((state) => state.routes[state.index]?.name === "Home");
   const listFocused = homeFocused && (workspace === null || threadsSelected === true);
   const connectionState = useWorkspaceConnectionState();
+  const { colors } = useControlTheme();
+  const updateIndicator = useFleetUpdateIndicator();
   const { search, sidebar } = props;
   const onSearchQueryChange = search.onChangeText;
   const searchInputRef = useRef<TextInputInstance>(null);
@@ -89,6 +93,28 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
         onSubmit: () => searchHistory.remember(search.value),
         onClear: () => searchHistory.remember(search.value),
       }}
+      actions={
+        connectionState.hasConnections
+          ? [
+              {
+                accessibilityLabel:
+                  updateIndicator === "running"
+                    ? gt`Updating fleet`
+                    : updateIndicator === "failed"
+                      ? gt`Fleet update failed`
+                      : gt`Update fleet`,
+                icon: "arrow.up.circle",
+                tintColor:
+                  updateIndicator === "running"
+                    ? colors["--color-primary-text"]
+                    : updateIndicator === "failed"
+                      ? colors["--color-danger-foreground"]
+                      : undefined,
+                onPress: () => navigation.navigate("FleetUpdate"),
+              },
+            ]
+          : undefined
+      }
       menus={
         connectionState.hasConnections
           ? [

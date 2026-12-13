@@ -23,7 +23,7 @@ import type { StackNavigationProp } from "nitro-ui-navigation";
 import { Text, TextInput, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
-import type { ServerSettingsPage, SettingsRoutes } from "../../routes.ts";
+import type { DetailRoutes, ServerSettingsPage, SettingsRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { readEnvironmentScope, serverEnvironment } from "../../state/server.ts";
 import { Button } from "../../ui/Button.tsx";
@@ -428,7 +428,8 @@ function BranchNamingSettings(props: {
 
 export function ServerSettingsScreen() {
   const { page } = useRoute().params as SettingsRoutes["ServerSettings"];
-  const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
+  const navigation =
+    useNavigation<StackNavigationProp<SettingsRoutes & Pick<DetailRoutes, "FleetUpdate">>>();
   const theme = useTheme();
   const m = useMessages();
   const environmentMenu = useSettingsEnvironmentMenu();
@@ -873,6 +874,7 @@ export function ServerSettingsScreen() {
           <MaintenanceSections
             projectSelected={projectSelected}
             toggle={toggle}
+            onOpenFleetUpdate={() => navigation.push("FleetUpdate", undefined)}
             onOpenEnvironment={(environmentId) => navigation.push("Environment", { environmentId })}
             targets={selectedTargets}
           />
@@ -897,6 +899,7 @@ function MaintenanceSections(props: {
     title: string,
     description: string,
   ) => ReactNode;
+  readonly onOpenFleetUpdate: () => void;
   readonly onOpenEnvironment: (environmentId: SettingsTarget["environmentId"]) => void;
 }) {
   const m = useMessages();
@@ -904,6 +907,13 @@ function MaintenanceSections(props: {
     <>
       {props.projectSelected ? null : (
         <GroupedSection title={m(msg("Manage environments"))}>
+          <GroupedRow
+            icon="arrow.up.circle"
+            title={m(msg("Update fleet"))}
+            detail={m(msg("Check and update all machines"))}
+            chevron
+            onPress={props.onOpenFleetUpdate}
+          />
           {props.targets.map((target) => (
             <GroupedRow
               key={target.environmentId}

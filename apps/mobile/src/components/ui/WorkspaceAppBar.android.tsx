@@ -20,6 +20,7 @@ import { NativeAppBar } from "./NativeAppBar.android";
 import { useControlTheme } from "./useControlTheme";
 import { useToolbarLayout } from "./useToolbarLayout";
 
+const UPDATE_ICON = require("../../../assets/icons/arrow-up-circle.xml");
 const SEARCH_ICON = require("../../../assets/icons/search.xml");
 const FILTER_ICON = require("../../../assets/icons/filter.xml");
 const FILTER_FILLED_ICON = require("../../../assets/icons/filter-filled.xml");
@@ -30,6 +31,11 @@ const ACTION_END_INSET = 4;
 export interface WorkspaceAppBarProps {
   readonly title: string;
   readonly titleContent?: ReactNode;
+  readonly action?: {
+    readonly accessibilityLabel: string;
+    readonly tintColor?: string;
+    readonly onPress: () => void;
+  };
   readonly search?: {
     readonly accessibilityLabel: string;
     readonly active: boolean;
@@ -133,7 +139,7 @@ export function WorkspaceAppBar(props: WorkspaceAppBarProps) {
  */
 function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
   const gt = useGT();
-  const { search, filter } = props;
+  const { action, search, filter } = props;
   const searching = search?.active === true;
   const { colors } = useControlTheme();
   const tint = colors["--color-header-foreground"];
@@ -204,10 +210,26 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
                 </View>
               </RNHostView>
             }
-            // Both slots always exist: Expo UI applies a child insert or removal a frame before the
-            // other children's new props, so changing the slot count drew the wrong glyph mid-switch.
+            // All three slots always exist: Expo UI applies a child insert or removal a frame before
+            // the other children's new props, so changing the slot count drew the wrong glyph mid-switch.
             nativeActions={
               <>
+                <IconButton
+                  enabled={action !== undefined}
+                  onClick={action?.onPress}
+                  modifiers={[
+                    size(ACTION_SIZE, ACTION_SIZE),
+                    ...(action
+                      ? [semantics({ contentDescription: action.accessibilityLabel })]
+                      : []),
+                  ]}
+                >
+                  <Icon
+                    source={UPDATE_ICON}
+                    size={24}
+                    tint={action ? (action.tintColor ?? tint) : "transparent"}
+                  />
+                </IconButton>
                 <IconButton
                   enabled={search !== undefined}
                   onClick={search?.onOpen}

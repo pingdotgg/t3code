@@ -23123,5 +23123,7 @@
   "020d18c320e5dd3f": "Move down",
   "f706aecb14cff5d5": ["Input: ", ["tokens"], ", ", ["cached"], " cached"],
   "4dfea773d58f15a8": ["Input: ", ["tokens"]],
-  "a9de1f058a7e1f55": ["Output: ", ["tokens"]]
+  "a9de1f058a7e1f55": ["Output: ", ["tokens"]],
+  "ac6e291d0364e865": ["Could not check releases (", ["status"], "). Try again."],
+  "fc230b458d2e6847": ["No ", ["channel"], " release was found."]
 }

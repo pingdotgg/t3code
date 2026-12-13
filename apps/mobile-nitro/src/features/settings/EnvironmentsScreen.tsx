@@ -9,7 +9,7 @@ import { Text, View } from "nitro-ui-renderer";
 import { msg } from "gt-i18n";
 
 import { useMessages } from "../../i18n/messages.ts";
-import type { SettingsRoutes } from "../../routes.ts";
+import type { DetailRoutes, SettingsRoutes } from "../../routes.ts";
 import { cloudAccountAtom, relayEnvironmentDiscovery } from "../../state/cloud.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -23,7 +23,8 @@ import { CloudEnvironmentRows, ConnectionEnvironmentRow } from "./EnvironmentRow
 export function EnvironmentsScreen() {
   const theme = useTheme();
   const m = useMessages();
-  const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
+  const navigation =
+    useNavigation<StackNavigationProp<SettingsRoutes & Pick<DetailRoutes, "FleetUpdate">>>();
   const presentations = [...useAtomValue(environmentPresentations.presentationsAtom).values()];
   const signedIn = useAtomValue(cloudAccountAtom) !== null;
   const [refreshing, setRefreshing] = useState(false);
@@ -72,6 +73,15 @@ export function EnvironmentsScreen() {
         itemStyle="standard"
         actions={{
           items: [
+            ...(presentations.length > 0
+              ? [
+                  {
+                    id: "fleet-update",
+                    title: m(msg("Update fleet")),
+                    systemImage: "arrow.up.circle",
+                  },
+                ]
+              : []),
             ...(signedIn
               ? [
                   {
@@ -84,7 +94,8 @@ export function EnvironmentsScreen() {
             { id: "add", title: m(msg("Add environment")), systemImage: "plus" },
           ],
           onSelect: (id) => {
-            if (id === "add") navigation.push("AddEnvironment", undefined);
+            if (id === "fleet-update") navigation.push("FleetUpdate", undefined);
+            else if (id === "add") navigation.push("AddEnvironment", undefined);
             else refresh();
           },
         }}

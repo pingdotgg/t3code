@@ -281,6 +281,8 @@ export type DetailRoutes = AddProjectRoutes & {
   };
   /** Standalone Workflows runs list across connected environments. */
   Workflows: undefined;
+  /** Checks for and installs updates across all machines in the fleet. */
+  FleetUpdate: undefined;
   /** apps/mobile's WorkflowRun: one workflow run; `title` names it until the run loads. */
   WorkflowRun: {
     readonly environmentId: EnvironmentId;

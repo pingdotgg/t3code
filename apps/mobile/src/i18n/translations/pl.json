@@ -15637,5 +15637,137 @@
     ")"
   ],
   "c868b348e6b2f4b0": "Usuń z kolejki",
-  "a8edc9a3b31cf829": "Usuń z kolejki?"
+  "a8edc9a3b31cf829": "Usuń z kolejki?",
+  "a45f162134891f94": "Aktualizacje floty",
+  "96f42d1641662f89": "Aktualizowanie floty",
+  "6f75045b462066b6": "Aktualizacja floty nie powiodła się",
+  "9698570f145774b8": "Zaktualizuj flotę",
+  "a3257614fe1a21fd": "Sprawdź i zaktualizuj wszystkie maszyny",
+  "090e7070ddac5217": "Sprawdzanie aktualizacji…",
+  "d34613bf880c6c24": "Nic do zaktualizowania",
+  "9f1635a2f4fa4dad": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Zaktualizować ", ["count"], " maszyny?"],
+        "many": ["Zaktualizować ", ["count"], " maszyn?"],
+        "one": ["Zaktualizować ", ["count"], " maszynę?"],
+        "other": ["Zaktualizować ", ["count"], " maszyn?"]
+      }
+    ]
+  ],
+  "1e8edff021fcb855": [["product"], " ", ["versions"]],
+  "f1eaa39a17043034": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " aktualizacje dostawców"],
+        "many": [["count"], " aktualizacji dostawców"],
+        "one": [["count"], " aktualizacja dostawcy"],
+        "other": [["count"], " aktualizacji dostawców"]
+      }
+    ]
+  ],
+  "531d6135bd5925a8": "Sprawdzanie dodatkowych…",
+  "d4697764e16dbb47": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Sprawdzanie ", ["count"], " maszyny…"],
+        "other": ["Sprawdzanie ", ["count"], " maszyn…"]
+      }
+    ]
+  ],
+  "b3bf12668a3737a0": "Wszystkie dostępne maszyny są aktualne.",
+  "2b119ee678d8aa94": "Wszystkie maszyny i dostawcy są aktualni.",
+  "5f1892b54fb11d35": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " pominięte"],
+        "many": [["count"], " pominiętych"],
+        "one": [["count"], " pominięty"],
+        "other": [["count"], " pominiętych"]
+      }
+    ]
+  ],
+  "4b615738deb70c94": "Zaktualizuj wszystkie",
+  "14eb31f3eb6dda11": "Aktualizuj",
+  "aca7e7195e12df7c": "T3 Code: Pominięto",
+  "7101a5618b02f1db": ["Dostawcy: ", ["providers"]],
+  "731aed157ae71c0f": "Aktualizowanie floty…",
+  "41c8ffab5ba8d22b": "Aktualizacja zakończona z błędami",
+  "25752cc6d2d37968": "Flota zaktualizowana",
+  "b248cde0d397b766": ["Zaktualizowano ", ["done"], " z ", ["total"], " · ", ["failed"], " błędów"],
+  "6b03a76101be7b38": ["Zaktualizowano ", ["done"], " z ", ["total"]],
+  "4308a673e1f853ce": "Aktualizacje są kontynuowane w tle po zamknięciu tego arkusza.",
+  "7f8628e15eb4c1e0": "Aktualizacja serwera została przerwana.",
+  "9e415f0ae5ad30e1": "Aktualizacja dostawcy przerwana",
+  "666af1b83069d690": "Aktualizacja dostawcy nie powiodła się.",
+  "eb94b23fe20192fe": "Aktualizacja dostawcy nie zakończyła się.",
+  "c7a96a282279387e": "zaktualizuj T3 Code na tym komputerze",
+  "9e1ce5b0b20181ef": "wyłączone",
+  "2554fd24078d8752": "już się aktualizuje",
+  "4a537961b4c9ed6d": "niepołączony",
+  "f484d07028f10b3b": "wciąż się wczytuje",
+  "7ec0981306bb10d9": "brak uprawnień",
+  "b65827a0bb2842d9": "wymaga ręcznej aktualizacji",
+  "dc8379827614781d": "aktualizowanie dostawców",
+  "5d4ce58a69bafd3b": "pobieranie",
+  "c277f3ed47d88909": "ponowne uruchamianie",
+  "ff69810de5340bfb": "gotowe",
+  "b901380bbc18e512": "<1 min",
+  "3e1a1303f43f8f8d": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [
+          ["count"],
+          " działające wątki zostaną przerwane i będą mogły zostać wznowione po restarcie."
+        ],
+        "many": [
+          ["count"],
+          " działających wątków zostanie przerwanych i będzie mogło zostać wznowionych po restarcie."
+        ],
+        "one": [
+          ["count"],
+          " działający wątek zostanie przerwany i będzie mógł zostać wznowiony po restarcie."
+        ],
+        "other": [
+          ["count"],
+          " działających wątków zostanie przerwanych i będzie mogło zostać wznowionych po restarcie."
+        ]
+      }
+    ]
+  ],
+  "e28909c9679de967": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " działające wątki zostaną przerwane."],
+        "many": [["count"], " działających wątków zostanie przerwanych."],
+        "one": [["count"], " działający wątek zostanie przerwany."],
+        "other": [["count"], " działających wątków zostanie przerwanych."]
+      }
+    ]
+  ],
+  "aca4c889e5db3cb9": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " będzie można wznowić po restarcie."],
+        "many": [["count"], " będzie można wznowić po restarcie."],
+        "one": [["count"], " będzie można wznowić po restarcie."],
+        "other": [["count"], " będzie można wznowić po restarcie."]
+      }
+    ]
+  ],
+  "bd552766bcbbe3b3": "Aplikacja desktopowa"
 }

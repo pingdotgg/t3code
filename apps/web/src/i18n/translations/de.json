@@ -23493,5 +23493,11 @@
   "020d18c320e5dd3f": "Nach unten",
   "f706aecb14cff5d5": ["Eingabe: ", ["tokens"], ", ", ["cached"], " im Cache"],
   "4dfea773d58f15a8": ["Eingabe: ", ["tokens"]],
-  "a9de1f058a7e1f55": ["Ausgabe: ", ["tokens"]]
+  "a9de1f058a7e1f55": ["Ausgabe: ", ["tokens"]],
+  "ac6e291d0364e865": [
+    "Versionen konnten nicht geprüft werden (",
+    ["status"],
+    "). Versuch es erneut."
+  ],
+  "fc230b458d2e6847": ["Kein ", ["channel"], "-Release gefunden."]
 }

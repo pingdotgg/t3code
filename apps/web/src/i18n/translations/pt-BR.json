@@ -23431,5 +23431,11 @@
   "020d18c320e5dd3f": "Mover para baixo",
   "f706aecb14cff5d5": ["Entrada: ", ["tokens"], ", ", ["cached"], " em cache"],
   "4dfea773d58f15a8": ["Entrada: ", ["tokens"]],
-  "a9de1f058a7e1f55": ["Saída: ", ["tokens"]]
+  "a9de1f058a7e1f55": ["Saída: ", ["tokens"]],
+  "ac6e291d0364e865": [
+    "Não foi possível verificar as versões (",
+    ["status"],
+    "). Tente novamente."
+  ],
+  "fc230b458d2e6847": ["Nenhuma versão ", ["channel"], " foi encontrada."]
 }

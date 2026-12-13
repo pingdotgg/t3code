@@ -86,3 +86,8 @@ adds the feature, and remove it in the PR that drops the feature.
   `apps/mobile/src/features/agent-awareness/androidNotifications.ts`
   (`forkOwnsAndroidAgentNotifications`), `apps/server/vite.config.ts` (`resolve.modules`),
   `docs/user/push-host.md`.
+- #91 The mobile apps add a top-level fleet update button and sheet that checks for updates on
+  open and updates all reachable servers and providers in one confirmation:
+  `packages/client-runtime/src/fleetUpdate.ts`, `apps/mobile/src/features/updates/`,
+  `apps/mobile/src/components/ui/WorkspaceAppBar.android.tsx`,
+  `apps/mobile-nitro/src/features/updates/`.

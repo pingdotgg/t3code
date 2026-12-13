@@ -8,6 +8,7 @@ const LISTED_OVERLAY_ROUTES: ReadonlySet<string> = new Set([
   "ConnectOnboarding",
   "Connections",
   "ConnectionsNew",
+  "FleetUpdate",
   "GitBranches",
   "GitCommit",
   "GitConfirm",

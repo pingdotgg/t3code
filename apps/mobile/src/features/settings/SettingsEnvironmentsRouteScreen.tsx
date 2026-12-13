@@ -118,6 +118,16 @@ export function SettingsEnvironmentsRouteScreen() {
           : undefined
       }
       actions={[
+        ...(connectedEnvironments.length > 0
+          ? [
+              {
+                accessibilityLabel: gt`Update fleet`,
+                icon: "arrow.up.circle" as const,
+                tintColor: headerIconColor,
+                onPress: () => navigation.navigate("FleetUpdate"),
+              },
+            ]
+          : []),
         {
           accessibilityLabel: gt`Add environment`,
           icon: "plus",

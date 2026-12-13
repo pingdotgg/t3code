@@ -42,11 +42,29 @@ export function createWorkspaceListHeaderItems(input: {
     readonly title: string;
     readonly items: ReadonlyArray<AppBarMenuItem>;
   };
+  readonly fleetUpdate?: {
+    readonly accessibilityLabel: string;
+    readonly tintColor?: string;
+    readonly onPress: () => void;
+  };
   readonly onOpenSettings?: () => void;
   readonly resolve?: MessageResolver;
 }): NativeStackHeaderItem[] {
   const resolve = input.resolve ?? m;
   return [
+    ...(input.fleetUpdate
+      ? [
+          withNativeGlassHeaderItem({
+            type: "button",
+            axisBehavior: "horizontalOnly",
+            label: resolve(msg("Fleet updates")),
+            accessibilityLabel: input.fleetUpdate.accessibilityLabel,
+            icon: sfSymbolIcon("arrow.up.circle"),
+            ...(input.fleetUpdate.tintColor ? { tintColor: input.fleetUpdate.tintColor } : {}),
+            onPress: input.fleetUpdate.onPress,
+          }),
+        ]
+      : []),
     withNativeGlassHeaderItem({
       type: "menu",
       axisBehavior: "horizontalOnly",

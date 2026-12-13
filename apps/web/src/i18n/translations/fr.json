@@ -23530,5 +23530,7 @@
   "020d18c320e5dd3f": "Descendre",
   "f706aecb14cff5d5": ["Entrée : ", ["tokens"], ", ", ["cached"], " en cache"],
   "4dfea773d58f15a8": ["Entrée : ", ["tokens"]],
-  "a9de1f058a7e1f55": ["Sortie : ", ["tokens"]]
+  "a9de1f058a7e1f55": ["Sortie : ", ["tokens"]],
+  "ac6e291d0364e865": ["Impossible de vérifier les versions (", ["status"], "). Réessayez."],
+  "fc230b458d2e6847": ["Aucune version ", ["channel"], " trouvée."]
 }

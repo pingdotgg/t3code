@@ -50,6 +50,7 @@ import { ThreadHandoffSheet } from "../features/thread/ThreadHandoffSheet.tsx";
 import { ThreadPullRequestsScreen } from "../features/thread/ThreadPullRequestsScreen.tsx";
 import { ThreadScreen } from "../features/thread/ThreadScreen.tsx";
 import { ThreadWorkspaceSheet } from "../features/thread/ThreadWorkspaceSheet.tsx";
+import { FleetUpdateScreen } from "../features/updates/FleetUpdateScreen.tsx";
 import { WorkflowsScreen } from "../features/workflows/WorkflowsScreen.tsx";
 import { WorkflowRunScreen } from "../features/workflows/WorkflowRunScreen.tsx";
 import { WorkflowStepScreen } from "../features/workflows/WorkflowStepScreen.tsx";
@@ -378,6 +379,11 @@ export function detailScreens(m: MessageResolver) {
           title:
             route.params.kind === "labels" ? m(msg("Filter by label")) : m(msg("Filter by author")),
         })}
+      />
+      <DetailStack.Screen
+        name="FleetUpdate"
+        component={FleetUpdateScreen}
+        options={{ title: m(msg("Fleet updates")) }}
       />
     </>
   );

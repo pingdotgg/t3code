@@ -1,0 +1,12 @@
+<!-- Tabler Icons arrow-up-circle (MIT), matching AppSymbol's arrow.up.circle.
+     Strokes expanded to fills: Expo UI's vector parser does not support strokes. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="#000000"
+        android:pathData="M12,2 A10,10 0 1,1 12,22 A10,10 0 1,1 12,2 Z M12,4 A8,8 0 1,0 12,20 A8,8 0 1,0 12,4 Z" />
+    <path android:fillColor="#000000"
+        android:pathData="M11,9.4142 L13,9.4142 L13,16 A1,1 0 0,1 11,16 Z" />
+    <path android:fillColor="#000000"
+        android:pathData="M7.2929,11.2929 L11.2929,7.2929 A1,1 0 0,1 12.7071,7.2929 L16.7071,11.2929 A1,1 0 0,1 15.2929,12.7071 L12,9.4142 L8.7071,12.7071 A1,1 0 0,1 7.2929,11.2929 Z" />
+</vector>

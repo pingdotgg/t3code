@@ -71,6 +71,7 @@ import { GitOverviewSheet } from "./features/threads/git/GitOverviewSheet";
 import { ThreadPullRequestsSheet } from "./features/threads/ThreadPullRequestsSheet";
 import { ThreadAgentsSheet } from "./features/threads/ThreadAgentsSheet";
 import { EnvironmentPowerSheet } from "./features/power/EnvironmentPowerSheet";
+import { FleetUpdateSheet } from "./features/updates/FleetUpdateSheet";
 import { useEnvironmentPowerWorker } from "./features/power/environment-power-state";
 import { PhoneSetupRouteScreen } from "./features/phone/PhoneSetupRouteScreen";
 import { AgentAccessRouteScreen } from "./features/device-runtime/AgentAccessRouteScreen";
@@ -235,6 +236,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   ConnectOnboarding: msg`Set up ${{ product: "T3 Connect" }}`,
   Connections: msg("Environments"),
   ConnectionsNew: msg("Add Environment"),
+  FleetUpdate: msg("Fleet updates"),
 };
 
 // Thread settings keep the Duo's vertical bar so cancel, search, filter and confirm sit in the
@@ -858,6 +860,10 @@ const RootStackConfig = createWorkspaceStackNavigator({
     EnvironmentPower: createNativeStackScreen({
       screen: EnvironmentPowerSheet,
       options: sheetRoute({ detent: 0.5, header: "none" }),
+    }),
+    FleetUpdate: createNativeStackScreen({
+      screen: FleetUpdateSheet,
+      options: sheetRoute({ detent: 0.65, maxDetent: 0.92, androidFit: true }),
     }),
     LinkedThread: createNativeStackScreen({
       screen: LinkedThreadSheet,

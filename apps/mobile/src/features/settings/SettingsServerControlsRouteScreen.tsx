@@ -527,6 +527,12 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                 ) : null}
                 {!projectSelected ? (
                   <SettingsSection title={gt`Manage environments`}>
+                    <SettingsRow
+                      icon="arrow.up.circle"
+                      label={gt`Update fleet`}
+                      value={gt`Check and update all machines`}
+                      onPress={() => navigation.navigate("FleetUpdate")}
+                    />
                     {selectedTargets.map((target) => (
                       <SettingsRow
                         key={target.environmentId}

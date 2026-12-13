@@ -120,12 +120,23 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
     ) : null;
 
   if (inWorkspace) {
+    const primaryAction = props.actions?.find((action) => action.icon === "arrow.up.circle");
     const menu = props.menus?.[0];
     const icon = typeof menu?.icon === "string" ? menu.icon : menu?.icon.android;
     return (
       <WorkspaceAppBar
         title={props.title}
         titleContent={props.titleContent}
+        action={
+          primaryAction
+            ? {
+                accessibilityLabel: primaryAction.accessibilityLabel,
+                tintColor:
+                  typeof primaryAction.tintColor === "string" ? primaryAction.tintColor : undefined,
+                onPress: primaryAction.onPress,
+              }
+            : undefined
+        }
         search={
           search
             ? {

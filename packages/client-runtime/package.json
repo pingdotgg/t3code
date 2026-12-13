@@ -800,6 +800,10 @@
     "./pull-request-references": {
       "types": "./src/pullRequestReferences.ts",
       "default": "./src/pullRequestReferences.ts"
+    },
+    "./fleet-update": {
+      "types": "./src/fleetUpdate.ts",
+      "default": "./src/fleetUpdate.ts"
     }
   },
   "scripts": {

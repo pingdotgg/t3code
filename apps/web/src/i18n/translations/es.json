@@ -23423,5 +23423,11 @@
   "020d18c320e5dd3f": "Bajar",
   "f706aecb14cff5d5": ["Entrada: ", ["tokens"], ", ", ["cached"], " en caché"],
   "4dfea773d58f15a8": ["Entrada: ", ["tokens"]],
-  "a9de1f058a7e1f55": ["Salida: ", ["tokens"]]
+  "a9de1f058a7e1f55": ["Salida: ", ["tokens"]],
+  "ac6e291d0364e865": [
+    "No se pudieron comprobar las versiones (",
+    ["status"],
+    "). Inténtalo de nuevo."
+  ],
+  "fc230b458d2e6847": ["No se encontró ninguna versión ", ["channel"], "."]
 }
