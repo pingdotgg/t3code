@@ -1331,9 +1331,10 @@ function pullRequestWatchWakeAwaitsRead(
   projection: Pick<OrchestrationV2ThreadProjection, "thread" | "messages">,
   run: OrchestrationV2Run,
 ): boolean {
+  // Sections already stale are dropped when the wake starts, so only the others decide.
   const stamps = monitorPullRequestStamps(
     projection.messages.find((message) => message.id === run.userMessageId)?.notification?.source,
-  );
+  ).filter((stamp) => !isStalePullRequestWatchStamp(projection, stamp));
   return (
     stamps.length > 0 &&
     stamps.every(
