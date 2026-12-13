@@ -108,6 +108,7 @@ describe("V2 preview upgrade", () => {
         [126, "RefreshLinkLabelSearchText"],
         [127, "ScheduledTaskGateScript"],
         [128, "DropUnusedNodeAndTurnItemIndexes"],
+        [129, "EffectClaimIndex"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);
@@ -259,6 +260,7 @@ describe("V2 preview upgrade", () => {
         [126, "RefreshLinkLabelSearchText"],
         [127, "ScheduledTaskGateScript"],
         [128, "DropUnusedNodeAndTurnItemIndexes"],
+        [129, "EffectClaimIndex"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
