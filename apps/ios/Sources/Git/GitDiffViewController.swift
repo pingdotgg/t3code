@@ -607,6 +607,8 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
     func textReader(_ text: Substring, lines: [GitPatch.Line]) -> GitTextReader {
         let reader = GitTextReader()
         reader.workspace = workspace
+        // Before the push, TextKit otherwise wraps a long line one character at a time.
+        reader.text.bounds.size.width = view.bounds.width
         reader.display(GitTextReader.format(text, lines: lines, font: reader.outputFont))
         if let search = columns.search, !search.isHidden, search.searchQuery() != nil {
             reader.find.show(restoring: search.input)
