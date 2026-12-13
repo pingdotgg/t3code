@@ -40,6 +40,8 @@ To switch accounts mid-thread, pick another compatible Codex instance sharing th
 
 On Windows, an old database link can cause Codex to write a separate transaction log (`-wal`) in the shadow home. This log can contain work missing from the shared database. T3 Code also stops if it finds a transaction file without its database or a login file linked to another account.
 
+Older homes can also have links to a shared `db-backups` folder or `.sqlite-maintenance.lock` file. T3 Code blocks these links. Codex could move a damaged database into the other account’s backups. A maintenance lock could still be in use.
+
 1. Stop T3 Code and all Codex processes on the host. Make independent backups of both homes, including symbolic links and any `-wal`, `-shm`, and `-journal` files. Keep each set together. A hard link to a live file is not a backup.
 2. To resume with a fresh database, rename only the **shadow home** shown in the error to an unused name in the same directory. Leave the shared home in place.
 3. Restart T3 Code. It creates a new shadow home. Sign in again if prompted.

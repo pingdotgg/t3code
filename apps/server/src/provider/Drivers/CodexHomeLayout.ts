@@ -39,14 +39,15 @@ function isPrivateEntryName(entryName: string): boolean {
   return PRIVATE_ENTRY_NAMES.has(entryName) || PARTITIONED_MODELS_CACHE_PATTERN.test(entryName);
 }
 
-// Finder maintains metadata separately for each directory, including shadow homes.
+const SQLITE_BACKUPS = "db-backups";
+const SQLITE_LOCK = ".sqlite-maintenance.lock";
 const SHADOW_LOCAL_ENTRY_NAMES = new Set([
   "log",
   "memories",
   "tmp",
-  ".DS_Store",
-  "db-backups",
-  ".sqlite-maintenance.lock",
+  ".DS_Store", // Finder maintains separate metadata for each directory.
+  SQLITE_BACKUPS,
+  SQLITE_LOCK,
 ]);
 // Codex creates databases lazily. Mirroring individual files can pair one home's database
 // with the other home's transaction log, even if the log did not exist during setup.
@@ -260,7 +261,7 @@ const checkSqliteFiles = Effect.fn("CodexHomeLayout.checkSqliteFiles")(function*
   const sidecars = [];
   for (const entryName of entries) {
     const database = SQLITE_ENTRY.exec(entryName)?.[1];
-    if (!database) continue;
+    if (!database && entryName !== SQLITE_BACKUPS && entryName !== SQLITE_LOCK) continue;
     const conflict = (cause?: PlatformError.PlatformError) =>
       new CodexShadowHomeSqliteConflictError({ ...homes, entryName, cause });
     // SQLite can remove a sidecar between any two reads.
@@ -272,6 +273,13 @@ const checkSqliteFiles = Effect.fn("CodexHomeLayout.checkSqliteFiles")(function*
     const entryPath = path.join(homes.effectiveHomePath, entryName);
     let info = yield* inspect(fs.lstat(entryPath));
     if (!info) continue;
+    if (!database) {
+      // Old overlays also linked backups and maintenance locks. Never unlink a live lock.
+      if (entryName === SQLITE_BACKUPS ? info.type !== "Directory" : !isSingleFile(info)) {
+        return yield* conflict();
+      }
+      continue;
+    }
     const linked = info.type === "SymbolicLink";
     if (linked) {
       // POSIX SQLite resolves the database link before opening its logs. Windows uses
@@ -442,25 +450,10 @@ const ensureSymlink = Effect.fn("CodexHomeLayout.ensureSymlink")(function* (inpu
   }
 });
 
-export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome")(function* (
-  layout: CodexHomeLayout,
-) {
-  if (layout.mode !== "authOverlay") return;
-  const effectiveHomePath = layout.effectiveHomePath;
-  if (!effectiveHomePath) return;
-  if (layout.sharedHomePath === effectiveHomePath) {
-    return yield* new CodexShadowHomePathConflictError({
-      sharedHomePath: layout.sharedHomePath,
-      effectiveHomePath,
-    });
-  }
-
-  const fileSystem = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-
-  const homes = { sharedHomePath: layout.sharedHomePath, effectiveHomePath };
-  const inspect = <A>(
-    operation: "makeDirectory" | "readDirectory" | "realPath" | "lstat",
+const inspectHome =
+  (homes: ShadowHomes) =>
+  <A>(
+    operation: "readDirectory" | "realPath" | "lstat" | "makeDirectory",
     filePath: string,
     read: Effect.Effect<A, PlatformError.PlatformError>,
   ) =>
@@ -470,28 +463,22 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
           new CodexShadowHomeFileSystemError({ ...homes, operation, path: filePath, cause }),
       ),
     );
-  const makeDirectory = (dir: string) =>
-    inspect("makeDirectory", dir, fileSystem.makeDirectory(dir, { recursive: true }));
-  const readDirectory = (dir: string) =>
-    inspect("readDirectory", dir, fileSystem.readDirectory(dir));
+
+// A CLI account can outlive changes to its home. Recheck without changing links on each launch.
+export const checkCodexShadowHome = Effect.fn("checkCodexShadowHome")(function* (
+  layout: CodexHomeLayout,
+) {
+  const { sharedHomePath, effectiveHomePath } = layout;
+  if (layout.mode !== "authOverlay" || !effectiveHomePath) return [];
+  const homes = { sharedHomePath, effectiveHomePath };
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const inspect = inspectHome(homes);
   const realPath = (dir: string) => inspect("realPath", dir, fileSystem.realPath(dir));
-
-  yield* Effect.all(
+  const [shadowEntryNames, sharedDirectory, shadowDirectory] = yield* Effect.all(
     [
-      makeDirectory(layout.sharedHomePath),
-      makeDirectory(effectiveHomePath),
-      ...KNOWN_SHARED_DIRECTORIES.map((directory) =>
-        makeDirectory(path.join(layout.sharedHomePath, directory)),
-      ),
-    ],
-    { concurrency: "unbounded" },
-  );
-
-  const [sharedEntryNames, shadowEntryNames, sharedDirectory, shadowDirectory] = yield* Effect.all(
-    [
-      readDirectory(layout.sharedHomePath),
-      readDirectory(effectiveHomePath),
-      realPath(layout.sharedHomePath),
+      inspect("readDirectory", effectiveHomePath, fileSystem.readDirectory(effectiveHomePath)),
+      realPath(homes.sharedHomePath),
       realPath(effectiveHomePath),
     ],
     { concurrency: "unbounded" },
@@ -517,6 +504,52 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
       path: authPath,
     });
   }
+
+  return shadowEntryNames;
+});
+
+export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome")(function* (
+  layout: CodexHomeLayout,
+) {
+  if (layout.mode !== "authOverlay") return;
+  const effectiveHomePath = layout.effectiveHomePath;
+  if (!effectiveHomePath) return;
+  if (layout.sharedHomePath === effectiveHomePath) {
+    return yield* new CodexShadowHomePathConflictError({
+      sharedHomePath: layout.sharedHomePath,
+      effectiveHomePath,
+    });
+  }
+
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+
+  const homes = { sharedHomePath: layout.sharedHomePath, effectiveHomePath };
+  const inspect = inspectHome(homes);
+  const makeDirectory = (dir: string) =>
+    inspect("makeDirectory", dir, fileSystem.makeDirectory(dir, { recursive: true }));
+  yield* Effect.all(
+    [
+      makeDirectory(layout.sharedHomePath),
+      makeDirectory(effectiveHomePath),
+      ...KNOWN_SHARED_DIRECTORIES.map((directory) =>
+        makeDirectory(path.join(layout.sharedHomePath, directory)),
+      ),
+    ],
+    { concurrency: "unbounded" },
+  );
+
+  const [sharedEntryNames, shadowEntryNames] = yield* Effect.all(
+    [
+      inspect(
+        "readDirectory",
+        layout.sharedHomePath,
+        fileSystem.readDirectory(layout.sharedHomePath),
+      ),
+      checkCodexShadowHome(layout),
+    ],
+    { concurrency: "unbounded" },
+  );
 
   const entries = new Set<string>(KNOWN_SHARED_DIRECTORIES);
   for (const entryName of sharedEntryNames) {

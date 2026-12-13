@@ -39,6 +39,7 @@ export const makeCodexCliAuth = Effect.fn("makeCodexCliAuth")(function* (options
   readonly instanceId: ProviderInstanceId;
   /** Instances that share this key share one Codex home, so one sign-in affects all of them. */
   readonly credentialKey: string;
+  readonly checkHome?: Effect.Effect<void, ProviderSetupError>;
   readonly launch: {
     readonly binaryPath: string;
     readonly homePath?: string | undefined;
@@ -57,8 +58,9 @@ export const makeCodexCliAuth = Effect.fn("makeCodexCliAuth")(function* (options
       ...(cause === undefined ? {} : { cause }),
     });
 
-  const openClient = (operation: string) =>
-    withCodexAppServerClient({ ...options.launch, cwd: process.cwd() }).pipe(
+  const openClient = Effect.fnUntraced(function* (operation: string) {
+    if (options.checkHome) yield* options.checkHome;
+    return yield* withCodexAppServerClient({ ...options.launch, cwd: process.cwd() }).pipe(
       Effect.map(({ client }) => client),
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       Effect.mapError((cause) =>
@@ -67,6 +69,7 @@ export const makeCodexCliAuth = Effect.fn("makeCodexCliAuth")(function* (options
           : failure(operation, "Could not start Codex. Try again.", cause),
       ),
     );
+  });
 
   const stopped = (client: CodexClient.CodexAppServerClient["Service"]) =>
     client.awaitTermination.pipe(

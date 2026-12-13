@@ -146,7 +146,7 @@ vi.mock("node:fs", async (importOriginal) => {
 });
 
 it.layer(layerTest)("CodexDriver", (it) => {
-  const checkManagedAccount = (replacementTiming: "unchanged" | "during-probe") =>
+  const checkManagedAccount = (scenario: "unchanged" | "during-probe" | "blocked") =>
     Effect.gen(function* () {
       const instanceId = ProviderInstanceId.make("restored-managed-account");
       const credentials = new Map<string, Uint8Array>();
@@ -199,6 +199,16 @@ it.layer(layerTest)("CodexDriver", (it) => {
         const installation = yield* CodexInstallation.CodexInstallation;
         const serverConfig = yield* ServerConfig.ServerConfig;
         const sharedHome = NodePath.join(serverConfig.stateDir, "shared-codex-home");
+        const shadowHomePath =
+          scenario === "blocked" ? NodePath.join(serverConfig.stateDir, "profile") : "";
+        if (shadowHomePath) {
+          const fs = yield* FileSystem.FileSystem;
+          yield* fs.makeDirectory(shadowHomePath);
+          yield* fs.writeFileString(
+            NodePath.join(shadowHomePath, "state_5.sqlite-wal"),
+            "only copy",
+          );
+        }
         const launches: Array<
           Parameters<CodexAdapterV2.CodexAppServerClientFactoryShape["open"]>[0]
         > = [];
@@ -228,7 +238,12 @@ it.layer(layerTest)("CodexDriver", (it) => {
           displayName: "Restored account",
           enabled: true,
           environment: [{ name: "OPENAI_API_KEY", value: "ambient-key", sensitive: true }],
-          config: { ...CodexDriver.defaultConfig(), setupMode: "managed", homePath: sharedHome },
+          config: {
+            ...CodexDriver.defaultConfig(),
+            setupMode: "managed",
+            homePath: sharedHome,
+            shadowHomePath,
+          },
         }).pipe(
           Effect.provideService(
             CodexAdapterV2.CodexAppServerClientFactory,
@@ -252,7 +267,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
             ChildProcessSpawner.ChildProcessSpawner,
             ChildProcessSpawner.make(() =>
               Effect.gen(function* () {
-                if (replacementTiming === "during-probe") {
+                if (scenario === "during-probe") {
                   yield* Deferred.succeed(probeEntered, undefined);
                   yield* Deferred.await(resumeProbe);
                 }
@@ -265,6 +280,21 @@ it.layer(layerTest)("CodexDriver", (it) => {
             ),
           ),
         );
+        if (scenario === "blocked") {
+          yield* Deferred.await(startupChecksInterrupted);
+          const blocked = yield* instance.snapshot.refresh;
+          expect(blocked).toMatchObject({
+            status: "error",
+            auth: { status: "authenticated", email: "account@example.test" },
+            version: executable.version,
+            models: [],
+            modelsIncomplete: false,
+          });
+          expect(blocked.message).toContain(shadowHomePath);
+          expect(blocked.message).toContain("restart T3 Code");
+          expect(catalogTokens).toEqual([]);
+          return;
+        }
         const observedAccount = yield* Deferred.make<void>();
         const disconnected = yield* instance.snapshot.streamChanges.pipe(
           Stream.tap((provider) =>
@@ -278,13 +308,13 @@ it.layer(layerTest)("CodexDriver", (it) => {
         );
         yield* Deferred.await(startupChecksInterrupted);
         const refresh = yield* instance.snapshot.refresh.pipe(Effect.forkChild);
-        if (replacementTiming === "during-probe") {
+        if (scenario === "during-probe") {
           yield* Deferred.await(probeEntered);
           yield* replaceAccount;
           yield* Deferred.succeed(resumeProbe, undefined);
         }
         const restored = yield* Fiber.join(refresh);
-        if (replacementTiming === "during-probe") {
+        if (scenario === "during-probe") {
           expect(catalogTokens).toEqual([]);
           expect(restored.models).toEqual([]);
           expect(restored.auth.email).toBe("replacement@example.test");
@@ -372,6 +402,10 @@ it.layer(layerTest)("CodexDriver", (it) => {
         ),
       );
     }).pipe(Effect.scoped);
+  it.effect(
+    "keeps a managed account recoverable when its explicit shadow home has a stranded WAL",
+    () => checkManagedAccount("blocked"),
+  );
   // regression: a sign-in that replaces the account mid-probe must not label the old
   // account's catalog with the new identity.
   it.effect.each(["unchanged", "during-probe"] as const)(
