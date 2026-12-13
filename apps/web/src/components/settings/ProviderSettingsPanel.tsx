@@ -1113,31 +1113,6 @@ export function EnvironmentProviderSettings({
             />
           </SettingsGroup>
         ) : null}
-        <SettingsGroup divided={false} className="overflow-hidden">
-          <SettingsRow
-            {...searchableSetting("provider-auto-update")}
-            description={
-              settings.enableProviderUpdateChecks
-                ? gt`Install newer provider CLIs on ${{ environment: environmentLabel }} when no agent is working. Pinned or manually installed CLIs are left alone.`
-                : gt`Turn on provider update checks in Maintenance settings to update provider CLIs automatically.`
-            }
-            control={
-              <Switch
-                checked={settings.autoUpdateProviders}
-                disabled={
-                  readOnly ||
-                  !canWriteSettings ||
-                  !canManageProviders ||
-                  (!settings.enableProviderUpdateChecks && !settings.autoUpdateProviders)
-                }
-                onCheckedChange={(checked) =>
-                  updateSettings({ autoUpdateProviders: Boolean(checked) })
-                }
-                aria-label={gt`Automatically update provider CLIs`}
-              />
-            }
-          />
-        </SettingsGroup>
         <SettingsGroup
           divided={false}
           className={cn(
@@ -1206,6 +1181,30 @@ export function EnvironmentProviderSettings({
       ) : null}
 
       <SettingsSection title={gt`Advanced`}>
+        <SettingsRow
+          {...searchableSetting("provider-auto-update")}
+          settingKeys={["autoUpdateProviders"]}
+          description={
+            settings.enableProviderUpdateChecks
+              ? gt`Install newer provider CLIs on ${{ environment: environmentLabel }} when no agent is working. Pinned or manually installed CLIs are left alone.`
+              : gt`Turn on provider update checks in Maintenance settings to update provider CLIs automatically.`
+          }
+          control={
+            <Switch
+              checked={settings.autoUpdateProviders}
+              disabled={
+                readOnly ||
+                !canWriteSettings ||
+                !canManageProviders ||
+                (!settings.enableProviderUpdateChecks && !settings.autoUpdateProviders)
+              }
+              onCheckedChange={(checked) =>
+                updateSettings({ autoUpdateProviders: Boolean(checked) })
+              }
+              aria-label={gt`Automatically update provider CLIs`}
+            />
+          }
+        />
         <SettingsRow
           id={searchableSetting("provider-health-check-interval").id}
           title={
