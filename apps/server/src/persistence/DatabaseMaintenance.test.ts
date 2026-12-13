@@ -1,4 +1,4 @@
-// oxlint-disable-next-line effecttsgo/node-builtin-import -- simulate free space without filling the test host.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- simulate free space and capture the on-disk WAL at publication.
 import * as NodeFS from "node:fs";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -21,6 +21,7 @@ import * as DatabaseMaintenance from "./DatabaseMaintenance.ts";
 import { initializeV2Database } from "./initializeV2Database.ts";
 import { BUILD_MIGRATION_HEAD } from "./Migrations.ts";
 import { makeRepairDirectory } from "./repairDirectory.ts";
+import { checkRepairFiles, makeRepairWal, publishRepairWal } from "./repairWal.ts";
 import * as Sqlite from "./Sqlite.ts";
 
 it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))(
@@ -411,6 +412,35 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
           assert.equal(writer.prepare("PRAGMA integrity_check").get()?.integrity_check, "ok");
           assert.equal((yield* maintenance.inspect(dbPath)).autoVacuum, 2);
         }),
+    );
+
+    it.effect("SQLite recovers the original until the repair WAL has a complete commit", () =>
+      Effect.gen(function* () {
+        if ((yield* HostProcess.Platform) !== "linux") return;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-repair-commit-" });
+        const source = path.join(dir, "statev2.sqlite");
+        const staged = path.join(dir, "staged");
+        {
+          using original = new NodeSqlite.DatabaseSync(source);
+          original.exec("PRAGMA page_size = 4096; PRAGMA user_version = 1");
+          using copy = new NodeSqlite.DatabaseSync(staged);
+          copy.exec("PRAGMA page_size = 4096; PRAGMA journal_mode = WAL; PRAGMA user_version = 2");
+        }
+        const wal = makeRepairWal(staged, 4096, Number((yield* fs.stat(staged)).size));
+        const resolved = yield* fs.realPath(source);
+        publishRepairWal(source, resolved, checkRepairFiles(source), staged, wal, (state) => {
+          if (state !== "linked") return;
+          // Capture a crash just after linking, before the directory has been synced.
+          NodeFS.copyFileSync(source, source + ".interrupted");
+          NodeFS.copyFileSync(source + "-wal", source + ".interrupted-wal");
+        });
+        using interrupted = new NodeSqlite.DatabaseSync(source + ".interrupted");
+        using repaired = new NodeSqlite.DatabaseSync(source);
+        assert.equal(interrupted.prepare("PRAGMA user_version").get()?.user_version, 1);
+        assert.equal(repaired.prepare("PRAGMA user_version").get()?.user_version, 2);
+      }),
     );
 
     it.effect("reclaims interrupted repairs without deleting live work or the published WAL", () =>

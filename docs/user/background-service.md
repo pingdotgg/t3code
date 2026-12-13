@@ -98,5 +98,6 @@ t3 doctor --dry-run
 t3 doctor --fix    # Non-interactive recommended repairs
 ```
 
-- Needs free disk space of ~2× active data size (in `TMPDIR`/`/var/tmp` and beside the database). Large databases can take over an hour.
+- Plan for free space of about twice the size of your active data. On Linux, some ext4 and tmpfs volumes can complete the repair with space for just over one copy. T3 Code checks free space before it pauses the service. Large databases can take over an hour.
+- If repair stops, keep `statev2.sqlite` and any `-wal` and `-shm` files beside it. Start T3 Code normally so SQLite can recover before you retry.
 - `t3 doctor` optionally offers to remove the legacy pre-0.1.0 `state.sqlite` backup only when all active projects and threads exist in the current database (`--fix` never deletes it automatically).
