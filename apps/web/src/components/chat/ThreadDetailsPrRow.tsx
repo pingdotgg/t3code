@@ -555,6 +555,7 @@ export function ThreadDetailsPrRow({
           variant="ghost"
           size="sm"
           part={part}
+          className={part === "heading" && !showChecks ? "min-h-8" : undefined}
           aria-label={openAriaLabel}
           onPointerEnter={preloadPullRequestDetailPanel}
           onFocus={preloadPullRequestDetailPanel}
@@ -563,16 +564,10 @@ export function ThreadDetailsPrRow({
         />
       }
     >
-      {part === "heading" && showChecks ? (
-        <span className="flex h-10 shrink-0 items-center self-start pointer-coarse:h-16">
-          {icon}
-        </span>
-      ) : (
-        icon
-      )}
+      {icon}
       {part === "heading" ? (
         <span className="flex min-w-0 items-center gap-1">
-          <span className="shrink-0">#{number}</span>
+          <span className="shrink-0 tabular-nums">#{number}</span>
           <span className="truncate" dir={textDirection(text)}>
             {text}
           </span>

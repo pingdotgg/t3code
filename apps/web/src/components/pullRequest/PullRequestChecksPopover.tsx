@@ -197,7 +197,9 @@ export function PullRequestChecksPopover({
       >
         {variant === "summary" &&
         checksState === "pending" &&
-        checks?.some((check) => check.status === "pending") ? (
+        !stale &&
+        checks !== undefined &&
+        !checks.some((check) => check.status === "action-required") ? (
           <PullRequestCheckStatusIcon status="pending" />
         ) : (
           <presentation.Icon aria-hidden className={cn("size-3.5", presentation.toneClassName)} />

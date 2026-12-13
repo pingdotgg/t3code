@@ -24,10 +24,10 @@ const parts = {
     THREAD_DETAILS_PANEL_ROW_CLASS,
     "h-auto min-h-8 items-start pt-1.5 pb-0 disabled:opacity-100 sm:h-auto [&>svg]:mt-px",
   ),
-  heading: cn(THREAD_DETAILS_PANEL_ROW_CLASS, "border-0 pe-0 pointer-coarse:h-8"),
+  heading: cn(THREAD_DETAILS_PANEL_ROW_CLASS, "border-0 pe-1.5 pointer-coarse:h-8"),
   checks: cn(
     THREAD_DETAILS_PANEL_META_ACTION_CLASS,
-    "ms-7 min-w-0 ps-2 pe-0 font-normal pointer-coarse:h-8",
+    "ms-7 min-w-0 border-0 ps-2 font-normal pointer-coarse:h-8",
   ),
   select: THREAD_DETAILS_PANEL_SELECT_ROW_CLASS,
   primary: THREAD_DETAILS_PANEL_SPLIT_PRIMARY_CLASS,
@@ -74,7 +74,7 @@ export function ThreadDetailsControl({
           (part === "heading" ||
             part === "checks" ||
             (part === "meta" && (tone === "primary" || tone === "destructive"))) &&
-            "h-5 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-offset-0",
+            "h-5 focus-visible:ring-1 focus-visible:ring-offset-0",
           part === "meta" &&
             tone === "destructive" &&
             "bg-destructive/10 hover:!bg-destructive/16 data-pressed:!bg-destructive/16 dark:hover:!bg-destructive/16 dark:data-pressed:!bg-destructive/16",
