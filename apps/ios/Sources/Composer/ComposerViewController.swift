@@ -139,8 +139,8 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
     private let add = UIButton(type: .system)
     private let models = UIButton(type: .system)
     private let modelChevron = UIImage(systemName: "chevron.down", withConfiguration: UIImage.SymbolConfiguration(pointSize: 10, weight: .semibold))
-    private static let controlWidth: CGFloat = 96 // Plus and Send with their edge insets.
-    private lazy var largeModelWidth = models.widthAnchor.constraint(equalTo: input.widthAnchor, constant: -Self.controlWidth)
+    private lazy var sendWidth = send.widthAnchor.constraint(equalToConstant: 44)
+    private lazy var largeModelWidth = models.widthAnchor.constraint(equalTo: input.widthAnchor)
     private let stop = UIButton(type: .system)
     private let send = UIButton(type: .system)
     private lazy var actions = UIStackView(arrangedSubviews: [models, stop, send])
@@ -1082,6 +1082,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         ])
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: Self, _) in
             self.editor.invalidateIntrinsicContentSize()
+            self.sendSymbol = nil
             self.renderControls()
         }
         NotificationCenter.default.addObserver(self, selector: #selector(persist), name: UIApplication.willResignActiveNotification, object: nil)
@@ -1101,8 +1102,10 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         for control in [add, models, stop, send] {
             control.tintColor = .label
             control.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
-            let width = control === models ? control.widthAnchor.constraint(greaterThanOrEqualToConstant: 44)
-                                           : control.widthAnchor.constraint(equalToConstant: 44)
+            let width: NSLayoutConstraint
+            if control === models { width = control.widthAnchor.constraint(greaterThanOrEqualToConstant: 44) }
+            else if control === send { width = sendWidth }
+            else { width = control.widthAnchor.constraint(equalToConstant: 44) }
             width.priority = .init(999)
             width.isActive = true
         }
@@ -1150,7 +1153,8 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         let height = view.window?.bounds.height ?? .infinity
         let width = view.bounds.width - 24
         let large = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
-        let room = width - Self.controlWidth - ceil(models.intrinsicContentSize.width)
+        let controls = 52 + (send.isHidden ? 44 : sendWidth.constant)
+        let room = width - controls - ceil(models.intrinsicContentSize.width)
         let needsRoom: Bool
         if editor.textStorage.length == 0 {
             let minimum = ceil(max(width * 0.25, editor.placeholder.intrinsicContentSize.width + 8))
@@ -1163,6 +1167,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
             needsRoom = true
         }
         let open = height >= 520 && (needsRoom || !files.isHidden || !existingFiles.isHidden || large)
+        if open && large { largeModelWidth.constant = -controls }
         largeModelWidth.isActive = open && large
         guard open != expanded else { return }
         expanded = open
@@ -1595,10 +1600,22 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         editor.alternateTitle = offersChoice ? followUp?.alternate.title : nil
         send.accessibilityValue = destination
         send.accessibilityHint = offersChoice ? String(localized: "Touch and hold for other delivery options.") : nil
-        send.menu = offersChoice ? UIMenu(children: ComposerFollowUp.allCases.map { action in
-            UIAction(title: action.title, image: UIImage(systemName: action.symbol),
-                     state: action == followUp ? .on : .off) { [weak self] _ in self?.submit(action) }
-        }) : nil
+        send.menu = offersChoice ? UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] done in
+            guard let self, let choice = self.followUp, self.supportsSteer, !self.offline else { done([]); return }
+            let run = (self.parent as? ChatController)?.thread?.activeRunId
+            done(ComposerFollowUp.allCases.map { action in
+                UIAction(title: action.title, image: UIImage(systemName: action.symbol),
+                         state: action == choice ? .on : .off) { [weak self, identity = self.draftIdentity] _ in
+                    guard let self, draftIdentity == identity else { return }
+                    guard self.followUp != nil, supportsSteer, !offline,
+                          (parent as? ChatController)?.thread?.activeRunId == run else {
+                        error(String(localized: "The turn changed. Check your follow-up before sending."))
+                        return
+                    }
+                    submit(action)
+                }
+            })
+        }]) : nil
         updateSend()
     }
 
@@ -1812,12 +1829,23 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         editor.submitTitle = offline ? String(localized: "Send when connected")
             : editing ? String(localized: "Update queued message") : followUp?.title ?? String(localized: "Send")
         send.accessibilityLabel = editor.submitTitle
-        let symbol = busy ? "ellipsis" : offline ? "clock.arrow.circlepath" : editing ? "checkmark" : followUp?.symbol ?? "arrow.up"
+        let action = busy || offline || !hasContent ? nil : followUp
+        let symbol = busy ? "ellipsis" : offline ? "clock.arrow.circlepath" : editing ? "checkmark" : action?.symbol ?? "arrow.up"
         if sendSymbol != symbol {
             // A remote edit can turn Save into Send while the user's finger is down.
             if send.isTracking { send.cancelTracking(with: nil) }
             sendSymbol = symbol
-            send.configuration = actionButton(symbol, foreground: .appBackground, background: .label)
+            var config = actionButton(symbol, foreground: .appBackground, background: .label)
+            if let action {
+                let title = action == .steer ? String(localized: "Steer") : String(localized: "Queue")
+                let font = UIFontMetrics(forTextStyle: .subheadline).scaledFont(
+                    for: .systemFont(ofSize: 14, weight: .semibold), maximumPointSize: 20, compatibleWith: traitCollection)
+                config.image = nil
+                config.attributedTitle = AttributedString(title, attributes: AttributeContainer().font(font))
+                config.titleLineBreakMode = .byTruncatingTail
+                sendWidth.constant = ceil((title as NSString).size(withAttributes: [.font: font]).width) + 30
+            } else { sendWidth.constant = 44 }
+            send.configuration = config
         }
         let showStop = running && !editing && !hasContent && !busy
         if send.isHidden != showStop {

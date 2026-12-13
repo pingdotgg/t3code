@@ -68,6 +68,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
     private var lastQuery: String?
     private var moreResults: UIButton?
     private var latest: UIButton?
+    private var heldReply = false
     private var match: TimelineMatch?
     private var pendingMatch = false
     private var items: [TimelineItem] = []
@@ -199,6 +200,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         fileprivate var run: String?
         fileprivate let width: CGFloat
         fileprivate var open: Set<TimelineRow.ID>
+        fileprivate var heldReply: Bool?
     }
 
     var historyTarget: String? { findSession?.historyTarget ?? restoring?.entryID }
@@ -233,7 +235,8 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
             expanded.insert(.group(item.id))
         }
         return Bookmark(anchor: position, entryID: item?.raw["messageId"].string ?? item?.id,
-                        ordinal: item?.raw["ordinal"].int, run: item?.runId, width: metrics.width, open: expanded)
+                        ordinal: item?.raw["ordinal"].int, run: item?.runId, width: metrics.width, open: expanded,
+                        heldReply: position != nil && heldReply ? true : nil)
     }
 
     var findState: TimelineFindSession.State? {
@@ -251,6 +254,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         restoring = bookmark?.anchor == nil || find?.followsMatch == true ? nil : bookmark
         requestedPages = nil
         open = bookmark?.open ?? []
+        heldReply = bookmark?.heldReply == true
         followsEnd = true
         jumping = false
         if let find, findSession == nil {
@@ -329,8 +333,14 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
     // Grow from the bottom to keep the top line still. A floating button
     // can hide a link or the sender of the message under the reader's finger.
     private func updateLatest() {
-        guard !followsEnd, !rows.isEmpty, findSession == nil, restoring == nil,
-              bottom - list.contentOffset.y > 4, liveReply || latest != nil else {
+        // A live reply can finish while a file covers the chat. Keep its shortcut with
+        // the passage until the reader returns to the end.
+        if restoring == nil && findSession == nil {
+            if followsEnd { heldReply = false }
+            else if liveReply { heldReply = true }
+        }
+        guard !followsEnd, heldReply, !rows.isEmpty, findSession == nil, restoring == nil,
+              bottom - list.contentOffset.y > 4 else {
             guard let latest else { return }
             latest.removeFromSuperview()
             self.latest = nil
@@ -443,6 +453,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         closeOutput()
         findSession?.close()
         lastQuery = nil
+        heldReply = false
         restoring = nil
         rendering?.cancel()
         rendering = nil
