@@ -12,4 +12,16 @@ describe("deriveAssetUrlState", () => {
       });
     }
   });
+
+  // regression: #54948 an image that already loaded stays visible while the connection drops
+  it("keeps an already-resolved asset URL while the environment is reconnecting or offline", () => {
+    const shared = {
+      _tag: "Success",
+      url: "https://host.example/api/assets/image.png",
+      expiresAt: 4_102_444_800_000,
+    } as const;
+    for (const connectionPhase of ["offline", "reconnecting"] as const) {
+      expect(deriveAssetUrlState({ connectionPhase, shared })).toEqual(shared);
+    }
+  });
 });
