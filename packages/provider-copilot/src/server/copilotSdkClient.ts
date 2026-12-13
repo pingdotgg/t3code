@@ -204,7 +204,9 @@ export interface CopilotSdkClient {
   readonly forceStop: () => Promise<void>;
 }
 
-function normalizeMcpAppTool(raw: unknown): ProviderAdapter.ProviderAdapterV2McpTool | undefined {
+export function normalizeMcpAppTool(
+  raw: unknown,
+): ProviderAdapter.ProviderAdapterV2McpTool | undefined {
   const entry = unknownRecord(raw);
   if (entry === undefined || typeof entry.name !== "string") return undefined;
   return {

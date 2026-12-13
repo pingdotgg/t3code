@@ -729,8 +729,9 @@ export const copilotSkillCommandNames = (
 ): ReadonlySet<string> => {
   const taken = new Set(
     commands
-      .filter((command) => command.kind !== "skill")
-      .flatMap((command) => [command.name, ...(command.aliases ?? [])])
+      .flatMap((command) =>
+        command.kind === "skill" ? [] : [command.name, ...(command.aliases ?? [])],
+      )
       .map((name) => name.toLowerCase()),
   );
   return new Set(

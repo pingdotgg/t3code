@@ -1,7 +1,6 @@
 import { assert, it } from "@effect/vitest";
-import { vi } from "vite-plus/test";
 
-import { makeCopilotSdkClient } from "./copilotSdkClient.ts";
+import { normalizeMcpAppTool } from "./copilotSdkClient.ts";
 
 const WEATHER_TOOL = {
   name: "forecast",
@@ -17,25 +16,7 @@ const MINIMAL_TOOL = {
   description: "Checks connectivity.",
 };
 
-vi.mock("@microsoft/copilot-sdk", () => ({
-  RuntimeConnection: { forSpawnedStdio: () => ({ kind: "spawned-stdio" }) },
-  CopilotClient: class {
-    async createSession() {
-      return {
-        sessionId: "session-1",
-        rpc: {
-          mcp: { apps: { listTools: async () => ({ tools: [WEATHER_TOOL, MINIMAL_TOOL] }) } },
-        },
-      };
-    }
-  },
-}));
-
-it("passes an MCP App tool's description, title, and output schema through to the app", async () => {
-  const client = makeCopilotSdkClient({ command: "copilot", args: [], env: undefined });
-  const session = await client.createSession({ clientName: "t3-code" });
-
-  const tools = await session.mcpAppTools("weather");
-
-  assert.deepEqual(tools, [WEATHER_TOOL, { ...MINIMAL_TOOL, inputSchema: {} }]);
+it("preserves MCP App tool metadata and defaults a missing input schema", () => {
+  assert.deepEqual(normalizeMcpAppTool(WEATHER_TOOL), WEATHER_TOOL);
+  assert.deepEqual(normalizeMcpAppTool(MINIMAL_TOOL), { ...MINIMAL_TOOL, inputSchema: {} });
 });
