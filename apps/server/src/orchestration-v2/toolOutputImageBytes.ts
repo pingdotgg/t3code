@@ -107,10 +107,11 @@ function strip(
 const MIN_COMMAND_IMAGE_BASE64_LENGTH = 4096;
 // Twelve bytes, the longest signature imageMimeTypeFromBytes reads.
 const IMAGE_SIGNATURE_BASE64_LENGTH = 16;
+const PNG_IEND = 0x49454e44;
 
-function base64RunEnd(text: string, start: number): number {
+function base64RunEnd(text: string, start: number, limit = text.length): number {
   let end = start;
-  while (end < text.length) {
+  while (end < limit) {
     const code = text.charCodeAt(end);
     const isBase64 =
       (code >= 0x41 && code <= 0x5a) ||
@@ -123,73 +124,121 @@ function base64RunEnd(text: string, start: number): number {
   return end;
 }
 
-function lineBreakEnd(text: string, index: number): number {
-  if (text.charCodeAt(index) === 0x0a) return index + 1;
-  return text.charCodeAt(index) === 0x0d && text.charCodeAt(index + 1) === 0x0a ? index + 2 : index;
+function lineBreakLength(text: string, index: number): number {
+  if (text.charCodeAt(index) === 0x0a) return 1;
+  return text.charCodeAt(index) === 0x0d && text.charCodeAt(index + 1) === 0x0a ? 2 : 0;
 }
 
-function paddingEnd(text: string, index: number): number {
-  let end = index;
-  while (end < index + 2 && text.charCodeAt(end) === 0x3d) end += 1;
-  return end;
+/** A base64 encoding at `start`: one line, or lines of `width` characters as `base64` wraps them. */
+interface EncodedImage {
+  readonly text: string;
+  readonly start: number;
+  readonly width: number;
+  readonly breakLength: number;
+  /** Characters this scan may still read; failed attempts spend it, so the scan stays linear. */
+  budget: number;
 }
 
-function imageSignatureMimeType(text: string, start: number): string | null {
-  // PNG, JPEG, GIF and WebP encodings start with i, /, R and U.
-  const first = text.charCodeAt(start);
-  if (first !== 0x69 && first !== 0x2f && first !== 0x52 && first !== 0x55) return null;
-  return imageMimeTypeFromBytes(
-    Buffer.from(text.slice(start, start + IMAGE_SIGNATURE_BASE64_LENGTH), "base64"),
-  );
+/** Eight bytes at a byte offset; a wrong guess about the wrapping fails here or at `encodedEnd`. */
+function readBytes(image: EncodedImage, offset: number): Buffer | undefined {
+  const first = Math.floor(offset / 3) * 4;
+  let encoded = "";
+  for (let char = first; char < first + IMAGE_SIGNATURE_BASE64_LENGTH; char += 1) {
+    const position = image.start + char + Math.floor(char / image.width) * image.breakLength;
+    if (position >= image.text.length) break;
+    encoded += image.text[position];
+  }
+  image.budget -= IMAGE_SIGNATURE_BASE64_LENGTH;
+  const bytes = Buffer.from(encoded, "base64");
+  const at = offset % 3;
+  return bytes.length < at + 8 ? undefined : bytes.subarray(at, at + 8);
 }
 
-/** Replaces each base64 image a command printed (`base64 image.webp`), wrapped or not, with a
- * one-line note. Every other character of the output is kept, in order. One pass over the text. */
+/** The file size an image states about itself: text printed after the image is not part of it. */
+function imageByteLength(image: EncodedImage, mimeType: string): number | undefined {
+  if (mimeType === "image/webp") {
+    const riff = readBytes(image, 0);
+    return riff === undefined ? undefined : riff.readUInt32LE(4) + 8;
+  }
+  if (mimeType !== "image/png") return undefined;
+  let offset = 8;
+  while (image.budget > 0) {
+    const chunk = readBytes(image, offset);
+    if (chunk === undefined) return undefined;
+    offset += 12 + chunk.readUInt32BE(0);
+    if (chunk.readUInt32BE(4) === PNG_IEND) return offset;
+  }
+  return undefined;
+}
+
+/** Where an image of `byteLength` bytes ends, padding included, if all of it is in the output. */
+function encodedEnd(image: EncodedImage, byteLength: number): number | undefined {
+  const { text } = image;
+  let remaining = Math.ceil((byteLength * 4) / 3);
+  if (remaining < MIN_COMMAND_IMAGE_BASE64_LENGTH || remaining > text.length - image.start) {
+    return undefined;
+  }
+  image.budget -= remaining;
+  let position = image.start;
+  while (true) {
+    const lineLength = Math.min(remaining, image.width);
+    if (base64RunEnd(text, position, position + lineLength) !== position + lineLength) {
+      return undefined;
+    }
+    position += lineLength;
+    remaining -= lineLength;
+    if (remaining === 0) break;
+    const breakLength = lineBreakLength(text, position);
+    if (breakLength === 0) return undefined;
+    position += breakLength;
+  }
+  const paddingEnd = position + ((3 - (byteLength % 3)) % 3);
+  while (position < paddingEnd && text.charCodeAt(position) === 0x3d) position += 1;
+  return position;
+}
+
+/** Replaces each base64 WebP or PNG a command printed (`base64 image.webp`), wrapped or not, with
+ * a one-line note. Every other character of the output is kept, in order. */
 function stripCommandOutputImageBase64(output: string): string {
   if (output.length < MIN_COMMAND_IMAGE_BASE64_LENGTH) return output;
   let stripped = "";
   let copiedTo = 0;
   let index = 0;
-  while (index < output.length) {
-    let lineEnd = base64RunEnd(output, index);
+  let budget = output.length * 2;
+  while (index < output.length && budget > 0) {
+    const first = output.charCodeAt(index);
+    const lineEnd = base64RunEnd(output, index);
     if (lineEnd === index) {
       index += 1;
       continue;
     }
-    const lineLength = lineEnd - index;
+    // WebP and PNG encodings start with U and i.
     const mimeType =
-      lineLength < IMAGE_SIGNATURE_BASE64_LENGTH ? null : imageSignatureMimeType(output, index);
+      lineEnd - index < IMAGE_SIGNATURE_BASE64_LENGTH || (first !== 0x55 && first !== 0x69)
+        ? null
+        : imageMimeTypeFromBytes(
+            Buffer.from(output.slice(index, index + IMAGE_SIGNATURE_BASE64_LENGTH), "base64"),
+          );
     if (mimeType === null) {
       index = lineEnd;
       continue;
     }
-    let end = paddingEnd(output, lineEnd);
-    let encodedLength = lineLength;
-    // A line this long is a whole unwrapped encoding; the next line is other output.
-    while (lineLength < MIN_COMMAND_IMAGE_BASE64_LENGTH && end === lineEnd) {
-      const next = lineBreakEnd(output, end);
-      const nextEnd = base64RunEnd(output, next);
-      const nextPaddedEnd = paddingEnd(output, nextEnd);
-      // A continuation is a whole line: text such as `FAIL: ...` after the image is not one.
-      const isWholeLine =
-        nextPaddedEnd === output.length || lineBreakEnd(output, nextPaddedEnd) !== nextPaddedEnd;
-      if (next === end || nextEnd === next || !isWholeLine) break;
-      // base64 wraps to equal lines. A shorter last line is told from a word such as `done`
-      // only by its padding, so an unpadded one stays in the output.
-      const isLastLine = nextPaddedEnd !== nextEnd;
-      const fits = isLastLine
-        ? nextPaddedEnd - next <= lineLength && (encodedLength + nextPaddedEnd - next) % 4 === 0
-        : nextEnd - next === lineLength;
-      if (!fits) break;
-      end = nextPaddedEnd;
-      encodedLength += nextEnd - next;
-      lineEnd = nextEnd;
+    const image: EncodedImage = {
+      text: output,
+      start: index,
+      width: lineEnd - index,
+      breakLength: lineBreakLength(output, lineEnd),
+      budget,
+    };
+    const byteLength = imageByteLength(image, mimeType);
+    const end = byteLength === undefined ? undefined : encodedEnd(image, byteLength);
+    budget = image.budget;
+    if (end === undefined) {
+      index = lineEnd;
+      continue;
     }
-    if (encodedLength >= MIN_COMMAND_IMAGE_BASE64_LENGTH) {
-      const sizeBytes = Math.floor((encodedLength * 3) / 4);
-      stripped += `${output.slice(copiedTo, index)}[${mimeType} base64 omitted, ${sizeBytes} bytes]`;
-      copiedTo = end;
-    }
+    stripped += `${output.slice(copiedTo, index)}[${mimeType} base64 omitted, ${byteLength} bytes]`;
+    copiedTo = end;
     index = end;
   }
   return copiedTo === 0 ? output : stripped + output.slice(copiedTo);

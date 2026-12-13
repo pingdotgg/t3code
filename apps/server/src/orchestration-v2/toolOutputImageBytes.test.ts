@@ -152,10 +152,11 @@ describe("stripUnservedToolOutputImageBytes", () => {
   });
 
   it("does not store a WebP that a shell command printed as base64", () => {
-    const webp = Buffer.concat([
-      Buffer.from("RIFF\u0000\u0000\u0000\u0000WEBPVP8 ", "latin1"),
-      Buffer.alloc(750 * 1024, 5),
-    ]).toString("base64");
+    const body = Buffer.concat([Buffer.from("WEBPVP8 ", "latin1"), Buffer.alloc(750 * 1024, 5)]);
+    // RIFF states the size of what follows it; the strip ends the image there.
+    const riff = Buffer.from("RIFF\u0000\u0000\u0000\u0000", "latin1");
+    riff.writeUInt32LE(body.length, 4);
+    const webp = Buffer.concat([riff, body]).toString("base64");
     const item: OrchestrationV2TurnItem = {
       ...itemBase,
       type: "command_execution",
@@ -183,11 +184,33 @@ describe("stripUnservedToolOutputImageBytes", () => {
       const stored = stripUnservedToolOutputImageBytes(command(output));
       return stored.type === "command_execution" ? stored.output : undefined;
     };
-    const png = Buffer.concat([
-      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-      Buffer.alloc(30_000, 7),
-    ]);
-    const note = `[image/png base64 omitted, ${png.length} bytes]`;
+    const pngChunk = (type: string, length: number) => {
+      const chunk = Buffer.alloc(12 + length, 7);
+      chunk.writeUInt32BE(length, 0);
+      chunk.write(type, 4, "latin1");
+      return chunk;
+    };
+    const pngOf = (byteLength: number) =>
+      Buffer.concat([
+        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+        pngChunk("IHDR", 13),
+        pngChunk("IDAT", 8_192),
+        pngChunk("IDAT", byteLength - 8_261),
+        pngChunk("IEND", 0),
+      ]);
+    const webpOf = (byteLength: number) => {
+      const webp = Buffer.alloc(byteLength, 5);
+      webp.write("RIFF", 0, "latin1");
+      webp.writeUInt32LE(byteLength - 8, 4);
+      webp.write("WEBPVP8 ", 8, "latin1");
+      return webp;
+    };
+    const noteOf = (image: Buffer, type: string) =>
+      `[image/${type} base64 omitted, ${image.length} bytes]`;
+    const wrap = (image: Buffer, lineBreak: string) =>
+      image.toString("base64").replace(/.{76}/g, `$&${lineBreak}`);
+    const png = pngOf(30_000);
+    const note = noteOf(png, "png");
 
     it("keeps every character around an image, however long the output is", () => {
       const before = `${"a".repeat(150_000)}\nhttps://github.com/acme/app/pull/7\n`;
@@ -198,24 +221,40 @@ describe("stripUnservedToolOutputImageBytes", () => {
       );
     });
 
-    it("omits an image that base64 wrapped across lines", () => {
-      const wrapped = png.toString("base64").replace(/.{76}/g, "$&\r\n");
+    // 30,000 and 57 * 400 bytes encode without padding, 30,001 and 30,002 with it.
+    it.each([
+      ["webp", webpOf(30_000)],
+      ["webp", webpOf(30_001)],
+      ["webp", webpOf(30_002)],
+      ["png", pngOf(30_000)],
+      ["png", pngOf(30_001)],
+      ["png", pngOf(57 * 400)],
+    ])("keeps text printed right after an unwrapped %s", (type, image) => {
+      const encoded = image.toString("base64");
 
-      expect(storedOutput(`$ base64 a.png\n${wrapped}\ndone\n`)).toBe(
-        `$ base64 a.png\n${note}\ndone\n`,
+      expect(storedOutput(`${encoded}FAIL: validation rejected\n`)).toBe(
+        `${noteOf(image, type)}FAIL: validation rejected\n`,
       );
+      expect(storedOutput(`${encoded}PASS`)).toBe(`${noteOf(image, type)}PASS`);
     });
 
-    it("keeps the line after a wrapped image whose last line is full width", () => {
-      const exact = png.subarray(0, 57 * 400);
-      const wrapped = exact.toString("base64").replace(/.{76}/g, "$&\n");
-      const exactNote = `[image/png base64 omitted, ${exact.length} bytes]\n`;
+    it.each([
+      ["webp", webpOf(57 * 400), "\n"],
+      ["webp", webpOf(30_000), "\n"],
+      ["webp", webpOf(30_001), "\r\n"],
+      ["png", pngOf(57 * 400), "\r\n"],
+      ["png", pngOf(30_000), "\n"],
+      ["png", pngOf(30_002), "\n"],
+    ])("keeps the lines after a wrapped %s", (type, image, lineBreak) => {
+      const wrapped = wrap(image, lineBreak).trimEnd();
+      const imageNote = noteOf(image, type);
 
-      expect(storedOutput(`${wrapped}FAIL: validation rejected\n`)).toBe(
-        `${exactNote}FAIL: validation rejected\n`,
-      );
-      expect(storedOutput(`${wrapped}done\n`)).toBe(`${exactNote}done\n`);
-      expect(storedOutput(`${wrapped}done`)).toBe(`${exactNote}done`);
+      for (const next of ["FAIL: validation rejected", "KEY=", "PASS", "done"]) {
+        expect(storedOutput(`$ base64 a\n${wrapped}\n${next}\n`)).toBe(
+          `$ base64 a\n${imageNote}\n${next}\n`,
+        );
+        expect(storedOutput(`${wrapped}${next}`)).toBe(`${imageNote}${next}`);
+      }
     });
 
     it("omits an image inside a data URL and keeps the JSON around it", () => {
@@ -224,12 +263,18 @@ describe("stripUnservedToolOutputImageBytes", () => {
       expect(storedOutput(json(png.toString("base64")))).toBe(json(note));
     });
 
-    it("returns the same item for long base64 that is not an image, and for a small image", () => {
-      const text = command(`${Buffer.alloc(300_000, 65).toString("base64")}\n`);
-      const icon = command(png.subarray(0, 2_000).toString("base64"));
-
-      expect(stripUnservedToolOutputImageBytes(text)).toBe(text);
-      expect(stripUnservedToolOutputImageBytes(icon)).toBe(icon);
+    it("returns the same item when the output does not hold a whole large image", () => {
+      const cut = png.toString("base64").slice(0, -8);
+      for (const output of [
+        `${Buffer.alloc(300_000, 65).toString("base64")}\n`,
+        webpOf(2_000).toString("base64"),
+        cut,
+        `${wrap(png, "\n").slice(0, 20_000)}\nKilled\n`,
+        webpOf(30_000).fill(5, 4, 8).toString("base64"),
+      ]) {
+        const item = command(output);
+        expect(stripUnservedToolOutputImageBytes(item)).toBe(item);
+      }
     });
   });
 });
