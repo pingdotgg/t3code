@@ -85,6 +85,8 @@ export const ProviderAdapterV2TurnMessage = Schema.Struct({
   creationSource: OrchestrationV2ConversationMessage.fields.creationSource,
   scheduledTaskId: OrchestrationV2ConversationMessage.fields.scheduledTaskId,
   senderThreadId: OrchestrationV2ConversationMessage.fields.senderThreadId,
+  /** Pending steers included in this prompt, in delivery order. */
+  carriedSteerMessageIds: Schema.optional(Schema.Array(MessageId)),
 });
 export type ProviderAdapterV2TurnMessage = typeof ProviderAdapterV2TurnMessage.Type;
 
@@ -136,7 +138,7 @@ export const ProviderAdapterV2Event = Schema.Union([
     driver: ProviderDriverKind,
     threadId: Schema.optional(ThreadId),
     providerTurn: OrchestrationV2ProviderTurn,
-    /** Questions the adapter keeps open after this turn ends; the rest of the turn's are dismissed. */
+    /** Questions and approvals the adapter keeps open after this turn ends. */
     retainedRuntimeRequestIds: Schema.optional(Schema.Array(RuntimeRequestId)),
   }),
   Schema.Struct({
@@ -574,6 +576,8 @@ export interface ProviderAdapterV2OpenSessionInput {
   readonly runtimePolicy: ProviderAdapterV2RuntimePolicy;
   /** Labs flag, read live: emit `prompt_suggestion.updated` after completed turns, where the provider can. */
   readonly promptSuggestions?: Effect.Effect<boolean>;
+  /** Labs flag, read live: compact a thread's context beside the turn, where the provider can. */
+  readonly backgroundCompaction?: Effect.Effect<boolean>;
   readonly resumeFromSession?: OrchestrationV2ProviderSession;
   readonly initialNativeThreadId?: string;
   readonly initialProviderItemIdentityVersion?: 2;
@@ -708,6 +712,22 @@ export interface ProviderAdapterV2ForkThreadInput {
   readonly runtimePolicy?: ProviderAdapterV2RuntimePolicy;
 }
 
+/** A native compaction run on a copy of a session while the session kept working. */
+export interface ProviderAdapterV2PreparedCompaction {
+  /** The native session holding the compacted copy. */
+  readonly nativeThreadId: string;
+  /** The native session it was copied from. */
+  readonly sourceNativeThreadId: string;
+  /** The last completed native item of the source the copy holds; what follows it is the tail. */
+  readonly cutPoint: string;
+  /** The copy's context size right after compaction, before the tail. Left out only by a provider that checks the fit itself at apply. */
+  readonly afterTokenCount?: number;
+  /** The source's context size at the cut, when the provider can tell; the tail is counted from it. */
+  readonly tokensAtCut?: number;
+  /** A harness that consumes its own copy can also release it without compacting. */
+  readonly isInstalled?: () => boolean;
+}
+
 export interface ProviderAdapterV2EventSubscription {
   readonly events: Stream.Stream<ProviderAdapterV2Event, ProviderAdapterV2Error>;
   readonly close: Effect.Effect<void>;
@@ -796,7 +816,9 @@ export interface ProviderAdapterV2SessionRuntime {
   readonly idleTimeoutMs?: number;
   readonly events: Stream.Stream<ProviderAdapterV2Event, ProviderAdapterV2Error>;
   /** Manager runtimes broadcast independent subscriptions; adapters may expose only a single-consumer stream. */
-  readonly subscribeEvents?: Effect.Effect<ProviderAdapterV2EventSubscription>;
+  readonly subscribeEvents?: (
+    accept?: (event: ProviderAdapterV2Event) => boolean,
+  ) => Effect.Effect<ProviderAdapterV2EventSubscription>;
   readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
   /** Root-subscription probe; replacement checks opt in to subagents owned by the live process. */
   readonly hasPendingBackgroundWorkForThread?: (
@@ -869,6 +891,39 @@ export interface ProviderAdapterV2SessionRuntime {
   readonly compactThread?: (
     input: ProviderAdapterV2TurnInput,
   ) => Effect.Effect<void, ProviderAdapterV2Error>;
+  /** A pinned head means rewind on this provider. Others advance it after every turn. */
+  readonly compactionRequiresUnpinnedHead?: boolean;
+  /**
+   * Copies the native session at its latest completed point and runs the provider's own
+   * compaction on the copy, without touching the live session or its turn. Absent when the
+   * provider cannot, or compacts in the background by itself. The prepare scope owns cleanup on failure or interruption.
+   */
+  readonly prepareCompaction?: (input: {
+    readonly providerThread: OrchestrationV2ProviderThread;
+    readonly modelSelection: ModelSelection;
+  }) => Effect.Effect<ProviderAdapterV2PreparedCompaction, ProviderAdapterV2Error, Scope.Scope>;
+  /**
+   * Called only while no turn runs on the provider thread. Adds what the source session gained
+   * after the cut to the copy and returns the same provider thread on the copy, or null when the
+   * source moved on (its cut is gone, or work would be lost) and the caller compacts as before.
+   */
+  readonly applyPreparedCompaction?: (input: {
+    readonly providerThread: OrchestrationV2ProviderThread;
+    readonly prepared: ProviderAdapterV2PreparedCompaction;
+    /** The selection the copy was prepared with. */
+    readonly modelSelection: ModelSelection;
+  }) => Effect.Effect<OrchestrationV2ProviderThread | null, ProviderAdapterV2Error>;
+  /**
+   * Where the provider compacts this native session by itself, when it knows and token usage
+   * leaves `autoCompactThreshold` out. Only background compaction reads it.
+   */
+  readonly compactionThreshold?: (nativeThreadId: string) => Effect.Effect<number | undefined>;
+  /** Best effort removal of a copy that will not be applied. */
+  readonly discardPreparedCompaction?: (
+    prepared: ProviderAdapterV2PreparedCompaction,
+  ) => Effect.Effect<void>;
+  /** Whether the running provider can confirm which restart prompt it recorded. */
+  readonly supportsRestartSteerReceipts?: () => boolean;
   readonly steerTurn: (
     input: ProviderAdapterV2SteerInput,
   ) => Effect.Effect<void, ProviderAdapterV2Error>;
