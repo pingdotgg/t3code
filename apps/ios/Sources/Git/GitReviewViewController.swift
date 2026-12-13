@@ -63,6 +63,10 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
         subscription?.cancel()
     }
 
+    override func loadView() {
+        tableView = ReadingTableView(frame: .zero, style: .plain)
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         navigationItem.largeTitleDisplayMode = .never
