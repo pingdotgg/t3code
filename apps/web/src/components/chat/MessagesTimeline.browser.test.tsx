@@ -968,7 +968,7 @@ describe("MessagesTimeline work rows", () => {
               requestId: "question",
               answers: { target: "", extras: [] },
               attachmentsByQuestionId: {},
-              questionTextById: { target: "Which target?" },
+              questionTextById: { target: "Which target?", extras: "Which extras?" },
             },
           }),
         ],

@@ -3,6 +3,7 @@ import { WorkLogDetails, WorkLogRow } from "./WorkLog";
 import {
   getQuestionAnswerHistory,
   getQuestionTextPreview,
+  hasQuestionAnswer,
   userInputRequestQuestions,
 } from "@t3tools/client-runtime/work-log/user-input";
 import {
@@ -774,7 +775,11 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
               <span
                 className={cn(
                   "min-w-0 truncate",
-                  expanded ? "text-muted-foreground" : "text-foreground",
+                  !expanded &&
+                    workEntry.questionAnswer &&
+                    hasQuestionAnswer(workEntry.questionAnswer)
+                    ? "text-foreground"
+                    : "text-muted-foreground",
                 )}
               >
                 {answerPreview}
@@ -914,7 +919,7 @@ function QuestionAnswerHistory({
 }) {
   const { activeThreadEnvironmentId } = use(TimelineRowCtx);
   const { entries } = getQuestionAnswerHistory(answer, questions, useMessages());
-  const attachments = entries.flatMap((entry) => entry.attachments);
+  const attachments = Object.values(answer.attachmentsByQuestionId).flat();
   const resources = attachments.map((attachment) => ({
     _tag: "attachment" as const,
     attachmentId: attachment.id,
@@ -922,17 +927,26 @@ function QuestionAnswerHistory({
   const urls = useAssetUrls(activeThreadEnvironmentId, resources);
   return (
     <div className="ms-7.5 mt-2 space-y-2" onClick={stopRowToggle}>
-      {entries.map(({ id, question, text, attachments: entryAttachments }) => {
+      {[
+        ...new Set([
+          ...Object.keys(answer.questionTextById ?? {}),
+          ...Object.keys(answer.answers),
+          ...Object.keys(answer.attachmentsByQuestionId),
+        ]),
+      ].map((questionId) => {
+        const answerText = entries.find((entry) => entry.id === questionId)?.text;
         return (
-          <div key={id} className="space-y-1">
-            {question ? (
-              <p className="whitespace-pre-wrap text-sm text-muted-foreground">{question}</p>
+          <div key={questionId} className="space-y-1">
+            {answer.questionTextById?.[questionId] ? (
+              <p className="whitespace-pre-wrap text-sm text-muted-foreground">
+                {answer.questionTextById[questionId]}
+              </p>
             ) : null}
-            {text ? (
-              <p className="ms-3 whitespace-pre-wrap text-sm text-muted-foreground">{text}</p>
+            {answerText ? (
+              <p className="ms-3 whitespace-pre-wrap text-sm text-muted-foreground">{answerText}</p>
             ) : null}
             <div className="flex flex-wrap gap-2">
-              {entryAttachments.map((attachment) => {
+              {(answer.attachmentsByQuestionId[questionId] ?? []).map((attachment) => {
                 const url = urls[attachments.indexOf(attachment)];
                 return (
                   <a
