@@ -14101,5 +14101,8 @@
   "a244ed9424fae977": "Restablecer acciones al deslizar",
   "2e7e31ce49484ffa": ["Abre el hilo. Desliza a la izquierda para ver ", ["actions"], "."],
   "21b356f469c39669": "No leído",
-  "32f0cde520fa2f89": "Abrir automatización"
+  "32f0cde520fa2f89": "Abrir automatización",
+  "66498523a1c57dc7": "Ir al cuadro de mensaje",
+  "64329947f899aa3e": "Has alcanzado el límite de uso. Cambia de cuenta o reanuda el hilo cuando se restablezca el límite.",
+  "2f8b697c560856a2": "Has alcanzado el límite de uso. Cambia de cuenta o envía un mensaje cuando se restablezca el límite."
 }

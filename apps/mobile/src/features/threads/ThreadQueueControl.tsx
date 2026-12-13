@@ -10,6 +10,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { queueLimitRecovery } from "@t3tools/client-runtime/state/resume-thread";
 import { queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   resolveUserMessagePresentation,
@@ -17,6 +18,7 @@ import {
 } from "@t3tools/client-runtime/user-message";
 import {
   AuthOrchestrationOperateScope,
+  DEFAULT_PROVIDER_INTERACTION_MODE,
   type ChatAttachment,
   type EnvironmentId,
   type RunId,
@@ -54,6 +56,8 @@ import { assetImageSource } from "../../lib/assetImageSource";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { beginQueuedRunEdit, useQueuedRunEdit } from "../../state/queued-run-edit";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
+import { useComposerDraftSettings } from "../../state/use-composer-drafts";
+import { useResumeThread } from "./useResumeThread";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
   REMOVE_QUEUED_MESSAGE_ACCESSIBILITY_LABEL,
@@ -147,8 +151,13 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
   const gt = useGT();
   const m = useMessages();
   const workflow = useThreadQueueWorkflow(target);
-  const workspaceMissing = useMissingWorkspace(useQuietThreadShell(target)) !== null;
+  const thread = useQuietThreadShell(target);
+  const workspaceMissing = useMissingWorkspace(thread) !== null;
+  const detail = useAtomValue(environmentThreadDetails.quietThreadAtom(target));
+  const limit =
+    workflow?.requiresContinuation && detail ? queueLimitRecovery(detail.projection, m) : null;
   const threadKey = scopedThreadKey(target.environmentId, target.threadId);
+  const draft = useComposerDraftSettings(threadKey);
   const editing = useQueuedRunEdit(threadKey);
   const pendingRequests = useAtomValue(environmentThreadDetails.pendingRequestsAtom(target));
   const editBlockedReason = queuedRunEditBlockedReason(
@@ -161,10 +170,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
   const cancel = useAtomCommand(threadEnvironment.cancelQueuedRun, "remove queued message");
   const reorder = useAtomCommand(threadEnvironment.reorderQueuedRun, "reorder queued message");
   const resume = useAtomCommand(threadEnvironment.resumeThreadQueue, "resume queue");
-  const resumeHeldQueue = useAtomCommand(threadEnvironment.resumeThreadQueue, {
-    label: "resume queue",
-    reportFailure: false,
-  });
+  const resumeHeldQueue = useResumeThread();
   const [resuming, setResuming] = useState(false);
   const [busyRunId, setBusyRunId] = useState<RunId | null>(null);
   const [previewFile, setPreviewFile] = useState<FilePreviewSource | null>(null);
@@ -219,7 +225,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
     }
     const beforeRunId = movesFor(index).find(({ id }) => id === action)?.beforeRunId;
     if (action !== "steer" && action !== "remove" && beforeRunId === undefined) return;
-    if (action === "steer" && workspaceMissing) return;
+    if (action === "steer" && (workspaceMissing || queuedRuns[index]?.blockedByUsageLimit)) return;
     busyRef.current = true;
     setBusyRunId(runId);
     void Haptics.selectionAsync();
@@ -268,26 +274,39 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
       {workflow?.isHeld && queuedRuns.length > 0 ? (
         <View className="gap-2 px-5 py-3">
           <Text className="text-sm text-foreground-muted">
-            <T>Queue paused</T>
+            {limit?.guidance ?? <T>Queue paused</T>}
           </Text>
           <Button
-            label={gt`Resume queue`}
-            disabled={workspaceMissing || resuming || busyRunId !== null}
+            label={
+              limit === null
+                ? gt`Resume queue`
+                : limit.runId
+                  ? gt`Resume thread`
+                  : gt`Go to composer`
+            }
+            disabled={workspaceMissing || resuming || busyRunId !== null || !thread || !canOperate}
             onPress={async () => {
-              if (workspaceMissing || busyRef.current) return;
+              if (workspaceMissing || busyRef.current || !thread || !canOperate) return;
+              if (limit && !limit.runId) {
+                navigation.goBack();
+                return;
+              }
               busyRef.current = true;
               setResuming(true);
               const result = await resumeHeldQueue({
-                ...target,
-                input: { threadId: target.threadId },
+                thread,
+                resumableRunId: limit?.runId ?? null,
+                queueHeld: true,
+                runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
+                interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+                modelSelection: draft.modelSelection ?? thread.modelSelection,
               });
               busyRef.current = false;
               setResuming(false);
-              // A usage limit holds the queue until the composer's Resume thread continues the run.
               if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
                 const error = squashAtomCommandFailure(result);
                 Dialog.alert(
-                  gt`Could not resume queue`,
+                  limit ? gt`Could not resume thread` : gt`Could not resume queue`,
                   errorDisplayMessage(error, m) ?? gt`Try again.`,
                 );
               }
@@ -304,14 +323,15 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
         </Text>
       ) : null}
       {queuedRuns.map(({ run, text, attachments, context, message }, index) => {
+        const canSendNow = workflow?.canSendNow && !queuedRuns[index]!.blockedByUsageLimit;
         const controls = resolveThreadQueueRowControls({
-          busy: busyRunId !== null,
+          busy: resuming || busyRunId !== null,
           canPromoteToSteer:
             !workspaceMissing &&
             (workflow?.canPromoteToSteer ?? false) &&
             !queuedRuns[index]!.stopBlocksPromotion &&
             (!queuedRuns[index]!.startsOwnTurn || workflow?.promoteSkipsCompaction === true),
-          canSendNow: !workspaceMissing && workflow?.canSendNow === true,
+          canSendNow: !workspaceMissing && canSendNow === true,
           editBlocked: editBlockedReason !== null,
           isEditing: editing?.runId === run.id,
           isGuestMessage: context?.guest !== undefined,
@@ -332,7 +352,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                   shouldOpenOnLongPress
                   style={{ flex: 1 }}
                   actions={[
-                    ...(workflow?.canPromoteToSteer || workflow?.canSendNow
+                    ...(workflow?.canPromoteToSteer || canSendNow
                       ? [
                           {
                             id: "steer",
@@ -412,7 +432,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                     ) : null}
                   </Pressable>
                 </Menu>
-                {workflow?.canPromoteToSteer || workflow?.canSendNow ? (
+                {workflow?.canPromoteToSteer || canSendNow ? (
                   // Outside the edit row and full row height, so a near miss never opens the editor.
                   <Pressable
                     accessibilityRole="button"

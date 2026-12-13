@@ -23578,5 +23578,7 @@
     "Sur cette machine, mettez T3 Code à jour manuellement vers la version ",
     ["version"],
     "."
-  ]
+  ],
+  "64329947f899aa3e": "Limite d’utilisation atteinte. Changez de compte ou reprenez la discussion après la réinitialisation de la limite.",
+  "2f8b697c560856a2": "Limite d’utilisation atteinte. Changez de compte ou envoyez un message après la réinitialisation de la limite."
 }

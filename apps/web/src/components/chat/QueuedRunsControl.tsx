@@ -1,3 +1,4 @@
+import { queueLimitRecovery } from "@t3tools/client-runtime/state/resume-thread";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   isAtomCommandInterrupted,
@@ -143,12 +144,14 @@ export function QueuedRunsControl({
   const workflow = projection ? deriveThreadQueueWorkflowState(projection, messages) : null;
   const queued = workflow?.queuedRuns ?? [];
   const activeRun = workflow?.activeRun ?? null;
-  const canSendRun = (startsOwnTurn: boolean, stopBlocksPromotion = false) =>
+  const canSendRun = (entry: (typeof queued)[number] | undefined) =>
+    entry !== undefined &&
+    !entry.blockedByUsageLimit &&
     !props.workspaceMissing &&
     (workflow?.canSendNow === true ||
       (workflow?.canPromoteToSteer === true &&
-        !stopBlocksPromotion &&
-        (!startsOwnTurn || workflow.promoteSkipsCompaction === true)));
+        !entry.stopBlocksPromotion &&
+        (!entry.startsOwnTurn || workflow.promoteSkipsCompaction === true)));
   const queuedImageUrlById = new Map(
     queuedImageAttachmentUrls.flatMap((url, index) => {
       const resource = queuedImageAttachmentResources[index];
@@ -164,8 +167,7 @@ export function QueuedRunsControl({
       message,
       runId: run.id,
       messageId: run.userMessageId,
-      startsOwnTurn: queued[serverIndex]!.startsOwnTurn,
-      stopBlocksPromotion: queued[serverIndex]!.stopBlocksPromotion,
+      entry: queued[serverIndex],
       serverIndex,
       text,
       // A guest's message keeps the guest's words; the owner can cancel it, not rewrite it.
@@ -186,8 +188,7 @@ export function QueuedRunsControl({
       message: undefined,
       runId: null,
       messageId: null,
-      startsOwnTurn: false,
-      stopBlocksPromotion: false,
+      entry: undefined,
       serverIndex: null,
       text: message.text,
       editable: true,
@@ -198,10 +199,8 @@ export function QueuedRunsControl({
   ];
 
   const sendQueuedMessage = async (queuedRunId: RunId) => {
-    const startsOwnTurn = queued.some(
-      (entry) => entry.run.id === queuedRunId && entry.startsOwnTurn,
-    );
-    if (!canSendRun(startsOwnTurn) || steerInFlightRef.current) return;
+    const entry = queued.find((candidate) => candidate.run.id === queuedRunId);
+    if (!canSendRun(entry) || steerInFlightRef.current) return;
     steerInFlightRef.current = true;
     setBusyRunId(queuedRunId);
     const result = workflow?.canSendNow
@@ -236,10 +235,7 @@ export function QueuedRunsControl({
       if (!next) return optimisticQueued.length > 0;
       // Keep the chord whenever a queued head exists, even if blocked or being edited,
       // so it cannot fall through to submit the composer draft or insert a line break.
-      if (
-        next.run.id === props.editingRunId ||
-        !canSendRun(next.startsOwnTurn, next.stopBlocksPromotion)
-      ) {
+      if (next.run.id === props.editingRunId || !canSendRun(next)) {
         return true;
       }
       if (!repeat && busyRunId === null) void sendQueuedMessage(next.run.id);
@@ -323,6 +319,11 @@ export function QueuedRunsControl({
           },
         )}`}
       </span>
+      {workflow?.requiresContinuation && projection ? (
+        <p className="text-right text-xs text-muted-foreground">
+          {queueLimitRecovery(projection, messages).guidance}
+        </p>
+      ) : null}
       <ol className="flex flex-col items-end gap-3" id={queueListId}>
         {visibleItems.map((item, position) => {
           const previewText = isAttachmentOnlyBootstrapPrompt(item.text)
@@ -389,7 +390,7 @@ export function QueuedRunsControl({
                     )}
                   </span>
                 ) : null}
-                {canSendRun(item.startsOwnTurn, item.stopBlocksPromotion) && !isEditing ? (
+                {canSendRun(item.entry) && !isEditing ? (
                   <>
                     <SharedTooltipTrigger
                       render={<span className="flex shrink-0" />}

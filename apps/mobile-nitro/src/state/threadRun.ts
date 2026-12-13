@@ -93,6 +93,9 @@ export function resumeThreadRun(ref: ThreadRef, modelSelection: ModelSelection |
   const { projection } = thread;
   const runtime = deriveThreadRuntime(projection);
   const workflow = appAtomRegistry.get(environmentThreadDetails.queueWorkflowAtom(ref));
+  const resumableRunId = deriveResumableRunId(projection, runtime);
+  if (!canResumeThread(projection, resumableRunId, workflow?.isHeld === true))
+    return Promise.resolve(null);
   const command =
     <W, A, E>(atom: Parameters<typeof runAtomCommand<W, A, E>>[1]) =>
     (request: W) =>
@@ -104,7 +107,7 @@ export function resumeThreadRun(ref: ThreadRef, modelSelection: ModelSelection |
       runtimeMode: projection.thread.runtimeMode,
       interactionMode: projection.thread.interactionMode,
     },
-    resumableRunId: deriveResumableRunId(projection, runtime),
+    resumableRunId,
     queueHeld: workflow?.isHeld === true,
     runtimeMode: projection.thread.runtimeMode,
     interactionMode: projection.thread.interactionMode,

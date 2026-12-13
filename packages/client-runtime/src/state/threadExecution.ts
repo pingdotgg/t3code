@@ -449,6 +449,24 @@ export function formatProviderSubagentStatus(
     : resolve(msg`${{ label }} in ${{ elapsed }}`);
 }
 
+// Manual queue starts only check the latest executed run. A hold for an older
+// account can still wait for automatic recovery while the user can retry it.
+export function limitedQueueRun(projection: ThreadStructure) {
+  if (!projection.runs.some((run) => run.status === "queued" && run.queueHeld)) return null;
+  const latest = latestExecutedRun(projection.runs);
+  if (latest?.status !== "failed") return null;
+  // Stop clears automatic ownership, but the server still requires a continuation
+  // before a manual start on the same account.
+  const limited = latestRootProviderFailure(latest, projection.turnItems)?.class === "usage_limit";
+  for (const run of projection.runs) {
+    if (run.status !== "queued" || !run.queueHeld) continue;
+    if (run.queueHoldOwner?.reason === "usage_limit" && run.queueHoldOwner.runId === latest.id)
+      return latest;
+    if (limited && run.providerInstanceId === latest.providerInstanceId) return latest;
+  }
+  return null;
+}
+
 /** The run a manual continuation resumes; the server holds the queue until it does. */
 export function deriveResumableRunId(
   projection: Pick<
@@ -493,11 +511,11 @@ function runProviderSession(
  * continuation while any request is pending, so the queue must not be released in its place.
  */
 export function canResumeThread(
-  projection: Pick<ThreadStructure, "runtimeRequests">,
+  projection: ThreadStructure,
   resumableRunId: RunId | null,
   queueHeld: boolean,
 ): boolean {
-  if (resumableRunId === null) return queueHeld;
+  if (resumableRunId === null) return queueHeld && limitedQueueRun(projection) === null;
   return !projection.runtimeRequests.some((request) => request.status === "pending");
 }
 

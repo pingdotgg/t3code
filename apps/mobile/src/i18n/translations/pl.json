@@ -15196,5 +15196,8 @@
   "a244ed9424fae977": "Przywróć domyślne akcje przesunięcia",
   "2e7e31ce49484ffa": ["Otwiera wątek. Przesuń w lewo, aby zobaczyć akcje ", ["actions"], "."],
   "21b356f469c39669": "Nieczytane",
-  "32f0cde520fa2f89": "Otwórz automatyzację"
+  "32f0cde520fa2f89": "Otwórz automatyzację",
+  "66498523a1c57dc7": "Przejdź do pola wiadomości",
+  "64329947f899aa3e": "Osiągnięto limit użycia. Zmień konto lub wznów wątek po odnowieniu limitu.",
+  "2f8b697c560856a2": "Osiągnięto limit użycia. Zmień konto lub wyślij wiadomość po odnowieniu limitu."
 }

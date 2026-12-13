@@ -5,6 +5,7 @@ import {
   ProviderThreadId,
   ProviderSessionId,
   ProviderDriverKind,
+  ProviderInstanceId,
   ProviderTurnId,
   RunAttemptId,
   RunId,
@@ -17,6 +18,7 @@ import { usageLimitBlockedRun } from "@t3tools/shared/orchestrationV2ThreadError
 import { describe, expect, it } from "vite-plus/test";
 
 import { v2Projection } from "./orchestrationV2TestFixtures.ts";
+import { deriveThreadQueueWorkflowState } from "./threadWorkflows.ts";
 import {
   canResumeThread,
   deriveLatestThreadRun,
@@ -228,6 +230,31 @@ describe("thread execution presentation", () => {
       lastErrorClass: "usage_limit",
     });
     expect(deriveResumableRunId(projection, deriveThreadRuntime(projection))).toBe(failed.id);
+    const held = {
+      ...queued,
+      queueHeld: true,
+      queueHoldOwner: { reason: "usage_limit" as const, runId: failed.id },
+    };
+    const other = {
+      ...run("other", 3, "queued"),
+      providerInstanceId: ProviderInstanceId.make("other"),
+    };
+    const paused = { ...projection, runs: [failed, held, other] };
+    const workflow = deriveThreadQueueWorkflowState(paused);
+    expect(workflow.requiresContinuation).toBe(true);
+    expect(workflow.queuedRuns.map((row) => row.blockedByUsageLimit)).toEqual([true, false]);
+    expect(canResumeThread(paused, null, true)).toBe(false);
+    expect(canResumeThread(paused, failed.id, true)).toBe(true);
+    expect(
+      canResumeThread(
+        {
+          ...paused,
+          runs: [failed, held, { ...other, status: "completed", startedAt: now, completedAt: now }],
+        },
+        null,
+        true,
+      ),
+    ).toBe(true);
     const cancelledQueued = {
       ...run("cancelled-queued", 3, "cancelled"),
       startedAt: null,
@@ -348,7 +375,7 @@ describe("thread execution presentation", () => {
   ])("decides whether Resume can start with $name", ({ requests, runId, held, expected }) => {
     expect(
       canResumeThread(
-        { runtimeRequests: requests },
+        { ...v2Projection, runtimeRequests: requests, runs: [] },
         runId === null ? null : RunId.make(runId),
         held,
       ),

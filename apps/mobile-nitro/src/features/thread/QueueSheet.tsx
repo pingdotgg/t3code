@@ -1,6 +1,7 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
+import { queueLimitRecovery } from "@t3tools/client-runtime/state/resume-thread";
 import { queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   resolveUserMessagePresentation,
@@ -40,10 +41,15 @@ import {
   removeQueuedRun,
   reorderQueuedRun,
   resumeQueue,
+  resumeThreadRun,
   sendQueuedRunNow,
   useQueuedRunEdit,
 } from "../../state/threadRun.ts";
-import { environmentThreadDetails, environmentThreadShells } from "../../state/threads.ts";
+import {
+  composerSettingsAtom,
+  environmentThreadDetails,
+  environmentThreadShells,
+} from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GlassSurface } from "../../ui/GlassSurface.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -120,7 +126,9 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
     { openQuestionCount: pendingRequests?.userInputs.length ?? 0 },
     m,
   );
-  const offersSend = workflow?.canPromoteToSteer === true || workflow?.canSendNow === true;
+  const detail = useAtomValue(environmentThreadDetails.quietThreadAtom(target));
+  const limit =
+    workflow?.requiresContinuation && detail ? queueLimitRecovery(detail.projection, m) : null;
 
   const hadQueuedRuns = useRef(queuedRuns.length > 0);
   // Closes the native sheet once the server-side queue empties after it had runs.
@@ -168,7 +176,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
     }
     const beforeRunId = movesFor(index).find(({ id }) => id === action)?.beforeRunId;
     if (action !== "steer" && action !== "remove" && beforeRunId === undefined) return;
-    if (action === "steer" && workspaceMissing) return;
+    if (action === "steer" && (workspaceMissing || entry.blockedByUsageLimit)) return;
     setBusyRunId(runId);
     setFailure(null);
     const result =
@@ -189,17 +197,34 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
       {workflow?.isHeld && queuedRuns.length > 0 ? (
         <View key="held" layout={{ gap: 8, paddingTop: 12, paddingBottom: 12 }}>
           <Text fontSize={14} color={theme.muted}>
-            {m(msg("Queue paused"))}
+            {limit?.guidance ?? m(msg("Queue paused"))}
           </Text>
           <Button
-            label={m(msg("Resume queue"))}
-            disabled={workspaceMissing || resuming || busyRunId !== null}
+            label={
+              limit === null
+                ? m(msg("Resume queue"))
+                : limit.runId
+                  ? m(msg("Resume thread"))
+                  : m(msg("Go to composer"))
+            }
+            disabled={workspaceMissing || resuming || busyRunId !== null || !canOperate}
             onPress={() => {
-              if (workspaceMissing) return;
+              if (workspaceMissing || resuming || busyRunId !== null || !canOperate) return;
+              if (limit && !limit.runId) {
+                uikit().dismissSheet();
+                return;
+              }
               setResuming(true);
-              void resumeQueue(target).then((result) => {
+              setFailure(null);
+              const resumed = limit
+                ? resumeThreadRun(
+                    target,
+                    appAtomRegistry.get(composerSettingsAtom(target)).modelSelection ?? null,
+                  )
+                : resumeQueue(target);
+              void resumed.then((result) => {
                 setResuming(false);
-                if (result._tag === "Failure") {
+                if (result?._tag === "Failure") {
                   const reason =
                     Cause.pretty(result.cause).split("\n")[0] ?? mNow(msg("Try again."));
                   setFailure({ reason });
@@ -244,8 +269,15 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
           !workspaceMissing &&
           (workflow?.canPromoteToSteer ?? false) &&
           (!startsOwnTurn || workflow?.promoteSkipsCompaction === true);
+        const offersSend =
+          workflow?.canPromoteToSteer === true ||
+          (workflow?.canSendNow === true && !queuedRuns[index]!.blockedByUsageLimit);
         const canSend =
-          !busy && !workspaceMissing && (canSteer || (workflow?.canSendNow ?? false)) && !isEditing;
+          !busy &&
+          !workspaceMissing &&
+          offersSend &&
+          (canSteer || (workflow?.canSendNow ?? false)) &&
+          !isEditing;
         const canEdit =
           !busy && !isEditing && context?.guest === undefined && editBlockedReason === null;
         const presentation = message ? resolveUserMessagePresentation(message) : null;

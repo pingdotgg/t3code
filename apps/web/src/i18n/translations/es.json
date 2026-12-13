@@ -23470,5 +23470,7 @@
     "Actualiza T3 Code a la versión ",
     ["version"],
     " manualmente en este equipo."
-  ]
+  ],
+  "64329947f899aa3e": "Has alcanzado el límite de uso. Cambia de cuenta o reanuda el hilo cuando se restablezca el límite.",
+  "2f8b697c560856a2": "Has alcanzado el límite de uso. Cambia de cuenta o envía un mensaje cuando se restablezca el límite."
 }
