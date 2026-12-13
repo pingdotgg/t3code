@@ -574,6 +574,88 @@ describe("sidebar render isolation", () => {
   });
 });
 
+describe("sidebar settle advance", () => {
+  // regression: #54765 settling the last active thread wrapped to the first one and scrolled the sidebar to the top
+  it("opens the previous active thread when the open last one is settled", async () => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarWorkingShelfEnabled: false });
+
+    const activeProject = project("active");
+    const threads = ["aa", "ba", "ca", "da"].map((activeOrderKey, index) => ({
+      ...threadShell(activeProject.id, index),
+      activeOrderKey,
+    }));
+    const keys = threads.map((thread) =>
+      scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+    );
+    const lastThread = threads[3]!;
+    stack.defer(() => ThreadUndo.invalidate("settle", keys[3]!));
+
+    const settle = vi.fn().mockResolvedValue(AsyncResult.success(undefined));
+    vi.mocked(useNowMinute).mockReturnValue("2026-01-01T00:00");
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+    vi.mocked(useThreadRouteTarget).mockReset();
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [
+          activeProject.environmentId,
+          { environment: { capabilities: {} } } as unknown as EnvironmentServerConfig,
+        ],
+      ]),
+    );
+    vi.mocked(readEnvironmentServerConfigLoaded).mockReturnValue(true);
+    vi.mocked(useOrchestrationCommand).mockReturnValue(settle);
+    vi.mocked(readThreadShell).mockImplementation((ref) =>
+      ref.threadId === lastThread.id && settle.mock.calls.length > 0
+        ? { ...lastThread, settledOverride: "settled", settledAt: lastThread.createdAt }
+        : (threads.find((thread) => thread.id === ref.threadId) ?? null),
+    );
+    stack.defer(() => {
+      vi.mocked(useNowMinute).mockReset();
+      vi.mocked(useProjects).mockReset();
+      vi.mocked(useQuietThreadShells).mockReset();
+      vi.mocked(useServerConfigs).mockReset();
+      vi.mocked(readEnvironmentServerConfigLoaded).mockReset();
+      vi.mocked(useOrchestrationCommand).mockReset();
+      vi.mocked(readThreadShell).mockReset();
+    });
+
+    const root = createRootRoute({
+      component: () => (
+        <SidebarProvider>
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </SidebarProvider>
+      ),
+    });
+    const router = createRouter({
+      routeTree: root.addChildren([
+        createRoute({ getParentRoute: () => root, path: "/" }),
+        createRoute({ getParentRoute: () => root, path: "/$environmentId/$threadId" }),
+      ]),
+      history: createMemoryHistory({ initialEntries: ["/local/thread-3"] }),
+      disableGlobalCatchBoundary: true,
+    });
+    await using screen = await render(
+      <I18nProvider>
+        <RouterProvider router={router} />
+      </I18nProvider>,
+      { router: false },
+    );
+    const row = (index: number) =>
+      page.elementLocator(screen.container.querySelector(`[data-sidebar-row="${keys[index]}"]`)!);
+    await expect.element(row(3)).toHaveAttribute("aria-current", "page");
+
+    await userEvent.click(row(3).getByRole("button", { name: "Settle thread", exact: true }));
+    expect(settle).toHaveBeenCalledOnce();
+
+    await expect.poll(() => router.state.location.pathname).not.toBe("/local/thread-3");
+    expect(router.state.location.pathname).toBe("/local/thread-2");
+  });
+});
+
 describe("sidebar settle sweep", () => {
   // regression: #53960 dragging off the Settle button into the chat pane settled every row the cursor's y crossed
   it("settles nothing when the press is released outside the sidebar", async () => {
