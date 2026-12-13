@@ -1,4 +1,5 @@
 import {
+  APPROVAL_REQUEST_KIND_LABELS,
   FULL_ACCESS_OVERRIDE_QUESTION,
   fullAccessOverrideExplanation,
   PUSH_HOOKS_APPROVAL_LABEL,
@@ -15,16 +16,13 @@ import { ComposerPendingApprovalActions } from "./ComposerPendingApprovalActions
 import { PushHooksApprovalDetails } from "./PushHooksApprovalDetails";
 import { TimelineRowCtx } from "./timelineRowContext";
 
-const APPROVAL_PRESENTATION = {
-  command: {
-    label: msg("Command approval"),
-    detailLabel: msg({ context: "noun, shell command awaiting approval" })`Command`,
-  },
-  "file-change": { label: msg("File change approval"), detailLabel: msg("File change") },
-  "file-read": { label: msg("File read approval"), detailLabel: msg("File to read") },
-  permission: { label: msg("App permission approval"), detailLabel: msg("Permission request") },
-  "mcp-elicitation": { label: msg("App access approval"), detailLabel: msg("App access request") },
-} satisfies Record<PendingApproval["requestKind"], { label: string; detailLabel: string | Msg }>;
+const APPROVAL_DETAIL_LABELS = {
+  command: msg({ context: "noun, shell command awaiting approval" })`Command`,
+  "file-change": msg("File change"),
+  "file-read": msg("File to read"),
+  permission: msg("Permission request"),
+  "mcp-elicitation": msg("App access request"),
+} satisfies Record<PendingApproval["requestKind"], string | Msg>;
 
 /** A pending approval as one card: what is asked, the request itself, then the answers. */
 export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalRow({
@@ -35,10 +33,10 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
   const { respondingRequestIds, canOperateThread, onRespondToApproval, activeThreadEnvironmentId } =
     use(TimelineRowCtx);
   const m = useMessages();
-  const presentation = APPROVAL_PRESENTATION[approval.requestKind];
+  const kindLabel = APPROVAL_REQUEST_KIND_LABELS[approval.requestKind];
   // T3 Code's own question reads as the app asking: a plain sentence, then what it names.
   const { pushHooks } = approval;
-  const label = pushHooks ? PUSH_HOOKS_APPROVAL_LABEL : presentation.label;
+  const label = pushHooks ? PUSH_HOOKS_APPROVAL_LABEL : kindLabel;
   const canRespond = approval.responseCapability === "live";
   return (
     <div
@@ -87,8 +85,8 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
           </>
         ) : (
           <ApprovalText
-            text={approval.detail || m(presentation.label)}
-            label={m(presentation.detailLabel)}
+            text={approval.detail || m(kindLabel)}
+            label={m(APPROVAL_DETAIL_LABELS[approval.requestKind])}
             {...(approval.requestKind === "command"
               ? {}
               : { className: "font-sans text-muted-foreground" })}
