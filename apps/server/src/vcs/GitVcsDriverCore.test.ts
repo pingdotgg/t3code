@@ -545,6 +545,56 @@ it.effect.each(["origin"] as const)(
     }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("a status poll reuses its repository paths and untracked-files config", () =>
+  Effect.gen(function* () {
+    const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const spawnedArgs: Array<ReadonlyArray<string>> = [];
+    const spawner = ChildProcessSpawner.make((command) =>
+      Effect.gen(function* () {
+        if (!ChildProcess.isStandardCommand(command)) {
+          return yield* Effect.die("expected a standard Git command");
+        }
+        spawnedArgs.push(command.args.map(String));
+        return yield* delegate.spawn(command);
+      }),
+    );
+    const driver = yield* makeGitVcsDriverCore().pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+    );
+    const cwd = yield* makeTmpDir();
+    yield* initRepoWithCommit(cwd);
+
+    spawnedArgs.length = 0;
+    yield* driver.statusDetailsLocal(cwd, { includeDivergence: false });
+    assert.equal(spawnedArgs.filter((args) => args[0] === "rev-parse").length, 1);
+    assert.equal(
+      spawnedArgs.filter((args) => args.includes("status.showUntrackedFiles")).length,
+      1,
+    );
+
+    // The working tree still decides the status; only the structural reads are reused.
+    spawnedArgs.length = 0;
+    yield* driver.statusDetailsLocal(cwd, { includeDivergence: false });
+    assert.deepEqual(
+      spawnedArgs.filter(
+        (args) => args[0] === "rev-parse" || args.includes("status.showUntrackedFiles"),
+      ),
+      [],
+    );
+    assert.isTrue(spawnedArgs.some((args) => args.includes("--porcelain=2")));
+
+    // Rewriting the repository config changes the cache key, so the new value is read again.
+    yield* git(cwd, ["config", "status.showUntrackedFiles", "no"]);
+    spawnedArgs.length = 0;
+    yield* driver.statusDetailsLocal(cwd, { includeDivergence: false });
+    assert.equal(
+      spawnedArgs.filter((args) => args.includes("status.showUntrackedFiles")).length,
+      1,
+    );
+    assert.equal(spawnedArgs.filter((args) => args[0] === "rev-parse").length, 0);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect.each([{ hookExitCode: 0, commonDirFailure: "none" }])(
   "invalidates sibling worktree refs and status after checkout hook exit $hookExitCode with common-dir failure $commonDirFailure",
   ({ hookExitCode, commonDirFailure }) =>

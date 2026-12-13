@@ -1301,6 +1301,30 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
   >();
   const statusFetchProcesses = yield* Semaphore.make(4);
+  // Structural reads that do not change with the working tree. A short TTL bounds a repository
+  // moved or re-initialized at the same path; the config key changes whenever Git rewrites it.
+  const STATUS_READ_CACHE_TTL_MS = 60_000;
+  const STATUS_READ_CACHE_CAPACITY = 512;
+  const statusPathsCache = new Map<
+    string,
+    {
+      readonly index?: string;
+      readonly commonDir?: string;
+      readonly root?: string;
+      readonly expiresAt: number;
+    }
+  >();
+  const statusUntrackedFilesCache = new Map<
+    string,
+    { readonly value: boolean; readonly expiresAt: number }
+  >();
+  const rememberStatusRead = <A>(map: Map<string, A>, key: string, value: A) => {
+    map.set(key, value);
+    if (map.size > STATUS_READ_CACHE_CAPACITY) {
+      const oldest = map.keys().next().value;
+      if (oldest !== undefined) map.delete(oldest);
+    }
+  };
   const remoteHeadRefreshedAt = new Map<string, number>();
   const fetchedObjectsRepackNotBefore = new Map<string, number>();
   const fetchedObjectsRepacks = yield* Semaphore.make(1);
@@ -4211,26 +4235,45 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     ).pipe(Effect.ignore({ log: "Debug" }));
   };
 
+  // The untracked-files flag changes only when Git rewrites the config; key the cache by its stat.
+  const readStatusUntrackedFilesHidden = Effect.fnUntraced(function* (
+    cwd: string,
+    commonDir: string | undefined,
+    nowMs: number,
+  ) {
+    const configKey =
+      commonDir === undefined
+        ? null
+        : yield* fileSystem
+            .stat(path.join(commonDir, "config"))
+            .pipe(
+              Effect.map((info) =>
+                Option.isSome(info.mtime) ? `${info.mtime.value.getTime()}:${info.size}` : null,
+              ),
+              Effect.orElseSucceed(() => null),
+            );
+    const cacheKey = configKey === null ? undefined : `${cwd}\0${configKey}`;
+    const cached = cacheKey === undefined ? undefined : statusUntrackedFilesCache.get(cacheKey);
+    if (cached !== undefined && cached.expiresAt > nowMs) return cached.value;
+    const value = untrackedFilesHiddenByConfig(
+      yield* readConfigValue(cwd, "status.showUntrackedFiles").pipe(
+        Effect.orElseSucceed(() => null),
+      ),
+    );
+    if (cacheKey !== undefined) {
+      rememberStatusRead(statusUntrackedFilesCache, cacheKey, {
+        value,
+        expiresAt: nowMs + STATUS_READ_CACHE_TTL_MS,
+      });
+    }
+    return value;
+  });
+
   const readStatusDetailsLocal = Effect.fn("readStatusDetailsLocal")(function* (
     cwd: string,
     options?: GitVcsDriver.GitLocalStatusOptions,
   ) {
     const includeDivergence = options?.includeDivergence !== false;
-    // Hidden untracked files could not be committed; `all` stays as configured.
-    const untrackedFilesHidden = untrackedFilesHiddenByConfig(
-      yield* readConfigValue(cwd, "status.showUntrackedFiles").pipe(
-        Effect.orElseSucceed(() => null),
-      ),
-    );
-    const statusArgs = [
-      ...WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
-      "status",
-      "--porcelain=2",
-      "--branch",
-      "-z",
-      ...(untrackedFilesHidden ? ["--untracked-files=normal"] : []),
-      ...(includeDivergence ? [] : ["--no-ahead-behind"]),
-    ];
     const readPaths = (...args: string[]) =>
       executeGitWithStableDiagnostics(
         "GitVcsDriver.statusDetails.indexPath",
@@ -4245,34 +4288,58 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       );
     // Pin the parallel diff to the commit we may compare against the merge base.
     const pinHead = options?.includeBranchChanges === true;
-    const paths = yield* readPaths(
-      "--path-format=absolute",
-      "--git-path",
-      "index",
-      "--git-common-dir",
-      "--show-toplevel",
-      ...(pinHead ? ["--verify", "--quiet", "HEAD"] : []),
-    );
-    if (paths === null || (paths.exitCode !== 0 && isNonRepositoryGitStderr(paths.stderr))) {
-      return NON_REPOSITORY_STATUS_DETAILS;
+    const readNowMs = yield* Clock.currentTimeMillis;
+    const cachedPaths = pinHead ? undefined : statusPathsCache.get(cwd);
+    let index: string | undefined;
+    let commonDir: string | undefined;
+    let root: string | undefined;
+    let pinnedHead: string | undefined;
+    if (cachedPaths !== undefined && cachedPaths.expiresAt > readNowMs) {
+      ({ index, commonDir, root } = cachedPaths);
+    } else {
+      const paths = yield* readPaths(
+        "--path-format=absolute",
+        "--git-path",
+        "index",
+        "--git-common-dir",
+        "--show-toplevel",
+        ...(pinHead ? ["--verify", "--quiet", "HEAD"] : []),
+      );
+      if (paths === null || (paths.exitCode !== 0 && isNonRepositoryGitStderr(paths.stderr))) {
+        return NON_REPOSITORY_STATUS_DETAILS;
+      }
+      const fields = paths.stdout.replace(/\n$/, "").split("\n");
+      pinnedHead =
+        pinHead && paths.exitCode === 0 && /^(?:[\da-f]{40}|[\da-f]{64})$/.test(fields.at(-1) ?? "")
+          ? fields.pop()
+          : undefined;
+      // --verify exits 1 after printing the paths on an unborn branch. Old Git may echo
+      // --path-format, and paths can contain newlines, so keep the separate lookups.
+      const parsedPaths =
+        (paths.exitCode === 0 || (pinHead && paths.exitCode === 1)) &&
+        fields.length === 3 &&
+        fields.every(path.isAbsolute)
+          ? fields
+          : [];
+      index = parsedPaths[0];
+      commonDir = parsedPaths[1];
+      root = parsedPaths[2];
+      const indexResult = index === undefined ? yield* readPaths("--git-path", "index") : undefined;
+      if (indexResult === null) return NON_REPOSITORY_STATUS_DETAILS;
+      if (index === undefined && indexResult?.exitCode === 0) {
+        index = indexResult.stdout.replace(/\n$/, "");
+      }
+      // Only a successful absolute triple is structural; errors and unborn branches stay fresh.
+      if (!pinHead && index !== undefined && commonDir !== undefined && root !== undefined) {
+        rememberStatusRead(statusPathsCache, cwd, {
+          index,
+          commonDir,
+          root,
+          expiresAt: readNowMs + STATUS_READ_CACHE_TTL_MS,
+        });
+      }
     }
-    const fields = paths.stdout.replace(/\n$/, "").split("\n");
-    const pinnedHead =
-      pinHead && paths.exitCode === 0 && /^(?:[\da-f]{40}|[\da-f]{64})$/.test(fields.at(-1) ?? "")
-        ? fields.pop()
-        : undefined;
-    // --verify exits 1 after printing the paths on an unborn branch. Old Git may echo
-    // --path-format, and paths can contain newlines, so keep the separate lookups.
-    const [index, commonDir, root] =
-      (paths.exitCode === 0 || (pinHead && paths.exitCode === 1)) &&
-      fields.length === 3 &&
-      fields.every(path.isAbsolute)
-        ? fields
-        : [];
-    const indexResult = index === undefined ? yield* readPaths("--git-path", "index") : undefined;
-    if (indexResult === null) return NON_REPOSITORY_STATUS_DETAILS;
-    const indexPath =
-      index ?? (indexResult?.exitCode === 0 ? indexResult.stdout.replace(/\n$/, "") : undefined);
+    const indexPath = index;
     if (indexPath) {
       const lockPath = `${path.resolve(cwd, indexPath)}.lock`;
       const lockError = new GitCommandError({
@@ -4308,6 +4375,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         : yield* resolveRepositoryPaths(cwd).pipe(
             Effect.catchTags({ GitCommandError: () => Effect.succeed(null) }),
           );
+    // Hidden untracked files could not be committed; `all` stays as configured.
+    const untrackedFilesHidden = yield* readStatusUntrackedFilesHidden(cwd, commonDir, readNowMs);
+    const statusArgs = [
+      ...WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
+      "status",
+      "--porcelain=2",
+      "--branch",
+      "-z",
+      ...(untrackedFilesHidden ? ["--untracked-files=normal"] : []),
+      ...(includeDivergence ? [] : ["--no-ahead-behind"]),
+    ];
     const statusCacheKey = repositoryPaths?.gitCommonDir;
     const refsGeneration =
       statusCacheKey === undefined ? undefined : currentListRefsGeneration(statusCacheKey);
