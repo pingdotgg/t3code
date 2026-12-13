@@ -68,6 +68,7 @@ import * as ServerSettings from "../../serverSettings.ts";
 import * as SourceControlRepositoryService from "../../sourceControl/SourceControlRepositoryService.ts";
 import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
+import { ThreadWorktreeRestore } from "../../workspace/restoreMissingWorktree.ts";
 import * as TaskFolders from "../../workspace/TaskFolders.ts";
 import * as PeerForwarding from "../PeerForwarding.ts";
 import * as PeerLinks from "../PeerLinks.ts";
@@ -323,6 +324,7 @@ const makeLaptop = (
   scratchProjectId?: ProjectId,
 ) =>
   Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
     const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
     const core = yield* layerOrchestration("laptop", laptopRepo, captured, holdTurn).pipe(
       Layer.provideMerge(
@@ -436,6 +438,28 @@ const makeLaptop = (
           getDescriptor: Effect.succeed(laptop),
         }),
       ),
+      // As the real service does for a worktree storage cleanup removed: add it back on its branch.
+      Layer.provide(
+        Layer.unwrap(
+          Effect.map(VcsProcess.VcsProcess, (processes) =>
+            Layer.mock(ThreadWorktreeRestore)({
+              restore: ({ worktreePath, branch }) =>
+                worktreePath === null || branch === null
+                  ? Effect.void
+                  : fileSystem.exists(worktreePath).pipe(
+                      Effect.flatMap((exists) =>
+                        exists
+                          ? Effect.void
+                          : git(laptopRepo, ["worktree", "add", "--quiet", worktreePath, branch]),
+                      ),
+                      Effect.provideService(VcsProcess.VcsProcess, processes),
+                      Effect.orDie,
+                      Effect.asVoid,
+                    ),
+            }),
+          ),
+        ),
+      ),
       Layer.provide(Layer.succeedContext(linking)),
       Layer.provide(threadsHere),
       Layer.provide(Layer.succeedContext(core)),
@@ -483,7 +507,7 @@ const createThread = (
 const seedThread = (
   laptopEnv: Effect.Success<ReturnType<typeof makeLaptop>>,
   laptopRepo: string,
-  options: { readonly autoPlaced?: boolean } = {},
+  options: { readonly autoPlaced?: boolean; readonly branch?: string } = {},
 ) =>
   Effect.gen(function* () {
     yield* laptopEnv.orchestrator.dispatch({
@@ -497,7 +521,7 @@ const seedThread = (
       modelSelection,
       runtimeMode: "full-access",
       interactionMode: "default",
-      branch: null,
+      branch: options.branch ?? null,
       worktreePath: laptopRepo,
       ...(options.autoPlaced === true ? { autoPlaced: true } : {}),
     });
@@ -1045,6 +1069,47 @@ it.live("a thread's pull requests move with it, and its agent watches again what
       expect(first?.text).not.toContain(pullRequest(7).url);
       const here = yield* a.orchestrator.getThreadProjection(threadId);
       expect(here.thread.pullRequests?.find((link) => link.number === 8)?.watch).toBeUndefined();
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("a thread whose worktree storage cleanup removed moves with its branch", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      const a = yield* makeLaptop(laptopRepo, turns);
+      yield* linkTo(a.links, b, "full-access");
+      const worktree = path.join(root, "laptop-fix-login");
+      yield* git(laptopRepo, ["worktree", "add", "--quiet", "-b", "fix/login", worktree]);
+      yield* fileSystem.writeFileString(
+        path.join(worktree, "app.ts"),
+        "export const version = 2;\n",
+      );
+      yield* git(worktree, ["commit", "--quiet", "-am", "unpushed fix"]);
+      yield* seedThread(a, worktree, { branch: "fix/login" });
+      // Cleanup removes the checkout but keeps the thread's path and branch.
+      yield* git(laptopRepo, ["worktree", "remove", worktree]);
+
+      expect(yield* a.handoff.options(threadId)).toEqual([
+        { environmentId: box.environmentId, label: "Box", projectId: "project:box", reason: null },
+      ]);
+      yield* a.handoff.start({
+        threadId,
+        environmentId: box.environmentId,
+        projectId: ProjectId.make("project:box"),
+      });
+      const moved = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
+      expect(moved?.state).toBe("departed");
+      if (moved?.state !== "departed") return;
+      const there = yield* b.orchestrator.getThreadProjection(moved.threadId);
+      expect(there.thread.branch).toBe("fix/login");
+      expect((yield* git(there.thread.worktreePath!, ["log", "-1", "--format=%s"])).trim()).toBe(
+        "unpushed fix",
+      );
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );
