@@ -68,7 +68,7 @@ describe("Spec: Queue and Holds", () => {
     );
   });
 
-  it.effect.each(["the reset passes", "the user resumes"] as const)(
+  it.effect.each(["the reset and snooze expire", "the user resumes"] as const)(
     "holds a limited provider's queue through another provider's turn until %s",
     (release) => {
       const story = Story.make({
@@ -80,6 +80,7 @@ describe("Spec: Queue and Holds", () => {
         },
       });
       const t1 = Thread.ref(`limit-switch-${release}`);
+      const automatic = release === "the reset and snooze expire";
       return story(
         Story.when(Thread.create(t1, { modelSelection: codexModel })),
         Story.when(Thread.send(t1, "limited")),
@@ -87,9 +88,7 @@ describe("Spec: Queue and Holds", () => {
         Story.when(
           Thread.queue(t1, "queued-codex", {
             modelSelection: codexModel,
-            ...(release === "the reset passes"
-              ? { scheduledTaskId: ScheduledTaskId.make("scheduled") }
-              : {}),
+            ...(automatic ? { scheduledTaskId: ScheduledTaskId.make("scheduled") } : {}),
           }),
         ),
         Story.emit(
@@ -112,12 +111,17 @@ describe("Spec: Queue and Holds", () => {
         Story.resumeQueuedRuns(),
         Story.runs(t1, ["failed", "queued:held", "completed"]),
 
-        ...(release === "the reset passes"
+        ...(automatic
           ? [
               Story.advance("3 minutes"),
               Story.when(Thread.autoSettle(t1)),
               Story.rejected("OrchestratorDispatchError", /usage-limit recovery/),
+              Story.when(Thread.snooze(t1, "1 hour")),
               Story.advance("58 minutes"),
+              Story.reconcile("startup"),
+              Story.resumeQueuedRuns(),
+              Story.runs(t1, ["failed", "queued:held", "completed"]),
+              Story.advance("2 minutes"),
               Story.resumeQueuedRuns(),
             ]
           : [

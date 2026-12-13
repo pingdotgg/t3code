@@ -1309,6 +1309,10 @@ function queueUsageLimitUpdates(
   projection: OrchestrationV2ThreadProjection,
   now: DateTime.Utc | undefined,
 ) {
+  const snoozed =
+    now !== undefined &&
+    projection.thread.snoozedUntil != null &&
+    DateTime.isGreaterThan(projection.thread.snoozedUntil, now);
   const limits = new Map<ProviderInstanceId, OrchestrationV2Run | undefined>();
   const changes: Array<OrchestrationV2Run> = [];
   for (const run of projection.runs) {
@@ -1318,6 +1322,11 @@ function queueUsageLimitUpdates(
       limits.set(instanceId, queueUsageLimit(projection, instanceId, now));
     }
     const limited = limits.get(instanceId);
+    // Startup and turn completion can drain the queue before the reset worker wakes.
+    if (!limited && snoozed && run.queueHoldOwner?.reason === "usage_limit") {
+      if (!run.queueHeld) changes.push({ ...run, queueHeld: true });
+      continue;
+    }
     const owner = run.queueHeld ? run.queueHoldOwner : undefined;
     if (owner?.reason === "restart") {
       if (!canTransferRestartHold(projection.runs, owner.runId, limited)) continue;

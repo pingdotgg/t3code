@@ -18,6 +18,8 @@ import {
   RuntimeRequestId,
   ThreadId,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 
 import type * as Orchestrator from "../Orchestrator.ts";
@@ -318,6 +320,20 @@ export const Thread = {
         threadId: tid,
         queuedRunId: queued,
         targetRunId,
+      };
+    }),
+  }),
+
+  snooze: (threadId: ThreadId, duration: Duration.Input): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: "thread.snooze",
+    threadId,
+    build: Effect.fn("Story.Thread.snooze")(function* (ctx, tid) {
+      return {
+        type: "thread.snooze" as const,
+        commandId: ctx.nextCommandId("snooze"),
+        threadId: tid,
+        snoozedUntil: DateTime.formatIso(DateTime.addDuration(yield* DateTime.now, duration)),
       };
     }),
   }),
