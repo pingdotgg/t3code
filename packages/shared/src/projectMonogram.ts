@@ -20,9 +20,13 @@ const INDIC_CONJUNCTS = [
   ["Telugu", "\u0C4D\u200D?[\u0C15-\u0C39\u0C58-\u0C5A\u0C5D]"],
   ["Kannada", "\u0CCD\u200D?[\u0C95-\u0CB9\u0CDD\u0CDE]"],
   ["Malayalam", "\u0D4D[\u0D15-\u0D3A]"],
+  ["Brahmi", "\u{11046}\u200D?[\u{11013}-\u{11037}]"],
+  ["Grantha", "\u{1134D}\u200D?[\u{11315}-\u{11339}]"],
+  ["Siddham", "\u{115BF}\u200D?[\u{1158E}-\u{115AE}]"],
 ] as const;
+// Kawi is Unicode 15, newer than Safari 16.4 can name as \p{sc=Kawi}, so it matches by block.
 const STACKED_CONJUNCT =
-  "(?:\u0DCA\u200D|\u200D\u0DCA)[\u0D9A-\u0DC6]|\u1039[\u1000-\u1021]|\u1B44[\u1B0B\u1B0C\u1B13-\u1B33\u1B45-\u1B4C]|\u1BAB\u200D?[\u1B8A-\u1BA0\u1BAE\u1BAF\u1BBB-\u1BBD]|\uA9C0[\uA989-\uA98B\uA98F-\uA9B2]|\uAAF6\u200D?[\uAAE0-\uAAEA\uABC0-\uABDA]|(?<=\\p{sc=Chakma})\u{11133}\u200D?[\u{11107}-\u{11126}\u{11144}\u{11147}]|(?<=\\p{sc=Newa})\u{11442}\u200D?[\u{1140E}-\u{11434}]";
+  "(?:\u0DCA\u200D|\u200D\u0DCA)[\u0D9A-\u0DC6]|\u1039[\u1000-\u1021]|\u1B44[\u1B0B\u1B0C\u1B13-\u1B33\u1B45-\u1B4C]|\u1BAB\u200D?[\u1B8A-\u1BA0\u1BAE\u1BAF\u1BBB-\u1BBD]|\uA9C0[\uA989-\uA98B\uA98F-\uA9B2]|\uAAF6\u200D?[\uAAE0-\uAAEA\uABC0-\uABDA]|(?<=\\p{sc=Chakma})\u{11133}\u200D?[\u{11107}-\u{11126}\u{11144}\u{11147}]|(?<=\\p{sc=Newa})\u{11442}\u200D?[\u{1140E}-\u{11434}]|(?<=[\u{11F00}-\u{11F5F}])\u{11F42}\u200D?[\u{11F12}-\u{11F33}]";
 const INDIC_CONJUNCT = INDIC_CONJUNCTS.map(([, pattern]) => pattern).join("|");
 const CONJUNCT = `${INDIC_CONJUNCT}|\u17D2[\u1780-\u17A2]|${STACKED_CONJUNCT}`;
 const LONE_INDIC_CONJUNCT = INDIC_CONJUNCTS.map(

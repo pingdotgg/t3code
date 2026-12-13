@@ -224,7 +224,11 @@ export class TaskFolders extends Context.Service<
       readonly inspect?: (
         checkout: TaskFolderCheckout,
         phase: "teardown" | "remove",
-      ) => Effect.Effect<{ readonly keep: string | null; readonly force: boolean }>;
+      ) => Effect.Effect<{
+        readonly keep: string | null;
+        readonly force: boolean;
+        readonly allowUntracked?: boolean;
+      }>;
     }) => Effect.Effect<TaskFolderRemoval, TaskFolderError>;
     /**
      * Removes the worktree at `path` for good, or the whole task folder when `path` is its root
@@ -444,7 +448,13 @@ const make = Effect.gen(function* () {
 
   const exists = (target: string) =>
     fileSystem.exists(target).pipe(Effect.orElseSucceed(() => false));
-  const isRepository = (folder: string) => exists(path.join(folder, ".git"));
+  // Git needs a gitfile or a `.git` directory with HEAD; tools can leave just `.git/info/exclude`.
+  const isRepository = Effect.fnUntraced(function* (folder: string) {
+    const entry = path.join(folder, ".git");
+    const info = yield* fileSystem.stat(entry).pipe(Effect.option);
+    if (Option.isNone(info)) return false;
+    return info.value.type !== "Directory" || (yield* exists(path.join(entry, "HEAD")));
+  });
   const occupied = Effect.fnUntraced(function* (target: string) {
     if (!(yield* exists(target))) return false;
     const isDirectory = (yield* fileSystem.stat(target).pipe(Effect.option)).pipe(
@@ -1007,6 +1017,7 @@ const make = Effect.gen(function* () {
     force: boolean,
     deleteBranch: string | undefined,
     projectCommands: ProjectCommandsNow,
+    allowUntracked = false,
   ) {
     yield* withProjectHooks(
       projectCommands,
@@ -1014,6 +1025,7 @@ const make = Effect.gen(function* () {
         cwd: checkout.repositoryPath,
         path: checkout.worktreePath,
         force,
+        allowUntracked,
       }),
     );
     if (deleteBranch !== undefined) {
@@ -1039,7 +1051,8 @@ const make = Effect.gen(function* () {
     const kept: Array<{ path: string; reason: string }> = [];
     let remaining = taskFolder.repositories;
     const inspect = (checkout: TaskFolderCheckout, phase: "teardown" | "remove") =>
-      input.inspect?.(checkout, phase) ?? Effect.succeed({ keep: null, force: input.force });
+      input.inspect?.(checkout, phase) ??
+      Effect.succeed({ keep: null, force: input.force, allowUntracked: false });
     // The project's own teardown goes first; what it leaves is removed below as usual. Only when
     // every checkout may go: the command cannot be told which ones to keep.
     const layout = laidOut
@@ -1089,7 +1102,7 @@ const make = Effect.gen(function* () {
         }
         return true;
       }
-      const { keep, force } = yield* inspect(checkout, "remove");
+      const { keep, force, allowUntracked } = yield* inspect(checkout, "remove");
       if (keep !== null) {
         kept.push({ path: checkout.worktreePath, reason: keep });
         return false;
@@ -1099,6 +1112,7 @@ const make = Effect.gen(function* () {
         force,
         keepBranchIn.has(checkout.repositoryPath) ? undefined : input.deleteBranch,
         input.projectCommands,
+        allowUntracked,
       ).pipe(
         Effect.as(true),
         Effect.tap(() => Effect.sync(() => removed.push(checkout.worktreePath))),

@@ -10,7 +10,6 @@ import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import type * as Path from "effect/Path";
-import * as Schema from "effect/Schema";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
@@ -32,10 +31,9 @@ import type * as McpProviderSessions from "@t3tools/provider-core/server/McpProv
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import type * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { NONAME_URL_ENV } from "../bridge.ts";
-import { NoNameSettings, noNameServerUrl } from "../settings.ts";
+import { type NoNameSettings, noNameServerUrl } from "../settings.ts";
 
 const NONAME_PROVIDER = ProviderDriverKind.make("noname");
-const DEFAULT_NONAME_SETTINGS = Schema.decodeSync(NoNameSettings)({});
 
 /** NoName keeps its own history, so T3 cannot roll a conversation back inside it. */
 const NoNameProviderCapabilitiesV2 = {
@@ -130,9 +128,6 @@ export const NoNameAdapterV2Driver: ProviderAdapterDriver<
   NoNameSettings,
   NoNameAdapterV2DriverEnv
 > = {
-  driverKind: NONAME_PROVIDER,
-  configSchema: NoNameSettings,
-  defaultConfig: (): NoNameSettings => DEFAULT_NONAME_SETTINGS,
   create: Effect.fn("NoNameAdapterV2Driver.create")(
     function* (input: ProviderAdapterDriverCreateInput<NoNameSettings>) {
       const hostEnvironment = yield* HostProcess.Environment;

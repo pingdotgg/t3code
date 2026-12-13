@@ -24,6 +24,8 @@ allowBuilds:
   node-pty: true
   # Ships N-API prebuilds; its install script only rebuilds from source.
   objc-js: false
+  # Ships CPU prebuilds; its postinstall downloads CUDA providers on linux x64.
+  onnxruntime-node: false
   "react-native-enriched-markdown@file:apps/mobile/deps/react-native-enriched-markdown-1.2.0-t3.21-cc403e25.tgz": true
   sharp: true
   utf-8-validate: false
@@ -101,8 +103,6 @@ catalog:
   unified: 11.0.5
 
 overrides:
-  # Blume 2.2.7 uses markdown-satteri 0.4. MDX 8.2 requires 0.5 on lockfile-free installs.
-  "blume@2.2.7>@astrojs/mdx": 8.1.6
   # Pin every patched package, including transitive dependencies, so lockfile-free
   # release installs cannot drift past the patch. Update these with patchedDependencies.
   react-native-image-viewing: 0.2.2
@@ -147,6 +147,9 @@ overrides:
   # @cloudflare/unenv-preset peers on this exact version, but alchemy's runtime
   # takes a caret range, so lockfile-free installs drift to a newer prerelease.
   unenv: 2.0.0-rc.24
+  # Blume 2.2.7 takes MDX ^8.0.2 beside markdown-satteri ^0.4.1, but MDX 8.2 peers on
+  # markdown-satteri 0.5, so lockfile-free installs fail the strict peer check.
+  "blume@2.2.7>@astrojs/mdx": 8.1.6
   # The dbus-next patch drops usocket from the package, but pnpm resolves from the
   # registry manifest, so the edge has to be cut here as well.
   "dbus-next>usocket": "-"

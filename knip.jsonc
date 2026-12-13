@@ -70,7 +70,16 @@
       // The Vite+ web build prerequisite.
       // Native and disk-loaded provider packages stay external to the bundle; the
       // CLI archive and desktop sidecar stage them from this manifest.
-      "ignoreDependencies": ["@t3tools/web", "koffi", "speech-rule-engine", "transcribe-cpp"],
+      "ignoreDependencies": [
+        "@effect/platform-node-shared",
+        "@t3tools/web",
+        "ffi-rs",
+        "koffi",
+        "speech-rule-engine",
+        "transcribe-cpp",
+        // Required by name inside the cleanup tagger's inline worker.
+        "onnxruntime-node",
+      ],
     },
     "apps/desktop": {
       // Electron loads these bundles by filename rather than importing them.

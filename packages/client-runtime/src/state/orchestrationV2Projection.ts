@@ -22,6 +22,7 @@ import {
 import {
   createOrchestrationV2TurnItemVisibility,
   isOrchestrationV2TurnItemVisible,
+  withPreviousProviderTurnUsage,
 } from "@t3tools/shared/orchestrationV2Timeline";
 
 export type ApplyOrchestrationV2ProjectionEventOptions = {
@@ -552,11 +553,10 @@ export function applyOrchestrationV2ProjectionEvent(
       while (existingIndex >= 0 && base.providerTurns[existingIndex]!.id !== event.payload.id) {
         existingIndex -= 1;
       }
-      const existingTokenUsage =
-        existingIndex === -1 ? undefined : base.providerTurns[existingIndex]!.tokenUsage;
-      const tokenUsage = event.payload.tokenUsage ?? existingTokenUsage;
-      const mergedTurn =
-        tokenUsage === undefined ? event.payload : { ...event.payload, tokenUsage };
+      const mergedTurn = withPreviousProviderTurnUsage(
+        existingIndex === -1 ? [] : [base.providerTurns[existingIndex]!],
+        event.payload,
+      );
       const providerTurns =
         existingIndex === -1
           ? [...base.providerTurns, mergedTurn]
