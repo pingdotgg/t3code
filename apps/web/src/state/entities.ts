@@ -31,7 +31,6 @@ import type {
   TurnItemId,
 } from "@t3tools/contracts";
 import type { ThreadCheckpointSummary } from "@t3tools/client-runtime/state/thread-checkpoints";
-import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { Atom } from "effect/reactivity";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentProjects } from "./projects";
@@ -53,7 +52,6 @@ import {
 import { m } from "../i18n/messages";
 
 const EMPTY_THREAD_REFS: ReadonlyArray<ScopedThreadRef> = Object.freeze([]);
-const EMPTY_THREAD_STRUCTURES: ReadonlyArray<EnvironmentThreadStructure> = Object.freeze([]);
 const EMPTY_VISIBLE_TURN_ITEMS: ReadonlyArray<OrchestrationV2ProjectedTurnItem> = Object.freeze([]);
 
 const EMPTY_PROJECT_ATOM = Atom.make<EnvironmentProject | null>(null).pipe(
@@ -225,111 +223,6 @@ export function useQuietThreadProjection(
   return useAtomValue(
     ref === null ? EMPTY_THREAD_PROJECTION_ATOM : environmentThreadDetails.quietThreadAtom(ref),
   );
-}
-
-function isActiveThreadStatus(status: string | null | undefined): boolean {
-  return (
-    status === "preparing" ||
-    status === "starting" ||
-    status === "running" ||
-    status === "queued" ||
-    status === "waiting"
-  );
-}
-
-let previousActiveSubagentParentProjections: ReadonlyArray<EnvironmentThreadStructure> =
-  EMPTY_THREAD_STRUCTURES;
-// Provider-native subagents have no Orchestrator runs, and active app-owned subagents get
-// their live progress/prompt detail from their active parent's quiet thread projection.
-const activeSubagentParentProjectionsAtom = Atom.make((get) => {
-  const shells = get(environmentThreadShells.quietThreadShellsAtom);
-  const subagentParentKeys = new Set<string>();
-  for (const shell of shells) {
-    if (shell.archivedAt !== null || shell.lineage.parentThreadId === null) continue;
-    const isSubagent =
-      shell.lineage.relationshipToParent === "subagent" || shell.delegatedFrom !== null;
-    if (!isSubagent) continue;
-    const childStatus =
-      shell.source.activityRunStatus ?? shell.runtime?.status ?? shell.latestRun?.status;
-    if (
-      shell.latestRun === null ||
-      isActiveThreadStatus(childStatus) ||
-      backgroundWorkHoldsCompletion(shell.pendingBackgroundTasks)
-    ) {
-      subagentParentKeys.add(
-        threadKey({ environmentId: shell.environmentId, threadId: shell.lineage.parentThreadId }),
-      );
-    }
-  }
-  if (subagentParentKeys.size === 0) {
-    previousActiveSubagentParentProjections = EMPTY_THREAD_STRUCTURES;
-    return EMPTY_THREAD_STRUCTURES;
-  }
-  const next: EnvironmentThreadStructure[] = [];
-  for (const shell of shells) {
-    if (shell.archivedAt !== null) continue;
-    const key = threadKey({ environmentId: shell.environmentId, threadId: shell.id });
-    if (!subagentParentKeys.has(key)) continue;
-    const status = shell.source.activityRunStatus ?? shell.runtime?.status ?? shell.source.status;
-    const isParentActive =
-      isActiveThreadStatus(status) || backgroundWorkHoldsCompletion(shell.pendingBackgroundTasks);
-    if (!isParentActive) continue;
-    const detail = get(
-      environmentThreadDetails.quietThreadAtom({
-        environmentId: shell.environmentId,
-        threadId: shell.id,
-      }),
-    );
-    if (detail !== null) next.push(detail);
-  }
-  if (arrayElementsEqual(previousActiveSubagentParentProjections, next)) {
-    return previousActiveSubagentParentProjections;
-  }
-  previousActiveSubagentParentProjections = next;
-  return next;
-}).pipe(Atom.withLabel("web-active-subagent-parent-projections"));
-
-export function useActiveSubagentParentProjections(): ReadonlyArray<EnvironmentThreadStructure> {
-  return useAtomValue(activeSubagentParentProjectionsAtom);
-}
-
-let previousActiveWorkingThreadProjections: ReadonlyArray<EnvironmentThreadStructure> =
-  EMPTY_THREAD_STRUCTURES;
-// Active running threads are already kept alive by runningThreadKeepAliveAtom; reading their
-// quiet projections gives the live monitor current tool/step labels and native subagents without
-// subscribing to streamed text deltas.
-const activeWorkingThreadProjectionsAtom = Atom.make((get) => {
-  const shells = get(environmentThreadShells.quietThreadShellsAtom);
-  const next: EnvironmentThreadStructure[] = [];
-  for (const shell of shells) {
-    if (shell.archivedAt !== null) continue;
-    const isSubagent =
-      shell.lineage.relationshipToParent === "subagent" || shell.delegatedFrom !== null;
-    if (isSubagent) continue;
-    const status = shell.source.activityRunStatus ?? shell.runtime?.status ?? shell.source.status;
-    if (
-      !isActiveThreadStatus(status) &&
-      !backgroundWorkHoldsCompletion(shell.pendingBackgroundTasks)
-    ) {
-      continue;
-    }
-    const detail = get(
-      environmentThreadDetails.quietThreadAtom({
-        environmentId: shell.environmentId,
-        threadId: shell.id,
-      }),
-    );
-    if (detail !== null) next.push(detail);
-  }
-  if (arrayElementsEqual(previousActiveWorkingThreadProjections, next)) {
-    return previousActiveWorkingThreadProjections;
-  }
-  previousActiveWorkingThreadProjections = next;
-  return next;
-}).pipe(Atom.withLabel("web-active-working-thread-projections"));
-
-export function useActiveWorkingThreadProjections(): ReadonlyArray<EnvironmentThreadStructure> {
-  return useAtomValue(activeWorkingThreadProjectionsAtom);
 }
 
 /** The detail's live visit mark, which the thread structure leaves out. */

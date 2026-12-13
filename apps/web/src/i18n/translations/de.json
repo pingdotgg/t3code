@@ -15075,7 +15075,7 @@
   "48f1887258280057": "Bring your own CLIs",
   "77c1dfece848c4d0": "Drives Claude Code, Codex, Cursor, OpenCode, Antigravity, Grok, and ACP agents using the subscriptions you already pay for, with zero token markup.",
   "a353ef390c2f6924": "Parallel worktrees",
-  "074663bdf4c305e8": "Run multiple threads across local repos and linked SSH or VPS machines in isolated git worktrees, sorted into Needs you, Working, and Recent.",
+  "6c0bf8eccc16b24a": "Lass Agenten in getrennten Git-Worktrees arbeiten. Rechts siehst du laufende Arbeiten, links abgeschlossene Threads.",
   "b291c8d93e05f8b6": "Isolated state",
   "5a20af6e7bee77d1": [
     "Keeps all data in ",

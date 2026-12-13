@@ -1,4 +1,4 @@
-export const SIDEBAR_WIDGETS_STORAGE_KEY = "cue:right-sidebar-widgets:v3";
+export const SIDEBAR_WIDGETS_STORAGE_KEY = "cue:right-sidebar-widgets:v2";
 const SIDEBAR_WIDGETS_CHANGE_EVENT = "cue:right-sidebar-widgets-change";
 
 export const SIDEBAR_WIDGET_IDS = [
@@ -35,6 +35,7 @@ export function parseSidebarWidgets(raw: string | null): SidebarWidgetPreference
     const parsed: unknown = JSON.parse(raw);
     if (typeof parsed !== "object" || parsed === null) return DEFAULT_SIDEBAR_WIDGETS;
     const record = parsed as Record<string, unknown>;
+    const deploy = typeof record.deployQueue === "boolean" ? record.deployQueue : undefined;
     return {
       needsYou:
         typeof record.needsYou === "boolean" ? record.needsYou : DEFAULT_SIDEBAR_WIDGETS.needsYou,
@@ -43,11 +44,11 @@ export function parseSidebarWidgets(raw: string | null): SidebarWidgetPreference
       readyToDeploy:
         typeof record.readyToDeploy === "boolean"
           ? record.readyToDeploy
-          : DEFAULT_SIDEBAR_WIDGETS.readyToDeploy,
+          : (deploy ?? DEFAULT_SIDEBAR_WIDGETS.readyToDeploy),
       deploying:
         typeof record.deploying === "boolean"
           ? record.deploying
-          : DEFAULT_SIDEBAR_WIDGETS.deploying,
+          : (deploy ?? DEFAULT_SIDEBAR_WIDGETS.deploying),
       schedules:
         typeof record.schedules === "boolean"
           ? record.schedules

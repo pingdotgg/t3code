@@ -248,6 +248,16 @@ describe("deriveRightSidebarActivity", () => {
       updatedAt: DateTime.makeUnsafe("2026-11-28T08:43:00.000Z"),
     });
 
+    const asking = deriveRightSidebarActivity(
+      [waiting, { ...owner, hasPendingUserInput: true }, worktree],
+      NOW_ISO,
+    );
+    expect(asking.needsYou.map(({ shell }) => shell.id)).toEqual([owner.id]);
+    expect(asking.working.map(({ waitingForTitle }) => waitingForTitle)).toEqual([
+      "Refactor auth",
+      null,
+    ]);
+
     const result = deriveRightSidebarActivity([waiting, owner, worktree], NOW_ISO);
     expect(result.working.map((entry) => entry.shell.id)).toEqual([
       owner.id,

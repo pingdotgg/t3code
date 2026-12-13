@@ -15,9 +15,6 @@ export const CUE_USER_DISPLAY_NAME_STORAGE_KEY = "cue:user-display-name";
 
 const CUE_USER_DISPLAY_NAME_EVENT = "cue:user-display-name-change";
 const MAX_USER_DISPLAY_NAME_LENGTH = 32;
-const MAX_NEEDS_YOU_THREADS = 24;
-const MAX_WORKING_THREADS = 24;
-const MAX_ORPHAN_SUBAGENTS = 24;
 
 export type NeedsYouKind = "approval" | "user_input" | "guest_request" | "plan_ready" | "error";
 
@@ -332,7 +329,7 @@ export function deriveRightSidebarActivity(
   const subagentShells: EnvironmentThreadShell[] = [];
   const checkoutOwners = new Map<string, EnvironmentThreadShell>();
   const workingThreadKeys = new Set<string>();
-  const workingParentByKey = new Map<string, EnvironmentThreadShell>();
+  const pendingChildren = new Map<string, Map<ThreadId, string | null>>();
 
   let cachedNowIso = nowIso;
   const resolveNowIso = () => {
@@ -348,6 +345,12 @@ export function deriveRightSidebarActivity(
       isBotThreadId(shell.id)
     ) {
       continue;
+    }
+
+    // An agent asking for input still owns its checkout while its row is in Needs you.
+    if (isCheckoutRunningStatus(shell.source.activityRunStatus ?? shell.runtime?.status)) {
+      const checkout = checkoutKey(shell);
+      if (!checkoutOwners.has(checkout)) checkoutOwners.set(checkout, shell);
     }
 
     if (isSubagentThread(shell)) {
@@ -411,12 +414,11 @@ export function deriveRightSidebarActivity(
     if (isWorking) {
       workingShells.push({ key, shell });
       workingThreadKeys.add(key);
-      workingParentByKey.set(key, shell);
-      if (isCheckoutRunningStatus(shell.source.activityRunStatus ?? shell.runtime?.status)) {
-        const cKey = checkoutKey(shell);
-        if (!checkoutOwners.has(cKey)) {
-          checkoutOwners.set(cKey, shell);
-        }
+      for (const task of shell.pendingBackgroundTasks) {
+        if (task.kind !== "subagent" || !task.childThreadId) continue;
+        const children = pendingChildren.get(key) ?? new Map<ThreadId, string | null>();
+        children.set(task.childThreadId, task.description ?? null);
+        pendingChildren.set(key, children);
       }
       continue;
     }
@@ -455,21 +457,18 @@ export function deriveRightSidebarActivity(
   for (const child of subagentShells) {
     const parentId = child.lineage.parentThreadId;
     const parentKey = parentId ? `${child.environmentId}:${parentId}` : null;
-    const parentShell = parentKey ? (workingParentByKey.get(parentKey) ?? null) : null;
-    const matchingPendingTask = parentShell?.pendingBackgroundTasks.find(
-      (task) => task.kind === "subagent" && task.childThreadId === child.id,
-    );
+    const pendingDetail = parentKey ? pendingChildren.get(parentKey)?.get(child.id) : undefined;
     const childStatus = child.source.activityRunStatus ?? child.runtime?.status ?? null;
     const active =
       isActiveRunStatus(childStatus) ||
       backgroundWorkHoldsCompletion(child.pendingBackgroundTasks) ||
-      matchingPendingTask !== undefined;
+      pendingDetail !== undefined;
     if (!active) continue;
 
     const childKey = `${child.environmentId}:${child.id}`;
     seenSubagentKeys.add(childKey);
     const displayTitle = formatSubagentDisplayTitle(child.title);
-    const detail = cleanSubagentDetail(matchingPendingTask?.description, child.title, displayTitle);
+    const detail = cleanSubagentDetail(pendingDetail, child.title, displayTitle);
     const item: WorkingSubagentItem = {
       key: childKey,
       id: child.id,
@@ -488,13 +487,13 @@ export function deriveRightSidebarActivity(
       const list = subagentsByParent.get(parentKey) ?? [];
       list.push(item);
       subagentsByParent.set(parentKey, list);
-    } else if (orphanSubagents.length < MAX_ORPHAN_SUBAGENTS) {
+    } else {
       orphanSubagents.push(item);
     }
   }
 
   // Include pending subagent tasks declared on a working parent before a child shell arrives.
-  for (const [parentKey, parentShell] of workingParentByKey) {
+  for (const { key: parentKey, shell: parentShell } of workingShells) {
     for (const task of parentShell.pendingBackgroundTasks) {
       if (task.kind !== "subagent") continue;
       const itemKey = task.childThreadId
@@ -560,8 +559,8 @@ export function deriveRightSidebarActivity(
   working.sort((a, b) => b.shell.updatedAt.localeCompare(a.shell.updatedAt));
 
   return {
-    needsYou: needsYou.slice(0, MAX_NEEDS_YOU_THREADS),
-    working: working.slice(0, MAX_WORKING_THREADS),
+    needsYou,
+    working,
     orphanSubagents,
     workingThreadKeys,
   };

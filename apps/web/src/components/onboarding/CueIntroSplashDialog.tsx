@@ -192,8 +192,8 @@ export function CueIntroSplashDialog({
                   </div>
                   <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
                     <T>
-                      Run multiple threads across local repos and linked SSH or VPS machines in
-                      isolated git worktrees, sorted into Needs you, Working, and Recent.
+                      Run agents in separate Git worktrees. Follow active work on the right and find
+                      finished threads on the left.
                     </T>
                   </p>
                 </li>

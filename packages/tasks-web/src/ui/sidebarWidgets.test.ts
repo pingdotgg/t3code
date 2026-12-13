@@ -61,15 +61,14 @@ function withMockBrowserWindow(
 }
 
 describe("sidebarWidgets", () => {
-  it("exposes focused v3 widgets with Schedules off and no right-side Recent widget", () => {
+  it("preserves visibility choices and drops the removed Recent widget", () => {
     withMockBrowserWindow(({ storage }) => {
-      // Stale v2 prefs (including old recent:true or working:false) must not carry over.
       storage.set(
         "cue:right-sidebar-widgets:v2",
         JSON.stringify({ needsYou: false, working: false, recent: true, deployQueue: false }),
       );
 
-      expect(SIDEBAR_WIDGETS_STORAGE_KEY).toBe("cue:right-sidebar-widgets:v3");
+      expect(SIDEBAR_WIDGETS_STORAGE_KEY).toBe("cue:right-sidebar-widgets:v2");
       expect(SIDEBAR_WIDGET_IDS).toEqual([
         "needsYou",
         "working",
@@ -84,8 +83,13 @@ describe("sidebarWidgets", () => {
         deploying: true,
         schedules: false,
       });
-      expect(readSidebarWidgets()).toEqual(DEFAULT_SIDEBAR_WIDGETS);
-      expect(isDefaultSidebarWidgets(readSidebarWidgets())).toBe(true);
+      expect(readSidebarWidgets()).toEqual({
+        needsYou: false,
+        working: false,
+        readyToDeploy: false,
+        deploying: false,
+        schedules: false,
+      });
     });
   });
 
@@ -99,7 +103,7 @@ describe("sidebarWidgets", () => {
       needsYou: true,
       working: true,
       readyToDeploy: false,
-      deploying: true,
+      deploying: false,
       schedules: true,
     });
     expect("recent" in parsed).toBe(false);
