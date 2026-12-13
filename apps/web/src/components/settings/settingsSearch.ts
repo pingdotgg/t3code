@@ -566,7 +566,7 @@ const SETTINGS_SEARCH_ITEMS = [
     scope: "environment-defaults",
     searchTerms: [
       msg(
-        "beta group related threads sidebar machines add to group organize by topic projects forks subagents",
+        "beta group related threads sidebar machines add to group move to group organize by topic projects forks subagents",
       ),
     ],
   },

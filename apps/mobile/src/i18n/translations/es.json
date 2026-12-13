@@ -13590,7 +13590,8 @@
   "2cec26b48868bb17": "Crear",
   "24f4b84c739c460f": ["¿Desagrupar ", ["name"], "?"],
   "3399ff8d8652ca56": "Los hilos se quedan en sus listas actuales.",
-  "139f31dfbc8b51d1": "Agrupa hilos por tema entre distintos proyectos y máquinas. Mantén pulsado un hilo y elige «Más → Añadir al grupo» (en Android, «Más → Organizar → Añadir al grupo»). Mantén pulsado el encabezado de un grupo para renombrarlo o desagruparlo. Cada hilo se agrupa automáticamente con sus bifurcaciones y los hilos que inicia su agente. Los subagentes quedan aparte. Activa esta opción en cada máquina. Los agentes pueden leer y modificar los grupos.",
+  "d4e89dd132af86d7": "Agrupa hilos por tema entre distintos proyectos y máquinas. Mantén pulsado un hilo y abre «Más». Elige «Añadir al grupo» o, si ya está agrupado, «Grupo». Mantén pulsado el encabezado de un grupo para renombrarlo o desagruparlo. Cada hilo se agrupa automáticamente con sus bifurcaciones y los hilos que inicia su agente. Los subagentes quedan aparte. Activa esta opción en cada máquina. Los agentes pueden leer y modificar los grupos.",
+  "2fbd9fb76a24bf22": "Agrupa hilos por tema entre distintos proyectos y máquinas. Mantén pulsado un hilo y abre «Más» y luego «Organizar» si aparece. Elige «Añadir al grupo» o «Mover al grupo». Mantén pulsado el encabezado de un grupo para renombrarlo o desagruparlo. Cada hilo se agrupa automáticamente con sus bifurcaciones y los hilos que inicia su agente. Los subagentes quedan aparte. Activa esta opción en cada máquina. Los agentes pueden leer y modificar los grupos.",
   "47cd1f3aafc890ef": [
     ["count", "plural", { "one": [["shown"], " hilo"], "other": [["shown"], " hilos"] }]
   ],
@@ -13608,7 +13609,7 @@
   "5de57696f3ecc2e5": "Oculta los hilos del grupo.",
   "1055bdbfa8f7525f": "Los hilos de un grupo aparecen juntos, también entre proyectos y máquinas.",
   "1d712cbfb1c36bc6": "Nombre del grupo",
-  "116b8592c7f1ee72": "Agrupa hilos por tema entre distintos proyectos y máquinas. En la web o la aplicación de escritorio, elige «Añadir a un grupo…» en el menú de un hilo de la barra lateral (en «Organizar» si aparece). Cada hilo se agrupa automáticamente con sus bifurcaciones y los hilos que inicia su agente. Los subagentes quedan aparte. Activa esta opción en cada máquina. Los agentes pueden leer y modificar los grupos.",
+  "93214a1dac44f8fc": "Agrupa hilos por tema entre distintos proyectos y máquinas. En la web o la aplicación de escritorio, elige «Añadir a un grupo…» o «Mover a un grupo…» en el menú de un hilo de la barra lateral (en «Organizar» si aparece). Cada hilo se agrupa automáticamente con sus bifurcaciones y los hilos que inicia su agente. Los subagentes quedan aparte. Activa esta opción en cada máquina. Los agentes pueden leer y modificar los grupos.",
   "2f50aa20dc2b1bf0": "Grupos de hilos",
   "d8869422c5aa73ba": "barra lateral simple",
   "389e6062b31e2e28": "agrupar por proyecto",

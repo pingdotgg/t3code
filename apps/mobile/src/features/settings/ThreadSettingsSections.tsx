@@ -14,7 +14,7 @@ import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScroll
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
 import type { ComponentProps } from "react";
-import { View } from "react-native";
+import { Platform, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts";
@@ -123,7 +123,11 @@ export function SettingsLabsRouteScreen() {
           icon="square.grid.2x2"
           capability="threadGroups"
           setting="threadGroupsEnabled"
-          description={gt`Group threads by topic across projects and machines. Long press a thread and choose More → Add to group (More → Organize → Add to group on Android). Long press a group heading to rename or ungroup it. A thread automatically groups with its forks and the threads its agent starts. Subagents stay separate. Turn this on for each machine. Agents can read and change groups.`}
+          description={
+            Platform.OS === "ios"
+              ? gt`Group threads by topic across projects and machines. Long press a thread and choose More → Add to group. For grouped threads, choose More → Group. Long press a group heading to rename or ungroup it. A thread automatically groups with its forks and the threads its agent starts. Subagents stay separate. Turn this on for each machine. Agents can read and change groups.`
+              : gt`Group threads by topic across projects and machines. Long press a thread and open More, then Organize if shown. Choose Add to group or Move to group. Long press a group heading to rename or ungroup it. A thread automatically groups with its forks and the threads its agent starts. Subagents stay separate. Turn this on for each machine. Agents can read and change groups.`
+          }
         />
         <MachineBetaSection
           title={gt`Fast worktree checkout`}

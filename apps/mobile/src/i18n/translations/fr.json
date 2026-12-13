@@ -13635,7 +13635,8 @@
   "2cec26b48868bb17": "Créer",
   "24f4b84c739c460f": ["Dégrouper ", ["name"], " ?"],
   "3399ff8d8652ca56": "Les fils restent dans leurs listes actuelles.",
-  "139f31dfbc8b51d1": "Regroupez par sujet des fils de différents projets et machines. Appuyez longuement sur un fil et choisissez « Plus → Ajouter au groupe » (sur Android, « Plus → Organiser → Ajouter au groupe »). Appuyez longuement sur le titre d'un groupe pour le renommer ou le dissocier. Un fil est automatiquement regroupé avec ses forks et les fils lancés par son agent. Les sous-agents restent à part. Activez cette option sur chaque machine. Les agents peuvent lire et modifier les groupes.",
+  "d4e89dd132af86d7": "Regroupez par sujet des fils de différents projets et machines. Appuyez longuement sur un fil et ouvrez « Plus ». Choisissez « Ajouter au groupe » ou, si le fil est déjà groupé, « Groupe ». Appuyez longuement sur le titre d'un groupe pour le renommer ou le dissocier. Un fil est automatiquement regroupé avec ses forks et les fils lancés par son agent. Les sous-agents restent à part. Activez cette option sur chaque machine. Les agents peuvent lire et modifier les groupes.",
+  "2fbd9fb76a24bf22": "Regroupez par sujet des fils de différents projets et machines. Appuyez longuement sur un fil et ouvrez « Plus », puis « Organiser » si ce menu apparaît. Choisissez « Ajouter au groupe » ou « Déplacer vers le groupe ». Appuyez longuement sur le titre d'un groupe pour le renommer ou le dissocier. Un fil est automatiquement regroupé avec ses forks et les fils lancés par son agent. Les sous-agents restent à part. Activez cette option sur chaque machine. Les agents peuvent lire et modifier les groupes.",
   "47cd1f3aafc890ef": [
     ["count", "plural", { "one": [["shown"], " fil"], "other": [["shown"], " fils"] }]
   ],
@@ -13653,7 +13654,7 @@
   "5de57696f3ecc2e5": "Masque les fils du groupe.",
   "1055bdbfa8f7525f": "Les fils d'un groupe s'affichent ensemble, y compris entre projets et machines.",
   "1d712cbfb1c36bc6": "Nom du groupe",
-  "116b8592c7f1ee72": "Regroupez par sujet des fils de différents projets et machines. Sur le web ou dans l'application de bureau, choisissez « Ajouter à un groupe… » dans le menu d'un fil de la barre latérale (sous « Organiser » si ce sous-menu apparaît). Un fil est automatiquement regroupé avec ses forks et les fils lancés par son agent. Les sous-agents restent à part. Activez cette option sur chaque machine. Les agents peuvent lire et modifier les groupes.",
+  "93214a1dac44f8fc": "Regroupez par sujet des fils de différents projets et machines. Sur le web ou dans l'application de bureau, choisissez « Ajouter à un groupe… » ou « Déplacer vers un groupe… » dans le menu d'un fil de la barre latérale (sous « Organiser » si ce sous-menu apparaît). Un fil est automatiquement regroupé avec ses forks et les fils lancés par son agent. Les sous-agents restent à part. Activez cette option sur chaque machine. Les agents peuvent lire et modifier les groupes.",
   "2f50aa20dc2b1bf0": "Groupes de fils",
   "d8869422c5aa73ba": "barre latérale classique",
   "389e6062b31e2e28": "regrouper par projet",

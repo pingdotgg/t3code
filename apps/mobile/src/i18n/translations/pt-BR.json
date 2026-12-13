@@ -13582,7 +13582,8 @@
   "2cec26b48868bb17": "Criar",
   "24f4b84c739c460f": ["Desagrupar ", ["name"], "?"],
   "3399ff8d8652ca56": "As threads continuam nas listas atuais.",
-  "139f31dfbc8b51d1": "Agrupe por assunto threads de diferentes projetos e máquinas. Toque e segure uma thread e escolha “Mais → Adicionar ao grupo” (no Android, “Mais → Organizar → Adicionar ao grupo”). Toque e segure o título de um grupo para renomeá-lo ou desagrupá-lo. Cada thread é agrupada automaticamente com seus forks e as threads que seu agente inicia. Os subagentes ficam separados. Ative esta opção em cada máquina. Os agentes podem ler e alterar grupos.",
+  "d4e89dd132af86d7": "Agrupe por assunto threads de diferentes projetos e máquinas. Toque e segure uma thread e abra “Mais”. Escolha “Adicionar ao grupo” ou, se a thread já estiver em um grupo, “Grupo”. Toque e segure o título de um grupo para renomeá-lo ou desagrupá-lo. Cada thread é agrupada automaticamente com seus forks e as threads que seu agente inicia. Os subagentes ficam separados. Ative esta opção em cada máquina. Os agentes podem ler e alterar grupos.",
+  "2fbd9fb76a24bf22": "Agrupe por assunto threads de diferentes projetos e máquinas. Toque e segure uma thread e abra “Mais” e depois “Organizar”, se aparecer. Escolha “Adicionar ao grupo” ou “Mover para o grupo”. Toque e segure o título de um grupo para renomeá-lo ou desagrupá-lo. Cada thread é agrupada automaticamente com seus forks e as threads que seu agente inicia. Os subagentes ficam separados. Ative esta opção em cada máquina. Os agentes podem ler e alterar grupos.",
   "47cd1f3aafc890ef": [
     ["count", "plural", { "one": [["shown"], " thread"], "other": [["shown"], " threads"] }]
   ],
@@ -13600,7 +13601,7 @@
   "5de57696f3ecc2e5": "Oculta as threads do grupo.",
   "1055bdbfa8f7525f": "As threads de um grupo aparecem juntas, também entre projetos e máquinas.",
   "1d712cbfb1c36bc6": "Nome do grupo",
-  "116b8592c7f1ee72": "Agrupe por assunto threads de diferentes projetos e máquinas. Na web ou no desktop, escolha “Adicionar ao grupo…” no menu de uma thread na barra lateral (em “Organizar”, se aparecer). Cada thread é agrupada automaticamente com seus forks e as threads que seu agente inicia. Os subagentes ficam separados. Ative esta opção em cada máquina. Os agentes podem ler e alterar grupos.",
+  "93214a1dac44f8fc": "Agrupe por assunto threads de diferentes projetos e máquinas. Na web ou no desktop, escolha “Adicionar ao grupo…” ou “Mover para o grupo…” no menu de uma thread na barra lateral (em “Organizar”, se aparecer). Cada thread é agrupada automaticamente com seus forks e as threads que seu agente inicia. Os subagentes ficam separados. Ative esta opção em cada máquina. Os agentes podem ler e alterar grupos.",
   "2f50aa20dc2b1bf0": "Grupos de threads",
   "d8869422c5aa73ba": "barra lateral sem graça",
   "389e6062b31e2e28": "agrupar por projeto",

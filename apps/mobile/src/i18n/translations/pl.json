@@ -14654,7 +14654,8 @@
   "2cec26b48868bb17": "Utwórz",
   "24f4b84c739c460f": ["Rozgrupować ", ["name"], "?"],
   "3399ff8d8652ca56": "Wątki zostaną na swoich obecnych listach.",
-  "139f31dfbc8b51d1": "Grupuj według tematu wątki z różnych projektów i komputerów. Przytrzymaj wątek i wybierz „Więcej → Dodaj do grupy” (na Androidzie „Więcej → Organizuj → Dodaj do grupy”). Przytrzymaj nagłówek grupy, aby zmienić jej nazwę lub ją rozgrupować. Wątek automatycznie trafia do jednej grupy ze swoimi forkami i wątkami uruchomionymi przez jego agenta. Subagenci pozostają osobno. Włącz tę opcję na każdym komputerze. Agenci mogą odczytywać i zmieniać grupy.",
+  "d4e89dd132af86d7": "Grupuj według tematu wątki z różnych projektów i komputerów. Przytrzymaj wątek i otwórz „Więcej”. Wybierz „Dodaj do grupy” lub „Grupa”, jeśli wątek jest już w grupie. Przytrzymaj nagłówek grupy, aby zmienić jej nazwę lub ją rozgrupować. Wątek automatycznie trafia do jednej grupy ze swoimi forkami i wątkami uruchomionymi przez jego agenta. Subagenci pozostają osobno. Włącz tę opcję na każdym komputerze. Agenci mogą odczytywać i zmieniać grupy.",
+  "2fbd9fb76a24bf22": "Grupuj według tematu wątki z różnych projektów i komputerów. Przytrzymaj wątek i otwórz „Więcej”, a następnie „Organizuj”, jeśli ta opcja jest widoczna. Wybierz „Dodaj do grupy” lub „Przenieś do grupy”. Przytrzymaj nagłówek grupy, aby zmienić jej nazwę lub ją rozgrupować. Wątek automatycznie trafia do jednej grupy ze swoimi forkami i wątkami uruchomionymi przez jego agenta. Subagenci pozostają osobno. Włącz tę opcję na każdym komputerze. Agenci mogą odczytywać i zmieniać grupy.",
   "47cd1f3aafc890ef": [
     [
       "count",
@@ -14683,7 +14684,7 @@
   "5de57696f3ecc2e5": "Ukrywa wątki grupy.",
   "1055bdbfa8f7525f": "Wątki z grupy są wyświetlane razem, także z różnych projektów i komputerów.",
   "1d712cbfb1c36bc6": "Nazwa grupy",
-  "116b8592c7f1ee72": "Grupuj według tematu wątki z różnych projektów i komputerów. W przeglądarce lub aplikacji komputerowej wybierz „Dodaj do grupy…” w menu wątku na pasku bocznym (w podmenu „Organizuj”, jeśli jest widoczne). Wątek automatycznie trafia do jednej grupy ze swoimi forkami i wątkami uruchomionymi przez jego agenta. Subagenci pozostają osobno. Włącz tę opcję na każdym komputerze. Agenci mogą odczytywać i zmieniać grupy.",
+  "93214a1dac44f8fc": "Grupuj według tematu wątki z różnych projektów i komputerów. W przeglądarce lub aplikacji komputerowej wybierz „Dodaj do grupy…” lub „Przenieś do grupy…” w menu wątku na pasku bocznym (w podmenu „Uporządkuj”, jeśli jest widoczne). Wątek automatycznie trafia do jednej grupy ze swoimi forkami i wątkami uruchomionymi przez jego agenta. Subagenci pozostają osobno. Włącz tę opcję na każdym komputerze. Agenci mogą odczytywać i zmieniać grupy.",
   "2f50aa20dc2b1bf0": "Grupy wątków",
   "d8869422c5aa73ba": "nieciekawy panel boczny",
   "389e6062b31e2e28": "grupowanie po projekcie",

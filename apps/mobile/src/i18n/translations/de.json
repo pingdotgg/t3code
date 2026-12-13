@@ -13631,7 +13631,8 @@
   "2cec26b48868bb17": "Erstellen",
   "24f4b84c739c460f": ["Gruppierung von ", ["name"], " aufheben?"],
   "3399ff8d8652ca56": "Die Threads bleiben in ihren aktuellen Listen.",
-  "139f31dfbc8b51d1": "Gruppiere Threads nach Thema über Projekte und Rechner hinweg. Drücke lange auf einen Thread und wähle „Mehr → Zu Gruppe hinzufügen“ (unter Android „Mehr → Organisieren → Zu Gruppe hinzufügen“). Drücke lange auf eine Gruppenüberschrift, um die Gruppe umzubenennen oder aufzulösen. Ein Thread wird automatisch mit seinen Forks und den Threads gruppiert, die sein Agent startet. Subagenten bleiben getrennt. Schalte die Funktion für jeden Rechner ein. Agenten können Gruppen lesen und ändern.",
+  "d4e89dd132af86d7": "Gruppiere Threads nach Thema über Projekte und Rechner hinweg. Drücke lange auf einen Thread und öffne „Mehr“. Wähle „Zu Gruppe hinzufügen“ oder bei gruppierten Threads „Gruppe“. Drücke lange auf eine Gruppenüberschrift, um die Gruppe umzubenennen oder aufzulösen. Ein Thread wird automatisch mit seinen Forks und den Threads gruppiert, die sein Agent startet. Subagenten bleiben getrennt. Schalte die Funktion für jeden Rechner ein. Agenten können Gruppen lesen und ändern.",
+  "2fbd9fb76a24bf22": "Gruppiere Threads nach Thema über Projekte und Rechner hinweg. Drücke lange auf einen Thread und öffne „Mehr“, dann „Organisieren“, falls vorhanden. Wähle „Zu Gruppe hinzufügen“ oder „In Gruppe verschieben“. Drücke lange auf eine Gruppenüberschrift, um die Gruppe umzubenennen oder aufzulösen. Ein Thread wird automatisch mit seinen Forks und den Threads gruppiert, die sein Agent startet. Subagenten bleiben getrennt. Schalte die Funktion für jeden Rechner ein. Agenten können Gruppen lesen und ändern.",
   "47cd1f3aafc890ef": [
     ["count", "plural", { "one": [["shown"], " Thread"], "other": [["shown"], " Threads"] }]
   ],
@@ -13649,7 +13650,7 @@
   "5de57696f3ecc2e5": "Blendet die Threads der Gruppe aus.",
   "1055bdbfa8f7525f": "Threads einer Gruppe stehen zusammen, auch über Projekte und Rechner hinweg.",
   "1d712cbfb1c36bc6": "Gruppenname",
-  "116b8592c7f1ee72": "Gruppiere Threads nach Thema über Projekte und Rechner hinweg. Wähle im Web oder auf dem Desktop im Seitenleistenmenü eines Threads „Zur Gruppe hinzufügen…“ (falls vorhanden unter „Organisieren“). Ein Thread wird automatisch mit seinen Forks und den Threads gruppiert, die sein Agent startet. Subagenten bleiben getrennt. Schalte die Funktion für jeden Rechner ein. Agenten können Gruppen lesen und ändern.",
+  "93214a1dac44f8fc": "Gruppiere Threads nach Thema über Projekte und Rechner hinweg. Wähle im Web oder auf dem Desktop im Seitenleistenmenü eines Threads „Zur Gruppe hinzufügen…“ oder „In Gruppe verschieben…“ (falls vorhanden unter „Organisieren“). Ein Thread wird automatisch mit seinen Forks und den Threads gruppiert, die sein Agent startet. Subagenten bleiben getrennt. Schalte die Funktion für jeden Rechner ein. Agenten können Gruppen lesen und ändern.",
   "2f50aa20dc2b1bf0": "Thread-Gruppen",
   "d8869422c5aa73ba": "schlichte Seitenleiste",
   "389e6062b31e2e28": "nach Projekt gruppieren",
