@@ -282,8 +282,14 @@ const make = Effect.gen(function* () {
   const unsaved = new Map<string, StoredToken>();
   /** Sign-outs per server, so a start that began before one never publishes its attempt. */
   const signOuts = new Map<string, number>();
-  /** The latest config each background refresh uses; a refresh never goes out with a stale one. */
-  const backgroundServers = new Map<string, ResolvedMcpServer>();
+  /**
+   * The grant each background refresh waits on and the latest config to refresh it with. A read
+   * that finds the grant unusable under newer settings removes it, so none goes out stale.
+   */
+  const backgroundGrants = new Map<
+    string,
+    { readonly server: ResolvedMcpServer; readonly expiresAt: number }
+  >();
   const backgroundRefreshes = yield* FiberMap.make<string>();
 
   // Name and URL: two projects can give one name different servers, each with its own grant.
@@ -752,29 +758,34 @@ const make = Effect.gen(function* () {
 
   /**
    * Refreshes a grant ahead of its expiry even while nothing calls the server, so a request
-   * rarely waits on the issuer and an idle refresh token doesn't lapse. One per server; it ends
-   * when the grant can no longer be refreshed, and a sign-out stops it.
+   * rarely waits on the issuer and an idle refresh token doesn't lapse. One per server, timed
+   * to the newest grant; it ends when the grant can no longer be refreshed, and a sign-out stops it.
    */
   const keepFresh = (key: string, server: ResolvedMcpServer, token: StoredToken | undefined) =>
     Effect.suspend(() => {
-      if (token?.refreshToken === undefined || token.expiresAt === undefined) return Effect.void;
-      backgroundServers.set(key, server);
-      return FiberMap.run(backgroundRefreshes, key, refreshAhead(key, token.expiresAt), {
-        onlyIfMissing: true,
-      }).pipe(Effect.asVoid);
+      if (token?.refreshToken === undefined || token.expiresAt === undefined) {
+        backgroundGrants.delete(key);
+        return Effect.void;
+      }
+      const waitingOn = backgroundGrants.get(key)?.expiresAt;
+      backgroundGrants.set(key, { server, expiresAt: token.expiresAt });
+      if (waitingOn === token.expiresAt) return Effect.void;
+      // Replaces the refresh timed to an older grant, even when this runs inside it.
+      return FiberMap.run(backgroundRefreshes, key, refreshAhead(key, token.expiresAt)).pipe(
+        Effect.asVoid,
+      );
     });
 
   // Untraced: one span would last as long as the sign-in.
-  const refreshAhead = Effect.fnUntraced(function* (key: string, firstExpiry: number) {
-    let expiresAt = firstExpiry;
+  const refreshAhead = Effect.fnUntraced(function* (key: string, expiresAt: number) {
     for (;;) {
       const due = expiresAt - REFRESH_MARGIN_MS - (yield* Clock.currentTimeMillis);
       yield* Effect.sleep(Duration.millis(Math.max(due, BACKGROUND_RETRY_MS)));
-      const server = backgroundServers.get(key);
-      if (server === undefined) return;
-      const token = yield* freshToken(server);
-      if (token?.refreshToken === undefined || token.expiresAt === undefined) return;
-      expiresAt = token.expiresAt;
+      const grant = backgroundGrants.get(key);
+      if (grant?.expiresAt !== expiresAt) return;
+      // Only an unchanged grant (the issuer was unreachable) is retried here; a new one has
+      // its own refresh, and a lapsed one has none.
+      if ((yield* freshToken(grant.server))?.expiresAt !== expiresAt) return;
     }
   });
 
@@ -825,7 +836,7 @@ const make = Effect.gen(function* () {
 
   const signOut = Effect.fn("McpClientOAuth.signOut")(function* (server: ResolvedMcpServer) {
     const key = yield* keyOf(server);
-    backgroundServers.delete(key);
+    backgroundGrants.delete(key);
     yield* FiberMap.remove(backgroundRefreshes, key);
     yield* refreshLock.withLock(
       key,
