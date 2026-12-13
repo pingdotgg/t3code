@@ -47,6 +47,8 @@ export interface PlacementEntryDecision {
   readonly reason: string;
   readonly session?: PlacementWindowReading;
   readonly weekly?: PlacementWindowReading;
+  /** For an exhausted entry: when the window that spent it resets, which may be neither above. */
+  readonly resetsAt?: string;
   /** Session windows to spare before the weekly reset; absent without a weekly reset time. */
   readonly weeklySlackSessions?: number;
   readonly runningThreads: number;
@@ -64,7 +66,7 @@ export interface PlacementEntryDecision {
 export interface PlacementProfileDecision {
   readonly id: PlacementProfileId;
   readonly label: string;
-  /** What a new thread in this profile starts on; null when no entry can run. */
+  /** What a new thread in this profile starts on; null when no entry accepts new work. */
   readonly next: ModelSelection | null;
   /** Entries in the order the scheduler tries them. */
   readonly ranked: ReadonlyArray<PlacementEntryDecision>;
@@ -562,6 +564,7 @@ function decideEntry(entry: PlacementEntry, input: PlacementRankInput): Placemen
     return {
       ...base,
       ...readings,
+      ...(all.resetsAt ? { resetsAt: all.resetsAt } : {}),
       state: "exhausted",
       reason: `Out of usage${all.resetsAt ? ` until ${all.resetsAt}` : ""}.`,
     };
@@ -672,7 +675,43 @@ export function placementAdmission(
   preferred?: ModelSelection,
 ): ModelSelection | null {
   const own = preferred && decision.ranked.find((entry) => sameEntry(entry.selection, preferred));
-  return own && placementAcceptsNewWork(own) ? own.selection : decision.next;
+  if (own && placementAcceptsNewWork(own)) return own.selection;
+  return decision.next ?? placementWaitTarget(decision, preferred);
+}
+
+/** When an entry runs again: 0 when it can run now, Infinity when its reset is unknown. */
+function placementRunsAgainAt(entry: PlacementEntryDecision) {
+  if (entry.state !== "exhausted") return 0;
+  const at = (reset: string | undefined) => (reset ? Date.parse(reset) : Number.NaN);
+  // Every spent window must reset before the entry runs; one without a known reset is unknown.
+  const spent = [entry.session, entry.weekly]
+    .filter((window) => window !== undefined && isUsageSpent(window.usedPercent))
+    .map((window) => at(window?.resetsAt));
+  if (spent.some((reset) => !Number.isFinite(reset))) return Number.POSITIVE_INFINITY;
+  const resets = [at(entry.resetsAt), ...spent].filter(Number.isFinite);
+  return resets.length === 0 ? Number.POSITIVE_INFINITY : Math.max(...resets);
+}
+
+/**
+ * The entry a turn starts on when no entry accepts new work: `preferred` when it is one, else
+ * the entry that resets first. The turn runs into the usage limit and PlacementWorker resumes
+ * it at the reset. Null when every entry is turned off or unavailable.
+ */
+export function placementWaitTarget(
+  decision: PlacementProfileDecision,
+  preferred?: ModelSelection,
+): ModelSelection | null {
+  const waiting = decision.ranked.filter(
+    (entry) => entry.state !== "disabled" && entry.state !== "unavailable",
+  );
+  const own = preferred && waiting.find((entry) => sameEntry(entry.selection, preferred));
+  if (own) return own.selection;
+  let best: PlacementEntryDecision | undefined;
+  for (const entry of waiting) {
+    if (best === undefined || placementRunsAgainAt(entry) < placementRunsAgainAt(best))
+      best = entry;
+  }
+  return best?.selection ?? null;
 }
 
 /** The profile's entries in the order a new thread tries them, and the one it starts on. */
