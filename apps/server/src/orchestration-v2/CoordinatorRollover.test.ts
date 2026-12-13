@@ -21,9 +21,19 @@ import {
   type OrchestrationV2TurnItem,
   type ServerProvider,
 } from "@t3tools/contracts";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
 import { describe, expect, it } from "vite-plus/test";
 
+import { runMigrations } from "../persistence/Migrations.ts";
+import * as ProjectContextService from "../project/ProjectContextService.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import {
   buildCoordinatorRolloverSeed,
   deduplicateMemoryCandidates,
@@ -31,6 +41,9 @@ import {
   selectCheapestSummaryModel,
   type CoordinatorRolloverRecords,
 } from "./CoordinatorRollover.ts";
+import * as CoordinatorRolloverService from "./CoordinatorRolloverService.ts";
+import * as Orchestrator from "./Orchestrator.ts";
+import * as ProjectionStore from "./ProjectionStore.ts";
 
 const projectId = ProjectId.make("project-coord");
 const threadId = ThreadId.make("thread-coord");
@@ -436,5 +449,177 @@ describe("CoordinatorRollover", () => {
       instanceId: ProviderInstanceId.make("antigravity"),
       model: "gemini-2.5-flash-lite",
     });
+  });
+
+  it("persists rolling summaries, writes Option A memories, and arms/prepares/disarms rollover in SQLite", async () => {
+    const turnItems: ReadonlyArray<OrchestrationV2TurnItem> = [
+      {
+        id: TurnItemId.make("item-u1"),
+        threadId,
+        runId,
+        nodeId: NodeId.make("node-u1"),
+        providerThreadId,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 0,
+        type: "user_message",
+        createdBy: "user",
+        creationSource: "web",
+        messageId: msgId,
+        inputIntent: "turn_start",
+        text: "Always keep project memory sorted chronologically.",
+        attachments: [],
+        status: "completed",
+        title: null,
+        startedAt: t0,
+        completedAt: t0,
+        updatedAt: t0,
+      },
+      {
+        id: TurnItemId.make("item-a1"),
+        threadId,
+        runId,
+        nodeId: NodeId.make("node-a1"),
+        providerThreadId,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        type: "assistant_message",
+        messageId: MessageId.make("msg-a1"),
+        text: "Locked in: project memory renders in createdAt ASC order.",
+        phase: "final_answer",
+        streaming: false,
+        status: "completed",
+        title: null,
+        startedAt: t0,
+        completedAt: t0,
+        updatedAt: t0,
+      },
+    ] as unknown as ReadonlyArray<OrchestrationV2TurnItem>;
+
+    const records = makeRecords({
+      driver: "antigravity",
+      contextUsage: { usedTokens: 70_000, maxTokens: 200_000 },
+      turnItems,
+    });
+
+    const sqliteLayer = Layer.effectDiscard(runMigrations()).pipe(
+      Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+    );
+    const projectContextLayer = ProjectContextService.layer.pipe(
+      Layer.provideMerge(sqliteLayer),
+      Layer.provideMerge(NodeCrypto.layer),
+    );
+    const serviceLayer = CoordinatorRolloverService.layer.pipe(
+      Layer.provideMerge(projectContextLayer),
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.succeed(Orchestrator.OrchestratorV2, {} as Orchestrator.OrchestratorV2["Service"]),
+          Layer.succeed(ProjectionStore.ProjectionStoreV2, {
+            getThreadRecords: () => Effect.succeed(records as never),
+          } as unknown as ProjectionStore.ProjectionStoreV2["Service"]),
+          ServerSettings.layerTest({
+            providerInstances: {
+              [ProviderInstanceId.make("antigravity")]: {
+                driver: ProviderDriverKind.make("antigravity"),
+                enabled: true,
+                config: {},
+              },
+            },
+          }),
+          Layer.succeed(ProviderRegistry.ProviderRegistry, {
+            getProviders: Effect.succeed([
+              {
+                instanceId: ProviderInstanceId.make("antigravity"),
+                driver: ProviderDriverKind.make("antigravity"),
+                enabled: true,
+                installed: true,
+                status: "ready",
+                auth: { status: "authenticated" },
+                models: [
+                  {
+                    slug: "gemini-2.5-flash-lite",
+                    name: "Gemini 2.5 Flash Lite",
+                    supportsTextGeneration: true,
+                  },
+                ],
+              } as unknown as ServerProvider,
+            ]),
+          } as unknown as ProviderRegistry.ProviderRegistry["Service"]),
+          Layer.succeed(TextGeneration.TextGeneration, {
+            generateCoordinatorSummary: () =>
+              Effect.succeed({
+                summaryText: "Coordinator rolling session design confirmed.",
+                openItems: ["Finish Hub status pill"],
+                keyDecisions: ["Append-only project memory ordering"],
+                userPreferences: ["Concise Chinese replies"],
+                memoryCandidates: [
+                  {
+                    category: "decision",
+                    title: "Append-only project memory ordering",
+                    content:
+                      "Sort active project memories by createdAt ASC for cache prefix stability.",
+                  },
+                ],
+              }),
+          } as unknown as TextGeneration.TextGeneration["Service"]),
+        ),
+      ),
+    );
+
+    await Effect.gen(function* () {
+      const rollover = yield* CoordinatorRolloverService.CoordinatorRolloverService;
+      const projectContext = yield* ProjectContextService.ProjectContextService;
+      const sql = yield* SqlClient.SqlClient;
+
+      // 1. Arm manual rollover + refresh summary
+      const armed = yield* rollover.triggerRollover({
+        threadId,
+        armed: true,
+        refreshSummary: true,
+      });
+      expect(armed.summaryRefreshed).toBe(true);
+      expect(armed.status.pendingManualRollover).toBe(true);
+      expect(armed.status.hasRollingSummary).toBe(true);
+      expect(armed.status.summarySource).toBe("llm");
+
+      // Option A durable memory written to ProjectContextService
+      const memories = yield* projectContext.listMemories({ projectId });
+      expect(memories.map((m) => m.title)).toEqual(["Append-only project memory ordering"]);
+
+      // 2. Disarm reverses cleanly
+      const disarmed = yield* rollover.triggerRollover({ threadId, armed: false });
+      expect(disarmed.status.pendingManualRollover).toBe(false);
+
+      // 3. Re-arm and prepare dispatch rollover
+      yield* rollover.triggerRollover({ threadId, armed: true, refreshSummary: false });
+      const nextMessageId = MessageId.make("msg-next");
+      const prepared = yield* rollover.prepareDispatchRollover({
+        threadId,
+        messageId: nextMessageId,
+        text: "Proceed to verification",
+        createdBy: "user",
+      });
+      expect(prepared?.freshContext).toBe(true);
+      expect(prepared?.coordinatorRollover.reason).toBe("manual");
+      expect(prepared?.coordinatorRollover.beforeTokenCount).toBe(70_000);
+
+      // Seed persisted in SQLite and readable by ProviderTurnStartService helper
+      const storedSeed = yield* CoordinatorRolloverService.readCoordinatorRolloverSeed(
+        sql,
+        nextMessageId,
+      );
+      expect(storedSeed).toContain("<coordinator_handoff>");
+      expect(storedSeed).toContain("Coordinator rolling session design confirmed.");
+      expect(storedSeed).toContain(
+        `t3_thread_read({ threadId: "${threadId}", query: "<keywords>" })`,
+      );
+
+      // Pending manual rollover flag cleared after consumption
+      const afterStatus = yield* rollover.getStatus(threadId);
+      expect(afterStatus.pendingManualRollover).toBe(false);
+    }).pipe(Effect.provide(serviceLayer), Effect.runPromise);
   });
 });

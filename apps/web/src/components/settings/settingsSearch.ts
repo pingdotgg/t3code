@@ -825,6 +825,15 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("claude context compaction idle cache tokens usage summary resume")],
   },
   {
+    id: "coordinator-rollover",
+    title: msg("Coordinator rolling sessions"),
+    to: "/settings/threads",
+    scope: "project-defaults",
+    searchTerms: [
+      msg("coordinator compact rollover cache ttl rolling summary fresh session tokens"),
+    ],
+  },
+  {
     id: "auto-settle-merged-threads",
     title: msg("Auto-settle merged threads"),
     to: "/settings/threads",
