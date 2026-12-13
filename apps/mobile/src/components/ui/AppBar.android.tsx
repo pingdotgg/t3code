@@ -12,6 +12,7 @@ import { InspectorCloseContext } from "../../features/layout/inspector-bar-store
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import { AndroidHeaderIconButton, AndroidScreenHeader } from "./AndroidScreenHeader.android";
 import { AndroidAnchoredMenu } from "./AndroidAnchoredMenu.android";
+import { AppText } from "./AppText";
 import { ScreenHeaderButton } from "./ScreenHeaderButton.android";
 import { Button } from "./Button";
 import { SearchField } from "./SearchField";
@@ -153,6 +154,29 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
     );
   }
 
+  const titleMenu = props.titleMenu;
+  const titleContent = titleMenu?.length ? (
+    <AndroidAnchoredMenu
+      accessibilityLabel={[props.title, props.subtitle].filter(Boolean).join(", ")}
+      actions={menuActionsFromAppBarItems(titleMenu)}
+      onPressAction={({ nativeEvent }) => selectMenuItem(titleMenu, nativeEvent.event)}
+    >
+      <AppText textRole="title" numberOfLines={1} className="text-header-foreground">
+        {props.title}
+      </AppText>
+      {props.subtitle ? (
+        <AppText
+          textRole="label"
+          numberOfLines={1}
+          className={props.subtitleAccent ? "text-primary-text" : "text-foreground-muted"}
+        >
+          {props.subtitle}
+        </AppText>
+      ) : null}
+    </AndroidAnchoredMenu>
+  ) : (
+    props.titleContent
+  );
   const menuView = props.menus?.map((menu) => (
     <AndroidAnchoredMenu
       key={menu.title}
@@ -192,7 +216,7 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
   const header = (
     <AndroidScreenHeader
       title={props.title}
-      titleContent={props.titleContent}
+      titleContent={titleContent}
       subtitle={props.subtitle}
       subtitleAccent={props.subtitleAccent}
       onBack={props.onClose ? undefined : props.onBack}

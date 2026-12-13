@@ -446,17 +446,19 @@ private constructor(
       tag = CUSTOM_TITLE_TAG
       orientation = LinearLayout.HORIZONTAL
       gravity = Gravity.CENTER_VERTICAL
-      contentDescription = "$label, switch list"
+      contentDescription = leadingSubtitle?.let { "$label, $it" } ?: "$label, switch list"
       setPadding(0, dp(context, 6f), dp(context, 8f), dp(context, 6f))
       setOnClickListener { anchor ->
         val popup = PopupMenu(anchor.context, anchor, Gravity.START)
-        titleMenu.forEachIndexed { idx, entry ->
+        val choices = titleMenu
+        val checkable = choices.any { it.on }
+        choices.forEachIndexed { idx, entry ->
           val item = popup.menu.add(Menu.NONE, idx, idx, entry.title)
-          item.isCheckable = true
+          item.isCheckable = checkable
           item.isChecked = entry.on
         }
         popup.setOnMenuItemClickListener { item ->
-          val chosen = titleMenu.getOrNull(item.itemId) ?: return@setOnMenuItemClickListener false
+          val chosen = choices.getOrNull(item.itemId) ?: return@setOnMenuItemClickListener false
           onTitleMenuSelected?.callAndForget(chosen.id)
           true
         }
@@ -472,7 +474,27 @@ private constructor(
       maxLines = 1
       ellipsize = TextUtils.TruncateAt.END
     }
-    row.addView(text)
+    val subtitle = leadingSubtitle
+    if (subtitle.isNullOrEmpty()) {
+      row.addView(text)
+    } else {
+      text.typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+      text.letterSpacing = 0f
+      val titles = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        addView(text)
+        addView(
+          TextView(context).apply {
+            this.text = subtitle
+            setTextColor(palette.headerMuted)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+          },
+        )
+      }
+      row.addView(titles, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+    }
     val chevronId = context.resources.getIdentifier("ic_t3_chevron_down", "drawable", context.packageName)
     if (chevronId != 0) {
       val chevron = ImageView(context).apply {

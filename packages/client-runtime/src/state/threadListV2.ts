@@ -9,6 +9,7 @@ import {
   threadHasVisiblePullRequest,
 } from "./threadGroups.ts";
 import type { EnvironmentId, ProjectId, ScopedProjectRef, ThreadGroup } from "@t3tools/contracts";
+import { isListedThreadLineage, isProviderNativeSubagentThread } from "@t3tools/contracts";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { foldSearchQuery } from "@t3tools/shared/paletteSearch";
 import * as Schema from "effect/Schema";
@@ -20,6 +21,8 @@ import {
   type EnvironmentThreadShell,
 } from "./models.ts";
 import { createInboxReturnTracker } from "./threadInbox.ts";
+import { limitRecoveryOwnsSnooze } from "./threadExecution.ts";
+import { threadHandoffClosesComposer } from "./peerLinks.ts";
 import {
   createMemoizedSettledThreadSorter,
   deriveThreadListShelves,
@@ -140,6 +143,42 @@ export function resolveThreadListV2ProviderDrivers(
 
 export type ThreadListV2Status = ThreadListStatus;
 export type ThreadListV2SwipeAction = "archive" | "settle" | "unsettle" | "snooze" | "unsnooze";
+
+export function threadTitleDeadline(thread: EnvironmentThreadShell | null) {
+  if (!thread) return null;
+  const grace = resolveThreadListV2SnoozeGateExpiryMs(thread, {
+    now: thread.latestUserMessageAt ?? "",
+  });
+  return grace === null ? null : grace + 1;
+}
+
+export function threadTitleActions(thread: EnvironmentThreadShell, now: string) {
+  if (
+    thread.archivedAt !== null ||
+    !isListedThreadLineage(thread.lineage) ||
+    isProviderNativeSubagentThread(thread.source) ||
+    threadHandoffClosesComposer(thread.handoff)
+  )
+    return null;
+
+  if (effectiveSnoozed(thread, { now })) {
+    // The usage-limit card wakes its own snooze by updating the recovery schedule.
+    if (
+      limitRecoveryOwnsSnooze({
+        runId: thread.latestRun?.runId,
+        resetAt: thread.limitRecovery?.resetAt,
+        recovery: thread.limitRecovery,
+        snoozedUntil: thread.snoozedUntil,
+      })
+    )
+      return null;
+    return { primary: "unsnooze", secondary: null } as const;
+  }
+  return {
+    primary: thread.settledOverride === "settled" ? "unsettle" : "settle",
+    secondary: canSnooze(thread, { now }) ? "snooze" : null,
+  } as const;
+}
 
 /**
  * Presets for a row's snooze menu, read at the list's minute instead of the

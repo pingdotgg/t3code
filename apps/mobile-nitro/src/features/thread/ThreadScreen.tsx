@@ -139,6 +139,7 @@ import { Composer, insertComposerCitation } from "./Composer.tsx";
 import { useThreadContentInsets, useTimelineEmbedWidth } from "./embedWidth.ts";
 import { GitOverviewScreen } from "./git/GitOverviewScreen.tsx";
 import { useThreadGitMenu } from "./git/useThreadGitMenu.ts";
+import { useThreadTitleMenu } from "./useThreadTitleMenu.ts";
 import { LinkedThreadScreen } from "./LinkedThreadScreen.tsx";
 import { threadLinkStep } from "./messageLinks.ts";
 import { QueuedPill } from "./QueueSheet.tsx";
@@ -410,6 +411,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const thread = useAtomValue(environmentThreadDetails.quietThreadAtom(threadRef));
   const syncingMessages = useSyncingMessages(threadRef, thread !== null);
   const shell = useAtomValue(environmentThreadShells.threadShellAtom(threadRef));
+  const titleMenu = useThreadTitleMenu(environmentId, inspectorPreview ? null : shell);
   const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
   const windowsHost =
     useAtomValue(serverEnvironment.configValueAtom(environmentId))?.environment.platform.os ===
@@ -1557,6 +1559,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             minimization="automatic"
             title={{
               text: shell?.title ?? params.title,
+              ...(titleMenu ? { menu: titleMenu } : {}),
               // A running git action shows here, like apps/mobile's progress toast.
               subtitle:
                 gitMenu.busy ??

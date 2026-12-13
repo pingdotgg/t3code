@@ -2,7 +2,11 @@ import { useGT, useLocale, useMessages } from "gt-react-native";
 
 import { Toolbar } from "./Toolbar";
 import { AppActivityIndicator } from "./AppActivityIndicator";
-import type { HeaderBarButtonMailSearchToolbarItem, SearchBarCommands } from "react-native-screens";
+import type {
+  HeaderBarButtonMailSearchToolbarItem,
+  SearchBarCommands,
+  StackHeaderMenuIOS,
+} from "react-native-screens";
 import { NavigationContext, NavigationRouteContext } from "@react-navigation/native";
 import { use, useId, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { View } from "react-native";
@@ -29,6 +33,28 @@ export const listSearchMode = "inline";
 
 function iosIcon(icon: AppSymbolName) {
   return typeof icon === "string" ? icon : icon.ios;
+}
+
+function titleMenu(items: ReadonlyArray<AppBarMenuItem>, id: string): StackHeaderMenuIOS {
+  return {
+    id,
+    type: "menu",
+    children: items.map((item) => {
+      const childId = `${id}:${item.id}`;
+      return "items" in item
+        ? { ...titleMenu(item.items, childId), title: item.title }
+        : {
+            id: childId,
+            type: "menuItem",
+            itemType: "action",
+            title: item.title,
+            subtitle: item.subtitle,
+            onPress: item.onPress,
+            disabled: item.disabled,
+            icon: item.icon ? { type: "sfSymbol", name: item.icon } : undefined,
+          };
+    }),
+  };
 }
 
 type MailMenu = NonNullable<HeaderBarButtonMailSearchToolbarItem["filterMenu"]>;
@@ -169,6 +195,9 @@ export function AppBar(props: AppBarProps) {
           // Header options merge, so a guard that ends must turn swipe-back on again.
           ...(props.guardBack !== undefined ? { gestureEnabled: !props.guardBack } : undefined),
           title: props.title,
+          headerTitleMenu: props.titleMenu?.length
+            ? titleMenu(props.titleMenu, headerId)
+            : undefined,
           unstable_headerSubtitle: props.subtitle || undefined,
           // Always set, so a header that drops the accent goes back to the system style.
           headerSubtitleStyle: props.subtitleAccent
