@@ -1,7 +1,7 @@
 import { type RuntimeRequestId, type ScopedThreadRef } from "@t3tools/contracts";
 import { markdownProseDirection, textDirection } from "~/textDirection";
 import { useGT } from "gt-react";
-import { CheckIcon } from "lucide-react";
+import { CheckIcon, MessageCircleQuestionIcon } from "lucide-react";
 import {
   memo,
   use,
@@ -38,6 +38,8 @@ interface PendingUserInputPanelProps {
   onToggleOption: (questionId: string, optionValue: string) => boolean;
   onAdvance: () => void;
   onDismiss: (requestId: RuntimeRequestId) => void;
+  /** The provider asking, such as "Codex", for the card's heading. */
+  providerLabel?: string | null;
 }
 
 export const ComposerPendingUserInputPanel = memo(function ComposerPendingUserInputPanel({
@@ -51,6 +53,7 @@ export const ComposerPendingUserInputPanel = memo(function ComposerPendingUserIn
   onToggleOption,
   onAdvance,
   onDismiss,
+  providerLabel = null,
 }: PendingUserInputPanelProps) {
   if (pendingUserInputs.length === 0) return null;
   const activePrompt = pendingUserInputs[0];
@@ -69,6 +72,7 @@ export const ComposerPendingUserInputPanel = memo(function ComposerPendingUserIn
       onToggleOption={onToggleOption}
       onAdvance={onAdvance}
       onDismiss={onDismiss}
+      providerLabel={providerLabel}
     />
   );
 });
@@ -84,6 +88,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
   onToggleOption,
   onAdvance,
   onDismiss,
+  providerLabel,
 }: {
   prompt: PendingUserInput;
   cwd: string | undefined;
@@ -95,6 +100,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
   onToggleOption: (questionId: string, optionValue: string) => boolean;
   onAdvance: () => void;
   onDismiss: (requestId: RuntimeRequestId) => void;
+  providerLabel: string | null;
 }) {
   const gt = useGT();
   // Message-mode requests remain answerable after their provider turn ends.
@@ -228,6 +234,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
       .join(" "),
   );
   const questionTextAlign = promptDirection === "rtl" ? "text-right" : "text-left";
+  const topic = questionTopic(activeQuestion.header);
 
   return (
     <Collapsible
@@ -248,27 +255,33 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
         data-pending-user-input-toggle={isCollapsed ? "collapsed" : "expanded"}
         className="px-4 py-1.5"
       >
-        <ComposerBanner.Content>
-          <span
-            className={cn(
-              "min-w-0 text-muted-foreground",
-              isCollapsed ? "max-w-1/2 truncate" : "wrap-anywhere",
-            )}
-            dir={textDirection(activeQuestion.header)}
-          >
-            {activeQuestion.header}
+        {/* The heading names what this is and who asks; folded, it carries the question instead. */}
+        <ComposerBanner.Content className="gap-1.5">
+          <MessageCircleQuestionIcon
+            aria-hidden
+            className="size-3.5 shrink-0 text-muted-foreground"
+          />
+          <span className="shrink-0 font-medium text-foreground/85">
+            {gt({ context: "heading of a question the agent asks" })`Question`}
           </span>
           {isCollapsed ? (
-            <>
-              <ComposerBanner.Separator />
-              <span
-                className={cn("min-w-0 flex-1 truncate text-secondary-label", questionTextAlign)}
-                dir={markdownProseDirection(activeQuestion.question)}
-              >
-                {activeQuestion.question}
-              </span>
-            </>
-          ) : null}
+            <span
+              className={cn("min-w-0 flex-1 truncate text-muted-foreground", questionTextAlign)}
+              dir={markdownProseDirection(activeQuestion.question)}
+            >
+              {activeQuestion.question}
+            </span>
+          ) : (
+            <span
+              className="min-w-0 flex-1 truncate text-muted-foreground"
+              dir={textDirection(topic)}
+            >
+              {topic ||
+                (providerLabel
+                  ? gt`${{ provider: providerLabel }} needs an answer`
+                  : gt`The agent needs an answer`)}
+            </span>
+          )}
         </ComposerBanner.Content>
         <ComposerBanner.Actions className="gap-0">
           {prompt.questions.length > 1 ? (
@@ -301,7 +314,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
       </CollapsibleTrigger>
       <CollapsiblePanel>
         <ComposerBanner.Scroll>
-          <ComposerBanner.Body className="ps-6 pe-4 pb-2 wrap-anywhere sm:ps-5.5">
+          <ComposerBanner.Body className="ps-11 pe-4 pb-2 wrap-anywhere sm:ps-10.5">
             <ChatMarkdown
               text={activeQuestion.question}
               cwd={cwd}
@@ -420,4 +433,10 @@ function answerBoxShortcutDigit(event: globalThis.KeyboardEvent): number {
   if (optionDigit && isMac && /^[!-/:-~]$/.test(event.key)) return Number.NaN;
   const match = /^Digit([1-9])$/.exec(event.code);
   return match ? Number(match[1]) : Number.NaN;
+}
+
+// Providers with no topic send "Question" or "Question 2" as the header; that is not a topic.
+function questionTopic(header: string): string {
+  const topic = header.trim();
+  return /^question(\s+\d+)?$/i.test(topic) ? "" : topic;
 }

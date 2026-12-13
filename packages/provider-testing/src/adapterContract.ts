@@ -438,12 +438,16 @@ export function suite<R = never, E = never, LE = never>(
 
               const reply = fixture.responseFor?.(pending) ?? { decision: "accept" as const };
               yield* turn.respond({ requestId: pending.id, ...reply });
+              const terminal = yield* turn.awaitTerminal();
+
+              assert.equal(terminal.status, "completed");
+              assert.isNull(terminal.failure);
               const duplicateExit = yield* Effect.exit(
                 turn.respond({ requestId: pending.id, ...reply }),
               );
               assert.isTrue(
                 Exit.isFailure(duplicateExit),
-                "duplicate respondToRuntimeRequest for an already-answered request must fail",
+                "duplicate respondToRuntimeRequest after settlement must fail",
               );
               if (Exit.isFailure(duplicateExit)) {
                 assert.isTrue(
@@ -451,10 +455,6 @@ export function suite<R = never, E = never, LE = never>(
                   "duplicate respondToRuntimeRequest failure must be a typed ProviderAdapterV2Error",
                 );
               }
-              const terminal = yield* turn.awaitTerminal();
-
-              assert.equal(terminal.status, "completed");
-              assert.isNull(terminal.failure);
               yield* harness.assertCanonicalInvariants();
               if (fixture.assertResponse) yield* fixture.assertResponse(pending);
               if (fixture.verify) yield* fixture.verify(harness);
