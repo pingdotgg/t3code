@@ -1740,6 +1740,7 @@ const make = Effect.gen(function* () {
               commandId: input.commandId,
               threadId: candidateThreadId,
               expectedEmpty: true,
+              launchProjectId: input.projectId,
               // Claim the requested workspace just as thread.create does. A new
               // worktree has no binding until this launch creates its checkout.
               ...(initialMessage === undefined

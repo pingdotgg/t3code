@@ -488,6 +488,7 @@ export type ThreadCommand = (
       OrchestrationV2ServerCommand,
       { readonly type: "thread.create" | "thread.metadata.update" }
     > & {
+      readonly launchProjectId?: ProjectId;
       readonly emptyLaunch?: "empty" | { readonly setupOwner: null };
     })
   | (Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }> & {
@@ -760,6 +761,15 @@ export function threadHasUnfinishedWork(records: {
         run.status !== "rolled_back",
     ) || records.runtimeRequests.some((request) => request.status === "pending")
   );
+}
+
+function launchDraft(thread: OrchestrationV2AppThread, requiredProjectId?: ProjectId): LaunchDraft {
+  return {
+    projectId: requiredProjectId ?? thread.projectId,
+    worktreePath: thread.worktreePath,
+    branch: thread.branch,
+    allowExistingMessages: requiredProjectId === undefined,
+  };
 }
 
 function isLaunch(command: ThreadCommand) {
@@ -4969,9 +4979,40 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return decided.success;
   });
 
+  // A guest send or metadata continuation stages the entire thread before
+  // planning its message. Check run presence in the same snapshot as that checkout.
+  const readThreadForMutation = Effect.fnUntraced(function* (
+    command: ThreadCommand & { readonly threadId: ThreadId },
+  ) {
+    if (
+      (command.type === "thread.metadata.update" &&
+        (command.expectedEmpty === true || command.continuation !== undefined)) ||
+      (command.type === "message.dispatch" && command.guestMessageId !== undefined)
+    ) {
+      const { thread, runs } = yield* loadProjectionForCommand(command, ["runs"], {
+        latestRunLimit: 1,
+      });
+      const projectId =
+        command.type === "thread.metadata.update"
+          ? command.expectedEmpty === true
+            ? (command.launchProjectId ?? thread.projectId)
+            : undefined
+          : command.requireEmptyThreadInProject;
+      return { thread, draft: runs.length === 0 ? launchDraft(thread, projectId) : undefined };
+    }
+    const thread = yield* projectionStore
+      .getThread(command.threadId)
+      .pipe(
+        Effect.mapError(
+          (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+        ),
+      );
+    return { thread, draft: undefined };
+  });
+
   const dispatchThreadMutation = Effect.fn("orchestrationV2.dispatch.threadMutation")(function* (
     command: Extract<
-      OrchestrationV2ServerCommand,
+      ThreadCommand,
       {
         readonly type:
           | "thread.archive"
@@ -5011,15 +5052,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
     origin: "direct" | "side-chat" | "auto-settle" = "direct",
   ) {
-    const thread = yield* projectionStore.getThread(command.threadId).pipe(
-      Effect.mapError(
-        (cause) =>
-          new OrchestratorProjectionError({
-            threadId: command.threadId,
-            cause,
-          }),
-      ),
-    );
+    const { thread, draft } = yield* readThreadForMutation(command);
+    if (command.type === "thread.metadata.update" && command.continuation !== undefined) {
+      yield* checkMessageTarget(command, thread);
+    }
     if (thread.deletedAt !== null) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
@@ -5123,13 +5159,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     if (command.type === "thread.metadata.update" && command.expectedEmpty === true) {
-      const records = yield* projectionStore
-        .getThreadRecords(command.threadId, ["runs"])
-        .pipe(mapDispatchError(command));
       const messageCount = yield* projectionStore
         .getMessageCount(command.threadId)
         .pipe(mapDispatchError(command));
-      if (messageCount > 0 || records.runs.length > 0)
+      if (messageCount > 0 || draft === undefined)
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
@@ -6705,7 +6738,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         } satisfies PendingOrchestrationEffectV2,
       ]);
     }
-    return thread;
+    return draft;
   });
 
   const dispatchProviderSessionDetach = Effect.fn("orchestrationV2.dispatch.providerSessionDetach")(
@@ -8155,23 +8188,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   });
 
   // Providers own native subagent conversations; messages cannot target them, and adapters ask questions on the parent.
-  const refuseNativeSubagentMessage = Effect.fnUntraced(function* (
+  const checkMessageTarget = Effect.fnUntraced(function* (
     command: Pick<OrchestrationV2Command, "commandId"> & { readonly threadId: ThreadId },
+    thread: OrchestrationV2AppThread,
   ) {
-    const thread = yield* projectionStore
-      .getThread(command.threadId)
-      .pipe(
-        Effect.mapError(
-          (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
-        ),
-      );
     if (isProviderNativeSubagentThread(thread)) {
       return yield* new OrchestratorSubagentThreadReadOnlyError({
         commandId: command.commandId,
         threadId: command.threadId,
       });
     }
-    return thread;
+    yield* refuseMovedThread(command, thread.handoff);
   });
 
   const refuseMovedThread = Effect.fnUntraced(function* (
@@ -8277,14 +8304,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const firstPrompt =
       command.requireEmptyThreadInProject !== undefined || projection.runs.length === 0;
     if (firstPrompt) {
-      guardDraft?.({
-        projectId: command.requireEmptyThreadInProject ?? projection.thread.projectId,
-        worktreePath: projection.thread.worktreePath,
-        branch: projection.thread.branch,
-        ...(command.requireEmptyThreadInProject === undefined
-          ? { allowExistingMessages: true }
-          : {}),
-      });
+      guardDraft?.(launchDraft(projection.thread, command.requireEmptyThreadInProject));
     }
     if (command.manualContinuationOfRunId !== undefined) {
       const source = projection.runs.find((run) => run.id === command.manualContinuationOfRunId);
@@ -18312,23 +18332,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         break;
       case "thread.metadata.update": {
         const continuation = metadataUpdateContinuation(command);
+        expectedDraft = yield* dispatchThreadMutation(command, events, effects);
         if (continuation !== undefined) {
-          const thread = yield* refuseNativeSubagentMessage(command);
-          yield* refuseMovedThread(command, thread.handoff);
-        }
-        const original = yield* dispatchThreadMutation(command, events, effects);
-        if (command.expectedEmpty === true) expectedDraft = original;
-        if (continuation !== undefined) {
-          cancelUnsettledEffects = yield* dispatchMessage(
-            continuation,
-            events,
-            effects,
-            (draft) => {
-              // A continuation can intentionally change the checkout in this
-              // command. Compare the binding from before its metadata update.
-              expectedDraft ??= original ? { ...original, allowExistingMessages: true } : draft;
-            },
-          );
+          cancelUnsettledEffects = yield* dispatchMessage(continuation, events, effects);
           yield* recordSubagentFollowup(continuation, events).pipe(mapDispatchError(command));
         }
         break;
@@ -18353,8 +18359,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* dispatchThreadProjectAdoptFolder(command, events);
         break;
       case "message.dispatch": {
-        const thread = yield* refuseNativeSubagentMessage(command);
-        yield* refuseMovedThread(command, thread.handoff);
+        const { thread, draft } = yield* readThreadForMutation(command);
+        expectedDraft = draft;
+        yield* checkMessageTarget(command, thread);
         const guestSend =
           command.guestMessageId === undefined
             ? undefined
@@ -18367,9 +18374,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 text: guestSend.text,
                 context: { version: 1 as const, records: [], guest: guestSend.guest },
               };
-        cancelUnsettledEffects = yield* dispatchMessage(dispatched, events, effects, (draft) => {
-          expectedDraft = draft;
-        });
+        cancelUnsettledEffects = yield* dispatchMessage(
+          dispatched,
+          events,
+          effects,
+          (firstPrompt) => {
+            expectedDraft ??= firstPrompt;
+          },
+        );
         yield* recordSubagentFollowup(dispatched, events).pipe(mapDispatchError(command));
         break;
       }

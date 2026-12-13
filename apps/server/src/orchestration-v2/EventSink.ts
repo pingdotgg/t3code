@@ -62,7 +62,7 @@ export type LaunchDraft = Pick<
   "projectId" | "worktreePath" | "branch"
 > & {
   /** Only an explicit launch requires a fully empty history. A normal first run can follow an import. */
-  readonly allowExistingMessages?: true;
+  readonly allowExistingMessages: boolean;
 };
 
 export class LaunchDraftChangedError extends Schema.TaggedError<LaunchDraftChangedError>()(
@@ -1167,10 +1167,10 @@ const layerBase: Layer.Layer<
           // Existing commands replay above. Another server may still be setting up
           // this draft, or have finished and changed the checkout since planning.
           if (input.expectedDraft !== undefined) {
-            const [draft] = yield* sql<{ readonly preparing: number }>`
+            const [draft] = yield* sql<{ readonly preparing: number; readonly changed: number }>`
               SELECT json_extract(payload_json, '$.worktreePath') IS NOT ${input.expectedDraft.worktreePath}
-                OR json_extract(payload_json, '$.branch') IS NOT ${input.expectedDraft.branch}
-                OR EXISTS (
+                OR json_extract(payload_json, '$.branch') IS NOT ${input.expectedDraft.branch} AS changed,
+                EXISTS (
                   SELECT 1 FROM orchestration_command_receipts
                   WHERE aggregate_kind = 'thread' AND aggregate_id = ${input.threadId}
                     AND json_type(NULLIF(launch_result, ''), '$.setupOwner') IS NOT NULL
@@ -1185,10 +1185,10 @@ const layerBase: Layer.Layer<
                   SELECT 1 FROM orchestration_v2_projection_messages WHERE thread_id = ${input.threadId}
                 ))
             `;
-            if (!draft || draft.preparing) {
+            if (!draft || draft.preparing || draft.changed) {
               return yield* new LaunchDraftChangedError({
                 threadId: input.threadId,
-                reason: draft ? "preparing" : "invalid-draft",
+                reason: draft?.preparing ? "preparing" : "invalid-draft",
               });
             }
           }
