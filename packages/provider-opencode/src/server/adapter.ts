@@ -4079,7 +4079,14 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
         // A fork is visible to other OpenCode clients. Only adopt or delete it while it still
         // contains exactly what we left there. A failed commit also needs the old registration.
         type Prepared = ProviderAdapter.ProviderAdapterV2PreparedCompaction;
-        type OwnedCopy = { snapshot: string; source?: OpenCodeThreadState };
+        type OwnedCopy = {
+          snapshot: string;
+          source?: OpenCodeThreadState;
+          retryAbort?: Effect.Effect<
+            ReadonlyArray<OpenCodeMessageWithParts> | undefined,
+            OpenCodeRuntime.OpenCodeRuntimeError
+          >;
+        };
         const cleanup = Semaphore.makeUnsafe(1);
         const copies = new Map<Prepared, OwnedCopy>();
         // Turn start owns a claimed copy until commit or rollback. A committed fork is live
@@ -4144,6 +4151,12 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             }
             yield* Effect.gen(function* () {
               if (!(yield* readOwnedCopy(prepared, owned))) return;
+              if (owned.retryAbort) {
+                const stopped = yield* owned.retryAbort;
+                if (!stopped) return;
+                owned.snapshot = yield* openCodeSnapshot(stopped);
+                if (!(yield* readOwnedCopy(prepared, owned))) return;
+              }
               const params = { sessionID: prepared.nativeThreadId };
               yield* sdkCall("session.delete", params, (signal) =>
                 client.session.delete(params, { signal }),
@@ -4268,10 +4281,16 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                     (!summary || !openCodeMessageComplete(summary))
                   ) {
                     const params = { sessionID: copy.nativeThreadId };
-                    yield* sdkCall("session.abort", params, (signal) =>
+                    const abortAndRead = sdkCall("session.abort", params, (signal) =>
                       client.session.abort(params, { signal }),
-                    );
-                    messages = yield* readAbandoned;
+                    ).pipe(Effect.andThen(readAbandoned));
+                    // If abort fails or times out, close can retry only this exact fork.
+                    copies.set(copy, {
+                      snapshot: yield* openCodeSnapshot(messages),
+                      retryAbort: abortAndRead,
+                    });
+                    messages = yield* abortAndRead;
+                    copies.delete(copy);
                     if (!messages) return;
                   }
                   copies.set(copy, { snapshot: yield* openCodeSnapshot(messages) });
@@ -4342,7 +4361,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           }) {
             const { providerThread, prepared, modelSelection } = applyInput;
             const owned = copies.get(prepared);
-            if (owned === undefined) return null;
+            if (owned === undefined || owned.retryAbort) return null;
             copies.delete(prepared);
             claimed.set(prepared, owned);
             const sourceRef = providerThread.nativeThreadRef;
