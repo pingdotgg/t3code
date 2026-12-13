@@ -1416,6 +1416,57 @@ it.layer(
       }),
   );
 
+  it.effect.skipIf(windowsHost)(
+    "leaves Homebrew metadata alone when update checks or Homebrew auto-update are off",
+    () =>
+      Effect.gen(function* () {
+        const tempDir = yield* makeTempDir("t3-homebrew-refresh-opt-out");
+        writeExecutable(NodePath.join(tempDir, "bin", "brew"));
+        const kegBinary = NodePath.join(tempDir, "Caskroom", "package-tool", "1.0.0", "tool");
+        writeExecutable(kegBinary);
+        const subcommands: Array<string | undefined> = [];
+        let brewConfig = "HOMEBREW_PREFIX: /opt/homebrew\n";
+        const capabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(
+          packageToolUpdate,
+          { binaryPath: kegBinary, env: { PATH: "" } },
+        ).pipe(
+          Effect.provideService(HostProcess.Platform, "darwin"),
+          Effect.provideService(
+            ChildProcessSpawner.ChildProcessSpawner,
+            stdoutSpawner((_command, args) => {
+              if (args[0] === "--prefix") return `${tempDir}\n`;
+              subcommands.push(args[0]);
+              if (args[0] === "config") return brewConfig;
+              return JSON.stringify({ formulae: [], casks: [{ version: "1.1.0" }] });
+            }),
+          ),
+        );
+
+        const checksOff = yield* enrichProviderSnapshotWithVersionAdvisory(
+          installedPackageToolProvider,
+          capabilities,
+          { enableProviderUpdateChecks: false },
+        ).pipe(
+          Effect.provide(ProviderLatestVersions.layer),
+          Effect.provideService(
+            HttpClient.HttpClient,
+            HttpClient.make(() => Effect.die("disabled update checks should make no request")),
+          ),
+        );
+        expect(checksOff.versionAdvisory?.latestVersion).toBeNull();
+        expect(subcommands).toEqual([]);
+
+        expect(yield* capabilities.lookupLatestVersion!).toBe("1.1.0");
+        expect(subcommands).toEqual(["config", "update", "info"]);
+
+        // Set in the environment or in brew.env, Homebrew's own opt-out shows up here.
+        brewConfig += "HOMEBREW_NO_AUTO_UPDATE: set\n";
+        subcommands.length = 0;
+        expect(yield* capabilities.lookupLatestVersion!).toBe("1.1.0");
+        expect(subcommands).toEqual(["config", "info"]);
+      }),
+  );
+
   it.effect("resolves again after the first read is interrupted", () =>
     Effect.gen(function* () {
       const release = yield* Deferred.make<void>();
