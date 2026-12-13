@@ -37,7 +37,7 @@ import {
   PaperclipIcon,
   Undo2Icon,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { isElectron } from "~/env";
 import { useNowMinute } from "../hooks/useNowMinute";
@@ -67,6 +67,8 @@ import {
   forkBotAskQuestion,
   type ForkBotDraftChoice,
   forkBotDraftChoice,
+  forkBotDraftClarificationMessage,
+  type ForkBotDraftDecision,
   forkBotDraftKey,
   forkBotItemAnswer,
   forkBotItemDismiss,
@@ -77,7 +79,9 @@ import {
   type ForkBotSubmissionKind,
   hasEditableTextFocus,
   holdForkBotCardOrder,
+  isForkBotDraftChoiceReady,
   isForkBotUndoShortcut,
+  markForkBotDraftClarified,
   markForkBotDraftsSubmitted,
   markForkBotItemSending,
   markForkBotQuestionAnswered,
@@ -129,9 +133,13 @@ function buildUndoToastOptions(queued: readonly ForkBotPendingUndoEntry[], onClo
       ? latest.label
         ? m(msg`Dismissed ${{ label: latest.label }}`)
         : m(msg("Question dismissed"))
-      : latest.label
-        ? m(msg`Answered ${{ label: latest.label }}`)
-        : m(msg("Answer queued"));
+      : latest.kind === "clarify"
+        ? latest.label
+          ? m(msg`Clarified draft to ${{ label: latest.label }}`)
+          : m(msg("Reply to agent queued"))
+        : latest.label
+          ? m(msg`Answered ${{ label: latest.label }}`)
+          : m(msg("Answer queued"));
   const shortcut = isMacPlatform(navigator.platform) ? "⌘Z" : "Ctrl+Z";
   const description =
     queued.length === 1
@@ -449,14 +457,16 @@ function ForkBotQuestionCard(props: { readonly card: Card }) {
   const ready =
     answers !== null &&
     (card.kind !== "item" || (answers[card.item.id]?.length ?? 0) > 0) &&
-    choices.every((choice) => choice.send === false || (choice.send && choice.text.trim() !== ""));
-  const answerable =
+    choices.every(isForkBotDraftChoiceReady);
+  const baseAnswerable =
     (card.drafts.length === 0 || canActOnDrafts) &&
     (card.kind === "picker"
       ? canOperate && card.responseCapability !== "not_resumable"
       : card.kind === "item"
         ? canOperate && thread !== null
         : true);
+  const needsClarificationSend = choices.some((choice) => choice.decision === "clarify");
+  const answerable = baseAnswerable && (!needsClarificationSend || (canOperate && thread !== null));
   const showDismiss = card.kind === "item" || (card.kind === "picker" && card.drafts.length === 0);
   const dismissable =
     card.kind === "item"
@@ -476,12 +486,13 @@ function ForkBotQuestionCard(props: { readonly card: Card }) {
 
   /** Sends or discards one draft, or says why it did not go. */
   const settleDraft = async (draft: Draft, choice: ForkBotDraftChoice) => {
+    const isSend = choice.decision === "send";
     const result = await actOnDraft({
       environmentId: draft.environmentId,
       input: {
         threadId: draft.threadId,
         turnItemId: draft.turnItemId,
-        action: choice.send
+        action: isSend
           ? {
               type: "send",
               text: choice.text,
@@ -500,27 +511,42 @@ function ForkBotQuestionCard(props: { readonly card: Card }) {
     if (result.value.outcome === "changed") {
       return gt`The draft to ${{ name }} was edited in Comma. Check the new text and submit again.`;
     }
-    if (result.value.outcome === "gone") return gt`The draft to ${{ name }} is no longer in Comma.`;
+    if (result.value.outcome === "gone") {
+      return isSend ? gt`The draft to ${{ name }} is no longer in Comma.` : null;
+    }
     return null;
   };
 
   /** Hides the card, holds it for the undo window, then settles its drafts and picker. */
   const submitWithDrafts = (target: Exclude<Card, ItemCard>) => {
-    if (!ready) return;
+    if (!ready || !answerable) return;
     if (target.kind === "picker" && answers === null) return;
     const key = cardKey(target);
     const snappedChoices = [...choices];
     const snappedAnswers = answers;
+    const targetThread = thread;
+    const snappedClarifications = target.drafts.flatMap((draft, index) =>
+      snappedChoices[index]!.decision === "clarify"
+        ? [forkBotDraftClarificationMessage(draft, snappedChoices[index]!.clarification)]
+        : [],
+    );
+    if (snappedClarifications.length > 0 && targetThread === null) return;
+    const firstClarifiedDraft = target.drafts.find(
+      (_, index) => snappedChoices[index]!.decision === "clarify",
+    );
     const label =
-      target.kind === "picker"
-        ? target.questions[0]?.header || bot?.name || target.botId
-        : target.recipientName || bot?.name || target.botId;
+      firstClarifiedDraft !== undefined
+        ? firstClarifiedDraft.recipientName || bot?.name || target.botId
+        : target.kind === "picker"
+          ? target.questions[0]?.header || bot?.name || target.botId
+          : target.recipientName || bot?.name || target.botId;
+    const kind: ForkBotSubmissionKind = snappedClarifications.length > 0 ? "clarify" : "answer";
 
     if (target.kind === "picker") markForkBotQuestionAnswered(target);
     if (target.drafts.length > 0) markForkBotDraftsSubmitted(target.drafts, key);
 
     submissionBuffer.enqueueStandalone({
-      kind: "answer",
+      kind,
       label,
       restore: () => {
         if (target.kind === "picker") restoreForkBotQuestion(target);
@@ -551,6 +577,32 @@ function ForkBotQuestionCard(props: { readonly card: Card }) {
               ? null
               : failureMessage(result),
           );
+        }
+        if (snappedClarifications.length > 0 && targetThread !== null) {
+          const result = await startTurn({
+            environmentId: target.environmentId,
+            input: {
+              threadId: targetThread.id,
+              message: {
+                messageId: newMessageId(),
+                role: "user",
+                text: snappedClarifications.join("\n"),
+                attachments: [],
+              },
+              runtimeMode: targetThread.runtimeMode,
+              interactionMode: targetThread.interactionMode,
+              dispatchMode: "auto",
+            },
+          });
+          if (result._tag !== "Success" && !isAtomCommandInterrupted(result)) {
+            toastManager.add({
+              type: "error",
+              title: m(msg("Failed to send reply to agent")),
+              description: failureMessage(result),
+            });
+          } else if (result._tag === "Success" && target.kind === "draft") {
+            markForkBotDraftClarified(target);
+          }
         }
       },
     });
@@ -684,7 +736,7 @@ function ForkBotQuestionCard(props: { readonly card: Card }) {
           key={question.id}
           question={question}
           draft={drafts[question.id]}
-          disabled={!answerable}
+          disabled={!baseAnswerable}
           threadRef={threadRef}
           onChange={(next) => setDraft(question.id, next)}
         />
@@ -694,7 +746,7 @@ function ForkBotQuestionCard(props: { readonly card: Card }) {
           key={forkBotDraftKey(draft)}
           draft={draft}
           choice={choices[index]!}
-          disabled={!answerable}
+          disabled={!baseAnswerable}
         />
       ))}
       <footer className="flex flex-wrap items-center justify-end gap-2">
@@ -731,7 +783,9 @@ function ForkBotQuestionCard(props: { readonly card: Card }) {
           }}
         >
           {questions.length === 0
-            ? gt`Submit`
+            ? choices.length > 0 && choices.every((choice) => choice.decision === "clarify")
+              ? gt`Reply to agent`
+              : gt`Submit`
             : questions.length > 1
               ? gt`Submit answers`
               : gt`Submit answer`}
@@ -964,11 +1018,23 @@ function DraftBlock(props: {
 }) {
   const { draft, choice } = props;
   const gt = useGT();
+  const clarificationRef = useRef<HTMLTextAreaElement>(null);
   const Icon = COMMA_DRAFT_ICON[draft.platform];
   const name = draft.recipientName;
-  const options = [
-    { send: true, label: gt`Send` },
-    { send: false, label: gt`Don't send` },
+  const options: ReadonlyArray<{
+    readonly decision: ForkBotDraftDecision;
+    readonly label: string;
+    readonly description?: string;
+    readonly testId?: string;
+  }> = [
+    { decision: "send", label: gt`Send` },
+    { decision: "discard", label: gt`Don't send` },
+    {
+      decision: "clarify",
+      label: gt`Reply to agent`,
+      description: gt`Do not send; ask the bot to revise or clarify`,
+      testId: "fork-bot-draft-decision-clarify",
+    },
   ];
   return (
     <fieldset
@@ -1022,23 +1088,51 @@ function DraftBlock(props: {
       ) : null}
       <div className="-mx-1.5 flex flex-col">
         {options.map((option) => {
-          const selected = choice.send === option.send;
+          const selected = choice.decision === option.decision;
           return (
             <button
-              key={String(option.send)}
+              key={option.decision}
               type="button"
               aria-pressed={selected}
-              onClick={() => setForkBotDraftChoice(draft, { send: option.send })}
+              data-testid={option.testId}
+              onClick={() => {
+                setForkBotDraftChoice(draft, { decision: option.decision });
+                if (option.decision === "clarify") {
+                  clarificationRef.current?.focus();
+                }
+              }}
               className={optionClassName(selected)}
             >
               <span className="pointer-events-none flex h-5 shrink-0 items-center">
                 <OptionRadio checked={selected} />
               </span>
-              <span className="text-sm font-medium">{option.label}</span>
+              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span className="text-sm font-medium">{option.label}</span>
+                {option.description === undefined ? null : (
+                  <span className="text-2xs text-secondary-label wrap-anywhere">
+                    {option.description}
+                  </span>
+                )}
+              </span>
             </button>
           );
         })}
       </div>
+      <Textarea
+        ref={clarificationRef}
+        data-testid="fork-bot-draft-clarification"
+        aria-label={gt`Message the agent about draft to ${{ name }}`}
+        placeholder={gt`Message the agent instead…`}
+        value={choice.clarification}
+        onChange={(event) => {
+          const clarification = event.currentTarget.value;
+          setForkBotDraftChoice(draft, {
+            clarification,
+            ...(clarification.trim().length > 0 ? { decision: "clarify" } : {}),
+          });
+        }}
+        rows={1}
+      />
     </fieldset>
   );
 }

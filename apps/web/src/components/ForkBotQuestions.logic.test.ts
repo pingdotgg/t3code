@@ -10,6 +10,8 @@ import {
   FORK_BOT_UNDO_WINDOW_MS,
   forkBotAskQuestion,
   type ForkBotDepartmentBot,
+  forkBotDraftChoice,
+  forkBotDraftClarificationMessage,
   forkBotDraftKey,
   forkBotItemAnswer,
   forkBotItemDismiss,
@@ -18,7 +20,9 @@ import {
   forkBotPickerDismissAnswers,
   hasEditableTextFocus,
   holdForkBotCardOrder,
+  isForkBotDraftChoiceReady,
   isForkBotUndoShortcut,
+  markForkBotDraftClarified,
   markForkBotDraftsSubmitted,
   markForkBotItemSending,
   markForkBotQuestionAnswered,
@@ -28,6 +32,7 @@ import {
   restoreForkBotDrafts,
   restoreForkBotItem,
   restoreForkBotQuestion,
+  setForkBotDraftChoice,
   settleForkBotItem,
   settleForkBotQuestion,
   useForkBotQuestionsSession,
@@ -836,5 +841,173 @@ describe("undo keyboard guards", () => {
     expect(
       hasEditableTextFocus({ tagName: "DIV", contentEditable: "false", textContent: "hello" }),
     ).toBe(false);
+  });
+});
+
+describe("draft clarification choices", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    useForkBotQuestionsSession.setState(useForkBotQuestionsSession.getInitialState());
+  });
+
+  it("checks readiness for every draft decision state", () => {
+    expect(isForkBotDraftChoiceReady({ text: "Hi", decision: null, clarification: "" })).toBe(
+      false,
+    );
+    expect(isForkBotDraftChoiceReady({ text: "   ", decision: "send", clarification: "" })).toBe(
+      false,
+    );
+    expect(isForkBotDraftChoiceReady({ text: "Hi", decision: "send", clarification: "" })).toBe(
+      true,
+    );
+    expect(isForkBotDraftChoiceReady({ text: "", decision: "discard", clarification: "" })).toBe(
+      true,
+    );
+    expect(isForkBotDraftChoiceReady({ text: "Hi", decision: "clarify", clarification: "" })).toBe(
+      false,
+    );
+    expect(
+      isForkBotDraftChoiceReady({ text: "Hi", decision: "clarify", clarification: "   \n\t " }),
+    ).toBe(false);
+    expect(
+      isForkBotDraftChoiceReady({
+        text: "Hi",
+        decision: "clarify",
+        clarification: "Ask about Friday instead",
+      }),
+    ).toBe(true);
+  });
+
+  it("persists clarify decision and text across submit and undo, and resets when Comma updates draft text", () => {
+    const entry = draft("t-email", "turn-draft", "2026-12-05T02:00:00Z");
+    const cardKey = forkBotDraftKey(entry);
+
+    expect(forkBotDraftChoice(useForkBotQuestionsSession.getState().draftChoices, entry)).toEqual({
+      text: "Running late",
+      decision: null,
+      clarification: "",
+    });
+
+    setForkBotDraftChoice(entry, {
+      decision: "clarify",
+      clarification: "Check if Tuesday works instead",
+    });
+    markForkBotDraftsSubmitted([entry], cardKey);
+    expect(useForkBotQuestionsSession.getState().answeredDrafts.has(cardKey)).toBe(true);
+
+    restoreForkBotDrafts([entry], cardKey);
+    expect(useForkBotQuestionsSession.getState().answeredDrafts.has(cardKey)).toBe(false);
+    expect(
+      forkBotDraftChoice(useForkBotQuestionsSession.getState().draftChoices, entry),
+    ).toMatchObject({
+      text: "Running late",
+      decision: "clarify",
+      clarification: "Check if Tuesday works instead",
+    });
+
+    const editedInComma = { ...entry, text: "Updated in Comma" };
+    expect(
+      forkBotDraftChoice(useForkBotQuestionsSession.getState().draftChoices, editedInComma),
+    ).toEqual({
+      text: "Updated in Comma",
+      decision: null,
+      clarification: "",
+    });
+  });
+
+  it("formats clarification messages across platforms, qualifiers, fallbacks, and trimming", () => {
+    expect(
+      forkBotDraftClarificationMessage(
+        { recipientName: "Alex Rivera", platform: "imessage" },
+        "  Wait until she confirms  ",
+      ),
+    ).toBe("Draft to Alex Rivera (iMessage) — do not send yet: Wait until she confirms");
+
+    expect(
+      forkBotDraftClarificationMessage(
+        {
+          recipientName: "Sam",
+          platform: "gmail",
+          subject: "Q4 Contract",
+          note: "follow-up",
+        },
+        "Lower the quote by 10%",
+      ),
+    ).toBe(
+      "Draft to Sam (Gmail, follow-up, Q4 Contract) — do not send yet: Lower the quote by 10%",
+    );
+
+    expect(
+      forkBotDraftClarificationMessage(
+        { recipientName: " #ops ", platform: "slack" },
+        "Mention the rollback window",
+      ),
+    ).toBe("Draft to #ops (Slack) — do not send yet: Mention the rollback window");
+
+    expect(
+      forkBotDraftClarificationMessage(
+        { recipientName: "  ", recipientAddress: "alex@example.com", platform: "signal" },
+        "Hold off",
+      ),
+    ).toBe("Draft to alex@example.com (signal) — do not send yet: Hold off");
+
+    expect(
+      forkBotDraftClarificationMessage(
+        { recipientName: "", recipientAddress: "  ", platform: "  " },
+        "Clarify recipient",
+      ),
+    ).toBe("Draft to recipient — do not send yet: Clarify recipient");
+  });
+
+  it("holds clarify draft submissions in the 6s undo window, restores cleanly on undo, and flushes on flushAll", async () => {
+    vi.useFakeTimers();
+    const buffer = createForkBotSubmissionBuffer(FORK_BOT_UNDO_WINDOW_MS);
+    const entry = draft("t-email", "turn-clarify", "2026-12-05T02:00:00Z");
+    const cardKey = forkBotDraftKey(entry);
+    const dispatch = vi.fn();
+
+    setForkBotDraftChoice(entry, {
+      decision: "clarify",
+      clarification: "Make it friendlier",
+    });
+    markForkBotDraftsSubmitted([entry], cardKey);
+    buffer.enqueueStandalone({
+      kind: "clarify",
+      label: "Alex",
+      dispatch,
+      restore: () => restoreForkBotDrafts([entry], cardKey),
+    });
+
+    await vi.advanceTimersByTimeAsync(FORK_BOT_UNDO_WINDOW_MS - 1);
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(buffer.getPending()).toEqual([{ id: "1", kind: "clarify", label: "Alex" }]);
+
+    expect(buffer.undoLatest()).toBe(true);
+    expect(useForkBotQuestionsSession.getState().answeredDrafts.has(cardKey)).toBe(false);
+    expect(
+      forkBotDraftChoice(useForkBotQuestionsSession.getState().draftChoices, entry),
+    ).toMatchObject({
+      decision: "clarify",
+      clarification: "Make it friendlier",
+    });
+
+    await vi.advanceTimersByTimeAsync(FORK_BOT_UNDO_WINDOW_MS);
+    expect(dispatch).not.toHaveBeenCalled();
+
+    markForkBotDraftsSubmitted([entry], cardKey);
+    buffer.enqueueStandalone({
+      kind: "clarify",
+      label: "Alex",
+      dispatch,
+      restore: () => restoreForkBotDrafts([entry], cardKey),
+    });
+    buffer.flushAll();
+    expect(dispatch).toHaveBeenCalledTimes(1);
+    expect(buffer.getPending()).toEqual([]);
+
+    markForkBotDraftClarified({ environmentId: "env", botId: "email", recipientName: "Alex" });
+    expect(useForkBotQuestionsSession.getState().answeredBots.get("env\nemail")).toEqual({
+      header: "Alex",
+    });
   });
 });

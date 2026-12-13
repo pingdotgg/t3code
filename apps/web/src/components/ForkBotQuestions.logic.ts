@@ -364,7 +364,7 @@ export function filterByForkBotDepartment<T extends Pick<CardSource, "environmen
 
 export const FORK_BOT_UNDO_WINDOW_MS = 6_000;
 
-export type ForkBotSubmissionKind = "answer" | "dismiss";
+export type ForkBotSubmissionKind = "answer" | "dismiss" | "clarify";
 
 export interface ForkBotPendingUndoEntry {
   readonly id: string;
@@ -707,7 +707,7 @@ export const useForkBotQuestionsSession = create<{
   /** Logged asks answered and waiting in a batch to go out, already off the page. */
   readonly sendingItems: ReadonlySet<string>;
   readonly answeredDrafts: ReadonlySet<string>;
-  /** The user's edits and Send or Don't send pick, by draft key, kept while a card is away. */
+  /** The user's edits, decision, and clarification, by draft key, kept while a card is away. */
   readonly draftChoices: ReadonlyMap<string, ForkBotDraftChoice & { readonly base: string }>;
   /** Send failures, by request, item, or draft key. */
   readonly errors: ReadonlyMap<string, string>;
@@ -844,10 +844,49 @@ export const forkBotDraftKey = (draft: {
   readonly turnItemId: string;
 }) => key(draft.environmentId, draft.turnItemId);
 
+export type ForkBotDraftDecision = "send" | "discard" | "clarify";
+
 export interface ForkBotDraftChoice {
   readonly text: string;
-  /** `null` until the user picks Send or Don't send. */
-  readonly send: boolean | null;
+  /** `null` until the user picks Send, Don't send, or Reply to agent. */
+  readonly decision: ForkBotDraftDecision | null;
+  /** Typed clarification for the agent when replying instead of sending. */
+  readonly clarification: string;
+}
+
+export function isForkBotDraftChoiceReady(choice: ForkBotDraftChoice): boolean {
+  if (choice.decision === "discard") return true;
+  if (choice.decision === "send") return choice.text.trim().length > 0;
+  if (choice.decision === "clarify") return choice.clarification.trim().length > 0;
+  return false;
+}
+
+const FORK_BOT_DRAFT_PLATFORM_LABELS: Readonly<Record<string, string>> = {
+  imessage: "iMessage",
+  slack: "Slack",
+  gmail: "Gmail",
+};
+
+export interface ForkBotDraftClarificationSource {
+  readonly recipientName: string;
+  readonly recipientAddress?: string | undefined;
+  readonly platform: string;
+  readonly note?: string | undefined;
+  readonly subject?: string | undefined;
+}
+
+export function forkBotDraftClarificationMessage(
+  draft: ForkBotDraftClarificationSource,
+  clarification: string,
+): string {
+  const recipient = draft.recipientName.trim() || draft.recipientAddress?.trim() || "recipient";
+  const platform = FORK_BOT_DRAFT_PLATFORM_LABELS[draft.platform.trim()] ?? draft.platform.trim();
+  const qualifiers = [platform, draft.note?.trim(), draft.subject?.trim()].filter(
+    (entry): entry is string => entry !== undefined && entry.length > 0,
+  );
+  const qualifierText = qualifiers.length > 0 ? ` (${qualifiers.join(", ")})` : "";
+  // oxlint-disable-next-line t3code/no-untranslated-copy, t3code/no-em-dash-copy -- message sent to the bot thread, not UI copy
+  return `Draft to ${recipient}${qualifierText} — do not send yet: ${clarification.trim()}`;
 }
 
 /** The user's choice for a draft; a new text from Comma starts it over. */
@@ -858,7 +897,7 @@ export function forkBotDraftChoice(
   const stored = choices.get(forkBotDraftKey(draft));
   return stored !== undefined && stored.base === draft.text
     ? stored
-    : { text: draft.text, send: null };
+    : { text: draft.text, decision: null, clarification: "" };
 }
 
 export function setForkBotDraftChoice(draft: DraftSource, change: Partial<ForkBotDraftChoice>) {
@@ -898,5 +937,18 @@ export function restoreForkBotDrafts(drafts: readonly DraftSource[], cardKey: st
   useForkBotQuestionsSession.setState((state) => ({
     answeredDrafts: new Set([...state.answeredDrafts].filter((draft) => !restored.has(draft))),
     errors: withoutKey(state.errors, cardKey),
+  }));
+}
+
+/** Records a clarified draft so the bot's follow-up picker reads as a follow-up. */
+export function markForkBotDraftClarified(
+  draft: Pick<CardSource, "environmentId" | "botId"> & {
+    readonly recipientName?: string | undefined;
+  },
+) {
+  useForkBotQuestionsSession.setState((state) => ({
+    answeredBots: new Map(state.answeredBots).set(key(draft.environmentId, draft.botId), {
+      header: draft.recipientName?.trim() ?? "",
+    }),
   }));
 }
