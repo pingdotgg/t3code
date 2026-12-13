@@ -92,11 +92,20 @@ export function RequestOutcome(props: {
   return props.onPress === undefined ? row : <Pressable onPress={props.onPress}>{row}</Pressable>;
 }
 
-export function RequestTitle(props: { readonly title: string; readonly detail?: string }) {
+export function RequestTitle(props: {
+  readonly title: string;
+  readonly detail?: string;
+  readonly singleLine?: boolean;
+}) {
   const theme = useTheme();
   return (
     <View layout={{ gap: 4 }}>
-      <Text fontSize={16} fontWeight="bold" color={theme.foreground}>
+      <Text
+        fontSize={16}
+        fontWeight="bold"
+        color={theme.foreground}
+        numberOfLines={props.singleLine ? 1 : 0}
+      >
         {props.title}
       </Text>
       {props.detail?.trim() ? (
