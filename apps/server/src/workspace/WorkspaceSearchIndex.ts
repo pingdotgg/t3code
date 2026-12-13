@@ -1399,6 +1399,10 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
   const searchContentsWithGit = Effect.fn("WorkspaceSearchIndex.searchContentsWithGit")(function* (
     input: Omit<ProjectSearchContentsInput, "cwd">,
   ): Effect.fn.Return<Option.Option<ProjectSearchContentsResult>> {
+    // Git grep would search for the filter text itself. Let the content index handle
+    // filtered queries, but keep the fast fallback for a lone literal like `src/`.
+    const leadingWord = /^\s*(\S+)\s+\S/.exec(input.query)?.[1];
+    if (leadingWord !== undefined && isGrepFilterWord(leadingWord)) return Option.none();
     // Sized once per search: the regex runs below read the same files.
     const passes = yield* sharedGitGrepPasses;
     if (Option.isNone(passes)) return Option.none();
