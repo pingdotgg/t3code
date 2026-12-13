@@ -13,6 +13,7 @@ import {
   renameTheme,
   themeIdFromName,
   updateCustomTheme,
+  withInstalledThemeId,
   type ThemeDefinition,
 } from "../../themePalette";
 import {
@@ -301,7 +302,8 @@ function ThemeImportBody({
     if (!isCurrentRequest(requestId)) return;
     const installed: ThemeDefinition[] = [];
     const conflicting: ThemeDefinition[] = [];
-    for (const theme of pairVsCodeThemes(resolveThemeLabelCollisions(parsed))) {
+    for (const parsedTheme of pairVsCodeThemes(resolveThemeLabelCollisions(parsed))) {
+      const theme = withInstalledThemeId(parsedTheme, getCustomThemes());
       if (isThemeIdTaken(theme.id)) {
         conflicting.push(theme);
         continue;
@@ -429,7 +431,7 @@ function ThemeImportBody({
       return;
     }
     try {
-      const theme = parseThemeImport(json);
+      const theme = withInstalledThemeId(parseThemeImport(json), getCustomThemes());
       if (isThemeIdTaken(theme.id)) {
         setError(null);
         setConflictFileName(fileName);
