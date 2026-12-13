@@ -267,12 +267,17 @@ function relationshipThreadTitle(input: {
 }
 
 /** The full title, since the row truncates it, with what a click does. */
-function LineageTooltipContent(props: { readonly title: string; readonly hint: string }) {
+function LineageTooltipContent(props: {
+  readonly title: string;
+  readonly hint: string;
+  readonly detail?: ReactNode;
+}) {
   return (
     <>
       <span className="block font-medium" dir={textDirection(props.title)}>
         {props.title}
       </span>
+      {props.detail ? <span className="block text-muted-foreground">{props.detail}</span> : null}
       <span className="block text-muted-foreground">{props.hint}</span>
     </>
   );
@@ -338,12 +343,14 @@ function RemoteSubagentRow(props: {
   );
   const status = props.agent.status;
   const failed = status === "failed";
+  const done = status === "completed";
   const timing = {
     status,
     startedAt: props.agent.startedAt ? DateTime.formatIso(props.agent.startedAt) : null,
     completedAt: props.agent.completedAt ? DateTime.formatIso(props.agent.completedAt) : null,
   };
-  const showElapsed = !failed && deriveSubagentElapsedMs(timing, 0) !== null;
+  const hasElapsed = deriveSubagentElapsedMs(timing, 0) !== null;
+  const showElapsed = !failed && !done && hasElapsed;
   const title = relationshipThreadTitle({
     title: child?.title ?? titles.data?.[childRef.threadId] ?? props.agent.title ?? gt`Subagent`,
     isSubagent: true,
@@ -398,6 +405,13 @@ function RemoteSubagentRow(props: {
         <TooltipPopup side="left">
           <LineageTooltipContent
             title={title}
+            detail={
+              done && hasElapsed ? (
+                <>
+                  {threadRelationshipStatusLabel(status, m)} · <AgentElapsed agent={timing} />
+                </>
+              ) : undefined
+            }
             hint={
               opener?.mode === "linked"
                 ? gt`Read the thread on ${{ label: remoteChild.label }}`
@@ -899,6 +913,8 @@ export function ThreadRelationshipsPanel(props: {
       ? projectedAgent
       : (reconcileProjectedSubagent(projectedAgent, childThread) ?? undefined);
     const failed = rowStatus === "failed" || rowStatus === "error";
+    // A finished agent's frozen timer reads like a live one; its hover card keeps the time.
+    const agentDone = !workflowGroup && agent?.status === "completed";
     const canStop =
       agent &&
       (agent.origin === "app_owned" ||
@@ -985,7 +1001,10 @@ export function ThreadRelationshipsPanel(props: {
         {agent ? null : (
           <ArrowRightIcon className="size-3 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
         )}
-        {agent && !failed && (deriveSubagentElapsedMs(agent, 0) !== null || canStopWorkflow) ? (
+        {agent &&
+        !failed &&
+        !agentDone &&
+        (deriveSubagentElapsedMs(agent, 0) !== null || canStopWorkflow) ? (
           <span
             className={`shrink-0 text-2xs font-normal tabular-nums text-muted-foreground ${canStopWorkflow ? "min-w-6 text-end" : ""} ${trailingVisibilityClass}`}
           >
