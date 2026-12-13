@@ -36,6 +36,7 @@ import * as ClaudeResetCredits from "../claudeResetCredits.ts";
 import * as ResetCreditCoordinator from "../resetCreditCoordinator.ts";
 import {
   checkClaudeProviderStatus,
+  hasApiKey,
   makePendingClaudeProvider,
   probeClaudeCapabilities,
   probeClaudeWorkspaceSnapshot,
@@ -393,7 +394,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         return makeUnavailableUsageLimits({ checkedAt, reason: "probeFailed" });
       }
       const capabilities = probed.success;
-      const usesOAuth = Boolean(capabilities.subscriptionType) && !capabilities.apiKeySource;
+      const usesOAuth =
+        Boolean(capabilities.subscriptionType) && !hasApiKey(capabilities.apiKeySource);
       // An env token's account may not be the one Claude's sign-in file names.
       const usesSavedOAuth = usesOAuth && !processEnv.CLAUDE_CODE_OAUTH_TOKEN?.trim();
       const workspaceId = usesSavedOAuth ? yield* readOrganizationId : undefined;

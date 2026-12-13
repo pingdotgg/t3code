@@ -106,22 +106,20 @@ function useSudoApprovalPushes(pending: readonly PendingElevationRequest[]): voi
     );
   }, [presentations]);
 
-  // Startup and disconnects can be temporarily empty; only clear once every environment that had a
-  // pending request has delivered a live snapshot confirming it is gone.
+  // Startup and disconnects can be temporarily empty; drop each environment once its own live
+  // snapshot shows no pending requests, and clear notifications when the last one confirms gone.
   const seenEnvironments = useRef(new Set<EnvironmentId>());
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the native sudo notifications once pending requests are confirmed gone
   useEffect(() => {
-    if (pending.length > 0) {
-      for (const entry of pending) seenEnvironments.current.add(entry.environmentId);
-      return;
-    }
+    const activeEnvironments = new Set(pending.map((entry) => entry.environmentId));
+    for (const environmentId of activeEnvironments) seenEnvironments.current.add(environmentId);
     if (seenEnvironments.current.size === 0) return;
-    if (
-      [...seenEnvironments.current].every((environmentId) => liveEnvironments.has(environmentId))
-    ) {
-      seenEnvironments.current.clear();
-      clearAndroidSudoApprovals();
+    for (const environmentId of seenEnvironments.current) {
+      if (!activeEnvironments.has(environmentId) && liveEnvironments.has(environmentId)) {
+        seenEnvironments.current.delete(environmentId);
+      }
     }
+    if (seenEnvironments.current.size === 0) clearAndroidSudoApprovals();
   }, [liveEnvironments, pending]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to native sudo notification taps while mounted
