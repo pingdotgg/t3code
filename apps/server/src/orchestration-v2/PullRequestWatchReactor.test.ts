@@ -19,7 +19,6 @@ import {
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
-import * as Fiber from "effect/Fiber";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
@@ -1230,19 +1229,19 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         threadId,
       });
       const laterId = (yield* runOf("later"))!.id;
-      const laterStarted = yield* orchestrator.streamDomainEvents.pipe(
+      const beforeEnd = yield* eventSink.latestSequence({ threadId });
+      yield* end("work");
+      // The queue starts in its own fiber after the run ends; the replay cannot miss its event.
+      yield* eventSink.stream({ threadId, afterSequence: beforeEnd }).pipe(
         Stream.filter(
-          (event) =>
+          ({ event }) =>
             event.type === "run.updated" &&
             event.payload.id === laterId &&
             event.payload.status !== "queued",
         ),
         Stream.take(1),
         Stream.runDrain,
-        Effect.forkScoped,
       );
-      yield* end("work");
-      yield* Fiber.join(laterStarted);
       // The held wake lets later work go ahead of it.
       assert.equal((yield* runOf("wake"))?.status, "queued");
       assert.equal((yield* runOf("later"))?.status, "starting");
