@@ -94,6 +94,13 @@ function unpackUsageLimitsProbe(result: UsageLimitsProbeResult) {
   return { usageLimits: result, auth: undefined };
 }
 
+interface ManagedProvider extends ManagedServerProvider {
+  /** Recheck under the probe lock so a turn can use a check already in progress. */
+  readonly refreshIfNeeded: (
+    needsCheck: (snapshot: ServerProvider) => boolean,
+  ) => Effect.Effect<ServerProvider>;
+}
+
 export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(function* <
   Settings,
 >(input: {
@@ -129,7 +136,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   /** A published check this accepts is retried after 30 seconds instead of the full interval. */
   readonly retryCheckSoon?: (snapshot: ServerProvider) => boolean;
 }): Effect.fn.Return<
-  ManagedServerProvider,
+  ManagedProvider,
   ServerSettingsError,
   Scope.Scope | ProviderHost.ProviderHost
 > {
@@ -748,6 +755,14 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     resolveMaintenance: input.resolveMaintenance,
     getSnapshot: Ref.get(snapshotStateRef).pipe(Effect.map((state) => state.snapshot)),
     isAwaitingFirstCheck: Ref.get(snapshotStateRef).pipe(Effect.map((state) => !state.checked)),
+    refreshIfNeeded: (needsCheck) =>
+      refreshSemaphore.withPermit(
+        Effect.gen(function* () {
+          const { snapshot } = yield* Ref.get(snapshotStateRef);
+          if (!needsCheck(snapshot)) return snapshot;
+          return yield* applySnapshotBase(yield* Ref.get(settingsRef), { forceRefresh: true });
+        }).pipe(Effect.orDie),
+      ),
     refresh: input
       .resolveMaintenance({ fresh: true })
       .pipe(Effect.andThen(refreshSnapshot), Effect.tapError(Effect.logError), Effect.orDie),
@@ -756,5 +771,5 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     get streamChanges() {
       return Stream.fromPubSub(changesPubSub);
     },
-  } satisfies ManagedServerProvider;
+  } satisfies ManagedProvider;
 });

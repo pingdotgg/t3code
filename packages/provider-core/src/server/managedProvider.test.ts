@@ -174,11 +174,15 @@ describe("makeManagedServerProvider", () => {
           yield* Effect.yieldNow;
           assert.strictEqual(yield* Ref.get(checkCalls), 1);
 
+          const turn = yield* provider
+            .refreshIfNeeded((snapshot) => snapshot.status !== "ready")
+            .pipe(Effect.forkChild({ startImmediately: true }));
           yield* Deferred.succeed(releaseCheck, undefined);
 
           const updates = Array.from(yield* Fiber.join(updatesFiber));
           const latest = yield* provider.getSnapshot;
 
+          assert.deepStrictEqual(yield* Fiber.join(turn), refreshedSnapshot);
           assert.deepStrictEqual(updates, [refreshedSnapshot]);
           assert.deepStrictEqual(latest, refreshedSnapshot);
           assert.strictEqual(yield* provider.isAwaitingFirstCheck!, false);

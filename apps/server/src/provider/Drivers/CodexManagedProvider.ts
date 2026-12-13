@@ -29,6 +29,7 @@ import { createCodexAdapterV2 } from "../../orchestration-v2/Adapters/CodexAdapt
 import {
   appendCustomCodexModels,
   checkCodexProviderStatus,
+  codexModelsIncomplete,
   makeCodexCatalog,
   makePendingCodexProvider,
   probeCodexSkillsForCwd,
@@ -355,7 +356,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
   const orchestrationAdapter = yield* createCodexAdapterV2(input, {
     onUsageLimits: (update) => snapshot.applyUsageLimits(update),
     snapshot: snapshot.getSnapshot,
-    refreshSnapshot: snapshot.refresh,
+    refreshSnapshot: snapshot.refreshIfNeeded(codexModelsIncomplete),
     resolveRuntime: runtime.resolve,
   }).pipe(
     Effect.mapError(
