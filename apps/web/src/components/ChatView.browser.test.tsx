@@ -663,7 +663,7 @@ it("/side in a thread pop-out starts nothing and keeps the draft", async () => {
   const prompt = "/side what is this?";
   useComposerDraftStore.getState().setPrompt(threadRef, prompt);
 
-  expect(await openThreadPopout(threadRef)).toBe(true);
+  expect(await openThreadPopout(threadRef, () => import("./threadPopoutChat"))).toBe(true);
   const popout = threadPopoutWindow(threadRef)!.document;
   const send = await vi.waitFor(() => {
     const button = popout.querySelector<HTMLButtonElement>('button[type="submit"]');
@@ -701,7 +701,7 @@ it("copies the Markdown selected in a thread pop-out", async () => {
   const answer = `Answer 0 for ${thread.id}.`;
   await expect.element(page.getByText(answer)).toBeVisible();
 
-  expect(await openThreadPopout(threadRef)).toBe(true);
+  expect(await openThreadPopout(threadRef, () => import("./threadPopoutChat"))).toBe(true);
   const popout = threadPopoutWindow(threadRef)!.document;
   const paragraph = await vi.waitFor(() => {
     const match = [...popout.querySelectorAll("p")].find((p) => p.textContent === answer);
