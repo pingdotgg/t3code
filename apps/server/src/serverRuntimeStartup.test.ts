@@ -441,7 +441,9 @@ it.effect("automatic pull only updates enabled, behind, clean default-branch che
         }),
       // The working-tree scan is the expensive part, so only a behind checkout may pay for it.
       statusDetailsLocal: (cwd: string) =>
-        Effect.sync(() => {
+        Effect.gen(function* () {
+          // The pull holds the checkout lease, so it must not wait for a background permit.
+          assert.isFalse(yield* GitVcsDriver.BackgroundGitWork);
           workingTreeReads.push(cwd);
           return {
             ...facts(cwd),

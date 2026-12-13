@@ -253,7 +253,10 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
           if (remote.aheadCount > 0) return yield* skip("local-commits");
           if (remote.behindCount <= 0) return;
 
-          const result = yield* workflow.autoPullDefaultBranch(cwd, remote.branch);
+          // It holds the checkout lease, so it must not queue behind background permits.
+          const result = yield* workflow
+            .autoPullDefaultBranch(cwd, remote.branch)
+            .pipe(Effect.provideService(GitVcsDriver.BackgroundGitWork, false));
           if (typeof result === "string") return yield* skip(result);
           yield* Effect.logDebug("Automatic project pull completed", {
             cwd,
