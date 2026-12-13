@@ -352,31 +352,6 @@ function MachineReadings({
 type NameMap = ReadonlyMap<string, string>;
 type Column = LedgerColumn & { readonly label: string };
 
-function ResetTrend({ column, color }: { readonly column: Column; readonly color: string }) {
-  const steps = column.steps;
-  if (!column.complete || steps.length < 2 || column.remaining === null) return null;
-  const start = 100 - column.remaining;
-  const line = steps
-    .map((step, index) => `H${(100 * (index + 1)) / steps.length}V${100 - step.after!}`)
-    .join("");
-  return (
-    <svg
-      className="h-6 w-16 shrink-0 overflow-visible"
-      viewBox="0 -3 100 106"
-      preserveAspectRatio="none"
-      aria-hidden
-    >
-      <path
-        d={`M0 ${start}${line}`}
-        stroke={color}
-        strokeWidth={1.5}
-        fill="none"
-        vectorEffect="non-scaling-stroke"
-      />
-    </svg>
-  );
-}
-
 function ResetSchedule({
   columns,
   selected,
@@ -679,12 +654,7 @@ export function UsageLimitLedger({
   const m = useMessages();
   const times = useLedgerTimes(now, display.clock);
   const used = useClientSettings((s) => s.usageLimitsShowUsed);
-  const { rows, fields, next, scheduled, names, summary } = ledgerDisplay(
-    pool,
-    now,
-    display.emails,
-    m,
-  );
+  const { rows, fields, next, scheduled, names } = ledgerDisplay(pool, now, display.emails, m);
   const label =
     pool.driver === "claudeAgent"
       ? "Claude Code"
@@ -698,10 +668,6 @@ export function UsageLimitLedger({
   const single = rows.length === 1;
   const creditColumn =
     fields.length <= 3 && rows.some((row) => row.account.limits.resetCredits?.availableCount);
-  const selected =
-    (schedule ? scheduled.find((column) => column.window.id === selectedId) : undefined) ?? next;
-  const coming = selected?.steps[0];
-  const first = coming?.changes[0];
   const large = rows.length > 8;
   const filtered = filterLedgerRows(rows, large ? query : "", large && lowOnly);
   const shown = filtered.sort((a, b) => {
@@ -744,53 +710,25 @@ export function UsageLimitLedger({
           {label}
         </h2>
         {links}
-        {!single && <span className="text-xs text-muted-foreground">{summary}</span>}
-        {selected && coming && first && (
-          <>
-            <div className="order-last flex min-w-0 basis-full items-center gap-2 text-xs tabular-nums @2xl/ledger:order-none @2xl/ledger:ms-auto @2xl/ledger:basis-auto">
-              {!schedule && !used && !single && <ResetTrend column={selected} color={color} />}
-              <div className="min-w-0">
-                <div className="line-clamp-2 [overflow-wrap:anywhere]">
-                  {gt`Next`} ·{" "}
-                  {!single && (
-                    <>
-                      {names.get(first.account.key)}
-                      {coming.changes.length > 1 ? ` +${coming.changes.length - 1}` : ""} ·{" "}
-                    </>
-                  )}
-                  {selected.label} ·{" "}
-                  {first.unlocked
-                    ? gt`Unlocks ${{ time: times.reset(coming.at) }}`
-                    : times.reset(coming.at)}
-                </div>
-                {!schedule &&
-                  !single &&
-                  !used &&
-                  coming.after !== null &&
-                  selected.current === rows.length && (
-                    <span className="text-muted-foreground">{gt`${{ before: coming.before! }}% → ${{ after: coming.after }}% if idle`}</span>
-                  )}
-              </div>
-            </div>
-            <div className="ms-auto @2xl/ledger:ms-0">
-              <Button
-                variant="ghost-muted"
-                size="xs"
-                aria-label={gt`${{ provider: label }} · Schedule`}
-                aria-expanded={schedule}
-                onClick={() => setSchedule(!schedule)}
-              >
-                <Clock3Icon />
-                <span className="hidden @min-[22rem]/ledger:inline">{gt`Schedule`}</span>
-                <ChevronDownIcon className={cn(schedule && "rotate-180")} />
-              </Button>
-            </div>
-          </>
+        {next && (
+          <div className="ms-auto">
+            <Button
+              variant="ghost-muted"
+              size="xs"
+              aria-label={gt`${{ provider: label }} · Schedule`}
+              aria-expanded={schedule}
+              onClick={() => setSchedule(!schedule)}
+            >
+              <Clock3Icon />
+              <span className="hidden @min-[22rem]/ledger:inline">{gt`Schedule`}</span>
+              <ChevronDownIcon className={cn(schedule && "rotate-180")} />
+            </Button>
+          </div>
         )}
       </div>
-      {selected && schedule && (
+      {schedule && next && (
         <ResetSchedule
-          selected={selected}
+          selected={scheduled.find((column) => column.window.id === selectedId) ?? next}
           onSelect={setSelectedId}
           columns={scheduled}
           names={names}
