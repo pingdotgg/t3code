@@ -1,7 +1,13 @@
 import { assert, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { CommandId, ProjectId, ThreadId, VcsProcessSpawnError } from "@t3tools/contracts";
+import {
+  CommandId,
+  ProjectId,
+  ThreadId,
+  VcsProcessSpawnError,
+  VcsProcessTimeoutError,
+} from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
@@ -14,6 +20,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Scope from "effect/Scope";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
 import * as GitManager from "../git/GitManager.ts";
@@ -139,6 +146,52 @@ it.effect("offers a Scratch folder when Git is not installed", () =>
       }),
     },
   ),
+);
+
+it.effect("waits out timed-out Git checks until Git answers", () =>
+  Effect.gen(function* () {
+    const secondCheckFailed = yield* Deferred.make<void>();
+    let calls = 0;
+    const slowAtStartup = Layer.effect(
+      VcsProcess.VcsProcess,
+      Effect.gen(function* () {
+        const real = yield* VcsProcess.VcsProcess;
+        return {
+          run: (input) =>
+            ++calls > 2
+              ? real.run(input)
+              : Effect.fail(
+                  new VcsProcessTimeoutError({
+                    operation: input.operation,
+                    command: input.command,
+                    cwd: input.cwd,
+                    timeoutMs: 5_000,
+                  }),
+                ).pipe(
+                  Effect.ensuring(
+                    calls === 2 ? Deferred.succeed(secondCheckFailed, undefined) : Effect.void,
+                  ),
+                ),
+        } satisfies VcsProcess.VcsProcess["Service"];
+      }),
+    ).pipe(Layer.provide(VcsProcess.layer), Layer.provide(NodeServices.layer));
+    yield* withScratch(
+      ({ baseDir }) =>
+        Effect.gen(function* () {
+          const path = yield* Path.Path;
+          const scratch = yield* ManagedProjectFolders.ManagedProjectFolders;
+          assert.isTrue(Option.isNone(yield* scratch.scratchRoot));
+          const settled = yield* Effect.forkChild(scratch.settledScratchRoot);
+          yield* Deferred.await(secondCheckFailed);
+          yield* TestClock.adjust("1 second");
+          assert.deepEqual(
+            yield* Fiber.join(settled),
+            Option.some(path.resolve(baseDir, "scratch")),
+          );
+        }),
+      { vcsProcess: slowAtStartup },
+    );
+  }),
 );
 
 it.effect("creates one Scratch project, even for concurrent first requests", () =>

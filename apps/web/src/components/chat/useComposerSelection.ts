@@ -1,5 +1,6 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { UnifiedSettings } from "@t3tools/contracts";
+import { isStickyModelOption } from "@t3tools/shared/model";
 import { useMessages } from "gt-react";
 import type { Dispatch } from "react";
 import type { ComposerThreadTarget, DraftSessionState } from "../../composerDraftStore";
@@ -166,13 +167,19 @@ export function useComposerSelection(input: ComposerSelectionInput) {
         return;
       }
     }
-    // The picker lists an unavailable model only as the active selection, so re-picking keeps it.
+    // The picker lists an unavailable or hidden model only as the active selection, so re-picking keeps it.
     const resolvedModel = resolveAppModelSelectionForInstance(
       instanceId,
       settings,
       providerStatuses,
       model,
-      { preserveUnavailableSelection: true },
+      {
+        preserveUnavailableSelection: true,
+        preserveHiddenSelection:
+          threadHasStarted(activeThread) &&
+          activeThread.modelSelection.instanceId === instanceId &&
+          activeThread.modelSelection.model === model,
+      },
     );
     const storedDraft = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
     const draft = draftModelSelectionApplies(storedDraft, threadHasStarted(activeThread))
@@ -195,8 +202,9 @@ export function useComposerSelection(input: ComposerSelectionInput) {
       if (options?.focusComposer !== false) scheduleComposerFocus();
       return;
     }
-    const rememberedOptions =
-      useComposerDraftStore.getState().stickyOptionsByModelByProvider[instanceId]?.[resolvedModel];
+    const rememberedOptions = useComposerDraftStore
+      .getState()
+      .stickyOptionsByModelByProvider[instanceId]?.[resolvedModel]?.filter(isStickyModelOption);
     const threadSelection = activeThread.modelSelection;
     // This pick replaces the stored options, so the thread's own model carries them over.
     const pickOptions =
@@ -209,7 +217,7 @@ export function useComposerSelection(input: ComposerSelectionInput) {
               threadSelection,
               { instanceId, model: resolvedModel },
             )
-          ? threadSelection.options
+          ? threadSelection.options?.filter(isStickyModelOption)
           : undefined;
     const nextModelSelection: ModelSelection =
       pickOptions !== undefined && pickOptions.length > 0

@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off -- Tests exercise local calendar snooze boundaries.
+// oxlint-disable effecttsgo/global-date -- Tests exercise local calendar snooze boundaries.
 import * as DateTime from "effect/DateTime";
 import { RunId, RuntimeRequestId } from "@t3tools/contracts";
 import { ThreadId } from "@t3tools/contracts";
@@ -336,6 +336,21 @@ describe("planThreadUndo snooze restoration", () => {
 
     const expired = makeShell({ snoozedUntil: PAST_WAKE, snoozedAt: SNOOZED_AT });
     expect(planThreadUndo("snooze", expired, { now: NOW })).toEqual([{ action: "unsnooze" }]);
+  });
+
+  it("restores a pinned thread's active order before its pin when undoing settle", () => {
+    const pinned = {
+      pinnedAt: SNOOZED_AT,
+      pinOrderKey: "p1",
+      activeOrderKey: "a1",
+      unsettledAt: null,
+    };
+    // The server rejects active reorders on pinned threads, so the order must precede the pin.
+    expect(planThreadUndo("settle", pinned, { now: NOW })).toEqual([
+      { action: "unsettle", restoreUnsettledAt: null },
+      { action: "reorderActive", orderKey: "a1" },
+      { action: "pin", orderKey: "p1" },
+    ]);
   });
 
   it("detects expired snooze restore rejections from server errors or elapsed deadlines", () => {

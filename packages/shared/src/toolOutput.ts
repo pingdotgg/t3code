@@ -372,9 +372,12 @@ export function commandIndicatesFailure(command: {
   readonly output?: string | undefined;
 }): boolean {
   if (command.exitCode !== undefined) return command.exitCode !== 0;
+  const output = command.output ?? "";
+  // Exit markers print last, so check the tail as well as the head.
   return (
     command.outputIndicatesFailure === true ||
-    (command.output !== undefined && toolOutputIndicatesFailure(command.output.slice(0, 32_768)))
+    toolOutputIndicatesFailure(output.slice(0, 32_768)) ||
+    (output.length > 32_768 && toolOutputIndicatesFailure(output.slice(-32_768)))
   );
 }
 

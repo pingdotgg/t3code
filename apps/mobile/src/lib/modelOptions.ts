@@ -21,9 +21,11 @@ import {
 import {
   buildExplicitProviderOptionSelectionsFromDescriptors,
   getProviderOptionDescriptors,
+  isStickyModelOption,
 } from "@t3tools/shared/model";
 import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
 import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
+import { resolveUnstartedThreadModelSelection } from "@t3tools/client-runtime/state/unstarted-thread-model";
 
 /** The contracts `disallowedProviderMessage` English, as translatable sentences. */
 function disallowedProviderText(organization: string | undefined, label: string): string {
@@ -331,6 +333,23 @@ export function resolveNewTaskModelSelection(input: {
   );
 }
 
+/** The thread's model, or the first usable one when its unstarted seed's agent can't run. */
+export function resolveThreadModelSelection(
+  config: T3ServerConfig | null | undefined,
+  thread: Parameters<typeof resolveUnstartedThreadModelSelection>[0] & {
+    readonly projectId: ProjectId;
+  },
+): ModelSelection {
+  return resolveUnstartedThreadModelSelection(thread, config?.providers ?? [], () =>
+    resolveNewTaskModelSelection({
+      draftSelection: null,
+      projectDefaultSelection: null,
+      stickySelection: null,
+      modelOptions: buildModelOptions(config, null, undefined, thread.projectId),
+    }),
+  );
+}
+
 // Rows built after a pick on another instance carry no options for the thread's own model.
 export function withStoredThreadModelOptions(
   selection: ModelSelection,
@@ -344,7 +363,8 @@ export function withStoredThreadModelOptions(
   ) {
     return selection;
   }
-  return { ...selection, options: stored.options };
+  const options = stored.options.filter(isStickyModelOption);
+  return options.length > 0 ? { ...selection, options } : selection;
 }
 
 // A config is replaced, never changed, when the server pushes one. Thread screens, drafts and

@@ -181,7 +181,7 @@ it.effect("routes an unknown remote to the integration that claims its server", 
       baseUrl: "https://self-hosted.example.test",
     });
     assert.deepStrictEqual(asked, ["gitlab-cli auth status --hostname self-hosted.example.test"]);
-  }),
+  }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
 );
 
 it.effect("asks only the host that claims a remote to place it", () =>
@@ -216,18 +216,19 @@ it.effect("asks only the host that claims a remote to place it", () =>
 
     assert.strictEqual(handle.provider.kind, "forgejo");
     assert.deepStrictEqual(asked, ["forgejo"]);
-  }),
+  }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
 );
 
-it.effect("leaves a remote no integration claims unknown, with its server's address", () =>
+it.effect("leaves an unknown remote at its server's address without running a missing CLI", () =>
   Effect.gen(function* () {
     const registry = yield* makeRegistry({
       remotes: [{ name: "origin", url: "git@code.example.test:team/project.git" }],
+      run: () => Effect.die("A missing CLI must not be launched"),
     });
     const handle = yield* registry.resolveHandle({ cwd: "/repo" });
     assert.strictEqual(handle.provider.kind, kind("unknown"));
     assert.strictEqual(handle.context?.provider.baseUrl, "https://code.example.test");
-  }),
+  }).pipe(Effect.provideService(SpawnExecutableResolution, () => undefined)),
 );
 
 it.effect.each([["github.com:team/project.git", "github"]] as const)(
@@ -361,7 +362,7 @@ it.effect("asks once for every checkout of a server no integration claims", () =
     yield* TestClock.adjust("1 minute");
     yield* resolveUnknown(registry, "a");
     assert.deepStrictEqual(asked, [...once, ...once]);
-  }),
+  }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
 );
 
 it.effect("asks again once Settings change", () =>
