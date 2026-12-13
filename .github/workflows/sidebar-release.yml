@@ -114,7 +114,7 @@ jobs:
       FORK_MAC_SIGNING_PEM: ${{ secrets.FORK_MAC_SIGNING_PEM }}
     with:
       label: macOS ARM64
-      fork_mac_identity: 83CDFB5C51170D4428CA5891AD197B351837C8D0
+      fork_mac_identity: 6279E4D3166323407AF0B637BBB8064F74332A4D
       runner: macos-26
       platform: mac
       target: dmg
