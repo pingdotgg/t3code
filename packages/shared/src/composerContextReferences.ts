@@ -247,19 +247,22 @@ export function contextInsertionPoint(prompt: string, cursor: number) {
   const inside = ranges.some(
     ({ start, end, block }) => start < cursor && (cursor < end || (block && cursor === end)),
   );
-  if (!inside && cursor !== prompt.length) return { prompt, cursor };
+  const at = inside ? prompt.length : cursor;
   const last = ranges.at(-1);
-  // Keep the chip off the final indented line or closing fence.
-  if (last?.block && last.end === prompt.length) {
-    return { prompt: prompt + "\n", cursor: prompt.length + 1 };
-  }
-  if (last && last.end > prompt.length) {
+  if (at === prompt.length && last && last.end > prompt.length) {
     const before =
       Math.max(prompt.lastIndexOf("\n", last.start - 1), prompt.lastIndexOf("\r", last.start - 1)) +
       1;
     return { prompt: prompt.slice(0, before) + "\n" + prompt.slice(before), cursor: before };
   }
-  return { prompt, cursor: prompt.length };
+  // A blank indented line only becomes a code block once we insert the chip.
+  const blankIndent =
+    /(?:^|[\r\n])(?: {4}| {0,3}\t)[ \t]*$/.test(prompt.slice(0, at)) &&
+    /^[ \t]*(?:[\r\n]|$)/.test(prompt.slice(at));
+  if (blankIndent || (at === prompt.length && last?.block && last.end === at)) {
+    return { prompt: prompt.slice(0, at) + "\n" + prompt.slice(at), cursor: at + 1 };
+  }
+  return { prompt, cursor: at };
 }
 
 export function collectComposerContextReferences(
