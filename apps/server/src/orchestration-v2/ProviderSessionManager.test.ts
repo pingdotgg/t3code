@@ -45,6 +45,7 @@ import * as T3ProjectFileLoader from "../project/T3ProjectFileLoader.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import * as McpGateway from "../mcp/McpGateway.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -676,6 +677,7 @@ function layerTest(input: {
   readonly serverSettingsLayer?: ReturnType<typeof ServerSettings.layerTest>;
   readonly installationGateLayer?: Layer.Layer<ProviderInstallationGate.ProviderInstallationGate>;
   readonly portDiscoveryLayer?: Layer.Layer<PortScanner.PortDiscovery>;
+  readonly mcpGatewayLayer?: Layer.Layer<McpGateway.McpGateway>;
   readonly toolCallSweepGate?: ToolCallSweepGate;
 }) {
   const layerConfiguredEventSink =
@@ -805,6 +807,7 @@ function layerTest(input: {
           ...(input.serverSettingsLayer === undefined ? [] : [input.serverSettingsLayer]),
           layerTestProjectService,
           ...(input.portDiscoveryLayer === undefined ? [] : [input.portDiscoveryLayer]),
+          ...(input.mcpGatewayLayer === undefined ? [] : [input.mcpGatewayLayer]),
           ...(input.toolCallSweepGate === undefined
             ? []
             : [layerGatedToolCallSweepProjectionStore(input.toolCallSweepGate)]),
@@ -1890,6 +1893,63 @@ it.effect("ProviderSessionManagerV2 terminal detach revokes the thread's MCP cre
 
     yield* effect.pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 1_000, mcpConfigs })));
   }),
+);
+
+// regression: #55227 a settled thread's resume config must point at gateway routes that still exist
+it.effect(
+  "ProviderSessionManagerV2 settle detach keeps the gateway routes of the MCP session it leaves behind",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const revoked = yield* Ref.make<ReadonlyArray<string>>([]);
+      // Records which credentials lose their routes; routing itself leaves the tools unchanged.
+      const mcpGatewayLayer = Layer.succeed(
+        McpGateway.McpGateway,
+        McpGateway.McpGateway.of({
+          route: (input) => Effect.succeed(input.tools),
+          signInTarget: () => Effect.undefined,
+          upstream: () => Effect.undefined,
+          signInRequired: () => Effect.succeed(false),
+          routes: () => Effect.succeed(false),
+          forgetThread: () => Effect.void,
+          revokeCredential: (credentialId) =>
+            Ref.update(revoked, (current) => [...current, credentialId]),
+          policyChanged: Effect.void,
+          serverChanged: () => Effect.void,
+          threadsOffering: () => Effect.succeed([]),
+        }),
+      );
+      const effect = Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-provider-session-manager-settled-gateway");
+        const providerSessionId = idAllocator.derive.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+        const opened = yield* mcpSessions.read(threadId);
+        assert.isDefined(opened);
+
+        yield* manager.detach({ providerSessionId, threadId, detail: "Thread settled." });
+
+        // The shared runtime stays up, so MCP sign-in and MCP apps resume the unloaded native
+        // thread with this session's gateway config.
+        const leftBehind = yield* mcpSessions.read(threadId);
+        assert.isDefined(leftBehind);
+        assert.notInclude(yield* Ref.get(revoked), leftBehind!.providerSessionId);
+        yield* manager.close(providerSessionId);
+      });
+
+      yield* effect.pipe(
+        Effect.provide(layerTest({ state, idleTimeoutMs: 60_000, mcpGatewayLayer })),
+      );
+    }),
 );
 
 it.effect.each([
