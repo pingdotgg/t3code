@@ -306,16 +306,17 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
           {isVideo ? gt`Expanded video preview` : gt`Expanded image preview`}
         </DialogTitle>
         {editing && (
-          <Button
-            type="button"
-            size="icon"
-            variant="media-close"
-            className="absolute end-0 top-0 z-20"
-            onClick={cancelEdit}
-            aria-label={gt`Cancel drawing`}
-          >
-            <XIcon aria-hidden="true" />
-          </Button>
+          <div className="absolute end-0 top-0 z-20">
+            <Button
+              type="button"
+              size="icon"
+              variant="media-close"
+              onClick={cancelEdit}
+              aria-label={gt`Cancel drawing`}
+            >
+              <XIcon aria-hidden="true" />
+            </Button>
+          </div>
         )}
         {preview.images.length > 1 && (
           <Button
@@ -335,11 +336,15 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
             {/* Drawing hides the header; the floating drawing toolbar takes its place. */}
             <div
               className={cn(
-                "mb-2 flex w-full min-w-[min(14rem,var(--media-width))] items-center gap-2 contain-inline-size text-xs text-white/80",
+                "mb-2 flex w-full min-w-[min(14rem,var(--media-width))] items-center gap-2 contain-inline-size",
                 editing && "invisible",
               )}
             >
-              <span className="me-auto truncate" aria-live="polite" aria-atomic="true">
+              <span
+                className="me-auto truncate text-sm font-medium text-white/90"
+                aria-live="polite"
+                aria-atomic="true"
+              >
                 {item.name}
                 {preview.images.length > 1 ? ` (${index + 1}/${preview.images.length})` : ""}
               </span>
