@@ -48,7 +48,7 @@ abstract class AgentNotificationsFixture {
     )
     AgentNotifications.clear(context)
     AgentNotifications.configure(context, "device", "user", "t3code-dev", true)
-    AgentNotifications.setThreadOnScreen("/threads/environment/thread")
+    AgentNotifications.setThreadOnScreen(context, "/threads/environment/thread")
   }
 
   protected fun update(alertId: String, active: Boolean) = mapOf(
@@ -100,7 +100,7 @@ class AgentNotificationsTest : AgentNotificationsFixture() {
   @Test
   fun foregroundAlertsForThreadsThatAreNotOnScreen() {
     lifecycle.currentState = Lifecycle.State.RESUMED
-    AgentNotifications.setThreadOnScreen("/threads/environment/other")
+    AgentNotifications.setThreadOnScreen(context, "/threads/environment/other")
     AgentNotifications.receive(context, update("elsewhere", false))
     assertTrue(manager.activeNotifications.single().tag.startsWith("t3-agent-alert"))
   }
@@ -150,6 +150,31 @@ class AgentNotificationsTest : AgentNotificationsFixture() {
     val alert = manager.activeNotifications.single().notification
     val text = alert.extras.getCharSequence(Notification.EXTRA_TEXT).toString()
     assertEquals("Done: Test project", text)
+  }
+
+  @Test
+  fun openingAThreadClearsOnlyItsCompletionAlert() {
+    val done = update("done", false) + ("alert_phase" to "completed")
+    val other = done + mapOf(
+      "alert_id" to "other",
+      "alert_group" to "other/thread",
+      "alert_path" to "/threads/other/thread",
+    )
+    AgentNotifications.receive(context, done)
+    AgentNotifications.receive(context, other)
+    lifecycle.currentState = Lifecycle.State.RESUMED
+    AgentNotifications.setThreadOnScreen(context, "/threads/environment/thread")
+    assertEquals("other/thread", manager.activeNotifications.single().notification.group)
+
+    lifecycle.currentState = Lifecycle.State.CREATED
+    val approval = other + mapOf(
+      "alert_id" to "approval",
+      "alert_phase" to "waiting_for_approval",
+    )
+    AgentNotifications.receive(context, approval)
+    lifecycle.currentState = Lifecycle.State.RESUMED
+    AgentNotifications.setThreadOnScreen(context, "/threads/other/thread")
+    assertEquals("other/thread", manager.activeNotifications.single().notification.group)
   }
 
   @Test

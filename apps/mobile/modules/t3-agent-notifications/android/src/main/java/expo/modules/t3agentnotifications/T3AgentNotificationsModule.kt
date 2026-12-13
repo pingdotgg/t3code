@@ -31,7 +31,11 @@ class T3AgentNotificationsModule : Module() {
     }
 
     Function("setThreadOnScreen") { path: String? ->
-      AgentNotifications.setThreadOnScreen(path)
+      appContext.reactContext?.let { AgentNotifications.setThreadOnScreen(it, path) }
+    }
+
+    OnActivityEntersForeground {
+      appContext.reactContext?.let { AgentNotifications.dismissVisibleCompletion(it) }
     }
 
     Function("openLiveUpdateSettings") {

@@ -343,6 +343,7 @@ describe("Android delivery routing", () => {
           active: "false",
           alert_title: "Fix notifications",
           alert_body: "Done: Project",
+          alert_phase: "completed",
           alert_path: "/threads/env/thread",
         });
       }).pipe(Effect.provide(h.layer));
@@ -363,6 +364,7 @@ describe("Android delivery routing", () => {
         active: "false",
         alert_title: "Fix notifications",
         alert_body: "Done: Project",
+        alert_phase: "completed",
       });
       expect(h.sent[0]?.data.user_id).toBe("user");
     }).pipe(Effect.provide(h.layer));
