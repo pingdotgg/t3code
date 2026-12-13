@@ -173,6 +173,7 @@ export class LiveActivities extends Context.Service<
     readonly markDelivery: (input: {
       readonly userId: string;
       readonly deviceId: string;
+      readonly activityPushToken: string | null;
       readonly kind: Exclude<RelayDeliveryKind, "live_activity_start">;
       readonly aggregate: RelayAgentActivityAggregateState | null;
       readonly deliveredAt: string;
@@ -180,6 +181,7 @@ export class LiveActivities extends Context.Service<
     readonly invalidateDeliveryToken: (input: {
       readonly userId: string;
       readonly deviceId: string;
+      readonly token: string;
       readonly kind: Exclude<RelayDeliveryKind, "live_activity_start">;
       readonly invalidatedAt: string;
     }) => Effect.Effect<void, LiveActivityDeliveryMarkPersistenceError>;
@@ -457,39 +459,42 @@ const make = Effect.gen(function* () {
                 Effect.map(Function.cast<unknown, RelayAgentActivityAggregateState>),
               );
 
+        const delivery = {
+          remoteStartQueuedAt: null,
+          lastAggregateJson: aggregateJson,
+          lastLiveActivityDeliveryAt: input.deliveredAt,
+          updatedAt: input.deliveredAt,
+          ...(input.kind === "live_activity_end"
+            ? { activityPushToken: null, endedAt: input.deliveredAt }
+            : {}),
+        };
+        // A replacement card can register while the APNs request is in flight.
+        if (input.activityPushToken !== null) {
+          yield* db
+            .update(relayLiveActivities)
+            .set(delivery)
+            .where(
+              and(
+                eq(relayLiveActivities.userId, input.userId),
+                eq(relayLiveActivities.deviceId, input.deviceId),
+                eq(relayLiveActivities.activityPushToken, input.activityPushToken),
+              ),
+            );
+          return;
+        }
+
+        // Android has no separate activity registration before its first delivery.
         yield* db
           .insert(relayLiveActivities)
           .values({
             userId: input.userId,
             deviceId: input.deviceId,
-            remoteStartedAt: null,
-            remoteStartQueuedAt: null,
-            endedAt: input.kind === "live_activity_end" ? input.deliveredAt : null,
-            lastAggregateJson: aggregateJson,
-            lastLiveActivityDeliveryAt: input.deliveredAt,
             createdAt: input.deliveredAt,
-            updatedAt: input.deliveredAt,
+            ...delivery,
           })
           .onConflictDoUpdate({
             target: [relayLiveActivities.userId, relayLiveActivities.deviceId],
-            set: {
-              activityPushToken:
-                input.kind === "live_activity_update"
-                  ? sql`${relayLiveActivities.activityPushToken}`
-                  : null,
-              remoteStartedAt: sql`coalesce(
-                      ${relayLiveActivities.remoteStartedAt},
-                      excluded.remote_started_at
-                    )`,
-              remoteStartQueuedAt: null,
-              endedAt:
-                input.kind === "live_activity_end"
-                  ? input.deliveredAt
-                  : relayLiveActivities.endedAt,
-              lastAggregateJson: aggregateJson,
-              lastLiveActivityDeliveryAt: input.deliveredAt,
-              updatedAt: input.deliveredAt,
-            },
+            set: delivery,
           });
       }).pipe(
         Effect.mapError(
@@ -523,6 +528,7 @@ const make = Effect.gen(function* () {
                 and(
                   eq(relayMobileDevices.userId, input.userId),
                   eq(relayMobileDevices.deviceId, input.deviceId),
+                  eq(relayMobileDevices.pushToken, input.token),
                 ),
               );
             return;
@@ -541,6 +547,7 @@ const make = Effect.gen(function* () {
               and(
                 eq(relayLiveActivities.userId, input.userId),
                 eq(relayLiveActivities.deviceId, input.deviceId),
+                eq(relayLiveActivities.activityPushToken, input.token),
               ),
             );
         }).pipe(

@@ -329,6 +329,7 @@ const make = Effect.gen(function* () {
         yield* devices.markDelivery({
           userId: job.userId,
           deviceId: job.deviceId,
+          activityPushToken: null,
           kind: active ? "live_activity_update" : "live_activity_end",
           // Retain terminal rows as the baseline so finished-card replays cannot alert again.
           aggregate: preferences.value.liveActivitiesEnabled ? aggregate : null,

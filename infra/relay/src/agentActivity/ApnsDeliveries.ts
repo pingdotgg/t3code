@@ -761,6 +761,7 @@ const make = Effect.gen(function* () {
       yield* liveActivities.markDelivery({
         userId: input.target.user_id,
         deviceId: input.target.device_id,
+        activityPushToken: input.token,
         kind: input.kind,
         aggregate,
         deliveredAt: iso,
@@ -769,6 +770,7 @@ const make = Effect.gen(function* () {
       yield* liveActivities.invalidateDeliveryToken({
         userId: input.target.user_id,
         deviceId: input.target.device_id,
+        token: input.token,
         kind: input.kind,
         invalidatedAt: iso,
       });
@@ -910,6 +912,7 @@ const make = Effect.gen(function* () {
       yield* liveActivities.invalidateDeliveryToken({
         userId: input.target.user_id,
         deviceId: input.target.device_id,
+        token: input.token,
         kind: "push_notification",
         invalidatedAt: DateTime.formatIso(now),
       });

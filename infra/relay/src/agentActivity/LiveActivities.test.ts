@@ -34,6 +34,47 @@ const aggregate: RelayAgentActivityAggregateState = {
 };
 
 describe("LiveActivities", () => {
+  it.effect("ignores APNs responses for a replaced Live Activity", () =>
+    Effect.gen(function* () {
+      const { db, layer } = yield* makePgliteRelayDb;
+      const liveActivities = yield* Effect.service(LiveActivities.LiveActivities).pipe(
+        Effect.provide(LiveActivities.layer.pipe(Layer.provide(layer))),
+      );
+      const device = { userId: "user-1", deviceId: "phone" };
+      yield* Effect.promise(() =>
+        db.insert(relayLiveActivities).values({
+          ...device,
+          activityPushToken: "new",
+          createdAt: aggregate.updatedAt,
+          updatedAt: aggregate.updatedAt,
+        }),
+      );
+
+      const delivery = {
+        ...device,
+        kind: "live_activity_update" as const,
+        aggregate,
+        deliveredAt: aggregate.updatedAt,
+      };
+      yield* liveActivities.markDelivery({ ...delivery, activityPushToken: "old" });
+      yield* liveActivities.invalidateDeliveryToken({
+        ...device,
+        kind: "live_activity_update",
+        token: "old",
+        invalidatedAt: aggregate.updatedAt,
+      });
+      const read = Effect.promise(() => db.select().from(relayLiveActivities));
+      expect(yield* read).toMatchObject([
+        { activityPushToken: "new", lastLiveActivityDeliveryAt: null, lastAggregateJson: null },
+      ]);
+
+      yield* liveActivities.markDelivery({ ...delivery, activityPushToken: "new" });
+      expect(yield* read).toMatchObject([
+        { lastLiveActivityDeliveryAt: delivery.deliveredAt, lastAggregateJson: aggregate },
+      ]);
+    }),
+  );
+
   it.effect("clears ended and abandoned aggregates while keeping recent updates", () =>
     Effect.gen(function* () {
       const now = Date.parse("2026-06-01T00:00:00.000Z");
