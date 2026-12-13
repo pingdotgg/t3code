@@ -1608,29 +1608,29 @@ export function markdownMathRanges(text: string): Array<{ start: number; end: nu
   return ranges;
 }
 
-// Backslashes before a mark are doubled too, or `\\*` would leave the `*` unescaped.
+// Backslashes before a `*` are doubled too, or `\\*` would leave the `*` unescaped.
 // The lookbehind starts each match at a run's first backslash, keeping long runs linear.
 // Words shows an escape's backslash in raw HTML and a drive path, so those stay as written,
-// with a drive path's marks as entities, which it does decode.
-const escapeEmphasis = (text: string) =>
+// with a drive path's `*` as an entity, which it does decode.
+const escapeAsterisks = (text: string) =>
   text.replace(
-    /<(?:[a-z][a-z\d-]*(?:\s+[a-z_:][\w.:-]*(?:\s*=\s*(?:[^\s"'=<>`]+|'[^']*'|"[^"]*"))?)*\s*\/?|\/[a-z][a-z\d-]*\s*|!---?|!--.*?--|\?.*?\?|![a-z][^>]*|!\[CDATA\[.*?\]\])>|(?<![\p{L}\p{N}])[a-z]:[\\/][^\s<]*|(?<!\\)(\\*)([*_])/giu,
-    (kept, slashes, mark) =>
-      mark
-        ? `${slashes}${slashes}\\${mark}`
+    /<(?:[a-z][a-z\d-]*(?:\s+[a-z_:][\w.:-]*(?:\s*=\s*(?:[^\s"'=<>`]+|'[^']*'|"[^"]*"))?)*\s*\/?|\/[a-z][a-z\d-]*\s*|!---?|!--.*?--|\?.*?\?|![a-z][^>]*|!\[CDATA\[.*?\]\])>|(?<![\p{L}\p{N}])[a-z]:[\\/][^\s<]*|(?<!\\)(\\*)\*/giu,
+    (kept, slashes?: string) =>
+      slashes !== undefined
+        ? `${slashes}${slashes}\\*`
         : kept.startsWith("<")
           ? kept
-          : kept.replace(/(?<!\\)[*_]/g, (drive) => (drive === "*" ? "&#42;" : "&#95;")),
+          : kept.replace(/(?<!\\)\*/g, "&#42;"),
   );
 
-/** Resolved text for a Markdown preview: `*` and `_` stay literal, formulas and links stay as Words reads them. */
+/** Text whose emphasis is already resolved, for a Markdown preview: `*` stays literal, formulas and links stay as Words reads them. */
 export function escapeAsterisksOutsideMath(text: string): string {
-  if (!/[*_]/.test(text)) return text;
+  if (!text.includes("*")) return text;
   const tree = markdownTree(text, { escapeHtml: true, math: true });
   // A line that opens an HTML block is raw HTML throughout.
   if (text.startsWith("<") && tree.children[0]?.type === "text") return text;
-  // Words shows an escape's backslash in a URL it links, and an escaped mark right after a bare
-  // URL joins it, so links and the marks that end them stay as written.
+  // Words shows an escape's backslash in a URL it links, and an escaped `*` right after a bare
+  // URL joins it, so links and the asterisks that end them stay as written.
   const kept: Array<{ start: number; end: number }> = [];
   const visit = (node: Root | Element) => {
     for (const child of node.children) {
@@ -1641,7 +1641,7 @@ export function escapeAsterisksOutsideMath(text: string): string {
       if (source && (child.tagName === "svg" || bareLink)) {
         const start = child.position!.start.offset!;
         let end = child.position!.end.offset!;
-        if (bareLink && !source.startsWith("<")) end += /^[*_]*/.exec(text.slice(end))![0].length;
+        if (bareLink && !source.startsWith("<")) end += /^\**/.exec(text.slice(end))![0].length;
         kept.push({ start, end });
         continue;
       }
@@ -1652,10 +1652,10 @@ export function escapeAsterisksOutsideMath(text: string): string {
   let escaped = "";
   let from = 0;
   for (const { start, end } of kept) {
-    escaped += escapeEmphasis(text.slice(from, start)) + text.slice(start, end);
+    escaped += escapeAsterisks(text.slice(from, start)) + text.slice(start, end);
     from = end;
   }
-  return escaped + escapeEmphasis(text.slice(from));
+  return escaped + escapeAsterisks(text.slice(from));
 }
 
 /** The HTML comments Words reads as raw HTML in `markdown`, not as code or text, as source offsets. */

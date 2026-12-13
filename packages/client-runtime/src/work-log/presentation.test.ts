@@ -72,6 +72,8 @@ describe("liveThoughtLine", () => {
     ["Check `C:/x/*foo*/bar` and `a_b_` now.", "Check C:/x/*foo*/bar and a_b_ now."],
     ["See *https://x.dev/a* and _www.x.dev/b_ now.", "See https://x.dev/a and www.x.dev/b now."],
     ["Open https://x.dev/a，*b* then.", "Open https://x.dev/a，b then."],
+    ["Check https://x.dev/a,`__init__.py` now.", "Check https://x.dev/a,__init__.py now."],
+    ["See [[a] https://x.dev/a]*foo* now.", "See [[a] https://x.dev/a]foo now."],
   ])("keeps the marks of code spans and bare URLs in %j", (thought, expected) => {
     expect(liveThoughtLine(thought)).toBe(expected);
   });

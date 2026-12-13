@@ -1067,7 +1067,8 @@ function stripBoldMarkers(text: string): string {
 export function liveThoughtLine(markdown: string): string {
   const heading = /^\s*\*\*([^*\r\n]+)\*\*[ \t]*\r?(?:\n|$)/.exec(markdown)?.[1];
   // Code spans and bare URLs show their `*` and `_` as written, so they sit out the emphasis
-  // removal as private-use placeholders. A URL ends before CJK punctuation and its trailing marks.
+  // removal as private-use placeholders. A URL ends before CJK punctuation, a placeholder and its
+  // trailing marks, and Markdown links none after an unclosed `[`.
   const kept: string[] = [];
   const keep = (span: string) => String.fromCharCode(0xe000 + kept.push(span) - 1);
   const text = stripBoldMarkers(
@@ -1077,8 +1078,14 @@ export function liveThoughtLine(markdown: string): string {
   )
     .replace(/(?<!`)(`+)(?!`)([^]*?)(?<!`)\1(?!`)/g, (_, _ticks, code: string) => keep(code))
     .replace(
-      /(?:(?<![a-z])(?:https?|ftp):\/\/|(?<![\w.])www\.)[^\s<`\u3000-\u303f\uff00-\uffef]+/gi,
-      (url) => {
+      /(?:(?<![a-z])(?:https?|ftp):\/\/|(?<![\w.])www\.)[^\s<`\u3000-\u303f\uff00-\uffef\ue000-\uf8ff]+/gi,
+      (url, offset: number, line: string) => {
+        let open = 0;
+        for (const char of line.slice(0, offset)) {
+          if (char === "[") open++;
+          else if (char === "]" && open > 0) open--;
+        }
+        if (open > 0) return url;
         const tail = /[?!.,:;*_~'")\]]*$/.exec(url)![0];
         return keep(url.slice(0, url.length - tail.length)) + tail;
       },

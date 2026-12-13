@@ -340,7 +340,7 @@ describe("wordsHast", () => {
     expect(preview("---")).toBe("fallback");
   });
 
-  it("keeps escaped asterisks and underscores literal in a preview without touching formulas", () => {
+  it("keeps escaped asterisks literal in a preview without touching formulas", () => {
     const options = {
       math: true,
       escapeHtml: true,
@@ -355,29 +355,21 @@ describe("wordsHast", () => {
     expect(wordsHtml(escapeAsterisksOutsideMath("**x** $a*b$"), options)).toMatch(
       /^\*\*x\*\* <span[^>]* data-markdown-math="inline"[^>]*><svg [^>]*aria-label="a\*b"/,
     );
-    const dunders = "Read __init__.py, __tests__/a.ts and https://x.dev/a*b/__y__ for __proto__.";
-    expect(wordsHtml(dunders, options)).not.toBe(dunders);
     for (const text of [
-      dunders,
-      "Edit C:\\Users\\my_name\\_build and C:/a_b/*.ts now.",
-      "Allow https://x.dev/api/* and __https://x.dev/a_b__ now.",
-      'Allow https://*.x.dev/a*b, https://{host}/a*b*c, http://my_host/a*b*c, https://x.dev_/a*b*c and "www.x.dev/a*b*c".',
-      "See [https://x.dev/a*b*c] and [see www.x.dev/a*b*c now.",
-      "See [[a] https://x.dev/a*b*c] and C:/x/*foo*/bar now.",
+      "Edit C:\\Users\\me\\*.ts, C:/x/*foo*/bar and https://x.dev/a*b*c now.",
+      "Allow https://x.dev/api/* and *https://x.dev/a* now.",
+      'Allow https://*.x.dev/a*b, https://{host}/a*b*c and "www.x.dev/a*b*c".',
+      "See [https://x.dev/a*b*c], [[a] https://x.dev/a*b*c] and [see www.x.dev/a*b*c now.",
       "Open https://x.dev/a，*b* then.",
-      'Set <div data-testid="live_thought"> and <!-- fix_me --> now.',
-      "<div>__init__.py</div> renders.",
+      'Set <div data-testid="a*b"> and <!-- a*b --> now.',
     ]) {
       expect(wordsHtml(escapeAsterisksOutsideMath(text), options)).toBe(
         text.replaceAll("<", "&#x3C;"),
       );
     }
-    expect(
-      wordsHtml(
-        escapeAsterisksOutsideMath("See <mailto:a_b@x.dev> and <ssh://x.dev/a_b>."),
-        options,
-      ),
-    ).toBe("See mailto:a_b@x.dev and ssh://x.dev/a_b.");
+    expect(wordsHtml(escapeAsterisksOutsideMath("See <https://x.dev/a*b*c> now."), options)).toBe(
+      "See https://x.dev/a*b*c now.",
+    );
   });
 
   it("makes a saved file's Markdown inert", () => {
