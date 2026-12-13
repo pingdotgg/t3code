@@ -5166,6 +5166,104 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         }).pipe(Effect.provide(layerAdapterTest)),
     );
 
+    it.effect(
+      "defaults Claude in Chrome on only with the extension, browser access, and no opt-out",
+      () =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-chrome-" });
+          const cwd = path.join(home, "project");
+          // Claude Code ignores a project's attempt to turn Chrome on, so T3 must not read it.
+          yield* fileSystem.makeDirectory(path.join(cwd, ".claude"), { recursive: true });
+          yield* fileSystem.writeFileString(
+            path.join(cwd, ".claude/settings.json"),
+            '{"env":{"CLAUDE_CODE_ENABLE_CFC":"1"}}',
+          );
+          const sharedEnvironment = { PATH: "/usr/bin" };
+          const opened = (options?: {
+            readonly environment?: NodeJS.ProcessEnv;
+            readonly launchArgs?: string;
+            readonly browserAccess?: boolean;
+          }) =>
+            Effect.gen(function* () {
+              const harness = yield* makeWakeHarnessWithOptions({
+                environment: options?.environment ?? sharedEnvironment,
+                settings: { ...DEFAULT_CLAUDE_SETTINGS, launchArgs: options?.launchArgs ?? "" },
+              }).pipe(
+                Effect.provideService(HostProcess.HomeDirectory, home),
+                Effect.provideService(HostProcess.Platform, "linux"),
+                Effect.provideService(HostProcess.Environment, {}),
+              );
+              const browserAccess = options?.browserAccess ?? true;
+              yield* (yield* McpProviderSessions.McpProviderSessions).set({
+                environmentId: EnvironmentId.make("environment-claude-chrome"),
+                threadId: harness.threadId,
+                providerSessionId: "mcp-session-claude-chrome",
+                providerInstanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+                endpoint: "http://127.0.0.1:43123/mcp",
+                authorizationHeader: "Bearer secret-claude-token",
+                browserToolsAvailable: browserAccess,
+                capabilities: new Set(
+                  browserAccess ? ["orchestration", "preview"] : ["orchestration"],
+                ),
+              });
+              yield* harness.runtime.startTurn(
+                makeClaudeTestTurnInput({
+                  threadId: harness.threadId,
+                  providerThread: harness.providerThread,
+                  now: yield* DateTime.now,
+                  attemptId: RunAttemptId.make("attempt-chrome"),
+                  text: "Open my dashboard.",
+                  attachments: [],
+                  runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+                    runtimeMode: "full-access",
+                    interactionMode: "default",
+                    cwd,
+                  }),
+                }),
+              );
+              const options_ = harness.getOpenedOptions();
+              assert.notProperty(options_?.extraArgs ?? {}, "chrome");
+              return { env: options_?.env, extraArgs: options_?.extraArgs ?? {} };
+            }).pipe(Effect.scoped);
+
+          assert.isUndefined((yield* opened()).env?.CLAUDE_CODE_ENABLE_CFC);
+          yield* fileSystem.makeDirectory(
+            path.join(
+              home,
+              ".config/google-chrome/Profile 1/Extensions/fcoeoabgfenejglbffodgkkbkcdhcgfn",
+            ),
+            { recursive: true },
+          );
+          assert.deepStrictEqual((yield* opened()).env, {
+            PATH: "/usr/bin",
+            CLAUDE_CODE_ENABLE_CFC: "1",
+          });
+          assert.deepStrictEqual(sharedEnvironment, { PATH: "/usr/bin" });
+          assert.isUndefined((yield* opened({ browserAccess: false })).env?.CLAUDE_CODE_ENABLE_CFC);
+          const optedOut = yield* opened({ launchArgs: "--no-chrome" });
+          assert.isUndefined(optedOut.env?.CLAUDE_CODE_ENABLE_CFC);
+          assert.isNull(optedOut.extraArgs["no-chrome"]);
+          assert.strictEqual(
+            (yield* opened({ environment: { CLAUDE_CODE_ENABLE_CFC: "0" } })).env
+              ?.CLAUDE_CODE_ENABLE_CFC,
+            "0",
+          );
+          yield* fileSystem.writeFileString(
+            path.join(home, ".claude.json"),
+            '{"claudeInChromeDefaultEnabled":false}',
+          );
+          assert.isUndefined((yield* opened()).env?.CLAUDE_CODE_ENABLE_CFC);
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(IdAllocator.layer, McpProviderSessions.layer).pipe(
+              Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+            ),
+          ),
+        ),
+    );
+
     // regression: #21806 only a missing custom settings file is benign; bad policy fails
     it.effect(
       "distinguishes missing custom settings from unreadable, malformed, or unresolved policy",
@@ -6439,7 +6537,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
-  it.effect("asks to sign in to a configured MCP server, but not to a claude.ai connector", () =>
+  it.effect("reports a configured MCP server in Settings and skips claude.ai connectors", () =>
     Effect.gen(function* () {
       const harness = yield* makeWakeHarnessWithOptions({
         mcp: {
@@ -6488,11 +6586,16 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           ? [event.turnItem.mcpSignIn.server]
           : [],
       );
-      assert.deepEqual(signIns, ["linear"]);
+      assert.deepEqual(signIns, []);
+      const failures = yield* (yield* McpProviderSessions.McpProviderSessions).startupFailures;
+      assert.deepEqual(
+        failures.map(({ name, signIn }) => [name, signIn !== undefined]),
+        [["linear", true]],
+      );
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
-  it.effect("asks to sign in to a server T3 relays when it failed for want of T3's sign-in", () =>
+  it.effect("distinguishes a gateway sign-in from other MCP startup failures", () =>
     Effect.gen(function* () {
       const harness = yield* makeWakeHarnessWithOptions({
         mcp: {
@@ -6549,16 +6652,25 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           ? [event.turnItem.mcpSignIn.server]
           : [],
       );
-      assert.deepEqual(signIns, ["logs"]);
+      assert.deepEqual(signIns, []);
+      const failures = yield* (yield* McpProviderSessions.McpProviderSessions).startupFailures;
+      assert.deepEqual(
+        failures.map(({ name, signIn }) => [name, signIn !== undefined]),
+        [
+          ["logs", true],
+          ["other", false],
+        ],
+      );
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   it.effect(
-    "asks to sign in to an MCP server once per lost sign-in, even after an idle release reopens Claude",
+    "keeps only current MCP startup failures after an idle release reopens a Claude session",
     () =>
       Effect.gen(function* () {
         let linearStatus: "needs-auth" | "connected" = "needs-auth";
-        const noticesAfterTurn: Array<number> = [];
+        const failuresAfterTurn: Array<number> = [];
+        const sessions = yield* McpProviderSessions.McpProviderSessions;
         const harness = yield* makeWakeHarnessWithOptions({
           freshQueueOnReopen: true,
           mcp: {
@@ -6597,14 +6709,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             makeResultFrame({ uuid: `mcp-sign-in-once-result-${ordinal}`, result: "Planned" }),
           );
           yield* Queue.take(harness.terminalReceipts);
-          noticesAfterTurn.push(
-            harness.events.filter(
-              (event) =>
-                event.type === "turn_item.updated" &&
-                event.turnItem.type === "system_notice" &&
-                event.turnItem.mcpSignIn !== undefined,
-            ).length,
-          );
+          failuresAfterTurn.push((yield* sessions.startupFailures).length);
         });
 
         yield* runTurn(harness.runtime, harness.providerThread, 1);
@@ -6641,7 +6746,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         linearStatus = "needs-auth";
         yield* runTurn(reopened, resumed, 4);
 
-        assert.deepEqual(noticesAfterTurn, [1, 1, 1, 2]);
+        assert.deepEqual(failuresAfterTurn, [1, 1, 0, 1]);
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
