@@ -3,6 +3,7 @@
 import { msg } from "gt-i18n";
 import { MarkedText, translatableMessage } from "../errors/translatable.ts";
 import { normalizeDpopHtu, type DpopPublicJwk } from "@t3tools/shared/dpopCommon";
+import { routineSpan } from "@t3tools/shared/routineSpan";
 import * as Cache from "effect/Cache";
 import * as Clock from "effect/Clock";
 import * as Digest from "effect/crypto/Digest";
@@ -47,29 +48,31 @@ const sha256Base64Url = (data: Uint8Array) =>
 export const thumbprint = (jwk: DpopPublicJwk) =>
   sha256Base64Url(utf8(JSON.stringify({ crv: jwk.crv, kty: jwk.kty, x: jwk.x, y: jwk.y })));
 
-export const createProof = Effect.fn("DpopProof.createProof")(function* (input: {
-  readonly method: string;
-  readonly url: string;
-  readonly accessToken?: string | undefined;
-  readonly nonce?: string;
-  readonly key: DpopProofKey;
-}) {
-  const htu = normalizeDpopHtu(input.url);
-  if (htu === null)
-    return yield* new DpopProofError(translatableMessage(msg("DPoP URL is invalid.")));
-  const random = yield* SecureRandom.SecureRandom;
-  const header = encodeSegment({ typ: "dpop+jwt", alg: "ES256", jwk: input.key.publicJwk });
-  const payload = encodeSegment({
-    htm: input.method.toUpperCase(),
-    htu,
-    ...(input.nonce === undefined ? {} : { nonce: input.nonce }),
-    jti: yield* random.uuidV4(),
-    iat: Math.floor((yield* Clock.currentTimeMillis) / 1_000),
-    ...(input.accessToken ? { ath: yield* sha256Base64Url(utf8(input.accessToken)) } : {}),
-  });
-  const signature = yield* input.key.sign(utf8(`${header}.${payload}`));
-  return `${header}.${payload}.${Base64Url.encode(signature)}`;
-});
+export const createProof = Effect.fn("DpopProof.createProof", { attributes: routineSpan })(
+  function* (input: {
+    readonly method: string;
+    readonly url: string;
+    readonly accessToken?: string | undefined;
+    readonly nonce?: string;
+    readonly key: DpopProofKey;
+  }) {
+    const htu = normalizeDpopHtu(input.url);
+    if (htu === null)
+      return yield* new DpopProofError(translatableMessage(msg("DPoP URL is invalid.")));
+    const random = yield* SecureRandom.SecureRandom;
+    const header = encodeSegment({ typ: "dpop+jwt", alg: "ES256", jwk: input.key.publicJwk });
+    const payload = encodeSegment({
+      htm: input.method.toUpperCase(),
+      htu,
+      ...(input.nonce === undefined ? {} : { nonce: input.nonce }),
+      jti: yield* random.uuidV4(),
+      iat: Math.floor((yield* Clock.currentTimeMillis) / 1_000),
+      ...(input.accessToken ? { ath: yield* sha256Base64Url(utf8(input.accessToken)) } : {}),
+    });
+    const signature = yield* input.key.sign(utf8(`${header}.${payload}`));
+    return `${header}.${payload}.${Base64Url.encode(signature)}`;
+  },
+);
 
 /** A relay DPoP signer that loads its key once and keeps it; a failed load is retried. */
 export const layerSigner = <E, R>(options: {
@@ -103,18 +106,24 @@ export const layerSigner = <E, R>(options: {
           Effect.mapError(
             (cause) => new ManagedRelayDpopKeyLoadError({ keyStore: options.keyStore, cause }),
           ),
-          Effect.withSpan("managedRelayDpopSigner.loadThumbprint"),
+          Effect.withSpan("managedRelayDpopSigner.loadThumbprint", { attributes: routineSpan }),
         ),
-        createProof: Effect.fn("managedRelayDpopSigner.createProof")(function* (input) {
-          const creationError = (cause: unknown) =>
-            new ManagedRelayDpopProofCreationError({ method: input.method, url: input.url, cause });
-          const loaded = yield* loadKey.pipe(Effect.mapError(creationError));
-          return yield* createProof({ ...input, key: loaded.key }).pipe(
-            Effect.provideService(SecureRandom.SecureRandom, random),
-            Effect.provideService(Digest.Digest, digest),
-            Effect.mapError(creationError),
-          );
-        }),
+        createProof: Effect.fn("managedRelayDpopSigner.createProof", { attributes: routineSpan })(
+          function* (input) {
+            const creationError = (cause: unknown) =>
+              new ManagedRelayDpopProofCreationError({
+                method: input.method,
+                url: input.url,
+                cause,
+              });
+            const loaded = yield* loadKey.pipe(Effect.mapError(creationError));
+            return yield* createProof({ ...input, key: loaded.key }).pipe(
+              Effect.provideService(SecureRandom.SecureRandom, random),
+              Effect.provideService(Digest.Digest, digest),
+              Effect.mapError(creationError),
+            );
+          },
+        ),
       });
     }),
   );
