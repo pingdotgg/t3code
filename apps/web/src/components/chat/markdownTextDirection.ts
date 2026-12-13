@@ -1,4 +1,4 @@
-import { textDirection } from "~/textDirection";
+import { LETTER, RTL_LETTER, textDirection } from "~/textDirection";
 
 type HastNode = {
   type?: string;
@@ -33,13 +33,18 @@ const BLOCK_TAGS = new Set([
   "ul",
 ]);
 
-// Inline math, like inline code, is its own left-to-right island, so its letters skip the
-// prose vote; a block with no prose letters falls back to them. Display math stays in.
-function proseText(node: HastNode, withInlineMath = false): string {
+type InlineMath = { skipped: boolean };
+
+function skipsInlineMath(node: HastNode, inlineMath?: InlineMath): boolean {
+  if (!inlineMath || node.properties?.dataMarkdownMath !== "inline") return false;
+  inlineMath.skipped = true;
+  return true;
+}
+
+function proseText(node: HastNode, inlineMath?: InlineMath): string {
   if (node.type === "text") return node.value ?? "";
-  if (node.tagName === "code") return " ";
-  if (!withInlineMath && node.properties?.dataMarkdownMath === "inline") return " ";
-  const text = (node.children ?? []).map((child) => proseText(child, withInlineMath)).join("");
+  if (node.tagName === "code" || skipsInlineMath(node, inlineMath)) return " ";
+  const text = (node.children ?? []).map((child) => proseText(child, inlineMath)).join("");
   return node.tagName && BLOCK_TAGS.has(node.tagName) ? ` ${text} ` : text;
 }
 
@@ -71,7 +76,31 @@ function blockTextDirections(tree: HastNode) {
     if (block.type !== "element" || block.tagName === "pre") continue;
     const authored = block.properties?.dir;
     if (typeof authored === "string" && /^(?:ltr|rtl)$/i.test(authored)) continue;
-    const dir = textDirection(proseText(block)) ?? textDirection(proseText(block, true));
+    // A block whose letters are all inside inline math, like `$x$`, takes the formula's direction.
+    const inlineMath = { skipped: false };
+    const dir =
+      directionOf(block, inlineMath) ?? (inlineMath.skipped ? directionOf(block) : undefined);
     if (dir) block.properties = { ...block.properties, dir };
   }
+}
+
+/** "rtl" when any prose letter is right-to-left; otherwise what textDirection would say. */
+function scriptOf(node: HastNode, inlineMath?: InlineMath): "rtl" | "ltr" | undefined {
+  let found: "ltr" | undefined;
+  const visit = (current: HastNode): boolean => {
+    if (current.type === "text") {
+      const value = current.value ?? "";
+      if (RTL_LETTER.test(value)) return true;
+      if (!found && LETTER.test(value)) found = "ltr";
+      return false;
+    }
+    if (current.tagName === "code" || skipsInlineMath(current, inlineMath)) return false;
+    return (current.children ?? []).some(visit);
+  };
+  return visit(node) ? "rtl" : found;
+}
+
+function directionOf(block: HastNode, inlineMath?: InlineMath): "rtl" | "ltr" | undefined {
+  const script = scriptOf(block, inlineMath);
+  return script === "rtl" ? textDirection(proseText(block, inlineMath)) : script;
 }

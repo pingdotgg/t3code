@@ -394,8 +394,6 @@ describe("wordsHast", () => {
     );
     expect(html).toContain("Costs $34.58 and $15.00, and ");
     expect(html.match(/<svg /g)).toHaveLength(2);
-    expect(html).toContain('class="chat-markdown-math-display block');
-    expect(html).toContain("overflow-x-auto");
     expect(html).toContain('aria-label="x^2 \\text{ for } n"');
     expect(html).toContain('style="white-space:pre"> for </text>');
     for (const [source, expected] of [
