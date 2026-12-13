@@ -72,6 +72,8 @@ export type WorktreeSetupSnapshot = typeof WorktreeSetupSnapshot.Type;
 
 export const WorktreeSetupSubscribeInput = Schema.Struct({
   threadId: ThreadId,
+  // Older subscribers reject the entire snapshot if it contains an unknown stage.
+  includeProjectCheck: Schema.optionalKey(Schema.Boolean),
 });
 export type WorktreeSetupSubscribeInput = typeof WorktreeSetupSubscribeInput.Type;
 
