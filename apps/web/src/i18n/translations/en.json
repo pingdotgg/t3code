@@ -4,6 +4,7 @@
   "ee478f4526b4ca8f": "Thread",
   "e059497cb4d3306a": ["Thread on ", ["machine"]],
   "921d084f1108785b": "Machine",
+  "d168aa43f84324d6": "Check project and base branch",
   "246f4ced8ab2303e": "Fetch base branch",
   "3086508951da85a5": "Check out files",
   "fcf990eb937638a9": "Init submodules",
@@ -6563,6 +6564,7 @@
   "518bcedca1107e81": "Pin project",
   "48ac658eee08010e": "Project settings",
   "7bb1f03cc97c271a": "Failed to add project",
+  "49bebc42afdc9546": "This folder's name ends in whitespace, which project paths cannot keep. Rename the folder, then choose it again.",
   "26e917e1e9996511": "Windows-style paths are only supported on Windows.",
   "2f2d2f8df1924538": "Relative paths require an active project.",
   "d147f1131d17866e": "Failed to unarchive project",
@@ -14397,18 +14399,8 @@
   "0bfeccb3889fefd7": "Comment",
   "c92c71007261fb79": "Review submitted",
   "1549a5d96bbb3b25": "Approve",
-  "30f9faf608c0b074": [
-    [
-      "term",
-      "select",
-      {
-        "cr": "Change request",
-        "mr": "Merge request",
-        "other": "Pull request"
-      }
-    ],
-    " approved"
-  ],
+  "f398801cdffd7c63": "You approved",
+  "7a05b13179a956f4": "Without write access, your approval is visible but doesn't count toward required reviews.",
   "0521b5748d7f17ca": "Request changes",
   "3b15f9504d621ef8": "The review could not be submitted",
   "796008d45d7ae861": "The host refused the review. Your draft is still here to try again.",
@@ -23149,5 +23141,11 @@
   "f706aecb14cff5d5": ["Input: ", ["tokens"], ", ", ["cached"], " cached"],
   "4dfea773d58f15a8": ["Input: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Output: ", ["tokens"]],
-  "eaf3beb8101eccd9": "None selected"
+  "eaf3beb8101eccd9": "None selected",
+  "6a1d62b29c4562f0": "Labs features are not stable",
+  "d35a2f7b216acf35": "Everything in Labs is still being built. Features here can change, break, or go away in any update, and some act on your threads and machines.",
+  "66825eec862c9c1c": "Turn on only what you want to try. You can turn any of them off here later.",
+  "454bb336dd9f898e": "Go back",
+  "0cba1f5dd57f69fe": "I understand",
+  "7fb7ec3e37bcad13": "Couldn't save. Try again."
 }

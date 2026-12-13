@@ -10,7 +10,7 @@ import {
   clearAllComposerDraftHistory,
   forgetComposerDraftEditorState,
   getOrCreateComposerDraftPayloads,
-} from "./chat/composerDraftHistory";
+} from "./chat/composerDraftHistoryCache";
 
 import { type ServerProviderSkill } from "@t3tools/contracts";
 import type { Editor } from "@tiptap/core";
@@ -813,7 +813,8 @@ describe("composer context undo lifetime", () => {
     using _timers = fakeTimers();
     const savedEditor = composer.editor();
     await composer.show("a", "draft-a");
-    vi.runAllTimers();
+    // Only the remount's scheduled destruction: background work can keep rescheduling timers.
+    vi.runOnlyPendingTimers();
     expect(savedEditor.isDestroyed).toBe(true);
     await composer.show("b", "draft-b");
     await composer.redo();

@@ -1860,8 +1860,8 @@ function CheckoutGitActionsControl({
                 <span className="text-muted-foreground">
                   <T context="git branch">Branch</T>
                 </span>
-                <span className="flex items-center justify-between gap-2">
-                  <span className="font-medium">
+                <span className="flex min-w-0 items-center justify-between gap-2">
+                  <span className="min-w-0 font-medium wrap-anywhere">
                     {commitFilesStatus?.refName ?? gt`(detached HEAD)`}
                   </span>
                   {commitDialogIsDefaultRef && (

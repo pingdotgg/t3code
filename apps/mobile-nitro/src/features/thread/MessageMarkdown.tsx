@@ -28,7 +28,7 @@ import type { View as NativeView } from "nitro-ui-renderer/hybrids";
 import { m, type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { copyText, openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { refreshAssetUrl, useAssetUrlState } from "../../state/assets.ts";
+import { refreshAssetUrl, useAssetUrlState, useImageAssetUrlState } from "../../state/assets.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { peerLinkEnvironment } from "../../state/peerLinks.ts";
@@ -561,7 +561,7 @@ function InlineImageAssetResolver(props: {
   readonly srcFragment: string;
   readonly onResolved: (href: string, signedUrl: string | null) => void;
 }) {
-  const state = useAssetUrlState(props.environmentId, props.resource);
+  const state = useImageAssetUrlState(props.environmentId, props.resource);
   const signedUrl = state._tag === "Success" ? state.url + props.srcFragment : null;
   const { href, onResolved } = props;
   useEffect(() => {
@@ -1014,7 +1014,7 @@ function EnvironmentMessageImage(props: {
   const theme = useTheme();
   const thumbnail = useRef<NativeView | null>(null);
   const m = useMessages();
-  const state = useAssetUrlState(props.environmentId, props.resource);
+  const state = useImageAssetUrlState(props.environmentId, props.resource);
   const cacheKey = `${props.environmentId}:${props.resource._tag}:${props.resource.path}`;
   if (state._tag === "Success" && state.imageDimensions !== undefined) {
     rememberImageDimensions(cacheKey, state.imageDimensions);
