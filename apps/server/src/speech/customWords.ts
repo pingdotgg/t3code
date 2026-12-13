@@ -205,7 +205,7 @@ export function makeSpeechTextCorrector(
 }
 
 export function applySpeechAliases(text: string, words: SpeechCustomWords): string {
-  return makeSpeechTextCorrector([], words)(text);
+  return makeSpeechTextCorrector([], normalizeSpeechCustomWords(words))(text);
 }
 
 /** Hints first, so they survive the 100-term cap that cloud providers such as xAI enforce. */
