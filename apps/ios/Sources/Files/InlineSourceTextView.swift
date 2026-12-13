@@ -88,7 +88,7 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSLayoutManagerD
     override var isEditable: Bool {
         didSet {
             // Estimated line heights can put the insertion point offscreen after a fold.
-            layoutManager.allowsNonContiguousLayout = !isEditable && !hasLineNumbers
+            layoutManager.allowsNonContiguousLayout = !isEditable
         }
     }
 
@@ -136,6 +136,7 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSLayoutManagerD
             pannedLink = true
             return
         }
+        if !isEditable { layoutManager.allowsNonContiguousLayout = true }
         pannedLink = false
         highlight = nil
         visibleCaret = nil
@@ -401,23 +402,27 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSLayoutManagerD
         setNeedsLayout()
     }
 
+    // Lay out a page on each side. Measuring only to the target can move it during a tap.
+    private func measurePage(at offset: Int) {
+        guard layoutManager.allowsNonContiguousLayout else { return }
+        let page = Int(ceil(bounds.height / numberFont.lineHeight))
+        let index = firstLine(after: offset) - 1
+        let after = index + page + 1
+        if page > 0, after < lineStarts.count {
+            let first = lineStarts[max(0, index - page)]
+            layoutManager.ensureLayout(forCharacterRange: NSRange(first..<lineStarts[after]))
+        } else {
+            // At EOF, UITextView can keep its estimated height and clip the last lines.
+            layoutManager.allowsNonContiguousLayout = false
+        }
+    }
+
     private func showAnchor(at offset: Int, distance: CGFloat) {
         guard let anchor = position(from: beginningOfDocument, offset: offset) else { return }
-        // Measure through the page below a link. Stopping at the target lets
-        // TextKit revise its position between drawing the line and a tap.
-        if layoutManager.allowsNonContiguousLayout {
-            if hasLineNumbers {
-                let page = Int(ceil(bounds.height / numberFont.lineHeight))
-                let after = firstLine(after: offset) + page
-                if after < lineStarts.count {
-                    layoutManager.ensureLayout(forCharacterRange: NSRange(location: 0, length: lineStarts[after]))
-                } else {
-                    // At EOF, UITextView can keep its estimated height and clip the last lines.
-                    layoutManager.allowsNonContiguousLayout = false
-                }
-            } else if offset < textStorage.length {
-                layoutManager.ensureLayout(forCharacterRange: NSRange(location: offset, length: 1))
-            }
+        if hasLineNumbers {
+            measurePage(at: offset)
+        } else if layoutManager.allowsNonContiguousLayout, offset < textStorage.length {
+            layoutManager.ensureLayout(forCharacterRange: NSRange(location: offset, length: 1))
         }
         let rect = caretRect(for: anchor)
         let minimum = -adjustedContentInset.top
@@ -584,10 +589,9 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSLayoutManagerD
     // The coding keys can shorten the editor after UIKit scrolls to the caret.
     private func keepPosition() {
         let resized = lastSize != bounds.size
-        // After rewrapping, even a previously measured line can move during hit testing.
         if lastSize.width > 0, lastSize.width != bounds.width, hasLineNumbers,
            followedSelection != nil || followsMatch || reading != nil {
-            layoutManager.allowsNonContiguousLayout = false
+            measurePage(at: reading?.anchor ?? selectedRange.location)
         }
         lastSize = bounds.size
         if reading?.selection != selectedRange { reading = nil }
