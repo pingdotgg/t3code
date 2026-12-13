@@ -14,13 +14,24 @@ import {
   seedUserInputDraftAnswers,
   type ChildThreadUserInput,
 } from "@t3tools/client-runtime/state/thread-requests";
-import { AuthOrchestrationOperateScope, type ScopedThreadRef } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  type EnvironmentId,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 import { T, useGT, Var } from "gt-react";
-import { ArrowUpRightIcon, ChevronLeftIcon, ChevronRightIcon, XIcon } from "lucide-react";
+import {
+  ArrowUpRightIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  ServerIcon,
+  XIcon,
+} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { cn } from "~/lib/utils";
 import { derivePendingUserInputProgress } from "~/pendingUserInput";
+import { useEnvironment } from "~/state/environments";
 import { useEnvironmentScope } from "~/state/session";
 import {
   childThreadUserInputsAtom,
@@ -62,12 +73,17 @@ function BubbledOptionRadio({ checked }: { readonly checked: boolean }) {
 
 function ChildUserInputCard({
   entry,
+  parentEnvironmentId,
   onInspectThread,
 }: {
   readonly entry: ChildThreadUserInput;
+  readonly parentEnvironmentId: EnvironmentId | null;
   readonly onInspectThread?: ((threadRef: ScopedThreadRef) => void) | undefined;
 }) {
   const gt = useGT();
+  const isRemote =
+    parentEnvironmentId !== null && entry.thread.environmentId !== parentEnvironmentId;
+  const remoteEnvironment = useEnvironment(isRemote ? entry.thread.environmentId : null);
   const canRespond = useEnvironmentScope(entry.thread.environmentId, AuthOrchestrationOperateScope);
   const respond = useAtomCommand(threadEnvironment.respondToUserInput, { reportFailure: false });
   const dismiss = useAtomCommand(threadEnvironment.dismissUserInput, { reportFailure: false });
@@ -207,6 +223,14 @@ function ChildUserInputCard({
             Question from <Var>{entry.title}</Var>
           </T>
         </p>
+        {isRemote ? (
+          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-info/10 px-1.5 py-0.5 text-3xs font-medium text-info-foreground">
+            <ServerIcon aria-hidden className="size-2.5 shrink-0" />
+            <span className="max-w-24 truncate">
+              {remoteEnvironment?.label ?? entry.thread.environmentId}
+            </span>
+          </span>
+        ) : null}
         {totalQuestions > 1 ? (
           <span className="shrink-0 text-2xs tabular-nums text-muted-foreground">
             {progress.questionIndex + 1}/{totalQuestions}
@@ -393,9 +417,11 @@ function ChildUserInputCard({
 
 function ExtraThreadUserInputLoader({
   source,
+  parentEnvironmentId,
   onInspectThread,
 }: {
   readonly source: ChildPendingThreadSource;
+  readonly parentEnvironmentId: EnvironmentId | null;
   readonly onInspectThread?: ((threadRef: ScopedThreadRef) => void) | undefined;
 }) {
   const pending = useAtomValue(environmentThreadDetails.pendingRequestsAtom(source.thread));
@@ -415,6 +441,7 @@ function ExtraThreadUserInputLoader({
             title: source.title,
             userInput,
           }}
+          parentEnvironmentId={parentEnvironmentId}
           onInspectThread={onInspectThread}
         />
       ))}
@@ -450,6 +477,7 @@ export function ChildThreadUserInputs({
             entry.userInput.requestId,
           ])}
           entry={entry}
+          parentEnvironmentId={threadRef?.environmentId ?? null}
           onInspectThread={onInspectThread}
         />
       ))}
@@ -457,6 +485,7 @@ export function ChildThreadUserInputs({
         <ExtraThreadUserInputLoader
           key={scopedThreadKey(source.thread)}
           source={source}
+          parentEnvironmentId={threadRef?.environmentId ?? null}
           onInspectThread={onInspectThread}
         />
       ))}

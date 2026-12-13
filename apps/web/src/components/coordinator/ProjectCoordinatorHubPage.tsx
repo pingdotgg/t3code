@@ -1,10 +1,13 @@
 import { useCreateCoordinator, useCreatingCoordinator } from "./useCreateCoordinator";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { resolveLinkedThreadOpen } from "@t3tools/client-runtime/linked-thread";
 import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-grouping";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthOrchestrationOperateScope,
   DEFAULT_SERVER_SETTINGS,
+  type EnvironmentId,
+  type OrchestrationV2DelegatedFrom,
   type ProjectLibraryItem,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
@@ -36,6 +39,7 @@ import { useSidebarProjectGroups } from "~/hooks/useSidebarProjectGroups";
 import type { SideChatParentPanel } from "~/lib/sideChatPane";
 import { cn } from "~/lib/utils";
 import { workspaceAreaProps } from "~/lib/workspaceFocus";
+import { linkedThreadRouteParams } from "~/linkedThreadSurface";
 import {
   deriveProviderEntriesByEnvironment,
   type ProviderInstanceEntry,
@@ -44,12 +48,14 @@ import {
   useDescendantSubagentShells,
   useQuietThreadProjection,
   useQuietThreadShells,
+  useReopenedRemoteTasks,
   useServerConfigs,
 } from "~/state/entities";
 import { useEnvironmentProviders, useEnvironments } from "~/state/environments";
+import { useLinkedEnvironments } from "~/state/peerLinks";
 import { useProjectContextSnapshot } from "~/state/projectContext";
 import { useRightPanelStore } from "~/rightPanelStore";
-import { useEnvironmentScope } from "~/state/session";
+import { useEnvironmentScope, useEnvironmentsWithScope } from "~/state/session";
 import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { textDirection } from "~/textDirection";
@@ -92,9 +98,11 @@ import {
   isHardReadOnlyCoordinatorProvider,
   isThreadInProjectMembers,
   resolveCoordinatorProviderCandidate,
+  resolveDelegatedCoordinatorDestination,
   resolveProjectCoordinatorThread,
   stripCoordinatorTitlePrefix,
   type CoordinatorWorkerCardModel,
+  type RemoteCoordinatorDestination,
 } from "./coordinatorHub.logic";
 import {
   clampCoordinatorBoardWidth,
@@ -150,9 +158,10 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
   const providersByEnvironment = useEnvironmentProviders();
   const serverConfigs = useServerConfigs();
 
-  const storedBinding = useCoordinatorHubStore((state) =>
-    projectGroup ? (state.coordinatorByProjectKey[projectGroup.projectKey] ?? null) : null,
-  );
+  const coordinatorBindings = useCoordinatorHubStore((state) => state.coordinatorByProjectKey);
+  const storedBinding = projectGroup
+    ? (coordinatorBindings[projectGroup.projectKey] ?? null)
+    : null;
   const preferredProviderInstanceId = useCoordinatorHubStore(
     (state) => state.preferredProviderInstanceId,
   );
@@ -215,6 +224,7 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
   const coordinatorKey = coordinatorRef ? scopedThreadKey(coordinatorRef) : null;
   const coordinatorProjection = useQuietThreadProjection(coordinatorRef)?.projection ?? null;
   const descendantSubagents = useDescendantSubagentShells(coordinatorRef);
+  const reopenedRemoteTaskIds = useReopenedRemoteTasks(coordinatorRef);
 
   const primaryProject = projectGroup?.memberProjects[0] ?? null;
   const targetEnvironmentId =
@@ -226,6 +236,17 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
       : null,
   );
   const canOperate = useEnvironmentScope(targetEnvironmentId, AuthOrchestrationOperateScope);
+  const operableEnvironmentIds = useEnvironmentsWithScope(
+    environments,
+    AuthOrchestrationOperateScope,
+  );
+  const ownEnvironmentsById = new Map(
+    environments.map((env) => [
+      env.environmentId,
+      { label: env.label, connected: env.connection.phase === "connected" },
+    ]),
+  );
+  const linkedEnvironmentLabels = useLinkedEnvironments(targetEnvironmentId);
 
   const creationEnvironmentId = primaryProject?.environmentId;
   const canCreate = useEnvironmentScope(
@@ -265,6 +286,10 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
     descendantSubagents,
     projectThreads,
     allThreadShellByKey,
+    hostEnvironmentId: targetEnvironmentId,
+    ownEnvironmentsById,
+    linkedEnvironmentLabels,
+    reopenedRemoteTaskIds,
   });
   const workerModels = new Map<string, string | null>();
   for (const card of dispatchedCards) {
@@ -283,6 +308,10 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
     descendantSubagents,
     projectThreads,
     allThreadShellByKey,
+    hostEnvironmentId: targetEnvironmentId,
+    ownEnvironmentsById,
+    linkedEnvironmentLabels,
+    reopenedRemoteTaskIds,
   });
 
   const effectiveBoardScope =
@@ -311,9 +340,97 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
     });
 
   const openThreadInMainView = (threadRef: ScopedThreadRef) => {
+    const viaEnvironmentId = coordinatorRef?.environmentId ?? targetEnvironmentId;
+    if (viaEnvironmentId !== null && threadRef.environmentId !== viaEnvironmentId) {
+      const own = ownEnvironmentsById.get(threadRef.environmentId);
+      const openMode = resolveLinkedThreadOpen({
+        environmentId: threadRef.environmentId,
+        viaEnvironmentId,
+        own,
+        linked: linkedEnvironmentLabels.has(threadRef.environmentId),
+      });
+      if (openMode === "linked") {
+        void navigate({
+          to: "/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId",
+          params: linkedThreadRouteParams({
+            viaEnvironmentId,
+            environmentId: threadRef.environmentId,
+            threadId: threadRef.threadId,
+          }),
+        });
+        return;
+      }
+    }
     void navigate({
       to: "/$environmentId/$threadId",
       params: buildThreadRouteParams(threadRef),
+    });
+  };
+
+  const resolveRemoteCoordinator = (input: {
+    readonly workerRef: ScopedThreadRef;
+    readonly delegatedFrom: OrchestrationV2DelegatedFrom | null;
+    readonly fallbackLabel?: string | null;
+  }): RemoteCoordinatorDestination | null => {
+    const delegatedFrom = input.delegatedFrom;
+    if (!delegatedFrom) return null;
+    const parentShell =
+      allThreadShellByKey.get(
+        scopedThreadKey(scopeThreadRef(delegatedFrom.environmentId, delegatedFrom.threadId)),
+      ) ?? null;
+    return resolveDelegatedCoordinatorDestination({
+      delegatedFrom,
+      currentEnvironmentId: input.workerRef.environmentId,
+      fallbackEnvironmentLabel: input.fallbackLabel,
+      parentShell,
+      ownEnvironmentsById,
+      linkedEnvironmentLabels,
+      projectGroups,
+      bindings: coordinatorBindings,
+    });
+  };
+
+  const handleJumpToRemoteCoordinator = (
+    destination: RemoteCoordinatorDestination,
+    viaEnvironmentId: EnvironmentId,
+  ) => {
+    const own = ownEnvironmentsById.get(destination.environmentId);
+    const openMode = resolveLinkedThreadOpen({
+      environmentId: destination.environmentId,
+      viaEnvironmentId,
+      own,
+      linked: linkedEnvironmentLabels.has(destination.environmentId),
+    });
+    const destRef = scopeThreadRef(destination.environmentId, destination.threadId);
+    if (openMode === "direct") {
+      if (destination.hubProjectKey !== null && destination.isCoordinator) {
+        useCoordinatorHubStore.getState().setProjectCoordinator(destination.hubProjectKey, destRef);
+        void navigate({
+          to: "/coordinator/$projectKey",
+          params: { projectKey: destination.hubProjectKey },
+        });
+        return;
+      }
+      void navigate({
+        to: "/$environmentId/$threadId",
+        params: buildThreadRouteParams(destRef),
+      });
+      return;
+    }
+    if (openMode === "linked") {
+      void navigate({
+        to: "/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId",
+        params: linkedThreadRouteParams({
+          viaEnvironmentId,
+          environmentId: destination.environmentId,
+          threadId: destination.threadId,
+        }),
+      });
+      return;
+    }
+    toastManager.add({
+      type: "info",
+      title: gt`Connect to ${{ label: destination.environmentLabel }} to open its Coordinator`,
     });
   };
 
@@ -333,7 +450,13 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
     const envId = item.environmentId ?? targetEnvironmentId;
     if (envId === null || item.threadId === null) return;
     const ref = scopeThreadRef(envId, item.threadId);
-    if (coordinatorRef !== null && envId === coordinatorRef.environmentId) {
+    if (
+      ownEnvironmentsById.get(envId)?.connected === true ||
+      (coordinatorRef !== null && linkedEnvironmentLabels.has(envId))
+    ) {
+      if (projectGroup) {
+        useCoordinatorHubStore.getState().setBoardOpen(projectGroup.projectKey, true);
+      }
       setRightPaneMode({ kind: "thread", workerRef: ref });
       return;
     }
@@ -378,19 +501,28 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
     });
   };
 
-  const extraBubbledThreads: ReadonlyArray<ChildPendingThreadSource> = projectThreads
-    .filter((thread) => {
-      if (thread.deletedAt !== null || thread.archivedAt !== null) return false;
-      if (!thread.hasPendingApprovals && !thread.hasPendingUserInput) return false;
+  const extraBubbledThreads: ReadonlyArray<ChildPendingThreadSource> = (() => {
+    const byKey = new Map<string, ChildPendingThreadSource>();
+    const consider = (thread: (typeof projectThreads)[number]) => {
+      if (thread.deletedAt !== null || thread.archivedAt !== null) return;
+      if (!thread.hasPendingApprovals && !thread.hasPendingUserInput) return;
       const ref = scopeThreadRef(thread.environmentId, thread.id);
-      return coordinatorKey === null || scopedThreadKey(ref) !== coordinatorKey;
-    })
-    .map((thread) => ({
-      thread: scopeThreadRef(thread.environmentId, thread.id),
-      title: thread.title,
-      hasPendingApprovals: thread.hasPendingApprovals,
-      hasPendingUserInput: thread.hasPendingUserInput,
-    }));
+      const key = scopedThreadKey(ref);
+      if (coordinatorKey !== null && key === coordinatorKey) return;
+      if (byKey.has(key)) return;
+      byKey.set(key, {
+        thread: ref,
+        title: thread.title,
+        hasPendingApprovals: thread.hasPendingApprovals,
+        hasPendingUserInput: thread.hasPendingUserInput,
+      });
+    };
+    for (const thread of projectThreads) consider(thread);
+    for (const card of dispatchedCards) {
+      if (card.childShell !== null) consider(card.childShell);
+    }
+    return [...byKey.values()];
+  })();
 
   const handleCreateCoordinatorThread = async () => {
     if (!projectGroup || !primaryProject || creatingCoordinator || !canCreate) return;
@@ -415,7 +547,12 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
   };
 
   const handleStopWorker = async (card: CoordinatorWorkerCardModel) => {
-    if (!card.threadRef || stoppingCardId !== null || !canOperate) return;
+    if (
+      !card.threadRef ||
+      stoppingCardId !== null ||
+      !operableEnvironmentIds.has(card.threadRef.environmentId)
+    )
+      return;
     setStoppingCardId(card.id);
     const result = await interruptTurnCommand({
       environmentId: card.threadRef.environmentId,
@@ -1093,6 +1230,9 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
               dispatchedCount={dispatchedCards.length}
               projectTotalCount={allProjectCards.length}
               providerEntriesByEnvironment={providerEntriesByEnvironment}
+              ownEnvironmentsById={ownEnvironmentsById}
+              linkedEnvironmentLabels={linkedEnvironmentLabels}
+              operableEnvironmentIds={operableEnvironmentIds}
               stoppingCardId={stoppingCardId}
               canOperate={canOperate}
               parentPanel={hubParentPanel}
@@ -1114,6 +1254,8 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
               }
               onOpenMainView={openThreadInMainView}
               onStopWorker={(card) => void handleStopWorker(card)}
+              resolveRemoteCoordinator={resolveRemoteCoordinator}
+              onJumpToRemoteCoordinator={handleJumpToRemoteCoordinator}
             />
           </div>
         </div>

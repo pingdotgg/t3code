@@ -151,6 +151,8 @@ export const OrchestrationV2DelegatedFrom = Schema.Struct({
   environmentId: EnvironmentId,
   threadId: ThreadId,
   title: Schema.String,
+  /** Initiator project ID, when present, so the remote side can link back to its Hub. */
+  projectId: Schema.optional(ProjectId),
 });
 export type OrchestrationV2DelegatedFrom = typeof OrchestrationV2DelegatedFrom.Type;
 

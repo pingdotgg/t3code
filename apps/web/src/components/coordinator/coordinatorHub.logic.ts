@@ -14,6 +14,8 @@ import {
   isOrchestrationV2WorkActive,
   type EnvironmentId,
   type ModelSelection,
+  type NodeId,
+  type OrchestrationV2DelegatedFrom,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadShell,
   type ProjectId,
@@ -44,6 +46,22 @@ export function decodeProjectKeyParam(raw: string): string {
 
 export type WorkerKanbanColumn = "needs_attention" | "running" | "completed" | "failed";
 
+export type WorkerRemoteConnectionState = "connected" | "linked" | "offline";
+
+export interface WorkerEnvironmentMeta {
+  readonly label: string;
+  readonly connected: boolean;
+}
+
+export interface RemoteCoordinatorDestination {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly title: string;
+  readonly environmentLabel: string;
+  readonly hubProjectKey: string | null;
+  readonly isCoordinator: boolean;
+}
+
 export interface CoordinatorWorkerCardModel {
   readonly id: string;
   readonly threadRef: ScopedThreadRef | null;
@@ -52,6 +70,10 @@ export interface CoordinatorWorkerCardModel {
   readonly attentionKind: "approval" | "user_input" | null;
   readonly active: boolean;
   readonly isDelegatedByCoordinator: boolean;
+  readonly isRemote: boolean;
+  readonly remoteEnvironmentLabel: string | null;
+  readonly remoteConnectionState: WorkerRemoteConnectionState | null;
+  readonly delegatedFrom: OrchestrationV2DelegatedFrom | null;
   readonly providerInstanceId: string | null;
   readonly modelSlug: string | null;
   readonly branch: string | null;
@@ -348,17 +370,146 @@ function extractRawShellTimestamp(value: DateTime.Utc | null | undefined): strin
 }
 
 function isDescendantOfCoordinator(
-  thread: Pick<EnvironmentThreadShell, "id" | "lineage" | "forkedFrom" | "delegatedFrom">,
+  thread: Pick<
+    EnvironmentThreadShell,
+    "environmentId" | "id" | "lineage" | "forkedFrom" | "delegatedFrom"
+  >,
+  coordinatorEnvironmentId: EnvironmentId,
   coordinatorThreadId: ThreadId,
 ): boolean {
-  if (thread.id === coordinatorThreadId) return false;
+  if (thread.environmentId === coordinatorEnvironmentId && thread.id === coordinatorThreadId) {
+    return false;
+  }
+  if (
+    thread.delegatedFrom?.environmentId === coordinatorEnvironmentId &&
+    thread.delegatedFrom.threadId === coordinatorThreadId
+  ) {
+    return true;
+  }
+  if (thread.environmentId !== coordinatorEnvironmentId) return false;
   if (thread.lineage.rootThreadId === coordinatorThreadId) return true;
   if (thread.lineage.parentThreadId === coordinatorThreadId) return true;
-  if (thread.delegatedFrom?.threadId === coordinatorThreadId) return true;
   if (thread.forkedFrom?.type === "run" && thread.forkedFrom.threadId === coordinatorThreadId) {
     return true;
   }
   return false;
+}
+
+export function resolveWorkerRemoteState(input: {
+  readonly workerEnvironmentId: EnvironmentId;
+  readonly hostEnvironmentId: EnvironmentId | null;
+  readonly ownEnvironmentsById?: ReadonlyMap<EnvironmentId, WorkerEnvironmentMeta> | undefined;
+  readonly linkedEnvironmentLabels?: ReadonlyMap<EnvironmentId, string> | undefined;
+  readonly fallbackLabel?: string | null | undefined;
+  readonly childShell?: Pick<EnvironmentThreadShell, "connectionPhase"> | null | undefined;
+}): {
+  readonly isRemote: boolean;
+  readonly label: string | null;
+  readonly connectionState: WorkerRemoteConnectionState | null;
+} {
+  if (input.hostEnvironmentId === null || input.workerEnvironmentId === input.hostEnvironmentId) {
+    return { isRemote: false, label: null, connectionState: null };
+  }
+  const own = input.ownEnvironmentsById?.get(input.workerEnvironmentId);
+  const linkedLabel = input.linkedEnvironmentLabels?.get(input.workerEnvironmentId);
+  const label = own?.label ?? linkedLabel ?? input.fallbackLabel ?? input.workerEnvironmentId;
+  let connectionState: WorkerRemoteConnectionState;
+  if (own !== undefined) {
+    connectionState = own.connected ? "connected" : "offline";
+  } else if (input.ownEnvironmentsById === undefined && input.childShell != null) {
+    connectionState =
+      input.childShell.connectionPhase === "offline" ||
+      input.childShell.connectionPhase === "error" ||
+      input.childShell.connectionPhase === "available" ||
+      input.childShell.connectionPhase === "unsupported"
+        ? "offline"
+        : "connected";
+  } else if (linkedLabel !== undefined) {
+    connectionState = "linked";
+  } else {
+    connectionState = "offline";
+  }
+  return { isRemote: true, label, connectionState };
+}
+
+export function resolveDelegatedCoordinatorDestination(input: {
+  readonly delegatedFrom: OrchestrationV2DelegatedFrom | null | undefined;
+  readonly currentEnvironmentId: EnvironmentId;
+  readonly fallbackEnvironmentLabel?: string | null | undefined;
+  readonly parentShell?: Pick<EnvironmentThreadShell, "title" | "projectId"> | null | undefined;
+  readonly ownEnvironmentsById?: ReadonlyMap<EnvironmentId, WorkerEnvironmentMeta> | undefined;
+  readonly linkedEnvironmentLabels?: ReadonlyMap<EnvironmentId, string> | undefined;
+  readonly projectGroups: ReadonlyArray<
+    Pick<SidebarProjectSnapshot, "projectKey" | "memberProjectRefs">
+  >;
+  readonly bindings?: Readonly<Record<string, StoredCoordinatorBinding>> | undefined;
+}): RemoteCoordinatorDestination | null {
+  const { delegatedFrom } = input;
+  if (!delegatedFrom || delegatedFrom.environmentId === input.currentEnvironmentId) return null;
+  const own = input.ownEnvironmentsById?.get(delegatedFrom.environmentId);
+  const linkedLabel = input.linkedEnvironmentLabels?.get(delegatedFrom.environmentId);
+  const environmentLabel =
+    own?.label ?? linkedLabel ?? input.fallbackEnvironmentLabel ?? delegatedFrom.environmentId;
+  const title =
+    input.parentShell?.title.trim() || delegatedFrom.title.trim() || m(msg("Coordinator"));
+  const initiatorProjectId = delegatedFrom.projectId ?? input.parentShell?.projectId ?? null;
+  let matchedProjectKey: string | null = null;
+  if (initiatorProjectId !== null) {
+    matchedProjectKey =
+      input.projectGroups.find((group) =>
+        group.memberProjectRefs.some(
+          (ref) =>
+            ref.environmentId === delegatedFrom.environmentId &&
+            ref.projectId === initiatorProjectId,
+        ),
+      )?.projectKey ?? null;
+  }
+  if (matchedProjectKey === null && input.bindings) {
+    for (const [projectKey, binding] of Object.entries(input.bindings)) {
+      if (
+        binding.environmentId === delegatedFrom.environmentId &&
+        binding.threadId === delegatedFrom.threadId &&
+        input.projectGroups.some((group) => group.projectKey === projectKey)
+      ) {
+        matchedProjectKey = projectKey;
+        break;
+      }
+    }
+  }
+  const boundMatch =
+    matchedProjectKey !== null &&
+    input.bindings?.[matchedProjectKey]?.environmentId === delegatedFrom.environmentId &&
+    input.bindings[matchedProjectKey]?.threadId === delegatedFrom.threadId;
+  const isCoordinator = isCoordinatorThreadTitle(title) || boundMatch;
+  return {
+    environmentId: delegatedFrom.environmentId,
+    threadId: delegatedFrom.threadId,
+    title,
+    environmentLabel,
+    hubProjectKey: matchedProjectKey,
+    isCoordinator,
+  };
+}
+
+function subagentSortTimestamp(subagent: OrchestrationV2Subagent): string {
+  return (
+    extractRawShellTimestamp(subagent.completedAt) ??
+    extractRawShellTimestamp(subagent.startedAt) ??
+    ""
+  );
+}
+
+function isPreferredSubagentRecord(
+  candidate: OrchestrationV2Subagent,
+  existing: OrchestrationV2Subagent,
+  reopenedIds: ReadonlySet<NodeId> | undefined,
+): boolean {
+  const candidateActive =
+    isOrchestrationV2WorkActive(candidate.status) || reopenedIds?.has(candidate.id) === true;
+  const existingActive =
+    isOrchestrationV2WorkActive(existing.status) || reopenedIds?.has(existing.id) === true;
+  if (candidateActive !== existingActive) return candidateActive;
+  return subagentSortTimestamp(candidate) >= subagentSortTimestamp(existing);
 }
 
 const COLUMN_SORT_PRIORITY: Record<WorkerKanbanColumn, number> = {
@@ -375,12 +526,18 @@ export function deriveProjectWorkerCards(input: {
   readonly descendantSubagents: ReadonlyArray<OrchestrationV2ThreadShell>;
   readonly projectThreads: ReadonlyArray<EnvironmentThreadShell>;
   readonly allThreadShellByKey: ReadonlyMap<string, EnvironmentThreadShell>;
+  readonly hostEnvironmentId?: EnvironmentId | null | undefined;
+  readonly ownEnvironmentsById?: ReadonlyMap<EnvironmentId, WorkerEnvironmentMeta> | undefined;
+  readonly linkedEnvironmentLabels?: ReadonlyMap<EnvironmentId, string> | undefined;
+  readonly reopenedRemoteTaskIds?: ReadonlySet<NodeId> | undefined;
 }): ReadonlyArray<CoordinatorWorkerCardModel> {
   const { coordinatorThread, coordinatorProjection } = input;
+  const hostEnvironmentId = input.hostEnvironmentId ?? coordinatorThread?.environmentId ?? null;
   const coordinatorKey = coordinatorThread
     ? scopedThreadKey(scopeThreadRef(coordinatorThread.environmentId, coordinatorThread.id))
     : null;
   const cardsById = new Map<string, CoordinatorWorkerCardModel>();
+  const selectedSubagentByCardId = new Map<string, OrchestrationV2Subagent>();
   const delegatedThreadKeys = new Set<string>();
 
   if (coordinatorThread !== null) {
@@ -394,14 +551,39 @@ export function deriveProjectWorkerCards(input: {
       const childShell = targetKey ? (input.allThreadShellByKey.get(targetKey) ?? null) : null;
       if (targetKey) delegatedThreadKeys.add(targetKey);
 
-      const shellActive = childShell
+      const cardId = targetKey ?? `subagent:${subagent.id}`;
+      const existingSubagent = selectedSubagentByCardId.get(cardId);
+      if (
+        existingSubagent !== undefined &&
+        !isPreferredSubagentRecord(subagent, existingSubagent, input.reopenedRemoteTaskIds)
+      ) {
+        continue;
+      }
+
+      const remoteState = resolveWorkerRemoteState({
+        workerEnvironmentId: targetEnvId,
+        hostEnvironmentId,
+        ownEnvironmentsById: input.ownEnvironmentsById,
+        linkedEnvironmentLabels: input.linkedEnvironmentLabels,
+        fallbackLabel: subagent.remoteChild?.label ?? null,
+        childShell,
+      });
+      const isReopened = input.reopenedRemoteTaskIds?.has(subagent.id) === true;
+      const shellLive =
+        childShell !== null &&
+        (!remoteState.isRemote || remoteState.connectionState === "connected");
+      const shellActive = shellLive
         ? threadRuntimeIsActive(childShell.runtime) || childShell.remoteWorking === true
         : false;
-      const active = shellActive || isOrchestrationV2WorkActive(subagent.status);
-      const status = shellActive
-        ? (childShell?.runtime?.status ?? subagent.status)
-        : (childShell?.latestRun?.status ?? subagent.status);
-      const attentionKind = resolveShellAttention(childShell);
+      const active = shellActive || isReopened || isOrchestrationV2WorkActive(subagent.status);
+      const status = isReopened
+        ? "running"
+        : shellActive
+          ? (childShell?.runtime?.status ?? subagent.status)
+          : shellLive
+            ? (childShell?.latestRun?.status ?? subagent.status)
+            : subagent.status;
+      const attentionKind = shellLive ? resolveShellAttention(childShell) : null;
       const column = classifyWorkerKanbanColumn({ status, active, attentionKind });
       const title =
         childShell?.title.trim() ||
@@ -410,20 +592,23 @@ export function deriveProjectWorkerCards(input: {
         subagent.prompt.trim().split("\n")[0]?.slice(0, 72) ||
         m(msg("Worker"));
       const summary = cleanSnippet(
-        subagentDetailPreview(subagent) ??
+        (shellLive && active && childShell?.source.latestVisibleMessage?.role === "assistant"
+          ? childShell.source.latestVisibleMessage.text
+          : null) ??
+          subagentDetailPreview(subagent) ??
           (childShell?.source.latestVisibleMessage?.role === "assistant"
             ? childShell.source.latestVisibleMessage.text
             : null) ??
           childShell?.runtime?.lastError,
       );
-      const cardId = targetKey ?? `subagent:${subagent.id}`;
-      const existing = cardsById.get(cardId);
       const updatedAt =
-        childShell?.updatedAt ??
+        (shellLive ? childShell?.updatedAt : null) ??
         extractRawShellTimestamp(subagent.completedAt) ??
-        extractRawShellTimestamp(subagent.startedAt);
-      if (existing && (existing.updatedAt ?? "") > (updatedAt ?? "")) continue;
+        extractRawShellTimestamp(subagent.startedAt) ??
+        childShell?.updatedAt ??
+        null;
 
+      selectedSubagentByCardId.set(cardId, subagent);
       cardsById.set(cardId, {
         id: cardId,
         threadRef: targetRef,
@@ -432,6 +617,10 @@ export function deriveProjectWorkerCards(input: {
         attentionKind,
         active,
         isDelegatedByCoordinator: true,
+        isRemote: remoteState.isRemote,
+        remoteEnvironmentLabel: remoteState.label,
+        remoteConnectionState: remoteState.connectionState,
+        delegatedFrom: childShell?.delegatedFrom ?? null,
         providerInstanceId:
           childShell?.modelSelection.instanceId ?? subagent.providerInstanceId ?? null,
         modelSlug: childShell?.modelSelection.model ?? subagent.model ?? null,
@@ -440,13 +629,22 @@ export function deriveProjectWorkerCards(input: {
         summary,
         updatedAt,
         startedAt:
-          childShell?.runtime?.activityStartedAt ??
+          (shellLive
+            ? (childShell?.runtime?.activityStartedAt ?? childShell?.latestRun?.startedAt)
+            : null) ??
+          extractRawShellTimestamp(subagent.startedAt) ??
           childShell?.latestRun?.startedAt ??
-          extractRawShellTimestamp(subagent.startedAt),
-        completedAt:
-          childShell?.latestRun?.completedAt ?? extractRawShellTimestamp(subagent.completedAt),
+          null,
+        completedAt: isReopened
+          ? null
+          : ((shellLive ? childShell?.latestRun?.completedAt : null) ??
+            extractRawShellTimestamp(subagent.completedAt) ??
+            childShell?.latestRun?.completedAt ??
+            null),
         status,
-        hasDiffTarget: targetRef !== null,
+        hasDiffTarget:
+          targetRef !== null &&
+          (!remoteState.isRemote || remoteState.connectionState === "connected"),
         pullRequestCount: childShell?.pullRequests.length ?? 0,
         childShell,
         subagent,
@@ -470,6 +668,10 @@ export function deriveProjectWorkerCards(input: {
         attentionKind,
         active,
         isDelegatedByCoordinator: true,
+        isRemote: false,
+        remoteEnvironmentLabel: null,
+        remoteConnectionState: null,
+        delegatedFrom: shell?.delegatedFrom ?? rawShell.delegatedFrom ?? null,
         providerInstanceId: rawShell.modelSelection.instanceId,
         modelSlug: rawShell.modelSelection.model,
         branch: rawShell.branch,
@@ -492,6 +694,64 @@ export function deriveProjectWorkerCards(input: {
         subagent: null,
       });
     }
+
+    // Remote workers delegated by this Coordinator may live under a different project on the remote
+    // machine. Match already-synced shells by `delegatedFrom` without pushing extra thread lists.
+    for (const [key, thread] of input.allThreadShellByKey) {
+      if (thread.deletedAt !== null || thread.archivedAt !== null) continue;
+      if (key === coordinatorKey || cardsById.has(key)) continue;
+      if (
+        thread.delegatedFrom?.environmentId !== coordinatorThread.environmentId ||
+        thread.delegatedFrom.threadId !== coordinatorThread.id
+      ) {
+        continue;
+      }
+      delegatedThreadKeys.add(key);
+      const ref = scopeThreadRef(thread.environmentId, thread.id);
+      const remoteState = resolveWorkerRemoteState({
+        workerEnvironmentId: thread.environmentId,
+        hostEnvironmentId,
+        ownEnvironmentsById: input.ownEnvironmentsById,
+        linkedEnvironmentLabels: input.linkedEnvironmentLabels,
+        childShell: thread,
+      });
+      const shellLive = !remoteState.isRemote || remoteState.connectionState === "connected";
+      const active = shellLive
+        ? threadRuntimeIsActive(thread.runtime) || thread.remoteWorking === true
+        : false;
+      const status = thread.runtime?.status ?? thread.latestRun?.status ?? "idle";
+      const attentionKind = shellLive ? resolveShellAttention(thread) : null;
+      cardsById.set(key, {
+        id: key,
+        threadRef: ref,
+        title: thread.title.trim() || m(msg("Worker")),
+        column: classifyWorkerKanbanColumn({ status, active, attentionKind }),
+        attentionKind,
+        active,
+        isDelegatedByCoordinator: true,
+        isRemote: remoteState.isRemote,
+        remoteEnvironmentLabel: remoteState.label,
+        remoteConnectionState: remoteState.connectionState,
+        delegatedFrom: thread.delegatedFrom ?? null,
+        providerInstanceId: thread.modelSelection.instanceId,
+        modelSlug: thread.modelSelection.model,
+        branch: thread.branch,
+        worktreePath: thread.worktreePath,
+        summary: cleanSnippet(
+          (thread.source.latestVisibleMessage?.role === "assistant"
+            ? thread.source.latestVisibleMessage.text
+            : null) ?? thread.runtime?.lastError,
+        ),
+        updatedAt: thread.updatedAt,
+        startedAt: thread.runtime?.activityStartedAt ?? thread.latestRun?.startedAt ?? null,
+        completedAt: thread.latestRun?.completedAt ?? null,
+        status,
+        hasDiffTarget: shellLive,
+        pullRequestCount: thread.pullRequests.length,
+        childShell: thread,
+        subagent: null,
+      });
+    }
   }
 
   for (const thread of input.projectThreads) {
@@ -502,16 +762,25 @@ export function deriveProjectWorkerCards(input: {
 
     const isDelegated =
       coordinatorThread !== null &&
-      thread.environmentId === coordinatorThread.environmentId &&
-      isDescendantOfCoordinator(thread, coordinatorThread.id);
+      isDescendantOfCoordinator(thread, coordinatorThread.environmentId, coordinatorThread.id);
     if (isDelegated) delegatedThreadKeys.add(key);
     if (input.scope === "coordinator" && !isDelegated && !delegatedThreadKeys.has(key)) {
       continue;
     }
 
-    const active = threadRuntimeIsActive(thread.runtime) || thread.remoteWorking === true;
+    const remoteState = resolveWorkerRemoteState({
+      workerEnvironmentId: thread.environmentId,
+      hostEnvironmentId,
+      ownEnvironmentsById: input.ownEnvironmentsById,
+      linkedEnvironmentLabels: input.linkedEnvironmentLabels,
+      childShell: thread,
+    });
+    const shellLive = !remoteState.isRemote || remoteState.connectionState === "connected";
+    const active = shellLive
+      ? threadRuntimeIsActive(thread.runtime) || thread.remoteWorking === true
+      : false;
     const status = thread.runtime?.status ?? thread.latestRun?.status ?? "idle";
-    const attentionKind = resolveShellAttention(thread);
+    const attentionKind = shellLive ? resolveShellAttention(thread) : null;
     cardsById.set(key, {
       id: key,
       threadRef: ref,
@@ -520,6 +789,10 @@ export function deriveProjectWorkerCards(input: {
       attentionKind,
       active,
       isDelegatedByCoordinator: isDelegated || delegatedThreadKeys.has(key),
+      isRemote: remoteState.isRemote,
+      remoteEnvironmentLabel: remoteState.label,
+      remoteConnectionState: remoteState.connectionState,
+      delegatedFrom: thread.delegatedFrom ?? null,
       providerInstanceId: thread.modelSelection.instanceId,
       modelSlug: thread.modelSelection.model,
       branch: thread.branch,
@@ -533,7 +806,7 @@ export function deriveProjectWorkerCards(input: {
       startedAt: thread.runtime?.activityStartedAt ?? thread.latestRun?.startedAt ?? null,
       completedAt: thread.latestRun?.completedAt ?? null,
       status,
-      hasDiffTarget: true,
+      hasDiffTarget: shellLive,
       pullRequestCount: thread.pullRequests.length,
       childShell: thread,
       subagent: null,

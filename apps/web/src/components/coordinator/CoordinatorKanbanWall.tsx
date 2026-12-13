@@ -2,12 +2,14 @@ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { deriveWorkspaceMutationId } from "@t3tools/client-runtime/state/threads";
 import type {
   EnvironmentId,
+  OrchestrationV2DelegatedFrom,
   ProjectContextSnapshot,
   ProjectId,
   ProjectLibraryItem,
   ScopedThreadRef,
   ThreadId,
 } from "@t3tools/contracts";
+import { Link } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import {
   ArrowLeftIcon,
@@ -16,19 +18,34 @@ import {
   BookTextIcon,
   BotIcon,
   ChevronDownIcon,
+  CornerLeftUpIcon,
   FileDiffIcon,
   MessageSquareIcon,
   PanelRightCloseIcon,
+  ServerIcon,
+  WifiOffIcon,
 } from "lucide-react";
 import { lazy, Suspense, useState } from "react";
 
+import { ComposerHandleContext } from "~/composerHandleContext";
 import { useWorkspaceRevision } from "~/hooks/useWorkspaceRevision";
 import type { SideChatParentPanel } from "~/lib/sideChatPane";
 import { cn } from "~/lib/utils";
+import { linkedThreadSurface } from "~/linkedThreadSurface";
 import type { ProviderInstanceEntry } from "~/providerInstances";
-import { useQuietThreadProjection, useThreadCheckpointSummaries } from "~/state/entities";
+import {
+  useQuietThreadProjection,
+  useQuietThreadShell,
+  useThreadCheckpointSummaries,
+} from "~/state/entities";
+import { useEnvironmentShellHasSnapshot } from "~/state/shell";
+import { useThreadPopout } from "~/threadPopoutStore";
+import ChatView from "../ChatView";
+import { PoppedOutThreadState } from "../ThreadPopoutHost";
+import { BackgroundThreadContext } from "../chat/backgroundThread";
+import { LinkedThreadPane } from "../chat/LinkedThreadPane";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
-import SideThreadPane from "../chat/SideThreadPane";
+import SideThreadPane, { SubagentPaneHeader } from "../chat/SideThreadPane";
 import { Button } from "../ui/button";
 import { ScrollArea } from "../ui/scroll-area";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -37,6 +54,8 @@ import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import {
   groupWorkerCardsByColumn,
   type CoordinatorWorkerCardModel,
+  type RemoteCoordinatorDestination,
+  type WorkerEnvironmentMeta,
   type WorkerKanbanColumn,
 } from "./coordinatorHub.logic";
 import type { CoordinatorBoardScope } from "./coordinatorHubStore";
@@ -45,6 +64,7 @@ import { ProjectContextPanel } from "./ProjectContextPanel";
 import { ProjectLibraryPanel, type LibraryEnvironmentOption } from "./ProjectLibraryPanel";
 
 const DiffPanel = lazy(() => import("../DiffPanel"));
+const NO_OP_RUN_SHELL = () => {};
 
 export type CoordinatorRightPaneMode =
   | { readonly kind: "board" }
@@ -127,6 +147,104 @@ function WorkerProviderGlyph(props: { readonly entry: ProviderInstanceEntry | un
   );
 }
 
+function ConnectedWorkerThreadPane(props: {
+  readonly workerRef: ScopedThreadRef;
+  readonly title: string;
+  readonly environmentLabel: string | null;
+  readonly onBackToBoard: () => void;
+  readonly onOpenDiff: () => void;
+  readonly onOpenInMainView: () => void;
+}) {
+  const gt = useGT();
+  const shell = useQuietThreadShell(props.workerRef);
+  const snapshotLoaded = useEnvironmentShellHasSnapshot(props.workerRef.environmentId);
+  const poppedOut = useThreadPopout(props.workerRef) !== undefined;
+  const workerPanel: SideChatParentPanel = {
+    hostRef: props.workerRef,
+    openToolDiff: props.onOpenDiff,
+    runShellCommand: NO_OP_RUN_SHELL,
+  };
+  const resolvedTitle = shell?.title.trim() || props.title;
+
+  return (
+    <div
+      data-side-chat-pane={props.workerRef.threadId}
+      data-testid="remote-worker-thread-pane"
+      className="flex min-h-0 flex-1 flex-col"
+    >
+      <SubagentPaneHeader
+        title={resolvedTitle}
+        onBackToSubagents={props.onBackToBoard}
+        onOpenInMainView={props.onOpenInMainView}
+        onClose={props.onBackToBoard}
+        trailing={
+          props.environmentLabel ? (
+            <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-info/10 px-1.5 py-0.5 text-3xs font-medium text-info-foreground">
+              <ServerIcon aria-hidden className="size-2.5 shrink-0" />
+              <span className="max-w-28 truncate">{props.environmentLabel}</span>
+            </span>
+          ) : null
+        }
+      />
+      {poppedOut ? (
+        <PoppedOutThreadState threadRef={props.workerRef} />
+      ) : shell === null ? (
+        <p className="p-4 text-xs text-muted-foreground" role="status">
+          {snapshotLoaded ? gt`This thread is no longer available.` : gt`Loading the thread…`}
+        </p>
+      ) : (
+        <BackgroundThreadContext value>
+          <ComposerHandleContext value={null}>
+            <ChatView
+              environmentId={props.workerRef.environmentId}
+              threadId={props.workerRef.threadId}
+              routeKind="server"
+              embedded={workerPanel}
+            />
+          </ComposerHandleContext>
+        </BackgroundThreadContext>
+      )}
+    </div>
+  );
+}
+
+function RemoteCoordinatorNoticeBar(props: {
+  readonly destination: RemoteCoordinatorDestination;
+  readonly onJump: () => void;
+}) {
+  return (
+    <div
+      data-testid="remote-coordinator-notice"
+      className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-info/25 bg-info/8 px-3 py-2 text-xs text-foreground"
+    >
+      <span className="inline-flex min-w-0 flex-1 items-center gap-1.5 text-2xs leading-snug">
+        <CornerLeftUpIcon aria-hidden className="size-3.5 shrink-0 text-info-foreground" />
+        <span className="min-w-0 truncate">
+          {props.destination.isCoordinator ? (
+            <T>
+              Coordinator runs on{" "}
+              <strong className="font-medium">
+                <Var>{props.destination.environmentLabel}</Var>
+              </strong>
+            </T>
+          ) : (
+            <T>
+              Dispatched from{" "}
+              <strong className="font-medium">
+                <Var>{props.destination.environmentLabel}</Var>
+              </strong>
+            </T>
+          )}
+        </span>
+      </span>
+      <Button size="micro" variant="outline" onClick={props.onJump}>
+        <ArrowUpRightIcon aria-hidden />
+        {props.destination.isCoordinator ? <T>Open Coordinator</T> : <T>Open parent</T>}
+      </Button>
+    </div>
+  );
+}
+
 export interface CoordinatorKanbanWallProps {
   readonly electron: boolean;
   readonly mode: CoordinatorRightPaneMode;
@@ -139,6 +257,9 @@ export interface CoordinatorKanbanWallProps {
     string,
     ReadonlyMap<string, ProviderInstanceEntry>
   >;
+  readonly ownEnvironmentsById: ReadonlyMap<EnvironmentId, WorkerEnvironmentMeta>;
+  readonly linkedEnvironmentLabels: ReadonlyMap<EnvironmentId, string>;
+  readonly operableEnvironmentIds: ReadonlySet<EnvironmentId>;
   readonly stoppingCardId: string | null;
   readonly canOperate: boolean;
   readonly parentPanel: SideChatParentPanel | null;
@@ -156,6 +277,15 @@ export interface CoordinatorKanbanWallProps {
   readonly onCollapse: () => void;
   readonly onOpenMainView: (threadRef: ScopedThreadRef) => void;
   readonly onStopWorker: (card: CoordinatorWorkerCardModel) => void;
+  readonly resolveRemoteCoordinator?: (input: {
+    readonly workerRef: ScopedThreadRef;
+    readonly delegatedFrom: OrchestrationV2DelegatedFrom | null;
+    readonly fallbackLabel?: string | null;
+  }) => RemoteCoordinatorDestination | null;
+  readonly onJumpToRemoteCoordinator?: (
+    destination: RemoteCoordinatorDestination,
+    viaEnvironmentId: EnvironmentId,
+  ) => void;
 }
 
 export function CoordinatorKanbanWall(props: CoordinatorKanbanWallProps) {
@@ -170,16 +300,54 @@ export function CoordinatorKanbanWall(props: CoordinatorKanbanWallProps) {
   const grouped = groupWorkerCardsByColumn(cards);
   const effectiveFocusedColumn =
     focusedColumn !== null && grouped[focusedColumn].length > 0 ? focusedColumn : null;
-  const diffableCards = cards.filter(
+  const inspectableCards = cards.filter(
     (card): card is CoordinatorWorkerCardModel & { readonly threadRef: ScopedThreadRef } =>
       card.threadRef !== null,
   );
-  const activeWorkerKey =
-    mode.kind === "diff" || mode.kind === "thread" ? scopedThreadKey(mode.workerRef) : null;
+  const diffableCards = inspectableCards.filter((card) => card.hasDiffTarget);
+  const activeWorkerRef = mode.kind === "diff" || mode.kind === "thread" ? mode.workerRef : null;
+  const activeWorkerKey = activeWorkerRef ? scopedThreadKey(activeWorkerRef) : null;
   const activeCard =
     activeWorkerKey === null
       ? null
-      : (diffableCards.find((card) => scopedThreadKey(card.threadRef) === activeWorkerKey) ?? null);
+      : (inspectableCards.find((card) => scopedThreadKey(card.threadRef) === activeWorkerKey) ??
+        null);
+  const activeWorkerShell = useQuietThreadShell(activeWorkerRef);
+  const activeWorkerOwnEnv = activeWorkerRef
+    ? props.ownEnvironmentsById.get(activeWorkerRef.environmentId)
+    : undefined;
+  const activeWorkerConnected = activeWorkerOwnEnv?.connected === true;
+  const activeWorkerLinkedLabel = activeWorkerRef
+    ? props.linkedEnvironmentLabels.get(activeWorkerRef.environmentId)
+    : undefined;
+  const activeWorkerIsRemote =
+    activeWorkerRef !== null &&
+    coordinatorRef !== null &&
+    activeWorkerRef.environmentId !== coordinatorRef.environmentId;
+  const activeWorkerEnvLabel =
+    activeWorkerRef === null
+      ? null
+      : (activeWorkerOwnEnv?.label ??
+        activeWorkerLinkedLabel ??
+        activeCard?.remoteEnvironmentLabel ??
+        null);
+  const activeWorkerCanDiff =
+    activeWorkerRef !== null && (activeCard ? activeCard.hasDiffTarget : activeWorkerConnected);
+  const activeWorkerDelegatedFrom =
+    activeWorkerShell?.delegatedFrom ?? activeCard?.delegatedFrom ?? null;
+  const activeWorkerRemoteCoordinator =
+    activeWorkerRef !== null && props.resolveRemoteCoordinator
+      ? props.resolveRemoteCoordinator({
+          workerRef: activeWorkerRef,
+          delegatedFrom: activeWorkerDelegatedFrom,
+          fallbackLabel: activeWorkerShell?.linkOrigin?.label ?? null,
+        })
+      : null;
+  const showRemoteCoordinatorNotice =
+    activeWorkerRemoteCoordinator !== null &&
+    (coordinatorRef === null ||
+      coordinatorRef.environmentId !== activeWorkerRemoteCoordinator.environmentId ||
+      coordinatorRef.threadId !== activeWorkerRemoteCoordinator.threadId);
 
   const toggleColumn = (column: WorkerKanbanColumn) => {
     setCollapsedColumns((current) => {
@@ -250,14 +418,33 @@ export function CoordinatorKanbanWall(props: CoordinatorKanbanWallProps) {
                 <ArrowLeftIcon aria-hidden />
                 <T>Desks</T>
               </Button>
-              <Button
-                size="xs"
-                variant="outline"
-                onClick={() => props.onModeChange({ kind: "diff", workerRef: mode.workerRef })}
-              >
-                <FileDiffIcon aria-hidden />
-                <T>Diff</T>
-              </Button>
+              {activeWorkerCanDiff ? (
+                <Button
+                  size="xs"
+                  variant="outline"
+                  onClick={() => props.onModeChange({ kind: "diff", workerRef: mode.workerRef })}
+                >
+                  <FileDiffIcon aria-hidden />
+                  <T>Diff</T>
+                </Button>
+              ) : null}
+              {activeWorkerIsRemote && activeWorkerEnvLabel ? (
+                <span
+                  className={cn(
+                    "inline-flex min-w-0 items-center gap-1 rounded-full px-2 py-0.5 text-3xs font-medium",
+                    activeWorkerConnected || activeWorkerLinkedLabel !== undefined
+                      ? "bg-info/10 text-info-foreground"
+                      : "bg-muted text-muted-foreground",
+                  )}
+                >
+                  {activeWorkerConnected || activeWorkerLinkedLabel !== undefined ? (
+                    <ServerIcon aria-hidden className="size-2.5 shrink-0" />
+                  ) : (
+                    <WifiOffIcon aria-hidden className="size-2.5 shrink-0" />
+                  )}
+                  <span className="max-w-28 truncate">{activeWorkerEnvLabel}</span>
+                </span>
+              ) : null}
             </>
           ) : (
             <ToggleGroup
@@ -488,25 +675,44 @@ export function CoordinatorKanbanWall(props: CoordinatorKanbanWallProps) {
                       </button>
                       {collapsed ? null : (
                         <div className="flex flex-col gap-2">
-                          {columnCards.map((card) => (
-                            <CoordinatorWorkerCard
-                              key={card.id}
-                              card={card}
-                              providerEntry={resolveProviderEntry(card)}
-                              selected={
-                                card.threadRef !== null &&
-                                activeWorkerKey === scopedThreadKey(card.threadRef)
-                              }
-                              stopping={props.stoppingCardId === card.id}
-                              canOperate={props.canOperate}
-                              onInspectDiff={handleOpenDiffForCard}
-                              onInspectThread={handleOpenThreadForCard}
-                              onOpenMainView={(target) => {
-                                if (target.threadRef) props.onOpenMainView(target.threadRef);
-                              }}
-                              onStop={props.onStopWorker}
-                            />
-                          ))}
+                          {columnCards.map((card) => {
+                            const cardRemoteOrigin =
+                              !card.isRemote &&
+                              !card.isDelegatedByCoordinator &&
+                              card.threadRef !== null &&
+                              card.delegatedFrom !== null &&
+                              props.resolveRemoteCoordinator
+                                ? props.resolveRemoteCoordinator({
+                                    workerRef: card.threadRef,
+                                    delegatedFrom: card.delegatedFrom,
+                                    fallbackLabel: card.childShell?.linkOrigin?.label ?? null,
+                                  })
+                                : null;
+                            const cardCanOperate =
+                              card.threadRef !== null &&
+                              props.operableEnvironmentIds.has(card.threadRef.environmentId) &&
+                              (!card.isRemote || card.remoteConnectionState === "connected");
+                            return (
+                              <CoordinatorWorkerCard
+                                key={card.id}
+                                card={card}
+                                providerEntry={resolveProviderEntry(card)}
+                                selected={
+                                  card.threadRef !== null &&
+                                  activeWorkerKey === scopedThreadKey(card.threadRef)
+                                }
+                                stopping={props.stoppingCardId === card.id}
+                                canOperate={cardCanOperate}
+                                remoteOriginLabel={cardRemoteOrigin?.environmentLabel ?? null}
+                                onInspectDiff={handleOpenDiffForCard}
+                                onInspectThread={handleOpenThreadForCard}
+                                onOpenMainView={(target) => {
+                                  if (target.threadRef) props.onOpenMainView(target.threadRef);
+                                }}
+                                onStop={props.onStopWorker}
+                              />
+                            );
+                          })}
                         </div>
                       )}
                     </section>
@@ -602,6 +808,19 @@ export function CoordinatorKanbanWall(props: CoordinatorKanbanWallProps) {
         />
       ) : (
         <div className="flex min-h-0 flex-1 flex-col bg-background">
+          {showRemoteCoordinatorNotice &&
+          activeWorkerRemoteCoordinator !== null &&
+          props.onJumpToRemoteCoordinator ? (
+            <RemoteCoordinatorNoticeBar
+              destination={activeWorkerRemoteCoordinator}
+              onJump={() =>
+                props.onJumpToRemoteCoordinator?.(
+                  activeWorkerRemoteCoordinator,
+                  mode.workerRef.environmentId,
+                )
+              }
+            />
+          ) : null}
           {coordinatorRef !== null &&
           coordinatorRef.environmentId === mode.workerRef.environmentId &&
           props.parentPanel !== null ? (
@@ -618,19 +837,86 @@ export function CoordinatorKanbanWall(props: CoordinatorKanbanWallProps) {
               onBackToSubagents={() => props.onModeChange({ kind: "board" })}
               onOpenInMainView={() => props.onOpenMainView(mode.workerRef)}
             />
+          ) : activeWorkerConnected ? (
+            <ConnectedWorkerThreadPane
+              key={scopedThreadKey(mode.workerRef)}
+              workerRef={mode.workerRef}
+              title={activeCard?.title ?? gt`Worker`}
+              environmentLabel={activeWorkerIsRemote ? activeWorkerEnvLabel : null}
+              onBackToBoard={() => props.onModeChange({ kind: "board" })}
+              onOpenDiff={() => props.onModeChange({ kind: "diff", workerRef: mode.workerRef })}
+              onOpenInMainView={() => props.onOpenMainView(mode.workerRef)}
+            />
+          ) : coordinatorRef !== null && activeWorkerLinkedLabel !== undefined ? (
+            <LinkedThreadPane
+              key={`linked:${scopedThreadKey(mode.workerRef)}`}
+              panelRef={coordinatorRef}
+              surface={linkedThreadSurface({
+                viaEnvironmentId: coordinatorRef.environmentId,
+                environmentId: mode.workerRef.environmentId,
+                threadId: mode.workerRef.threadId,
+                label: activeWorkerEnvLabel ?? activeWorkerLinkedLabel,
+                title: activeCard?.title ?? null,
+              })}
+              visible
+              onBackToSubagents={() => props.onModeChange({ kind: "board" })}
+              onOpenInMainView={() => props.onOpenMainView(mode.workerRef)}
+              onClose={() => props.onModeChange({ kind: "board" })}
+            />
           ) : (
-            <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
-              <p className="max-w-xs text-xs leading-relaxed text-muted-foreground">
-                <T>Start or select a Coordinator thread first, or open this worker directly.</T>
-              </p>
-              <Button
-                size="xs"
-                variant="outline"
-                onClick={() => props.onOpenMainView(mode.workerRef)}
-              >
-                <ArrowUpRightIcon aria-hidden />
-                <T>Open in main view</T>
-              </Button>
+            <div
+              data-testid="remote-worker-offline-pane"
+              className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center"
+            >
+              <span className="flex size-10 items-center justify-center rounded-full border border-border/70 bg-muted/60 text-muted-foreground">
+                <WifiOffIcon aria-hidden className="size-4" />
+              </span>
+              <div className="flex max-w-xs flex-col gap-1">
+                <p className="text-xs font-medium text-foreground">
+                  {activeWorkerEnvLabel ? (
+                    <T>
+                      <Var>{activeWorkerEnvLabel}</Var> is offline
+                    </T>
+                  ) : (
+                    <T>Remote environment is offline</T>
+                  )}
+                </p>
+                <p className="text-2xs leading-relaxed text-muted-foreground">
+                  <T>
+                    This worker stays listed here while its environment is unreachable. Reconnect to
+                    inspect live messages or Diff.
+                  </T>
+                </p>
+              </div>
+              {activeCard?.summary ? (
+                <p className="max-w-xs rounded-lg border border-border/60 bg-card/70 px-3 py-2 text-left text-2xs leading-relaxed text-muted-foreground">
+                  {activeCard.summary}
+                </p>
+              ) : null}
+              <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                <Button
+                  size="xs"
+                  variant="outline"
+                  onClick={() => props.onModeChange({ kind: "board" })}
+                >
+                  <ArrowLeftIcon aria-hidden />
+                  <T>Back to Desks</T>
+                </Button>
+                {activeWorkerOwnEnv !== undefined ? (
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    onClick={() => props.onOpenMainView(mode.workerRef)}
+                  >
+                    <ArrowUpRightIcon aria-hidden />
+                    <T>Open in main view</T>
+                  </Button>
+                ) : (
+                  <Button render={<Link to="/settings/connections" />} size="xs" variant="outline">
+                    <T>Connections</T>
+                  </Button>
+                )}
+              </div>
             </div>
           )}
         </div>

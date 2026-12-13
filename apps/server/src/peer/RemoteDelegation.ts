@@ -564,6 +564,7 @@ const make = Effect.gen(function* () {
             environmentId: hereId,
             threadId: parent.thread.id,
             title: parent.thread.title,
+            projectId: parent.thread.projectId,
           },
         });
       const isDefaultModelLaunchFailure = (error: OrchestratorMcpFailure) =>

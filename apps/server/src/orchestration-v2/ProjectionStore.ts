@@ -12103,6 +12103,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         readonly delegated_from_environment_id: string | null;
         readonly delegated_from_thread_id: string | null;
         readonly delegated_from_title: string | null;
+        readonly delegated_from_project_id: string | null;
         readonly settled_override: string | null;
         readonly settled_at: string | null;
         readonly snoozed_until: string | null;
@@ -12120,6 +12121,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           json_extract(t.payload_json, '$.delegatedFrom.environmentId') AS delegated_from_environment_id,
           json_extract(t.payload_json, '$.delegatedFrom.threadId') AS delegated_from_thread_id,
           json_extract(t.payload_json, '$.delegatedFrom.title') AS delegated_from_title,
+          json_extract(t.payload_json, '$.delegatedFrom.projectId') AS delegated_from_project_id,
           json_extract(t.payload_json, '$.settledOverride') AS settled_override,
           json_extract(t.payload_json, '$.settledAt') AS settled_at,
           json_extract(t.payload_json, '$.snoozedUntil') AS snoozed_until
@@ -12142,6 +12144,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 environmentId: EnvironmentId.make(row.delegated_from_environment_id),
                 threadId: ThreadId.make(row.delegated_from_thread_id),
                 title: row.delegated_from_title ?? "",
+                ...(row.delegated_from_project_id === null
+                  ? {}
+                  : { projectId: ProjectId.make(row.delegated_from_project_id) }),
               },
             }),
         settledOverride:

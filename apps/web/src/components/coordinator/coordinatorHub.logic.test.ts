@@ -1,11 +1,15 @@
 import {
   EnvironmentId,
+  NodeId,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  RunId,
   ThreadId,
+  type OrchestrationV2Subagent,
 } from "@t3tools/contracts";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import type { EnvironmentThreadShell, ThreadStructure } from "@t3tools/client-runtime/state/models";
+import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { ProviderInstanceEntry } from "../../providerInstances";
@@ -19,6 +23,7 @@ import {
   isCoordinatorProviderEntry,
   isHardReadOnlyCoordinatorProvider,
   resolveCoordinatorProviderCandidate,
+  resolveDelegatedCoordinatorDestination,
   resolveProjectCoordinatorThread,
   sidebarCoordinators,
   stripCoordinatorTitlePrefix,
@@ -402,5 +407,207 @@ describe("coordinatorHub.logic", () => {
     const grouped = groupWorkerCardsByColumn(projectAll);
     expect(grouped.needs_attention).toHaveLength(1);
     expect(grouped.completed).toHaveLength(1);
+  });
+
+  it("attributes cross-project remote workers to their Coordinator across connected, linked, and offline states", () => {
+    const remoteEnv = EnvironmentId.make("env-gcp-devbox");
+    const remoteProj = ProjectId.make("proj-remote-other");
+    const coord = makeShell({ id: "t-coord", title: "[Coordinator] Demo" });
+
+    const remoteShell = makeShell({
+      id: "t-remote-1",
+      environmentId: remoteEnv,
+      projectId: remoteProj,
+      title: "Build firmware on GCP",
+      hasPendingUserInput: true,
+      delegatedFrom: {
+        environmentId: ENV,
+        threadId: coord.id,
+        projectId: PROJ,
+        title: coord.title,
+      },
+      source: {
+        latestVisibleMessage: { role: "assistant", text: "Need board revision before flashing." },
+      } as unknown as EnvironmentThreadShell["source"],
+      updatedAt: "2026-12-12T12:00:00.000Z",
+    });
+
+    const olderCompletedSubagent = {
+      id: NodeId.make("node:sub-1"),
+      threadId: coord.id,
+      runId: RunId.make("run:1"),
+      parentNodeId: NodeId.make("node:root"),
+      origin: "app_owned",
+      createdBy: "agent",
+      driver: ProviderDriverKind.make("remote"),
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      providerThreadId: null,
+      childThreadId: null,
+      remoteChild: {
+        environmentId: remoteEnv,
+        threadId: remoteShell.id,
+        label: "GCP-DevBox",
+        title: "Build firmware on GCP",
+      },
+      nativeTaskRef: null,
+      prompt: "Build firmware",
+      title: "Build firmware on GCP",
+      model: "gpt-6.3-astra",
+      status: "completed",
+      result: "First pass done.",
+      startedAt: DateTime.makeUnsafe("2026-12-12T11:00:00.000Z"),
+      completedAt: DateTime.makeUnsafe("2026-12-12T11:10:00.000Z"),
+      updatedAt: DateTime.makeUnsafe("2026-12-12T11:10:00.000Z"),
+    } as unknown as OrchestrationV2Subagent;
+
+    const runningFollowUpSubagent = {
+      ...olderCompletedSubagent,
+      id: NodeId.make("node:sub-2"),
+      status: "running",
+      result: null,
+      startedAt: DateTime.makeUnsafe("2026-12-12T11:55:00.000Z"),
+      completedAt: null,
+      updatedAt: DateTime.makeUnsafe("2026-12-12T11:55:00.000Z"),
+    } as unknown as OrchestrationV2Subagent;
+
+    const offlineEnv = EnvironmentId.make("env-offline-box");
+    const offlineSubagent = {
+      ...olderCompletedSubagent,
+      id: NodeId.make("node:sub-offline"),
+      remoteChild: {
+        environmentId: offlineEnv,
+        threadId: ThreadId.make("t-offline-worker"),
+        label: "Lab-Box",
+        title: "Run bench test",
+      },
+      title: "Run bench test",
+      status: "completed",
+      result: "Bench passed with 0 errors.",
+    } as unknown as OrchestrationV2Subagent;
+
+    const projection = {
+      subagents: [olderCompletedSubagent, runningFollowUpSubagent, offlineSubagent],
+    } as unknown as ThreadStructure;
+
+    const allMap = new Map([
+      [`${ENV}:${coord.id}`, coord],
+      [`${remoteEnv}:${remoteShell.id}`, remoteShell],
+    ]);
+
+    // Connected remote env + offline env: both show up, follow-up wins, offline stays visible.
+    const cards = deriveProjectWorkerCards({
+      scope: "coordinator",
+      coordinatorThread: coord,
+      coordinatorProjection: projection,
+      descendantSubagents: [],
+      projectThreads: [coord], // remoteShell lives in another project on remoteEnv!
+      allThreadShellByKey: allMap,
+      hostEnvironmentId: ENV,
+      ownEnvironmentsById: new Map([
+        [ENV, { label: "Laptop", connected: true }],
+        [remoteEnv, { label: "GCP-DevBox", connected: true }],
+        [offlineEnv, { label: "Lab-Box", connected: false }],
+      ]),
+      linkedEnvironmentLabels: new Map([[remoteEnv, "GCP-DevBox"]]),
+    });
+
+    expect(cards).toHaveLength(2);
+    const liveCard = cards.find((card) => card.threadRef?.threadId === remoteShell.id)!;
+    expect(liveCard.isRemote).toBe(true);
+    expect(liveCard.remoteEnvironmentLabel).toBe("GCP-DevBox");
+    expect(liveCard.remoteConnectionState).toBe("connected");
+    expect(liveCard.column).toBe("needs_attention");
+    expect(liveCard.attentionKind).toBe("user_input");
+    expect(liveCard.hasDiffTarget).toBe(true);
+    expect(liveCard.subagent?.id).toBe(runningFollowUpSubagent.id);
+    expect(liveCard.summary).toContain("Need board revision");
+
+    const offlineCard = cards.find((card) => card.remoteEnvironmentLabel === "Lab-Box")!;
+    expect(offlineCard.isRemote).toBe(true);
+    expect(offlineCard.remoteConnectionState).toBe("offline");
+    expect(offlineCard.hasDiffTarget).toBe(false);
+    expect(offlineCard.summary).toContain("Bench passed");
+
+    // Even before coordinatorProjection loads, connected remote worker matched via delegatedFrom.
+    const beforeProjection = deriveProjectWorkerCards({
+      scope: "coordinator",
+      coordinatorThread: coord,
+      coordinatorProjection: null,
+      descendantSubagents: [],
+      projectThreads: [coord],
+      allThreadShellByKey: allMap,
+      hostEnvironmentId: ENV,
+      ownEnvironmentsById: new Map([
+        [ENV, { label: "Laptop", connected: true }],
+        [remoteEnv, { label: "GCP-DevBox", connected: true }],
+      ]),
+    });
+    expect(beforeProjection).toHaveLength(1);
+    expect(beforeProjection[0]?.threadRef?.threadId).toBe(remoteShell.id);
+    expect(beforeProjection[0]?.remoteEnvironmentLabel).toBe("GCP-DevBox");
+    expect(beforeProjection[0]?.column).toBe("needs_attention");
+
+    // Peer-linked only (not directly paired in ownEnvironmentsById): state is "linked" and Diff disabled.
+    const linkedOnly = deriveProjectWorkerCards({
+      scope: "coordinator",
+      coordinatorThread: coord,
+      coordinatorProjection: { subagents: [runningFollowUpSubagent] } as unknown as ThreadStructure,
+      descendantSubagents: [],
+      projectThreads: [coord],
+      allThreadShellByKey: new Map([[`${ENV}:${coord.id}`, coord]]),
+      hostEnvironmentId: ENV,
+      ownEnvironmentsById: new Map([[ENV, { label: "Laptop", connected: true }]]),
+      linkedEnvironmentLabels: new Map([[remoteEnv, "GCP-DevBox"]]),
+    });
+    expect(linkedOnly).toHaveLength(1);
+    expect(linkedOnly[0]?.remoteConnectionState).toBe("linked");
+    expect(linkedOnly[0]?.hasDiffTarget).toBe(false);
+  });
+
+  it("resolves initiating remote Coordinator destination for remote-side jump-back", () => {
+    const remoteEnv = EnvironmentId.make("env-gcp-devbox");
+    const destination = resolveDelegatedCoordinatorDestination({
+      delegatedFrom: {
+        environmentId: ENV,
+        threadId: ThreadId.make("t-coord"),
+        projectId: PROJ,
+        title: "[Coordinator] Demo",
+      },
+      currentEnvironmentId: remoteEnv,
+      ownEnvironmentsById: new Map([[ENV, { label: "Laptop", connected: true }]]),
+      projectGroups: [
+        {
+          projectKey: "demo-key",
+          memberProjectRefs: [{ environmentId: ENV, projectId: PROJ }],
+        },
+      ],
+    });
+    expect(destination).toEqual({
+      environmentId: ENV,
+      threadId: ThreadId.make("t-coord"),
+      title: "[Coordinator] Demo",
+      environmentLabel: "Laptop",
+      hubProjectKey: "demo-key",
+      isCoordinator: true,
+    });
+
+    const nonCoordinator = resolveDelegatedCoordinatorDestination({
+      delegatedFrom: {
+        environmentId: ENV,
+        threadId: ThreadId.make("t-regular"),
+        projectId: PROJ,
+        title: "Regular thread",
+      },
+      currentEnvironmentId: remoteEnv,
+      ownEnvironmentsById: new Map([[ENV, { label: "Laptop", connected: true }]]),
+      projectGroups: [
+        {
+          projectKey: "demo-key",
+          memberProjectRefs: [{ environmentId: ENV, projectId: PROJ }],
+        },
+      ],
+    });
+    expect(nonCoordinator?.isCoordinator).toBe(false);
+    expect(nonCoordinator?.hubProjectKey).toBe("demo-key");
   });
 });

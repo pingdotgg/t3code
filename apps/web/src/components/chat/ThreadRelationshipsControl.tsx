@@ -62,10 +62,18 @@ import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { useRef, useState, type ComponentProps, type ReactNode } from "react";
 import type { MessageResolver } from "~/i18n/messages";
 
+import {
+  buildProjectGroups,
+  selectProjectGroupingSettings,
+} from "@t3tools/client-runtime/state/project-grouping";
 import { useArchivedThreadSnapshots } from "../../lib/archivedThreadsState";
+import { linkedThreadRouteParams } from "../../linkedThreadSurface";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
+import type { Project } from "../../types";
+import { useClientSettings } from "../../hooks/useSettings";
 import { useLinkedThreadOpener } from "../../state/linkedThreadView";
+import { useLinkedEnvironments } from "../../state/peerLinks";
 import {
   useProjects,
   useQuietThreadProjection,
@@ -75,7 +83,13 @@ import {
   useHiddenThreadKeys,
   useAnyEnvironmentHiding,
 } from "../../state/entities";
-import { useEnvironment, useEnvironmentProviders } from "../../state/environments";
+import {
+  useEnvironment,
+  useEnvironmentProviders,
+  usePrimaryEnvironmentId,
+} from "../../state/environments";
+import { resolveDelegatedCoordinatorDestination } from "../coordinator/coordinatorHub.logic";
+import { useCoordinatorHubStore } from "../coordinator/coordinatorHubStore";
 import { serverEnvironment } from "../../state/server";
 import {
   applyProviderInstanceSettings,
@@ -409,11 +423,13 @@ function RemoteSubagentRow(props: {
 
 /**
  * The thread on a linked environment whose agent delegated this one. It opens
- * there when this client is connected to that environment.
+ * there when this client is connected to that environment, or via reverse peer link.
  */
 function DelegatedFromRow(props: {
+  readonly currentRef: ScopedThreadRef;
   readonly delegatedFrom: OrchestrationV2DelegatedFrom;
   readonly fallbackLabel: string | undefined;
+  readonly allProjects: ReadonlyArray<Project>;
   readonly anyInstanceBadge: boolean;
 }) {
   const gt = useGT();
@@ -421,17 +437,64 @@ function DelegatedFromRow(props: {
   const router = useRouter();
   const { delegatedFrom } = props;
   const environment = useEnvironment(delegatedFrom.environmentId);
+  const connected = environment?.connection?.phase === "connected";
+  const linkedLabels = useLinkedEnvironments(
+    connected ? null : props.currentRef.environmentId,
+    delegatedFrom.environmentId,
+  );
+  const linkedLabel = linkedLabels.get(delegatedFrom.environmentId);
+  const groupingSettings = useClientSettings(selectProjectGroupingSettings);
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const coordinatorBindings = useCoordinatorHubStore((state) => state.coordinatorByProjectKey);
   const parentRef = scopeThreadRef(delegatedFrom.environmentId, delegatedFrom.threadId);
   // The title it had at delegation, until this client sees the parent itself.
   const parent = useQuietThreadShell(parentRef);
   const readParent = useAtomCommand(threadTitlesRead);
   const [opening, setOpening] = useState(false);
-  const label = environment?.label ?? props.fallbackLabel;
+  const label = environment?.label ?? linkedLabel ?? props.fallbackLabel;
   const title = parent?.title ?? delegatedFrom.title;
+  const projectGroups = buildProjectGroups({
+    projects: props.allProjects,
+    settings: groupingSettings,
+    preferredEnvironmentId: primaryEnvironmentId,
+  }).map((group) => ({
+    projectKey: group.key,
+    memberProjectRefs: group.members.map(({ project }) => ({
+      environmentId: project.environmentId,
+      projectId: project.id,
+    })),
+  }));
+  const destination = resolveDelegatedCoordinatorDestination({
+    delegatedFrom,
+    currentEnvironmentId: props.currentRef.environmentId,
+    fallbackEnvironmentLabel: label,
+    parentShell: parent,
+    ownEnvironmentsById:
+      environment === null
+        ? undefined
+        : new Map([[delegatedFrom.environmentId, { label: environment.label, connected }]]),
+    linkedEnvironmentLabels: linkedLabels,
+    projectGroups,
+    bindings: coordinatorBindings,
+  });
+  const isCoordinator = destination?.isCoordinator === true;
+  const canOpenLinked = environment === null && linkedLabel !== undefined;
+  const canOpen = environment !== null || canOpenLinked;
   // The parent may have been deleted there since delegation, and the shell can't
   // tell a deleted parent from one this client never loaded, so ask its environment.
   const openParent = async () => {
     if (opening) return;
+    if (canOpenLinked) {
+      void navigate({
+        to: "/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId",
+        params: linkedThreadRouteParams({
+          viaEnvironmentId: props.currentRef.environmentId,
+          environmentId: delegatedFrom.environmentId,
+          threadId: delegatedFrom.threadId,
+        }),
+      });
+      return;
+    }
     setOpening(true);
     const location = router.latestLocation;
     const result = await readParent({
@@ -450,11 +513,68 @@ function DelegatedFromRow(props: {
       toastManager.add({ type: "info", title: gt`The parent thread was deleted` });
       return;
     }
+    if (isCoordinator && destination?.hubProjectKey != null) {
+      useCoordinatorHubStore.getState().setProjectCoordinator(destination.hubProjectKey, parentRef);
+      void navigate({
+        to: "/coordinator/$projectKey",
+        params: { projectKey: destination.hubProjectKey },
+      });
+      return;
+    }
     void navigate({
       to: "/$environmentId/$threadId",
       params: buildThreadRouteParams(parentRef),
     });
   };
+  if (isCoordinator) {
+    const envName = label ?? delegatedFrom.environmentId;
+    return (
+      <li
+        data-testid="remote-coordinator-lineage-card"
+        className="flex flex-col gap-1.5 rounded-lg border border-info/25 bg-info/6 p-2"
+      >
+        <p className="text-2xs leading-snug text-muted-foreground">
+          <T>
+            Coordinator runs on{" "}
+            <strong className="font-medium text-foreground">
+              <Var>{envName}</Var>
+            </strong>
+          </T>
+        </p>
+        <ThreadDetailsControl
+          size="sm"
+          variant="ghost"
+          part="row"
+          aria-disabled={!canOpen || undefined}
+          onClick={() => {
+            if (!canOpen) return;
+            void openParent();
+          }}
+        >
+          <ThreadRelationshipIcon
+            anyInstanceBadge={props.anyInstanceBadge}
+            fallbackIcon={CornerLeftUpIcon}
+            status={null}
+          />
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-left text-xs font-medium leading-4 text-foreground">
+              {title}
+            </span>
+          </span>
+          {canOpen ? (
+            <span className="inline-flex shrink-0 items-center gap-0.5 text-2xs font-medium text-info-foreground">
+              <T>Open</T>
+              <ArrowRightIcon aria-hidden className="size-3" />
+            </span>
+          ) : (
+            <span className="shrink-0 text-2xs text-muted-foreground">
+              <T>Offline</T>
+            </span>
+          )}
+        </ThreadDetailsControl>
+      </li>
+    );
+  }
   return (
     <li className="group relative flex h-8 items-center rounded-lg">
       <Tooltip>
@@ -465,9 +585,9 @@ function DelegatedFromRow(props: {
               size="sm"
               variant="ghost"
               part="row"
-              aria-disabled={environment === null || undefined}
+              aria-disabled={!canOpen || undefined}
               onClick={() => {
-                if (environment === null) return;
+                if (!canOpen) return;
                 void openParent();
               }}
             />
@@ -495,11 +615,13 @@ function DelegatedFromRow(props: {
           <LineageTooltipContent
             title={title}
             hint={
-              environment === null
-                ? label
-                  ? gt`Delegated from ${{ label }}. Connect to it to open the parent thread.`
-                  : gt`Delegated from a linked environment. Connect to it to open the parent thread.`
-                : gt`Open parent agent on ${{ label: environment.label }}`
+              canOpenLinked
+                ? gt`Read parent thread on ${{ label: linkedLabel }}`
+                : environment === null
+                  ? label
+                    ? gt`Delegated from ${{ label }}. Connect to it to open the parent thread.`
+                    : gt`Delegated from a linked environment. Connect to it to open the parent thread.`
+                  : gt`Open parent agent on ${{ label: environment.label }}`
             }
           />
         </TooltipPopup>
@@ -1206,8 +1328,10 @@ export function ThreadRelationshipsPanel(props: {
           {delegatedFrom === undefined ? null : (
             <ThreadLineageRowList hiddenCount={0} onShowMore={() => {}}>
               <DelegatedFromRow
+                currentRef={ref}
                 delegatedFrom={delegatedFrom}
                 fallbackLabel={currentThread?.linkOrigin?.label}
+                allProjects={allProjects}
                 anyInstanceBadge={hasInstanceBadge(providerEntries)}
               />
             </ThreadLineageRowList>

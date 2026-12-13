@@ -5,9 +5,12 @@ import {
   ArrowRightIcon,
   ArrowUpRightIcon,
   BotIcon,
+  CornerLeftUpIcon,
   FileDiffIcon,
   GitBranchIcon,
+  ServerIcon,
   SquareIcon,
+  WifiOffIcon,
 } from "lucide-react";
 
 import { cn } from "~/lib/utils";
@@ -29,6 +32,7 @@ export interface CoordinatorWorkerCardProps {
   readonly selected: boolean;
   readonly stopping: boolean;
   readonly canOperate: boolean;
+  readonly remoteOriginLabel?: string | null;
   readonly onInspectDiff: (card: CoordinatorWorkerCardModel) => void;
   readonly onInspectThread: (card: CoordinatorWorkerCardModel) => void;
   readonly onOpenMainView: (card: CoordinatorWorkerCardModel) => void;
@@ -36,12 +40,13 @@ export interface CoordinatorWorkerCardProps {
 }
 
 export function CoordinatorWorkerCard(props: CoordinatorWorkerCardProps) {
-  const { card, providerEntry, selected, stopping, canOperate } = props;
+  const { card, providerEntry, selected, stopping, canOperate, remoteOriginLabel } = props;
   const gt = useGT();
   const modelLabel = card.modelSlug ? formatModelSlugName(card.modelSlug) : null;
   const canInspect = card.threadRef !== null;
+  const remoteOffline = card.isRemote && card.remoteConnectionState === "offline";
   const liveElapsedAgent =
-    card.active && card.startedAt !== null
+    card.active && !remoteOffline && card.startedAt !== null
       ? {
           status: "running" as const,
           startedAt: card.startedAt,
@@ -49,8 +54,9 @@ export function CoordinatorWorkerCard(props: CoordinatorWorkerCardProps) {
         }
       : null;
 
-  const statusDotClass =
-    card.column === "needs_attention"
+  const statusDotClass = remoteOffline
+    ? "bg-muted-foreground"
+    : card.column === "needs_attention"
       ? "bg-warning"
       : card.column === "running"
         ? "bg-info animate-status-pulse"
@@ -124,6 +130,46 @@ export function CoordinatorWorkerCard(props: CoordinatorWorkerCardProps) {
               </span>
             ) : null}
           </div>
+
+          {card.isRemote && card.remoteEnvironmentLabel ? (
+            <div className="mt-1 flex flex-wrap items-center gap-1.5">
+              <span
+                data-testid="worker-remote-env-badge"
+                className={cn(
+                  "inline-flex max-w-full items-center gap-1 rounded-full px-1.5 py-0.5 text-3xs font-medium",
+                  remoteOffline
+                    ? "bg-muted text-muted-foreground ring-1 ring-inset ring-border/70"
+                    : "bg-info/10 text-info-foreground ring-1 ring-inset ring-info/25",
+                )}
+              >
+                {remoteOffline ? (
+                  <WifiOffIcon aria-hidden className="size-2.5 shrink-0" />
+                ) : (
+                  <ServerIcon aria-hidden className="size-2.5 shrink-0" />
+                )}
+                <span className="truncate">{card.remoteEnvironmentLabel}</span>
+                {remoteOffline ? (
+                  <span className="shrink-0 opacity-85">
+                    · <T>Offline</T>
+                  </span>
+                ) : null}
+              </span>
+            </div>
+          ) : remoteOriginLabel ? (
+            <div className="mt-1 flex flex-wrap items-center gap-1.5">
+              <span
+                data-testid="worker-remote-origin-badge"
+                className="inline-flex max-w-full items-center gap-1 rounded-full bg-muted/80 px-1.5 py-0.5 text-3xs font-medium text-muted-foreground ring-1 ring-inset ring-border/60"
+              >
+                <CornerLeftUpIcon aria-hidden className="size-2.5 shrink-0" />
+                <span className="truncate">
+                  <T>
+                    Coordinator on <Var>{remoteOriginLabel}</Var>
+                  </T>
+                </span>
+              </span>
+            </div>
+          ) : null}
 
           {card.attentionKind !== null ? (
             <div className="mt-1.5 flex items-center justify-between gap-2 rounded-md bg-warning/12 px-2 py-1 text-2xs font-medium text-warning-foreground">

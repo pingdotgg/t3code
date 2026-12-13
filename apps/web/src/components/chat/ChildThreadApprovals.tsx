@@ -1,6 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { AuthOrchestrationOperateScope, type ScopedThreadRef } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  type EnvironmentId,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 import type { ChildThreadApproval } from "@t3tools/client-runtime/state/thread-requests";
 import {
   fullAccessOverrideExplanation,
@@ -11,8 +15,9 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, useMessages, Var } from "gt-react";
-import { ArrowUpRightIcon } from "lucide-react";
+import { ArrowUpRightIcon, ServerIcon } from "lucide-react";
 import { useState } from "react";
+import { useEnvironment } from "../../state/environments";
 import { useEnvironmentScope } from "../../state/session";
 import {
   childThreadApprovalsAtom,
@@ -30,11 +35,16 @@ const EMPTY_EXTRA_PENDING_THREADS: ReadonlyArray<ChildPendingThreadSource> = [];
 
 function ChildApproval({
   entry,
+  parentEnvironmentId,
   onInspectThread,
 }: {
   entry: ChildThreadApproval;
+  parentEnvironmentId: EnvironmentId | null;
   onInspectThread?: ((threadRef: ScopedThreadRef) => void) | undefined;
 }) {
+  const isRemote =
+    parentEnvironmentId !== null && entry.thread.environmentId !== parentEnvironmentId;
+  const remoteEnvironment = useEnvironment(isRemote ? entry.thread.environmentId : null);
   const canRespond = useEnvironmentScope(entry.thread.environmentId, AuthOrchestrationOperateScope);
   const respond = useAtomCommand(threadEnvironment.respondToApproval, { reportFailure: false });
   const gt = useGT();
@@ -53,6 +63,14 @@ function ChildApproval({
             Approval needed from <Var>{entry.title}</Var>
           </T>
         </p>
+        {isRemote ? (
+          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-info/10 px-1.5 py-0.5 text-3xs font-medium text-info-foreground">
+            <ServerIcon aria-hidden className="size-2.5 shrink-0" />
+            <span className="max-w-24 truncate">
+              {remoteEnvironment?.label ?? entry.thread.environmentId}
+            </span>
+          </span>
+        ) : null}
         {onInspectThread ? (
           <Button size="micro" variant="ghost-muted" onClick={() => onInspectThread(entry.thread)}>
             <T>View thread</T>
@@ -119,9 +137,11 @@ function ChildApproval({
 
 function ExtraThreadApprovalLoader({
   source,
+  parentEnvironmentId,
   onInspectThread,
 }: {
   readonly source: ChildPendingThreadSource;
+  readonly parentEnvironmentId: EnvironmentId | null;
   readonly onInspectThread?: ((threadRef: ScopedThreadRef) => void) | undefined;
 }) {
   const pending = useAtomValue(environmentThreadDetails.pendingRequestsAtom(source.thread));
@@ -141,6 +161,7 @@ function ExtraThreadApprovalLoader({
             title: source.title,
             approval,
           }}
+          parentEnvironmentId={parentEnvironmentId}
           onInspectThread={onInspectThread}
         />
       ))}
@@ -174,6 +195,7 @@ export function ChildThreadApprovals({
             entry.approval.requestId,
           ])}
           entry={entry}
+          parentEnvironmentId={threadRef?.environmentId ?? null}
           onInspectThread={onInspectThread}
         />
       ))}
@@ -181,6 +203,7 @@ export function ChildThreadApprovals({
         <ExtraThreadApprovalLoader
           key={scopedThreadKey(source.thread)}
           source={source}
+          parentEnvironmentId={threadRef?.environmentId ?? null}
           onInspectThread={onInspectThread}
         />
       ))}

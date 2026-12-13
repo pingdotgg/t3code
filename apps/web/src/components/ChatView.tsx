@@ -38,7 +38,11 @@ import {
   reconcileOptimisticUserMessages,
 } from "./chat/optimisticUserMessages";
 import { useTimelineRewind } from "./chat/useTimelineRewind";
-import { backgroundTasksForBanner } from "./coordinator/coordinatorHub.logic";
+import {
+  backgroundTasksForBanner,
+  isCoordinatorThreadTitle,
+} from "./coordinator/coordinatorHub.logic";
+import { useCoordinatorHubStore } from "./coordinator/coordinatorHubStore";
 import { useThreadLifecycle } from "./chat/useThreadLifecycle";
 import { useRightPanelActions } from "./chat/useRightPanelActions";
 import { type TerminalLaunchContext, useChatTerminalActions } from "./chat/useChatTerminalActions";
@@ -1251,14 +1255,39 @@ export default function ChatView(props: ChatViewProps) {
     }
     if (delegatedFrom === null || delegatedFromRef === null) return null;
     const parentRef = delegatedFromRef;
+    const delegatedTitle = delegatedFromThread?.title ?? delegatedFrom.title;
+    const isRemoteCoordinator = isCoordinatorThreadTitle(delegatedTitle);
     return {
-      title: delegatedFromThread?.title ?? delegatedFrom.title,
+      title: delegatedTitle,
       environmentLabel: delegatedFromEnvironment?.label ?? activeThread?.linkOrigin?.label ?? "",
+      ...(isRemoteCoordinator
+        ? {
+            relation: {
+              label: gt`Dispatched by Coordinator`,
+              actionLabel: gt`Open Coordinator`,
+            },
+          }
+        : {}),
       // Only an environment this client is connected to can open the parent.
       ...(delegatedFromEnvironment === null
         ? {}
         : {
             open: (): void => {
+              if (isRemoteCoordinator) {
+                const bindings = useCoordinatorHubStore.getState().coordinatorByProjectKey;
+                const matchedHubKey = Object.entries(bindings).find(
+                  ([, binding]) =>
+                    binding.environmentId === parentRef.environmentId &&
+                    binding.threadId === parentRef.threadId,
+                )?.[0];
+                if (matchedHubKey !== undefined) {
+                  void navigate({
+                    to: "/coordinator/$projectKey",
+                    params: { projectKey: matchedHubKey },
+                  });
+                  return;
+                }
+              }
               void navigate({
                 to: "/$environmentId/$threadId",
                 params: buildThreadRouteParams(parentRef),

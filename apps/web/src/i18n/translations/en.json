@@ -6567,6 +6567,8 @@
   "8199deb7ae65312b": "Parent thread",
   "0e6e50ef4a7327bf": "Step of the workflow run",
   "dbd3febb5f3e109a": "Open run",
+  "df8a3ce0da293a57": "Dispatched by Coordinator",
+  "266999987f0852ef": "Open Coordinator",
   "687716a9a272fdbc": ["Could not download ", ["name"]],
   "42c2b330d1501e1d": "The attachment is unavailable.",
   "e4213495c52a2956": "Failed to interrupt the current turn.",
@@ -10947,6 +10949,7 @@
   "a0670e2dc3d3c7af": ["Open on ", ["label"]],
   "658f0fb266dfb29d": "Could not open the parent thread",
   "7e2cba596d81ca14": "The parent thread was deleted",
+  "5496b06980a1ac01": ["Read parent thread on ", ["label"]],
   "d31763024acacb68": ["Delegated from ", ["label"], ". Connect to it to open the parent thread."],
   "31c8f30f37ec949b": "Delegated from a linked environment. Connect to it to open the parent thread.",
   "a11ac76703e592b9": ["Open parent agent on ", ["label"]],
@@ -10972,6 +10975,20 @@
     },
     " failed"
   ],
+  "44067f27d25809a3": [
+    "Coordinator runs on",
+    " ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    }
+  ],
+  "115c69de3202f664": "Open",
+  "5b2287f7b10cfa2f": "Offline",
   "075398ac562d74b0": "Disconnect agent session",
   "dc702d4d869058ac": ["Could not add ", ["name"]],
   "e1aa7836151aae97": ["Repository ", ["name"]],
@@ -12072,10 +12089,26 @@
   "9f6c523d5c8281ea": "In progress",
   "d1def024f139f121": "Ready for review",
   "20e2b4683282a856": "Failed / stopped",
+  "4cfe7195af3e0489": "This thread is no longer available.",
+  "4963c6955bddfb92": "Loading the thread…",
   "0eaf3a32dce503ee": "Right panel view",
   "b2d9fd30399b42c6": "Hide worker board",
   "4a615c9a5b7cc1df": "Select worker",
   "30e92cc0cc8fc480": "Open worker thread in main view",
+  "b725d5af5e6ac805": "Worker",
+  "032cd96f6d3583f5": [
+    "Dispatched from",
+    " ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    }
+  ],
+  "1dca2bd6bfcc1851": "Open Coordinator",
   "1b670c8b4444f7dd": "Desks",
   "fcbce7a967704a9e": "Diff",
   "1d829f40405b2c18": "Library",
@@ -12115,11 +12148,28 @@
     ")"
   ],
   "c45458479459e3f9": "Chat",
-  "359a4ddc7c4b8ad6": "Start or select a Coordinator thread first, or open this worker directly.",
+  "8e77071e27351969": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " is offline"
+  ],
+  "86f20dd119d38aa8": "Remote environment is offline",
+  "00b1503ebda264fe": "This worker stays listed here while its environment is unreachable. Reconnect to inspect live messages or Diff.",
+  "4bd72d162223abd1": "Back to Desks",
   "750af44c1cdd4667": "Open in main view",
+  "4bfe603b7dcac995": "Connections",
   "51b46e076f407666": ["Stop worker ", ["title"]],
   "e8c891a4b24dc2ab": "Stop worker",
   "870ab6723c105063": ["Open ", ["title"], " in main view"],
+  "58f51a55bf738acd": [
+    "Coordinator on ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "c92657bb7f2293ff": "Needs approval",
   "8a2e151cb9d41617": "Needs input",
   "df20d45c44c1d604": "Respond",
@@ -12256,6 +12306,7 @@
   ],
   "bdf59e6018781822": "Select an active project environment to manage project context.",
   "625bfb810069d482": "Copied hook install command",
+  "cdf0902d7a6a5ce0": ["Connect to ", ["label"], " to open its Coordinator"],
   "9c92b3497e182909": "Copied remote file path",
   "3cc3183723babc67": "No enabled provider available",
   "fc6f7efdc346bd38": "Enable Antigravity or another provider in Settings → Providers first.",
@@ -12347,7 +12398,6 @@
   "d5d64850d25ad610": "Deliverable",
   "f6725a89e6496b8d": "Open file",
   "42f440b943e4ec3b": "Open link",
-  "b725d5af5e6ac805": "Worker",
   "7bf80b0f25115d02": "Task",
   "d45f0c1d923f75da": "Could not start Coordinator thread",
   "98d972592024c01a": "Could not open the link",
@@ -16988,7 +17038,6 @@
   "32ba54fde0d97929": "Map",
   "b11c890761d84354": "List",
   "493685e264877b13": "Showing access for",
-  "5b2287f7b10cfa2f": "Offline",
   "03f150efa96ec728": "Switch to Windows",
   "afc05571f465a89b": [
     "WSL backend couldn't start: ",
@@ -23078,7 +23127,6 @@
   "e5f0a740f34abf81": "open run",
   "b64bad46b0393fcc": "read the run",
   "8779da9f65deb1b4": "filter",
-  "115c69de3202f664": "Open",
   "a7cada74ffde72c4": [
     [
       "count",
@@ -23277,7 +23325,6 @@
   ],
   "5b89593fcd070edf": "may be stalled",
   "16f1a3f1b6ae2035": "This thread is no longer there.",
-  "4963c6955bddfb92": "Loading the thread…",
   "11dd359b78813cb2": "Workflows breadcrumb",
   "6dee991a67aeabcf": "Environment",
   "1cc2901cea59419c": "How to show workflows",
