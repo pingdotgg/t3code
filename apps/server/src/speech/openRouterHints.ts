@@ -3,7 +3,6 @@ const PROMPT_PREFIX = "Expected vocabulary: ";
 /** Azure rejects multilingual phrase lists over 3,200 characters in total. */
 const AZURE_PHRASE_LIMIT = 3_200;
 
-/** Keeps whole words and stops before the provider's character budget. */
 function limitWords(words: readonly string[], maxCharacters: number, separator = 1) {
   const kept: string[] = [];
   let length = 0;
