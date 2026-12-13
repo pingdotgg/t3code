@@ -33,6 +33,7 @@ import {
   memoryNotes,
   memoryOf,
   newTerminator,
+  normalizeProjectPath,
   normalizeQuestion,
   openerBrief,
   ownerMemoryItems,
@@ -649,19 +650,40 @@ const bot = workflow(
     let questionsAsked = 0;
     let limitNote: string | null = null;
     let finalWork: typeof Work.Type | null = null;
-    let nextBrief = botBrief({
-      bot: own,
-      memory,
-      text: payload.text,
-      branch,
-      ceiling,
-      from: payload.from ?? null,
-      ref: payload.ref ?? null,
-      peers: read.peers,
-      canHandoff: hop < MAX_HOPS && read.peers.length > 0,
-      hop,
-      maxQuestions: MAX_QUESTIONS,
-    });
+    const briefOf = (owner: {
+      recalled?: ReadonlyArray<{ kind: string; bot: string; at: string; text: string }>;
+      unrecalled?: string;
+    }) =>
+      botBrief({
+        bot: own,
+        memory,
+        ...owner,
+        text: payload.text,
+        branch,
+        ceiling,
+        from: payload.from ?? null,
+        ref: payload.ref ?? null,
+        peers: read.peers,
+        canHandoff: hop < MAX_HOPS && read.peers.length > 0,
+        hop,
+        maxQuestions: MAX_QUESTIONS,
+      });
+    // The owner's memory is read as work/0's turn starts (BOTS.md, "The owner's memory"), so no journal holds it, and a
+    // start a restart cut off reads it again. A walled bot is given only what came wholly from inside its wall.
+    const firstBrief = threads
+      .recallMemory({
+        project: normalizeProjectPath(own.project),
+        wall: own.tools === undefined ? null : own.tools.mcp,
+      })
+      .pipe(
+        Effect.map((recalled) => briefOf({ recalled })),
+        Effect.catch((error: { readonly reason?: string }) =>
+          Effect.succeed(
+            briefOf({ unrecalled: error.reason ?? "the owner's memory can't be read" }),
+          ),
+        ),
+      );
+    let nextBrief: string | typeof firstBrief = firstBrief;
     for (let round = 0; round <= MAX_QUESTIONS; round += 1) {
       if (round > 0 && ceiling !== null) {
         const soFar = yield* step(

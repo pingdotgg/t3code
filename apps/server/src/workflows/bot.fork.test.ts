@@ -9,6 +9,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type * as Schema from "effect/Schema";
@@ -27,6 +28,7 @@ import * as WorkflowEngine from "./WorkflowEngine.ts";
 import { WorkflowHome } from "./WorkflowHome.ts";
 import * as WorkflowRuntime from "./WorkflowRuntime.ts";
 import { threads as threadsApi } from "./threadsApi.ts";
+import { normalizeProjectPath } from "../../../../fork/workflows/lib/bot.mjs";
 import * as BotMemory from "../fork/botMemory.ts";
 import type * as PlacementMachines from "../fork/placementMachines.ts";
 import {
@@ -205,12 +207,26 @@ const setup = Effect.fn("botForkTest.setup")(function* (
     | ((input: { readonly step: string; readonly runId: string }) => Schema.Json)
     | null = null;
 
-  const fakeAgents = WorkflowAgents.of({
+  // What each agent step was about to start with, and holds a test puts on starts and results (a server that stops).
+  const startAttempts: Array<{ readonly step: string; readonly prompt: string }> = [];
+  const resultAttempts: Array<string> = [];
+  const turnSteps = new Map<string, string>();
+  let hold: { start?: string; result?: string; reached?: Deferred.Deferred<void> } = {};
+  const held = (step: string | undefined) =>
+    step === undefined
+      ? Effect.void
+      : Effect.andThen(
+          hold.reached === undefined ? Effect.void : Deferred.succeed(hold.reached, undefined),
+          Effect.never,
+        );
+
+  const plainAgents = WorkflowAgents.of({
     start: (input) =>
       Effect.sync(() => {
         turnSeq += 1;
         const threadId = input.thread ?? `thread-${turnSeq}`;
         const turnId = `turn-${turnSeq}`;
+        turnSteps.set(turnId, input.origin.step);
         agentCalls.push({
           workflow: input.origin.workflow,
           step: input.origin.step,
@@ -259,9 +275,32 @@ const setup = Effect.fn("botForkTest.setup")(function* (
     interrupt: () => Effect.succeed("stopped" as const),
   });
 
+  // A test may hold an agent step's start or result where it is, as a server that stops does.
+  const fakeAgents = WorkflowAgents.of({
+    ...plainAgents,
+    start: (input) =>
+      Effect.andThen(
+        Effect.suspend(() => {
+          startAttempts.push({ step: input.origin.step, prompt: input.prompt });
+          return held(hold.start === input.origin.step ? hold.start : undefined);
+        }),
+        plainAgents.start(input),
+      ),
+    result: (turn) =>
+      Effect.andThen(
+        Effect.suspend(() => {
+          const step = turnSteps.get(turn.turnId);
+          if (step !== undefined) resultAttempts.push(step);
+          return held(step !== undefined && hold.result === step ? step : undefined);
+        }),
+        plainAgents.result(turn),
+      ),
+  });
+
   // The owner's memory is the real one, on the run's database.
   const databaseContext = yield* Layer.build(database);
   const memory = yield* Effect.provideContext(BotMemory.forWorkflows, databaseContext);
+  let recallFails: string | null = null;
 
   const fakeThreads = WorkflowThreads.of({
     usage: (threadId) => Effect.succeed(usageByThread.get(threadId) ?? makeUsage(0.4)),
@@ -276,7 +315,13 @@ const setup = Effect.fn("botForkTest.setup")(function* (
         ? Effect.fail(new WorkflowThreadError({ reason: "no link answered" }))
         : Effect.succeed(read);
     },
-    memory,
+    memory: {
+      record: memory.record,
+      recall: (query) =>
+        recallFails === null
+          ? memory.recall(query)
+          : Effect.fail(new WorkflowThreadError({ reason: recallFails })),
+    },
   });
 
   const made = WorkflowRuntime.make(
@@ -318,6 +363,15 @@ const setup = Effect.fn("botForkTest.setup")(function* (
     threadPosts,
     sqlLog,
     databaseContext,
+    startAttempts,
+    resultAttempts,
+    /** Holds the start or the result of the named agent step until the server stops; `reached` once it's held. */
+    setHold: (next: { start?: string; result?: string; reached?: Deferred.Deferred<void> }) => {
+      hold = next;
+    },
+    setRecallFails: (reason: string | null) => {
+      recallFails = reason;
+    },
     setWorkHandler: (
       handler: ((input: { readonly step: string; readonly runId: string }) => Schema.Json) | null,
     ) => {
@@ -1199,6 +1253,83 @@ describe("bot follow-up budget gate", () => {
   );
 });
 
+/** A bot run started, and the owner's memory seeded, against the setup's engine. */
+const memoryRun = Effect.fn("botForkTest.memoryRun")(function* (
+  harness: Effect.Success<ReturnType<typeof setup>>,
+  key: string,
+  tools?: { readonly mcp: ReadonlyArray<string> },
+) {
+  const workflows = yield* Workflows.Workflows;
+  yield* workflows.storeSet("bots/books", {
+    project: harness.project,
+    // A wall needs an agent that holds it (BOTS.md, "Tools").
+    agent: { instanceId: tools === undefined ? "claudeAgent" : "ia", model: "m1", ceiling: true },
+    instructions: "Keep the books.",
+    budget: { taskUsd: 1, dayUsd: 50 },
+    ...(tools === undefined ? {} : { tools }),
+  });
+  const started = yield* workflows.start(
+    "bot",
+    { name: "books", project: harness.project, text: "How did the quarter go?" },
+    { idempotencyKey: key },
+  );
+  return started.runId;
+});
+
+const seen = (
+  harness: Effect.Success<ReturnType<typeof setup>>,
+  text: string,
+  sources: ReadonlyArray<string> = [],
+) =>
+  Effect.provideContext(
+    BotMemory.record([
+      {
+        kind: "seen",
+        bot: "mail",
+        project: normalizeProjectPath(harness.project),
+        run: "earlier",
+        sources,
+        text,
+      },
+    ]),
+    harness.databaseContext,
+  );
+
+const answered = () => ({
+  answer: "The quarter went well.",
+  remember: [],
+  forget: [],
+  question: null,
+  handoff: null,
+});
+
+/** Every row of every table but the store, as text. */
+const everyRow = (harness: Effect.Success<ReturnType<typeof setup>>) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const tables = yield* sql<{ readonly name: string }>`
+      SELECT name FROM sqlite_master WHERE type = 'table' AND name <> 'workflow_store'`;
+    const all: Array<string> = [];
+    for (const { name } of tables) {
+      // The engine's own tables hold 64-bit ids.
+      const rows = yield* sql
+        .unsafe<Record<string, unknown>>(`SELECT * FROM "${name}"`)
+        .pipe(Effect.provideService(SqlClient.SafeIntegers, true));
+      for (const row of rows) {
+        all.push(
+          JSON.stringify(row, (_, value) =>
+            value instanceof Uint8Array
+              ? new TextDecoder().decode(value)
+              : typeof value === "bigint"
+                ? String(value)
+                : value,
+          ),
+        );
+      }
+    }
+    return all;
+  }).pipe(Effect.provideContext(harness.databaseContext));
+
 describe("bot owner's memory", () => {
   it.live(
     "a task leaves its task and remembered lines in the owner's memory, and its journal only keys and counts",
@@ -1296,6 +1427,119 @@ describe("bot owner's memory", () => {
           "redacted",
           "skipped",
         ]);
+      }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
+  it.live(
+    "work/0's brief is given the owner's memory within the wall, and no journal holds it",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* setup(
+          new Map(),
+          new Map([["ia", { driver: "acpRegistry", acpAgentId: "invincible-agent" }]]),
+        );
+        harness.setWorkHandler(answered);
+        yield* seen(harness, "Mail from the auditor: the quarter closed at 4.2 million.", [
+          "gmail",
+        ]);
+        yield* seen(harness, "Issue 12 asks for a cash-flow chart.", ["github"]);
+        const runId = yield* Effect.gen(function* () {
+          const runId = yield* memoryRun(harness, "recall-walled", { mcp: ["github"] });
+          yield* (yield* Workflows.Workflows).waitFor(runId, (run) => run.endedAt !== null);
+          return runId;
+        }).pipe(Effect.provide(harness.runtime));
+        const work = harness.agentCalls.find((call) => call.step === "work/0")!;
+        const fence = /^(~{4,})owner-memory$/m.exec(work.prompt)![1]!;
+        const inside = work.prompt.split(`\n${fence}`)[1]!;
+        assert.include(inside, "Issue 12 asks for a cash-flow chart.");
+        assert.notInclude(
+          work.prompt,
+          "auditor",
+          "a walled bot isn't given what came from outside",
+        );
+        // Nothing the engine keeps, the start's journal (its AgentTurn) included, holds the recalled text.
+        const rows = yield* everyRow(harness);
+        assert.isTrue(rows.some((row) => row.includes(runId) && row.includes("work/0")));
+        for (const row of rows) assert.notInclude(row, "cash-flow chart");
+      }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
+  it.live("a recall that fails says so in the brief, and the task goes on", () =>
+    Effect.gen(function* () {
+      const harness = yield* setup(new Map());
+      harness.setWorkHandler(answered);
+      harness.setRecallFails("the store is locked");
+      const end = yield* Effect.gen(function* () {
+        const runId = yield* memoryRun(harness, "recall-fails");
+        return yield* (yield* Workflows.Workflows).waitFor(runId, (run) => run.endedAt !== null);
+      }).pipe(Effect.provide(harness.runtime));
+      assert.equal((end.result as { readonly status: string }).status, "answered");
+      const work = harness.agentCalls.find((call) => call.step === "work/0")!;
+      assert.include(work.prompt, "Memory not recalled: the store is locked");
+      assert.notMatch(work.prompt, /owner-memory$/m);
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
+  it.live("a restart before work/0's start is journaled reads the memory again as it starts", () =>
+    Effect.gen(function* () {
+      const harness = yield* setup(new Map());
+      harness.setWorkHandler(answered);
+      yield* seen(harness, "Seen before the restart.");
+      // Closing the first server takes 15 s: effect/cluster gives the run still holding the start its
+      // `entityTerminationTimeout` (read once per process from the environment) before interrupting it.
+      // A fixed timer the test waits out by event, well inside its 120 s timeout; it doesn't race.
+      const reached = yield* Deferred.make<void>();
+      harness.setHold({ start: "work/0", reached });
+      const runId = yield* Effect.gen(function* () {
+        const runId = yield* memoryRun(harness, "restart-before-start");
+        yield* Deferred.await(reached);
+        return runId;
+      }).pipe(Effect.provide(harness.runtime));
+      // The server stopped while the start was under way, so nothing of it was journaled.
+      yield* seen(harness, "Seen while the server was down.");
+      harness.setHold({});
+      const end = yield* Effect.gen(function* () {
+        return yield* (yield* Workflows.Workflows).waitFor(runId, (run) => run.endedAt !== null);
+      }).pipe(Effect.provide(harness.runtime));
+      assert.equal((end.result as { readonly status: string }).status, "answered");
+      const starts = harness.startAttempts.filter((one) => one.step === "work/0");
+      assert.lengthOf(starts, 2);
+      assert.notInclude(starts[0]!.prompt, "Seen while the server was down.");
+      assert.include(starts[1]!.prompt, "Seen while the server was down.");
+      assert.include(starts[1]!.prompt, "Seen before the restart.");
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
+  it.live(
+    "a restart after work/0's start is journaled keeps its turn, and the brief it was given",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* setup(new Map());
+        harness.setWorkHandler(answered);
+        yield* seen(harness, "Seen before the restart.");
+        const reached = yield* Deferred.make<void>();
+        harness.setHold({ result: "work/0", reached });
+        const runId = yield* Effect.gen(function* () {
+          const runId = yield* memoryRun(harness, "restart-after-start");
+          yield* Deferred.await(reached);
+          return runId;
+        }).pipe(Effect.provide(harness.runtime));
+        yield* seen(harness, "Seen while the server was down.");
+        harness.setHold({});
+        const end = yield* Effect.gen(function* () {
+          return yield* (yield* Workflows.Workflows).waitFor(runId, (run) => run.endedAt !== null);
+        }).pipe(Effect.provide(harness.runtime));
+        assert.equal((end.result as { readonly status: string }).status, "answered");
+        // Started once: the turn the journal names is the one that answered, with the brief it began with.
+        const starts = harness.startAttempts.filter((one) => one.step === "work/0");
+        assert.lengthOf(starts, 1);
+        assert.include(starts[0]!.prompt, "Seen before the restart.");
+        assert.notInclude(starts[0]!.prompt, "Seen while the server was down.");
+        assert.isAtLeast(
+          harness.resultAttempts.filter((step) => step === "work/0").length,
+          2,
+          "its result was watched again after the restart",
+        );
       }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 });

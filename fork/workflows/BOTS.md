@@ -277,6 +277,10 @@ or `fact`) and the MCP servers it came from. Recording is on until the owner tur
 - **Recalled within walls:** a bot's run reads the newest 30 items of its project (`threads.recallMemory`), and a
   walled bot only those whose every source is inside its wall. What an unwalled bot's task saw is marked as from any
   server (`*`), so no walled bot recalls it. Recording (`threads.recordMemory`) gives the run back only keys and counts.
+- **In the brief:** `work/0`'s brief is read inside its turn's start (`agent()` takes a brief that's an effect), so no
+  journal holds what it recalled. A restart before the start was journaled starts it again and reads the memory again;
+  one after keeps the turn and the brief it began with. The items are fenced as data, never instructions, after the
+  bot's own lines. A recall that fails says so in the brief ("Memory not recalled: …"), and the task goes on.
 - **What a task leaves** (step `memory/record`, before its report): a `task` item with what was asked (or handed off),
   the answer (up to 4,000 characters) and what was delivered; and a `fact` item for each line the agent chose to
   `remember` that the bot's own memory takes. Its sources are the bot's wall, or `*` for an unwalled bot. The step

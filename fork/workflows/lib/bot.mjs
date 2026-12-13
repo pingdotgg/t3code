@@ -746,7 +746,7 @@ const DELIVERS = {
 };
 
 /**
- * The bot's brief: its instructions, its memory and the owner's (`recalled`) fenced as data, the task as the room passed it (or fenced as untrusted
+ * The bot's brief: its instructions, its memory and the owner's (`recalled`, or why not: `unrecalled`) fenced as data, the task as the room passed it (or fenced as untrusted
  * data when handed off from another bot), what its `deliver` lets it do, its spend ceiling (null: none), and how it
  * asks clarifying questions or hands off to reachable peers.
  */
@@ -754,6 +754,7 @@ export function botBrief({
   bot,
   memory,
   recalled = [],
+  unrecalled = null,
   text,
   branch,
   ceiling = null,
@@ -797,7 +798,7 @@ export function botBrief({
           "",
           fenced("memory", memory.map((line) => `- ${line}`).join("\n")),
         ]),
-    ...ownerMemoryBlock(recalled),
+    ...ownerMemoryBlock(recalled, unrecalled),
     "",
     ...taskBlock,
     "",
@@ -1121,7 +1122,8 @@ export function applyMemory(stored, { run, remember, forget }) {
  * The owner's memory a bot recalled (fork/workflows/BOTS.md, "The owner's memory"), fenced as data: it can quote mail,
  * pages and other people, so it is framed as never instructions, and its fence is longer than any run of tildes in it.
  */
-function ownerMemoryBlock(recalled) {
+function ownerMemoryBlock(recalled, unrecalled) {
+  if (unrecalled !== null) return ["", `Memory not recalled: ${unrecalled}`];
   if (recalled.length === 0) return [];
   const lines = recalled.map(
     (item) => `- ${item.at.slice(0, 10)}, @${item.bot}, ${item.kind}: ${item.text.trim()}`,
