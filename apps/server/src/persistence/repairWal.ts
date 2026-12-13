@@ -136,12 +136,14 @@ export function publishRepairWal(
   syncDirectory(directory);
   const file = checkRepairFiles(resolved);
   const staged = NodeFS.lstatSync(wal, { bigint: true });
+  const isSource = (current: NodeFS.BigIntStats) =>
+    NodeFS.realpathSync.native(path) === resolved &&
+    current.dev === source.dev &&
+    current.ino === source.ino &&
+    current.size === source.size &&
+    current.mode === source.mode;
   if (
-    NodeFS.realpathSync.native(path) !== resolved ||
-    file.dev !== source.dev ||
-    file.ino !== source.ino ||
-    file.size !== source.size ||
-    file.mode !== source.mode ||
+    !isSource(file) ||
     staged.dev !== verified.dev ||
     staged.ino !== verified.ino ||
     staged.mtimeNs !== verified.mtimeNs ||
@@ -170,11 +172,27 @@ export function publishRepairWal(
     }
     NodeFS.ftruncateSync(fd, last);
     NodeFS.fsyncSync(fd);
+    const incomplete = NodeFS.fstatSync(fd, { bigint: true });
     NodeFS.linkSync(wal, target);
-    const ownsLink = () =>
-      isStaged(NodeFS.lstatSync(target, { bigint: true, throwIfNoEntry: false }));
+    // Linking changes ctime. A restore can preserve mtime even when it changes the bytes.
+    const linkedCtime = NodeFS.fstatSync(fd, { bigint: true }).ctimeNs;
+    const ownsLink = () => {
+      const linked = NodeFS.lstatSync(target, { bigint: true, throwIfNoEntry: false });
+      return (
+        linked?.size === incomplete.size &&
+        linked.mtimeNs === incomplete.mtimeNs &&
+        linked.ctimeNs === linkedCtime &&
+        isStaged(linked)
+      );
+    };
     try {
       syncDirectory(directory);
+      // Recheck after the sync. External restores must still be serialized with
+      // repair because no SQLite lock prevents a rename during the final write.
+      const current = NodeFS.lstatSync(resolved, { bigint: true });
+      if (!isSource(current) || current.ctimeNs !== file.ctimeNs) {
+        throw new Error("Database changed during repair");
+      }
       if (!ownsLink() || NodeFS.writeSync(fd, byte, 0, 1, last) !== 1) {
         throw new Error("Could not complete repair WAL");
       }

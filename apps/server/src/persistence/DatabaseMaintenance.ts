@@ -720,11 +720,17 @@ export const checkReclaimSpace = Effect.fn("DatabaseMaintenance.checkReclaimSpac
   const shared = database.dev === temp.dev;
   // Only stage a WAL on local Linux filesystems when ordinary VACUUM will not fit.
   // ext and tmpfs only. Copy-on-write filesystems can need another copy at checkpoint.
-  const useWal =
+  let useWal = false;
+  if (
     shared &&
     database.freeBytes < 2 * copyBytes &&
     (yield* HostProcess.Platform) === "linux" &&
-    [0xef53, 0x01021994].includes(database.type);
+    [0xef53, 0x01021994].includes(database.type)
+  ) {
+    // A single-file bind mount can put the database on a different filesystem.
+    const file = yield* readVolume(resolvedPath);
+    useWal = file.dev === database.dev && file.type === database.type;
+  }
   if (useWal) {
     yield* Effect.try({
       try: () => checkRepairFiles(resolvedPath),
