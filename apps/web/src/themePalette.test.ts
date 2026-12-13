@@ -88,6 +88,11 @@ describe("theme files", () => {
     expect(withInstalledThemeId(explicit, [installed])).toBe(explicit);
     const latin = theme("Nightfall");
     expect(withInstalledThemeId(latin, [theme("Nightfall", "studio-night"), latin])).toBe(latin);
+
+    const reserved = theme("Dark \u591c");
+    expect(withInstalledThemeId(reserved, [theme("Dark \u591c", "dark-vscode")]).id).toBe(
+      "dark-vscode",
+    );
   });
 
   it("derives readable, distinctive vivid palettes from exact seeds", () => {

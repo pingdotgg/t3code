@@ -1349,15 +1349,17 @@ export function themeIdFromName(name: string): string {
 }
 
 /**
- * Mixed-script names used to get their bare slug as id. An import that derives the newer id for
- * a theme installed under that slug takes the installed id, so it still updates that theme.
+ * Mixed-script names used to get their bare slug as id, or `<slug>-vscode` from a VS Code import
+ * when the slug is reserved. An import that derives the newer id for a theme installed under
+ * that id takes the installed id, so it still updates that theme.
  */
 export function withInstalledThemeId(
   theme: ThemeDefinition,
   installed: ReadonlyArray<ThemeDefinition>,
 ): ThemeDefinition {
   const label = normalizeThemeName(theme.label);
-  const earlierId = themeNameSlug(label).slice(0, 48);
+  const slug = themeNameSlug(label).slice(0, 48);
+  const earlierId = RESERVED_THEME_IDS.has(slug) ? `${slug}-vscode` : slug;
   if (!earlierId || earlierId === theme.id || theme.id !== themeIdFromName(label)) return theme;
   if (installed.some((existing) => existing.id === theme.id)) return theme;
   const earlier = installed.find(
