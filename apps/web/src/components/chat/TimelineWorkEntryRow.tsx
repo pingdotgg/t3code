@@ -1,12 +1,10 @@
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
 import { WorkLogDetails, WorkLogRow } from "./WorkLog";
 import {
-  getQuestionAnswerPreview,
+  getQuestionAnswerHistory,
   getQuestionTextPreview,
-  hasQuestionAnswer,
   userInputRequestQuestions,
 } from "@t3tools/client-runtime/work-log/user-input";
-import { questionAnswerEntries } from "@t3tools/shared/questionAnswers";
 import {
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   type EnvironmentId,
@@ -492,10 +490,10 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         : gt("Thought")
       : questionHeading || (displayLabel ?? workEntryDisplayLabel(workEntry, workspaceRoot, m));
   const payload = workEntry.structuredPayload;
-  const answerPreview =
-    workEntry.questionAnswer && hasQuestionAnswer(workEntry.questionAnswer)
-      ? getQuestionAnswerPreview(workEntry.questionAnswer, userInputRequestQuestions(payload))
-      : null;
+  const answerPreview = workEntry.questionAnswer
+    ? getQuestionAnswerHistory(workEntry.questionAnswer, userInputRequestQuestions(payload), m)
+        .preview
+    : null;
   const viewedImagePath = workEntryViewedImagePath(workEntry);
   const mcpSignIn =
     payload?.type === "system_notice" &&
@@ -676,11 +674,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
               <span
                 className={cn(
                   "min-w-0 truncate",
-                  !expanded &&
-                    workEntry.questionAnswer &&
-                    hasQuestionAnswer(workEntry.questionAnswer)
-                    ? "text-foreground"
-                    : "text-muted-foreground",
+                  expanded ? "text-muted-foreground" : "text-foreground",
                 )}
               >
                 {answerPreview}
@@ -833,7 +827,7 @@ function QuestionAnswerHistory({
   revealRef: ReturnType<typeof findRevealRef>;
 }) {
   const { activeThreadEnvironmentId } = use(TimelineRowCtx);
-  const entries = questionAnswerEntries(answer, questions);
+  const { entries } = getQuestionAnswerHistory(answer, questions, useMessages());
   const attachments = Object.values(answer.attachmentsByQuestionId).flat();
   const resources = attachments.map((attachment) => ({
     _tag: "attachment" as const,

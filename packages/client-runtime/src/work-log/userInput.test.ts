@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { getQuestionAnswerPreview, getQuestionAnswerText } from "./userInput.js";
+import { getQuestionAnswerHistory, getQuestionAnswerText } from "./userInput.js";
 
 // Shape the web client submits for an answer holding a review-comment chip.
 const answerWithReviewComment = [
@@ -21,12 +21,15 @@ const answerWithReviewComment = [
 describe("question answer display", () => {
   it("keeps the provider context envelope out of answer history and preview", () => {
     const history = getQuestionAnswerText(answerWithReviewComment);
-    const preview = getQuestionAnswerPreview({
-      requestId: "request-1",
-      answers: { q1: answerWithReviewComment },
-      attachmentsByQuestionId: {},
-      questionTextById: { q1: "What should change?" },
-    });
+    const preview = getQuestionAnswerHistory(
+      {
+        requestId: "request-1",
+        answers: { q1: answerWithReviewComment },
+        attachmentsByQuestionId: {},
+        questionTextById: { q1: "What should change?" },
+      },
+      undefined,
+    ).preview;
 
     expect(history).toBe("See my note: [Review comment: notes.md L2]");
     expect(preview).toContain("See my note:");
@@ -52,14 +55,14 @@ describe("question answer display", () => {
       "Add focused tests, Refactor the module",
     );
     expect(
-      getQuestionAnswerPreview(
+      getQuestionAnswerHistory(
         {
           requestId: "request-2",
           answers: { q1: ["1", "2"] },
           attachmentsByQuestionId: {},
         },
         [numberedQuestion],
-      ),
+      ).preview,
     ).toBe("Add focused tests, Refactor the module");
   });
 });
