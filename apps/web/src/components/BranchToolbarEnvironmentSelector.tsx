@@ -30,6 +30,7 @@ import {
   SelectValue,
 } from "./ui/select";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
+import { textDirection } from "~/textDirection";
 
 interface BranchToolbarEnvironmentSelectorProps {
   autoEnvironmentLabel?: string | undefined;
@@ -142,7 +143,11 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
           sleepState={effectiveSleepState}
           machine={activeEnvironment?.machine ?? "server"}
         />
-        <ComposerContextLabel>{activeEnvironment?.label ?? gt`Run on`}</ComposerContextLabel>
+        <ComposerContextLabel>
+          <span dir={activeEnvironment ? textDirection(activeEnvironment.label) : undefined}>
+            {activeEnvironment?.label ?? gt`Run on`}
+          </span>
+        </ComposerContextLabel>
         {statusSuffix ? (
           <span
             className={
@@ -161,6 +166,7 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
     return <SharedTooltipTrigger render={lockedRow} label={tooltipBaseLabel} />;
   }
 
+  const triggerLabel = autoEnvironmentLabel ?? activeEnvironment?.label;
   return (
     <Select
       modal={false}
@@ -202,7 +208,9 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
           machine={activeEnvironment?.machine ?? "server"}
         />
         <ComposerContextLabel>
-          <SelectValue />
+          <span dir={triggerLabel ? textDirection(triggerLabel) : undefined}>
+            <SelectValue />
+          </span>
         </ComposerContextLabel>
         {statusSuffix ? (
           <span
@@ -266,7 +274,12 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
                 >
                   <span className="flex w-full min-w-0 items-center gap-1.5">
                     <EnvironmentMachineIcon kind={env.machine} className="size-3 shrink-0" />
-                    <span className="min-w-0 flex-1 truncate">
+                    <span
+                      className="min-w-0 flex-1 truncate"
+                      dir={textDirection(
+                        environmentDisplayLabels.get(env.environmentId) ?? env.label,
+                      )}
+                    >
                       {environmentDisplayLabels.get(env.environmentId) ?? env.label}
                     </span>
                     <ProjectPinButton

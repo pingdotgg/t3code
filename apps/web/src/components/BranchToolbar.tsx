@@ -114,6 +114,7 @@ import { cn } from "~/lib/utils";
 
 import { observeResize } from "~/lib/observeResize";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
+import { textDirection } from "~/textDirection";
 
 const isClipboardApiUnavailableError = Schema.is(ClipboardApiUnavailableError);
 const isClipboardWriteError = Schema.is(ClipboardWriteError);
@@ -432,7 +433,13 @@ const RunContextSelector = memo(function RunContextSelector({
   const icon = showEnvironmentIndicator ? environmentIcon : workspaceIcon;
   const environmentDisplayLabel =
     autoEnvironmentLabel ??
-    (showEnvironmentIndicator ? (activeEnvironmentLabel ?? gt`Run on`) : workspaceLabel);
+    (showEnvironmentIndicator ? (
+      <span dir={activeEnvironmentLabel ? textDirection(activeEnvironmentLabel) : undefined}>
+        {activeEnvironmentLabel ?? gt`Run on`}
+      </span>
+    ) : (
+      workspaceLabel
+    ));
   const triggerContent = (
     <>
       {icon}
@@ -599,7 +606,12 @@ const RunContextSelector = memo(function RunContextSelector({
                       >
                         <span className="flex w-full min-w-0 items-center gap-1.5">
                           <EnvironmentMachineIcon kind={env.machine} className="size-3 shrink-0" />
-                          <span className="min-w-0 flex-1 truncate">
+                          <span
+                            className="min-w-0 flex-1 truncate"
+                            dir={textDirection(
+                              environmentDisplayLabels.get(env.environmentId) ?? env.label,
+                            )}
+                          >
                             {environmentDisplayLabels.get(env.environmentId) ?? env.label}
                           </span>
                           <ProjectPinButton
@@ -632,7 +644,12 @@ const RunContextSelector = memo(function RunContextSelector({
                       >
                         <span className="flex min-w-0 items-center gap-1.5">
                           <EnvironmentMachineIcon kind={target.machine} className="size-3" />
-                          <span className="min-w-0 truncate">{target.displayLabel}</span>
+                          <span
+                            className="min-w-0 truncate"
+                            dir={textDirection(target.displayLabel)}
+                          >
+                            {target.displayLabel}
+                          </span>
                         </span>
                       </MenuItem>
                     ))}

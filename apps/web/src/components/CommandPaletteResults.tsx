@@ -4,7 +4,7 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import { type ResolvedKeybindingsConfig } from "@t3tools/contracts";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { ChevronRightIcon } from "lucide-react";
-import { type RefObject, useState } from "react";
+import { Fragment, type RefObject, useState } from "react";
 import { T } from "gt-react";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
@@ -204,17 +204,24 @@ function ThreadRowContext({
   const { projectTitle, environmentLabel } = item.threadSearch;
   const environmentId = item.threadRef?.environmentId;
   // A "Project: …" hint already names the project.
-  const context = [
-    projectTitle && projectTitle !== item.matchHint?.text ? projectTitle : null,
-    environmentLabel && environmentLabel !== item.matchHint?.text
-      ? ((environmentId && environmentDisplayLabels.get(environmentId)) ?? environmentLabel)
-      : null,
-  ]
-    .filter(Boolean)
-    .join(" · ");
-  return context ? (
+  const parts = [
+    { key: "project", label: projectTitle, text: projectTitle },
+    {
+      key: "environment",
+      label: environmentLabel,
+      text: (environmentId && environmentDisplayLabels.get(environmentId)) ?? environmentLabel,
+    },
+  ].flatMap(({ key, label, text }) =>
+    label && text && label !== item.matchHint?.text ? [{ key, label: text }] : [],
+  );
+  return parts.length > 0 ? (
     <span className="max-w-[45%] shrink-0 truncate text-muted-foreground/70 text-xs">
-      {context}
+      {parts.map(({ key, label }, index) => (
+        <Fragment key={key}>
+          {index > 0 ? " · " : null}
+          <bdi dir={textDirection(label)}>{label}</bdi>
+        </Fragment>
+      ))}
     </span>
   ) : null;
 }
