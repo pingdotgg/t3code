@@ -12,6 +12,7 @@ export const SUPPORTED_LOCALES: ReadonlyArray<string> = [DEFAULT_LOCALE, ...gtCo
 // apps/mobile's committed catalogs: apps/mobile's gt.config.json scans this app too, so one
 // `vp run i18n:generate` there keeps both apps' keys. English is the source and loads nothing.
 const CATALOGS: Readonly<Record<string, () => Promise<{ readonly default: unknown }>>> = {
+  ar: () => import("../../../mobile/src/i18n/translations/ar.json", { with: { type: "json" } }),
   es: () => import("../../../mobile/src/i18n/translations/es.json", { with: { type: "json" } }),
   zh: () => import("../../../mobile/src/i18n/translations/zh.json", { with: { type: "json" } }),
   "pt-BR": () =>
