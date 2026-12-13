@@ -69,7 +69,6 @@ const MAIN_WINDOW_COMMANDS = [
   "chat.new",
   "chat.newLocal",
   "chat.newWithoutProject",
-  "thread.unsettleLast",
   "usage.open",
 ] as const satisfies ReadonlyArray<KeybindingCommand>;
 
@@ -78,7 +77,9 @@ const MAIN_WINDOW_COMMANDS = [
  * which run in the main window. The chat registers its thread's commands itself.
  */
 function startPopoutWindow(view: Window): () => void {
-  const commands: CommandHandlers = {};
+  const commands: CommandHandlers = {
+    "thread.unsettleLast": (event) => runMainWindowCommand("thread.unsettleLast", event),
+  };
   for (const command of MAIN_WINDOW_COMMANDS) {
     commands[command] = (event) => {
       if (!runMainWindowCommand(command, event)) return false;

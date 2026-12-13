@@ -418,6 +418,7 @@ const REVEAL_ROW_CLASS_NAME =
 const SETTLED_SHELF_EXPANDED_KEY = "t3code:sidebar:settled-expanded";
 const SNOOZED_SHELF_EXPANDED_KEY = "t3code:sidebar:snoozed-expanded";
 const WORKING_SHELF_EXPANDED_KEY = "t3code:sidebar:working-expanded";
+const UNSETTLE_BLOCKING_LAYER = `:is(${TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR}):not([data-slot="sidebar"][data-mobile="true"])`;
 
 const inboxReturns = createInboxReturnTracker();
 
@@ -1888,16 +1889,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const doc = eventDocument(event);
     if (
       event.repeat ||
-      isAppModalPage(router.state.location.pathname) ||
+      (doc === document && isAppModalPage(router.state.location.pathname)) ||
       isInsideKeybindingCapture(event.target) ||
-      isCommandPaletteOpen() ||
+      isCommandPaletteOpen(doc.defaultView ?? undefined) ||
       isModelPickerOpen(doc) ||
-      doc.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null
+      doc.querySelector(UNSETTLE_BLOCKING_LAYER) !== null
     ) {
       return false;
     }
-    const thread = listedSettledThreads.find((candidate) =>
-      threadTriagePermitted(candidate.environmentId),
+    const matches = isSearchingThreads ? new Set(threadSearchResultKeys) : null;
+    const thread = listedSettledThreads.find(
+      (candidate) =>
+        (matches === null || matches.has(threadShellKey(candidate))) &&
+        threadTriagePermitted(candidate.environmentId),
     );
     if (!thread) return false;
     event.preventDefault();
