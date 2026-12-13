@@ -28,7 +28,10 @@ export type ExternalBrowserOriginDecision = typeof ExternalBrowserOriginDecision
 
 export const ExternalBrowserTabSummary = Schema.Struct({
   tabId: PreviewTabId,
-  threadId: ThreadId,
+  /** `null` for a tab the user handed over that no thread has taken yet. */
+  threadId: Schema.NullOr(ThreadId),
+  /** A tab of the user's own that they handed to an agent, rather than one an agent opened. */
+  handedOver: Schema.Boolean,
   url: Schema.NullOr(Schema.String),
   title: Schema.NullOr(Schema.String),
   active: Schema.Boolean,

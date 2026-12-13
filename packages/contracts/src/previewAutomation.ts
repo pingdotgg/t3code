@@ -150,6 +150,17 @@ export const PreviewAutomationStatus = Schema.Struct({
         browserName: Schema.String,
         os: Schema.String,
         loopbackShared: Schema.Boolean,
+        /** Tabs of the user's own that they handed to an agent and no thread has taken. */
+        handedTabs: Schema.optional(
+          Schema.Array(
+            Schema.Struct({
+              tabId: PreviewTabId,
+              url: Schema.NullOr(Schema.String),
+              title: Schema.NullOr(Schema.String),
+              note: Schema.String,
+            }),
+          ),
+        ),
       }),
     ),
   ),

@@ -152,7 +152,9 @@ model.
 - **The browser extension is its own judge of what an agent may load.** The environment asks; the
   extension ([`apps/browser-extension`](../../apps/browser-extension)) decides, because a paired
   browser may belong to a different machine and holds the user's signed-in sessions. It acts only
-  in tabs it opened for a thread, and refuses in every case a page that is not http(s), T3 Code's
+  in tabs it opened for a thread and in a tab the user handed over from its popup, which the
+  environment can list but never ask for: the first thread to name one keeps it, and letting go of
+  it never closes it. It refuses in every case a page that is not http(s), T3 Code's
   own pages (an agent there could answer its own approvals), and the browser's loopback and
   private network, tailnets included, unless the user allows that network for the environment
   ([`PagePolicy.ts`](../../apps/browser-extension/src/background/PagePolicy.ts)). That setting is

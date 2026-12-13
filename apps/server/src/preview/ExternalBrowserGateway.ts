@@ -373,6 +373,7 @@ const make = Effect.gen(function* () {
             ? new Map(connected).set(next.clientId, next)
             : connected,
         );
+        yield* broker.setHandedTabs(next, next.tabs);
       });
 
       const receiveLoop = reader.pull.pipe(

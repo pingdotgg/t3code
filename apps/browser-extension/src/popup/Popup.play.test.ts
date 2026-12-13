@@ -25,6 +25,7 @@ const workLaptop = (overrides: Partial<(typeof PopupSnapshot.Encoded.environment
     localNetwork: true,
     allowedOrigins: [],
     connection: "connected",
+    canHandOver: false,
     tabs: [],
     pendingApprovals: [],
     ...overrides,
@@ -61,6 +62,7 @@ const makeWorker = (
       FocusAgentTab: command("FocusAgentTab"),
       CloseAgentTab: command("CloseAgentTab"),
       TakeBackAgentTab: command("TakeBackAgentTab"),
+      HandOverActiveTab: command("HandOverActiveTab"),
     });
     // The host goes beneath the client so the worker's fibers settle with each Play step.
     const layer = Layer.effect(PopupClient, RpcTest.makeClient(PopupRpcs)).pipe(
@@ -101,6 +103,7 @@ it.effect("lists the agent's tab and closes it through the service worker", () =
               {
                 tabId: "ext:7",
                 threadId: "thread-a",
+                handedOver: false,
                 url: "https://example.com/pricing",
                 title: "Pricing",
                 active: true,

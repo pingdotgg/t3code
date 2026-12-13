@@ -11,6 +11,7 @@ import {
   ThreadId,
   type OrchestrationV2ThreadShell,
   type PreviewAutomationRequest,
+  type PreviewAutomationStreamEvent,
   type RuntimeMode,
 } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
@@ -162,14 +163,16 @@ const connectRecordingHost = Effect.fn(function* (
   clientId: string,
   options: PreviewAutomationBroker.PreviewAutomationConnectOptions = {},
   beforeResponding: Effect.Effect<void> = Effect.void,
+  /** Tabs of the user's own that the browser says they handed over, by the thread that took each. */
+  handedTabs: Readonly<Record<string, string | null>> = {},
 ) {
   const scope = yield* McpInvocationContext.McpInvocationContext;
   const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
-  const connected = yield* Deferred.make<void>();
+  const connected = yield* Deferred.make<PreviewAutomationStreamEvent["connectionId"]>();
   const requests: PreviewAutomationRequest[] = [];
   const events = yield* broker.connect({ clientId, environmentId: scope.environmentId }, options);
   yield* Stream.runForEach(events, (event) => {
-    if (event.type === "connected") return Deferred.succeed(connected, undefined);
+    if (event.type === "connected") return Deferred.succeed(connected, event.connectionId);
     requests.push(event.request);
     return Effect.andThen(
       beforeResponding,
@@ -189,7 +192,19 @@ const connectRecordingHost = Effect.fn(function* (
       }),
     );
   }).pipe(Effect.forkScoped);
-  yield* Deferred.await(connected);
+  const connectionId = yield* Deferred.await(connected);
+  yield* broker.setHandedTabs(
+    { clientId, connectionId },
+    Object.entries(handedTabs).map(([tabId, owner]) => ({
+      tabId: PreviewTabId.make(tabId),
+      threadId: owner === null ? null : ThreadId.make(owner),
+      handedOver: true,
+      url: "https://shop.example/cart",
+      title: "Cart",
+      active: true,
+      visible: true,
+    })),
+  );
   return requests;
 });
 
@@ -306,20 +321,42 @@ it.effect.each([
 ] as const)("external browser access for $caller", (row) =>
   Effect.gen(function* () {
     const builtIn = yield* connectRecordingHost("client-1");
-    const chrome = yield* connectRecordingHost("chrome-mac", externalBrowser("Chrome on Mac"));
+    const chrome = yield* connectRecordingHost(
+      "chrome-mac",
+      externalBrowser("Chrome on Mac"),
+      Effect.void,
+      { "ext:offered": null, "ext:taken": "thread-other" },
+    );
 
     const status = yield* callTool("preview_status", {});
+    // A tab the user handed over is found by its id alone, by a thread that may use their
+    // browser and unless another thread took it first.
+    const taken = yield* callTool("preview_navigate", {
+      tabId: "ext:taken",
+      url: "https://shop.example/",
+    }).pipe(Effect.result);
+    const offered = yield* callTool("preview_navigate", {
+      tabId: "ext:offered",
+      url: "https://shop.example/",
+    }).pipe(Effect.result);
+    expect(taken._tag).toBe("Success");
+    expect(chrome.map((request) => request.tabId)).toEqual(row.allowed ? ["ext:offered"] : []);
+    if (!row.allowed) {
+      expect(offered).toMatchObject({ _tag: "Failure", failure: { code: "capability_denied" } });
+    }
     const opened = yield* callTool("preview_open", {
       url: "https://example.com",
       browserHostId: "chrome-mac",
     }).pipe(Effect.result);
 
     if (row.allowed) {
-      expect(status).toMatchObject({ externalHosts: [{ clientId: "chrome-mac" }] });
+      expect(status).toMatchObject({
+        externalHosts: [{ clientId: "chrome-mac", handedTabs: [{ tabId: "ext:offered" }] }],
+      });
       expect(opened._tag).toBe("Success");
-      expect(operations(chrome)).toEqual(["open"]);
+      expect(operations(chrome)).toEqual(["navigate", "open"]);
       // Approval-required threads leave each new origin to the user; full access allows it.
-      expect(chrome[0]?.autoAllowOrigins).toBe(row.autoAllowOrigins);
+      expect(chrome[1]?.autoAllowOrigins).toBe(row.autoAllowOrigins);
     } else {
       expect(status).not.toHaveProperty("externalHosts");
       expect(opened).toMatchObject({ _tag: "Failure", failure: { code: "capability_denied" } });

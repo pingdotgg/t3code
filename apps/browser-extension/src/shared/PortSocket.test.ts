@@ -53,6 +53,7 @@ it.effect("the popup's first request reaches a worker that has just accepted its
             FocusAgentTab: () => Effect.void,
             CloseAgentTab: () => Effect.void,
             TakeBackAgentTab: () => Effect.void,
+            HandOverActiveTab: () => Effect.void,
           }),
         ),
       ),

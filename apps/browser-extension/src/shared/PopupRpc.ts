@@ -39,6 +39,8 @@ export const PopupEnvironment = Schema.Struct({
   /** Sites the user answered "always allow" for. */
   allowedOrigins: Schema.Array(Schema.String),
   connection: PopupConnection,
+  /** The window's active tab is a page the user can hand to this environment's agents. */
+  canHandOver: Schema.Boolean,
   tabs: Schema.Array(
     Schema.Struct({
       ...ExternalBrowserTabSummary.fields,
@@ -92,6 +94,11 @@ export const PopupRpcs = RpcGroup.make(
   }),
   Rpc.make("FocusAgentTab", { payload: Schema.Struct(tabTarget) }),
   Rpc.make("CloseAgentTab", { payload: Schema.Struct(tabTarget) }),
+  /** Gives the window's active tab, one of the user's own, to the environment's agents. */
+  Rpc.make("HandOverActiveTab", {
+    payload: Schema.Struct(environmentTarget),
+    error: PopupRequestError,
+  }),
   /** Ends the agent's control of a tab, which stays open as the user's own. */
   Rpc.make("TakeBackAgentTab", { payload: Schema.Struct(tabTarget) }),
 );

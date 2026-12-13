@@ -46,7 +46,12 @@ export const AgentTab = Schema.Struct({
   browserTabId: Schema.Int,
   windowId: Schema.Int,
   environmentId: EnvironmentId,
-  threadId: ThreadId,
+  /** `null` while a tab the user handed over waits for a thread to take it. */
+  threadId: Schema.NullOr(ThreadId),
+  /** The user's own tab, handed to an agent: letting go of it never closes it. */
+  handedOver: Schema.Boolean,
+  /** The site the tab showed when it was handed over, which its thread may use unasked. */
+  handedOrigin: Schema.optionalKey(Schema.String),
   url: Schema.NullOr(Schema.String),
   title: Schema.NullOr(Schema.String),
   /** The page's icon as the browser reports it, for the popup only. */
@@ -96,6 +101,8 @@ const CLIENT_ID_KEY = "client-id";
 export const toPopupSnapshot = (
   state: State,
   serves: (environment: PairedEnvironment) => boolean,
+  /** Whether the tab the user is looking at can be handed to this environment's agents. */
+  canHandOver: (environment: PairedEnvironment) => boolean = () => false,
 ): PopupSnapshot => ({
   environments: state.environments.map((environment) => ({
     environmentId: environment.environmentId,
@@ -108,6 +115,10 @@ export const toPopupSnapshot = (
       : serves(environment)
         ? (state.connections[environment.environmentId] ?? "offline")
         : "unsupported",
+    canHandOver:
+      environment.enabled &&
+      state.connections[environment.environmentId] === "connected" &&
+      canHandOver(environment),
     tabs: tabSummaries(state, environment.environmentId).map((summary) => {
       const favicon = state.tabs.find((tab) => tab.tabId === summary.tabId)?.favicon;
       return favicon === undefined ? summary : { ...summary, favicon };
@@ -119,9 +130,10 @@ export const toPopupSnapshot = (
 export const tabSummaries = (state: State, environmentId: EnvironmentId) =>
   state.tabs
     .filter((tab) => tab.environmentId === environmentId)
-    .map(({ tabId, threadId, url, title, active }) => ({
+    .map(({ tabId, threadId, handedOver, url, title, active }) => ({
       tabId,
       threadId,
+      handedOver,
       url,
       title,
       active,

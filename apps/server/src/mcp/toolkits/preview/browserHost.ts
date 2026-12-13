@@ -29,6 +29,8 @@ export type PreviewHost =
       readonly kind: "external";
       readonly clientId: string;
       readonly autoAllowOrigins: boolean;
+      /** Reached through a tab the user handed over, which makes this browser the thread's. */
+      readonly handed?: true;
     };
 
 const BUILTIN: PreviewHost = { kind: "builtin" };
@@ -66,6 +68,9 @@ export const forExternalBrowser = <Input extends NavigationInput>(input: Input):
     url: `${target.protocol ?? "http"}://localhost:${target.port}${path.startsWith("/") ? path : `/${path}`}`,
   };
 };
+
+const HANDED_TAB_NOTE =
+  "The user handed this tab of their own to an agent. When they ask you to use it, pass its tabId; the first thread to do so keeps it.";
 
 const describeHosts = (hosts: ReadonlyArray<ExternalHost>) =>
   hosts.map((host) => `${host.label} (browserHostId="${host.clientId}")`).join("; ");
@@ -111,7 +116,14 @@ export const listExternalHostsFor = Effect.fn("PreviewToolkit.listExternalHostsF
 ) {
   const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
   const hosts = (yield* broker.listExternalHosts(scope.environmentId)).flatMap(
-    ({ canOpen, ...host }) => (canOpen ? [host] : []),
+    ({ canOpen, handedTabs, ...host }) => {
+      if (!canOpen) return [];
+      // A tab another thread took is that thread's, and is not shown to this one.
+      const offered = handedTabs.flatMap(({ tabId, threadId, url, title }) =>
+        threadId === null ? [{ tabId, url, title, note: HANDED_TAB_NOTE }] : [],
+      );
+      return [offered.length === 0 ? host : { ...host, handedTabs: offered }];
+    },
   );
   return hosts.length > 0 && (yield* access) !== undefined ? hosts : [];
 });
@@ -144,8 +156,22 @@ export const resolvePreviewHost = Effect.fn("PreviewToolkit.resolvePreviewHost")
   }
   const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
   const followsBinding = input.tabId === undefined || isExternalBrowserTabId(input.tabId);
+  // A tab the user handed over says which browser it is in, whatever the thread used before.
+  // One that another thread took is not this thread's to find.
+  const { tabId } = input;
+  const handedHost =
+    input.browserHostId === undefined && tabId !== undefined && isExternalBrowserTabId(tabId)
+      ? (yield* broker.listExternalHosts(scope.environmentId)).find((host) =>
+          host.handedTabs.some(
+            (tab) =>
+              tab.tabId === tabId &&
+              (tab.threadId === null || tab.threadId === scope.thread.threadId),
+          ),
+        )
+      : undefined;
   const chosen =
     input.browserHostId ??
+    handedHost?.clientId ??
     (followsBinding ? yield* broker.getThreadBinding(scope.thread.threadId) : null);
   // A thread told to stay in the built-in preview is not offered the preferred browser again.
   if (chosen === BUILTIN_BROWSER_HOST_ID) return BUILTIN;
@@ -203,5 +229,10 @@ export const resolvePreviewHost = Effect.fn("PreviewToolkit.resolvePreviewHost")
       message: `${host.label} runs on another machine and cannot load this environment's localhost. For a dev server here, ${useBuiltin}.`,
     });
   }
-  return { kind: "external", clientId: host.clientId, ...access };
+  return {
+    kind: "external",
+    clientId: host.clientId,
+    ...access,
+    ...(handedHost === undefined ? {} : { handed: true }),
+  };
 });
