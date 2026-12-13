@@ -1,3 +1,4 @@
+import { acceptSnapshot, readSnapshot } from "~/lib/citationSnapshots";
 import { subscribeExternalSelection } from "~/lib/externalSelection";
 import { revealDocumentQuote } from "~/lib/documentQuotes";
 import type { AssistantCitation } from "@t3tools/contracts";
@@ -751,11 +752,13 @@ it("quotes the deletion side and preserves unsaved annotation drafts across hide
     if (citation) quotes.push(citation);
   });
   try {
-    const row = screen.container
-      .querySelector("diffs-container")!
-      .shadowRoot!.querySelector('[data-line-type="change-deletion"][data-line]')!;
-    document.getSelection()!.selectAllChildren(row);
     const quote = await vi.waitFor(() => {
+      // Syntax highlighting can replace the initial rows, clearing the selection.
+      const row = screen.container
+        .querySelector("diffs-container")
+        ?.shadowRoot?.querySelector('[data-line-type="change-deletion"][data-line]');
+      if (row && !quotes.length && !document.getSelection()?.toString())
+        document.getSelection()!.selectAllChildren(row);
       expect(quotes.at(-1)).toMatchObject({
         ...context.threadRef,
         text: "before",
@@ -763,6 +766,21 @@ it("quotes the deletion side and preserves unsaved annotation drafts across hide
       });
       return quotes.at(-1)!;
     });
+    let accepted = quote;
+    acceptSnapshot(quote, (value) => {
+      accepted = value;
+      return true;
+    });
+    expect(JSON.stringify(accepted)).not.toContain("after");
+    const snapshot = await readSnapshot(accepted);
+    if (!snapshot || !("runs" in snapshot)) throw new Error("Missing diff snapshot");
+    expect(snapshot.runs.map((run) => run.text).join("")).toBe("- before\n+ after");
+    expect(
+      snapshot.runs
+        .filter((run) => run.mark)
+        .map((run) => run.text)
+        .join(""),
+    ).toBe("before");
     expect(await revealDocumentQuote(quote)).toBe(true);
 
     useDiffPanelStore.getState().selectGitScope(context.threadRef, "unstaged");

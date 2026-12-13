@@ -1,3 +1,4 @@
+import { acceptSnapshot, readSnapshot } from "../../lib/citationSnapshots";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import {
   applyTerminalAttachStreamEvent,
@@ -435,7 +436,7 @@ describe("GhosttyTerminalSurface visibility", () => {
     drawer.ensureTerminal(target, target.terminalId, { open: false, active: true });
     const unregister = registerTerminalQuoteSource(target);
     try {
-      terminal.write("echo hello");
+      terminal.write("echo hello\r\nprivate output\r\n\x1b[8mconcealed\x1b[0m");
       harness.flushFrame();
       harness.pointer("pointerdown", 5, 1);
       harness.pointer("pointermove", 77, 1);
@@ -444,6 +445,13 @@ describe("GhosttyTerminalSurface visibility", () => {
       expect(quote).toMatchObject({
         text: "echo hello",
         source: { kind: "terminal", title: "Shell", line: 1 },
+      });
+      const accepted: (typeof quote)[] = [];
+      acceptSnapshot(quote, (value) => !!accepted.push(value));
+      expect(JSON.stringify(accepted)).not.toContain("private output");
+      const original = await readSnapshot(accepted[0]!);
+      expect(original).toMatchObject({
+        runs: [{ text: "" }, { text: "echo hello", mark: true }, { text: "\nprivate output" }],
       });
       terminal.clearSelection();
       terminal.write("\r\nnext".repeat(25));

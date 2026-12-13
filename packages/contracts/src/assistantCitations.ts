@@ -40,6 +40,8 @@ export const AssistantCitation = Schema.Struct({
   // Omitted on legacy assistant messages. Never use this metadata as authorization.
   source: Schema.optional(CitationSource),
   version: Schema.Literal(1),
+  // Opaque lookup only. The original rendering stays on the capturing device.
+  snapshotId: Schema.optional(Schema.String.check(Schema.isUUID())),
   environmentId: EnvironmentId.check(Schema.isMaxLength(ASSISTANT_CITATION_MAX_ID_LENGTH)),
   threadId: ThreadId.check(Schema.isMaxLength(ASSISTANT_CITATION_MAX_ID_LENGTH)),
   messageId: MessageId.check(Schema.isMaxLength(ASSISTANT_CITATION_MAX_ID_LENGTH)),

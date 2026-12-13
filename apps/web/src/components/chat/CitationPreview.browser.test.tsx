@@ -1,3 +1,4 @@
+import { stageSnapshot, acceptSnapshot, readSnapshot } from "~/lib/citationSnapshots";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { usePassageFeedbackStore } from "~/state/passageFeedbackStore";
 import { useSnippetBoxStore } from "~/state/snippetBoxStore";
@@ -38,6 +39,7 @@ describe("citation previews", () => {
           <p>Earlier paragraph</p>
           <button>Private control</button>
           <span hidden>Hidden secret</span>
+          <span data-citation-exclude="">Excluded note</span>
           <p>
             Before <strong>quoted</strong> <code>passage</code> after
           </p>
@@ -51,7 +53,7 @@ describe("citation previews", () => {
     expect(popup().textContent).toContain("Earlier paragraph");
     expect(popup().textContent).toContain("Next paragraph");
     expect(popup().textContent).toContain("Review this");
-    expect(popup().textContent).not.toMatch(/Private control|Hidden secret/);
+    expect(popup().textContent).not.toMatch(/Private control|Hidden secret|Excluded note/);
     expect(popup().querySelector("button,a,input")).toBeNull();
     const marks = [...popup().querySelectorAll("mark")];
     expect(marks.map((mark) => mark.textContent).join("")).toBe("quoted passage");
@@ -110,7 +112,8 @@ describe("citation previews", () => {
     );
     const button = screen.getByRole("button");
     await userEvent.hover(button);
-    await expect.element(page.getByText("Saved quote")).toBeVisible();
+    await expect.element(page.getByText("Terminal", { exact: true })).toBeVisible();
+    expect(popup().textContent).not.toContain("Saved quote");
     expect(popup().textContent).not.toContain("Secret token");
     expect(popup().querySelector("mark")?.textContent).toBe(citation.text);
     await userEvent.click(button);
@@ -164,4 +167,36 @@ describe("citation previews", () => {
       usePassageFeedbackStore.setState(feedback);
     }
   });
+});
+
+it("centers a passive HTML viewport without scrolling the thread or reloading the frame", async () => {
+  const canvas = document.createElement("canvas");
+  canvas.width = 600;
+  canvas.height = 1600;
+  const ctx = canvas.getContext("2d")!;
+  ctx.fillStyle = "yellow";
+  ctx.fillRect(0, 1190, 600, 20);
+  const html: AssistantCitation = { ...citation, source: { kind: "html", revision: "original" } };
+  stageSnapshot(html, { image: canvas.toDataURL(), focusY: 0.75 });
+  const accepted: AssistantCitation[] = [];
+  acceptSnapshot(html, (value) => !!accepted.push(value));
+  const saved = accepted[0]!;
+  expect(await readSnapshot({ ...saved, threadId: ThreadId.make("another") })).toBeNull();
+  await using screen = await render(
+    <CitationPreview citation={{ ...saved, comment: "Later" }}>
+      <button>Window</button>
+    </CitationPreview>,
+  );
+  await userEvent.hover(screen.getByRole("button"));
+  const image = page.getByRole("img", { name: citation.text });
+  await expect.element(image).toBeVisible();
+  const node = image.element().parentElement!;
+  await expect
+    .poll(() => Math.abs(node.scrollTop + node.clientHeight / 2 - node.scrollHeight * 0.75))
+    .toBeLessThan(2);
+  expect(popup().querySelector("iframe,script,form")).toBeNull();
+  const top = window.scrollY;
+  node.scrollBy(0, -100);
+  expect(node.scrollTop + node.clientHeight / 2).toBeLessThan(node.scrollHeight * 0.75 - 90);
+  expect(window.scrollY).toBe(top);
 });

@@ -9,6 +9,7 @@ import { useDiffThemeName } from "~/lib/diffRendering";
 import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
 
 import { FILE_LINK_REVEAL_UNSAFE_CSS, isScopedSelectAllEvent } from "./fileSurfaceChrome";
+import { registerFileSelection } from "./fileQuoteSelection";
 import { SourceSelection } from "./sourceSelection";
 
 function isEditableElement(node: EventTarget) {
@@ -132,7 +133,14 @@ export default function ReadOnlySourcePreview(props: {
   ];
   return (
     <div
-      ref={wrapper}
+      data-file-selection="source"
+      ref={(node) => {
+        wrapper.current = node;
+        if (node)
+          return registerFileSelection(node, (root, contents) =>
+            contents === text ? selection.span(root, text) : undefined,
+          );
+      }}
       className="contents"
       aria-keyshortcuts="Space Shift+Space"
       onCopy={copySelection}

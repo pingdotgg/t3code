@@ -2,13 +2,110 @@ import { SnippetBoxPanel } from "./SnippetBoxPanel";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { usePassageFeedbackStore } from "~/state/passageFeedbackStore";
 import "~/index.css";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { reportExternalSelection } from "~/lib/externalSelection";
+import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { commands, page, userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
 import { AssistantSelectionToolbar } from "./AssistantSelectionToolbar";
 
-it("opens selection actions at the release point of a multiline drag", async () => {
+vi.mock("~/state/server", async (original) => {
+  const actual = await original<typeof import("~/state/server")>();
+  const { Atom } = await import("effect/reactivity");
+  const { compileResolvedKeybindingsConfig } = await import("@t3tools/shared/keybindings");
+  const bindings = compileResolvedKeybindingsConfig([{ key: "q", command: "chat.citeSelection" }]);
+  return { ...actual, primaryServerKeybindingsAtom: Atom.make(bindings) };
+});
+
+it("removes stale file actions when the replacement exceeds the citation limit", async () => {
+  const viewport = document.createElement("div");
+  const threadRef = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
+  await using _screen = await render(
+    <AssistantSelectionToolbar viewport={viewport} threadRef={threadRef} onCite={() => true} />,
+    { container: viewport },
+  );
+  const select = (text: string) =>
+    reportExternalSelection({
+      element: viewport,
+      rect: new DOMRect(60, 100, 80, 20),
+      citation: {
+        ...threadRef,
+        version: 1,
+        messageId: MessageId.make("file"),
+        source: { kind: "file" },
+        text,
+        start: 0,
+        end: text.length,
+        prefix: "",
+        suffix: "",
+      },
+    });
+  const toolbar = page.getByRole("toolbar", { name: "Selection actions" });
+  select("excerpt");
+  await expect.element(toolbar).toBeVisible();
+  select("x".repeat(8001));
+  await expect.element(toolbar).not.toBeInTheDocument();
+});
+
+it.each(["toolbar", "composer", "external"])(
+  "cites once by shortcut with %s selection focus",
+  async (mode) => {
+    const viewport = document.createElement("div");
+    const threadRef = {
+      environmentId: EnvironmentId.make("env"),
+      threadId: ThreadId.make("thread"),
+    };
+    const onCite = vi.fn(() => true);
+    await using screen = await render(
+      <>
+        <textarea aria-label="Composer" />
+        <p data-assistant-citation-source="message-1">passage</p>
+        <AssistantSelectionToolbar viewport={viewport} threadRef={threadRef} onCite={onCite} />
+      </>,
+      { container: viewport },
+    );
+    const composer = screen.getByRole("textbox").element() as HTMLTextAreaElement;
+    const passage = screen.getByText("passage");
+    if (mode === "toolbar") {
+      await passage.dblClick();
+      await expect.element(page.getByRole("toolbar", { name: "Selection actions" })).toBeVisible();
+      await userEvent.keyboard("{Tab}");
+      await expect.element(page.getByRole("button", { name: "Cite selection" })).toHaveFocus();
+    } else {
+      composer.focus();
+      if (mode === "external") {
+        reportExternalSelection({
+          element: viewport,
+          rect: new DOMRect(60, 100, 80, 20),
+          citation: {
+            ...threadRef,
+            version: 1,
+            messageId: MessageId.make("file"),
+            source: { kind: "file" },
+            text: "excerpt",
+            start: 0,
+            end: 7,
+            prefix: "",
+            suffix: "",
+          },
+        });
+      } else {
+        window.getSelection()!.selectAllChildren(passage.element());
+      }
+      await expect.element(page.getByRole("toolbar", { name: "Selection actions" })).toBeVisible();
+      await expect.element(composer).toHaveFocus();
+    }
+    await userEvent.keyboard("q");
+    expect(onCite).toHaveBeenCalledTimes(1);
+    expect(onCite).toHaveBeenCalledWith(
+      expect.objectContaining({ text: mode === "external" ? "excerpt" : "passage" }),
+      mode === "external" ? undefined : expect.anything(),
+    );
+    expect(composer.value).toBe("");
+  },
+);
+
+it("opens selection actions clear of the selected lines at the horizontal release point", async () => {
   const viewport = document.createElement("div");
   viewport.style.cssText = "position:fixed;inset:0;padding:80px 10px";
   await using screen = await render(
@@ -38,9 +135,9 @@ it("opens selection actions at the release point of a multiline drag", async () 
   await expect.element(toolbar).toBeVisible();
   const pill = toolbar.element().getBoundingClientRect();
   expect(Math.abs(pill.left - (rect.left + rect.width / 2))).toBeLessThan(3);
-  const releaseY = rect.top + rect.height / 2;
-  expect(releaseY - pill.bottom).toBeGreaterThan(0);
-  expect(releaseY - pill.bottom).toBeLessThan(12);
+  const selected = window.getSelection()!.getRangeAt(0).getBoundingClientRect();
+  expect(selected.top - pill.bottom).toBeGreaterThan(0);
+  expect(selected.top - pill.bottom).toBeLessThan(12);
 });
 
 it.each([
@@ -182,5 +279,31 @@ it("cites a user passage without offering assistant ratings", async () => {
   expect(onCite).toHaveBeenCalledWith(
     expect.objectContaining({ messageId: "u1", source: { kind: "user" }, text: "passage" }),
     expect.anything(),
+  );
+});
+
+it("opens side chat directly when it is the only secondary action", async () => {
+  const viewport = document.createElement("div");
+  const ask = vi.fn(() => true);
+  await using screen = await render(
+    <>
+      <p data-assistant-citation-source="u2" data-citation-kind="user">
+        A <span>passage</span> I wrote.
+      </p>
+      <AssistantSelectionToolbar
+        viewport={viewport}
+        onAskInSideChat={ask}
+        threadRef={{ environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") }}
+      />
+    </>,
+    { container: viewport },
+  );
+  await screen.getByText("passage", { exact: true }).dblClick();
+  const toolbar = page.getByRole("toolbar", { name: "Selection actions" });
+  await expect.element(toolbar).toBeVisible();
+  expect(toolbar.element().querySelector('[aria-label="More actions"]')).toBeNull();
+  await toolbar.getByRole("button", { name: "Ask in side chat" }).click();
+  expect(ask).toHaveBeenCalledWith(
+    expect.objectContaining({ text: "passage", snapshotId: expect.any(String) }),
   );
 });

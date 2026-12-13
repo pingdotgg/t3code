@@ -1087,6 +1087,44 @@ export class GhosttyTerminalSurface {
     return before ? { start, end } : { start: end, end: start };
   }
 
+  selectionContext(range: GhosttySelectionPosition, text: string) {
+    const first = this.core.screenPointToViewport(range.start.x, range.start.y);
+    const last = this.core.screenPointToViewport(range.end.x, range.end.y);
+    const rows = this.snapshot?.rowData;
+    if (!first || !last || !rows) return null;
+    const start = rows[first.y],
+      end = rows[last.y];
+    if (!start || !end) return null;
+    // Retain UTF-16 offsets without exposing concealed cells in a new color scheme.
+    const line = (row: typeof start) =>
+      row.cells
+        .map((cell) => {
+          const { foreground: fg, background: bg } = cell;
+          const value = terminalCellText(cell);
+          return cell.invisible || (fg.r === bg.r && fg.g === bg.g && fg.b === bg.b)
+            ? " ".repeat(value.length)
+            : value;
+        })
+        .join("")
+        .trimEnd();
+    const from = terminalColumnOffset(start, first.x);
+    const to = terminalColumnOffset(end, last.x + 1);
+    const selected = rows
+      .slice(first.y, last.y + 1)
+      .map((row, i) => line(row).slice(i === 0 ? from : 0, first.y + i === last.y ? to : undefined))
+      .join("\n");
+    if (selected !== text) return null;
+    return {
+      before: [
+        ...rows.slice(Math.max(0, first.y - 2), first.y).map(line),
+        line(start).slice(0, from),
+      ].join("\n"),
+      after: [line(end).slice(to), ...rows.slice(last.y + 1, last.y + 3).map(line)]
+        .join("\n")
+        .trimEnd(),
+    };
+  }
+
   selectionAnchorRect(): DOMRect {
     const bounds = this.canvas.getBoundingClientRect();
     const range = this.getSelectionPosition();

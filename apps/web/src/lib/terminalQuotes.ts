@@ -1,3 +1,4 @@
+import { stageSnapshot } from "./citationSnapshots";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   ASSISTANT_CITATION_MAX_TEXT_LENGTH,
@@ -24,7 +25,7 @@ export function terminalQuote(input: TerminalSource, title: string): AssistantCi
   const range = terminal.getSelectionPosition();
   if (!range) return null;
   const { start, end } = range;
-  return {
+  const citation: AssistantCitation = {
     version: 1,
     environmentId,
     threadId,
@@ -42,6 +43,17 @@ export function terminalQuote(input: TerminalSource, title: string): AssistantCi
     prefix: "",
     suffix: "",
   };
+  const context = terminal.selectionContext(range, text);
+  if (context)
+    stageSnapshot(citation, {
+      runs: [
+        { text: context.before, code: true },
+        { text, mark: true, code: true },
+        { text: context.after, code: true },
+      ],
+      viewport: true,
+    });
+  return citation;
 }
 
 function key(ref: ScopedThreadRef, terminalId: string) {

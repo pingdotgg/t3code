@@ -1,4 +1,5 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { readSnapshot } from "~/lib/citationSnapshots";
+import { type AssistantCitation, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { AssistantSelectionToolbar } from "./AssistantSelectionToolbar";
 import { page } from "vite-plus/test/browser";
 import { it, expect, vi } from "vite-plus/test";
@@ -48,7 +49,7 @@ function Example() {
 it("walks one draft from original to final", async () => {
   await page.viewport(760, 700);
   const viewport = document.createElement("div");
-  const cite = vi.fn(() => true);
+  const cite = vi.fn((_citation: AssistantCitation) => true);
   await using s = await render(
     <>
       <Example />
@@ -94,6 +95,20 @@ it("walks one draft from original to final", async () => {
     .click();
   await expect.element(s.getByText("PINE-43", { exact: true })).toBeVisible();
   await button("Reject").click();
+  const snapshot = await readSnapshot(cite.mock.calls[0]![0]);
+  if (!snapshot || !("runs" in snapshot)) throw new Error("Missing original draft");
+  expect(
+    snapshot.runs
+      .filter((r) => r.change === "del")
+      .map((r) => r.text)
+      .join(""),
+  ).toBe("Tuesday");
+  expect(
+    snapshot.runs
+      .filter((r) => r.change === "ins")
+      .map((r) => r.text)
+      .join(""),
+  ).toBe("Friday at 9am");
   const p = s.container.querySelector("article p")!;
   expect(p.textContent).toContain("Friday at 9am. The release code is PINE-34.");
   const range = document.createRange();

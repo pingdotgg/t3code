@@ -13,6 +13,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 import { render } from "../../../test/render";
 
+import { readSnapshot } from "~/lib/citationSnapshots";
 import { revealFrameQuote } from "~/lib/frameQuotes";
 import { AssistantSelectionToolbar } from "../chat/AssistantSelectionToolbar";
 import { HtmlRenderDialog } from "../chat/HtmlRenderDialog";
@@ -36,10 +37,57 @@ const sizeChanged = (height: number) => ({
 });
 
 describe("HtmlRenderDocument", () => {
+  it.each(["opacity:0", "mask-image:linear-gradient(transparent,transparent)"])(
+    "rejects a selection spanning concealed text (%s)",
+    async (style) => {
+      const html =
+        `<p>Before <span style="${style}"><b>SECRET</b></span> After</p>
+        <script>addEventListener('pointerup',()=>getSelection().selectAllChildren(document.querySelector('p')),true)</script>` +
+        FRAME_QUOTE_SCRIPT;
+      const src = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+      using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
+      const reports: unknown[] = [];
+      const events = new AbortController();
+      using _events = { [Symbol.dispose]: () => events.abort() };
+      window.addEventListener(
+        "message",
+        (e) => {
+          if (e.data?.t3 === "t3-frame-selection") reports.push(e.data.value);
+        },
+        { signal: events.signal },
+      );
+      await using screen = await render(
+        <iframe title="Masked" sandbox="allow-scripts" src={src} />,
+      );
+      await page
+        .frameLocator(screen.getByTitle("Masked"))
+        .getByText(/Before/)
+        .click();
+      const delivered = new Promise<void>((resolve) =>
+        window.addEventListener("message", () => resolve(), { once: true }),
+      );
+      window.postMessage("after-selection", "*");
+      await delivered;
+      expect(reports).toEqual([]);
+    },
+  );
+
   it.each([false, true])(
     "cites only on host confirmation and verifies the quote on reveal (fullscreen: %s)",
     async (fullscreen) => {
-      const html = injectHtmlRenderBootstrap(`<p><span>Passage</span></p>`) + FRAME_QUOTE_SCRIPT;
+      const html =
+        injectHtmlRenderBootstrap(`
+        <div style="height:600px"></div>
+        <div style="margin-bottom:1100px;background:blue">Context</div>
+        <p><span>Passage</span></p>
+        <div contenteditable style="background:red">Private</div>
+        <div style="position:relative;color:red;font-size:25px">
+          Covered sentinel<div style="position:absolute;inset:0;background:black;pointer-events:none"></div>
+        </div>
+        <div style="clip-path:inset(100%);color:red;font-size:25px">Clipped sentinel</div>
+        <div style="filter:blur(30px);color:red;font-size:25px">Blurred sentinel</div>
+        <div style="height:2400px"></div>
+      `) + FRAME_QUOTE_SCRIPT;
       const src = URL.createObjectURL(new Blob([html], { type: "text/html" }));
       using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
       const viewport = document.createElement("div");
@@ -76,6 +124,41 @@ describe("HtmlRenderDocument", () => {
         messageId: "item",
         text: "Passage",
         source: { kind: "html", title: "Report", revision: "report" },
+      });
+      const original = await readSnapshot(quote);
+      if (!original || !("image" in original)) throw new Error("Missing viewport capture");
+      expect(original.image).toMatch(/^data:image\/png;base64,/);
+      expect(original.image.length).toBeLessThanOrEqual(2_097_152);
+      expect(original.focusY).toBeCloseTo(0.5, 1);
+      const image = new Image();
+      image.src = original.image;
+      await image.decode();
+      const canvas = document.createElement("canvas");
+      canvas.width = image.width;
+      canvas.height = image.height;
+      const ctx = canvas.getContext("2d")!;
+      ctx.drawImage(image, 0, 0);
+      const pixels = ctx.getImageData(0, 0, image.width, image.height).data;
+      let context = false,
+        marked = false,
+        exposed = false;
+      for (let i = 0; i < pixels.length; i += 4) {
+        const r = pixels[i]!,
+          g = pixels[i + 1]!,
+          b = pixels[i + 2]!;
+        if (r === 0 && b === 255) context = true;
+        if (r === 255 && g === 0) exposed = true;
+        if (
+          Math.abs(Math.floor(i / 4 / image.width) - original.focusY * image.height) < 2 &&
+          r > g &&
+          g > b
+        )
+          marked = true;
+      }
+      expect({ context, marked, exposed }).toEqual({
+        context: true,
+        marked: true,
+        exposed: false,
       });
       if (fullscreen) expect(onClose).toHaveBeenCalledOnce();
       else {

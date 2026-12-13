@@ -5,6 +5,9 @@ interface SelectionReport {
   element: HTMLElement;
   citation: AssistantCitation | null;
   rect?: DOMRect;
+  bounds?: DOMRect | undefined;
+  placementBounds?: DOMRect | undefined;
+  lineComment?: (() => void) | undefined;
 }
 
 const listeners = new WeakMap<Document, Set<(report: SelectionReport) => void>>();
@@ -27,13 +30,13 @@ export function subscribeExternalSelection(
     const { citation, element, rect } = report;
     if (
       citation &&
-      (!element.isConnected ||
-        !valid(citation) ||
-        !rect ||
-        citation.environmentId !== thread.environmentId ||
-        citation.threadId !== thread.threadId)
+      (citation.environmentId !== thread.environmentId || citation.threadId !== thread.threadId)
     )
       return;
+    if (citation && (!element.isConnected || !valid(citation) || !rect)) {
+      receive({ element, citation: null });
+      return;
+    }
     receive(report);
   };
   subscribers.add(listener);

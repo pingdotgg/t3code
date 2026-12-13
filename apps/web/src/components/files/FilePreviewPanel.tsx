@@ -122,6 +122,7 @@ import {
   remapFileCommentAnnotations,
   promptFileCommentEntries,
 } from "./fileCommentAnnotations";
+import { editorSpan, registerFileSelection } from "./fileQuoteSelection";
 import { installFileEditorDismissal } from "./fileEditorDismissal";
 import {
   FILE_LINK_REVEAL_ATTRIBUTE,
@@ -1146,13 +1147,28 @@ function EditableFileSurface({
   useEffect(() => {
     const root = surfaceRef.current;
     if (!root) return;
-    return installFileEditorDismissal({
+    const unregister = registerFileSelection(root, (_, text) => {
+      const editor = editorRef.current;
+      if (!editor || hasOpenCommentForm) return;
+      return editorSpan(editor.getViewState().selections ?? [], text, (start, end) => {
+        if (editorRef.current !== editor || editor.getText() !== text) return;
+        const range = { start, end };
+        setSelectedRange(range);
+        root.ownerDocument.getSelection()?.removeAllRanges();
+        beginComment(range);
+      });
+    });
+    const dispose = installFileEditorDismissal({
       root,
       editor: { setSelections: (selections) => editorRef.current?.setSelections(selections) },
       isBlocked: () => hasOpenCommentForm,
       onDismiss: () => setSelectedRange(null),
     });
-  }, [hasOpenCommentForm, setSelectedRange]);
+    return () => {
+      unregister();
+      dispose();
+    };
+  }, [hasOpenCommentForm, setSelectedRange, beginComment]);
   const handleLineSelectionEnd = (range: SelectedLineRange | null) => {
     setSelectedRange(range);
     if (range) {
@@ -1179,7 +1195,7 @@ function EditableFileSurface({
 
   return (
     <EditProvider createEditor={createFileEditor}>
-      <div ref={surfaceRef} className="flex min-h-0 flex-1">
+      <div data-file-selection="editor" ref={surfaceRef} className="flex min-h-0 flex-1">
         <Virtualizer
           className="file-preview-virtualizer min-h-0 flex-1 overflow-auto"
           config={{

@@ -1,6 +1,8 @@
+import { acceptSnapshot, readSnapshot } from "~/lib/citationSnapshots";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { subscribeExternalSelection } from "~/lib/externalSelection";
 import { revealDocumentQuote } from "~/lib/documentQuotes";
+import { fileContentRevision } from "./fileContentRevision";
 import { type AssistantCitation, MessageId } from "@t3tools/contracts";
 import { DEFAULT_THEMES, preloadHighlighter } from "@pierre/diffs";
 import {
@@ -658,6 +660,42 @@ describe("source file scroll", () => {
   );
 });
 
+it("highlights the second identical file quote using normalized offsets on its start line", async () => {
+  using _settings = setup();
+  const contents = "repeat\r\nrepeat    repeat";
+  const path = "repeat.txt";
+  await using screen = await render(markdownPreview(false, contents, path));
+  const quote: AssistantCitation = {
+    version: 1,
+    ...threadRef,
+    messageId: MessageId.make(`file:${path}`),
+    source: { kind: "file", path, line: 2, revision: fileContentRevision(contents) },
+    text: "repeat",
+    start: 7,
+    end: 13,
+    prefix: "",
+    suffix: "",
+  };
+  expect(await revealDocumentQuote(quote)).toBe(true);
+  await vi.waitFor(() => {
+    const row = screen.container
+      .querySelector("diffs-container")
+      ?.shadowRoot?.querySelector('[data-line="2"]');
+    const ranges = [...(CSS.highlights.get("t3-file-citation") ?? [])];
+    expect(ranges).toHaveLength(1);
+    const [range] = ranges;
+    expect(String(range)).toBe("repeat");
+    expect(row?.contains(range!.startContainer)).toBe(true);
+    const before = new Range();
+    before.setStart(row!, 0);
+    before.setEnd(range!.startContainer, range!.startOffset);
+    expect(before.toString()).toBe("repeat    ");
+  });
+  await screen.rerender(markdownPreview(false, "repeat\r\nrepeat    edited", path));
+  expect(await revealDocumentQuote(quote)).toBe(false);
+  expect(CSS.highlights.has("t3-file-citation")).toBe(false);
+});
+
 it("quotes code without gutters, preserves CRLF, and rejects changed text and unsafe pasted paths", async () => {
   using _settings = setup();
   const source = "one\r\ntwo\r\nthree";
@@ -684,6 +722,22 @@ it("quotes code without gutters, preserves CRLF, and rejects changed text and un
       });
       return quotes.at(-1)!;
     });
+    let accepted = quote;
+    acceptSnapshot(quote, (value) => {
+      accepted = value;
+      return true;
+    });
+    expect(JSON.stringify(accepted)).not.toContain("one");
+    const snapshot = await readSnapshot(accepted);
+    if (!snapshot || !("runs" in snapshot)) throw new Error("Missing code snapshot");
+    expect(snapshot.runs.map((run) => run.text).join("")).toBe("one\ntwo\nthree");
+    expect(
+      snapshot.runs
+        .filter((run) => run.mark)
+        .map((run) => run.text)
+        .join(""),
+    ).toBe("two\nthree");
+    expect(snapshot.runs.some((run) => run.code && run.color)).toBe(true);
     expect(await revealDocumentQuote(quote)).toBe(true);
     expect(state.writeFile).not.toHaveBeenCalled();
     await screen.rerender(markdownPreview(false, "changed", "code.txt"));

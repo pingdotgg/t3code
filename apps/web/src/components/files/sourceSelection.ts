@@ -291,6 +291,16 @@ export class SourceSelection {
     this.#draw(root, mounted);
   }
 
+  span(root: ShadowRoot, text: string) {
+    this.sync(root, text);
+    if (!this.#ends) return;
+    const start = Math.min(this.#ends.anchor, this.#ends.focus);
+    const end = Math.max(this.#ends.anchor, this.#ends.focus);
+    if (start === end) return;
+    const index = this.#lineAt(start);
+    return { start, end, line: index + 1, lineStart: this.#starts[index]! };
+  }
+
   /** The text to copy when the browser's own copy would miss part of it, else `undefined`. */
   copy(root: ShadowRoot, text: string) {
     this.#use(text);

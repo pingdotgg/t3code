@@ -1,11 +1,11 @@
 import type { AssistantCitation } from "@t3tools/contracts";
-import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+import { readSnapshot, type CitationSnapshot } from "~/lib/citationSnapshots";
 import { useGT } from "gt-react";
 import { CornerDownRightIcon, QuoteIcon } from "lucide-react";
-import { useState, type ReactElement, type ReactNode } from "react";
+import { useState, useEffect, useLayoutEffect, useRef, type ReactElement } from "react";
 import { resolveAssistantCitationRange } from "~/lib/assistantTextSelection";
 import { cn } from "~/lib/utils";
-import { MARKDOWN_CHROME_SELECTOR } from "~/markdown-clipboard";
+import { excerpt } from "~/lib/messageSnapshot";
 import { PreviewCard, PreviewCardPopup, PreviewCardTrigger } from "../ui/preview-card";
 
 export function useCitationSourceLabel(citation: AssistantCitation) {
@@ -36,63 +36,6 @@ export function useCitationSourceLabel(citation: AssistantCitation) {
 
 const highlight = "box-decoration-clone rounded-sm bg-warning/35 text-foreground";
 
-// Build passive text runs, never clone DOM, URLs, styles, or event handlers from the source.
-function excerpt(root: HTMLElement, range: Range): ReactNode | null {
-  if (!(range.startContainer instanceof Text) || !(range.endContainer instanceof Text)) return null;
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-  walker.currentNode = range.startContainer;
-  let before = range.startOffset;
-  const radius = 180;
-  while (before < radius && walker.previousNode()) before += (walker.currentNode as Text).length;
-  let after = radius;
-  let phase: "before" | "quote" | "after" = "before";
-  let previousBlock: Element | null = null;
-  const runs: ReactNode[] = [];
-  do {
-    const node = walker.currentNode as Text;
-    const parent = node.parentElement!;
-    const first = node === range.startContainer;
-    const last = node === range.endContainer;
-    if (first) phase = "quote";
-    const start = first ? range.startOffset : 0;
-    const end = last ? range.endOffset : node.length;
-    let from = Math.max(0, before - radius);
-    let to = Math.min(node.length, (last ? end : 0) + after);
-    if (splitsSurrogatePair(node.data, from)) from++;
-    if (splitsSurrogatePair(node.data, to)) to--;
-    const visible =
-      !parent.closest(
-        `button, input, textarea, select, script, style, template, svg, [contenteditable], [role=button], [hidden], [inert], [aria-hidden=true], [data-markdown-math], .sr-only, ${MARKDOWN_CHROME_SELECTOR}`,
-      ) && parent.checkVisibility({ visibilityProperty: true, opacityProperty: true });
-    if (!visible && phase === "quote") return null;
-    if (visible) {
-      const block = parent.closest("p, li, div, pre, tr, h1, h2, h3, h4, h5, h6, blockquote");
-      const heading = parent.closest("strong, b, h1, h2, h3, h4, h5, h6");
-      const code = parent.closest("code, pre, kbd");
-      runs.push(
-        <span
-          key={runs.length}
-          className={cn(
-            heading && "font-semibold text-foreground",
-            code && "rounded bg-muted font-mono text-xs",
-            parent.closest("em, i") && "italic",
-          )}
-        >
-          {previousBlock && previousBlock !== block ? "\n" : null}
-          {phase === "before" || first ? node.data.slice(from, first ? start : node.length) : null}
-          {phase === "quote" && <mark className={highlight}>{node.data.slice(start, end)}</mark>}
-          {last || phase === "after" ? node.data.slice(last ? end : 0, to) : null}
-        </span>,
-      );
-      previousBlock = block;
-    }
-    before -= node.length;
-    if (last) phase = "after";
-    if (phase === "after") after -= node.length - (last ? end : 0);
-  } while (after > 0 && walker.nextNode());
-  return runs;
-}
-
 function readPreview(citation: AssistantCitation) {
   const source = citation.source;
   const root = Array.from(
@@ -108,6 +51,7 @@ function readPreview(citation: AssistantCitation) {
   if (!root) return null;
   const revision = root.closest<HTMLElement>("[data-citation-revision]")?.dataset.citationRevision;
   if (source?.revision && revision && revision !== source.revision) return { changed: true };
+  if (citation.snapshotId) return null;
   // Never expand a saved quote with nearby terminal output, tool payloads or application data.
   if (source && !["user", "card", "draft"].includes(source.kind)) return null;
   // A disclosure can be closed or virtualized. Do not open it just to show a preview.
@@ -131,6 +75,83 @@ export function CitationComment({ comment, wrap = false }: { comment: string; wr
   );
 }
 
+// Snapshot order is immutable. Identical words, rows, and cells may repeat.
+/* oxlint-disable react/no-array-index-key */
+function Original({ snapshot, quote }: { snapshot: CitationSnapshot; quote: string }) {
+  const viewport = useRef<HTMLDivElement>(null);
+  const center = () => {
+    const node = viewport.current;
+    if (!node) return;
+    const target = node.querySelector("mark");
+    const rect = target?.getBoundingClientRect();
+    const bounds = node.getBoundingClientRect();
+    if (rect) {
+      node.scrollTop += rect.top - bounds.top - Math.max(0, (node.clientHeight - rect.height) / 2);
+      if (rect.right > bounds.right || rect.left < bounds.left)
+        node.scrollLeft +=
+          rect.left - bounds.left - Math.max(0, (node.clientWidth - rect.width) / 2);
+    } else if ("image" in snapshot)
+      node.scrollTop = node.scrollHeight * snapshot.focusY - node.clientHeight / 2;
+  };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- position only the passive local scroller, never the thread
+  useLayoutEffect(center, [snapshot]);
+  return (
+    <div
+      ref={viewport}
+      className={cn(
+        "max-h-[min(15rem,32dvh)] overflow-auto overscroll-contain",
+        "runs" in snapshot && snapshot.viewport && "whitespace-pre font-mono text-xs leading-5",
+      )}
+    >
+      {"image" in snapshot ? (
+        <img src={snapshot.image} alt={quote} onLoad={center} className="w-full" />
+      ) : "table" in snapshot ? (
+        <table className="w-full text-xs">
+          <tbody>
+            {snapshot.table.map((row, i) => (
+              <tr
+                key={i}
+                className={cn(i === 0 && "font-semibold", i === snapshot.selectedRow && "bg-muted")}
+              >
+                {row.map((cell, j) => (
+                  <td className="px-2 py-1 whitespace-nowrap" key={j}>
+                    {i === snapshot.selectedRow && j === snapshot.selectedColumn ? (
+                      <mark className={highlight}>{cell}</mark>
+                    ) : (
+                      cell
+                    )}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : (
+        snapshot.runs.map((run, i) => {
+          const Tag = run.change ?? "span";
+          return (
+            <Tag
+              key={i}
+              style={{ color: run.color, fontSize: run.size }}
+              className={cn(
+                run.bold && "font-semibold text-foreground",
+                run.italic && "italic",
+                run.code && "font-mono text-xs",
+                run.change === "ins" && "bg-diff-addition/15 text-diff-addition-foreground",
+                run.change === "del" && "bg-diff-deletion/15 text-diff-deletion-foreground",
+              )}
+            >
+              {run.mark ? <mark className={highlight}>{run.text}</mark> : run.text}
+            </Tag>
+          );
+        })
+      )}
+    </div>
+  );
+}
+
+/* oxlint-enable react/no-array-index-key */
+
 function CitationPreviewBody({
   citation,
   title,
@@ -141,6 +162,21 @@ function CitationPreviewBody({
   const gt = useGT();
   const label = useCitationSourceLabel(citation);
   const [preview] = useState(() => readPreview(citation));
+  const [original, setOriginal] = useState<CitationSnapshot | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- read the local original only while this preview is mounted
+  useEffect(() => {
+    let active = true;
+    if (citation.snapshotId)
+      void readSnapshot(citation)
+        .then((value) => {
+          if (active) setOriginal(value);
+        })
+        .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [citation]);
+  const snapshot = original ?? preview?.content;
   return (
     <div className="flex max-h-[min(24rem,55dvh,var(--available-height))] flex-col overflow-hidden rounded-lg">
       <div className="flex items-center gap-1.5 px-3 pt-3 text-xs text-muted-foreground">
@@ -148,10 +184,8 @@ function CitationPreviewBody({
         <span className="truncate font-medium" dir="auto">
           {label}
         </span>
-        {!preview?.content && (
-          <span className="ms-auto shrink-0 text-2xs">
-            {preview?.changed ? gt`Source changed - original quote` : gt`Saved quote`}
-          </span>
+        {preview?.changed && (
+          <span className="ms-auto shrink-0 text-2xs">{gt`Source changed - original quote`}</span>
         )}
       </div>
       <div className="min-h-0 overflow-y-auto overscroll-contain px-3 pt-1.5 pb-3 text-sm leading-relaxed wrap-anywhere">
@@ -161,7 +195,9 @@ function CitationPreviewBody({
           </div>
         )}
         <div className="whitespace-pre-wrap text-foreground/80" dir="auto">
-          {preview?.content ?? (
+          {snapshot ? (
+            <Original snapshot={snapshot} quote={citation.text} />
+          ) : (
             <>
               {citation.prefix}
               <mark className={highlight}>{citation.text}</mark>
@@ -196,10 +232,21 @@ export function CitationPreview({
       {!disabled && (
         <PreviewCardPopup
           align="center"
-          className="w-[26rem] max-w-[calc(100vw-1.5rem)]"
+          className={cn(
+            "max-w-[calc(100vw-1.5rem)]",
+            citation.snapshotId &&
+              citation.source &&
+              ["html", "pdf", "diff", "file", "terminal"].includes(citation.source.kind)
+              ? "w-[36rem]"
+              : "w-[26rem]",
+          )}
           data-thread-find-ignore
         >
-          <CitationPreviewBody citation={citation} title={title} />
+          <CitationPreviewBody
+            key={citation.snapshotId ?? citation.messageId}
+            citation={citation}
+            title={title}
+          />
         </PreviewCardPopup>
       )}
     </PreviewCard>

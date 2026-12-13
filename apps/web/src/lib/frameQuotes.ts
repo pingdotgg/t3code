@@ -5,6 +5,7 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { FRAME_REVEAL, FRAME_SELECTION } from "@t3tools/shared/htmlRender";
+import { stageSnapshot } from "./citationSnapshots";
 import { reportExternalSelection } from "./externalSelection";
 
 // Document identity and all source metadata come from the timeline, never the page.
@@ -32,7 +33,10 @@ export function receiveFrameSelection(
     typeof value !== "object"
   )
     return true;
-  const { text, start, left, top, width, height } = value as Record<string, unknown>;
+  const { text, start, left, top, width, height, pixels, focusY } = value as Record<
+    string,
+    unknown
+  >;
   if (
     typeof text !== "string" ||
     text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH ||
@@ -58,21 +62,44 @@ export function receiveFrameSelection(
   if (w <= 0 || h <= 0 || !box.width || !box.height) return true;
   const sx = box.width / frame.clientWidth,
     sy = box.height / frame.clientHeight;
+  const citation: AssistantCitation = {
+    version: 1,
+    environmentId: thread.environmentId,
+    threadId: thread.threadId,
+    messageId,
+    source: { kind, title, revision },
+    text,
+    start,
+    end: start + text.length,
+    prefix: "",
+    suffix: "",
+  };
+  // Encode in the host. Never trust a page-supplied URL, MIME type, or encoded image.
+  if (
+    typeof focusY === "number" &&
+    focusY >= 0 &&
+    focusY <= 1 &&
+    pixels instanceof ImageData &&
+    pixels.width <= 2048 &&
+    pixels.height <= 4096 &&
+    pixels.width * pixels.height <= 3_100_000
+  ) {
+    const canvas = doc.createElement("canvas");
+    canvas.width = pixels.width;
+    canvas.height = pixels.height;
+    const ctx = canvas.getContext("2d");
+    if (ctx) {
+      ctx.putImageData(pixels, 0, 0);
+      stageSnapshot(citation, {
+        image: canvas.toDataURL("image/png"),
+        focusY,
+      });
+    }
+  }
   reportExternalSelection({
     element: frame,
     rect: new DOMRect(box.left + x * sx, box.top + y * sy, w * sx, h * sy),
-    citation: {
-      version: 1,
-      environmentId: thread.environmentId,
-      threadId: thread.threadId,
-      messageId,
-      source: { kind, title, revision },
-      text,
-      start,
-      end: start + text.length,
-      prefix: "",
-      suffix: "",
-    },
+    citation,
   });
   return true;
 }

@@ -1,3 +1,4 @@
+import { acceptSnapshot, readSnapshot } from "~/lib/citationSnapshots";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { captureDocumentQuote } from "~/lib/documentQuotes";
 import { expect, it, vi } from "vite-plus/test";
@@ -136,15 +137,51 @@ it("fits the width, then finds split and rotated text and jumps to its page", as
     selection.removeAllRanges();
     selection.addRange(range);
     expect(selection.toString()).toBe("Budget and risks");
-    expect(
-      captureDocumentQuote(region, {
-        thread: { environmentId: EnvironmentId.make("test"), threadId: ThreadId.make("planning") },
-        path: "planning.pdf",
-      })?.citation,
-    ).toMatchObject({
+    const captured = captureDocumentQuote(region, {
+      thread: { environmentId: EnvironmentId.make("test"), threadId: ThreadId.make("planning") },
+      path: "planning.pdf",
+    })!;
+    expect(captured.bounds?.top).toBe(region.getBoundingClientRect().top);
+    expect(captured.placementBounds?.top).toBeGreaterThanOrEqual(
+      find.element().getBoundingClientRect().bottom,
+    );
+    const quote = captured.citation;
+    expect(quote).toMatchObject({
       text: "Budget and risks",
       source: { kind: "pdf", path: "planning.pdf", page: 2, revision: expect.any(String) },
     });
+    let accepted = quote;
+    acceptSnapshot(quote, (value) => {
+      accepted = value;
+      return true;
+    });
+    expect(JSON.stringify(accepted)).not.toContain("data:image");
+    const snapshot = await readSnapshot(accepted);
+    if (!snapshot || !("image" in snapshot)) throw new Error("Missing PDF snapshot");
+    expect(snapshot.image.length).toBeLessThanOrEqual(2_097_152);
+    const page = rotated.closest("[data-pdf-text-layer]")!.parentElement!.querySelector("canvas")!;
+    const bounds = page.getBoundingClientRect();
+    expect(snapshot.focusY).toBeCloseTo(
+      (textBounds.top + textBounds.height / 2 - bounds.top) / bounds.height,
+      1,
+    );
+    const image = new Image();
+    image.src = snapshot.image;
+    await image.decode();
+    const copy = document.createElement("canvas");
+    copy.width = image.width;
+    copy.height = image.height;
+    const ctx = copy.getContext("2d")!;
+    ctx.drawImage(image, 0, 0);
+    const pixels = ctx.getImageData(
+      ((textBounds.left - bounds.left) * image.width) / bounds.width,
+      ((textBounds.top - bounds.top) * image.height) / bounds.height,
+      (textBounds.width * image.width) / bounds.width,
+      (textBounds.height * image.height) / bounds.height,
+    ).data;
+    // The monochrome PDF retains its black glyphs under a colored mark.
+    expect(pixels.some((v, i) => i % 4 === 0 && v < 80)).toBe(true);
+    expect(pixels.some((v, i) => i % 4 === 0 && v - pixels[i + 2]! > 50)).toBe(true);
     selection.removeAllRanges();
 
     await userEvent.keyboard("{Escape}");

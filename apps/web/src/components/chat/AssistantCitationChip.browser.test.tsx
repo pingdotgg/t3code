@@ -10,6 +10,7 @@ import * as Option from "effect/Option";
 
 import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import "~/index.css";
+import { page } from "vite-plus/test/browser";
 import { act, render } from "../../../test/render";
 import {
   ComposerPromptEditorTiptap,
@@ -194,6 +195,26 @@ describe("citation comment source disappearance", () => {
     expect(onSave).toHaveBeenCalledExactlyOnceWith("if it's a good bug report");
   });
 });
+
+it.each(["Save", "Send"])(
+  "routes the visible %s action with the current comment",
+  async (action) => {
+    const onSave = vi.fn(() => true);
+    const onSaveAndSend = vi.fn(() => true);
+    await using _screen = await render(
+      <AssistantCitationChip
+        citation={citation}
+        commentEditor={{ open: true, onOpenChange: vi.fn(), onSave, onSaveAndSend }}
+      />,
+    );
+    await typeComment("Check this passage");
+    await page.getByRole("button", { name: action, exact: true }).click();
+    expect(action === "Save" ? onSave : onSaveAndSend).toHaveBeenCalledExactlyOnceWith(
+      "Check this passage",
+    );
+    expect(action === "Save" ? onSaveAndSend : onSave).not.toHaveBeenCalled();
+  },
+);
 
 describe("citation comment Enter shortcuts", () => {
   it("does not save on Alt+Enter or Ctrl+Alt+Enter", async () => {

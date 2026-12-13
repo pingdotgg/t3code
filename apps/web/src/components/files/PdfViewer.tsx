@@ -132,11 +132,6 @@ function PdfPage(props: {
       });
       text.current.replaceChildren();
       text.current.style.setProperty("--total-scale-factor", String(viewport.scale));
-      layer = new TextLayer({
-        container: text.current,
-        viewport,
-        textContentSource: page.streamTextContent(),
-      });
       const shown = paint.promise.then(() => {
         if (cancelled || !canvas.current) return;
         canvas.current.width = buffer.width;
@@ -169,7 +164,15 @@ function PdfPage(props: {
       });
       // A page whose annotations cannot be read still renders, without links.
       const linkedOrNone = linked.catch(() => undefined);
-      await Promise.all([shown, layer.render(), linkedOrNone]);
+      // Keep selectable text paired with the bitmap used for a quote.
+      await shown;
+      if (cancelled || !text.current) return;
+      layer = new TextLayer({
+        container: text.current,
+        viewport,
+        textContentSource: page.streamTextContent(),
+      });
+      await Promise.all([layer.render(), linkedOrNone]);
     })().catch((cause: unknown) => {
       if (!cancelled)
         onError(thrownErrorMessage(cause, m) ?? m(msg("This PDF page could not render.")));

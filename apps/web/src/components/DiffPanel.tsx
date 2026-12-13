@@ -1140,7 +1140,9 @@ export default function DiffPanel({
               ?.getRenderedItems()
               .find((entry) => entry.element === host);
             const file = item && codeViewFiles.find((entry) => entry.fileKey === item.id);
-            return file ? { path: file.filePath, revision: String(file.fileVersion) } : undefined;
+            return file
+              ? { path: file.filePath, revision: String(file.fileVersion), diff: file.fileDiff }
+              : undefined;
           },
           reveal: (path, line, side, citation) =>
             revealDiffFile(path, { start: line, end: line, side }, citation),

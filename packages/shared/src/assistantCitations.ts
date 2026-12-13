@@ -52,6 +52,7 @@ export function formatAssistantCitationHref(citation: AssistantCitation): string
     prefix: citation.prefix,
     suffix: citation.suffix,
   });
+  if (citation.snapshotId) query.set("snapshot", citation.snapshotId);
   if (citation.source) query.set("source", JSON.stringify(citation.source));
   if (citation.comment !== undefined) query.set("comment", citation.comment);
   return `${CITATION_HREF_PREFIX}${path}?${query}`;
@@ -77,6 +78,8 @@ export function parseAssistantCitationHref(href: string): AssistantCitation | nu
       return null;
     }
     const requiredKeys = ["text", "start", "end", "prefix", "suffix"];
+    const snapshotId = url.searchParams.get("snapshot");
+    if (snapshotId !== null) requiredKeys.push("snapshot");
     const source = url.searchParams.get("source");
     if (source !== null) requiredKeys.push("source");
     const comment = url.searchParams.get("comment");
@@ -92,6 +95,7 @@ export function parseAssistantCitationHref(href: string): AssistantCitation | nu
     return Option.getOrNull(
       decodeCitation({
         version: 1,
+        ...(snapshotId === null ? {} : { snapshotId }),
         ...(source === null ? {} : { source: JSON.parse(source) as unknown }),
         environmentId: decodeURIComponent(parts[0]!),
         threadId: decodeURIComponent(parts[1]!),
@@ -163,7 +167,9 @@ export function expandAssistantCitationsForProvider(prompt: string): string {
     if (!id) {
       id = `${match.citation.source ? "quote" : "assistant-quote"}-${citations.length + 1}`;
       idsBySource.set(match.source, id);
-      citations.push({ id, citation: match.citation });
+      const { snapshotId: _local, ...citation } = match.citation;
+      // Surrounding text is a navigation anchor, not part of the selected passage.
+      citations.push({ id, citation: { ...citation, prefix: "", suffix: "" } });
     }
     text += `${prompt.slice(cursor, match.start)}[${id}]`;
     cursor = match.end;

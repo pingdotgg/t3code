@@ -42,7 +42,7 @@ export function findAssistantCitationSourceAnchor(
 
 const CONTROL_SELECTOR =
   "button, input, textarea, select, [role=button], [contenteditable]:not([contenteditable=false]), [data-citation-exclude], [inert], [role=tab], [role=switch], [role=checkbox], [role=menuitem]";
-const EXCLUDED_SELECTOR = `${CONTROL_SELECTOR}, ${MARKDOWN_CHROME_SELECTOR}, [hidden], [aria-hidden=true], script, style, template, noscript, svg`;
+export const EXCLUDED_SELECTOR = `${CONTROL_SELECTOR}, ${MARKDOWN_CHROME_SELECTOR}, [hidden], [aria-hidden=true], script, style, template, noscript, svg`;
 const BLOCK_SELECTOR =
   "address, article, aside, blockquote, dd, div, dl, dt, figcaption, figure, footer, h1, h2, h3, h4, h5, h6, header, hr, li, main, nav, ol, p, pre, section, table, td, th, tr, ul";
 
