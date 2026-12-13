@@ -68,6 +68,15 @@ export const hydrateCachedProvider = (input: {
     return input.fallbackProvider;
   }
 
+  // Changing the sign-in method keeps the instance ID, but invalidates the saved account.
+  if (
+    input.fallbackProvider.driver === "antigravity" &&
+    input.fallbackProvider.auth.type !== undefined &&
+    input.cachedProvider.auth.type !== input.fallbackProvider.auth.type
+  ) {
+    return input.fallbackProvider;
+  }
+
   if (
     !input.fallbackProvider.enabled ||
     input.cachedProvider.enabled !== input.fallbackProvider.enabled
