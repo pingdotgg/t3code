@@ -227,11 +227,18 @@ export function toggleThreadGroupCollapse(
     : [...toggled, key].slice(-MAX_TOGGLED_THREAD_GROUPS);
 }
 
-type Listed = Grouped & { readonly archivedAt: string | null };
+type Listed = Grouped & {
+  readonly archivedAt: string | null;
+  readonly settledOverride: "settled" | "active" | null;
+};
 
-/** One group per id among the unarchived `threads`, by name. */
+/**
+ * The groups a thread can join: one per id among the unarchived `threads`, by name. A group
+ * whose members have all settled is left out; reopen it to add threads again.
+ */
 export function listedThreadGroups(threads: readonly Listed[]): ThreadGroup[] {
   return [...threadGroups(threads.filter((thread) => thread.archivedAt === null)).values()]
+    .filter((members) => members.some((thread) => thread.settledOverride !== "settled"))
     .map((members) => members[0]!.group!)
     .sort((a, b) => a.name.localeCompare(b.name));
 }
