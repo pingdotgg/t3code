@@ -44,7 +44,7 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
   const locale = useFormattingLocale();
   const options: ReadonlyArray<ProviderApprovalOption> = props.approval.options?.map((option) => ({
     ...option,
-    label: approvalOptionLabel(option.label, m),
+    label: approvalOptionLabel(option, m),
   })) ?? [
     { decision: "accept", label: gt`Allow once` },
     { decision: "acceptForSession", label: gt`Allow session` },

@@ -52,11 +52,23 @@ describe("approval option labels", () => {
       return `ja:${english}` as typeof english;
     };
 
-    expect(approvalOptionLabel("Allow once", resolve)).toBe("ja:Allow once");
-    expect(approvalOptionLabel("Approve", resolve)).toBe("ja:Approve");
-    expect(approvalOptionLabel("Approve")).toBe("Approve");
-    expect(approvalOptionLabel("Allow npm in this repo", resolve)).toBe("Allow npm in this repo");
-    expect(approvalOptionLabel("toString", resolve)).toBe("toString");
+    expect(approvalOptionLabel({ label: "Allow once", serverLabel: true }, resolve)).toBe(
+      "ja:Allow once",
+    );
+    expect(approvalOptionLabel({ label: "Approve", serverLabel: true }, resolve)).toBe(
+      "ja:Approve",
+    );
+    expect(approvalOptionLabel({ label: "Approve", serverLabel: true })).toBe("Approve");
+    expect(
+      approvalOptionLabel({ label: "Allow npm in this repo", serverLabel: true }, resolve),
+    ).toBe("Allow npm in this repo");
+    // An unmarked label stays verbatim even when its text matches a server label: an
+    // elicitation form of the agent can carry the same words.
+    expect(approvalOptionLabel({ label: "Approve" }, resolve)).toBe("Approve");
+    expect(approvalOptionLabel({ label: "Allow once", serverLabel: false }, resolve)).toBe(
+      "Allow once",
+    );
+    expect(approvalOptionLabel({ label: "toString", serverLabel: true }, resolve)).toBe("toString");
   });
 });
 

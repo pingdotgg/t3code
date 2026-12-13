@@ -302,12 +302,18 @@ const SERVER_APPROVAL_OPTION_LABELS: Readonly<Record<string, string | Msg>> = {
   "Always allow": msg("Always allow"),
 };
 
-/** An approval option's label in the language on screen, when the server authored it. */
-export function approvalOptionLabel(label: string, resolve: M = mSource): string {
-  const message = Object.hasOwn(SERVER_APPROVAL_OPTION_LABELS, label)
-    ? SERVER_APPROVAL_OPTION_LABELS[label]
+/** An approval option's label in the language on screen, when the server authored it.
+ * An option without the server's marker keeps its label verbatim, even when its text
+ * matches a server label: a form field of the agent can carry the same words. */
+export function approvalOptionLabel(
+  option: { readonly label: string; readonly serverLabel?: boolean | undefined },
+  resolve: M = mSource,
+): string {
+  if (option.serverLabel !== true) return option.label;
+  const message = Object.hasOwn(SERVER_APPROVAL_OPTION_LABELS, option.label)
+    ? SERVER_APPROVAL_OPTION_LABELS[option.label]
     : undefined;
-  return message === undefined ? label : resolve(message);
+  return message === undefined ? option.label : resolve(message);
 }
 
 export const APPROVAL_REQUEST_KIND_LABELS = {

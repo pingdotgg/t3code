@@ -63,7 +63,7 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
   const options: ReadonlyArray<ProviderApprovalOption> =
     providerOptions?.map((option) => ({
       ...option,
-      label: approvalOptionLabel(option.label, m),
+      label: approvalOptionLabel(option, m),
     })) ?? DEFAULT_APPROVAL_OPTIONS.map((option) => ({ ...option, label: m(option.label) }));
   const primaryOptions = options.filter(
     (option) => option.decision === "decline" || option.decision === "accept",

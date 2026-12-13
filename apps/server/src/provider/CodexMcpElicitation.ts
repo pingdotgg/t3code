@@ -155,17 +155,23 @@ export function describeMcpElicitation(
     }
   }
 
+  // A persistence label taken from the elicitation form is the agent's own text and stays
+  // unmarked (verbatim on the client); the fallbacks are this server's own UI strings.
+  const formSessionLabel = persistenceOptions.get("acceptForSession");
+  const formAlwaysLabel = persistenceOptions.get("acceptAlways");
+
   return {
     appName,
     options: [
-      { decision: "cancel", label: "Cancel" },
-      { decision: "decline", label: "Decline" },
+      { decision: "cancel", label: "Cancel", serverLabel: true },
+      { decision: "decline", label: "Decline", serverLabel: true },
       ...(persistenceOptions.has("acceptForSession") &&
       toMcpElicitationResponse(payload, "acceptForSession").action === "accept"
         ? [
             {
               decision: "acceptForSession" as const,
-              label: persistenceOptions.get("acceptForSession") || "Always allow this session",
+              label: formSessionLabel || "Always allow this session",
+              ...(formSessionLabel === "" ? { serverLabel: true as const } : {}),
             },
           ]
         : []),
@@ -174,11 +180,12 @@ export function describeMcpElicitation(
         ? [
             {
               decision: "acceptAlways" as const,
-              label: persistenceOptions.get("acceptAlways") || "Always allow",
+              label: formAlwaysLabel || "Always allow",
+              ...(formAlwaysLabel === "" ? { serverLabel: true as const } : {}),
             },
           ]
         : []),
-      { decision: "accept", label: "Approve" },
+      { decision: "accept", label: "Approve", serverLabel: true },
     ],
   };
 }

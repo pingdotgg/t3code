@@ -1515,8 +1515,8 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
       reason: "Dangerous rm on a path built from a variable",
       fullAccessOverride: "provider_check",
       options: [
-        { decision: "decline", label: "Decline" },
-        { decision: "accept", label: "Approve" },
+        { decision: "decline", label: "Decline", serverLabel: true },
+        { decision: "accept", label: "Approve", serverLabel: true },
       ],
     });
   });
@@ -5030,10 +5030,14 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
             prompt: "Deploy web to production?",
             appName: "Deploy",
             options: [
-              { decision: "cancel", label: "Cancel" },
-              { decision: "decline", label: "Decline" },
-              { decision: "acceptForSession", label: "Always allow this session" },
-              { decision: "accept", label: "Approve" },
+              { decision: "cancel", label: "Cancel", serverLabel: true },
+              { decision: "decline", label: "Decline", serverLabel: true },
+              {
+                decision: "acceptForSession",
+                label: "Always allow this session",
+                serverLabel: true,
+              },
+              { decision: "accept", label: "Approve", serverLabel: true },
             ],
           });
           assert.isUndefined(first.pollUnsafe());
@@ -5144,9 +5148,9 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
           prompt: message,
           pushHooks,
           options: [
-            { decision: "cancel", label: "Cancel" },
-            { decision: "decline", label: "Decline" },
-            { decision: "accept", label: "Approve" },
+            { decision: "cancel", label: "Cancel", serverLabel: true },
+            { decision: "decline", label: "Decline", serverLabel: true },
+            { decision: "accept", label: "Approve", serverLabel: true },
           ],
         });
         assert.notProperty(card1.turnItem, "appName");

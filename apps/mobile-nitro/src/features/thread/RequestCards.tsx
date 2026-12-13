@@ -190,7 +190,7 @@ export function PendingApprovalCard(props: {
   const [explanationOpen, setExplanationOpen] = useState(false);
   const options: ReadonlyArray<ProviderApprovalOption> = approval.options?.map((option) => ({
     ...option,
-    label: approvalOptionLabel(option.label, m),
+    label: approvalOptionLabel(option, m),
   })) ?? [
     { decision: "accept", label: m(msg("Allow once")) },
     { decision: "acceptForSession", label: m(msg("Allow session")) },
