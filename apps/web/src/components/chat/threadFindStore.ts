@@ -14,13 +14,12 @@ import {
 } from "@t3tools/shared/paletteSearch";
 import { create, useStore } from "zustand";
 import { useOwnerWindow } from "~/lib/ownerWindow";
-import type { ThemeAppearance } from "~/themePalette";
 import { rightPanelHostRef } from "../../rightPanelStore";
 import { threadPopoutWindow } from "../../threadPopoutStore";
 import type { ThreadFindPositionReader, ThreadFindStart } from "./threadFind";
 
 export interface ThreadFindLocalSelection {
-  readonly theme: ThemeAppearance;
+  readonly renderKey: string;
   readonly base: OrchestrationV2SearchThreadResult;
   readonly baseNavigationId: number;
   readonly activeIndex: number;

@@ -4,6 +4,8 @@ import type {
   ProviderInstanceId,
   ScopedThreadRef,
 } from "@t3tools/contracts";
+import { noneSelectedMessage } from "@t3tools/shared/questionAnswer";
+import { useMessages } from "gt-react";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { useStore } from "zustand";
@@ -63,13 +65,16 @@ export function useThreadFind({
   const stored = useStore(store);
   const state = isOpen ? stored : CLOSED_THREAD_FIND;
   const theme = useRenderedAppearance();
+  const m = useMessages();
+  const noneSelectedLabel = m(noneSelectedMessage);
+  const renderKey = JSON.stringify([theme, noneSelectedLabel]);
   const requestId =
-    state.localSelection && state.localSelection.theme !== theme
+    state.localSelection && state.localSelection.renderKey !== renderKey
       ? state.navigationId
       : state.requestId;
   const stepped = state.localSelection;
   const restart =
-    stepped && stepped.theme !== theme && stepped.navigationId > state.requestId
+    stepped && stepped.renderKey !== renderKey && stepped.navigationId > state.requestId
       ? { entryId: stepped.match.entryId, occurrence: stepped.match.occurrence }
       : null;
   const setState = (update: (previous: ThreadFindState) => Partial<ThreadFindState>) =>
@@ -86,6 +91,7 @@ export function useThreadFind({
     providerInstanceId,
     progressive,
     theme,
+    noneSelectedLabel,
   );
   const status: "loading" | "error" | null = remote.error
     ? "error"
@@ -96,14 +102,11 @@ export function useThreadFind({
     state.localSelection,
     remote.data,
     remote.navigationId,
-    theme,
+    renderKey,
   );
   const count = remote.data?.totalMatches ?? 0;
   const activeIndex = localSelection?.activeIndex ?? remote.data?.activeIndex ?? 0;
   const selectedMatch = localSelection?.match ?? remote.data?.match;
-  const entryId = selectedMatch?.entryId;
-  const runId = selectedMatch?.runId;
-  const occurrence = selectedMatch?.occurrence;
   const counting = remote.data?.complete === false;
   const navigationId = localSelection?.navigationId ?? remote.navigationId;
   const findExpanded = isOpen && state.query.trim().length > 0;
@@ -112,10 +115,7 @@ export function useThreadFind({
     findOpen: isOpen,
     findExpanded,
     findQuery,
-    activeFindMatch:
-      entryId !== undefined && occurrence !== undefined
-        ? { entryId, runId: runId ?? null, occurrence }
-        : null,
+    activeFindMatch: selectedMatch ?? null,
     findNavigationId: navigationId,
   };
   // Keep timeline identity stable during count and response updates to avoid extra jumps.
@@ -133,7 +133,7 @@ export function useThreadFind({
         previous.localSelection,
         remote.data,
         remote.navigationId,
-        theme,
+        renderKey,
       );
       const pending = previous.navigationId !== (local?.navigationId ?? remote.navigationId);
       const selected = local?.match ?? remote.data?.match;
@@ -164,13 +164,14 @@ export function useThreadFind({
           ...previous,
           navigationId: nextNavigationId,
           localSelection: {
-            theme,
+            renderKey,
             base: remote.data,
             baseNavigationId: remote.navigationId,
             activeIndex: nextIndex,
             match: {
               entryId: entry.entryId,
               runId: entry.runId,
+              ...(entry.question ? { question: entry.question } : {}),
               occurrence: nextIndex - entry.startIndex,
             },
             navigationId: nextNavigationId,
@@ -295,6 +296,8 @@ function sameTimeline(a: TimelineFields, b: TimelineFields) {
       ? aMatch === bMatch
       : aMatch.entryId === bMatch.entryId &&
         aMatch.runId === bMatch.runId &&
+        aMatch.question?.itemId === bMatch.question?.itemId &&
+        aMatch.question?.runId === bMatch.question?.runId &&
         aMatch.occurrence === bMatch.occurrence)
   );
 }
@@ -303,9 +306,9 @@ function rebaseLocalSelection(
   selection: ThreadFindLocalSelection | null,
   data: OrchestrationV2SearchThreadResult | null,
   navigationId: number,
-  theme: ThemeAppearance,
+  renderKey: string,
 ) {
-  if (!selection || !data || selection.theme !== theme) return null;
+  if (!selection || !data || selection.renderKey !== renderKey) return null;
   if (selection.base === data && selection.baseNavigationId === navigationId) return selection;
   if (navigationId >= selection.navigationId) return null;
   const entry = data.navigation?.find((entry) => entry.entryId === selection.match.entryId);
@@ -325,6 +328,7 @@ function useServerResults(
   providerInstanceId: ProviderInstanceId | null,
   progressive: boolean,
   theme: ThemeAppearance,
+  noneSelectedLabel: string,
 ) {
   const skillLabels = serverSkills
     ? null
@@ -341,6 +345,7 @@ function useServerResults(
             threadId,
             query: debouncedQuery,
             theme,
+            noneSelectedLabel,
             start,
             offset,
             skills: skillLabels ?? EMPTY_SKILLS,
@@ -367,6 +372,7 @@ function useServerResults(
         normalizedQuery,
         serverSkills ? providerInstanceId : skillLabels,
         theme,
+        noneSelectedLabel,
       ])
     : null;
   const [previous, setPrevious] = useState({

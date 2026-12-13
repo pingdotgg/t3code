@@ -1,5 +1,6 @@
 import type { LegendListRef } from "@legendapp/list/react";
 import { useEffect, useEffectEvent, useRef, type RefObject } from "react";
+import type { TimelineEntry } from "../../session-logic";
 import type { ThreadFindMatch } from "./threadFind";
 import { useThreadFindHighlights } from "./threadFindHighlights";
 
@@ -7,7 +8,7 @@ const FIND_MATCH_VIEW_MARGIN = 96;
 const FIND_SCROLL_VIEWPORT_SELECTOR =
   'pre, .chat-markdown-table-container [data-slot="scroll-area-viewport"]';
 
-type FindEntries = readonly { readonly id: string }[];
+type FindEntries = readonly TimelineEntry[];
 
 interface RevealInputs {
   readonly matchKey: string | null;
@@ -274,25 +275,25 @@ export function useThreadFindNavigation({
   useEffect(() => {
     if (requestedPagesRef.current.key !== matchKey)
       requestedPagesRef.current = { key: matchKey, pages: new Set() };
-    if (
-      !match ||
-      !listReady ||
-      rowIndex >= 0 ||
-      entries.some((entry) => entry.id === match.entryId)
-    )
-      return;
+    if (!match || !listReady || !historyControls || historyControls.loading) return;
+    const entry = entries.find((entry) => entry.id === match.entryId);
+    // A loaded late reply still shows raw values until its question arrives.
+    const question =
+      entry?.kind === "message" && !entry.message.answeredQuestion ? match.question : undefined;
+    if (!question && (rowIndex >= 0 || entry)) return;
     // An entry the timeline lacks is above its top, in a gap a jump left, or inside a deferred turn.
     const unloaded =
-      historyControls?.hasMoreHistory ||
-      (historyControls?.gaps?.length ?? 0) > 0 ||
+      historyControls.hasMoreHistory ||
+      (historyControls.gaps?.length ?? 0) > 0 ||
       deferredTurnKey !== null;
-    if (!historyControls || !unloaded || historyControls.loading) return;
+    if (!unloaded) return;
     // A failed request is not retried for the same match and page; a new match retries.
-    const cursor = `${entries[0]?.id ?? "first"}:${deferredTurnKey ?? ""}`;
+    const target = question?.itemId ?? match.entryId;
+    const cursor = `${target}:${entries[0]?.id ?? "first"}:${deferredTurnKey ?? ""}`;
     if (requestedPagesRef.current.pages.has(cursor)) return;
     requestedPagesRef.current.pages.add(cursor);
 
-    historyControls.onLoadEarlier(match.entryId, match.runId);
+    historyControls.onLoadEarlier(target, question ? question.runId : match.runId);
   }, [deferredTurnKey, entries, historyControls, listReady, match, matchKey, rowIndex]);
   const reveal = useEffectEvent((range: Range | null, inputs: RevealInputs) =>
     revealThreadFindMatch(range, inputs, { state: stateRef.current, listRef, readInputs }),
