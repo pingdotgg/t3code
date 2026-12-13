@@ -53,6 +53,7 @@ const VCS_STATUS_CACHE_CAPACITY = 256;
 const MAX_FAILURE_DIAGNOSTIC_VALUES = 8;
 const WORKTREE_WATCHES_PER_CHECKOUT = 64;
 const MAX_WORKTREE_WATCHES = 256;
+const MAX_WORKTREE_ENTRIES_TO_SCAN = 2048;
 // A held index.lock fails the read, and its removal moves no HEAD to trigger another.
 const CHECKOUT_REFRESH_RETRY = Schedule.exponential(Duration.seconds(1)).pipe(
   Schedule.modifyDelay(({ duration }) =>
@@ -1559,61 +1560,83 @@ export const make = Effect.gen(function* () {
   };
 
   let worktreeWatches = 0;
-  const watchWorktree = (cwd: string, folders: readonly string[]) =>
+  const watchWorktree = (cwd: string, folders: readonly string[], rescan: () => void) =>
     Stream.callback<void>(
       (events) =>
         Effect.gen(function* () {
           const fallback = yield* Deferred.make<void>();
           const useRefresh = () => Deferred.doneUnsafe(fallback, Exit.void);
-          // A nonrecursive watch misses the first edit inside a clean nested folder.
-          if (!recursive || folders.length > WORKTREE_WATCHES_PER_CHECKOUT) useRefresh();
-          yield* Effect.forEach(
-            folders.slice(0, WORKTREE_WATCHES_PER_CHECKOUT),
-            (folder) =>
-              Effect.gen(function* () {
-                if ((yield* fs.realPath(folder)) !== folder) {
-                  useRefresh();
-                  return;
-                }
-                yield* Effect.acquireRelease(
-                  Effect.try({
-                    try: () => {
-                      if (worktreeWatches >= MAX_WORKTREE_WATCHES) {
+          if (folders.length > WORKTREE_WATCHES_PER_CHECKOUT) useRefresh();
+          const targets = new Set(folders.slice(0, WORKTREE_WATCHES_PER_CHECKOUT));
+          let scanned = 0;
+          // Watch each parent before discovering its children. A new directory
+          // can be empty and therefore absent from the next Git status.
+          for (const folder of targets) {
+            yield* Effect.gen(function* () {
+              if ((yield* fs.realPath(folder)) !== folder) {
+                useRefresh();
+                return;
+              }
+              yield* Effect.acquireRelease(
+                Effect.try({
+                  try: () => {
+                    if (worktreeWatches >= MAX_WORKTREE_WATCHES) {
+                      useRefresh();
+                      return;
+                    }
+                    const watcher = NodeFS.watch(folder, { recursive }, (kind, entry) => {
+                      // Git's own lock and cache files must never trigger a status loop.
+                      if (entry?.split(path.sep).includes(".git")) return;
+                      if (!recursive && kind === "rename" && !Deferred.isDoneUnsafe(fallback)) {
+                        rescan();
                         useRefresh();
-                        return;
                       }
-                      const watcher = NodeFS.watch(folder, { recursive }, (_, entry) => {
-                        // Git's own lock and cache files must never trigger a status loop.
-                        if (entry?.split(path.sep).includes(".git")) return;
-                        Queue.offerUnsafe(events, undefined);
-                      });
-                      worktreeWatches++;
-                      watcher.on("error", () => {
-                        useRefresh();
-                        watcher.close();
-                      });
-                      return watcher;
-                    },
-                    catch: () => "WatchUnavailable" as const,
+                      Queue.offerUnsafe(events, undefined);
+                    });
+                    worktreeWatches++;
+                    watcher.on("error", () => {
+                      useRefresh();
+                      watcher.close();
+                    });
+                    return watcher;
+                  },
+                  catch: () => "WatchUnavailable" as const,
+                }),
+                (watcher) =>
+                  Effect.sync(() => {
+                    if (watcher) {
+                      watcher.close();
+                      worktreeWatches--;
+                    }
                   }),
-                  (watcher) =>
-                    Effect.sync(() => {
-                      if (watcher) {
-                        watcher.close();
-                        worktreeWatches--;
-                      }
-                    }),
-                );
-              }).pipe(Effect.catch(() => Effect.sync(useRefresh))),
-            { concurrency: 8, discard: true },
-          );
+              );
+              if (recursive || Deferred.isDoneUnsafe(fallback)) return;
+              yield* Effect.tryPromise({
+                try: async (signal) => {
+                  const children: string[] = [];
+                  for await (const child of await NodeFS.promises.opendir(folder)) {
+                    if (signal.aborted || ++scanned > MAX_WORKTREE_ENTRIES_TO_SCAN)
+                      return useRefresh();
+                    if (child.name === ".git" || !child.isDirectory()) continue;
+                    const target = path.join(folder, child.name);
+                    if (targets.has(target)) continue;
+                    if (targets.size + children.length >= WORKTREE_WATCHES_PER_CHECKOUT)
+                      return useRefresh();
+                    children.push(target);
+                  }
+                  for (const child of children) targets.add(child);
+                },
+                catch: () => "WatchUnavailable" as const,
+              });
+            }).pipe(Effect.catch(() => Effect.sync(useRefresh)));
+          }
           // A file could have changed between the status read and opening the watches.
           Queue.offerUnsafe(events, undefined);
           // Reconcile paths outside the available watches only while Changes is active.
           yield* Deferred.await(fallback);
           return yield* Effect.forever(
             Effect.gen(function* () {
-              yield* Effect.sleep("5 seconds");
+              yield* Effect.sleep("15 seconds");
               if (yield* backgroundPolicy.shouldRunScopeWork({ type: "vcs-status", cwd })) {
                 Queue.offerUnsafe(events, undefined);
               }
@@ -1634,13 +1657,21 @@ export const make = Effect.gen(function* () {
           ),
       );
       let unchanged = 0;
+      let generation = 0;
       yield* Stream.fromQueue(updates).pipe(
-        Stream.map((tree) => worktreeFolders(cwd, tree)),
+        Stream.map((tree) => ({ folders: worktreeFolders(cwd, tree), generation })),
         Stream.changesWith(
-          (a, b) => a.length === b.length && a.every((folder, i) => folder === b[i]),
+          (a, b) =>
+            a.generation === b.generation &&
+            a.folders.length === b.folders.length &&
+            a.folders.every((folder, i) => folder === b.folders[i]),
         ),
-        Stream.switchMap((folders) =>
-          folders.length ? watchWorktree(cwd, folders) : Stream.empty,
+        Stream.switchMap(({ folders }) =>
+          folders.length
+            ? watchWorktree(cwd, folders, () => {
+                generation++;
+              })
+            : Stream.empty,
         ),
         // A build may never leave a quiet interval. Coalesce its writes and keep only
         // the most recent request if Git is slower than the writer.
