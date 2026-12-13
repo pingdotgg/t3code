@@ -1,3 +1,4 @@
+import { withHttpsScheme } from "@t3tools/client-runtime/pull-request-references";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import {
   SOURCE_CONTROL_MEDIA_ASSET,
@@ -17,14 +18,12 @@ export type ForgeMediaSource =
   | { readonly environmentId: EnvironmentId; readonly resource: AssetResource }
   | { readonly url: string };
 
-const withHttps = (url: string) => (/^\/\/(?![/\\])/u.test(url) ? `https:${url}` : url);
-
 /** Resolves a forge media URL to a server-proxied asset resource when the forge requires auth. */
 export function forgeMediaSource(
   url: string,
   location: ForgeMediaLocation | null,
 ): ForgeMediaSource {
-  const direct = withHttps(url);
+  const direct = withHttpsScheme(url);
   const fetchUrl = sourceControlClients.mediaUrl(direct)?.fetchUrl;
   return location && fetchUrl
     ? {
@@ -49,7 +48,7 @@ export function forgeMediaUri(
   asset: AssetUrlState,
 ): { readonly uri: string | null; readonly proxied: boolean; readonly unavailable: boolean } {
   if (!proxied || (asset._tag === "Failure" && asset.reason !== "missing-file-access")) {
-    return { uri: withHttps(url), proxied: false, unavailable: false };
+    return { uri: withHttpsScheme(url), proxied: false, unavailable: false };
   }
   return {
     uri: asset._tag === "Success" ? asset.url : null,
