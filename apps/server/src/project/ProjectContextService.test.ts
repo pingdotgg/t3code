@@ -186,6 +186,19 @@ it.effect("caps injected instructions and memories to configured prompt budgets"
     expect(bounded.omittedCount).toBe(5 - bounded.includedCount);
     expect(bounded.text).toContain("t3_project_memory_list");
     expect(bounded.text).toContain("Decision 4");
+
+    // Prefix stability: appending a new memory appends to the tail without mutating prior lines.
+    const beforeAppend = formatProjectMemoriesForPrompt(memories.slice(0, 3), {
+      maxChars: 4_000,
+      maxEntries: 20,
+    });
+    const afterAppend = formatProjectMemoriesForPrompt(memories.slice(0, 4), {
+      maxChars: 4_000,
+      maxEntries: 20,
+    });
+    const beforeLines = beforeAppend.text.split("\n").slice(1, -1);
+    const afterLines = afterAppend.text.split("\n").slice(1, -1);
+    expect(afterLines.slice(0, beforeLines.length)).toEqual(beforeLines);
   }),
 );
 

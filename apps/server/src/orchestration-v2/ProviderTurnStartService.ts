@@ -39,6 +39,7 @@ import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as EffectAcpErrors from "effect-acp/errors";
 
 import * as ServerConfig from "../config.ts";
@@ -50,6 +51,7 @@ import { withTurnStartReservation, withWorkspaceLease } from "../workspace/works
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectContextService from "../project/ProjectContextService.ts";
+import { readCoordinatorRolloverSeed } from "./CoordinatorRolloverService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -472,6 +474,7 @@ export const layer: Layer.Layer<
     const projectContextService = yield* Effect.serviceOption(
       ProjectContextService.ProjectContextService,
     );
+    const sqlClient = yield* Effect.serviceOption(SqlClient.SqlClient);
     const setupScripts = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
     const providerAuth = yield* ProviderAuthService.ProviderAuthService;
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
@@ -3096,7 +3099,20 @@ export const layer: Layer.Layer<
                 );
             }
           }
-          const context = [projectContextBlock, delivery.context, sideChatContext, restartNote]
+          let coordinatorRolloverBlock = "";
+          if (run.freshContext === true && !compact && !slashCommand && Option.isSome(sqlClient)) {
+            coordinatorRolloverBlock =
+              (yield* readCoordinatorRolloverSeed(sqlClient.value, message.id)) ?? "";
+          }
+          // Byte-stable order across every provider: stable <project_context> strictly precedes
+          // dynamic <coordinator_handoff> and never enters Codex injectHistory ahead of it.
+          const context = [
+            projectContextBlock,
+            coordinatorRolloverBlock,
+            delivery.context,
+            sideChatContext,
+            restartNote,
+          ]
             .filter((part) => part !== "")
             .join("\n\n");
           const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;

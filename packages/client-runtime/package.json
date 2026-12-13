@@ -393,6 +393,10 @@
       "types": "./src/state/projectContext.ts",
       "default": "./src/state/projectContext.ts"
     },
+    "./state/coordinator-rollover": {
+      "types": "./src/state/coordinatorRollover.ts",
+      "default": "./src/state/coordinatorRollover.ts"
+    },
     "./state/provider-instance-display": {
       "types": "./src/state/providerInstanceDisplay.ts",
       "default": "./src/state/providerInstanceDisplay.ts"

@@ -4,7 +4,9 @@ import {
   type ProjectMemorySource,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 
+import * as CoordinatorRolloverService from "../../../orchestration-v2/CoordinatorRolloverService.ts";
 import * as ProjectContextService from "../../../project/ProjectContextService.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { type Caller, readCaller, resolveProjectId, unavailable } from "../../threadAccess.ts";
@@ -127,6 +129,68 @@ export const layer = McpToolAccess.toLayer(ProjectContextToolkit, {
             threadId,
           })
           .pipe(Effect.mapError(mapContextError));
+      }),
+    { linkedCallers: "allowed" },
+  ),
+  t3_coordinator_context_status: McpToolAccess.reads((input) =>
+    Effect.gen(function* () {
+      const caller = yield* readCaller();
+      const targetThreadId = input.threadId ?? caller.caller?.id;
+      if (targetThreadId === undefined) {
+        return yield* new OrchestratorMcpFailure({
+          code: "target_required",
+          message: "Pass threadId: this MCP client is not running inside a T3 thread.",
+        });
+      }
+      const rollover = yield* Effect.serviceOption(
+        CoordinatorRolloverService.CoordinatorRolloverService,
+      );
+      if (Option.isNone(rollover)) {
+        return yield* unavailable();
+      }
+      return yield* rollover.value.getStatus(targetThreadId).pipe(
+        Effect.mapError(
+          (error) =>
+            new OrchestratorMcpFailure({
+              code: "orchestration_error",
+              message: error.message,
+            }),
+        ),
+      );
+    }),
+  ),
+  t3_coordinator_rollover: McpToolAccess.writes(
+    (input) =>
+      Effect.gen(function* () {
+        const caller = yield* readCaller();
+        const targetThreadId = input.threadId ?? caller.caller?.id;
+        if (targetThreadId === undefined) {
+          return yield* new OrchestratorMcpFailure({
+            code: "target_required",
+            message: "Pass threadId: this MCP client is not running inside a T3 thread.",
+          });
+        }
+        const rollover = yield* Effect.serviceOption(
+          CoordinatorRolloverService.CoordinatorRolloverService,
+        );
+        if (Option.isNone(rollover)) {
+          return yield* unavailable();
+        }
+        return yield* rollover.value
+          .triggerRollover({
+            threadId: targetThreadId,
+            ...(input.armed === undefined ? {} : { armed: input.armed }),
+            ...(input.refreshSummary === undefined ? {} : { refreshSummary: input.refreshSummary }),
+          })
+          .pipe(
+            Effect.mapError(
+              (error) =>
+                new OrchestratorMcpFailure({
+                  code: "orchestration_error",
+                  message: error.message,
+                }),
+            ),
+          );
       }),
     { linkedCallers: "allowed" },
   ),

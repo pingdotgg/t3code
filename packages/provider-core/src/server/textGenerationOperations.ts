@@ -22,6 +22,23 @@ import {
 
 export const TranscriptionPostProcessingOutput = Schema.Struct({ transcription: Schema.String });
 
+export const CoordinatorSummaryOutput = Schema.Struct({
+  summaryText: Schema.String,
+  openItems: Schema.Array(Schema.String),
+  keyDecisions: Schema.Array(Schema.String),
+  userPreferences: Schema.Array(Schema.String),
+  memoryCandidates: Schema.Array(
+    Schema.Struct({
+      category: Schema.Literals(["decision", "convention", "context"]),
+      title: Schema.String,
+      content: Schema.String,
+    }),
+  ),
+});
+
+const COORDINATOR_SUMMARY_JSON_REPLY_INSTRUCTION =
+  'Return only a JSON object with keys "summaryText" (string), "openItems" (string[]), "keyDecisions" (string[]), "userPreferences" (string[]), and "memoryCandidates" (array of { "category": "decision" | "convention" | "context", "title": string, "content": string }). Do not include Markdown fences or commentary.';
+
 // Only for runners that decode JSON from plain text: with an enforced schema, also asking for
 // a JSON object makes some models put a JSON string inside the "transcription" field.
 const TRANSCRIPTION_JSON_REPLY_INSTRUCTION =
@@ -232,6 +249,20 @@ export function fromRunner(
       });
     });
 
+  const generateCoordinatorSummary: ProviderTextGeneration["generateCoordinatorSummary"] =
+    Effect.fn(`${name}.generateCoordinatorSummary`)(function* (input) {
+      return yield* run({
+        operation: "generateCoordinatorSummary",
+        cwd: input.cwd,
+        prompt: options?.enforcesOutputSchema
+          ? input.prompt
+          : `${input.prompt}\n\n${COORDINATOR_SUMMARY_JSON_REPLY_INSTRUCTION}`,
+        outputSchema: CoordinatorSummaryOutput,
+        modelSelection: input.modelSelection,
+        responseTimeout: "45 seconds",
+      });
+    });
+
   const generateReviewGuide: ProviderTextGeneration["generateReviewGuide"] = Effect.fn(
     `${name}.generateReviewGuide`,
   )(function* (input) {
@@ -251,5 +282,6 @@ export function fromRunner(
     generateThreadTitle,
     generateReviewGuide,
     generateTranscriptionPostProcessing,
+    generateCoordinatorSummary,
   } satisfies ProviderTextGeneration;
 }

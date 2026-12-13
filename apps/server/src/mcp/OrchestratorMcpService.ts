@@ -1512,6 +1512,22 @@ function timelineItemWithin(
  * The items, read from the end the caller pages toward, whose result fits
  * THREAD_READ_RESULT_MAX_BYTES; `start` is the first kept index. Never empty for a non-empty page.
  */
+function matchesThreadReadQuery(
+  row: OrchestrationV2ThreadProjection["visibleTurnItems"][number],
+  queryTerms: ReadonlyArray<string>,
+): boolean {
+  if (queryTerms.length === 0) return true;
+  const itemText = turnItemText(row.item);
+  const haystack =
+    `${row.item.title ?? ""}\n${itemText === null ? "" : withoutWebhookUrlToken(itemText)}`
+      .normalize("NFD")
+      .toLowerCase();
+  return queryTerms.every((term) => haystack.includes(term));
+}
+
+const THREAD_READ_QUERY_BATCH_LIMIT = 200;
+const THREAD_READ_QUERY_MAX_SCAN_ITEMS = 4_000;
+
 function timelineItemsWithinBudget(
   envelope: Omit<OrchestratorMcpThreadReadResult, "items">,
   inputs: ReadonlyArray<Parameters<typeof timelineItem>[0]>,
@@ -4422,17 +4438,98 @@ const make = Effect.gen(function* () {
       const limit = input.limit ?? DEFAULT_THREAD_READ_LIMIT;
       const maxChars = input.maxCharsPerItem ?? DEFAULT_THREAD_ITEM_MAX_CHARS;
       const newestFirst = input.beforePosition !== undefined || input.afterPosition === undefined;
-      const timeline = yield* threadManagement
-        .getTimelinePage(shell.id, {
-          ...(input.afterPosition === undefined ? {} : { afterPosition: input.afterPosition }),
-          ...(newestFirst
-            ? { beforePosition: input.beforePosition ?? Number.POSITIVE_INFINITY }
-            : {}),
-          limit,
-          view,
-          ...(input.itemId === undefined ? {} : { itemId: input.itemId }),
-        })
-        .pipe(Effect.mapError(threadManagementFailure));
+      const queryTerms =
+        input.query === undefined || input.itemId !== undefined
+          ? []
+          : input.query.normalize("NFD").toLowerCase().split(/\s+/).filter(Boolean);
+      let timeline: {
+        readonly items: ReadonlyArray<OrchestrationV2ThreadProjection["visibleTurnItems"][number]>;
+        readonly totalItems: number;
+        readonly hasMore: boolean;
+        readonly hasEarlier: boolean;
+      };
+      if (queryTerms.length === 0) {
+        timeline = yield* threadManagement
+          .getTimelinePage(shell.id, {
+            ...(input.afterPosition === undefined ? {} : { afterPosition: input.afterPosition }),
+            ...(newestFirst
+              ? { beforePosition: input.beforePosition ?? Number.POSITIVE_INFINITY }
+              : {}),
+            limit,
+            view,
+            ...(input.itemId === undefined ? {} : { itemId: input.itemId }),
+          })
+          .pipe(Effect.mapError(threadManagementFailure));
+      } else {
+        const matched: Array<OrchestrationV2ThreadProjection["visibleTurnItems"][number]> = [];
+        let totalItems = 0;
+        let scanned = 0;
+        let cursorBefore = input.beforePosition ?? Number.POSITIVE_INFINITY;
+        let cursorAfter = input.afterPosition;
+        let hasMore = false;
+        let hasEarlier = false;
+        while (matched.length < limit && scanned < THREAD_READ_QUERY_MAX_SCAN_ITEMS) {
+          const batch = yield* threadManagement
+            .getTimelinePage(shell.id, {
+              ...(cursorAfter === undefined ? {} : { afterPosition: cursorAfter }),
+              ...(newestFirst ? { beforePosition: cursorBefore } : {}),
+              limit: THREAD_READ_QUERY_BATCH_LIMIT,
+              view,
+            })
+            .pipe(Effect.mapError(threadManagementFailure));
+          totalItems = batch.totalItems;
+          if (batch.items.length === 0) {
+            hasMore = batch.hasMore;
+            hasEarlier = batch.hasEarlier;
+            break;
+          }
+          scanned += batch.items.length;
+          if (newestFirst) {
+            let exhaustedInBatch = false;
+            for (let idx = batch.items.length - 1; idx >= 0; idx -= 1) {
+              const row = batch.items[idx]!;
+              if (!matchesThreadReadQuery(row, queryTerms)) continue;
+              matched.unshift(row);
+              if (matched.length >= limit) {
+                hasEarlier = idx > 0 || batch.hasEarlier;
+                hasMore = input.beforePosition !== undefined && batch.hasMore;
+                exhaustedInBatch = true;
+                break;
+              }
+            }
+            if (exhaustedInBatch) break;
+            if (!batch.hasEarlier) {
+              hasEarlier = false;
+              hasMore = input.beforePosition !== undefined && batch.hasMore;
+              break;
+            }
+            cursorBefore = batch.items[0]!.position;
+            hasEarlier = true;
+          } else {
+            let exhaustedInBatch = false;
+            for (let idx = 0; idx < batch.items.length; idx += 1) {
+              const row = batch.items[idx]!;
+              if (!matchesThreadReadQuery(row, queryTerms)) continue;
+              matched.push(row);
+              if (matched.length >= limit) {
+                hasMore = idx + 1 < batch.items.length || batch.hasMore;
+                hasEarlier = input.afterPosition !== undefined && batch.hasEarlier;
+                exhaustedInBatch = true;
+                break;
+              }
+            }
+            if (exhaustedInBatch) break;
+            if (!batch.hasMore) {
+              hasMore = false;
+              hasEarlier = input.afterPosition !== undefined && batch.hasEarlier;
+              break;
+            }
+            cursorAfter = batch.items.at(-1)!.position;
+            hasMore = true;
+          }
+        }
+        timeline = { items: matched, totalItems, hasMore, hasEarlier };
+      }
       const messageIdsByThread = new Map<ThreadId, Array<MessageId>>();
       for (const row of timeline.items) {
         if (row.item.type !== "user_message" && row.item.type !== "assistant_message") continue;

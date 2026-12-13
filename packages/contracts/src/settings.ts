@@ -1,4 +1,9 @@
 import { ReadAloudPreference, ReadAloudSettings } from "./readAloud.ts";
+import {
+  CoordinatorRolloverSettings,
+  CoordinatorRolloverSettingsPatch,
+  DEFAULT_COORDINATOR_ROLLOVER_SETTINGS,
+} from "./coordinatorRollover.ts";
 import { EasDeviceHostConfigs, SimlockDeviceHostConfigs, SshDeviceHostConfigs } from "./device.ts";
 import {
   AuthOrchestrationOperateScope,
@@ -1274,6 +1279,7 @@ export const PROJECT_SCOPED_SERVER_SETTING_KEYS = [
   "continueThreadsAfterServerUpdate",
   "responseStreamingMode",
   "speechProjectCustomWords",
+  "coordinatorRollover",
   "mcpServers",
   "disabledSkills",
 ] as const;
@@ -1314,6 +1320,7 @@ export const ProjectSettingsOverrides = Schema.Struct({
   continueThreadsAfterServerUpdate: Schema.optionalKey(Schema.Boolean),
   responseStreamingMode: Schema.optionalKey(ResponseStreamingMode),
   speechProjectCustomWords: Schema.optionalKey(SpeechCustomWords),
+  coordinatorRollover: Schema.optionalKey(CoordinatorRolloverSettings),
   providerInstances: Schema.optionalKey(
     Schema.Record(ProviderInstanceId, ProjectProviderInstanceOverride),
   ),
@@ -1618,6 +1625,10 @@ export const ServerSettings = Schema.Struct({
   backgroundCompactionEnabled: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
   ),
+  /** Rolling session management for long-lived Coordinator threads. */
+  coordinatorRollover: CoordinatorRolloverSettings.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_COORDINATOR_ROLLOVER_SETTINGS)),
+  ),
   /** Beta: agents reach HTTP MCP servers T3 signed in to through T3, which adds the sign-in. */
   mcpGatewayEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** MCP servers whose sign-in notice the user turned off; new threads no longer show it. */
@@ -1789,6 +1800,7 @@ const SPARSE_NESTED_SETTINGS_KEYS: ReadonlySet<string> = new Set([
   "cloudSpeechCredentials",
   "observability",
   "sourceControlWritingStyle",
+  "coordinatorRollover",
 ]);
 
 const LEGACY_PROJECT_OVERRIDE_KEYS = [
@@ -2134,6 +2146,17 @@ export const resolveIdleCompaction = (
   return override === "default" ? globalIdleCompaction(settings) : override;
 };
 
+export const resolveCoordinatorRolloverSettings = (
+  settings: Pick<ServerSettings, "coordinatorRollover" | "projectSettingsOverrides">,
+  projectId: ProjectId | null | undefined,
+): CoordinatorRolloverSettings => {
+  const projectOverride =
+    projectId != null && Object.hasOwn(settings.projectSettingsOverrides, projectId)
+      ? settings.projectSettingsOverrides[projectId]?.coordinatorRollover
+      : undefined;
+  return projectOverride ?? settings.coordinatorRollover;
+};
+
 export const ServerSettingsOperation = Schema.Literals([
   "normalize",
   "check-exists",
@@ -2333,6 +2356,7 @@ export const ServerSettingsPatch = Schema.Struct({
   workflowSkippedRunsKept: Schema.optionalKey(WorkflowSkippedRunsKept),
   promptSuggestionsEnabled: Schema.optionalKey(Schema.Boolean),
   backgroundCompactionEnabled: Schema.optionalKey(Schema.Boolean),
+  coordinatorRollover: Schema.optionalKey(CoordinatorRolloverSettingsPatch),
   mcpGatewayEnabled: Schema.optionalKey(Schema.Boolean),
   dismissedMcpSignIns: Schema.optionalKey(Schema.Array(Schema.String)),
   disabledAgentMcpServers: Schema.optionalKey(Schema.Array(Schema.String)),

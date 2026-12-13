@@ -110,6 +110,7 @@ import {
   useCoordinatorHubStore,
 } from "./coordinatorHubStore";
 import { CoordinatorKanbanWall, type CoordinatorRightPaneMode } from "./CoordinatorKanbanWall";
+import { CoordinatorRolloverControls } from "./CoordinatorRolloverControls";
 
 const NO_OP_RUN_SHELL = () => {};
 const HOOK_INSTALL_COMMAND =
@@ -801,6 +802,12 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5 [-webkit-app-region:no-drag]">
+            {coordinatorRef !== null ? (
+              <CoordinatorRolloverControls
+                coordinatorRef={coordinatorRef}
+                canOperate={canOperate}
+              />
+            ) : null}
             {coordinatorThread !== null ? (
               <PopoverTrigger
                 handle={usageHandle}

@@ -65,6 +65,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.projectContextAddLibraryItem]: AuthOrchestrationOperateScope,
   [WS_METHODS.projectContextSetLibraryItemArchived]: AuthOrchestrationOperateScope,
   [WS_METHODS.projectContextRemoveLibraryItem]: AuthOrchestrationOperateScope,
+  [WS_METHODS.coordinatorRolloverTrigger]: AuthOrchestrationOperateScope,
   [WS_METHODS.threadsMoveWorkspace]: AuthOrchestrationOperateScope,
   [WS_METHODS.sourceControlCloneRepository]: AuthSourceControlWriteScope,
   [WS_METHODS.sourceControlPublishRepository]: AuthSourceControlWriteScope,
