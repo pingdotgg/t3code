@@ -109,7 +109,7 @@ export function CoordinatorRolloverControls(props: {
               type="button"
               onClick={() => statusQuery.refresh()}
               className={cn(
-                "inline-flex h-6 cursor-pointer items-center gap-1.5 rounded-full border px-2 text-2xs font-medium tabular-nums transition-colors",
+                "inline-flex h-6 cursor-pointer items-center gap-1 rounded-full border px-1.5 text-2xs font-medium tabular-nums transition-colors @min-[36rem]/hub-main:px-2",
                 status.rolloverReason === "hard_limit"
                   ? "border-destructive/35 bg-destructive/10 text-destructive-foreground"
                   : status.cacheState === "cold"
@@ -124,11 +124,11 @@ export function CoordinatorRolloverControls(props: {
               ) : null}
               {usedLabel !== null ? <span>{usedLabel}</span> : null}
               {status.cacheState === "warm" ? (
-                <span className="hidden lg:inline">
+                <span className="hidden @min-[48rem]/hub-main:inline">
                   <T>Warm</T>
                 </span>
               ) : status.cacheState === "cold" ? (
-                <span className="hidden lg:inline">
+                <span className="hidden @min-[48rem]/hub-main:inline">
                   <T>Cold</T>
                 </span>
               ) : null}
@@ -144,11 +144,12 @@ export function CoordinatorRolloverControls(props: {
           <Button
             size="xs-pill"
             variant={isArmed ? "warning-outline" : "ghost-muted"}
+            aria-label={isArmed ? gt`Fresh next` : gt`Fresh session`}
             disabled={!props.canOperate || triggering}
             onClick={() => void handleToggleRollover()}
           >
             {triggering ? <Spinner size="xs" /> : <RefreshCwIcon aria-hidden className="size-3" />}
-            <span className="hidden sm:inline">
+            <span className="hidden @min-[40rem]/hub-main:inline">
               {isArmed ? <T>Fresh next</T> : <T>Fresh session</T>}
             </span>
           </Button>

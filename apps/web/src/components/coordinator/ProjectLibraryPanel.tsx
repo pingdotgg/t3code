@@ -161,7 +161,7 @@ function PinLibraryItemForm(props: {
 
   return (
     <div className="flex flex-col gap-2 rounded-xl border border-border/70 bg-card/75 p-3">
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <div className="w-28 shrink-0">
           <Select
             value={kind}
@@ -392,7 +392,7 @@ export function ProjectLibraryPanel(props: ProjectLibraryPanelProps) {
             type="button"
             onClick={() => setFilterOrigin("all")}
             className={cn(
-              "inline-flex h-5.5 cursor-pointer items-center gap-1 rounded-sm px-2 text-2xs font-medium transition-colors",
+              "inline-flex h-5.5 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-sm px-2 text-2xs font-medium transition-colors",
               filterOrigin === "all"
                 ? "bg-background text-foreground shadow-xs/10 dark:bg-input/70"
                 : "text-muted-foreground hover:text-foreground",
@@ -405,7 +405,7 @@ export function ProjectLibraryPanel(props: ProjectLibraryPanelProps) {
             type="button"
             onClick={() => setFilterOrigin("user_pinned")}
             className={cn(
-              "inline-flex h-5.5 cursor-pointer items-center gap-1 rounded-sm px-2 text-2xs font-medium transition-colors",
+              "inline-flex h-5.5 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-sm px-2 text-2xs font-medium transition-colors",
               filterOrigin === "user_pinned"
                 ? "bg-background text-foreground shadow-xs/10 dark:bg-input/70"
                 : "text-muted-foreground hover:text-foreground",
@@ -418,7 +418,7 @@ export function ProjectLibraryPanel(props: ProjectLibraryPanelProps) {
             type="button"
             onClick={() => setFilterOrigin("agent_registered")}
             className={cn(
-              "inline-flex h-5.5 cursor-pointer items-center gap-1 rounded-sm px-2 text-2xs font-medium transition-colors",
+              "inline-flex h-5.5 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-sm px-2 text-2xs font-medium transition-colors",
               filterOrigin === "agent_registered"
                 ? "bg-background text-foreground shadow-xs/10 dark:bg-input/70"
                 : "text-muted-foreground hover:text-foreground",
@@ -525,7 +525,7 @@ export function ProjectLibraryPanel(props: ProjectLibraryPanelProps) {
                       </span>
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <h4 className="min-w-0 truncate text-xs font-medium text-foreground">
+                          <h4 className="min-w-0 max-w-full truncate text-xs font-medium text-foreground">
                             {item.title}
                           </h4>
                           <Badge size="sm" variant="outline">
@@ -544,7 +544,7 @@ export function ProjectLibraryPanel(props: ProjectLibraryPanelProps) {
                           {isRemoteArtifact && envLabel !== null ? (
                             <Badge size="sm" variant="warning">
                               <ServerIcon aria-hidden />
-                              {envLabel}
+                              <span className="max-w-28 truncate">{envLabel}</span>
                             </Badge>
                           ) : null}
                           {item.archivedAt !== null ? (

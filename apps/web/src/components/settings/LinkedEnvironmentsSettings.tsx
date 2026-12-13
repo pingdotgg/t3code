@@ -210,26 +210,26 @@ function LinkedEnvironmentRow({
               }
               pingClassName={null}
             />
-            <h3 className="text-sm font-medium text-foreground">{link.label}</h3>
+            <h3 className="min-w-0 truncate text-sm font-medium text-foreground">{link.label}</h3>
           </div>
           <p className="text-xs text-muted-foreground">
             {m(accessConfig[link.access].label)} · {status}
           </p>
           <p className="truncate text-xs text-muted-foreground/80">{link.urls.join(", ")}</p>
           {wakeConfig ? (
-            <p className="truncate text-xs text-muted-foreground/80">
-              <T>
-                Wake command:{" "}
-                <code className="font-mono">
-                  <Var>{wakeConfig.command}</Var>
-                </code>{" "}
-                (<Var>{wakeConfig.timeoutSeconds ?? DEFAULT_PEER_LINK_WAKE_TIMEOUT_SECONDS}</Var>s)
-              </T>
-            </p>
+            <div className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground/80">
+              <span className="shrink-0">
+                <T>Wake command:</T>
+              </span>
+              <code className="min-w-0 truncate font-mono">{wakeConfig.command}</code>
+              <span className="shrink-0 tabular-nums">
+                ({wakeConfig.timeoutSeconds ?? DEFAULT_PEER_LINK_WAKE_TIMEOUT_SECONDS}s)
+              </span>
+            </div>
           ) : null}
         </div>
         {canEditWake || canUnlink ? (
-          <div className="flex w-full shrink-0 items-center gap-2 sm:w-auto sm:justify-end">
+          <div className="flex w-full shrink-0 items-center gap-2 @min-[32rem]/item-row:w-auto @min-[32rem]/item-row:justify-end">
             {canEditWake ? (
               <WakeCommandAction
                 environmentId={environmentId}

@@ -106,7 +106,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
         }}
         className={cn(
           "flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-(--sidebar-row-content-inset) text-left outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-thread-move-over:bg-sidebar-row-hover data-thread-move-over:ring-1 data-thread-move-over:ring-inset data-thread-move-over:ring-primary/70",
-          onOpenCoordinatorHub && props.onToggle && "pr-7",
+          onOpenCoordinatorHub && props.onToggle && "pr-8",
           !props.onToggle && "pr-8",
           isCoordinatorHubActive &&
             "bg-sidebar-row-active text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70",
@@ -131,7 +131,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
         {/* Widens to the new-thread button while it shows; empty, it also gives back its flex gap. */}
         <span
           className={cn(
-            "flex min-w-0 shrink-0 justify-end group-hover/project-folder:min-w-4 group-has-[[data-sidebar-action-for]:focus]/project-folder:min-w-4 pointer-coarse:min-w-4",
+            "flex min-w-0 shrink-0 justify-end group-hover/project-folder:min-w-6 group-has-[[data-sidebar-action-for]:focus]/project-folder:min-w-6 pointer-coarse:min-w-6",
             !hasCount &&
               "-ml-2.5 group-hover/project-folder:ml-0 group-has-[[data-sidebar-action-for]:focus]/project-folder:ml-0 pointer-coarse:ml-0",
           )}

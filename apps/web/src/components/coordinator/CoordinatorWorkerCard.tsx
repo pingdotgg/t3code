@@ -173,11 +173,13 @@ export function CoordinatorWorkerCard(props: CoordinatorWorkerCardProps) {
 
           {card.attentionKind !== null ? (
             <div className="mt-1.5 flex items-center justify-between gap-2 rounded-md bg-warning/12 px-2 py-1 text-2xs font-medium text-warning-foreground">
-              <span className="inline-flex items-center gap-1.5">
+              <span className="inline-flex min-w-0 items-center gap-1.5">
                 <AlertCircleIcon aria-hidden className="size-3 shrink-0" />
-                {card.attentionKind === "approval" ? <T>Needs approval</T> : <T>Needs input</T>}
+                <span className="truncate">
+                  {card.attentionKind === "approval" ? <T>Needs approval</T> : <T>Needs input</T>}
+                </span>
               </span>
-              <span className="inline-flex items-center gap-0.5 text-3xs opacity-90">
+              <span className="inline-flex shrink-0 items-center gap-0.5 text-3xs opacity-90">
                 <T>Respond</T>
                 <ArrowRightIcon aria-hidden className="size-2.5" />
               </span>
@@ -202,7 +204,7 @@ export function CoordinatorWorkerCard(props: CoordinatorWorkerCardProps) {
       <div className="flex items-center justify-between gap-2 pt-0.5">
         <div className="flex min-w-0 flex-1 items-center gap-1.5 text-2xs text-muted-foreground">
           {modelLabel || providerEntry?.displayName ? (
-            <span className="truncate">{modelLabel ?? providerEntry?.displayName}</span>
+            <span className="min-w-12 truncate">{modelLabel ?? providerEntry?.displayName}</span>
           ) : null}
           {card.branch ? (
             <>
@@ -211,7 +213,7 @@ export function CoordinatorWorkerCard(props: CoordinatorWorkerCardProps) {
                   ·
                 </span>
               ) : null}
-              <span className="inline-flex min-w-0 max-w-32 items-center gap-1 font-mono text-3xs text-muted-foreground/90">
+              <span className="inline-flex min-w-0 max-w-24 shrink items-center gap-1 font-mono text-3xs text-muted-foreground/90">
                 <GitBranchIcon aria-hidden className="size-2.5 shrink-0 opacity-75" />
                 <MiddleTruncate value={card.branch} showTitle={false} />
               </span>

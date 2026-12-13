@@ -20,9 +20,11 @@ import {
   ChevronDownIcon,
   CornerLeftUpIcon,
   FileDiffIcon,
+  LayoutGridIcon,
   MessageSquareIcon,
   PanelRightCloseIcon,
   ServerIcon,
+  SquareIcon,
   WifiOffIcon,
 } from "lucide-react";
 import { lazy, Suspense, useState } from "react";
@@ -39,17 +41,19 @@ import {
   useThreadCheckpointSummaries,
 } from "~/state/entities";
 import { useEnvironmentShellHasSnapshot } from "~/state/shell";
+import { textDirection } from "~/textDirection";
 import { useThreadPopout } from "~/threadPopoutStore";
 import ChatView from "../ChatView";
 import { PoppedOutThreadState } from "../ThreadPopoutHost";
 import { BackgroundThreadContext } from "../chat/backgroundThread";
 import { LinkedThreadPane } from "../chat/LinkedThreadPane";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
-import SideThreadPane, { SubagentPaneHeader } from "../chat/SideThreadPane";
+import SideThreadPane from "../chat/SideThreadPane";
 import { Button } from "../ui/button";
 import { ScrollArea } from "../ui/scroll-area";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { Spinner } from "../ui/spinner";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import {
   groupWorkerCardsByColumn,
@@ -149,11 +153,7 @@ function WorkerProviderGlyph(props: { readonly entry: ProviderInstanceEntry | un
 
 function ConnectedWorkerThreadPane(props: {
   readonly workerRef: ScopedThreadRef;
-  readonly title: string;
-  readonly environmentLabel: string | null;
-  readonly onBackToBoard: () => void;
   readonly onOpenDiff: () => void;
-  readonly onOpenInMainView: () => void;
 }) {
   const gt = useGT();
   const shell = useQuietThreadShell(props.workerRef);
@@ -164,7 +164,6 @@ function ConnectedWorkerThreadPane(props: {
     openToolDiff: props.onOpenDiff,
     runShellCommand: NO_OP_RUN_SHELL,
   };
-  const resolvedTitle = shell?.title.trim() || props.title;
 
   return (
     <div
@@ -172,20 +171,6 @@ function ConnectedWorkerThreadPane(props: {
       data-testid="remote-worker-thread-pane"
       className="flex min-h-0 flex-1 flex-col"
     >
-      <SubagentPaneHeader
-        title={resolvedTitle}
-        onBackToSubagents={props.onBackToBoard}
-        onOpenInMainView={props.onOpenInMainView}
-        onClose={props.onBackToBoard}
-        trailing={
-          props.environmentLabel ? (
-            <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-info/10 px-1.5 py-0.5 text-3xs font-medium text-info-foreground">
-              <ServerIcon aria-hidden className="size-2.5 shrink-0" />
-              <span className="max-w-28 truncate">{props.environmentLabel}</span>
-            </span>
-          ) : null
-        }
-      />
       {poppedOut ? (
         <PoppedOutThreadState threadRef={props.workerRef} />
       ) : shell === null ? (
@@ -247,6 +232,7 @@ function RemoteCoordinatorNoticeBar(props: {
 
 export interface CoordinatorKanbanWallProps {
   readonly electron: boolean;
+  readonly inSheet?: boolean;
   readonly mode: CoordinatorRightPaneMode;
   readonly scope: CoordinatorBoardScope;
   readonly coordinatorRef: ScopedThreadRef | null;
@@ -394,44 +380,127 @@ export function CoordinatorKanbanWall(props: CoordinatorKanbanWallProps) {
     effectiveFocusedColumn !== null
       ? COLUMN_META.filter((column) => column.key === effectiveFocusedColumn)
       : COLUMN_META;
+  const applyWcoHeaderReserve = !props.inSheet;
+  const activeWorkerTitle = activeWorkerShell?.title.trim() || activeCard?.title || gt`Worker`;
+  const activeCardCanOperate =
+    activeCard !== null &&
+    activeCard.threadRef !== null &&
+    props.operableEnvironmentIds.has(activeCard.threadRef.environmentId) &&
+    (!activeCard.isRemote || activeCard.remoteConnectionState === "connected");
+  const canStopActiveWorker =
+    activeCard !== null && activeCard.active && props.canOperate && activeCardCanOperate;
+
+  const panelTabs =
+    mode.kind !== "thread" ? (
+      <div className="min-w-0 max-w-full overflow-hidden @max-[24rem]/board:[&_[data-slot=toggle]]:gap-1 @max-[24rem]/board:[&_[data-slot=toggle]]:px-1.5">
+        <ToggleGroup
+          aria-label={gt`Right panel view`}
+          variant="segmented"
+          value={[mode.kind]}
+          onValueChange={(value) => {
+            const next = value[0];
+            if (next === "board") {
+              props.onModeChange({ kind: "board" });
+            } else if (next === "diff" && firstDiffable !== null) {
+              props.onModeChange({ kind: "diff", workerRef: firstDiffable.threadRef });
+            } else if (next === "library") {
+              props.onModeChange({ kind: "library" });
+            } else if (next === "context") {
+              props.onModeChange({ kind: "context" });
+            }
+          }}
+        >
+          <Toggle value="board" aria-label={gt`Desks`} title={gt`Desks`}>
+            <LayoutGridIcon aria-hidden className="size-3.5" />
+            <span className="hidden @min-[24rem]/board:inline [[data-pressed]_&]:inline">
+              <T>Desks</T>
+            </span>
+            <span className="text-2xs tabular-nums text-muted-foreground">{cards.length}</span>
+          </Toggle>
+          <Toggle
+            value="diff"
+            aria-label={gt`Diff`}
+            title={gt`Diff`}
+            disabled={mode.kind !== "diff" && firstDiffable === null}
+          >
+            <FileDiffIcon aria-hidden className="size-3.5" />
+            <span className="hidden @min-[24rem]/board:inline [[data-pressed]_&]:inline">
+              <T>Diff</T>
+            </span>
+          </Toggle>
+          <Toggle value="library" aria-label={gt`Library`} title={gt`Library`}>
+            <BookMarkedIcon aria-hidden className="size-3.5" />
+            <span className="hidden @min-[24rem]/board:inline [[data-pressed]_&]:inline">
+              <T>Library</T>
+            </span>
+            {activeLibraryCount > 0 ? (
+              <span className="text-2xs tabular-nums text-muted-foreground">
+                {activeLibraryCount}
+              </span>
+            ) : null}
+          </Toggle>
+          <Toggle value="context" aria-label={gt`Context`} title={gt`Context`}>
+            <BookTextIcon aria-hidden className="size-3.5" />
+            <span className="hidden @min-[24rem]/board:inline [[data-pressed]_&]:inline">
+              <T>Context</T>
+            </span>
+            {props.projectContextSnapshot !== null &&
+            (props.projectContextSnapshot.instructions.trim().length > 0 ||
+              props.projectContextSnapshot.memories.some((entry) => entry.status === "active")) ? (
+              <span aria-hidden className="size-1.5 rounded-full bg-primary" />
+            ) : null}
+          </Toggle>
+        </ToggleGroup>
+      </div>
+    ) : null;
 
   return (
     <aside
       data-testid="coordinator-kanban-wall"
-      className="flex h-full min-h-0 flex-col border-l border-border/60 bg-sidebar/35 dark:bg-card/20"
+      className="@container/board flex h-full min-h-0 flex-col border-l border-border/60 bg-sidebar/35 dark:bg-card/20"
     >
       <header
         className={cn(
           "flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center gap-2 border-b border-border/60 px-3",
-          electron && "drag-region",
-          electron && "wco:pr-(--workspace-native-controls-inset)",
+          electron && !props.inSheet && "drag-region",
+          applyWcoHeaderReserve && "wco:pr-(--workspace-native-controls-inset)",
         )}
       >
-        <div className="flex min-w-0 flex-1 items-center gap-1.5 [-webkit-app-region:no-drag]">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden [-webkit-app-region:no-drag]">
           {mode.kind === "thread" ? (
             <>
-              <Button
-                size="xs"
-                variant="ghost"
-                onClick={() => props.onModeChange({ kind: "board" })}
+              <SharedTooltipTrigger
+                render={
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    aria-label={gt`Back to Desks`}
+                    onClick={() => props.onModeChange({ kind: "board" })}
+                  >
+                    <ArrowLeftIcon aria-hidden />
+                    <span
+                      className={cn(
+                        "hidden @min-[28rem]/board:inline",
+                        applyWcoHeaderReserve && "wco:hidden",
+                      )}
+                    >
+                      <T>Desks</T>
+                    </span>
+                  </Button>
+                }
+                label={gt`Back to Desks`}
+                side="bottom"
+              />
+              <span
+                className="min-w-0 flex-1 truncate text-xs font-medium text-foreground"
+                dir={textDirection(activeWorkerTitle)}
               >
-                <ArrowLeftIcon aria-hidden />
-                <T>Desks</T>
-              </Button>
-              {activeWorkerCanDiff ? (
-                <Button
-                  size="xs"
-                  variant="outline"
-                  onClick={() => props.onModeChange({ kind: "diff", workerRef: mode.workerRef })}
-                >
-                  <FileDiffIcon aria-hidden />
-                  <T>Diff</T>
-                </Button>
-              ) : null}
+                {activeWorkerTitle}
+              </span>
               {activeWorkerIsRemote && activeWorkerEnvLabel ? (
                 <span
                   className={cn(
-                    "inline-flex min-w-0 items-center gap-1 rounded-full px-2 py-0.5 text-3xs font-medium",
+                    "hidden min-w-0 shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-3xs font-medium @min-[26rem]/board:inline-flex",
                     activeWorkerConnected || activeWorkerLinkedLabel !== undefined
                       ? "bg-info/10 text-info-foreground"
                       : "bg-muted text-muted-foreground",
@@ -442,61 +511,135 @@ export function CoordinatorKanbanWall(props: CoordinatorKanbanWallProps) {
                   ) : (
                     <WifiOffIcon aria-hidden className="size-2.5 shrink-0" />
                   )}
-                  <span className="max-w-28 truncate">{activeWorkerEnvLabel}</span>
+                  <span className="max-w-24 truncate">{activeWorkerEnvLabel}</span>
                 </span>
               ) : null}
             </>
           ) : (
-            <ToggleGroup
-              aria-label={gt`Right panel view`}
-              variant="segmented"
-              value={[mode.kind]}
-              onValueChange={(value) => {
-                const next = value[0];
-                if (next === "board") {
-                  props.onModeChange({ kind: "board" });
-                } else if (next === "diff" && firstDiffable !== null) {
-                  props.onModeChange({ kind: "diff", workerRef: firstDiffable.threadRef });
-                } else if (next === "library") {
-                  props.onModeChange({ kind: "library" });
-                } else if (next === "context") {
-                  props.onModeChange({ kind: "context" });
-                }
-              }}
-            >
-              <Toggle value="board">
-                <T>Desks</T>
-                <span className="text-2xs tabular-nums text-muted-foreground">{cards.length}</span>
-              </Toggle>
-              <Toggle value="diff" disabled={mode.kind !== "diff" && firstDiffable === null}>
-                <FileDiffIcon aria-hidden className="size-3.5" />
-                <T>Diff</T>
-              </Toggle>
-              <Toggle value="library">
-                <BookMarkedIcon aria-hidden className="size-3.5" />
-                <T>Library</T>
-                {activeLibraryCount > 0 ? (
-                  <span className="text-2xs tabular-nums text-muted-foreground">
-                    {activeLibraryCount}
-                  </span>
-                ) : null}
-              </Toggle>
-              <Toggle value="context">
-                <BookTextIcon aria-hidden className="size-3.5" />
-                <T>Context</T>
-                {props.projectContextSnapshot !== null &&
-                (props.projectContextSnapshot.instructions.trim().length > 0 ||
-                  props.projectContextSnapshot.memories.some(
-                    (entry) => entry.status === "active",
-                  )) ? (
-                  <span aria-hidden className="size-1.5 rounded-full bg-primary" />
-                ) : null}
-              </Toggle>
-            </ToggleGroup>
+            <>
+              <div
+                className={cn(
+                  "min-w-0 flex-1 overflow-hidden",
+                  applyWcoHeaderReserve && "wco:hidden",
+                )}
+              >
+                {panelTabs}
+              </div>
+              {applyWcoHeaderReserve ? (
+                <div className="hidden min-w-0 flex-1 items-center gap-1.5 text-xs font-medium text-foreground wco:flex">
+                  {mode.kind === "board" ? (
+                    <>
+                      <LayoutGridIcon
+                        aria-hidden
+                        className="size-3.5 shrink-0 text-muted-foreground"
+                      />
+                      <span className="truncate">
+                        <T>Desks</T>
+                      </span>
+                      <span className="shrink-0 text-2xs tabular-nums text-muted-foreground">
+                        {cards.length}
+                      </span>
+                    </>
+                  ) : mode.kind === "diff" ? (
+                    <>
+                      <FileDiffIcon
+                        aria-hidden
+                        className="size-3.5 shrink-0 text-muted-foreground"
+                      />
+                      <span className="truncate">
+                        <T>Diff</T>
+                      </span>
+                    </>
+                  ) : mode.kind === "library" ? (
+                    <>
+                      <BookMarkedIcon
+                        aria-hidden
+                        className="size-3.5 shrink-0 text-muted-foreground"
+                      />
+                      <span className="truncate">
+                        <T>Library</T>
+                      </span>
+                      {activeLibraryCount > 0 ? (
+                        <span className="shrink-0 text-2xs tabular-nums text-muted-foreground">
+                          {activeLibraryCount}
+                        </span>
+                      ) : null}
+                    </>
+                  ) : (
+                    <>
+                      <BookTextIcon
+                        aria-hidden
+                        className="size-3.5 shrink-0 text-muted-foreground"
+                      />
+                      <span className="truncate">
+                        <T>Context</T>
+                      </span>
+                    </>
+                  )}
+                </div>
+              ) : null}
+            </>
           )}
         </div>
 
         <div className="flex shrink-0 items-center gap-1 [-webkit-app-region:no-drag]">
+          {mode.kind === "thread" ? (
+            <>
+              {activeWorkerCanDiff ? (
+                <SharedTooltipTrigger
+                  render={
+                    <Button
+                      size="icon-xs"
+                      variant="ghost-muted"
+                      aria-label={gt`Diff`}
+                      onClick={() =>
+                        props.onModeChange({ kind: "diff", workerRef: mode.workerRef })
+                      }
+                    >
+                      <FileDiffIcon aria-hidden />
+                    </Button>
+                  }
+                  label={gt`Diff`}
+                  side="bottom"
+                />
+              ) : null}
+              {canStopActiveWorker ? (
+                <SharedTooltipTrigger
+                  render={
+                    <Button
+                      size="icon-xs"
+                      variant="ghost-destructive"
+                      aria-label={gt`Stop worker`}
+                      disabled={props.stoppingCardId === activeCard.id}
+                      onClick={() => props.onStopWorker(activeCard)}
+                    >
+                      {props.stoppingCardId === activeCard.id ? (
+                        <Spinner size="xs" />
+                      ) : (
+                        <SquareIcon aria-hidden className="size-3 fill-current" />
+                      )}
+                    </Button>
+                  }
+                  label={gt`Stop worker`}
+                  side="bottom"
+                />
+              ) : null}
+              <SharedTooltipTrigger
+                render={
+                  <Button
+                    size="icon-xs"
+                    variant="ghost-muted"
+                    aria-label={gt`Open in main view`}
+                    onClick={() => props.onOpenMainView(mode.workerRef)}
+                  >
+                    <ArrowUpRightIcon aria-hidden />
+                  </Button>
+                }
+                label={gt`Open in main view`}
+                side="bottom"
+              />
+            </>
+          ) : null}
           <SharedTooltipTrigger
             render={
               <Button
@@ -513,6 +656,12 @@ export function CoordinatorKanbanWall(props: CoordinatorKanbanWallProps) {
           />
         </div>
       </header>
+
+      {mode.kind !== "thread" && applyWcoHeaderReserve ? (
+        <div className="hidden shrink-0 items-center border-b border-border/60 px-2.5 py-1.5 wco:flex">
+          {panelTabs}
+        </div>
+      ) : null}
 
       {mode.kind === "board" ? (
         <>
@@ -833,6 +982,7 @@ export function CoordinatorKanbanWall(props: CoordinatorKanbanWallProps) {
                 threadId: mode.workerRef.threadId as ThreadId,
               }}
               parentPanel={props.parentPanel}
+              hideHeader
               onClose={() => props.onModeChange({ kind: "board" })}
               onBackToSubagents={() => props.onModeChange({ kind: "board" })}
               onOpenInMainView={() => props.onOpenMainView(mode.workerRef)}
@@ -841,11 +991,7 @@ export function CoordinatorKanbanWall(props: CoordinatorKanbanWallProps) {
             <ConnectedWorkerThreadPane
               key={scopedThreadKey(mode.workerRef)}
               workerRef={mode.workerRef}
-              title={activeCard?.title ?? gt`Worker`}
-              environmentLabel={activeWorkerIsRemote ? activeWorkerEnvLabel : null}
-              onBackToBoard={() => props.onModeChange({ kind: "board" })}
               onOpenDiff={() => props.onModeChange({ kind: "diff", workerRef: mode.workerRef })}
-              onOpenInMainView={() => props.onOpenMainView(mode.workerRef)}
             />
           ) : coordinatorRef !== null && activeWorkerLinkedLabel !== undefined ? (
             <LinkedThreadPane
@@ -859,6 +1005,7 @@ export function CoordinatorKanbanWall(props: CoordinatorKanbanWallProps) {
                 title: activeCard?.title ?? null,
               })}
               visible
+              hideHeader
               onBackToSubagents={() => props.onModeChange({ kind: "board" })}
               onOpenInMainView={() => props.onOpenMainView(mode.workerRef)}
               onClose={() => props.onModeChange({ kind: "board" })}

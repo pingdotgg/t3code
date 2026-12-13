@@ -30,12 +30,13 @@ import {
   ShieldCheckIcon,
   XIcon,
 } from "lucide-react";
-import { useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useState, type PointerEvent as ReactPointerEvent } from "react";
 
 import { isElectron } from "~/env";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useSidebarProjectGroups } from "~/hooks/useSidebarProjectGroups";
+import { observeResize } from "~/lib/observeResize";
 import type { SideChatParentPanel } from "~/lib/sideChatPane";
 import { cn } from "~/lib/utils";
 import { workspaceAreaProps } from "~/lib/workspaceFocus";
@@ -54,6 +55,7 @@ import {
 import { useEnvironmentProviders, useEnvironments } from "~/state/environments";
 import { useLinkedEnvironments } from "~/state/peerLinks";
 import { useProjectContextSnapshot } from "~/state/projectContext";
+import { usePanelAnimationSettings } from "~/panelAnimations";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { useEnvironmentScope, useEnvironmentsWithScope } from "~/state/session";
 import { threadEnvironment } from "~/state/threads";
@@ -63,6 +65,7 @@ import { buildThreadRouteParams } from "~/threadRoutes";
 import ChatView from "../ChatView";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { RelativeTime } from "../RelativeTime";
+import { RightPanelSheet } from "../RightPanelSheet";
 import {
   WorkspaceBreadcrumb,
   WorkspaceBreadcrumbItem,
@@ -166,10 +169,24 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
   const preferredProviderInstanceId = useCoordinatorHubStore(
     (state) => state.preferredProviderInstanceId,
   );
-  const boardFits = useMediaQuery("md");
+  const mediaMd = useMediaQuery("md");
+  const { durationMs: panelAnimationDurationMs } = usePanelAnimationSettings();
+  const [insetElement, setInsetElement] = useState<HTMLElement | null>(null);
+  const [insetWidth, setInsetWidth] = useState<number | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks SidebarInset width to dock or sheet-collapse the worker board without crushing the chat pane
+  useEffect(() => {
+    if (!insetElement) return;
+    return observeResize(insetElement, () => {
+      const nextWidth = Math.round(insetElement.getBoundingClientRect().width);
+      if (nextWidth > 0) setInsetWidth(nextWidth);
+    });
+  }, [insetElement]);
+
+  const boardFits = insetWidth !== null ? insetWidth >= 700 : mediaMd;
   const boardOpen = useCoordinatorHubStore((state) =>
     projectGroup ? (state.boardOpenByProjectKey[projectGroup.projectKey] ?? true) : true,
   );
+  const boardDocked = boardOpen && boardFits;
   const storedBoardScope = useCoordinatorHubStore((state) =>
     projectGroup ? (state.boardScopeByProjectKey[projectGroup.projectKey] ?? null) : null,
   );
@@ -590,12 +607,14 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
     event.preventDefault();
     const startX = event.clientX;
     const startWidth = boardWidthPx;
+    const maxWidth =
+      insetWidth !== null ? Math.max(300, insetWidth - 360) : Number.POSITIVE_INFINITY;
     const ownerWindow = event.currentTarget.ownerDocument.defaultView ?? window;
     const onMove = (moveEvent: PointerEvent) => {
       const delta = startX - moveEvent.clientX;
       useCoordinatorHubStore
         .getState()
-        .setBoardWidthPx(clampCoordinatorBoardWidth(startWidth + delta));
+        .setBoardWidthPx(Math.min(clampCoordinatorBoardWidth(startWidth + delta), maxWidth));
     };
     const onUp = () => {
       ownerWindow.removeEventListener("pointermove", onMove);
@@ -688,20 +707,27 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
 
   return (
     <SidebarInset
+      ref={setInsetElement}
       {...contentArea}
       role="main"
       data-testid="project-coordinator-hub"
       className="flex h-svh min-h-0 flex-row overflow-hidden overscroll-y-none md:h-dvh"
     >
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
+      <div className="@container/hub-main flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
         <WorkspacePageHeader
           electron={isElectron}
-          reserveNativeControls={isElectron && !boardOpen}
+          reserveNativeControls={isElectron && !boardDocked}
           className="gap-2 bg-background"
         >
           <div className="flex min-w-0 flex-1 items-center gap-2 [-webkit-app-region:no-drag]">
-            <WorkspaceBreadcrumb ariaLabel={gt`Project Coordinator`}>
-              <WorkspaceBreadcrumbItem current={coordinatorThread === null}>
+            <WorkspaceBreadcrumb
+              ariaLabel={gt`Project Coordinator`}
+              className="min-w-0 flex-1 overflow-hidden"
+            >
+              <WorkspaceBreadcrumbItem
+                current={coordinatorThread === null}
+                className="min-w-0 shrink"
+              >
                 <span className="inline-flex min-w-0 items-center gap-2">
                   <ProjectFavicon
                     project={projectGroup}
@@ -709,7 +735,7 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
                     className="size-4 shrink-0"
                   />
                   <WorkspaceBreadcrumbText
-                    className="max-w-44 sm:max-w-60"
+                    className="max-w-28 @min-[36rem]/hub-main:max-w-48 @min-[48rem]/hub-main:max-w-60"
                     dir={textDirection(projectGroup.displayName)}
                   >
                     {projectGroup.displayName}
@@ -726,7 +752,7 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
                         render={
                           <button
                             type="button"
-                            className="inline-flex h-7 max-w-52 cursor-pointer items-center gap-1 rounded-md px-1.5 text-sm font-medium text-foreground outline-none transition-colors hover:bg-accent/70 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:max-w-72"
+                            className="inline-flex h-7 min-w-0 max-w-36 cursor-pointer items-center gap-1 rounded-md px-1.5 text-sm font-medium text-foreground outline-none transition-colors hover:bg-accent/70 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring @min-[36rem]/hub-main:max-w-52 @min-[48rem]/hub-main:max-w-72"
                           />
                         }
                       >
@@ -789,10 +815,6 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
                             <T>Open Coordinator in full thread view</T>
                           </MenuItem>
                         ) : null}
-                        <MenuItem onClick={() => void navigate({ to: "/settings/providers" })}>
-                          <SettingsIcon aria-hidden />
-                          <T>Provider settings</T>
-                        </MenuItem>
                       </MenuPopup>
                     </Menu>
                   </WorkspaceBreadcrumbItem>
@@ -823,9 +845,9 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
               activeCoordinatorIsHardReadOnly ? (
                 <SharedTooltipTrigger
                   render={
-                    <span className="inline-flex h-6 items-center gap-1 rounded-full bg-success/10 px-2 text-2xs font-medium text-success-foreground dark:bg-success/16">
+                    <span className="inline-flex h-6 items-center gap-1 rounded-full bg-success/10 px-1.5 text-2xs font-medium text-success-foreground @min-[46rem]/hub-main:px-2 dark:bg-success/16">
                       <ShieldCheckIcon aria-hidden className="size-3 shrink-0" />
-                      <span className="hidden sm:inline">
+                      <span className="hidden @min-[46rem]/hub-main:inline">
                         <T>Read-only lock</T>
                       </span>
                     </span>
@@ -840,33 +862,18 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
                       render={<Link to="/settings/providers" />}
                       size="xs-pill"
                       variant="warning-outline"
+                      aria-label={gt`Soft mode`}
                     >
                       <ShieldAlertIcon aria-hidden className="size-3" />
-                      <T>Soft mode</T>
+                      <span className="hidden @min-[42rem]/hub-main:inline">
+                        <T>Soft mode</T>
+                      </span>
                     </Button>
                   }
                   label={gt`Switch this Coordinator to a dedicated Antigravity Coordinator or Claude Coordinator instance in Settings → Providers for hard read-only isolation.`}
                   side="bottom"
                 />
               )
-            ) : null}
-
-            {coordinatorThread !== null ? (
-              <SharedTooltipTrigger
-                render={
-                  <Button
-                    size="icon-xs"
-                    variant="ghost-muted"
-                    aria-label={gt`New Coordinator`}
-                    disabled={creatingCoordinator || !canCreate}
-                    onClick={() => void handleCreateCoordinatorThread()}
-                  >
-                    {creatingCoordinator ? <Spinner size="xs" /> : <PlusIcon aria-hidden />}
-                  </Button>
-                }
-                label={gt`Create a fresh Coordinator thread for ${{ project: projectGroup.displayName }}`}
-                side="bottom"
-              />
             ) : null}
 
             <SharedTooltipTrigger
@@ -888,7 +895,7 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
               label={gt`Project settings`}
               side="bottom"
             />
-            {!boardOpen ? (
+            {!boardDocked ? (
               <SharedTooltipTrigger
                 render={
                   <Button
@@ -970,7 +977,7 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
                 routeKind="server"
                 embedded={hubParentPanel}
                 embeddedPanelSheet
-                workerBoardVisible={boardOpen && boardFits && rightPaneMode.kind === "board"}
+                workerBoardVisible={boardDocked && rightPaneMode.kind === "board"}
                 extraBubbledThreads={extraBubbledThreads}
                 onInspectChildThread={handleInspectBubbledThread}
                 embeddedUsage={{ handle: usageHandle, workers: workerModels }}
@@ -1207,10 +1214,10 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
         )}
       </div>
 
-      {boardOpen ? (
+      {boardDocked ? (
         <div
-          className="relative hidden h-full min-h-0 shrink-0 md:flex"
-          style={{ width: `${boardWidthPx}px` }}
+          className="relative flex h-full min-h-0 shrink-0"
+          style={{ width: `min(${boardWidthPx}px, max(300px, calc(100% - 360px)))` }}
         >
           <div
             role="separator"
@@ -1266,6 +1273,54 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
             />
           </div>
         </div>
+      ) : null}
+
+      {!boardFits ? (
+        <RightPanelSheet
+          open={boardOpen}
+          animationDurationMs={panelAnimationDurationMs}
+          onClose={() =>
+            useCoordinatorHubStore.getState().setBoardOpen(projectGroup.projectKey, false)
+          }
+        >
+          <CoordinatorKanbanWall
+            electron={isElectron}
+            inSheet
+            mode={rightPaneMode}
+            scope={effectiveBoardScope}
+            coordinatorRef={coordinatorRef}
+            cards={visibleCards}
+            dispatchedCount={dispatchedCards.length}
+            projectTotalCount={allProjectCards.length}
+            providerEntriesByEnvironment={providerEntriesByEnvironment}
+            ownEnvironmentsById={ownEnvironmentsById}
+            linkedEnvironmentLabels={linkedEnvironmentLabels}
+            operableEnvironmentIds={operableEnvironmentIds}
+            stoppingCardId={stoppingCardId}
+            canOperate={canOperate}
+            parentPanel={hubParentPanel}
+            contextEnvironmentId={targetEnvironmentId}
+            contextProjectId={targetProjectId}
+            environments={libraryEnvironments}
+            projectContextSnapshot={projectContextQuery.data}
+            projectContextPending={projectContextQuery.isPending}
+            projectContextError={projectContextQuery.error}
+            onRefreshProjectContext={projectContextQuery.refresh}
+            onOpenLibraryFile={handleOpenLibraryFile}
+            onOpenLibraryThread={handleOpenLibraryThread}
+            onScopeChange={(scope) =>
+              useCoordinatorHubStore.getState().setBoardScope(projectGroup.projectKey, scope)
+            }
+            onModeChange={setRightPaneMode}
+            onCollapse={() =>
+              useCoordinatorHubStore.getState().setBoardOpen(projectGroup.projectKey, false)
+            }
+            onOpenMainView={openThreadInMainView}
+            onStopWorker={(card) => void handleStopWorker(card)}
+            resolveRemoteCoordinator={resolveRemoteCoordinator}
+            onJumpToRemoteCoordinator={handleJumpToRemoteCoordinator}
+          />
+        </RightPanelSheet>
       ) : null}
     </SidebarInset>
   );

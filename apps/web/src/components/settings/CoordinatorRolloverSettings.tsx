@@ -129,7 +129,7 @@ export function CoordinatorRolloverSettingsSection() {
                   }
                 }}
               >
-                <SelectTrigger size="sm" className="w-full sm:w-44">
+                <SelectTrigger size="sm" className="w-full @min-[32rem]/settings-row:w-44">
                   <SelectValue>
                     {gt`${{ count: Math.round(rollover.softThresholdTokens / 1_000) }}k tokens`}
                   </SelectValue>
@@ -161,7 +161,7 @@ export function CoordinatorRolloverSettingsSection() {
                   }
                 }}
               >
-                <SelectTrigger size="sm" className="w-full sm:w-44">
+                <SelectTrigger size="sm" className="w-full @min-[32rem]/settings-row:w-44">
                   <SelectValue>{`${Math.round(rollover.hardThresholdRatio * 100)}%`}</SelectValue>
                 </SelectTrigger>
                 <SelectPopup align="end" alignItemWithTrigger={false}>
@@ -191,7 +191,7 @@ export function CoordinatorRolloverSettingsSection() {
                   }
                 }}
               >
-                <SelectTrigger size="sm" className="w-full sm:w-44">
+                <SelectTrigger size="sm" className="w-full @min-[32rem]/settings-row:w-44">
                   <SelectValue>{gt`${{ count: rollover.recentTurnsToKeep }} turns`}</SelectValue>
                 </SelectTrigger>
                 <SelectPopup align="end" alignItemWithTrigger={false}>
@@ -225,7 +225,7 @@ export function CoordinatorRolloverSettingsSection() {
                   }
                 }}
               >
-                <SelectTrigger size="sm" className="w-full sm:w-56">
+                <SelectTrigger size="sm" className="w-full @min-[32rem]/settings-row:w-56">
                   <SelectValue>{currentSummaryLabel}</SelectValue>
                 </SelectTrigger>
                 <SelectPopup align="end" alignItemWithTrigger={false}>
@@ -267,7 +267,7 @@ export function CoordinatorRolloverSettingsSection() {
                       }
                     }}
                   >
-                    <SelectTrigger size="sm" className="w-20">
+                    <SelectTrigger size="sm" className="w-20 min-w-20!">
                       <SelectValue>{`${rollover.cacheTtlMinutes.antigravity}m`}</SelectValue>
                     </SelectTrigger>
                     <SelectPopup align="end" alignItemWithTrigger={false}>
@@ -298,7 +298,7 @@ export function CoordinatorRolloverSettingsSection() {
                       }
                     }}
                   >
-                    <SelectTrigger size="sm" className="w-20">
+                    <SelectTrigger size="sm" className="w-20 min-w-20!">
                       <SelectValue>{`${rollover.cacheTtlMinutes.codex}m`}</SelectValue>
                     </SelectTrigger>
                     <SelectPopup align="end" alignItemWithTrigger={false}>

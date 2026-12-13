@@ -12315,11 +12315,16 @@
   "20e2b4683282a856": "Failed / stopped",
   "4cfe7195af3e0489": "This thread is no longer available.",
   "4963c6955bddfb92": "Carregando a thread…",
+  "b725d5af5e6ac805": "Worker",
   "0eaf3a32dce503ee": "Right panel view",
+  "8d2588190c0b7249": "Desks",
+  "809387cca456d3c8": "Library",
+  "5933fca88a9e6e44": "Contexto",
+  "bc8fef4bd7aaf2cc": "Back to Desks",
+  "e8c891a4b24dc2ab": "Stop worker",
   "b2d9fd30399b42c6": "Hide worker board",
   "4a615c9a5b7cc1df": "Select worker",
   "30e92cc0cc8fc480": "Open worker thread in main view",
-  "b725d5af5e6ac805": "Worker",
   "032cd96f6d3583f5": [
     "Dispatched from",
     " ",
@@ -12400,6 +12405,8 @@
   "0d46e146c2d276d6": "Could not update Coordinator session rollover",
   "669431368af5b1c1": "Fresh Coordinator session armed for next message",
   "ddce8af2ba377430": "Cancelled pending fresh session rollover",
+  "39c407268ed8eb0b": "Fresh next",
+  "b04e043fafe2f780": "Fresh session",
   "c76043ba58240045": "Click to cancel: the next message is set to roll over into a fresh Coordinator session.",
   "e3005b0ce8b4e447": "Refresh rolling summary now and switch to a fresh underlying session on your next message (keeps full history and running workers).",
   "7fc14063a0b964e8": "Warm",
@@ -12407,7 +12414,6 @@
   "b1341ca0e5bb7649": "Fresh next",
   "9ded058148b8864c": "Fresh session",
   "51b46e076f407666": ["Stop worker ", ["title"]],
-  "e8c891a4b24dc2ab": "Stop worker",
   "870ab6723c105063": ["Open ", ["title"], " in main view"],
   "58f51a55bf738acd": [
     "Coordinator on ",
@@ -12428,7 +12434,6 @@
   ],
   "e6a26e148e451b3e": "Decision",
   "a90bd1dd783aa9d9": "Convention",
-  "5933fca88a9e6e44": "Contexto",
   "6d9e35f578d63286": "User",
   "22e18a62399d020f": "Coordinator",
   "2202dae6f228fbda": "Project instructions saved",
@@ -12468,11 +12473,12 @@
     },
     " prompt chars"
   ],
-  "7f74ffddfff9c035": [
-    "Updated ",
+  "8d1b5f1831672ff4": [
+    "Updated",
+    " ",
     {
       "i": 1,
-      "v": "rt"
+      "v": "v"
     }
   ],
   "6d49999f19231b80": "Redefinir",
@@ -12560,9 +12566,8 @@
   "6fe83ac412759d8b": [["project"], " Coordinator"],
   "6eb5713247cc96b7": "Project Coordinator",
   "e16d92b0de6985fb": "Running on a dedicated Coordinator provider instance with read-only tool lock.",
+  "2188bd4f2037cc0a": "Soft mode",
   "ac2db4fc1ce30d84": "Switch this Coordinator to a dedicated Antigravity Coordinator or Claude Coordinator instance in Settings → Providers for hard read-only isolation.",
-  "a1621f868ffa92dc": "New Coordinator",
-  "353048dd33294ee6": ["Create a fresh Coordinator thread for ", ["project"]],
   "5a56211e3a6c47a0": "Show worker board",
   "48fd5559566d388a": "Dispensar aviso",
   "d068ef22752d7f3d": "Select provider",
@@ -18415,25 +18420,7 @@
     " para encerrar a sessão lá também."
   ],
   "135dc50eb50cd920": "Não foi possível esquecer o vínculo",
-  "3ea4ec3638cab942": [
-    "Wake command:",
-    " ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    },
-    " ",
-    "(",
-    {
-      "i": 3,
-      "v": "v"
-    },
-    "s)"
-  ],
+  "eb4ece777b4f9d3e": "Wake command:",
   "e51a2c52fc99aa30": "Timeout (seconds)",
   "5895f08d7f085904": "Wait up to this long for the command to finish and the linked environment to answer (5–600s).",
   "4f113bb0bc732b3d": "Clear",

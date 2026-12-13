@@ -582,7 +582,7 @@ function ProjectDetail({
               <Input
                 key={`${group.projectKey}:${group.displayName}`}
                 size="sm"
-                className="w-full sm:w-64"
+                className="w-full @min-[32rem]/settings-row:w-64"
                 aria-label={gt`Project name`}
                 disabled={!canEditGroup}
                 defaultValue={group.displayName}
@@ -622,7 +622,7 @@ function ProjectDetail({
               ) : null
             }
             control={
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center justify-end gap-2">
                 <ProjectFavicon project={group} className="size-6" />
                 <Button
                   size="sm"

@@ -162,7 +162,10 @@ function InstructionsEditor(props: {
           {props.updatedAt !== null ? (
             <span className="tabular-nums">
               <T>
-                Updated <RelativeTime timestamp={props.updatedAt} />
+                Updated{" "}
+                <Var>
+                  <RelativeTime timestamp={props.updatedAt} />
+                </Var>
               </T>
             </span>
           ) : null}
@@ -259,7 +262,7 @@ function MemoryEditorForm(props: {
 
   return (
     <div className="flex flex-col gap-2 rounded-lg border border-border/70 bg-background/80 p-2.5">
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <div className="w-32 shrink-0">
           <Select
             value={category}
@@ -539,7 +542,7 @@ function SharedMemorySection(props: {
                     >
                       {m(MEMORY_CATEGORY_LABELS[entry.category])}
                     </Badge>
-                    <span className="min-w-0 truncate text-xs font-medium text-foreground">
+                    <span className="min-w-0 max-w-full truncate text-xs font-medium text-foreground">
                       {entry.title}
                     </span>
                     {entry.status === "archived" ? (
