@@ -99,6 +99,8 @@ function LayerImage({
       accessible={false}
       source={decoded[scheme]?.[layer.name] ?? sources[scheme][layer.name]}
       contentFit="fill"
+      // Frame 0 scales the art up to the splash; a source decoded at slot size would blur.
+      allowDownscaling={false}
       transition={null}
       onLoadEnd={ready}
       style={[
@@ -116,6 +118,33 @@ function LayerImage({
 }
 
 type Placement = { x: number; y: number; scale: number };
+
+/**
+ * Moves the art from where the iOS launch splash drew frame 0 into its slot. It mounts once the
+ * slot is measured, so its first style is already the splash placement. The scale only shrinks
+ * towards 1: a scale below 1 anywhere above the images makes iOS draw them soft.
+ */
+function SplashLift({
+  from,
+  clock,
+  children,
+}: {
+  from: Placement;
+  clock: SharedValue<number>;
+  children: ReactNode;
+}) {
+  const style = useAnimatedStyle(() => {
+    const lift = splashLift(clock.get());
+    return {
+      transform: [
+        { translateX: from.x * lift },
+        { translateY: from.y * lift },
+        { scale: 1 + (from.scale - 1) * lift },
+      ],
+    };
+  });
+  return <Animated.View style={[{ flex: 1, overflow: "hidden" }, style]}>{children}</Animated.View>;
+}
 
 export function WelcomeIntro({ children }: { children: ReactNode }) {
   const insets = useSafeAreaInsets();
@@ -137,39 +166,23 @@ export function WelcomeIntro({ children }: { children: ReactNode }) {
   const art = useRef<ComponentRef<typeof View>>(null);
   // Where the iOS launch splash drew frame 0: full window width, centred in the window.
   const [fromSplash, setFromSplash] = useState<Placement | null>(null);
-  const lifted = useSharedValue<Placement | null>(null);
-  // The outer view sits on the splash and the inner one lifts it back into its slot, so the
-  // first frame is right before the clock or the UI thread has run.
-  const liftStyle = useAnimatedStyle(() => {
-    const from = lifted.get();
-    if (!from) return { transform: [] };
-    const lift = splashLift(clock.get());
-    return {
-      transform: [
-        { scale: 1 / from.scale },
-        { translateX: -from.x * (1 - lift) },
-        { translateY: -from.y * (1 - lift) },
-        { scale: 1 + (from.scale - 1) * lift },
-      ],
-    };
-  });
   const contentStyle = useAnimatedStyle(() => ({ opacity: contentOpacity(clock.get()) }));
   const splashHidden = useLaunchSplashHidden();
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Measure the slot before the first paint so Welcome's first frame sits exactly on the launch splash.
   useLayoutEffect(() => {
-    if (reduced || fromSplash) return;
+    // Insets can change while the modal presents (iPhone Duo moves its status bar), which resizes
+    // the slot; the splash does not move, so measure again until the lift starts.
+    if (reduced || width <= 0 || clock.get() > 0) return;
     art.current?.measureInWindow((x, y, w, h) => {
       if (w <= 0) return;
-      const from = {
+      setFromSplash({
         x: window.width / 2 - (x + w / 2),
         y: window.height / 2 - (y + h / 2),
         scale: window.width / w,
-      };
-      lifted.set(from);
-      setFromSplash(from);
+      });
     });
-  }, [fromSplash, lifted, reduced, window.height, window.width]);
+  }, [clock, reduced, width, window.height, window.width]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Start the native clock once frame 0 is drawn and the splash is gone; the timer keeps missing artwork from holding sign-in.
   useEffect(() => {
@@ -186,34 +199,32 @@ export function WelcomeIntro({ children }: { children: ReactNode }) {
     if (--waiting.current === 0) setReady(true);
   }
 
-  const place = fromSplash
-    ? [{ translateX: fromSplash.x }, { translateY: fromSplash.y }, { scale: fromSplash.scale }]
-    : [];
+  const artLayers = layers.map((layer) => (
+    <LayerImage
+      key={"index" in layer ? `${layer.name}-${layer.index}` : layer.name}
+      layer={layer}
+      scheme={colorScheme}
+      clock={clock}
+      unit={width / 640}
+      ready={onLayerLoaded}
+    />
+  ));
   return (
     <>
-      <View
-        ref={art}
-        pointerEvents="none"
-        style={{
-          width,
-          height: (width * 380) / 640,
-          // Drawing before frame 0 is placed would show the art in its slot, then jump.
-          opacity: fromSplash || reduced ? 1 : 0,
-          transform: place,
-        }}
-      >
-        <Animated.View style={[{ flex: 1, overflow: "hidden" }, liftStyle]}>
-          {layers.map((layer) => (
-            <LayerImage
-              key={"index" in layer ? `${layer.name}-${layer.index}` : layer.name}
-              layer={layer}
-              scheme={colorScheme}
-              clock={clock}
-              unit={width / 640}
-              ready={onLayerLoaded}
-            />
-          ))}
-        </Animated.View>
+      {/* Measured untransformed: measureInWindow reports transformed bounds. */}
+      <View ref={art} pointerEvents="none" style={{ width, height: (width * 380) / 640 }}>
+        {reduced ? (
+          <View style={{ flex: 1, overflow: "hidden" }}>{artLayers}</View>
+        ) : fromSplash ? (
+          // A new placement remounts the lift so its first style is that placement.
+          <SplashLift
+            key={`${fromSplash.x}:${fromSplash.y}:${fromSplash.scale}`}
+            from={fromSplash}
+            clock={clock}
+          >
+            {artLayers}
+          </SplashLift>
+        ) : null}
       </View>
       <Animated.View className="mt-4 w-full max-w-[432px] items-center px-6" style={contentStyle}>
         {children}
