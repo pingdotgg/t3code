@@ -51,6 +51,16 @@ function isThemeIdTaken(themeId: string): boolean {
   return getCustomThemes().some((existing) => existing.id === themeId);
 }
 
+// Ids are derived from names, and older releases derived some differently, so match an id-less import by label too.
+function withInstalledThemeId(theme: ThemeDefinition): ThemeDefinition {
+  if (theme.id !== themeIdFromName(theme.label)) return theme;
+  const label = theme.label.trim().normalize("NFC").toLowerCase();
+  const installed = getCustomThemes().find(
+    (existing) => existing.label.trim().normalize("NFC").toLowerCase() === label,
+  );
+  return installed ? { ...theme, id: installed.id } : theme;
+}
+
 function escapeJsonHtml(value: string): string {
   return value.replace(
     /[&<>"']/g,
@@ -301,7 +311,8 @@ function ThemeImportBody({
     if (!isCurrentRequest(requestId)) return;
     const installed: ThemeDefinition[] = [];
     const conflicting: ThemeDefinition[] = [];
-    for (const theme of pairVsCodeThemes(resolveThemeLabelCollisions(parsed))) {
+    for (const parsedTheme of pairVsCodeThemes(resolveThemeLabelCollisions(parsed))) {
+      const theme = withInstalledThemeId(parsedTheme);
       if (isThemeIdTaken(theme.id)) {
         conflicting.push(theme);
         continue;
@@ -429,7 +440,7 @@ function ThemeImportBody({
       return;
     }
     try {
-      const theme = parseThemeImport(json);
+      const theme = withInstalledThemeId(parseThemeImport(json));
       if (isThemeIdTaken(theme.id)) {
         setError(null);
         setConflictFileName(fileName);
