@@ -44,7 +44,7 @@ export function CloseToTraySetting() {
   return (
     <SettingsRow
       {...searchableSetting("close-to-tray")}
-      description={gt`Closing the window hides T3 Code to the system tray and keeps agents running. Quit from the tray menu.`}
+      description={gt`When the desktop supports it, closing the window hides T3 Code to the system tray and keeps agents running. Without a tray, close still quits the app. Quit from the tray menu.`}
       control={
         <Switch
           checked={enabled === true}
