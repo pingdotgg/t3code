@@ -627,7 +627,9 @@ function RightPanelEmptyState(props: {
                           key={profile.id}
                           onClick={() => props.onAddBrowserInProfile(profile.id)}
                         >
-                          <span className="min-w-0 truncate">{profile.name}</span>
+                          <span className="min-w-0 truncate" dir={textDirection(profile.name)}>
+                            {profile.name}
+                          </span>
                         </MenuItem>
                       ))}
                     </MenuPopup>
@@ -1894,7 +1896,12 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                                   key={profile.id}
                                   onClick={() => props.onAddBrowserInProfile(profile.id)}
                                 >
-                                  <span className="min-w-0 truncate">{profile.name}</span>
+                                  <span
+                                    className="min-w-0 truncate"
+                                    dir={textDirection(profile.name)}
+                                  >
+                                    {profile.name}
+                                  </span>
                                 </MenuItem>
                               ))}
                             </MenuSubPopup>
