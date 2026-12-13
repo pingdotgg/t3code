@@ -105,21 +105,33 @@ final class PlainReadingTextView: UITextView {
 }
 
 extension UITextView {
+    // At the end of a swipe TextKit can still have the previous page laid out.
+    // A hit test then returns the end of the document, many screens away.
+    var topReadingPosition: (position: UITextPosition, distance: CGFloat)? {
+        layoutIfNeeded()
+        let top = bounds.minY + adjustedContentInset.top
+        guard let start = closestPosition(to: CGPoint(x: textContainerInset.left, y: top)) else { return nil }
+        let rect = caretRect(for: start)
+        let distance = rect.minY - top
+        guard abs(distance) <= max(bounds.height, rect.height + textContainerInset.top) else { return nil }
+        return (start, distance)
+    }
+
     // Anchor to a character so lines above the viewport can wrap without moving the reader.
     func preservingReadingPosition(replacingWith replacement: String? = nil, _ update: () -> Void) {
         guard hasText else {
             update()
             return
         }
+        let start = contentOffset.y + adjustedContentInset.top > 0 ? topReadingPosition : nil
         let top = contentOffset.y + adjustedContentInset.top
-        let start = top > 0 ? closestPosition(to: CGPoint(x: textContainerInset.left, y: top)) : nil
         func relocated(_ range: NSRange) -> NSRange {
             guard let replacement, range.location != NSNotFound else { return range }
             return Self.relocate(range, from: textStorage.mutableString, to: replacement as NSString)
         }
         let anchor = start.map {
-            let range = NSRange(location: offset(from: beginningOfDocument, to: $0), length: 0)
-            return (character: relocated(range).location, distance: caretRect(for: $0).minY - top)
+            let range = NSRange(location: offset(from: beginningOfDocument, to: $0.position), length: 0)
+            return (character: relocated(range).location, distance: $0.distance)
         }
         let selection = relocated(selectedRange)
         update()

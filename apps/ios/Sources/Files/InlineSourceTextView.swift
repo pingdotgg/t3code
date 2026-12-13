@@ -241,10 +241,9 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
     var sourcePosition: SourcePosition? {
         guard bounds.width > 0, bounds.height > 0, selectedRange.location != NSNotFound else { return nil }
         if let reading, reading.selection == selectedRange { return reading }
-        let top = bounds.minY + adjustedContentInset.top
-        guard let first = closestPosition(to: CGPoint(x: textContainerInset.left, y: top)) else { return nil }
+        guard let (first, distance) = topReadingPosition else { return nil }
         return SourcePosition(selection: selectedRange, anchor: offset(from: beginningOfDocument, to: first),
-                              distance: caretRect(for: first).minY - top,
+                              distance: distance,
                               showsCaret: selectedRange.length == 0 ? editingTarget.map {
                                   followedSelection?.range == selectedRange || readingPage.intersects($0)
                               } : nil,
@@ -270,7 +269,11 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
         // A nonempty selection has no insertion caret. Keep the saved top line
         // while the keyboard and syntax layout catch up with the restored text.
         if saved.showsCaret == true { revealSelectionOnLayout() }
-        else { reading = saved }
+        else if abs(saved.distance) > bounds.height {
+            // Older bookmarks can point far outside the page. Keep the passage
+            // we recovered, so the next width change follows a visible line.
+            rememberReadingPosition()
+        } else { reading = saved }
     }
 
     private func lineStart(_ number: Int) -> Int {

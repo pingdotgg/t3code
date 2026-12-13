@@ -72,10 +72,9 @@ final class ToolOutputTextView: AccessibleTextView, FindText {
 
     private var readingTarget: Target? {
         if let target { return target }
-        let top = bounds.minY + adjustedContentInset.top
-        guard top > 0, let start = closestPosition(to: CGPoint(x: textContainerInset.left, y: top)),
+        guard bounds.minY + adjustedContentInset.top > 0, let (start, distance) = topReadingPosition,
               let range = textRange(from: start, to: start) else { return nil }
-        return (range, caretRect(for: start).minY - top)
+        return (range, distance)
     }
 
     var readingPlace: Place? {
@@ -180,6 +179,12 @@ final class ToolOutputTextView: AccessibleTextView, FindText {
         let y = target.distance.map { rect.minY - $0 } ?? (rect.midY - page.height / 2)
         let next = max(top, min(y + top, bottom))
         if abs(next - contentOffset.y) > 0.5 { contentOffset.y = next }
+        if let distance = target.distance, abs(distance) > page.height {
+            // A previous release could save the end of the document as the
+            // top row. Anchor the recovered page before rewrapping it again.
+            self.target = nil
+            self.target = readingTarget
+        }
     }
 
     // After a fold, TextKit can assign the match the same rectangle as an
