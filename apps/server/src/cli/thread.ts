@@ -1164,9 +1164,15 @@ const threadSendCommand = Command.make("send", {
   outputSchema: outputSchemaFlag,
   wait: waitFlag,
   json: jsonFlag,
+  mode: Flag.Literals("mode", ["queue", "auto", "steer", "restart"]).pipe(
+    Flag.withDescription(
+      "queue (default) runs it after the running turn; steer adds it to that turn; restart stops that turn and starts over with it; auto steers a running turn or starts one.",
+    ),
+    Flag.withDefault("queue"),
+  ),
 }).pipe(
   Command.withDescription(
-    "Send a message to a thread. A busy thread gets it as its next turn; nothing is interrupted. A thread waiting on a question gets it as the answer.",
+    "Send a message to a thread. A busy thread gets it as its next turn unless --mode says otherwise. A thread waiting on a question gets it as the answer.",
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
@@ -1197,7 +1203,7 @@ const threadSendCommand = Command.make("send", {
           }
           const sent = yield* tools.call(
             "t3_thread_send",
-            { threadId, message, mode: "queue", ...output },
+            { threadId, message, mode: flags.mode, ...output },
             OrchestratorMcpThreadSendResult,
           );
           if (flags.wait) {
@@ -1210,7 +1216,14 @@ const threadSendCommand = Command.make("send", {
           }
           yield* flags.json
             ? printJson(sent)
-            : Console.log(sent.delivery === "queued" ? "Queued." : "Sent.");
+            : Console.log(
+                {
+                  started: "Sent.",
+                  queued: "Queued.",
+                  steered: "Steered.",
+                  restarted: "Restarted.",
+                }[sent.delivery],
+              );
         }),
       );
     }).pipe(reportThreadErrors),
