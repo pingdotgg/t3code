@@ -11774,12 +11774,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const parentRun = parentProjection.runs.find(
       (candidate) => candidate.id === command.parentRunId,
     );
-    // A follow-up to a finished task there binds as one to a child here does.
+    // The first run may still be waiting on a card when a new send starts there.
     const followsUp = parentProjection.subagents.some(
       (task) =>
-        task.result !== null &&
         task.remoteChild?.environmentId === command.remoteChild.environmentId &&
-        task.remoteChild.threadId === command.remoteChild.threadId,
+        task.remoteChild.threadId === command.remoteChild.threadId &&
+        task.remoteChild.runId !== command.remoteChild.runId,
     );
     if (
       parentRun === undefined ||
@@ -19290,6 +19290,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             }
             const dispatch = yield* dispatchWithReceiptEffect(target);
             return { run, dispatch };
+          }
+          // A stop may have committed before the peer lost its reply. Only that stop's
+          // receipt proves it interrupted this run rather than racing a real result.
+          const receipt = yield* commandReceipts
+            .getByCommandId(command.commandId)
+            .pipe(mapDispatchError(command));
+          if (Option.isSome(receipt) && receipt.value.status === "accepted") {
+            const dispatch = yield* replayCommandReceipt(target, receipt.value);
+            if (dispatch.storedEvents.some(({ event }) => event.runId === run.id))
+              return { run, dispatch };
           }
           const continuation = yield* getRestartContinuation(run).pipe(mapDispatchError(command));
           // The failure reactor may not have acquired this lock to queue its retry yet.

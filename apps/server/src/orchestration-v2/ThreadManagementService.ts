@@ -1381,7 +1381,12 @@ const make = Effect.gen(function* () {
           : card
             ? "user_only_input"
             : null;
-        const answering = (runtime ? active : card) ?? active ?? current.run;
+        // Answering a card can queue its notification behind another task.
+        const answering =
+          (runtime ? active : card) ??
+          active ??
+          work?.records.runs.find((run) => run.status === "queued" && !run.queueHeld) ??
+          current.run;
         if (linkedTaskProgress(answering.id, pendingRequest) !== input.whileProgress) {
           return {
             ...current,

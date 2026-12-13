@@ -2400,7 +2400,7 @@ it.effect("stopping the parent stops follow-up work on a task there that has its
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
-it.effect("a follow-up sent after the parent's own run ended is still a task", () =>
+it.effect("a follow-up after the parent exits can run alongside a link request", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const thread = yield* makeBoxThread;
@@ -2414,10 +2414,13 @@ it.effect("a follow-up sent after the parent's own run ended is still a task", (
       yield* linkTo(a.links, b, "full-access");
       yield* seedParent(a);
       const delegated = yield* delegateToBox(a);
-      yield* Ref.set(thread.reply, "All green.");
-      yield* Ref.set(thread.status, "completed");
-      yield* Deferred.succeed(thread.finished, undefined);
-      yield* taskResult(a, delegated.taskId);
+      yield* a.threads.dispatch({
+        type: "delegated_task.remote.start",
+        commandId: CommandId.make("command:waiting-for-link"),
+        parentThreadId,
+        taskId: delegated.taskId,
+        pendingRequest: "user_only_input",
+      });
 
       // The parent's turn ends, while a background agent of its own still holds its credential.
       const now = yield* DateTime.now;
@@ -2460,6 +2463,7 @@ it.effect("a follow-up sent after the parent's own run ended is still a task", (
       expect(sent.isError, JSON.stringify(sent.content)).toBe(false);
       const followUp = sent.structuredContent as { taskId?: NodeId };
       expect(followUp.taskId, JSON.stringify(followUp)).toBeDefined();
+      expect(followUp.taskId).not.toBe(delegated.taskId);
       const tasks = (yield* a.orchestrator.getThreadProjection(parentThreadId)).subagents;
       expect(tasks.find((task) => task.id === followUp.taskId)).toMatchObject({
         runId: parentRunId,

@@ -107,9 +107,8 @@ export class RemoteDelegation extends Context.Service<
       },
     ) => Effect.Effect<{ readonly taskId: NodeId }, OrchestratorMcpFailure>;
     /**
-     * A `t3_thread_send` there that started or queued a run on the thread of
-     * one of this thread's tasks that has its result: like a follow-up to a
-     * finished child here, that run is a new task, whose id the send returns.
+     * A send that starts or queues another run on a delegated thread gets its own
+     * task, even while the previous run still waits on a user-only card.
      * Any other send is returned as it came.
      */
     readonly followUp: (
@@ -119,10 +118,8 @@ export class RemoteDelegation extends Context.Service<
       sent: OrchestratorMcpThreadSendResult,
     ) => Effect.Effect<OrchestratorMcpThreadSendResult, OrchestratorMcpFailure>;
     /**
-     * Stops the task's thread there, then completes it here as cancelled. A task that already
-     * has its result keeps it; its thread there is still stopped, as cancelling a local task
-     * stops follow-up work on its child. The same `clientRequestId` for the task again is the
-     * same cancel: it stops nothing more, and needs the other machine only until it answered.
+     * Cancels this task, preserving any earlier result and any later independent run.
+     * Repeating the same `clientRequestId` stops nothing more.
      */
     readonly cancel: (
       scope: ThreadScope,
@@ -501,12 +498,14 @@ const make = Effect.gen(function* () {
       const isThere = (task: OrchestrationV2Subagent) =>
         task.remoteChild?.environmentId === environmentId &&
         task.remoteChild.threadId === sent.threadId;
-      const finished = parent?.subagents.find((task) => isThere(task) && task.result !== null);
+      const original = parent?.subagents.find(
+        (task) => isThere(task) && task.remoteChild?.runId !== sent.runId,
+      );
       // Bound as a follow-up here is: a background caller's foreground run may have ended.
       const parentRun = parent === undefined ? null : followUpOwnerRun(parent.runs);
       if (
-        finished?.remoteChild === undefined ||
-        finished.model === null ||
+        original?.remoteChild === undefined ||
+        original.model === null ||
         parentRun === null ||
         parentRun.rootNodeId === null
       )
@@ -523,13 +522,13 @@ const make = Effect.gen(function* () {
           parentRunId: parentRun.id,
           parentNodeId: parentRun.rootNodeId,
           task: request.message,
-          ...(finished.title === null ? {} : { title: finished.title }),
-          driver: finished.driver,
-          modelSelection: { instanceId: finished.providerInstanceId, model: finished.model },
+          ...(original.title === null ? {} : { title: original.title }),
+          driver: original.driver,
+          modelSelection: { instanceId: original.providerInstanceId, model: original.model },
           remoteChild: {
             environmentId,
             threadId: sent.threadId,
-            label: finished.remoteChild.label,
+            label: original.remoteChild.label,
             runId: sent.runId,
           },
           completionWake: "always",
@@ -720,14 +719,14 @@ const make = Effect.gen(function* () {
       .pipe(Effect.map(({ status }) => (status === "interrupt_requested" ? undefined : status)));
 
   /**
-   * Whether a stop of the task there names `runId` alone. A follow-up whose run there is still
-   * queued shares the thread with other runs, so only that run is cancelled, as is one too old
-   * to be listed that is not the thread's active run; anything else is stopped as `stopThere` does.
+   * After a disconnect, even a recent run may have finished and given way to a user turn.
+   * Only parent Stop can cover that later work. A named interrupt follows restarts there.
    */
   const stopsRunAlone = (
     scope: ThreadScope,
     remote: OrchestrationV2RemoteTaskChild,
     runId: RunId,
+    action: "cancel" | "parent-stop",
   ) =>
     forwarding
       .readThread(scope, remote.environmentId, {
@@ -740,7 +739,7 @@ const make = Effect.gen(function* () {
           (read) =>
             read.recentRuns.find((run) => run.runId === runId)?.status === "queued" ||
             (read.thread.activeRunId !== runId &&
-              !read.recentRuns.some((run) => run.runId === runId)),
+              (action === "cancel" || !read.recentRuns.some((run) => run.runId === runId))),
         ),
       );
 
@@ -792,6 +791,20 @@ const make = Effect.gen(function* () {
         ),
       );
 
+  // An offline cancel can claim a warning before the peer confirms. Withdraw it only
+  // after confirmation. Use a fresh command so a refused withdrawal can be retried.
+  const disposeDelivery = (task: OrchestrationV2Subagent) =>
+    random.uuidV4().pipe(
+      Effect.flatMap((attempt) =>
+        threads.dispatch({
+          type: "delegated_task.completion-delivery.dispose",
+          commandId: CommandId.make(`command:remote-task-cancel-delivery:${task.id}:${attempt}`),
+          parentThreadId: task.threadId,
+          taskId: task.id,
+        }),
+      ),
+    );
+
   const stopTaskThere = Effect.fn("RemoteDelegation.stopTaskThere")(function* (
     scope: ThreadScope,
     taskId: NodeId,
@@ -806,13 +819,18 @@ const make = Effect.gen(function* () {
       return yield* stopRunThere(scope, remote, runId);
     }
     const stopped = cancelKey === undefined ? undefined : cancelNote(parentId, key, "stopped");
-    if (stopped && (yield* stopped.kept)) return;
+    if (stopped && (yield* stopped.kept)) return true;
     const run = cancelKey === undefined ? undefined : cancelNote(parentId, key, "run");
     if (
       runId !== undefined &&
       (remote.stopScope === "run" ||
         (run && (remote.answeringRunId !== undefined || (yield* run.kept))) ||
-        (yield* stopsRunAlone(scope, remote, runId)) ||
+        (yield* stopsRunAlone(
+          scope,
+          remote,
+          runId,
+          cancelKey === undefined ? "parent-stop" : "cancel",
+        )) ||
         (run && (yield* hasLiveSibling(parentId, taskId, remote))))
     ) {
       if (run) yield* run.keep;
@@ -821,7 +839,10 @@ const make = Effect.gen(function* () {
     } else {
       yield* stopThere(scope, remote, key);
     }
-    if (stopped) yield* stopped.keep;
+    if (stopped) {
+      yield* stopped.keep;
+      return true;
+    }
   });
 
   /**
@@ -1018,7 +1039,7 @@ const make = Effect.gen(function* () {
         ((task.status === "cancelled" || task.status === "interrupted") &&
           remote.stoppedThere !== true)
       ) {
-        yield* stopTaskThere(scope, taskId, remote).pipe(
+        const confirmed = yield* stopTaskThere(scope, taskId, remote).pipe(
           // Its thread there now runs above what this side may touch, say
           // because the parent here was lowered since; no retry changes that.
           Effect.catchTags({
@@ -1031,6 +1052,13 @@ const make = Effect.gen(function* () {
                 : Effect.fail(error),
           }),
         );
+        if (
+          confirmed === true &&
+          task.status === "cancelled" &&
+          task.completionDelivery?.state !== "disposed"
+        ) {
+          yield* disposeDelivery(task);
+        }
         yield* complete(parentThreadId, taskId, terminalStatus(task.status), task.result, {
           stoppedThere: "stopped",
           stopCount: remote.stopCount,
@@ -1247,8 +1275,7 @@ const make = Effect.gen(function* () {
       const runId = remote.runId;
       const there = followScope(scope.thread, remote);
       // One request is one caller's key for one task: tasks that share a thread there are
-      // cancelled apart. A later cancel stops what started there since; a retry of this one,
-      // nothing new. Hashed, so no task id or key is too long to name a stop there.
+      // cancelled apart. Hashed, so no task id or key is too long to name a stop there.
       const key = yield* digest
         .digest(
           Digest.sha256,
@@ -1260,20 +1287,6 @@ const make = Effect.gen(function* () {
           Effect.map((hash) => `cancel:${Hex.encode(hash)}`),
           Effect.orDie,
         );
-      // A result recorded before the cancel may have claimed a wake. Once the stop reached the
-      // thread there the caller knows the task is over, so that wake is withdrawn, as cancelling
-      // a finished task here does. Each attempt is its own command, as `complete`'s is, so a
-      // refused one never answers the retry.
-      const disposeDelivery = random.uuidV4().pipe(
-        Effect.flatMap((attempt) =>
-          threads.dispatch({
-            type: "delegated_task.completion-delivery.dispose",
-            commandId: CommandId.make(`command:remote-task-cancel-delivery:${task.id}:${attempt}`),
-            parentThreadId: task.threadId,
-            taskId: task.id,
-          }),
-        ),
-      );
       // A cancel that cannot be recorded here fails. The cause goes to the log, and the caller
       // retries: the same clientRequestId stops nothing again there.
       const recorded = <A, E>(record: Effect.Effect<A, E>) =>
@@ -1315,12 +1328,34 @@ const make = Effect.gen(function* () {
           (yield* recorded(hasLiveSibling(task.threadId, task.id, remote)));
         if (runAlone && notes !== undefined) yield* recorded(notes.run.keep);
       }
-      // How the run had already ended there, when the stop named it alone and found nothing to
-      // stop. A stop of the thread is recorded there whatever it finds, so it has no such answer.
-      const stopRequest = (alone: boolean) =>
-        alone && runId !== undefined
-          ? stopRunThere(there, remote, runId, key, reason)
-          : stopThere(there, remote, key, reason).pipe(Effect.as(undefined));
+      // A named run that ended before this cancel keeps its result and wake. A thread
+      // stop is always recorded there, even if there was no active run.
+      const stopRequest = Effect.gen(function* () {
+        if (!runAlone && runId !== undefined) {
+          if (
+            (yield* stopsRunAlone(there, remote, runId, "cancel").pipe(
+              // A task still pending here was last seen queued there behind other runs,
+              // so with no status read it still names its run alone.
+              Effect.catchIf(
+                () => task.status === "pending",
+                () => Effect.succeed(true),
+              ),
+            )) ||
+            // A sibling may have been recorded during the peer read.
+            (yield* hasLiveSibling(task.threadId, task.id, remote))
+          ) {
+            // Kept before the stop is sent, so no repeat can find it sent and unkept.
+            if (notes !== undefined) yield* notes.run.keep;
+            runAlone = true;
+          } else if (notes !== undefined) {
+            // Another send of this request may have named the run and ended it since.
+            runAlone = yield* notes.run.kept;
+          }
+        }
+        return runAlone && runId !== undefined
+          ? yield* stopRunThere(there, remote, runId, key, reason)
+          : yield* stopThere(there, remote, key, reason).pipe(Effect.as(undefined));
+      });
       const keepStopped = reached || notes === undefined ? Effect.void : notes.stopped.keep;
       if (task.result !== null) {
         const delivery = task.completionDelivery?.state;
@@ -1335,7 +1370,7 @@ const make = Effect.gen(function* () {
             (task.status !== "cancelled" && task.status !== "interrupted"));
         const stopped =
           reached ||
-          (yield* stopRequest(runAlone).pipe(
+          (yield* stopRequest.pipe(
             // A run found already ended was not ended by this stop, so its result keeps its wake.
             Effect.map((ended) => ended === undefined),
             Effect.catchCause((cause) =>
@@ -1364,7 +1399,7 @@ const make = Effect.gen(function* () {
                     }),
               ),
               Effect.andThen(
-                task.completionDelivery?.state === "disposed" ? Effect.void : disposeDelivery,
+                task.completionDelivery?.state === "disposed" ? Effect.void : disposeDelivery(task),
               ),
             ),
           );
@@ -1388,28 +1423,7 @@ const make = Effect.gen(function* () {
             ? { ended: undefined, unstopped: undefined }
             : yield* recorded(
                 Effect.gen(function* () {
-                  if (!runAlone && runId !== undefined) {
-                    if (
-                      (yield* stopsRunAlone(there, remote, runId).pipe(
-                        // A task still pending here was last seen queued there behind other runs,
-                        // so with no status read it still names its run alone.
-                        Effect.catchIf(
-                          () => task.status === "pending",
-                          () => Effect.succeed(true),
-                        ),
-                      )) ||
-                      // A sibling may have been recorded during the peer read.
-                      (yield* hasLiveSibling(task.threadId, task.id, remote))
-                    ) {
-                      // Kept before the stop is sent, so no repeat can find it sent and unkept.
-                      if (notes !== undefined) yield* notes.run.keep;
-                      runAlone = true;
-                    } else if (notes !== undefined) {
-                      // Another send of this request may have named the run and ended it since.
-                      runAlone = yield* notes.run.kept;
-                    }
-                  }
-                  const ended = yield* stopRequest(runAlone);
+                  const ended = yield* stopRequest;
                   if (ended === undefined) yield* keepStopped;
                   return { ended, unstopped: undefined };
                 }).pipe(
@@ -1432,7 +1446,7 @@ const make = Effect.gen(function* () {
                 message: "Unable to check the run answering this task. Retry the cancellation.",
               });
             }
-            if (!answer?.active) {
+            if (!answer?.active && answer?.status !== "queued") {
               return {
                 taskId: task.id,
                 status: terminalStatus(ended),
@@ -1464,7 +1478,7 @@ const make = Effect.gen(function* () {
                 Effect.flatMap((read) =>
                   read.task?.completionDelivery?.state === "disposed"
                     ? Effect.void
-                    : disposeDelivery,
+                    : disposeDelivery(task),
                 ),
               ),
             );
