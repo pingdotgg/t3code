@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import { upgradeLegacyContextMessage } from "./composerContextLegacy.ts";
+import { isUserAuthoredReviewComment } from "./reviewCommentFormat.ts";
 
 describe("upgradeLegacyContextMessage", () => {
   it("binds U+FFFC placeholders to trailing terminal entries in order", () => {
@@ -252,5 +253,36 @@ describe("upgradeLegacyContextMessage", () => {
       "legacy_preview-annotation_1",
       "legacy_review-comment_1",
     ]);
+  });
+});
+
+describe("isUserAuthoredReviewComment", () => {
+  it("distinguishes PR selections and reidentified selections from generated context and findings", () => {
+    const selection = {
+      id: "review-comment_pull-request-selection-apps-demo-src-1234567890abcdef",
+      sectionId: "pull-request:42",
+      diff: "@@ -7,1 +7,1 @@\n-const retryLimit = 2;\n+const retryLimit = 4;",
+    };
+    expect(isUserAuthoredReviewComment(selection)).toBe(true);
+    expect(
+      isUserAuthoredReviewComment({
+        ...selection,
+        id: "550e8400-e29b-41d4-a716-446655440000",
+      }),
+    ).toBe(true);
+    expect(
+      isUserAuthoredReviewComment({
+        ...selection,
+        contextId: "550e8400-e29b-41d4-a716-446655440001",
+        pullRequest: { number: 42 },
+      }),
+    ).toBe(false);
+    for (const id of [
+      "pull-request-finding:PRRT_123",
+      "review-comment_pull-request-finding-PRRT_123-1234567890abcdef",
+    ]) {
+      expect(isUserAuthoredReviewComment({ ...selection, id, diff: "" })).toBe(false);
+      expect(isUserAuthoredReviewComment({ ...selection, id })).toBe(false);
+    }
   });
 });

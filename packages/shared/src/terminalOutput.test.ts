@@ -2,7 +2,10 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   appendTerminalOutput,
+  appendTerminalOutputScreen,
   EMPTY_TERMINAL_OUTPUT,
+  EMPTY_TERMINAL_OUTPUT_SCREEN,
+  formatTerminalOutput,
   normalizeTerminalOutput,
   TERMINAL_PALETTES,
   terminalOutputCollapseRedraws,
@@ -47,6 +50,11 @@ describe("appendTerminalOutput", () => {
     const state = feed(["one\r", "\ntwo\r\n"]);
     expect(state.text).toBe("one\ntwo\n");
     expect(state.pending).toBe("");
+  });
+
+  it("moves to the next line on vertical tab and form feed, also inside a CSI", () => {
+    expect(feed(["one\u000btwo\u000cthree"]).text).toBe("one\ntwo\nthree");
+    expect(feed(["a\u001b[3\u000c1mb"]).text).toBe("a\n\u001b[0;31mb\u001b[0m");
   });
 
   it("holds an escape sequence split across chunks until it finishes", () => {
@@ -173,6 +181,23 @@ describe("terminalOutputResumeText with a saved cursor or trimmed output", () =>
       120,
     );
     expect(viewer.text).toBe(appendTerminalOutput(source, " edited", 120).text);
+  });
+});
+
+describe("appendTerminalOutputScreen and formatTerminalOutput", () => {
+  it("tracks truncation eagerly across color escapes and later clears, matching eager appends", () => {
+    const chunks = ["\u001b[31m12345\u001b[0m", "\u001b[2J\u001b[Hok"];
+    const eager = feed(chunks, 10);
+    const lazy = chunks.reduce(
+      (state, chunk) => appendTerminalOutputScreen(state, chunk, 10),
+      EMPTY_TERMINAL_OUTPUT_SCREEN,
+    );
+    expect(lazy.truncated).toBe(true);
+    expect(formatTerminalOutput(lazy, 10)).toEqual({
+      text: eager.text,
+      truncated: eager.truncated,
+    });
+    expect(terminalOutputResumeText(lazy)).toBe(terminalOutputResumeText(eager));
   });
 });
 

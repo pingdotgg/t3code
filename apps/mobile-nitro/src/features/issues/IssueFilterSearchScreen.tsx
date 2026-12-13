@@ -1,5 +1,6 @@
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import { unofferedIssueFilters } from "@t3tools/client-runtime/issue-list";
+import { foldSearchText } from "@t3tools/shared/path";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
@@ -17,7 +18,8 @@ import { issueListFiltersAtom } from "./issueListFilters.ts";
 import { LabelDot } from "./IssuePickerScreens.tsx";
 
 const matches = (needle: string, ...fields: ReadonlyArray<string | null | undefined>) =>
-  needle.length === 0 || fields.some((field) => field?.toLowerCase().includes(needle));
+  needle.length === 0 ||
+  fields.some((field) => field != null && foldSearchText(field).includes(needle));
 
 /** apps/mobile's IssueFilterSearchScreen: every listed scope's labels or people, for the list filter. */
 export function IssueFilterSearchScreen() {
@@ -28,7 +30,7 @@ export function IssueFilterSearchScreen() {
   const known = useAtomValue(mergedIssueCandidates.atom(scopes));
   const [filters, setFilters] = useAtom(issueListFiltersAtom);
   const [query, setQuery] = useState("");
-  const needle = query.trim().toLowerCase();
+  const needle = foldSearchText(query.trim());
   const labels = kind === "labels";
   const unoffered = unofferedIssueFilters(filters, known);
   const candidates = labels

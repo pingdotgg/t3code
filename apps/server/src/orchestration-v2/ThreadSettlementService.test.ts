@@ -43,6 +43,7 @@ import { TestClock } from "effect/testing";
 import * as GitManager from "../git/GitManager.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
+import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ServerActivation from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -469,6 +470,7 @@ interface HarnessOptions {
   readonly settings?: ContractServerSettings;
   readonly branchPullRequest?: GitManager.GitManager["Service"]["branchPullRequest"];
   readonly pullRequestSummary?: PullRequestService.PullRequestService["Service"]["summary"];
+  readonly resolveRepositoryIdentity?: RepositoryIdentityResolver.RepositoryIdentityResolver["Service"]["resolve"];
   readonly existingWorktreePaths?: ReadonlyArray<string>;
   readonly unreadablePaths?: ReadonlyArray<string>;
   readonly onExists?: (path: string) => Effect.Effect<void>;
@@ -648,6 +650,9 @@ const makeHarness = Effect.fn("makeThreadSettlementHarness")(function* (options:
         Effect.map((subscription) => Stream.fromSubscription(subscription)),
       ),
       subscribeRefreshes: Stream.fromPubSub(pullRequestRefreshes),
+    }),
+    Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
+      resolve: options.resolveRepositoryIdentity ?? (() => Effect.succeed(null)),
     }),
     Layer.succeed(ServerSettings.ServerSettingsService, serverSettings),
     Layer.succeed(ServerActivation.ServerActivation, Deferred.await(activation)),
@@ -1535,6 +1540,78 @@ describe("ThreadSettlementServiceV2 worker", () => {
         ).toEqual([legacyOwner.id, owner.id].toSorted());
       }).pipe(Effect.provide(fixture.layer));
     }),
+  );
+  it.effect(
+    "keeps a thread whose reused branch has a new open pull request in its project's repository",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse(NOW));
+        const identity = (owner: string) => ({
+          canonicalKey: `example.test/${owner}/repository`,
+          locator: {
+            source: "git-remote" as const,
+            remoteName: "origin",
+            remoteUrl: `https://example.test/${owner}/repository.git`,
+          },
+          provider: SourceControlProviderKind.make("github"),
+          owner,
+          name: "repository",
+        });
+        const project = (id: ProjectId, workspaceRoot: string): OrchestrationProjectShell => ({
+          ...makeProject(id, workspaceRoot),
+          repositoryIdentity: null,
+        });
+        const sameProject = project(PROJECT_ID, "/workspace/same");
+        const otherProject = project(ProjectId.make("other-project"), "/workspace/other");
+        const unknownProject = project(ProjectId.make("unknown-project"), "/workspace/unknown");
+        const reusedThread = (id: string, projectId: ProjectId, repository: string) =>
+          makeThread(id, {
+            projectId,
+            branch: "feature",
+            branchPullRequest: {
+              projectId,
+              repository,
+              number: 41,
+              url: `https://example.test/${repository}/pull/41`,
+            },
+          });
+        const sameThread = reusedThread("reused-same-repo", sameProject.id, "owner/repository");
+        const otherThread = reusedThread("reused-other-repo", otherProject.id, "other/repository");
+        const unknownThread = reusedThread(
+          "reused-unknown-repo",
+          unknownProject.id,
+          "unknown/repository",
+        );
+        const fixture = yield* makeHarness({
+          snapshot: makeSnapshot(
+            [sameThread, otherThread, unknownThread],
+            [sameProject, otherProject, unknownProject],
+          ),
+          settings: { ...DEFAULT_SERVER_SETTINGS, sidebarAutoSettleAfterDays: null },
+          pullRequestSummary: (input) =>
+            Effect.succeed({
+              ...makePullRequestSummary({ ...input, state: "merged" }),
+              mergedAt: NOW,
+            }),
+          branchPullRequest: () => Effect.succeed(makeBranchPullRequest("open")),
+          resolveRepositoryIdentity: (cwd, options) => {
+            if (options?.refresh !== true) {
+              return Effect.succeed(cwd === sameProject.workspaceRoot ? identity("other") : null);
+            }
+            if (cwd === sameProject.workspaceRoot) return Effect.succeed(identity("owner"));
+            if (cwd === otherProject.workspaceRoot) return Effect.succeed(identity("other"));
+            return Effect.succeed(null);
+          },
+        });
+
+        yield* Effect.gen(function* () {
+          const reactor = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+          yield* startHarness(reactor, fixture.activation, fixture.snapshotReads);
+          expect(
+            (yield* Ref.get(fixture.commands)).map((command) => command.threadId).toSorted(),
+          ).toEqual([otherThread.id]);
+        }).pipe(Effect.provide(fixture.layer));
+      }),
   );
 });
 

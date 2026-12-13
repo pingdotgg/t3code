@@ -16,9 +16,8 @@ import {
   planThreadPullRequestMutation,
 } from "@t3tools/client-runtime/thread-pull-request-compatibility";
 import {
+  openFirstPullRequestListLines,
   type PullRequestListLine,
-  pullRequestListLines,
-  resolveThreadPullRequestChains,
   threadPullRequestKeyOf,
 } from "@t3tools/client-runtime/thread-pull-requests";
 import {
@@ -34,6 +33,7 @@ import { Text, View } from "nitro-ui-renderer";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
+import { useReconciledThreadPullRequests } from "../../state/pullRequestObservations.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
 import { environmentServerConfigsAtom } from "../../state/threadList.ts";
@@ -92,7 +92,13 @@ function LinkedPullRequestRow(props: {
       <View layout={{ flex: 1, gap: 4, paddingTop: 10, paddingBottom: 10 }}>
         <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
           {snapshot?.author ? <PullRequestAvatar actor={snapshot.author} size={16} /> : null}
-          <Text fontSize={12} color={theme.muted} numberOfLines={1} layout={{ flexShrink: 1 }}>
+          <Text
+            fontSize={12}
+            color={theme.muted}
+            numberOfLines={1}
+            iosRenderer="label"
+            layout={{ flexShrink: 1 }}
+          >
             {link.repository}
           </Text>
           <Text fontSize={12} color={theme.tertiary}>
@@ -152,13 +158,11 @@ export function ThreadPullRequestsScreen() {
   const terminology = sourceControlClients.get(project?.repositoryIdentity?.provider).changeRequest;
   const term = changeRequestTermKind(terminology.singular);
 
-  const chains = resolveThreadPullRequestChains(
-    capabilities === undefined ? [] : (thread?.pullRequests ?? []),
+  const pullRequests = useReconciledThreadPullRequests(
+    threadRef.environmentId,
+    thread?.pullRequests,
   );
-  const lines = [
-    ...pullRequestListLines(chains.filter((chain) => chain.layers.some(isOpenLink))),
-    ...pullRequestListLines(chains.filter((chain) => !chain.layers.some(isOpenLink))),
-  ];
+  const lines = openFirstPullRequestListLines(capabilities === undefined ? [] : pullRequests);
   const openCount = lines.filter((line) => isOpenLink(line.link)).length;
 
   const setLinked = (

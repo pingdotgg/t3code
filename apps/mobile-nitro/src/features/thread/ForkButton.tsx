@@ -87,8 +87,8 @@ export const ForkButton = memo(function ForkButton(props: {
     const targetThreadId = ThreadId.make(randomUUID());
     const sourceTitle =
       appAtomRegistry.get(environmentThreadShells.threadShellAtom(props.threadRef))?.title ??
-      "Thread";
-    const title = `${sourceTitle} fork`;
+      mNow(msg("Thread"));
+    const title = mNow(msg`${{ title: sourceTitle }} fork`);
     setBusy(true);
     impactHaptic();
     const result = await runAtomCommand(appAtomRegistry, threadEnvironment.forkFromRun, {
@@ -126,6 +126,8 @@ export const ForkButton = memo(function ForkButton(props: {
       );
       return;
     }
+    // Each thread is its own route here, so losing focus covers switching chats in the split view.
+    if (!navigation.isFocused()) return;
     navigation.push("Thread", { environmentId, threadId: targetThreadId, title, subtitle: "" });
   };
 
