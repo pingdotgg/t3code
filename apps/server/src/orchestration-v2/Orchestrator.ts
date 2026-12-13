@@ -875,17 +875,21 @@ function hasTitleSetBeforeFirstMessage(
   );
 }
 
-function delegatedTasksStopEffect(command: {
-  readonly commandId: CommandId;
-  readonly threadId: ThreadId;
-  readonly reason?: string | undefined;
-}): PendingOrchestrationEffectV2 {
+function delegatedTasksStopEffect(
+  command: {
+    readonly commandId: CommandId;
+    readonly threadId: ThreadId;
+    readonly reason?: string | undefined;
+  },
+  interruptedLaunchIds: ReadonlyArray<NodeId> | undefined,
+): PendingOrchestrationEffectV2 {
   return {
     id: `effect:${command.commandId}:delegated-tasks.stop`,
     commandId: command.commandId,
     threadId: command.threadId,
     request: {
       type: "delegated-tasks.stop",
+      ...(interruptedLaunchIds === undefined ? {} : { interruptedLaunchIds }),
       ...(command.reason === undefined ? {} : { reason: command.reason }),
     },
   };
@@ -12206,6 +12210,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           now,
         });
       }
+      return taskIds;
     },
   );
 
@@ -16544,7 +16549,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.stopDelegatedTasks === false
         ? Effect.void
         : interruptLaunchingRemoteTasks(command, events).pipe(
-            Effect.andThen(
+            Effect.flatMap((interruptedLaunchIds) =>
               projection.subagents.some(
                 (task) =>
                   task.origin === "app_owned" &&
@@ -16554,7 +16559,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               )
                 ? Ref.update(effects, (existing) => [
                     ...existing,
-                    delegatedTasksStopEffect(command),
+                    delegatedTasksStopEffect(command, interruptedLaunchIds),
                   ])
                 : Effect.void,
             ),
@@ -18565,10 +18570,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               cause: repaired.cause,
             });
           // As in `dispatchThreadStop`: a launch with no answer yet cannot wait for the effect.
-          yield* interruptLaunchingRemoteTasks(command, events);
+          const interruptedLaunchIds = yield* interruptLaunchingRemoteTasks(command, events);
           yield* Ref.update(effects, (existing) => [
             ...existing,
-            delegatedTasksStopEffect(command),
+            delegatedTasksStopEffect(command, interruptedLaunchIds),
           ]);
         }
         break;

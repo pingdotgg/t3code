@@ -16,6 +16,7 @@ import {
   isListedThreadLineage,
   isOrchestrationV2WorkActive,
   MessageId,
+  type NodeId,
   type OrchestrationV2ProjectedTurnItem,
   OrchestrationV2StopWorkflowError,
   type OrchestrationV2StopWorkflowInput,
@@ -585,6 +586,7 @@ export interface ThreadManagementServiceShape {
   >;
   readonly stopDelegatedTasks: (input: {
     readonly remoteDispatch?: Orchestrator.OrchestratorV2["Service"]["dispatch"];
+    readonly interruptedLaunchIds?: ReadonlyArray<NodeId> | undefined;
     readonly threadId: ThreadId;
     readonly commandId: CommandId;
     readonly reason?: string | undefined;
@@ -2062,8 +2064,11 @@ const make = Effect.gen(function* () {
       ),
     );
     const stoppedChildThreadIds = new Set<ThreadId>();
+    // A launch ended by this Stop owes its own stop on attachment. By the time the worker
+    // runs, that stop may have arrived and the peer may already be running other work.
+    const interruptedLaunches = new Set(input.interruptedLaunchIds);
     for (const task of subagents) {
-      if (task.origin !== "app_owned") continue;
+      if (task.origin !== "app_owned" || interruptedLaunches.has(task.id)) continue;
       if (task.childThreadId === null) {
         // A task in a linked environment ends here; its follower then stops it there.
         // One with its result keeps it, but its thread there may run follow-up work.

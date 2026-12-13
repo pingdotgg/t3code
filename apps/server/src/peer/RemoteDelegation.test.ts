@@ -47,6 +47,7 @@ import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -896,6 +897,7 @@ const makeLaptop = (
       threads: Context.get(here, ThreadManagement.ThreadManagementService),
       projections: Context.get(here, ProjectionStore.ProjectionStoreV2),
       sink: Context.get(here, EventSink.EventSinkV2),
+      worker: Context.get(here, EffectWorker.OrchestrationEffectWorkerV2),
       call: (name: string, args: Record<string, unknown>, scope = parentScope) =>
         server
           .callTool({ name, arguments: args })
@@ -1673,6 +1675,14 @@ it.effect.each(["task_cancel", "the parent's Stop", "the Stop command's own comm
           const stopped = yield* stoppedThere(after, taskId, null);
           expect(stopped?.remoteChild?.threadId).toBe(yield* Ref.get(thread.launched));
           expect(stopped?.status).toBe(ending === "task_cancel" ? "cancelled" : "interrupted");
+          if (ending === "the Stop command's own commit") {
+            // The queued effect of that Stop must not add a second stop after attachment.
+            expect(yield* after.worker.drain()).toBeGreaterThan(0);
+            const parent = yield* after.orchestrator.getThreadProjection(parentThreadId);
+            expect(parent.subagents.find((task) => task.id === taskId)?.remoteChild).toEqual(
+              stopped?.remoteChild,
+            );
+          }
           expect(yield* Ref.get(thread.stops)).toEqual(["thread.stop", "delegated-tasks"]);
           expect(launches.state.keys).toHaveLength(sent);
           expect(yield* after.projections.getOpenRemoteDelegatedTasks).toEqual([]);
