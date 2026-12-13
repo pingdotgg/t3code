@@ -1756,6 +1756,23 @@ export function deriveThreadPendingBackgroundTasks(
   });
 }
 
+export function hasThreadStartCheckpoint(
+  projection: ThreadStructure | null,
+  hasMoreHistory: boolean,
+) {
+  if (!projection || !findRevertCheckpoint(projection, 0)) return false;
+  // The current fork's marker separates the paged parent prefix from all local runs.
+  return (
+    !hasMoreHistory ||
+    projection.visibleTurnItems.some(
+      (row) =>
+        row.visibility === "synthetic" &&
+        row.item.type === "fork" &&
+        row.item.targetThreadId === projection.thread.id,
+    )
+  );
+}
+
 /** A visible predecessor pins a rewind through its provider turn or the first destination handoff. */
 export function deriveAvailableRevertTurnCounts(projection: ThreadStructure | null) {
   const available = new Map<RunId | null, number>();

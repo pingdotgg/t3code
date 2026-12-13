@@ -183,7 +183,7 @@ export function SavedViewsMenu<Preferences extends Stored, Stored, Encoded>({
               ) : (
                 <BookmarkIcon aria-hidden />
               )}
-              <MenuItemLabel>{view.name}</MenuItemLabel>
+              <MenuItemLabel dir={textDirection(view.name)}>{view.name}</MenuItemLabel>
             </SharedTooltipTrigger>
           ))}
           {views.length > 0 ? <MenuSeparator /> : null}
@@ -267,6 +267,7 @@ export function SavedViewsMenu<Preferences extends Stored, Stored, Encoded>({
                 </Label>
                 <Input
                   id={inputId}
+                  dir="auto"
                   autoFocus
                   value={editor?.name ?? ""}
                   maxLength={SAVED_VIEW_NAME_MAX_LENGTH}

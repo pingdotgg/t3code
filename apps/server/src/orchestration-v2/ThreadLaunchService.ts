@@ -777,9 +777,9 @@ const make = Effect.gen(function* () {
           Effect.map((settings) => resolveProjectSettings(settings, input.projectId).settings),
           Effect.orElseSucceed(() => null),
         );
-        if (settings?.branchNamingMode === "static") {
+        if (settings?.branchNamingMode === "static" || settings?.branchNamingMode === "custom") {
           branch = formatGeneratedBranchName(branch.slice(-8), {
-            mode: "static",
+            mode: settings.branchNamingMode,
             prefix: settings.branchNamePrefix,
             instructions: "",
           });
@@ -1034,12 +1034,9 @@ const make = Effect.gen(function* () {
                       createdWorktreePath = taskFolder.projectPath;
                       createdBranch = claimedBranch;
                     }),
-                  onRepository: ({ running, done, total }) =>
+                  onRepository: ({ name, done, total }) =>
                     setupTracker.stage(threadId, "checkout", {
-                      detail:
-                        running.length === 0
-                          ? `${done} of ${total} repositories`
-                          : `${running.join(", ")} (${done} of ${total} done)`,
+                      detail: `${name} (${done} of ${total})`,
                     }),
                 })
                 .pipe(
