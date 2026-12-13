@@ -23,7 +23,6 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
-import { buildTemporaryWorktreeBranchName } from "@t3tools/shared/git";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -316,11 +315,6 @@ function fail(chat: QueuedNewChat, message: string) {
   return replaceChat(chat.messageId, (current) => ({ ...current, failure: message }));
 }
 
-const randomHex = (byteLength: number) =>
-  Array.from(new Uint8Array(t3Platform().randomBytes(byteLength)), (byte) =>
-    byte.toString(16).padStart(2, "0"),
-  ).join("");
-
 /**
  * One `startTurn` whose bootstrap creates the thread and, for a new worktree, prepares it first,
  * as apps/mobile's outbox delivers a new task. A thread the server already has was delivered.
@@ -380,7 +374,6 @@ async function deliver(chat: QueuedNewChat) {
                   prepareWorktree: {
                     projectCwd: chat.projectCwd,
                     baseBranch: chat.branch ?? "HEAD",
-                    branch: buildTemporaryWorktreeBranchName(randomHex),
                     ...(chat.startFromOrigin ? { startFromOrigin: true } : {}),
                     ...(chat.repositories === undefined
                       ? {}

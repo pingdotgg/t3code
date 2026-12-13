@@ -49,7 +49,11 @@ export function AudioPreview(props: AudioPreviewProps) {
 function StandardAudioPreview(props: AudioPreviewProps) {
   const onUnmount = useContext(AudioPreviewUnmountContext);
   const audioRef = useStableCallback((audio: HTMLAudioElement | null) => {
-    if (audio) return () => onUnmount?.(audio);
+    if (audio)
+      return () => {
+        onUnmount?.(audio);
+        cancelDetachedAudio(audio);
+      };
   });
   const [loadedSource, setLoadedSource] = useState<{ src: string; revision: string } | null>(null);
   const [playing, setPlaying] = useState(false);
@@ -86,6 +90,16 @@ function StandardAudioPreview(props: AudioPreviewProps) {
   );
 }
 
+// Removing an audio element pauses it but leaves its download open.
+// React can reattach the ref in the same commit, so check once the commit has finished.
+function cancelDetachedAudio(audio: HTMLAudioElement) {
+  queueMicrotask(() => {
+    if (audio.isConnected) return;
+    audio.removeAttribute("src");
+    audio.load();
+  });
+}
+
 function audioTime(seconds: number) {
   return `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
 }
@@ -106,6 +120,7 @@ function AudioChip(props: AudioPreviewProps) {
       return () => {
         element.pause();
         onUnmount?.(element);
+        cancelDetachedAudio(element);
         audio.current = null;
       };
   });
