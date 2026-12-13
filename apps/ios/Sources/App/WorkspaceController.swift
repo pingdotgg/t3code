@@ -714,18 +714,21 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     }
 
     func isWorking(on file: String? = nil, in directory: String) -> Bool {
-        func usesCheckout(_ thread: ThreadSummary) -> Bool {
-            guard thread.isRunning else { return false }
+        func overlaps(_ thread: ThreadSummary) -> Bool {
             if file == nil, thread.id == chat?.threadID { return true }
             guard let root = thread.worktreePath ?? project(thread.projectId)?.workspaceRoot else { return true }
             return HostFolder.contains(file: file, in: directory, under: root)
         }
-        if snapshot.threads.contains(where: usesCheckout) { return true }
-        guard let chat, let thread = chat.thread, usesCheckout(thread) else { return false }
+        if snapshot.threads.contains(where: { ($0.isRunning || $0.hasBackgroundWorkInCheckout) && overlaps($0) }) {
+            return true
+        }
+        guard let chat, let thread = chat.thread,
+              thread.isRunning || chat.detail?.backgroundTasks.contains(where: ThreadSummary.usesCheckout) == true,
+              overlaps(thread) else { return false }
         // A file can cover the chat and stop its subscription. Only a synchronized
         // shell that has caught up with that chat can clear its last running state.
         guard shellReady, let detail = chat.detail, snapshot.sequence >= detail.sequence else { return true }
-        return !snapshot.threads.contains { $0.id == thread.id && !$0.isRunning }
+        return !snapshot.threads.contains { $0.id == thread.id }
     }
 
     func project(_ id: String) -> Project? { snapshot.projects.first { $0.id == id } }

@@ -197,7 +197,7 @@ final class GitBranchViewController: UITableViewController, UISearchResultsUpdat
         let name = currentBranch.map(visibleApprovalText) ?? String(localized: "Detached HEAD")
         if let revision = startingPoint?["head"].string { return name + " · " + revision.prefix(8) }
         if startingPoint != nil { return name }
-        return name + "\n" + String(localized: "This host cannot check for a branch or commit change after confirmation.")
+        return name + "\n" + String(localized: "Commit ID unavailable. A branch or commit change could go undetected.")
     }
 
     private func confirm(_ branch: String) {

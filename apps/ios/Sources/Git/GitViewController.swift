@@ -911,10 +911,11 @@ extension GitViewController {
                 if !guarded {
                     warning = String(localized: "This host pulls into the current branch even if it changes after confirmation.")
                 } else if start == nil {
-                    warning = String(localized: "This host cannot check for new agent work after confirmation.")
+                    warning = String(localized: "Commit ID unavailable. Pull can’t check if the commit changes.")
+                } else if head == nil {
+                    warning = String(localized: "This branch has no commits yet.")
                 } else { warning = nil }
-                let context = [self.destination, head.map { String($0.prefix(8)) }].compactMap { $0 }.joined(separator: " · ")
-                let message = [context, visibleApprovalText(self.cwd), warning].compactMap { $0 }.joined(separator: "\n")
+                let message = [head.map { String($0.prefix(8)) }, self.cwd, warning].compactMap { $0 }.joined(separator: "\n")
                 let source = self.upstream
                 let prompt = source.map { String(localized: "Pull from \(visibleApprovalText($0)) into \(visibleApprovalText(branch))?") }
                     ?? String(localized: "Pull into \(visibleApprovalText(branch))?")

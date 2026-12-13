@@ -59,6 +59,7 @@ struct ThreadSummary: Identifiable, Equatable, Sendable {
     var lastVisitedAt: Date?
     var snoozedUntil: Date?
     var isRunning = false
+    var hasBackgroundWorkInCheckout = false
     var isUnread = false
     var needsAttention = false
     var isPinned = false
@@ -184,6 +185,11 @@ extension Project {
 }
 
 extension ThreadSummary {
+    // Passive watches don't use the checkout. A delegated child reports its own workspace.
+    static func usesCheckout(_ task: JSON) -> Bool {
+        task["kind"] != "monitor" && !(task["kind"] == "subagent" && task["childThreadId"].string != nil)
+    }
+
     static let liveStatuses: Set<String> = ["queued", "preparing", "starting", "running", "waiting"]
 
     init?(wire: JSON) {
@@ -204,6 +210,7 @@ extension ThreadSummary {
         lastVisitedAt = wire["lastVisitedAt"].workspaceDate
         snoozedUntil = wire["snoozedUntil"].workspaceDate
         isRunning = activeRunId != nil || Self.liveStatuses.contains(status) || wire["activityRunStatus"].string != nil
+        hasBackgroundWorkInCheckout = wire["pendingBackgroundTasks"].array?.contains(where: Self.usesCheckout) == true
         isUnread = (dates.completedAt ?? .distantPast) > (lastVisitedAt ?? .distantPast)
         needsAttention = wire["pendingRuntimeRequest"] != .null || wire["hasActionableProposedPlan"].bool == true
         isPinned = wire["pinnedAt"] != .null
