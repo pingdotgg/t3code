@@ -232,8 +232,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   ConnectionsNew: msg("Add Environment"),
 };
 
-// Thread settings keep the Duo's vertical bar so cancel, search, filter and confirm sit in the
-// rail. The picker stack spans the sheet so its header reaches the rail, and insets its content.
+// The picker stack spans the sheet so search and filters can use the Duo's vertical rail.
 const THREAD_SETTINGS_ROUTE = sheetRoute({
   detent: "full",
   header: "none",

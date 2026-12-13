@@ -85,16 +85,12 @@ export function visibleCatalogModels(input: {
 }
 
 export function pendingModelAfterPress(input: {
-  readonly current: ModelOption | null;
   readonly pressed: ModelOption;
   readonly pressedIsApplied: boolean;
   readonly restoreSelection?: (selection: ModelSelection) => ModelSelection;
 }): ModelOption | null {
   if (input.pressedIsApplied) {
     return null;
-  }
-  if (input.current?.key === input.pressed.key) {
-    return input.current;
   }
   return input.restoreSelection
     ? { ...input.pressed, selection: input.restoreSelection(input.pressed.selection) }
