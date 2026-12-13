@@ -11,8 +11,8 @@ final class ShellProjection {
     private var changedAt: [String: Int] = [:]
 
     var snapshot: ShellSnapshot {
-        ShellSnapshot(synchronizedSocketID: synchronizedSocketID, searchRevision: searchRevision, projects: projects,
-                      threads: Array(threads.values), hasOlderSettled: olderBefore != nil)
+        ShellSnapshot(synchronizedSocketID: synchronizedSocketID, sequence: sequence, searchRevision: searchRevision,
+                      projects: projects, threads: Array(threads.values), hasOlderSettled: olderBefore != nil)
     }
 
     init(snapshot: JSON) throws {

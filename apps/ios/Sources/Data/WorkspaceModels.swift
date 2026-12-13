@@ -69,6 +69,7 @@ struct ThreadSummary: Identifiable, Equatable, Sendable {
 
 struct ShellSnapshot: Equatable, Sendable {
     var synchronizedSocketID: Int?
+    var sequence = 0
     var searchRevision: Int?
     var projects: [Project] = []
     var threads: [ThreadSummary] = []

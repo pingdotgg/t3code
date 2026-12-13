@@ -993,7 +993,8 @@ final class ChatController: UIViewController {
         detail = next
         thread = next.thread
         if moved, let destination = workspace?.project(next.thread.projectId) { project = destination }
-        if moved || old?.thread.worktreePath != next.thread.worktreePath || old?.thread.branch != next.thread.branch {
+        let checkoutChanged = moved || old?.thread.worktreePath != next.thread.worktreePath
+        if checkoutChanged || old?.thread.branch != next.thread.branch {
             threadTools?.refreshLocation()
         }
         let subscriptionChanged = old?.subscription != next.subscription
@@ -1002,12 +1003,11 @@ final class ChatController: UIViewController {
         if moved || subscriptionChanged || runningChanged || old?.thread.title != next.thread.title || old?.thread.branch != next.thread.branch {
             updateHeading()
         }
-        if moved || subscriptionChanged || wasWritable != canCompose || runningChanged || old?.stopRequest != next.stopRequest ||
+        if checkoutChanged || subscriptionChanged || wasWritable != canCompose || runningChanged || old?.stopRequest != next.stopRequest ||
             old?.workspaceFailure != next.workspaceFailure ||
             old?.supportsSteer != next.supportsSteer || old?.lockedProviderID != next.lockedProviderID || old?.isCached != next.isCached ||
             old?.thread.modelSelection != next.thread.modelSelection || old?.thread.runtimeMode != next.thread.runtimeMode ||
-            old?.thread.interactionMode != next.thread.interactionMode || old?.thread.archivedAt != next.thread.archivedAt ||
-            old?.thread.worktreePath != next.thread.worktreePath {
+            old?.thread.interactionMode != next.thread.interactionMode || old?.thread.archivedAt != next.thread.archivedAt {
             refreshComposer()
         } else {
             agents.update(detail: next, canOperate: canOperate, catalog: workspace?.catalog)
@@ -1023,6 +1023,9 @@ final class ChatController: UIViewController {
         }
         if subscriptionChanged || (old?.thread.isRunning == true && !next.thread.isRunning) { markVisited() }
         if runningChanged { git?.isRunning = next.thread.isRunning }
+        if checkoutChanged || subscriptionChanged || runningChanged || old?.thread.activeRunId != next.thread.activeRunId {
+            (threadTools?.topViewController as? SourceFileViewController)?.refreshAgentActivity()
+        }
         if old?.checkpoints != next.checkpoints { git?.update(checkpoints: next.checkpoints) }
         settings?.update(next.thread, sequence: next.sequence)
         guest.display(next.thread)

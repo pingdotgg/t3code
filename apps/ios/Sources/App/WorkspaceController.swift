@@ -719,7 +719,12 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
             guard let root = thread.worktreePath ?? project(thread.projectId)?.workspaceRoot else { return true }
             return HostFolder.contains(file: file, in: directory, under: root)
         }
-        return chat?.thread.map(usesCheckout) == true || snapshot.threads.contains(where: usesCheckout)
+        if snapshot.threads.contains(where: usesCheckout) { return true }
+        guard let chat, let thread = chat.thread, usesCheckout(thread) else { return false }
+        // A file can cover the chat and stop its subscription. Only a synchronized
+        // shell that has caught up with that chat can clear its last running state.
+        guard shellReady, let detail = chat.detail, snapshot.sequence >= detail.sequence else { return true }
+        return !snapshot.threads.contains { $0.id == thread.id && !$0.isRunning }
     }
 
     func project(_ id: String) -> Project? { snapshot.projects.first { $0.id == id } }
