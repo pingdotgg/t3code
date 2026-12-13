@@ -838,6 +838,7 @@ const HTML_CELL_BLOCK_TAGS = new Set([
   "H4",
   "H5",
   "H6",
+  "HR",
   "LI",
   "OL",
   "P",
