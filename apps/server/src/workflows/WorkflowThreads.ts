@@ -28,6 +28,7 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as UsageService from "../usage/UsageService.ts";
 import { ClaudeManagedMcpConfig } from "../fork/claudeMcpWall.ts";
+import type * as PlacementMachines from "../fork/placementMachines.ts";
 
 export const ThreadUsage = Schema.Struct({
   turns: Schema.Number,
@@ -83,6 +84,11 @@ export class WorkflowThreads extends Context.Service<
     readonly provider: (
       instanceId: string,
     ) => Effect.Effect<WorkflowProviderInfo | null, WorkflowThreadError>;
+    /** Here and each linked machine, as a bot's placement reads them (`fork/placementMachines.ts`). */
+    readonly machines?: (input: {
+      readonly project: string;
+      readonly instanceId: string;
+    }) => Effect.Effect<ReadonlyArray<PlacementMachines.Candidate>>;
   }
 >()("t3/workflows/WorkflowThreads") {}
 

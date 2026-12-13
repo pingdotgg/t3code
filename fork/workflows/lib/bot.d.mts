@@ -38,6 +38,8 @@ export interface PlacementCandidate {
   readonly label: string;
   readonly here: boolean;
   readonly reachable: boolean;
+  /** Why it isn't reachable, when the reading of it says: "timed out", or the link's error. */
+  readonly unreachable?: string;
   readonly platform: { readonly os: string } | null;
   readonly capabilities: {
     readonly launchToolScope?: boolean;

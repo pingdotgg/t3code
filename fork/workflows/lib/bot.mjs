@@ -233,7 +233,9 @@ const PRESSURES = ["memory", "cpu", "io", "disk"];
  * machine the run's workflow is on, so what a link has to say of another one (its wall, its spend) holds there anyway.
  */
 function placementProblem(bot, candidate, pinned, linkedDelivery) {
-  if (!candidate.reachable) return "not reachable";
+  if (!candidate.reachable) {
+    return candidate.unreachable ? `not reachable (${candidate.unreachable})` : "not reachable";
+  }
   if (!candidate.hasProject) return "doesn't have the project";
   if (!candidate.hasAgent) return `doesn't have agent "${bot.agent.instanceId}"`;
   if (bot.runsOn !== undefined) {
@@ -251,6 +253,10 @@ function placementProblem(bot, candidate, pinned, linkedDelivery) {
     }
   }
   if (candidate.here) return null;
+  // Auto sends work only where there's known room for it; a pin is the owner's choice.
+  if (!pinned && (room === null || room === undefined || typeof room.diskFreeGb !== "number")) {
+    return "its room can't be read";
+  }
   if (bot.tools !== undefined && candidate.capabilities?.launchToolScope !== true) {
     return "can't hold the bot's MCP wall there";
   }
@@ -351,13 +357,13 @@ export function placeBot(bot, candidates, { linkedDelivery = false } = {}) {
   const chosen = qualified.reduce((best, candidate) =>
     roomier(candidate, best) ? candidate : best,
   );
-  const room = roomOf(chosen);
+  // Of several that qualify in auto, a linked one's room is known, so the one chosen has known room or is here alone.
   const why = pinned
     ? "the bot is pinned there"
     : qualified.length === 1
       ? "the only machine that qualifies"
-      : room === null
-        ? "the only one whose room is known"
+      : chosen.room == null
+        ? "first by order, here first: no machine's room is known"
         : `most room: ${chosen.room.memoryAvailableGb} GB of memory free`;
   return {
     machine: chosen.machine,

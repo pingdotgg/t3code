@@ -43,6 +43,20 @@ export const threads = {
               "A thread in a linked environment cannot be posted to directly from this server.",
           }),
         ),
+  /**
+   * Here and each linked machine a bot's run could go to, for `placeBot` (fork/workflows/BOTS.md, "Placement"). Each
+   * linked machine is read within a time limit; one that doesn't answer is not reachable.
+   */
+  machines: (input: { readonly project: string; readonly instanceId: string }) =>
+    Effect.flatMap(WorkflowThreads, (all) =>
+      all.machines !== undefined
+        ? all.machines(input)
+        : Effect.fail(
+            new WorkflowThreadError({
+              reason: "This server can't read its machines for a bot's placement.",
+            }),
+          ),
+    ),
   /** Resolve a configured provider instance's driver and managed ACP agent id, or null if unknown. */
   provider: (instanceId: string) =>
     Effect.flatMap(WorkflowThreads, (all) =>
