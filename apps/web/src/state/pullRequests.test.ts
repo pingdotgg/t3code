@@ -12,6 +12,7 @@ import {
   type PullRequestSummary,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as TestClock from "effect/testing/TestClock";
 import * as Effect from "effect/Effect";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -314,6 +315,45 @@ describe("pull request list answers across a reload", () => {
         registry,
       );
       expect(read(conflicting).mergeability).toBe("mergeable");
+    }),
+  );
+
+  effectIt.effect("uses arrival order for an Azure checkout row without server timestamps", () =>
+    Effect.gen(function* () {
+      const provider = SourceControlProviderKind.make("azure-devops");
+      const repository = "contoso/payments/_git/checkout";
+      const row = { ...listEntry(43), provider, host: "dev.azure.com", repository: "checkout" };
+      const projectLookup = vi.spyOn(environmentProjects, "projectAtom").mockReturnValue(
+        Atom.make({
+          ...project,
+          environmentId: local,
+          repositoryIdentity: {
+            provider,
+            canonicalKey: row.host + "/" + repository,
+            displayName: repository,
+            locator: {
+              source: "git-remote",
+              remoteName: "origin",
+              remoteUrl: "https://dev.azure.com/" + repository,
+            },
+          },
+        }),
+      );
+      try {
+        const handlers = observations.handlers!;
+        yield* handlers.list!({ environmentId: local, input }, answer([row], row.host), registry);
+        yield* TestClock.adjust("1 millis");
+        yield* handlers.detail!(
+          { environmentId: local, input: { ...row, repository } },
+          { ...openMergeRequest, ...row, repository, mergeability: "conflicting" },
+          registry,
+        );
+        expect(
+          withObservedMergeability((atom) => registry.get(atom), local, row).mergeability,
+        ).toBe("conflicting");
+      } finally {
+        projectLookup.mockRestore();
+      }
     }),
   );
 

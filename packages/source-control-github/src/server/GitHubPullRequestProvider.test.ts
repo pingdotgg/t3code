@@ -776,41 +776,37 @@ describe("listChangeRequestsAcross", () => {
     "rechecks only unresolved open rows on both list paths and isolates missing answers",
     () =>
       Effect.gen(function* () {
-        const item = { ...searched("acme/web"), mergeability: "unknown" as const };
-        const docs = { ...item, repository: "acme/docs" };
+        const item = { ...searched("acme/web"), nodeId: "web", mergeability: "unknown" as const };
         const items = [
           item,
-          docs,
-          { ...item, number: 2, state: "closed" as const },
-          { ...searched("acme/web"), number: 3 },
-          { ...item, number: 4 },
-          { ...item, number: 5 },
+          { ...item, repository: "acme/docs", nodeId: "docs" },
+          { ...item, number: 2, nodeId: "closed", state: "closed" as const },
+          { ...searched("acme/web"), number: 3, nodeId: "known" },
+          { ...item, number: 4, nodeId: "retargeted" },
         ];
-        const reads: string[] = [];
+        const reads: Array<ReadonlyArray<string>> = [];
         const provider = yield* make.pipe(
           Effect.provide(
             Layer.mock(GitHubPullRequestApi.GitHubPullRequestApi)({
               listPullRequests: () =>
                 Effect.succeed({ items: [item], truncated: true, continues: false }),
               searchPullRequests: () => Effect.succeed({ items, truncated: false }),
-              getPullRequestSummary: ({ repository, number }) => {
-                reads.push(repository + "#" + number);
-                if (number === 4) return Effect.never;
-                if (number === 5) {
-                  return Effect.succeed({
-                    ...item,
-                    number,
-                    baseBranch: "release",
-                    mergeability: "conflicting" as const,
-                  });
-                }
-                return repository === "acme/docs"
-                  ? Effect.fail(
-                      new GitHubPullRequestApi.GitHubViewerLoginUnavailableError({
-                        cwd: across.cwd,
-                      }),
-                    )
-                  : Effect.succeed({ ...item, mergeability: "conflicting" as const });
+              listMergeability: ({ ids }) => {
+                reads.push(ids);
+                return Effect.succeed(
+                  ids
+                    .filter((id) => id !== "docs")
+                    .reverse()
+                    .map((id) => ({
+                      __typename: "PullRequest" as const,
+                      id,
+                      state: "OPEN" as const,
+                      mergeable: "CONFLICTING" as const,
+                      headRefName: item.headBranch,
+                      baseRefName: id === "retargeted" ? "release" : item.baseBranch,
+                      updatedAt: item.updatedAt,
+                    })),
+                );
               },
             }),
           ),
@@ -826,21 +822,55 @@ describe("listChangeRequestsAcross", () => {
           "unknown",
           "mergeable",
           "unknown",
-          "unknown",
         ]);
         expect(yield* Fiber.join(list)).toMatchObject({
           items: [{ mergeability: "conflicting" }],
           truncated: true,
           continues: false,
         });
-        expect(reads.sort()).toEqual([
-          "acme/docs#1",
-          "acme/web#1",
-          "acme/web#1",
-          "acme/web#4",
-          "acme/web#5",
-        ]);
+        expect(reads).toEqual(expect.arrayContaining([["web"], ["web", "docs", "retargeted"]]));
+        expect(reads).toHaveLength(2);
       }),
+  );
+
+  it.effect("keeps the page and completed batches when a mergeability read stalls", () =>
+    Effect.gen(function* () {
+      const items = Array.from({ length: 101 }, (_, index) => ({
+        ...searched("acme/web"),
+        number: index + 1,
+        nodeId: String(index),
+        mergeability: "unknown" as const,
+      }));
+      const provider = yield* make.pipe(
+        Effect.provide(
+          Layer.mock(GitHubPullRequestApi.GitHubPullRequestApi)({
+            listPullRequests: () => Effect.succeed({ items, truncated: false, continues: true }),
+            listMergeability: ({ ids }) =>
+              ids.length > 1
+                ? Effect.never
+                : Effect.succeed([
+                    {
+                      __typename: "PullRequest" as const,
+                      id: "100",
+                      state: "OPEN" as const,
+                      mergeable: "CONFLICTING" as const,
+                      headRefName: "feature",
+                      baseRefName: "main",
+                      updatedAt: "2026-07-02T00:00:00Z",
+                    },
+                  ]),
+          }),
+        ),
+      );
+      const read = yield* provider
+        .listChangeRequests({ ...across, repository: "acme/web", limit: 101 })
+        .pipe(Effect.forkChild);
+      yield* TestClock.adjust("3 seconds");
+      const page = yield* Fiber.join(read);
+      expect(page.items).toHaveLength(101);
+      expect(page.items[0]?.mergeability).toBe("unknown");
+      expect(page.items[100]?.mergeability).toBe("conflicting");
+    }),
   );
 
   type Search = Parameters<

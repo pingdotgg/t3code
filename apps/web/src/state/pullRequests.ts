@@ -239,17 +239,22 @@ export function withObservedMergeability<Entry extends PullRequestListEntry>(
   entry: Entry,
 ): Entry {
   if (entry.state !== "open") return entry;
-  const summary = get(observedMetadataAtom(pullRequestSummaryKey(environmentId, entry)));
+  const reference = entry.repository.includes("/")
+    ? entry
+    : pullRequestObservationReference(entry, projectRepositoryIdentity(get, environmentId, entry));
+  const summary = get(observedMetadataAtom(pullRequestSummaryKey(environmentId, reference)));
   if (
     summary?.state !== "open" ||
     summary.mergeability === undefined ||
     summary.mergeability === "unknown" ||
     summary.mergeability === entry.mergeability ||
     summary.headBranch !== entry.headBranch ||
-    summary.baseBranch !== entry.baseBranch ||
-    comparePullRequestSummaries(entry, summary) <= 0
+    summary.baseBranch !== entry.baseBranch
   )
     return entry;
+  // Without server timestamps the observation already won by client arrival order.
+  const order = comparePullRequestSummaries(entry, summary);
+  if (order < 0 || (order === 0 && entry.observedAt !== undefined)) return entry;
   return { ...entry, mergeability: summary.mergeability };
 }
 

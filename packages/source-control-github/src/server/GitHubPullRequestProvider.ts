@@ -25,6 +25,8 @@ import {
   type PullRequestProviderApi,
   type ProviderRepositoryRef,
 } from "@t3tools/source-control-core/server/PullRequestProvider";
+import { toMergeability } from "./gitHubPullRequestJson.ts";
+import * as Arr from "effect/Array";
 import type {
   GitHubPullRequestListItem,
   GitHubRepositoryAccess,
@@ -271,43 +273,42 @@ const rendersEmpty = (body: string): boolean =>
 export const make = Effect.gen(function* () {
   const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
 
-  // A cold GitHub listing can start the mergeability calculation. Give it one
-  // batched summary read before the server caches the page, without retrying search.
+  // A cold list can start GitHub's calculation. Recheck just unresolved IDs once,
+  // without fetching reviews, checks and diff stats or forking a fiber per row.
   const resolveMergeability = <Item extends GitHubPullRequestListItem>(
     input: { readonly cwd: string; readonly host: string },
     items: ReadonlyArray<Item>,
-    repositoryOf: (item: Item) => string,
   ) => {
     const pending = (item: Item) => item.state === "open" && item.mergeability === "unknown";
-    if (!items.some(pending)) return Effect.succeed(items);
+    const ids = new Set<string>();
+    for (const item of items) {
+      if (pending(item) && item.nodeId) ids.add(item.nodeId);
+    }
+    if (ids.size === 0) return Effect.succeed(items);
     return Effect.forEach(
-      items,
-      (item) => {
-        if (!pending(item)) return Effect.succeed(item);
-        return cli
-          .getPullRequestSummary({
-            cwd: input.cwd,
-            host: input.host,
-            repository: repositoryOf(item),
-            number: item.number,
-          })
-          .pipe(
-            Effect.timeout("4 seconds"),
-            Effect.map((summary) =>
-              summary.state === "open" &&
-              summary.headBranch === item.headBranch &&
-              summary.baseBranch === item.baseBranch &&
-              summary.updatedAt === item.updatedAt &&
-              summary.mergeability !== undefined &&
-              summary.mergeability !== "unknown"
-                ? { ...item, mergeability: summary.mergeability }
-                : item,
-            ),
-            Effect.orElseSucceed(() => item),
-          );
-      },
+      Arr.chunksOf([...ids], 100),
+      (batch) =>
+        cli.listMergeability({ cwd: input.cwd, host: input.host, ids: batch }).pipe(
+          Effect.timeout("2 seconds"),
+          Effect.orElseSucceed(() => []),
+        ),
       { concurrency: "unbounded" },
-    ).pipe(Effect.delay("1 second"));
+    ).pipe(
+      Effect.delay("350 millis"),
+      Effect.map((batches) => {
+        const byId = new Map(batches.flat().map((pr) => [pr.id, pr]));
+        return items.map((item) => {
+          const pr = pending(item) && item.nodeId && byId.get(item.nodeId);
+          return pr &&
+            pr.state === "OPEN" &&
+            pr.headRefName === item.headBranch &&
+            pr.baseRefName === item.baseBranch &&
+            pr.updatedAt === item.updatedAt
+            ? { ...item, mergeability: toMergeability(pr.mergeable) }
+            : item;
+        });
+      }),
+    );
   };
 
   // GitHub does not index every repository for search: a renamed one answers for its old name
@@ -475,7 +476,7 @@ export const make = Effect.gen(function* () {
         .pipe(
           Effect.mapError(fail("listChangeRequests")),
           Effect.flatMap((page) =>
-            resolveMergeability(input, page.items, () => input.repository).pipe(
+            resolveMergeability(input, page.items).pipe(
               Effect.map((items) => ({
                 ...page,
                 items: items.map((item) => ({
@@ -505,10 +506,7 @@ export const make = Effect.gen(function* () {
           Effect.mapError(fail("listChangeRequestsAcross")),
           Effect.flatMap((batch) =>
             Effect.all(
-              [
-                unresolvedBySearch(input, batch),
-                resolveMergeability(input, batch.items, (item) => item.repository),
-              ],
+              [unresolvedBySearch(input, batch), resolveMergeability(input, batch.items)],
               { concurrency: 2 },
             ).pipe(
               Effect.map(([unresolved, items]) => ({
