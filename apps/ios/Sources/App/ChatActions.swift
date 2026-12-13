@@ -337,7 +337,6 @@ extension ChatController {
         workspace?.showTool(.changes, from: self) {
             let controller = GitViewController(rpc: rpc, environment: environment, cwd: cwd,
                                                threadID: threadID, checkpoints: detail?.checkpoints ?? [], project: project)
-            controller.isRunning = thread?.isRunning == true
             git = controller
             return controller
         }

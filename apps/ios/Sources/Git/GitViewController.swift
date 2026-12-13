@@ -1,9 +1,6 @@
 import UIKit
 
 final class GitViewController: UITableViewController {
-    var isRunning = false {
-        didSet { if oldValue != isRunning, isViewLoaded { render() } }
-    }
     private let rpc: RPCClient
     private var cwd: String
     private let project: Project?
@@ -73,8 +70,7 @@ final class GitViewController: UITableViewController {
     func promote(to thread: ThreadSummary) {
         guard threadID == nil else { return }
         threadID = thread.id
-        if isRunning != thread.isRunning { isRunning = thread.isRunning }
-        else if isViewLoaded { render() }
+        if isViewLoaded { render() }
     }
 
     func update(cwd: String) {
@@ -124,6 +120,7 @@ final class GitViewController: UITableViewController {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         visible = true
+        refreshAgentActivity()
         openPendingWorkingTree()
     }
 
@@ -247,11 +244,55 @@ final class GitViewController: UITableViewController {
     }
 
     private var canWrite: Bool { permissions.contains("source-control:write") }
-    private var canSwitch: Bool {
-        canWrite && !isRunning && (threadID == nil || permissions.contains("orchestration:operate"))
+
+    private enum BranchAccess: Equatable {
+        case unavailable, working, allowed(Int)
+
+        var socket: Int? {
+            if case .allowed(let socket) = self { return socket }
+            return nil
+        }
+
+        var error: RPCError? {
+            switch self {
+            case .working: RPCError(String(localized: "An agent is working in this checkout."))
+            case .unavailable: RPCSubscription.changed
+            case .allowed: nil
+            }
+        }
+    }
+
+    // A full-screen tool can outlive the conversation stream. Consult the
+    // current machine at confirmation too, including for nested repositories.
+    private var branchAccess: BranchAccess {
+        guard canWrite, threadID == nil || permissions.contains("orchestration:operate"),
+              let chat = (navigationController as? ThreadTools)?.activeSource, chat.rpc === rpc,
+              let workspace = chat.workspace, workspace.shellReady, let socket = workspace.socketID,
+              project == nil || (threadID == chat.threadID && cwd.utf8.elementsEqual(chat.cwd.utf8)),
+              chat.threadID == nil || (chat.checkoutSocket == socket && workspace.changingWorkspace != chat.threadID)
+        else { return .unavailable }
+        let directory = local["workingTree"]["rootPath"].string ?? cwd
+        return workspace.isWorking(in: directory) ? .working : .allowed(socket)
+    }
+
+    private var displayedAccess = BranchAccess.unavailable
+    private weak var actionSheet: UIAlertController?
+    private weak var branchAction: UIAlertAction?
+
+    func refreshAgentActivity() {
+        if isViewLoaded, displayedAccess != branchAccess { render() }
+    }
+
+    private func updateBranchAction(_ access: BranchAccess) {
+        guard let branchAction, let sheet = actionSheet else { return }
+        branchAction.isEnabled = access.socket != nil
+        sheet.message = [destination, access.error?.message].compactMap { $0 }.joined(separator: "\n")
     }
 
     private func render() {
+        displayedAccess = branchAccess
+        let canSwitch = displayedAccess.socket != nil
+        updateBranchAction(displayedAccess)
         summary = []
         fileRows = 0..<0
         if let statusError {
@@ -467,7 +508,6 @@ final class GitViewController: UITableViewController {
         let child = GitViewController(rpc: rpc, environment: environment, cwd: repository.path)
         child.title = repository.name
         child.reviewProjectID = reviewProjectID
-        child.isRunning = isRunning
         return child
     }
 
@@ -774,12 +814,16 @@ extension GitViewController {
 
     private func showActions() {
         guard canWrite, activity == nil else { return }
+        let access = branchAccess
+        let canSwitch = access.socket != nil
         let sheet = UIAlertController(title: branch ?? String(localized: "Detached HEAD"), message: destination, preferredStyle: .actionSheet)
-        func add(_ title: String, _ run: @escaping () -> Void) {
-            sheet.addAction(
-                UIAlertAction(title: title, style: .default) { [weak self, cwd, commitTarget] _ in
-                    if let self, self.cwd == cwd, self.commitTarget == commitTarget { run() }
-                })
+        @discardableResult
+        func add(_ title: String, _ run: @escaping () -> Void) -> UIAlertAction {
+            let action = UIAlertAction(title: title, style: .default) { [weak self, cwd, commitTarget] _ in
+                if let self, self.cwd.utf8.elementsEqual(cwd.utf8), self.commitTarget == commitTarget { run() }
+            }
+            sheet.addAction(action)
+            return action
         }
         if !(local["workingTree"]["files"].array ?? []).isEmpty {
             if !onlyStagedChanges { add(GitCommitAction.commit.title + "…") { self.chooseFiles(.commit) } }
@@ -826,7 +870,11 @@ extension GitViewController {
                 add(String(localized: "Create pull request…")) { self.confirmPush("create_pr", branch: branch) }
             }
         }
-        if canSwitch { add(String(localized: "Branches and worktrees…")) { self.chooseBranch() } }
+        if access != .unavailable {
+            actionSheet = sheet
+            branchAction = add(String(localized: "Branches and worktrees…")) { self.chooseBranch() }
+            updateBranchAction(access)
+        }
         sheet.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
         if let popover = sheet.popoverPresentationController {
             // Using the whole table as the source leaves no room for actions on the cover.
@@ -908,18 +956,27 @@ extension GitViewController {
     }
 
     private func chooseBranch() {
-        guard canSwitch, activity == nil else { return }
+        guard activity == nil, let socket = branchAccess.socket else { return }
         let picker = GitBranchViewController(
             rpc: rpc, cwd: cwd, destination: destination, projectRoot: threadID == nil ? nil : project?.workspaceRoot,
             currentBranch: branch, isRepo: local["isRepo"].bool == true
-        ) { [weak self, cwd, threadID] choice in
-            guard let self, canSwitch, self.cwd == cwd, self.threadID == threadID else { return }
-            run(String(localized: "Changing checkout…")) { try await self.changeCheckout(choice, threadID: threadID) }
+        ) { [weak self, cwd, threadID, commitTarget] choice in
+            guard let self else { return }
+            let access = branchAccess
+            guard access.socket == socket else {
+                reportFailure(access.error ?? RPCSubscription.changed)
+                return
+            }
+            run(String(localized: "Changing checkout…")) {
+                guard self.branchAccess.socket == socket, self.cwd.utf8.elementsEqual(cwd.utf8),
+                      self.threadID == threadID, self.commitTarget == commitTarget else { throw RPCSubscription.changed }
+                return try await self.changeCheckout(choice, threadID: threadID, socket: socket)
+            }
         }
         presentPicker(picker)
     }
 
-    private func changeCheckout(_ choice: GitBranchChoice, threadID: String?) async throws -> String {
+    private func changeCheckout(_ choice: GitBranchChoice, threadID: String?, socket: Int) async throws -> String {
         let original = cwd
         let root = project?.workspaceRoot ?? cwd
         let target: GitWorkspace
@@ -928,7 +985,7 @@ extension GitViewController {
             let create = choice == .create(name)
             var input: JSON = ["cwd": .string(cwd), "refName": .string(name)]
             if create { input["switchRef"] = true }
-            let result = try await rpc.call(create ? "vcs.createRef" : "vcs.switchRef", input)
+            let result = try await rpc.call(create ? "vcs.createRef" : "vcs.switchRef", input, on: socket)
             guard original == cwd else { return String(localized: "The thread moved during checkout.") }
             return await recordBranch(result["refName"].string ?? name, threadID: threadID)
         case .worktree(let base, let branch):
@@ -936,21 +993,21 @@ extension GitViewController {
                 "vcs.createWorktree",
                 [
                     "cwd": .string(root), "refName": .string(base), "newRefName": .string(branch), "path": .null,
-                ])
+                ], on: socket)
             guard let path = created["worktree"]["path"].string, !path.isEmpty else { throw URLError(.cannotParseResponse) }
             target = GitWorkspace(branch: created["worktree"]["refName"].string ?? branch, worktreePath: path)
         case .projectRoot:
-            let status = try await rpc.call("vcs.refreshStatus", ["cwd": .string(root), "localOnly": true])
+            let status = try await rpc.call("vcs.refreshStatus", ["cwd": .string(root), "localOnly": true], on: socket)
             target = GitWorkspace(branch: status["refName"].string, worktreePath: nil)
         case .move(let branch, let path):
             target = GitWorkspace(branch: branch, worktreePath: path == root ? nil : path)
         }
         let path = target.worktreePath ?? root
-        guard let threadID, original == cwd, canSwitch else {
+        guard let threadID, original.utf8.elementsEqual(cwd.utf8), self.threadID == threadID, branchAccess.socket == socket else {
             return String(localized: "The thread changed. Select \(path) again when the thread is idle.")
         }
         do {
-            _ = try await rpc.call("orchestration.dispatchCommand", target.command(threadID: threadID))
+            _ = try await rpc.call("orchestration.dispatchCommand", target.command(threadID: threadID), on: socket)
         } catch {
             return String(localized: "Could not move the thread to \(path). \(error.localizedDescription)")
         }
@@ -1028,6 +1085,12 @@ extension GitViewController {
     }
 
     private func presentCommit(_ action: GitCommitAction, files: [GitCommitFile], socket: Int) {
+        let access = branchAccess
+        let canSwitch = access.socket == socket
+        if action.operation == .request, local["isDefaultRef"].bool == true, !canSwitch {
+            reportFailure(access.error ?? RPCSubscription.changed)
+            return
+        }
         let draft = failedCommit?.target == commitTarget && failedCommit?.draft.stagedOnly == action.stagedOnly
             ? failedCommit?.draft : nil
         let picker = GitCommitViewController(
@@ -1041,7 +1104,8 @@ extension GitViewController {
             }
             let branch = picker.branch
             failedCommit = (picker.commitTarget, draft)
-            guard enclosingWorkspace?.socketID == socket, self.commitTarget == picker.commitTarget, !draft.newBranch || canSwitch else {
+            guard enclosingWorkspace?.socketID == socket, self.commitTarget == picker.commitTarget,
+                  !draft.newBranch || branchAccess.socket == socket else {
                 result = String(localized: "The connection or checkout changed. Review your draft before committing.")
                 render()
                 picker.dismiss(animated: true)
@@ -1113,6 +1177,10 @@ extension GitViewController {
         }
         // A draft can receive its thread ID while this operation is running.
         run(String(localized: "Working…"), picker: picker) { [cwd, threadID, weak picker] in
+            if draft?.newBranch == true {
+                guard let socket, self.branchAccess.socket == socket, self.cwd.utf8.elementsEqual(cwd.utf8),
+                      self.threadID == threadID else { throw RPCSubscription.changed }
+            }
             let progress = try await self.rpc.stream("git.runStackedAction", input, on: socket)
             // The server links the pull request to the thread after the final progress event.
             var outcome: String?

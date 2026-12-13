@@ -42,9 +42,9 @@ struct HostFolder: Equatable {
         return trimmed.hasPrefix("//") || trimmed.dropFirst().first == ":" ? trimmed.lowercased() : trimmed
     }
 
-    // Compare the target file with the agent's root. Either project can be nested.
+    // Changing a branch also affects agents in a subfolder of the checkout.
     // Host paths must stay lexical because the phone cannot resolve host symlinks.
-    static func contains(file: String, in checkout: String, under root: String) -> Bool {
+    static func contains(file: String?, in checkout: String, under root: String) -> Bool {
         func components(_ path: String) -> [Substring]? {
             guard let folder = HostFolder(path) else { return nil }
             var parts: [Substring] = []
@@ -55,9 +55,9 @@ struct HostFolder: Equatable {
             }
             return parts
         }
-        guard let target = components(asDirectory(checkout) + file),
+        guard let target = components(asDirectory(checkout) + (file ?? "")),
               let directory = components(root) else { return true }
-        return target.starts(with: directory)
+        return target.starts(with: directory) || (file == nil && directory.starts(with: target))
     }
 
     struct Entry: Equatable {

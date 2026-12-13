@@ -34,6 +34,11 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
         stack(.changes).first as? GitViewController
     }
 
+    func refreshAgentActivity() {
+        (topViewController as? SourceFileViewController)?.refreshAgentActivity()
+        (topViewController as? GitViewController)?.refreshAgentActivity()
+    }
+
     var output: TimelineToolController? {
         stack(.output).first as? TimelineToolController
     }

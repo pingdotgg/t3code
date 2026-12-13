@@ -713,9 +713,10 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         }
     }
 
-    func isWorking(on file: String, in directory: String) -> Bool {
+    func isWorking(on file: String? = nil, in directory: String) -> Bool {
         func usesCheckout(_ thread: ThreadSummary) -> Bool {
             guard thread.isRunning else { return false }
+            if file == nil, thread.id == chat?.threadID { return true }
             guard let root = thread.worktreePath ?? project(thread.projectId)?.workspaceRoot else { return true }
             return HostFolder.contains(file: file, in: directory, under: root)
         }
@@ -848,7 +849,6 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
             previous.tools.source = controller
             controller.threadTools = previous.tools
             controller.git = previous.tools.git
-            controller.git?.isRunning = controller.thread?.isRunning == true
             parkReturningTools(controller)
         } else if let file, chat === controller, controller.threadTools == nil,
                   controller.project.raw["archivedAt"] == .null, controller.project.id == file.project,
@@ -1184,7 +1184,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
                         if statusChanged { updateStatus() }
                         else {
                             if historyChanged { refreshThreadHistory() }
-                            (chat?.threadTools?.topViewController as? SourceFileViewController)?.refreshAgentActivity()
+                            chat?.threadTools?.refreshAgentActivity()
                             sessions?.changed(self)
                         }
                         if let target = pendingThread { openThread(target) }
@@ -1462,7 +1462,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         refreshThreadHistory()
         updatePressure()
         chat?.threadTools?.refreshLocation()
-        (chat?.threadTools?.topViewController as? SourceFileViewController)?.refreshAgentActivity()
+        chat?.threadTools?.refreshAgentActivity()
         updateWorkspaceButtons()
         for page in openChats { page.threadTools?.updateButtons() }
         sidebar.statusMessage = transportError ?? shellError ?? catalogError ?? sidebar.draftError ?? cachedMessage

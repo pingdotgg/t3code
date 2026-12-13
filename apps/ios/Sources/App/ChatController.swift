@@ -1022,9 +1022,8 @@ final class ChatController: UIViewController {
             }
         }
         if subscriptionChanged || (old?.thread.isRunning == true && !next.thread.isRunning) { markVisited() }
-        if runningChanged { git?.isRunning = next.thread.isRunning }
         if checkoutChanged || subscriptionChanged || runningChanged || old?.thread.activeRunId != next.thread.activeRunId {
-            (threadTools?.topViewController as? SourceFileViewController)?.refreshAgentActivity()
+            threadTools?.refreshAgentActivity()
         }
         if old?.checkpoints != next.checkpoints { git?.update(checkpoints: next.checkpoints) }
         settings?.update(next.thread, sequence: next.sequence)
