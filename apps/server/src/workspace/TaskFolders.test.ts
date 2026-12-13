@@ -897,7 +897,7 @@ it.live("removes what it created when one repository fails", () =>
 it.live("stops a multi-repository folder when interrupted while a submodule clones", () =>
   withState((state) =>
     Effect.gen(function* () {
-      const { fileSystem, path, tmp, run, repository } = yield* fixture;
+      const { fileSystem, path, tmp, run, repository, worktreeCount } = yield* fixture;
       // A remote that accepts the clone's request and never answers, like a very large one.
       let markRequested = () => {};
       const requested = new Promise<void>((resolve) => {
@@ -952,6 +952,10 @@ it.live("stops a multi-repository folder when interrupted while a submodule clon
       yield* Fiber.await(fiber);
 
       assert.isTrue(stopped, "the clone kept the interrupt waiting");
+      for (const name of ["api", "app"]) {
+        assert.equal(yield* worktreeCount(path.join(tmp, "shop", name)), 1);
+      }
+      assert.deepEqual(yield* (yield* TaskFolderStore.TaskFolderStore).list, []);
     }),
   ),
 );
