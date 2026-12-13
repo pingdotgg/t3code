@@ -21,7 +21,14 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { checkMigrations, checkDatabaseFile, isDatabaseBusy } from "./Migrations.ts";
 import { makeRepairDirectory, removeAbandonedRepairs } from "./repairDirectory.ts";
-import { checkRepairFiles, makeRepairWal, publishRepairWal, syncDirectory } from "./repairWal.ts";
+import {
+  checkRepairFiles,
+  eligibleRepairFile,
+  makeRepairWal,
+  publishRepairWal,
+  repairWalSpace,
+  syncDirectory,
+} from "./repairWal.ts";
 import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
 import { rebuildMessageSearch } from "../orchestration-v2/messageSearchIndex.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
@@ -139,7 +146,17 @@ export class DatabaseInsufficientSpaceError extends Schema.TaggedError<DatabaseI
   },
 ) {
   override get message() {
-    return `Reclaiming needs ${formatDatabaseBytes(this.neededBytes)} of free disk space in ${this.directory}. ${formatDatabaseBytes(this.freeBytes)} is free.`;
+    return this.messageFor(`in ${this.directory}`);
+  }
+
+  messageFor(location: string) {
+    const needed = formatDatabaseBytes(this.neededBytes);
+    const free = formatDatabaseBytes(this.freeBytes);
+    const detail =
+      needed === free
+        ? `Free at least ${Math.ceil((this.neededBytes - this.freeBytes) / 1024)} KiB more.`
+        : `${free} is free.`;
+    return `Reclaiming needs ${needed} of free disk space ${location}. ${detail}`;
   }
 }
 
@@ -169,6 +186,7 @@ export class DatabaseMaintenance extends Context.Service<
   {
     readonly inspect: (databasePath: string) => Effect.Effect<
       RepairTarget & {
+        readonly pageSize: number;
         readonly databaseBytes: number;
         readonly reclaimableBytes: number;
         /** Size of the database from before 0.1.0 still kept beside it, or null. */
@@ -477,6 +495,7 @@ const make = Effect.gen(function* () {
         const useWal = yield* checkReclaimSpace(
           resolved,
           storage.databaseBytes - storage.reclaimableBytes,
+          storage.pageSize,
         );
         if (!sameDatabase(target.file, yield* fs.stat(databasePath))) {
           return yield* new DatabaseRepairChangedError({ path: databasePath });
@@ -694,16 +713,24 @@ const readVolume = Effect.fn("DatabaseMaintenance.readVolume")(function* (direct
     try: () => NodeFS.promises.statfs(directory),
     catch: checkError,
   });
-  return { dev, type: stats.type, freeBytes: stats.bavail * stats.bsize };
+  return {
+    directory,
+    dev,
+    type: stats.type,
+    blockSize: stats.bsize,
+    freeBytes: stats.bavail * stats.bsize,
+  };
 });
 
 /**
  * VACUUM copies the live pages to a temporary file, then writes them again to the WAL.
- * Check both volumes before stopping the server and again under the exclusive lock.
+ * Check the volumes before stopping the server and again under the exclusive lock.
  */
 export const checkReclaimSpace = Effect.fn("DatabaseMaintenance.checkReclaimSpace")(function* (
   databasePath: string,
   liveBytes: number,
+  pageSize: number,
+  serverRuntimeStatePath?: string,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -718,41 +745,56 @@ export const checkReclaimSpace = Effect.fn("DatabaseMaintenance.checkReclaimSpac
   const database = yield* readVolume(databaseDirectory);
   const temp = yield* readVolume(tempDirectory);
   const shared = database.dev === temp.dev;
+  // Before shutdown, reserve a block where the server ownership lock will create
+  // its journal. A database symlink can put that on a different volume.
+  const lock =
+    serverRuntimeStatePath === undefined
+      ? undefined
+      : yield* readVolume(path.dirname(serverRuntimeStatePath));
+  const withLock = (volume: typeof database, bytes: number) =>
+    volume.dev === lock?.dev ? (Math.ceil(bytes / volume.blockSize) + 1) * volume.blockSize : bytes;
   // Only stage a WAL on local Linux filesystems when ordinary VACUUM will not fit.
   // ext and tmpfs only. Copy-on-write filesystems can need another copy at checkpoint.
-  let useWal = false;
+  const ordinaryBytes = withLock(database, shared ? 2 * copyBytes : copyBytes);
+  let neededBytes = ordinaryBytes;
   if (
     shared &&
-    database.freeBytes < 2 * copyBytes &&
+    database.freeBytes < ordinaryBytes &&
     (yield* HostProcess.Platform) === "linux" &&
     [0xef53, 0x01021994].includes(database.type)
   ) {
     // A single-file bind mount can put the database on a different filesystem.
     const file = yield* readVolume(resolvedPath);
-    useWal = file.dev === database.dev && file.type === database.type;
+    if (
+      file.dev === database.dev &&
+      file.type === database.type &&
+      (yield* Effect.try({
+        try: () => eligibleRepairFile(resolvedPath),
+        catch: (cause) => new DiskSpaceCheckError({ path: databasePath, cause }),
+      }))
+    ) {
+      // ext allocates a block for the scratch directory. tmpfs charges only file data.
+      const directoryBytes = database.type === 0xef53 ? database.blockSize : 0;
+      const stagedBytes = repairWalSpace(liveBytes, pageSize, database.blockSize) + directoryBytes;
+      const roundedCopy = Math.ceil(copyBytes / database.blockSize) * database.blockSize;
+      neededBytes = Math.min(ordinaryBytes, withLock(database, Math.max(roundedCopy, stagedBytes)));
+    }
   }
-  if (useWal) {
-    yield* Effect.try({
-      try: () => checkRepairFiles(resolvedPath),
-      catch: (cause) => new DiskSpaceCheckError({ path: databasePath, cause }),
-    });
+  const check = ({ directory, freeBytes }: typeof database, required: number) =>
+    freeBytes < required
+      ? Effect.fail(
+          new DatabaseInsufficientSpaceError({
+            path: databasePath,
+            directory,
+            neededBytes: required,
+            freeBytes,
+          }),
+        )
+      : Effect.void;
+  yield* check(database, neededBytes);
+  if (!shared) yield* check(temp, withLock(temp, copyBytes));
+  if (lock && lock.dev !== database.dev && lock.dev !== temp.dev) {
+    yield* check(lock, lock.blockSize);
   }
-  const neededBytes = shared && !useWal ? 2 * copyBytes : copyBytes;
-  if (database.freeBytes < neededBytes) {
-    return yield* new DatabaseInsufficientSpaceError({
-      path: databasePath,
-      directory: databaseDirectory,
-      neededBytes,
-      freeBytes: database.freeBytes,
-    });
-  }
-  if (!shared && temp.freeBytes < copyBytes) {
-    return yield* new DatabaseInsufficientSpaceError({
-      path: databasePath,
-      directory: tempDirectory,
-      neededBytes: copyBytes,
-      freeBytes: temp.freeBytes,
-    });
-  }
-  return useWal;
+  return neededBytes < ordinaryBytes;
 });

@@ -435,7 +435,7 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
         }).pipe(Effect.scoped);
         yield* initializeV2Database(dbPath);
         yield* fs.remove(path.join(folder, "unrelated"));
-        yield* DatabaseMaintenance.checkReclaimSpace(dbPath, 1);
+        yield* DatabaseMaintenance.checkReclaimSpace(dbPath, 1, 4096);
         assert.isFalse(yield* fs.exists(folder));
         assert.equal(yield* fs.readFileString(dbPath + "-wal"), "committed");
       }),
@@ -452,7 +452,7 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
         const linked = path.join(home, "statev2.sqlite");
         yield* fs.symlink(path.join(data, "statev2.sqlite"), linked);
 
-        const shortfall = yield* DatabaseMaintenance.checkReclaimSpace(linked, 2 ** 52).pipe(
+        const shortfall = yield* DatabaseMaintenance.checkReclaimSpace(linked, 2 ** 52, 4096).pipe(
           Effect.flip,
         );
         assert.strictEqual(shortfall._tag, "DatabaseInsufficientSpaceError");

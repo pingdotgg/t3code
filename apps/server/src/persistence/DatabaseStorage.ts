@@ -43,8 +43,6 @@ export const ServerRestart = Context.Reference<Effect.Effect<void> | null>(
   { defaultValue: () => null },
 );
 
-const formatGiB = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
-
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
@@ -223,7 +221,7 @@ const make = Effect.gen(function* () {
       });
     }
     // Only databases without automatic shrinking need it; a stale dialog can ask after another client's repair.
-    const { autoVacuum, databaseBytes, reclaimableBytes } =
+    const { autoVacuum, databaseBytes, reclaimableBytes, pageSize } =
       yield* DatabaseMaintenance.readStorage.pipe(Effect.provideService(SqlClient.SqlClient, sql));
     if (autoVacuum !== 0) {
       return yield* new DatabaseReclaimError({
@@ -233,6 +231,8 @@ const make = Effect.gen(function* () {
     yield* DatabaseMaintenance.checkReclaimSpace(
       config.dbPath,
       databaseBytes - reclaimableBytes,
+      pageSize,
+      config.serverRuntimeStatePath,
     ).pipe(
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.provideService(Path.Path, path),
@@ -256,7 +256,7 @@ const make = Effect.gen(function* () {
       }
       if (cause._tag === "DatabaseInsufficientSpaceError") {
         return new DatabaseReclaimError({
-          reason: `Reclaiming needs ${formatGiB(cause.neededBytes)} of free disk space on this machine. ${formatGiB(cause.freeBytes)} is free.`,
+          reason: cause.messageFor("on this machine"),
         });
       }
       return new DatabaseReclaimError({ reason: "Could not prepare the repair. Try again." });

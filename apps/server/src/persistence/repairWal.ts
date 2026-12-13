@@ -1,11 +1,29 @@
-// oxlint-disable effecttsgo/node-builtin-import -- Positional I/O on one offline scratch file and directory fsync.
+// oxlint-disable effecttsgo/node-builtin-import -- Synchronous file identity, positional I/O and directory sync during publication.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+// oxlint-enable effecttsgo/node-builtin-import
 
 const WAL_HEADER = 32;
 const FRAME_HEADER = 24;
 const LOCK_BYTE = 0x40000000;
+
+export function repairWalSpace(liveBytes: number, pageSize: number, blockSize: number) {
+  const allocated = (bytes: number) => Math.ceil(bytes / blockSize) * blockSize;
+  const pages = Math.ceil(liveBytes / pageSize);
+  // Enabling incremental vacuum adds a five-byte pointer map entry per page.
+  const mapPages = Math.ceil(pages / Math.floor(pageSize / 5));
+  const frames = pages + mapPages;
+  const wal = allocated(WAL_HEADER + frames * (pageSize + FRAME_HEADER));
+  // The first 32 KiB WAL index block holds 4062 frames, later blocks hold 4096.
+  // https://sqlite.org/walformat.html#wal_index_hash_tables
+  const index = allocated(Math.ceil((frames + 34) / 4096) * 32768);
+  // Leaving WAL mode journals page one (512-byte header and 8-byte record overhead)
+  // while the one-page verifier still exists.
+  // After it closes, checkpointing may grow the original by the new map pages.
+  const verify = allocated(pageSize) + allocated(512 + pageSize + 8);
+  return wal + index + Math.max(verify, allocated(mapPages * pageSize));
+}
 
 /**
  * Turn only the disposable VACUUM INTO output into one transaction. SQLite must
@@ -99,7 +117,7 @@ export function makeRepairWal(path: string, pageSize: number, size: number) {
 }
 
 // SQLite must own all three names. In particular, do not checkpoint through a link.
-export function checkRepairFiles(path: string) {
+export function eligibleRepairFile(path: string) {
   const file = NodeFS.lstatSync(path, { bigint: true });
   if (
     !file.isFile() ||
@@ -107,7 +125,7 @@ export function checkRepairFiles(path: string) {
     Number(file.uid) !== process.geteuid?.() ||
     (file.mode & 0o600n) !== 0o600n
   ) {
-    throw new Error("Unsupported database file");
+    return undefined;
   }
   for (const suffix of ["-journal", "-wal", "-shm"]) {
     const sidecar = NodeFS.lstatSync(path + suffix, { bigint: true, throwIfNoEntry: false });
@@ -116,11 +134,18 @@ export function checkRepairFiles(path: string) {
       (!sidecar.isFile() ||
         sidecar.nlink !== 1n ||
         sidecar.uid !== file.uid ||
-        (sidecar.mode & 0o600n) !== 0o600n)
+        (sidecar.mode & 0o600n) !== 0o600n ||
+        (suffix === "-journal" && sidecar.size !== 0n))
     ) {
-      throw new Error("Unsupported SQLite sidecar");
+      return undefined;
     }
   }
+  return file;
+}
+
+export function checkRepairFiles(path: string) {
+  const file = eligibleRepairFile(path);
+  if (!file) throw new Error("Unsupported database file or SQLite sidecar");
   return file;
 }
 
@@ -150,8 +175,7 @@ export function publishRepairWal(
     staged.size !== verified.size ||
     staged.uid !== verified.uid ||
     staged.nlink !== 1n ||
-    staged.mode !== verified.mode ||
-    (NodeFS.lstatSync(resolved + "-journal", { throwIfNoEntry: false })?.size ?? 0) !== 0
+    staged.mode !== verified.mode
   ) {
     throw new Error("Database changed during repair");
   }

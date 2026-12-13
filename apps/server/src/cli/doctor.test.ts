@@ -160,6 +160,7 @@ it.effect(
               Layer.succeed(DatabaseMaintenance, {
                 inspect: () =>
                   Effect.succeed({
+                    pageSize: 4096,
                     databaseBytes: 2000,
                     reclaimableBytes: 1000,
                     file,
@@ -246,6 +247,7 @@ it.effect(
             Layer.succeed(DatabaseMaintenance, {
               inspect: () =>
                 Effect.succeed({
+                  pageSize: 4096,
                   databaseBytes: hugeLiveBytes,
                   reclaimableBytes: 0,
                   file,

@@ -167,6 +167,8 @@ export const runDoctor = Effect.fn("runDoctor")(function* (
     yield* DatabaseMaintenance.checkReclaimSpace(
       databasePath,
       Math.max(0, status.databaseBytes - status.reclaimableBytes),
+      status.pageSize,
+      paths.serverRuntimeStatePath,
     );
     const service = yield* BootService.BootService;
     yield* Console.log("\nReclaiming database space. Each step is shown as it starts.");
