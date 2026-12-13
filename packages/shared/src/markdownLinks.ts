@@ -18,6 +18,9 @@ const RELATIVE_PATH_PREFIX_PATTERN = /^(~\/|\.{1,2}\/)/;
 // Escaped currency (`\$0.50`, `~\$235/mo`), not a rooted or home path.
 const ESCAPED_CURRENCY_PATTERN = /^~?\\\$\d/;
 
+// A bare root has no folder or file name to show or open.
+const ROOT_ONLY_PATH_PATTERN = /^(?:~\/|\.{1,2}\/|\/|[A-Za-z]:[\\/]|\\\\)$/;
+
 // Names may use any script (`線性代數/考試.pdf`), routing punctuation (`posts.$id.tsx`,
 // `(group)/[id]/+page.svelte`, `@scope/pkg`) and `&',!` (`docs/R&D/notes.md`). A `#`, `%` or `?`
 // here was percent-encoded in the link. The final segment is optional so an explicit
@@ -253,7 +256,9 @@ export function inlineCodeFilePathCandidate(codeText: string): string | null {
   const candidate = isWindowsAbsolutePath(trimmed) ? trimmed : trimmed.replaceAll("\\", "/");
   const hasPosition = POSITION_SUFFIX_PATTERN.test(candidate);
   if (!hasPosition && !PATH_SEPARATOR_PATTERN.test(candidate)) return null;
-  if (ELIDED_PATH_SEGMENT_PATTERN.test(candidate.replace(POSITION_SUFFIX_PATTERN, ""))) return null;
+  const withoutPosition = candidate.replace(POSITION_SUFFIX_PATTERN, "");
+  if (ELIDED_PATH_SEGMENT_PATTERN.test(withoutPosition)) return null;
+  if (ROOT_ONLY_PATH_PATTERN.test(withoutPosition)) return null;
 
   const hasExplicitPathShape =
     RELATIVE_PATH_PREFIX_PATTERN.test(candidate) ||
