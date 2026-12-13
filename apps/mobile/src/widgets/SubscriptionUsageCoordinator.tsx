@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { selectEnvironmentsForUsageLimits } from "@t3tools/client-runtime/state/usage";
 import { Atom } from "effect/reactivity";
 import { useLocale, useMessages } from "gt-react-native";
 import * as Linking from "expo-linking";
@@ -21,7 +22,9 @@ const snapshotAtoms = new Map<string, ReturnType<typeof makeSnapshotAtom>>();
 function makeSnapshotAtom(resolve: MessageResolver) {
   return Atom.make((get) =>
     buildSubscriptionUsageSnapshot(
-      get(environmentPresentations.presentationsWithProvidersAtom),
+      selectEnvironmentsForUsageLimits(
+        get(environmentPresentations.presentationsWithProvidersAtom),
+      ),
       Linking.createURL("settings/usage", { queryParams: { tab: "limits" } }),
       Platform.OS === "android" ? Infinity : 6,
       resolve,

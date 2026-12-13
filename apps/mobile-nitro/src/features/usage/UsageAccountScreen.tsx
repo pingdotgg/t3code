@@ -1,7 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { resetCreditFailureText } from "@t3tools/client-runtime/state/usage";
+import {
+  resetCreditFailureText,
+  selectEnvironmentsForUsageLimits,
+} from "@t3tools/client-runtime/state/usage";
 import {
   AuthProvidersManageScope,
   EnvironmentId,
@@ -37,7 +40,7 @@ import {
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { selectPresentations, useNowMinuteMs } from "./UsageLimits.tsx";
+import { useNowMinuteMs } from "./UsageLimits.tsx";
 
 const OUTCOME_TEXT: Record<ProviderConsumeResetCreditOutcome, string> = {
   reset: msg("Reset applied. Your windows have cleared."),
@@ -179,7 +182,7 @@ export function UsageAccountScreen() {
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
   const now = useNowMinuteMs();
   const [revealed, setRevealed] = useState(false);
-  const selected = selectPresentations(
+  const selected = selectEnvironmentsForUsageLimits(
     presentations,
     environmentIds === null ? null : new Set(environmentIds.map((id) => EnvironmentId.make(id))),
   );

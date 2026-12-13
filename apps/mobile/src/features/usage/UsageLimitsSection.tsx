@@ -362,9 +362,8 @@ export function useRefreshLimits(
   useAtomMount(
     active && tabActive && connectedKey !== "" ? limitsAutoRefreshSetAtom(connectedKey) : IDLE_ATOM,
   );
-  const failedIds = new Set(
-    useAtomValue(limitsRefreshFailuresAtom(environmentIdsKey(selected.map(([id]) => id)))),
-  );
+  const displayedKey = connectedKey || environmentIdsKey(selected.map(([id]) => id));
+  const failedIds = new Set(useAtomValue(limitsRefreshFailuresAtom(displayedKey)));
   const failedLabels = selected
     .filter(([environmentId]) => failedIds.has(environmentId))
     .map(([, presentation]) => presentation.entry.target.label);

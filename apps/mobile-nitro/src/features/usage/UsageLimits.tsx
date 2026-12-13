@@ -1,4 +1,5 @@
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
+import { selectEnvironmentsForUsageLimits } from "@t3tools/client-runtime/state/usage";
 import { minuteTick } from "@t3tools/client-runtime/clock";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
@@ -90,9 +91,8 @@ export function useRefreshLimits(
     .map(([environmentId]) => environmentId);
   const connectedKey = environmentIdsKey(connectedIds);
   useAtomMount(active && connectedKey !== "" ? limitsAutoRefreshSetAtom(connectedKey) : IDLE_ATOM);
-  const failedIds = new Set(
-    useAtomValue(limitsRefreshFailuresAtom(environmentIdsKey(selected.map(([id]) => id)))),
-  );
+  const displayedKey = connectedKey || environmentIdsKey(selected.map(([id]) => id));
+  const failedIds = new Set(useAtomValue(limitsRefreshFailuresAtom(displayedKey)));
   const failedLabels = selected
     .filter(([environmentId]) => failedIds.has(environmentId))
     .map(([, presentation]) => presentation.entry.target.label);
@@ -395,7 +395,7 @@ export function UsageLimitsSection(props: {
   const colors = useProviderColors();
   const m = useMessages();
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
-  const selected = selectPresentations(presentations, selectedEnvironmentIds);
+  const selected = selectEnvironmentsForUsageLimits(presentations, selectedEnvironmentIds);
   const pools = collectLimitPools(collectLimitAccounts(selected), now);
   const quotaSources = collectHttpQuotaSources(selected);
   const notices = collectLimitNotices(selected, m);

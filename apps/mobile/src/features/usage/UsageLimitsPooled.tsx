@@ -1,4 +1,5 @@
 import { usageLimitsShowUsedAtom } from "../../state/preferences";
+import { selectEnvironmentsForUsageLimits } from "@t3tools/client-runtime/state/usage";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { EnvironmentId } from "@t3tools/contracts";
@@ -552,10 +553,7 @@ export function UsageLimitsSection({
     environmentPresentations.presentationsWithProvidersAtom,
     use(NativeWorkspaceTabActivityContext)?.active ?? true,
   );
-  const selected =
-    selectedEnvironmentIds === null
-      ? presentations
-      : new Map([...presentations].filter(([id]) => selectedEnvironmentIds.has(id)));
+  const selected = selectEnvironmentsForUsageLimits(presentations, selectedEnvironmentIds);
   const pools = collectLimitPools(collectLimitAccounts(selected), now);
   const quotaSources = collectHttpQuotaSources(selected);
   const m = useMessages();
@@ -733,10 +731,7 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
   const now = useNowMinuteMs();
   const selectedIds =
     environmentIds === null ? null : new Set(environmentIds.map((id) => EnvironmentId.make(id)));
-  const selected =
-    selectedIds === null
-      ? presentations
-      : new Map([...presentations].filter(([id]) => selectedIds.has(id)));
+  const selected = selectEnvironmentsForUsageLimits(presentations, selectedIds);
   const accounts = collectLimitAccounts(selected);
   const account = accounts.find((candidate) => candidate.key === accountKey);
   const pool = collectLimitPools(accounts, now)

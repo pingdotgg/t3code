@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { selectEnvironmentsForUsageLimits } from "@t3tools/client-runtime/state/usage";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
@@ -40,7 +41,9 @@ const snapshotAtoms = new Map<string, ReturnType<typeof makeSnapshotAtom>>();
 function makeSnapshotAtom(resolve: MessageResolver) {
   return Atom.make((get) =>
     buildSubscriptionUsageSnapshot(
-      get(environmentPresentations.presentationsWithProvidersAtom),
+      selectEnvironmentsForUsageLimits(
+        get(environmentPresentations.presentationsWithProvidersAtom),
+      ),
       "t3nitro://settings/usage?tab=limits",
       Platform.OS === "android" ? Infinity : 6,
       resolve,

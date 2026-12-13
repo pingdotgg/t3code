@@ -13,7 +13,10 @@ import type { M } from "gt-i18n";
 
 import { errorDisplayMessage } from "../errors/translatable.ts";
 import { EnvironmentRpcUnavailableError } from "../rpc/client.ts";
-import type { createEnvironmentPresentationAtoms } from "./presentation.ts";
+import type {
+  createEnvironmentPresentationAtoms,
+  EnvironmentPresentationWithProviders,
+} from "./presentation.ts";
 import { executeAtomQuery, runAtomCommand, squashAtomCommandFailure } from "./runtime.ts";
 import type { createServerEnvironmentAtoms } from "./server.ts";
 
@@ -78,6 +81,18 @@ export function resetCreditFailureText(
 export function environmentIdsKey(environmentIds: Iterable<EnvironmentId>): string {
   const sorted = [...environmentIds].sort();
   return sorted.length === 0 ? "" : JSON.stringify(sorted);
+}
+
+export function selectEnvironmentsForUsageLimits(
+  presentations: ReadonlyMap<EnvironmentId, EnvironmentPresentationWithProviders>,
+  selectedIds: ReadonlySet<EnvironmentId> | null = null,
+) {
+  if (selectedIds === null && presentations.size < 2) return presentations;
+
+  const selected = [...presentations].filter(([id]) => selectedIds === null || selectedIds.has(id));
+  const connected = selected.filter(([, host]) => host.connection.phase === "connected");
+
+  return new Map(connected.length > 0 ? connected : selected);
 }
 
 const limitsRefreshAfter = new Map<EnvironmentId, number>();

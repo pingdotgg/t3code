@@ -10,7 +10,10 @@ import {
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
-import { resetCreditFailureText } from "@t3tools/client-runtime/state/usage";
+import {
+  resetCreditFailureText,
+  selectEnvironmentsForUsageLimits,
+} from "@t3tools/client-runtime/state/usage";
 import {
   type LimitPace,
   paceOf,
@@ -408,9 +411,9 @@ export function UsageLimitsSection({
     [...hiddenProviders].map((provider) => PROVIDER_PRESENTATION[provider].driverKind),
   );
   const isVisible = (driver: ServerProvider["driver"]) => !hiddenDrivers.has(driver);
+  const environments = selectEnvironmentsForUsageLimits(presentations, selectedEnvironmentIds);
   const selected = new Map(
-    [...presentations].flatMap(([id, presentation]) => {
-      if (selectedEnvironmentIds !== null && !selectedEnvironmentIds.has(id)) return [];
+    [...environments].flatMap(([id, presentation]) => {
       const config = presentation.serverConfig;
       if (hiddenDrivers.size === 0 || config === null) return [[id, presentation] as const];
       return [
