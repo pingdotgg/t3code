@@ -4979,8 +4979,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return decided.success;
   });
 
-  // A guest send or metadata continuation stages the entire thread before
-  // planning its message. Check run presence in the same snapshot as that checkout.
+  // The dispatch span covers this read. A guest send or metadata continuation
+  // stages the whole thread, so read its checkout and latest run together.
   const readThreadForMutation = Effect.fnUntraced(function* (
     command: ThreadCommand & { readonly threadId: ThreadId },
   ) {
@@ -8197,7 +8197,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ]);
   });
 
-  // Providers own native subagent conversations; messages cannot target them, and adapters ask questions on the parent.
+  // These checks share the dispatch span. Providers own native subagent
+  // conversations, so adapters ask questions on the parent instead.
   const checkMessageTarget = Effect.fnUntraced(function* (
     command: Pick<OrchestrationV2Command, "commandId"> & { readonly threadId: ThreadId },
     thread: OrchestrationV2AppThread,
