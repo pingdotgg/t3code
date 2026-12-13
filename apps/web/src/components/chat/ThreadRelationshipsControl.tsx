@@ -92,6 +92,7 @@ import { ThreadLineageWorkflowRow } from "./ThreadLineageWorkflowRow";
 import { reconcileProjectedSubagent } from "./threadSubagentsPanel.logic";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { useOwnerWindow } from "../../lib/ownerWindow";
+import { requestWorkspaceFocus } from "../../lib/workspaceFocus";
 import { openSideThread, resolveThreadOpenRoute } from "../../lib/sideChatPane";
 import {
   rightPanelHostRef,
@@ -1156,6 +1157,14 @@ export function ThreadRelationshipsPanel(props: {
     if (subagentsOpen) {
       panels.setMaximized(rightPanelHostRef(ref), false);
       panels.close(ref);
+      // Closing the panel can remount this button in the inline details card.
+      requestWorkspaceFocus(
+        {
+          area: "details",
+          selector: '[data-thread-details-panel="inline"] [data-lineage-subagents]',
+        },
+        view.document,
+      );
     } else {
       panels.open(ref, "subagents");
     }
@@ -1192,7 +1201,7 @@ export function ThreadRelationshipsPanel(props: {
                         size="icon-xs"
                         variant="ghost"
                         part="icon"
-                        id={`lineage-subagents-${threadScopeKey}`}
+                        data-lineage-subagents
                         aria-label={panelLabel}
                         aria-expanded={subagentsOpen}
                         onClick={toggleSubagents}
