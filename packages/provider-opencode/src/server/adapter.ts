@@ -4212,6 +4212,9 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
               sessionID: sourceId,
               ...(before === undefined ? {} : { messageID: before }),
             };
+            const matchesCut = (fork: ReadonlyArray<OpenCodeMessageWithParts>) =>
+              fork.length === prefix.length &&
+              openCodeForkContent(fork) === openCodeForkContent(prefix);
             let forkSnapshot: string | undefined;
             const prepared = yield* Effect.acquireRelease(
               sdkCall("session.fork", params, (signal) =>
@@ -4226,12 +4229,14 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                 })),
               ),
               (copy, exit) => {
-                if (Exit.isSuccess(exit) || forkSnapshot === undefined) return Effect.void;
+                if (Exit.isSuccess(exit) || copy.nativeThreadId === sourceId) return Effect.void;
                 // Summarize may already have appended its request and partial response.
                 // Never claim any other new work, even on an interrupted copy.
                 const snapshot = forkSnapshot;
-                return Effect.gen(function* () {
+                const readAbandoned = Effect.gen(function* () {
                   const messages = yield* readMessages(copy.nativeThreadId);
+                  // The first read or hash can itself be interrupted, before we ask for a summary.
+                  if (snapshot === undefined) return matchesCut(messages) ? messages : undefined;
                   if ((yield* openCodeSnapshot(messages.slice(0, prefix.length))) !== snapshot)
                     return;
                   const extra = messages.slice(prefix.length);
@@ -4250,19 +4255,38 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                     )
                       return;
                   }
+                  return messages;
+                });
+                return Effect.gen(function* () {
+                  let messages = yield* readAbandoned;
+                  if (!messages) return;
+                  // Cancelling the HTTP request leaves the native summary running. Stop only
+                  // our unfinished compaction, then validate the final messages again.
+                  const summary = messages[prefix.length + 1];
+                  if (
+                    messages.length > prefix.length &&
+                    (!summary || !openCodeMessageComplete(summary))
+                  ) {
+                    const params = { sessionID: copy.nativeThreadId };
+                    yield* sdkCall("session.abort", params, (signal) =>
+                      client.session.abort(params, { signal }),
+                    );
+                    messages = yield* readAbandoned;
+                    if (!messages) return;
+                  }
                   copies.set(copy, { snapshot: yield* openCodeSnapshot(messages) });
                   yield* discardPreparedCompaction(copy);
-                }).pipe(Effect.timeout("10 seconds"), Effect.ignore({ log: true }));
+                }).pipe(
+                  Effect.interruptible,
+                  Effect.timeout("10 seconds"),
+                  Effect.ignore({ log: true }),
+                );
               },
             );
             yield* Effect.gen(function* () {
               // Without a following message the fork copies all; a step that began since overshoots.
               const fork = yield* readMessages(prepared.nativeThreadId);
-              if (
-                prepared.nativeThreadId === sourceId ||
-                fork.length !== prefix.length ||
-                openCodeForkContent(fork) !== openCodeForkContent(prefix)
-              ) {
+              if (prepared.nativeThreadId === sourceId || !matchesCut(fork)) {
                 return yield* backgroundCompactionError("OpenCode's copy does not match the cut");
               }
               forkSnapshot = yield* openCodeSnapshot(fork);
@@ -4299,7 +4323,15 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           Effect.acquireUseRelease(
             Effect.forkIn(Effect.scoped(prepareCopy(input)), scope),
             Fiber.join,
-            Fiber.interrupt,
+            (fiber, exit) =>
+              Effect.gen(function* () {
+                if (Exit.isSuccess(exit)) return;
+                yield* Fiber.interrupt(fiber);
+                // The copy can finish just as its caller stops waiting for it.
+                const result = yield* Fiber.await(fiber);
+                if (Exit.isSuccess(result) && result.value !== null)
+                  yield* discardPreparedCompaction(result.value);
+              }),
           );
 
         const applyPreparedCompaction = Effect.fn("OpencodeAdapter.applyPreparedCompaction")(

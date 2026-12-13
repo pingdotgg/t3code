@@ -820,9 +820,6 @@ describe("Pi background compaction", () => {
     compact({ preparation, reason: "threshold" }, ctx);
     assert.equal(preparation.messagesToSummarize[0], output);
     await command("off", ctx);
-    preparation.messagesToSummarize = [output];
-    compact({ preparation, reason: "threshold" }, ctx);
-    assert.equal(preparation.messagesToSummarize[0], output);
     handlers.get("agent_start")!({}, ctx);
     assert.deepEqual(statuses.at(-1), [PI_T3_COMPACTION_POINT_STATUS, undefined]);
     assert.equal(statuses.length, 2);

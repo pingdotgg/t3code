@@ -122,7 +122,7 @@ export const layer = Layer.sync(BackgroundCompactions, () => {
     ),
     reserve: Effect.fn("BackgroundCompactions.reserve")((source) =>
       Effect.sync(() => {
-        if (entries.has(source.providerThreadId)) return false;
+        if (current(source.providerThreadId) !== undefined) return false;
         entries.set(source.providerThreadId, { state: "starting", source });
         return true;
       }),
