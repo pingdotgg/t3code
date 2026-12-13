@@ -5,13 +5,10 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as PlatformError from "effect/PlatformError";
-import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
 const MIN_ARCHIVE_ROWS = 8192;
 const STALE_ARCHIVE_MS = 60 * 60 * 1000;
-const MAX_ARCHIVE_ROTATION_ATTEMPTS = 4;
 const UUID_V4_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const decodeDocument = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 const decodeHeader = Schema.decodeUnknownEffect(
@@ -28,254 +25,98 @@ const decodeHeader = Schema.decodeUnknownEffect(
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-const isNotFound = (error: unknown): error is PlatformError.PlatformError =>
-  PlatformError.isPlatformError(error) && error.reason._tag === "NotFound";
-
-const isTransientReadError = (error: unknown): error is PlatformError.PlatformError =>
-  PlatformError.isPlatformError(error) && error.reason._tag !== "NotFound";
-
+/**
+ * Persists a large usage cache as an immutable archive (`<file>.<uuid>`) plus a small manifest
+ * at `<file>` holding only entries that changed since the archive was written. Unchanged history
+ * is carried forward by hardlinking the archive under a fresh id, so steady-state writes stay
+ * proportional to what changed. Small caches stay a single file.
+ */
 export function makeUsageCacheStore<Entry>(options: {
   readonly filePath: string;
   readonly collection: "files" | "databases";
   readonly rows: (entry: Entry) => number;
-  readonly encode: (entries: Map<string, Entry>, extra: object) => string | Iterable<string>;
+  readonly encode: (
+    entries: Map<string, Entry>,
+    extra: Readonly<Record<string, unknown>>,
+  ) => string | Iterable<string>;
   readonly decode: (document: unknown) => Map<string, Entry>;
-  readonly validateDocument?: (document: unknown) => boolean;
+  readonly validateDocument: (document: unknown) => boolean;
 }) {
   const { filePath, collection, encode, decode } = options;
   const archivePath = (id: string) => `${filePath}.${id}`;
+  // The archive the next write may reuse; only set when it loaded completely.
   let archive: { id: string; entries: Map<string, Entry> } | undefined;
+  // The archive file on disk, removed once a write stops referencing it.
   let diskArchiveId: string | undefined;
-  let blockedReadError: PlatformError.PlatformError | undefined;
   let staleArchivesPruned = false;
-
-  const isValidPartDocument = (document: unknown): document is Record<string, unknown> =>
-    isRecord(document) &&
-    isRecord(Reflect.get(document, collection)) &&
-    (options.validateDocument ? options.validateDocument(document) : true);
 
   const readPart = Effect.fn("UsageCache.readPart")(function* (path: string) {
     const fs = yield* FileSystem.FileSystem;
     const document = yield* decodeDocument(yield* fs.readFileString(path));
-    const validEnvelope = isValidPartDocument(document);
-    const saved = validEnvelope
-      ? (Reflect.get(document, collection) as Record<string, unknown>)
-      : null;
-    const keys = saved ? Object.keys(saved) : [];
-    const entries = validEnvelope ? decode(document) : new Map<string, Entry>();
-    return {
-      document,
-      entries,
-      keys,
-      validEnvelope,
-      complete: validEnvelope && keys.length === entries.size,
-    };
-  });
-
-  const readManifestArchiveId = Effect.fn("UsageCache.readManifestArchiveId")(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const rawResult = yield* Effect.result(fs.readFileString(filePath));
-    if (Result.isFailure(rawResult)) {
-      return isTransientReadError(rawResult.failure)
-        ? { transient: true as const, error: rawResult.failure }
-        : {};
+    const saved = isRecord(document) ? document[collection] : undefined;
+    if (!isRecord(saved) || !options.validateDocument(document)) {
+      const keys: string[] = [];
+      return { document, entries: new Map<string, Entry>(), keys, valid: false, complete: false };
     }
-    const parsed = yield* Effect.result(
-      decodeDocument(rawResult.success).pipe(Effect.flatMap(decodeHeader)),
-    );
-    return Result.isSuccess(parsed) ? { id: parsed.success.archive?.id } : {};
+    const keys = Object.keys(saved);
+    const entries = decode(document);
+    return { document, entries, keys, valid: true, complete: keys.length === entries.size };
   });
 
   const read = Effect.gen(function* () {
-    for (let attempt = 0; attempt < MAX_ARCHIVE_ROTATION_ATTEMPTS; attempt += 1) {
-      const currentResult = yield* Effect.result(readPart(filePath));
-      if (Result.isFailure(currentResult)) {
-        const error = currentResult.failure;
-        if (isNotFound(error) && attempt === 0) continue;
-        archive = undefined;
-        blockedReadError = isTransientReadError(error) ? error : undefined;
-        return yield* error;
-      }
-      const current = currentResult.success;
-      const headerResult = yield* Effect.result(decodeHeader(current.document));
-      if (Result.isFailure(headerResult)) {
-        archive = undefined;
-        blockedReadError = undefined;
-        return yield* headerResult.failure;
-      }
-      const header = headerResult.success;
-      if (!header.archive) {
-        archive = undefined;
-        diskArchiveId = undefined;
-        blockedReadError = undefined;
-        return {
-          document: current.document,
-          entries: current.entries,
-          complete: current.complete,
-          blocked: false,
-        };
-      }
-      const { id, order } = header.archive;
-      if (!current.validEnvelope) {
-        // Missing or malformed delta collection: do not resurrect superseded archive entries.
-        archive = undefined;
-        diskArchiveId = id;
-        blockedReadError = undefined;
-        return {
-          document: current.document,
-          entries: new Map<string, Entry>(),
-          complete: false,
-          blocked: false,
-        };
-      }
-      const baseResult = yield* Effect.result(readPart(archivePath(id)));
-      if (Result.isFailure(baseResult)) {
-        const error = baseResult.failure;
-        if (isNotFound(error)) {
-          // Confirm absence against a stable manifest; if a concurrent writer rotated the archive
-          // to a different ID, retry and refuse destructive writes if contention persists.
-          const latestManifest = yield* readManifestArchiveId();
-          if ("transient" in latestManifest) {
-            archive = undefined;
-            blockedReadError = latestManifest.error;
-            diskArchiveId = undefined;
-            return {
-              document: current.document,
-              entries: new Map(current.entries),
-              complete: false,
-              blocked: true,
-            };
-          }
-          if (latestManifest.id !== id) {
-            if (attempt < MAX_ARCHIVE_ROTATION_ATTEMPTS - 1) continue;
-            archive = undefined;
-            blockedReadError = error;
-            diskArchiveId = undefined;
-            return {
-              document: current.document,
-              entries: new Map(current.entries),
-              complete: false,
-              blocked: true,
-            };
-          }
-          archive = undefined;
-          blockedReadError = undefined;
-          diskArchiveId = id;
-          return {
-            document: current.document,
-            entries: new Map(current.entries),
-            complete: false,
-            blocked: false,
-          };
-        }
-        archive = undefined;
-        if (isTransientReadError(error)) {
-          // Keep the archive untouched on disk and block destructive writes until a healthy read recovers.
-          blockedReadError = error;
-          diskArchiveId = undefined;
-        } else {
-          // Confirmed unparseable archive: salvage delta entries and allow replacement on next write.
-          blockedReadError = undefined;
-          diskArchiveId = id;
-        }
-        return {
-          document: current.document,
-          entries: new Map(current.entries),
-          complete: false,
-          blocked: blockedReadError !== undefined,
-        };
-      }
-      const base = baseResult.success;
-      blockedReadError = undefined;
-      diskArchiveId = id;
-      if (
-        !base.validEnvelope ||
-        base.entries.size === 0 ||
-        (isRecord(base.document) && "archive" in base.document)
-      ) {
-        // Malformed, empty, or nested-manifest archive base cannot satisfy completeness or be reused.
-        archive = undefined;
-        return {
-          document: current.document,
-          entries: new Map(current.entries),
-          complete: false,
-          blocked: false,
-        };
-      }
-      const entries = new Map(base.entries);
-      for (const key of current.keys) {
-        if (!current.entries.has(key)) entries.delete(key);
-      }
-      for (const [key, entry] of current.entries) entries.set(key, entry);
-      if (order) {
-        for (const key of order) {
-          const entry = entries.get(key);
-          if (entry === undefined) continue;
-          entries.delete(key);
-          entries.set(key, entry);
-        }
-      }
-      const complete = current.complete && base.complete;
-      archive = complete ? { id, entries: base.entries } : undefined;
-      return { document: current.document, entries, complete, blocked: false };
+    archive = undefined;
+    diskArchiveId = undefined;
+    const current = yield* readPart(filePath);
+    const header = (yield* decodeHeader(current.document)).archive;
+    if (!header) return current;
+    diskArchiveId = header.id;
+    // A manifest this version can't read may have superseded any archived entry.
+    if (!current.valid) return current;
+    const base = yield* readPart(archivePath(header.id)).pipe(Effect.option);
+    if (
+      Option.isNone(base) ||
+      base.value.entries.size === 0 ||
+      (isRecord(base.value.document) && "archive" in base.value.document)
+    ) {
+      // Without its base, the manifest only holds recent changes: usable, but not complete.
+      return { ...current, complete: false };
     }
-    return yield* Effect.die("unreachable");
+    const entries = new Map(base.value.entries);
+    // A delta key that no longer decodes supersedes its archived entry; don't resurrect it.
+    for (const key of current.keys) {
+      if (!current.entries.has(key)) entries.delete(key);
+    }
+    for (const [key, entry] of current.entries) entries.set(key, entry);
+    // Key order is significant (duplicate attribution keeps the first copy).
+    for (const key of header.order ?? []) {
+      const entry = entries.get(key);
+      if (entry === undefined) continue;
+      entries.delete(key);
+      entries.set(key, entry);
+    }
+    const complete = current.complete && base.value.complete;
+    if (complete) archive = { id: header.id, entries: base.value.entries };
+    return { ...current, entries, complete };
   });
 
-  const isStaleArchiveDocument = Effect.fn("UsageCache.isStaleArchiveDocument")(function* (
-    candidatePath: string,
-  ) {
-    const fs = yield* FileSystem.FileSystem;
-    const raw = yield* fs.readFileString(candidatePath);
-    const document = yield* decodeDocument(raw);
-    if (!isValidPartDocument(document) || "archive" in document) {
-      return false;
-    }
-    const saved = Reflect.get(document, collection) as Record<string, unknown>;
-    const keys = Object.keys(saved);
-    if (keys.length === 0) return false;
-    const entries = decode(document);
-    return entries.size > 0 && entries.size === keys.length;
-  });
-
+  // Orphans come from a crash between writing an archive and its manifest. The age guard keeps
+  // this from racing another process that has written an archive but not yet its manifest.
   const pruneStaleArchives = Effect.fn("UsageCache.pruneStaleArchives")(
     function* (activeId: string | undefined) {
       const fs = yield* FileSystem.FileSystem;
       const pathService = yield* Path.Path;
-      const manifest = yield* readManifestArchiveId();
-      if ("transient" in manifest) return;
-      const protectedIds = new Set<string>();
-      if (activeId !== undefined) protectedIds.add(activeId);
-      if (manifest.id !== undefined) protectedIds.add(manifest.id);
-
       const dir = pathService.dirname(filePath);
       const prefix = `${pathService.basename(filePath)}.`;
       const staleBeforeMs = (yield* Clock.currentTimeMillis) - STALE_ARCHIVE_MS;
-      const names = yield* fs.readDirectory(dir);
-      for (const name of names) {
+      for (const name of yield* fs.readDirectory(dir)) {
         if (!name.startsWith(prefix)) continue;
-        const suffix = name.slice(prefix.length);
-        if (!UUID_V4_RE.test(suffix) || protectedIds.has(suffix)) continue;
+        const id = name.slice(prefix.length);
+        if (!UUID_V4_RE.test(id) || id === activeId) continue;
         const candidatePath = pathService.join(dir, name);
-        yield* Effect.gen(function* () {
-          const info = yield* fs.stat(candidatePath);
-          const mtimeMs = Option.getOrUndefined(info.mtime)?.getTime();
-          if (info.type !== "File" || mtimeMs === undefined || mtimeMs > staleBeforeMs) return;
-          if (!(yield* isStaleArchiveDocument(candidatePath))) return;
-          // Re-check mtime and manifest pointer after content verification to avoid racing a concurrent writer.
-          const latestInfo = yield* fs.stat(candidatePath);
-          const latestMtimeMs = Option.getOrUndefined(latestInfo.mtime)?.getTime();
-          if (
-            latestInfo.type !== "File" ||
-            latestMtimeMs === undefined ||
-            latestMtimeMs > staleBeforeMs
-          ) {
-            return;
-          }
-          const latestManifest = yield* readManifestArchiveId();
-          if ("transient" in latestManifest || latestManifest.id === suffix) return;
-          yield* fs.remove(candidatePath);
-        }).pipe(Effect.ignore);
+        const info = yield* fs.stat(candidatePath);
+        const mtimeMs = Option.getOrUndefined(info.mtime)?.getTime();
+        if (info.type !== "File" || mtimeMs === undefined || mtimeMs > staleBeforeMs) continue;
+        yield* fs.remove(candidatePath);
       }
     },
     (effect) => Effect.ignore(effect),
@@ -283,14 +124,11 @@ export function makeUsageCacheStore<Entry>(options: {
 
   const write = Effect.fn("UsageCache.write")(function* (
     snapshot: Map<string, Entry>,
-    extra: object,
+    extra: Readonly<Record<string, unknown>>,
   ) {
-    if (blockedReadError !== undefined) {
-      return yield* blockedReadError;
-    }
     const fs = yield* FileSystem.FileSystem;
     const previous = archive;
-    const previousDiskId = previous?.id ?? diskArchiveId;
+    const previousDiskId = diskArchiveId;
     const changes = new Map<string, Entry>();
     let totalRows = 0;
     let changedRows = 0;
@@ -305,7 +143,7 @@ export function makeUsageCacheStore<Entry>(options: {
 
     let next: typeof archive;
     let contents = snapshot;
-    let metadata = extra;
+    let metadata: Readonly<Record<string, unknown>> = extra;
     if (snapshot.size > 1 && totalRows >= MIN_ARCHIVE_ROWS) {
       const id = SecureRandom.uuidV4Unsafe();
       const target = archivePath(id);
@@ -315,18 +153,11 @@ export function makeUsageCacheStore<Entry>(options: {
         previous.entries.keys().every((key) => snapshot.has(key))
       ) {
         const previousPath = archivePath(previous.id);
-        const nowMs = yield* Clock.currentTimeMillis;
-        // Refresh the archive inode's mtime before linking so a newly created hardlink to an old
-        // archive never appears stale to a concurrent pruner.
-        const linked = yield* fs.stat(previousPath).pipe(
-          Effect.flatMap((info) => {
-            const touchSeconds =
-              Math.max(nowMs, Option.getOrUndefined(info.mtime)?.getTime() ?? 0) / 1000;
-            return fs.utimes(previousPath, touchSeconds, touchSeconds);
-          }),
-          Effect.andThen(fs.link(previousPath, target)),
-          Effect.isSuccess,
-        );
+        const nowSeconds = (yield* Clock.currentTimeMillis) / 1000;
+        // mtime is per inode: refresh it so the new link never looks stale to another pruner.
+        const linked = yield* fs
+          .utimes(previousPath, nowSeconds, nowSeconds)
+          .pipe(Effect.andThen(fs.link(previousPath, target)), Effect.isSuccess);
         if (linked) {
           next = { id, entries: previous.entries };
           contents = changes;
@@ -359,5 +190,5 @@ export function makeUsageCacheStore<Entry>(options: {
     }
   }, Effect.uninterruptible);
 
-  return { read, write, isBlocked: () => blockedReadError !== undefined };
+  return { read, write };
 }

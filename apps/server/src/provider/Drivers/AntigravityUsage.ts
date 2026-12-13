@@ -16,8 +16,6 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
-import * as PlatformError from "effect/PlatformError";
-import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
@@ -72,137 +70,47 @@ const make = Effect.gen(function* () {
     decode: decodeAntigravityUsageCache,
     validateDocument: isValidAntigravityUsageCacheDocument,
   });
-  const loadLock = yield* Semaphore.make(1);
   const scanLock = yield* Semaphore.make(1);
   const persistLock = yield* Semaphore.make(1);
+  let migratingLegacy = false;
 
-  const parseDatabaseFingerprint = (fingerprint: string) => {
-    const [mainPart = "", walPart = "-"] = fingerprint.split("/");
-    const parsePart = (part: string) => {
-      if (part === "-" || part === "") return { size: 0, mtimeMs: 0 };
-      const [sizeRaw, mtimeRaw] = part.split(":");
-      const size = Number(sizeRaw);
-      const mtimeMs = Number(mtimeRaw);
-      return {
-        size: Number.isFinite(size) ? size : 0,
-        mtimeMs: Number.isFinite(mtimeMs) ? mtimeMs : 0,
-      };
-    };
-    const main = parsePart(mainPart);
-    const wal = parsePart(walPart);
-    return {
-      mtimeMs: Math.max(main.mtimeMs, wal.mtimeMs),
-      size: main.size + wal.size,
-    };
-  };
-
-  const isNewerCachedDatabase = (candidate: CachedDatabase, existing: CachedDatabase): boolean => {
-    const nextMeta = parseDatabaseFingerprint(candidate.fingerprint);
-    const currentMeta = parseDatabaseFingerprint(existing.fingerprint);
-    return (
-      nextMeta.mtimeMs > currentMeta.mtimeMs ||
-      (nextMeta.mtimeMs === currentMeta.mtimeMs && nextMeta.size > currentMeta.size) ||
-      (nextMeta.mtimeMs === currentMeta.mtimeMs &&
-        nextMeta.size === currentMeta.size &&
-        (candidate.data?.candidates.length ?? 0) > (existing.data?.candidates.length ?? 0))
-    );
-  };
-
-  let loaded = false;
-  let loadBlocked = false;
-  let migrating = false;
-  const degradedLoadedDatabases = new Map<string, CachedDatabase>();
-  const ensureLoaded = Effect.suspend(() =>
-    loaded && !loadBlocked
-      ? Effect.void
-      : loadLock.withPermit(
-          Effect.gen(function* () {
-            if (loaded && !loadBlocked) return;
-            const snapshotResult = yield* Effect.result(
-              store.read.pipe(Effect.provideService(FileSystem.FileSystem, fileSystem)),
-            );
-            const snapshot = Result.isSuccess(snapshotResult) ? snapshotResult.success : null;
-            let blocked = snapshot !== null ? snapshot.blocked : store.isBlocked();
-            let entries: Map<string, CachedDatabase> | null = snapshot?.entries ?? null;
-            let loadedLegacy = false;
-            if (!blocked && entries === null) {
-              const legacyResult = yield* Effect.result(
-                fileSystem
-                  .readFileString(legacyPath)
-                  .pipe(Effect.flatMap(decodeCacheFile), Effect.map(decodeAntigravityUsageCache)),
-              );
-              if (Result.isSuccess(legacyResult)) {
-                entries = legacyResult.success;
-                loadedLegacy = true;
-              } else if (
-                PlatformError.isPlatformError(legacyResult.failure) &&
-                legacyResult.failure.reason._tag !== "NotFound"
-              ) {
-                blocked = true;
-              }
-            }
-            const wasBlocked = loadBlocked;
-            loadBlocked = blocked;
-            loaded = true;
-            if (entries) {
-              if (!wasBlocked) {
-                for (const [canonical, entry] of entries) {
-                  cache.databases.set(canonical, entry);
-                  if (blocked) degradedLoadedDatabases.set(canonical, entry);
-                }
-              } else {
-                const merged = new Map<string, CachedDatabase>();
-                const nextDegraded = new Map<string, CachedDatabase>();
-                for (const [canonical, entry] of entries) {
-                  const existing = cache.databases.get(canonical);
-                  const useRecovered =
-                    existing === undefined ||
-                    existing === degradedLoadedDatabases.get(canonical) ||
-                    isNewerCachedDatabase(entry, existing);
-                  const chosen = useRecovered ? entry : existing;
-                  merged.set(canonical, chosen);
-                  if (blocked && useRecovered) nextDegraded.set(canonical, chosen);
-                }
-                for (const [canonical, existing] of cache.databases) {
-                  if (!merged.has(canonical)) merged.set(canonical, existing);
-                }
-                cache.databases.clear();
-                for (const [canonical, entry] of merged) cache.databases.set(canonical, entry);
-                degradedLoadedDatabases.clear();
-                for (const [canonical, entry] of nextDegraded) {
-                  degradedLoadedDatabases.set(canonical, entry);
-                }
-              }
-              if (loadedLegacy) {
-                migrating = true;
-                cache.dirty = true;
-              }
-            }
-            if (!blocked) {
-              degradedLoadedDatabases.clear();
-            }
-            if (wasBlocked && !blocked) {
-              cache.lastScannedAtMs = 0;
-              cache.resolved = undefined;
-            }
-          }),
-        ),
+  const ensureLoaded = yield* Effect.cached(
+    Effect.gen(function* () {
+      const saved = yield* store.read.pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.map((snapshot) => snapshot.entries),
+        Effect.catchCause(() => Effect.succeed(null)),
+      );
+      const entries =
+        saved ??
+        (yield* fileSystem.readFileString(legacyPath).pipe(
+          Effect.flatMap((raw) => decodeCacheFile(raw)),
+          Effect.map(decodeAntigravityUsageCache),
+          Effect.tap(() =>
+            Effect.sync(() => {
+              migratingLegacy = true;
+              cache.dirty = true;
+            }),
+          ),
+          Effect.catchCause(() => Effect.succeed(new Map<string, CachedDatabase>())),
+        ));
+      for (const [canonical, entry] of entries) cache.databases.set(canonical, entry);
+    }),
   );
 
   const persistNow = Effect.gen(function* () {
-    if (loadBlocked) {
-      yield* ensureLoaded;
-    }
-    if (!cache.dirty || loadBlocked) return;
+    if (!cache.dirty) return;
     cache.dirty = false;
     yield* store.write(new Map(cache.databases), {}).pipe(
+      Effect.andThen(
+        Effect.suspend(() => {
+          if (!migratingLegacy) return Effect.void;
+          migratingLegacy = false;
+          return fileSystem.remove(legacyPath).pipe(Effect.ignore);
+        }),
+      ),
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
-      Effect.tap(() => {
-        if (!migrating) return Effect.void;
-        migrating = false;
-        return fileSystem.remove(legacyPath).pipe(Effect.ignore);
-      }),
       Effect.catchCause(() =>
         Effect.sync(() => {
           cache.dirty = true;
@@ -415,9 +323,8 @@ const make = Effect.gen(function* () {
           Effect.provideService(FileSystem.FileSystem, fileSystem),
           Effect.provideService(Path.Path, path),
         );
-        // Never mark a partial scan fresh; a transient DB lock or blocked cache load must retry on the next read.
-        cache.lastScannedAtMs =
-          result.errors.length === 0 && !loadBlocked ? yield* Clock.currentTimeMillis : 0;
+        // Never mark a partial scan fresh; a transient DB lock must retry on the next read.
+        cache.lastScannedAtMs = result.errors.length === 0 ? yield* Clock.currentTimeMillis : 0;
         if (cache.dirty) yield* schedulePersist;
         return buildScanned(dirs, result, false);
       }),
