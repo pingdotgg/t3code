@@ -45,7 +45,7 @@ const isExpired = (share: ThreadGuestShare, now: DateTime.Utc) =>
  * thread's link, redeemed, unexpired and full. A link closed, replaced or expired since the
  * guest's request was read refuses here.
  */
-function liveFullGuestShare(
+export function liveFullGuestShare(
   thread: OrchestrationV2AppThread,
   shareId: ThreadGuestShare["id"],
   now: DateTime.Utc,
