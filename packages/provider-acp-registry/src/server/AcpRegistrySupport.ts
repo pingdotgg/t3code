@@ -588,6 +588,17 @@ const INSTALL_LOCK_RETRY_DELAY = "100 millis";
 const INSTALL_LOCK_STALE_MS = 5 * 60 * 1_000;
 const PREPARED_BINARY_RESERVATION_MS = 30 * 1_000;
 const MANAGED_BINARY_TARGET_DIRECTORY = /^(darwin|linux|windows)-(aarch64|x86_64)(-musl)?$/u;
+const BINARY_SESSION_MARKER_PREFIX = ".session-";
+
+const isOtherLiveProcess = (pid: number) => {
+  if (!Number.isSafeInteger(pid) || pid <= 0 || pid === process.pid) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (cause) {
+    return (cause as NodeJS.ErrnoException | undefined)?.code !== "ESRCH";
+  }
+};
 
 function registryLaunchIdentity(input: {
   readonly version: string | null;
@@ -778,16 +789,23 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
   };
   const preparedBinaryReservations = yield* Ref.make<ReadonlyMap<string, number>>(new Map());
   const binaryVersionLeases = new Map<string, number>();
+  // Dev servers share <baseDir>/tools with the app, so other servers see a lease as a marker file.
+  const sessionMarker = (versionRoot: string) =>
+    path.join(versionRoot, `${BINARY_SESSION_MARKER_PREFIX}${process.pid}`);
   const leaseBinaryVersion = (versionRoot: string) =>
     Effect.acquireRelease(
-      Effect.sync(() => {
-        binaryVersionLeases.set(versionRoot, (binaryVersionLeases.get(versionRoot) ?? 0) + 1);
+      Effect.gen(function* () {
+        const count = binaryVersionLeases.get(versionRoot) ?? 0;
+        binaryVersionLeases.set(versionRoot, count + 1);
+        if (count === 0)
+          yield* fileSystem.writeFileString(sessionMarker(versionRoot), "").pipe(Effect.ignore);
       }),
       () =>
-        Effect.sync(() => {
+        Effect.gen(function* () {
           const remaining = (binaryVersionLeases.get(versionRoot) ?? 1) - 1;
-          if (remaining > 0) binaryVersionLeases.set(versionRoot, remaining);
-          else binaryVersionLeases.delete(versionRoot);
+          if (remaining > 0) return binaryVersionLeases.set(versionRoot, remaining);
+          binaryVersionLeases.delete(versionRoot);
+          yield* fileSystem.remove(sessionMarker(versionRoot), { force: true }).pipe(Effect.ignore);
         }),
     );
 
@@ -1761,8 +1779,13 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
         const versionRoot = path.join(agentRoot, version);
         if (versionRoot === activeRoot || binaryVersionLeases.has(versionRoot)) continue;
         yield* Effect.gen(function* () {
-          for (const entry of yield* fileSystem.readDirectory(versionRoot)) {
-            if (!MANAGED_BINARY_TARGET_DIRECTORY.test(entry)) continue;
+          const entries = yield* fileSystem.readDirectory(versionRoot);
+          const markers = entries.filter((entry) => entry.startsWith(BINARY_SESSION_MARKER_PREFIX));
+          const markerPid = (marker: string) =>
+            Number(marker.slice(BINARY_SESSION_MARKER_PREFIX.length));
+          if (markers.some((marker) => isOtherLiveProcess(markerPid(marker)))) return;
+          for (const entry of entries) {
+            if (!MANAGED_BINARY_TARGET_DIRECTORY.test(entry) && !markers.includes(entry)) continue;
             yield* fileSystem.remove(path.join(versionRoot, entry), {
               recursive: true,
               force: true,
