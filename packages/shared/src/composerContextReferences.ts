@@ -255,12 +255,14 @@ export function contextInsertionPoint(prompt: string, cursor: number) {
       1;
     return { prompt: prompt.slice(0, before) + "\n" + prompt.slice(before), cursor: before };
   }
-  // A blank indented line only becomes a code block once we insert the chip.
-  const blankIndent =
-    /(?:^|[\r\n])(?: {4}| {0,3}\t)[ \t]*$/.test(prompt.slice(0, at)) &&
-    /^[ \t]*(?:[\r\n]|$)/.test(prompt.slice(at));
-  if (blankIndent || (at === prompt.length && last?.block && last.end === at)) {
-    return { prompt: prompt.slice(0, at) + "\n" + prompt.slice(at), cursor: at + 1 };
+  // Blank indentation only becomes code after insertion. Let Markdown account for quotes and lists.
+  const before = prompt.slice(0, at);
+  const after = prompt.slice(at);
+  const becomesCode =
+    /[ \t]$/.test(before) &&
+    codeRanges(before + "x" + after, "display").some(({ start, end }) => start <= at && at < end);
+  if (becomesCode || (at === prompt.length && last?.block && last.end === at)) {
+    return { prompt: before + "\n" + after, cursor: at + 1 };
   }
   return { prompt, cursor: at };
 }
