@@ -224,11 +224,15 @@ final class ToolPane: UIViewController {
     }
 }
 
-// Leave the buttons drawn under the keyboard so they slide into view on
-// dismissal. The cover's guide can change without a layout pass in this pane.
+// Keep drawing the buttons as the keyboard slides away. After an animated
+// pop UIKit can leave the docked keyboard guide one page to the right.
 private final class ToolSwitcher: UIStackView {
     override var accessibilityElementsHidden: Bool {
-        get { super.accessibilityElementsHidden || superview?.keyboardLayoutGuide.layoutFrame.contains(frame) == true }
+        get {
+            if super.accessibilityElementsHidden { return true }
+            guard let keyboard = superview?.keyboardLayoutGuide.layoutFrame else { return false }
+            return keyboard.width >= bounds.width && keyboard.minY <= frame.minY
+        }
         set { super.accessibilityElementsHidden = newValue }
     }
 }
