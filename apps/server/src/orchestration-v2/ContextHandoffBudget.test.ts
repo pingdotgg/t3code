@@ -398,6 +398,88 @@ describe("handoff budget", () => {
         ["u1", "f1", "a1"].map((id) => TurnItemId.make(id)),
       );
     });
+
+    it("gives the latest-user slot to the human instruction, not the continuation after it", () => {
+      const candidates = [
+        userItem("u1", 1, "Fix the build."),
+        userItem("u2", 2, "Delegate and verify. ".repeat(50)),
+        fileChange("f1", 2, "src/build.ts"),
+        assistantItem("a1", 2, "a".repeat(900)),
+        usageLimitError("e1", 2),
+        userItem("u3", 3, "Continue where you left off.", "agent", "server"),
+      ];
+      const selected = selectHistory({
+        messages: candidates,
+        coverage: handoffCoverage({
+          threadId,
+          coveredRunOrdinals: { from: 1, to: 3 },
+          items: candidates.map((message) => ({ id: message.itemId })),
+        }),
+        budget: 4_096,
+      });
+      const ids = selected.messages.map((m) => m.itemId);
+      assert.includeMembers(
+        ids,
+        ["u1", "u2", "f1", "a1"].map((id) => TurnItemId.make(id)),
+      );
+    });
+
+    it("keeps a run's only failure reason ahead of older narration", () => {
+      const candidates = [
+        userItem("u1", 1, "Fix the build."),
+        ...Array.from({ length: 12 }, (_, n) => assistantItem(`m${n}`, 1, `Inspecting file ${n}`)),
+        userItem("u2", 2, "Apply it."),
+        assistantItem("a1", 2, "a".repeat(1_800)),
+        historicalMessage({
+          ...base("e1", 2),
+          status: "failed",
+          type: "error",
+          failure: {
+            class: "unknown",
+            message: "Workspace write failed: no space left on device.",
+            code: null,
+            retryable: false,
+          },
+        })!,
+      ];
+      const selected = selectHistory({
+        messages: candidates,
+        coverage: handoffCoverage({
+          threadId,
+          coveredRunOrdinals: { from: 1, to: 2 },
+          items: candidates.map((message) => ({ id: message.itemId })),
+        }),
+        budget: 4_096,
+      });
+      assert.include(
+        selected.messages.map((m) => m.itemId),
+        TurnItemId.make("e1"),
+      );
+    });
+
+    it("keeps earlier human instructions in a thread with many file changes", () => {
+      const candidates = [
+        userItem("u1", 1, "Build the importer."),
+        userItem("u-rule", 2, "GOVERNING WORKFLOW: " + "verify every step. ".repeat(40)),
+        ...Array.from({ length: 25 }, (_, run) => [
+          assistantItem(`a${run}`, run + 3, "Progress. ".repeat(88)),
+          ...Array.from({ length: 8 }, (_, n) =>
+            fileChange(`f${run}-${n}`, run + 3, `src/module-${run}/file-${n}.ts`),
+          ),
+          userItem(`u${run}`, run + 3, `Next step ${run}.`),
+        ]).flat(),
+        assistantItem("a-last", 28, "Done."),
+      ];
+      const selected = selectHistory({
+        messages: candidates,
+        coverage: "runs 1-28",
+        budget: 64_000,
+      });
+      assert.include(
+        selected.messages.map((m) => m.itemId),
+        TurnItemId.make("u-rule"),
+      );
+    });
   });
 
   it("points history recovery at the omitted items instead of a read from the thread's start", () => {
@@ -413,6 +495,24 @@ describe("handoff budget", () => {
     });
     assert.deepEqual(selected.omittedItemIds, [omitted.itemId]);
     assert.include(selected.context, omitted.itemId);
+  });
+
+  it("names only the source runs and how to find unlisted omissions", () => {
+    const selected = selectHistory({
+      messages: [
+        messages[0]!,
+        ...Array.from({ length: 40 }, (_, i) =>
+          message(`item:old-${i}`, "assistant", "o".repeat(400)),
+        ),
+        message("item:recent", "assistant", "recent"),
+      ],
+      coverage: handoffCoverage({ threadId, coveredRunOrdinals: { from: 1, to: 46 }, items: [] }),
+      budget: 3_000,
+    });
+    assert.isAbove(selected.omittedItems, 20);
+    assert.include(selected.context, "not listed");
+    assert.include(selected.context, "Source app runs: 1-46, not all included.");
+    assert.include(selected.context, "afterPosition=-1 then nextPosition");
   });
 
   it("counts JSON escaping and UTF-8 bytes across many messages", () => {

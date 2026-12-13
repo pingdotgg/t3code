@@ -307,26 +307,29 @@ export function selectHistory(input: {
     selected.add(index);
     remaining -= cost;
   };
-  // Tool items also carry role "assistant", so priority goes by kind. Changed files and conversation
-  // fill before other activity, except the latest non-error activity item, which holds the newest
-  // outcome; errors come last. Automatic prompts such as a usage-limit continuation must not displace the
-  // latest instruction a person wrote; history stored before `createdBy` counts as theirs.
+  // Tool items also carry role "assistant", so priority goes by kind. The pins keep the latest
+  // instruction a person wrote (history stored before `createdBy` counts as theirs), the newest
+  // outcome, changed file and failure; then conversation, other changed files and the rest.
   const isTurn = (message: OrchestrationV2HistoricalMessage) =>
     CONVERSATION_KINDS.has(message.kind);
-  tryAdd(
-    messages.findLastIndex(
-      (message) => message.kind === "user_message" && (message.createdBy ?? "user") === "user",
-    ),
+  const latestHuman = messages.findLastIndex(
+    (message) => message.kind === "user_message" && (message.createdBy ?? "user") === "user",
   );
-  tryAdd(messages.findLastIndex((message) => message.kind === "user_message"));
+  tryAdd(
+    latestHuman !== -1
+      ? latestHuman
+      : messages.findLastIndex((message) => message.kind === "user_message"),
+  );
   tryAdd(messages.findLastIndex((message) => message.kind === "assistant_message"));
   tryAdd(messages.findIndex((message) => message.kind === "user_message"));
   tryAdd(messages.findLastIndex((message) => !isTurn(message) && message.kind !== "error"));
-  for (let index = messages.length - 1; index >= 0; index--) {
-    if (messages[index]!.kind === "file_change") tryAdd(index);
-  }
+  tryAdd(messages.findLastIndex((message) => message.kind === "file_change"));
+  tryAdd(messages.findLastIndex((message) => message.kind === "error"));
   for (let index = messages.length - 1; index >= 0; index--) {
     if (isTurn(messages[index]!)) tryAdd(index);
+  }
+  for (let index = messages.length - 1; index >= 0; index--) {
+    if (messages[index]!.kind === "file_change") tryAdd(index);
   }
   // A repeated transient error, such as each usage-limit hit, says nothing its newest copy does not.
   const errorTexts = new Set<string>();
@@ -356,8 +359,8 @@ export function handoffCoverage(input: {
   readonly items: ReadonlyArray<{ readonly id: string }>;
 }): string {
   return [
-    `Provider context handoff. Thread: ${input.threadId}. Covered app runs: ${input.coveredRunOrdinals.from}-${input.coveredRunOrdinals.to}.`,
+    `Provider context handoff. Thread: ${input.threadId}. Source app runs: ${input.coveredRunOrdinals.from}-${input.coveredRunOrdinals.to}, not all included.`,
     `Source item range: ${input.items.at(0)?.id ?? "none"} through ${input.items.at(-1)?.id ?? "none"}.`,
-    `Recover an omitted item only when the request needs it, with t3_thread_read({threadId:"${input.threadId}",view:"activity",itemId:"<omitted item ID>",maxCharsPerItem:4000}); continue long text with textOffset=nextTextOffset until null. Items included below need no read. Run/item IDs identify historical activity; no foreign tool calls are replayed.`,
+    `Recover an omitted item only when the request needs it, with t3_thread_read({threadId:"${input.threadId}",view:"activity",itemId:"<omitted item ID>",maxCharsPerItem:4000}); continue long text with textOffset=nextTextOffset until null. Unlisted omissions: the same read without itemId, afterPosition=-1 then nextPosition, up to the oldest listed ID. Items included below need no read. Run/item IDs identify historical activity; no foreign tool calls are replayed.`,
   ].join("\n");
 }
