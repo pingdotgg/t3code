@@ -5,6 +5,7 @@ import { AgentScope } from "@t3tools/shared/AgentScope";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
 import { readToolOutputImage } from "@t3tools/shared/toolOutput";
 import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
+import { routineSpan } from "@t3tools/shared/routineSpan";
 import * as Predicate from "effect/Predicate";
 import {
   ProviderDriverKind,
@@ -489,9 +490,11 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
   return ProviderAdapter.ProviderAdapterV2.of({
     instanceId: options.instanceId,
     driver: PI_PROVIDER,
-    getCapabilities: Effect.fn("PiAdapter.getCapabilities")(function () {
-      return Effect.succeed(PiProviderCapabilitiesV2);
-    }),
+    getCapabilities: Effect.fn("PiAdapter.getCapabilities", { attributes: routineSpan })(
+      function () {
+        return Effect.succeed(PiProviderCapabilitiesV2);
+      },
+    ),
     planSelectionTransition: Effect.fn("PiAdapter.planSelectionTransition")(function () {
       return Effect.succeed(turnScopedSelectionTransition());
     }),

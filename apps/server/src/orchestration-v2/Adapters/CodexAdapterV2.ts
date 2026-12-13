@@ -77,6 +77,7 @@ import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import { mcpToolResultOutput } from "@t3tools/shared/toolOutput";
 import { oauthCallbackUrl } from "@t3tools/shared/oauthCallback";
+import { routineSpan } from "@t3tools/shared/routineSpan";
 import type {
   ChatAttachment,
   OrchestrationV2AppThread,
@@ -2421,9 +2422,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
     instanceId: adapterOptions.instanceId,
     driver: CODEX_PROVIDER,
     checksVersionAtHandshake: adapterOptions.compatibility !== undefined,
-    getCapabilities: Effect.fn("CodexAdapterV2.getCapabilities")(function () {
-      return Effect.succeed(CodexProviderCapabilitiesV2);
-    }),
+    getCapabilities: Effect.fn("CodexAdapterV2.getCapabilities", { attributes: routineSpan })(
+      function () {
+        return Effect.succeed(CodexProviderCapabilitiesV2);
+      },
+    ),
     planSelectionTransition: Effect.fn("CodexAdapterV2.planSelectionTransition")(function () {
       return Effect.succeed(turnScopedSelectionTransition());
     }),

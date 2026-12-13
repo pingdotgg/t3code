@@ -1283,10 +1283,13 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       const { manager } = yield* makeManager({ gitCommands });
       const count = (cmd: string) => gitCommands.filter((args) => args === cmd).length;
 
+      const { tracer, expectRoutine } = makeRoutineSpanRecorder();
+
       // Turn end: local status, then the PR lookup for a branch that has no PR yet.
-      yield* manager.invalidateLocalStatus(repoDir);
-      yield* manager.localStatus({ cwd: repoDir });
-      yield* manager.invalidateRemoteStatus(repoDir);
+      yield* manager.invalidateLocalStatus(repoDir).pipe(Effect.withTracer(tracer));
+      yield* manager.localStatus({ cwd: repoDir }).pipe(Effect.withTracer(tracer));
+      yield* manager.invalidateRemoteStatus(repoDir).pipe(Effect.withTracer(tracer));
+      expectRoutine(["invalidateLocalStatus", "invalidateRemoteStatus", "resolveHostingProvider"]);
       const remote = yield* manager.remoteStatus(
         { cwd: repoDir },
         { refreshUpstream: false, refreshMissingPullRequest: true },
@@ -1701,10 +1704,14 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         },
       });
 
-      const first = yield* manager.branchPullRequest({
-        cwd: repoDir,
-        branch: "feature/repointed-lookup",
-      });
+      const { tracer, expectRoutine } = makeRoutineSpanRecorder();
+      const first = yield* manager
+        .branchPullRequest({
+          cwd: repoDir,
+          branch: "feature/repointed-lookup",
+        })
+        .pipe(Effect.withTracer(tracer));
+      expectRoutine(["targetsRemote"]);
       expect(first?.state).toBe("merged");
 
       const replacementRemoteDir = yield* createBareRemote();

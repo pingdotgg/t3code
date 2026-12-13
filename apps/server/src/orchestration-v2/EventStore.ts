@@ -6,6 +6,7 @@ import {
   OrchestrationV2StoredEvent,
   ThreadId,
 } from "@t3tools/contracts";
+import { routineSpan } from "@t3tools/shared/routineSpan";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -130,17 +131,19 @@ const layerBase: Layer.Layer<EventStoreV2, never, OrchestrationEventStore.Orches
           applicationEvents
             .readAgentEvents({ commandId })
             .pipe(Stream.mapError((cause) => new EventStoreReadEventsError({ cause }))),
-        latestSequence: Effect.fn("EventStoreV2.latestSequence")(function (input) {
-          return applicationEvents.latestAgentSequence(input?.threadId).pipe(
-            Effect.mapError(
-              (cause) =>
-                new EventStoreReadEventsError({
-                  ...(input?.threadId === undefined ? {} : { threadId: input.threadId }),
-                  cause,
-                }),
-            ),
-          );
-        }),
+        latestSequence: Effect.fn("EventStoreV2.latestSequence", { attributes: routineSpan })(
+          function (input) {
+            return applicationEvents.latestAgentSequence(input?.threadId).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new EventStoreReadEventsError({
+                    ...(input?.threadId === undefined ? {} : { threadId: input.threadId }),
+                    cause,
+                  }),
+              ),
+            );
+          },
+        ),
         latestApplicationSequence: applicationEvents.latestApplicationSequence.pipe(
           Effect.mapError((cause) => new EventStoreReadEventsError({ cause })),
         ),
