@@ -1,14 +1,7 @@
 import type { ProviderInstanceId } from "@t3tools/contracts";
 import * as Haptics from "expo-haptics";
 import { useGT } from "gt-react-native";
-import {
-  useEffectEvent,
-  useMemo,
-  useRef,
-  useState,
-  type ComponentRef,
-  type ReactNode,
-} from "react";
+import { useEffectEvent, useRef, useState, type ComponentRef, type ReactNode } from "react";
 import { View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Reanimated, { useAnimatedStyle, useSharedValue } from "react-native-reanimated";
@@ -232,19 +225,20 @@ function SortableProviderRow(props: {
   const onMove = useEffectEvent((dy: number) => props.onDragMove(dy));
   const onEnd = useEffectEvent((dy: number, cancelled: boolean) => props.onDragEnd(dy, cancelled));
 
-  const gesture = useMemo(
-    () =>
-      // oxlint-disable-next-line react/capitalized-calls -- Gesture.Pan is a gesture factory, not a React component.
-      Gesture.Pan()
-        .enabled(enabled)
-        .activateAfterLongPress(300)
-        .shouldCancelWhenOutside(false)
-        .runOnJS(true)
-        .onStart(() => onStart())
-        .onUpdate((event) => onMove(event.translationY))
-        .onFinalize((event, success) => onEnd(event.translationY, !success)),
-    [enabled],
-  );
+  // The worklets plugin copies the values these callbacks close over when the gesture is built,
+  // so the drop reads its translation from the final event rather than a tracked variable.
+  const [gestures] = useState(() => ({
+    enabled: Gesture.Pan()
+      .enabled(true)
+      .activateAfterLongPress(300)
+      .shouldCancelWhenOutside(false)
+      .runOnJS(true)
+      .onStart(() => onStart())
+      .onUpdate((event) => onMove(event.translationY))
+      .onFinalize((event, success) => onEnd(event.translationY, !success)),
+    disabled: Gesture.Pan().enabled(false),
+  }));
+  const gesture = enabled ? gestures.enabled : gestures.disabled;
 
   return (
     <GestureDetector gesture={gesture}>
