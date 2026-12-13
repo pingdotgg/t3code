@@ -9950,7 +9950,13 @@ describe("ClaudeAdapterV2 subagents, workflows & native goals", () => {
       yield* h.startTurn("Run the alpha workflow, then resume it.");
       const launch = (cached: boolean) => [
         workflowToolUse,
-        workflowTaskStarted,
+        F.taskStarted({
+          taskId: WORKFLOW_TASK_ID,
+          toolUseId: WORKFLOW_TOOL_USE_ID,
+          description: "Run the alpha workflow",
+          taskType: "local_workflow",
+          workflowName: "probe-wf",
+        }),
         workflowLaunchAck(h.transcriptDir),
         workflowSnapshot({ state: "done", secondState: "start", cached }),
       ];
