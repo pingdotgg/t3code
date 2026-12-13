@@ -34,6 +34,8 @@ describe("markdownWithTextDirection", () => {
       "المتغيرات $a$، $b$، $c$",
     );
     expect(markdownWithTextDirection(list, true)).toBe(list);
+    const quote = "> الصيغة:\n>\n> $$\\text{total cost} = \\text{base price}$$";
+    expect(markdownWithTextDirection(quote, true)).toBe(quote.replace("ال", "\u200eال"));
     expect(markdownWithTextDirection("المتغيرات $a$، $b$، $c$")).toBe("‎المتغيرات $a$، $b$، $c$");
   });
 });

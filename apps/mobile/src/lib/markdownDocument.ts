@@ -721,6 +721,7 @@ const DIRECTION_MARK = { ltr: "‎", rtl: "‏" } as const;
 function proseText(node: MarkdownNode, skipMath: boolean): string {
   if (node.type === "text") return node.value;
   if (node.type === "inlineCode" || node.type === "code") return " ";
+  if (node.type === "math") return ` ${node.value} `;
   if (node.type === "inlineMath") {
     const inline = mathKind(String(node.data?.hProperties?.className)) === "inline";
     return skipMath && inline ? " " : node.value;
