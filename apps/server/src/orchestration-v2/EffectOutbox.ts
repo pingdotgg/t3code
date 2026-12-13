@@ -669,7 +669,28 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
                 maxRunningTitleGenerations,
               )}
                 AND ${excludeRestartContinuations ? sql`candidate.effect_type != 'provider-runtime.continue'` : sql`1 = 1`}
-              ORDER BY candidate.available_at ASC, candidate.created_at ASC, candidate.effect_id ASC
+              -- A deleted thread's cleanup waits for nobody, so a large project's deletion
+              -- backlog must not fill every worker ahead of other threads' turns.
+              ORDER BY
+                (
+                  candidate.effect_type IN (
+                    'scheduled-tasks.cleanup',
+                    'terminal.cleanup',
+                    'preview.cleanup',
+                    'attachment.cleanup',
+                    'thread-content.purge'
+                  )
+                  AND EXISTS (
+                    SELECT 1
+                    FROM orchestration_v2_effect_outbox AS purge
+                    WHERE purge.thread_id = candidate.thread_id
+                      AND purge.status IN ('pending', 'running')
+                      AND purge.effect_type = 'thread-content.purge'
+                  )
+                ) ASC,
+                candidate.available_at ASC,
+                candidate.created_at ASC,
+                candidate.effect_id ASC
               LIMIT 1
             )
             RETURNING *
