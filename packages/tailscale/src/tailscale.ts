@@ -817,6 +817,14 @@ export const manageTailscaleServe = Effect.fn("tailscale.manageTailscaleServe")(
         ),
         Effect.catch((cause) => {
           // Only an install that cannot proxy to this host fails the same way every time.
+          // A route left from an earlier run still serves this server even when setting it
+          // again is refused (no Tailscale operator on Linux).
+          if (holder === "ours") {
+            return Effect.logWarning(
+              "Tailscale Serve already reaches this server; setting it again failed",
+              { cause, localPort: route.localPort, servePort: route.servePort },
+            ).pipe(Effect.as({ route, published: true }));
+          }
           const permanent =
             cause._tag === "TailscaleCommandExitError" &&
             cause.stderrDiagnostic === "unsupported-target";

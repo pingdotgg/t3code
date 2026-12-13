@@ -392,8 +392,13 @@ describe("tailscale", () => {
     readonly failServeStatus?: (call: number) => boolean;
     readonly failServeBg?: (call: number) => boolean;
     readonly serveStatusDelay?: Duration.Input;
+    readonly currentRoot?: string;
   }) => {
-    const state = { currentRoot: null as string | null, serveStatusCalls: 0, serveBgCalls: 0 };
+    const state = {
+      currentRoot: (input.currentRoot ?? null) as string | null,
+      serveStatusCalls: 0,
+      serveBgCalls: 0,
+    };
     const layer = Layer.mergeAll(
       layerSpawner(
         ChildProcessSpawner.make((command) => {
@@ -471,6 +476,25 @@ describe("tailscale", () => {
       assert.equal(state.currentRoot, "http://127.0.0.1:3773");
       yield* Scope.close(scope, Exit.void);
     }),
+  );
+
+  it.effect(
+    "manageTailscaleServe counts a route that already reaches this server as published",
+    () =>
+      Effect.gen(function* () {
+        const { state, layer } = layerEmptyServePort({
+          currentRoot: "http://127.0.0.1:3773",
+          failServeBg: () => true,
+        });
+        const scope = yield* Scope.make("sequential");
+        const published = yield* manageTailscaleServe({ localPort: 3773, servePort: 8443 }).pipe(
+          Scope.provide(scope),
+          Effect.provide(layer),
+        );
+        assert.isTrue(published);
+        assert.equal(state.currentRoot, "http://127.0.0.1:3773");
+        yield* Scope.close(scope, Exit.void);
+      }),
   );
 
   it.effect("manageTailscaleServe waits out a slow startup Serve status read", () =>
