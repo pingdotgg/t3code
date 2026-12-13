@@ -1388,18 +1388,39 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
   >();
   const readsUnwatchedConfig = (stdout: string) =>
     /(^|\0)(include\.|includeif\.|extensions\.worktreeconfig[\n\0])/.test(stdout);
+  // Git names its own global and system files (2.42+), as the server's environment selects them.
+  // null: this Git cannot say, so nothing is reused.
+  let gitConfigSources: ReadonlyArray<string> | null | undefined;
+  const readGitConfigSources = Effect.fnUntraced(function* (cwd: string) {
+    if (gitConfigSources !== undefined) return gitConfigSources;
+    const gitVar = (name: string) =>
+      execute({
+        operation: VcsProcess.CHECKPOINT_CAPTURE_OPERATION,
+        cwd,
+        args: ["var", name],
+        allowNonZeroExit: true,
+      });
+    const [global, system] = yield* Effect.all([
+      gitVar("GIT_CONFIG_GLOBAL"),
+      gitVar("GIT_CONFIG_SYSTEM"),
+    ]);
+    const lines = (result: ExecuteGitResult) => result.stdout.split("\n").filter(Boolean);
+    // GIT_CONFIG_NOSYSTEM makes the system query fail with nothing to say: no system file is read.
+    gitConfigSources =
+      global.exitCode !== 0 || (system.exitCode !== 0 && system.stderr.trim() !== "")
+        ? null
+        : [...lines(global), ...(system.exitCode === 0 ? lines(system) : [])];
+    return gitConfigSources;
+  });
   const readCaptureConfigCached = Effect.fnUntraced(function* (cwd: string, gitCommonDir: string) {
     const nowMs = yield* Clock.currentTimeMillis;
-    const env = yield* HostProcess.Environment;
-    const home = env.HOME ?? env.USERPROFILE;
-    const xdgConfigHome =
-      env.XDG_CONFIG_HOME ?? (home === undefined ? undefined : path.join(home, ".config"));
+    const sources = yield* readGitConfigSources(cwd).pipe(Effect.orElseSucceed(() => null));
+    if (sources === null) return yield* readCaptureConfig(cwd);
+    // Git opens a relative override from its own working directory, the capture's cwd.
     const configFiles = [
       path.join(gitCommonDir, "config"),
-      env.GIT_CONFIG_GLOBAL ?? (home === undefined ? undefined : path.join(home, ".gitconfig")),
-      xdgConfigHome === undefined ? undefined : path.join(xdgConfigHome, "git", "config"),
-      env.GIT_CONFIG_SYSTEM,
-    ].filter((file): file is string => file !== undefined);
+      ...sources.map((file) => path.resolve(cwd, file)),
+    ];
     const configKey = (yield* Effect.forEach(
       configFiles,
       (file) =>

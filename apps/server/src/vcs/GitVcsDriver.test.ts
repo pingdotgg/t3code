@@ -730,6 +730,27 @@ it.effect.each([
       git(["config", "--worktree", "filter.upper.clean", "tr a-z A-Z"]),
   },
   {
+    name: "its clean filter changed in a relative GIT_CONFIG_GLOBAL",
+    reuses: false,
+    // Git opens the override from the repository, not from the server's working directory.
+    setup: ({ write }: CaptureIndexChange) =>
+      Effect.gen(function* () {
+        yield* write(".git/info/attributes", "*.txt filter=upper\n");
+        yield* write(".git/team.gitconfig", '[filter "upper"]\n\tclean = cat\n');
+        const env = process.env;
+        const previous = env.GIT_CONFIG_GLOBAL;
+        env.GIT_CONFIG_GLOBAL = ".git/team.gitconfig";
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            if (previous === undefined) delete env.GIT_CONFIG_GLOBAL;
+            else env.GIT_CONFIG_GLOBAL = previous;
+          }),
+        );
+      }),
+    change: ({ write }: CaptureIndexChange) =>
+      write(".git/team.gitconfig", '[filter "upper"]\n\tclean = tr a-z A-Z\n'),
+  },
+  {
     name: "its conversion config changed while the previous capture ran",
     reuses: false,
     during: ({ git }: CaptureIndexChange) =>
@@ -1719,6 +1740,9 @@ it.effect.each(["committed", "unborn"] as const)(
       assert.deepStrictEqual(commands, [
         "rev-parse",
         ...(head === "committed" ? ["log"] : []),
+        // A new driver asks Git once which global and system config files it reads.
+        "var",
+        "var",
         "config",
         ...(head === "committed" ? ["read-tree", "ls-files"] : []),
         "add",
