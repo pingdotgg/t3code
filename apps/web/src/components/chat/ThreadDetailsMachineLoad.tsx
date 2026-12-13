@@ -235,7 +235,7 @@ export function MachineLoadGauges({
           </span>
         }
       />
-      {allDisks && storage !== null && storage.disks.length > 1 ? (
+      {allDisks && storage !== null && storage.disks.length > 0 ? (
         storage.disks.map((disk, index) => (
           <UsageRow
             key={disk.mount}
