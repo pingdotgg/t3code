@@ -224,12 +224,17 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
 
         yield* shutdown(original, weekAgo);
         assert.equal(yield* autoVacuum, 0);
-        assert.include(yield* fs.readFileString(failure), "expired");
+        assert.equal(
+          yield* fs.readFileString(failure),
+          "The repair request expired. Request a new repair in Settings.",
+        );
 
+        const changed = "The database changed. Check storage and try again.";
         yield* fs.rename(dbPath, `${dbPath}.old`);
         yield* fs.copyFile(`${dbPath}.old`, dbPath);
         yield* shutdown(original, requestedAt);
         assert.equal(yield* autoVacuum, 0, "a request cannot transfer to a replacement file");
+        assert.equal(yield* fs.readFileString(failure), changed);
 
         const file = yield* fs.stat(dbPath);
         yield* shutdown(file, requestedAt);
@@ -242,7 +247,7 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
 
         // Same file, but someone already enabled incremental vacuum before shutdown.
         yield* shutdown(file, requestedAt);
-        assert.include(yield* fs.readFileString(failure), "changed");
+        assert.equal(yield* fs.readFileString(failure), changed);
       }),
     );
 

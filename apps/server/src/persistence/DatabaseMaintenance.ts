@@ -73,7 +73,16 @@ class DatabaseRepairChangedError extends Schema.TaggedError<DatabaseRepairChange
   { path: Schema.String },
 ) {
   override get message() {
-    return "The database changed or the repair request expired. Check storage and try again.";
+    return "The database changed. Check storage and try again.";
+  }
+}
+
+class DatabaseRepairExpiredError extends Schema.TaggedError<DatabaseRepairExpiredError>()(
+  "DatabaseRepairExpiredError",
+  { path: Schema.String },
+) {
+  override get message() {
+    return "The repair request expired. Request a new repair in Settings.";
   }
 }
 
@@ -181,6 +190,7 @@ export class DatabaseMaintenance extends Context.Service<
       | DatabaseMissingError
       | DatabaseInUseError
       | DatabaseRepairChangedError
+      | DatabaseRepairExpiredError
       | DiskSpaceCheckError
       | DatabaseInsufficientSpaceError
       | DatabaseCompactError
@@ -204,6 +214,7 @@ const isDomainError = Schema.is(
     DatabaseMissingError,
     DatabaseInUseError,
     DatabaseRepairChangedError,
+    DatabaseRepairExpiredError,
     DiskSpaceCheckError,
     DatabaseInsufficientSpaceError,
   ]),
@@ -356,7 +367,7 @@ const make = Effect.gen(function* () {
         if (onExit) {
           const age = (yield* Clock.currentTimeMillis) - target.requestedAt;
           if (age < 0 || age > Duration.toMillis(Duration.minutes(5))) {
-            return yield* new DatabaseRepairChangedError({ path: databasePath });
+            return yield* new DatabaseRepairExpiredError({ path: databasePath });
           }
         }
         const rewrite = Effect.gen(function* () {
