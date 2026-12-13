@@ -1060,6 +1060,37 @@ describe("fast completion delivery", () => {
   });
 });
 
+describe("settle tombstone after a short run", () => {
+  it.effect("ends a card that already showed Done when the published aggregate empties", () => {
+    const queuedJobs: SignedApnsDeliveryJob[] = [];
+    const done = {
+      ...aggregate,
+      activeCount: 0,
+      activities: [{ ...aggregate.activities[0]!, phase: "completed" as const, status: "Done" }],
+    };
+    const device = {
+      ...target,
+      remote_started_at: "1970-01-01T00:00:00.000Z",
+      last_aggregate_json: JSON.stringify(done),
+      last_live_activity_delivery_at: "1970-01-01T00:00:55.000Z",
+    };
+    return Effect.gen(function* () {
+      const deliveries = yield* ApnsDeliveries.ApnsDeliveries;
+      const result = yield* deliveries.sendForTarget({
+        target: device,
+        aggregate: null,
+        nowMs: 60_000,
+      });
+      expect(result?.kind ?? null).toBe("live_activity_end");
+      expect(queuedJobs).toMatchObject([{ payload: { kind: "live_activity_end" } }]);
+    }).pipe(
+      Effect.provide(
+        layerFor({ attempts: [], queuedJobs, currentTargets: [device], activityStates: [] }),
+      ),
+    );
+  });
+});
+
 describe("signed APNs registration metadata", () => {
   it.effect.each(
     (["live_activity_update", "push_notification"] as const).flatMap((kind) =>
