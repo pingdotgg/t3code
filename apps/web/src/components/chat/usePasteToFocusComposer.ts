@@ -1,11 +1,11 @@
 import { pasteTextToFocusComposer, shouldRedirectInputToComposer } from "./composerFocusRedirect";
-import { readPastedComposerContext } from "../composerInlineTokenPaste";
 import { isPasteAsTextShortcut } from "@t3tools/client-runtime/text-paste";
 import { useEffect, useRef } from "react";
 import { isMacPlatform } from "../../lib/utils";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { getTerminalFocusOwner } from "../../lib/terminalFocus";
 import { isInSideChatPane } from "../../lib/sideChatPane";
+import { useOwnerWindow } from "../../lib/ownerWindow";
 import type { ThreadId } from "@t3tools/contracts";
 import type { ComposerHandleRef } from "../../composerHandleContext";
 /**
@@ -17,6 +17,7 @@ export function usePasteToFocusComposer(
   composerRef: ComposerHandleRef,
 ) {
   const pasteAsTextShortcutUntilRef = useRef(0);
+  const view = useOwnerWindow();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- attaches window keydown and paste capture listeners that route stray pastes into the composer
   useEffect(() => {
     if (!activeThreadId) return;
@@ -29,28 +30,24 @@ export function usePasteToFocusComposer(
       }
     };
     const handler = (event: ClipboardEvent) => {
-      if (isCommandPaletteOpen() || isInSideChatPane(event.target)) return;
-      if (getTerminalFocusOwner() !== null) return;
+      if (isCommandPaletteOpen(view) || isInSideChatPane(event.target)) return;
+      if (getTerminalFocusOwner(view.document) !== null) return;
       if (composerRef.current?.isModelPickerOpen()) return;
       const text = pasteTextToFocusComposer(event);
       const clipboardData = event.clipboardData;
       if (text === null || clipboardData === null) return;
       const bypassAutoAttachment = Date.now() <= pasteAsTextShortcutUntilRef.current;
       pasteAsTextShortcutUntilRef.current = 0;
-      if (
-        ((readPastedComposerContext(clipboardData)?.records.length ?? 0) === 0 &&
-          composerRef.current?.pasteTextAtEnd(text, { bypassAutoAttachment })) ||
-        composerRef.current?.insertTextAtEnd(text, { clipboardData })
-      ) {
+      if (composerRef.current?.pasteTextAtEnd(clipboardData, { bypassAutoAttachment })) {
         event.preventDefault();
         event.stopPropagation();
       }
     };
-    window.addEventListener("keydown", keyHandler, true);
-    window.addEventListener("paste", handler, true);
+    view.addEventListener("keydown", keyHandler, true);
+    view.addEventListener("paste", handler, true);
     return () => {
-      window.removeEventListener("keydown", keyHandler, true);
-      window.removeEventListener("paste", handler, true);
+      view.removeEventListener("keydown", keyHandler, true);
+      view.removeEventListener("paste", handler, true);
     };
-  }, [activeThreadId, composerRef]);
+  }, [activeThreadId, composerRef, view]);
 }

@@ -2,7 +2,7 @@ import { isWindowsDrivePath } from "./path.ts";
 
 export type CloneProtocol = "ssh" | "https";
 
-const SCP_LIKE_URL = /^(?:[^@/\s]+@)?(\[[^\]@/\s]+\]|[^:/\s[\]]+):(?!\/)(.+)$/;
+const SCP_LIKE_URL = /^(?:[^@/\s]+@)?(\[[^\]@/\s]+\]|[^:/\s[\]]+):(?!\/\/)(.+)$/;
 // Userinfo may contain `@`; the last one before the first slash separates the host.
 const SSH_URL = /^ssh:\/\/(?:[^/\s]*@)?(\[[^\]@/\s]+\]|[^@:/\s]+)(:\d+)?\/(.+)$/;
 const HTTPS_URL = /^https?:\/\/(?:[^/\s]*@)?(\[[^\]@/\s]+\]|[^@:/\s]+)(:\d+)?\/(.+)$/;
@@ -15,6 +15,7 @@ function parseCloneUrl(url: string): {
   scp: boolean;
 } | null {
   const trimmed = url.trim();
+  if (isWindowsDrivePath(trimmed)) return null;
   const ssh = SSH_URL.exec(trimmed);
   if (ssh)
     return { protocol: "ssh", host: ssh[1]!, path: ssh[3]!, customPort: !!ssh[2], scp: false };
@@ -33,16 +34,32 @@ function parseCloneUrl(url: string): {
 }
 
 /**
- * Drops what an HTTP(S) remote can carry as a login: userinfo and the query. SSH URLs keep
- * their user, which is part of the address.
+ * Drops what a remote can carry as a login: an HTTP(S) URL's userinfo, any other URL's
+ * password, and the query of URLs git does not reach over SSH. SSH URLs keep their user and
+ * query, which git sends as part of the address and repository path; other URLs drop the user
+ * too. Git's `<helper>::<address>` form is cleaned inside its address.
  */
 export function withoutRemoteUrlCredentials(url: string): string {
-  if (!/^https?:\/\//i.test(url)) return url;
-  return url.replace(/^(https?:\/\/)[^/?#]*@/i, "$1").replace(/\?[^#]*/, "");
+  const trimmed = url.trimStart();
+  const helper = /^([a-z][a-z0-9+.-]*::)([\s\S]*)$/i.exec(trimmed);
+  if (helper) return helper[1]! + withoutRemoteUrlCredentials(helper[2]!);
+  const parts = /^([a-z][a-z0-9+.-]*:\/\/)([^/]*)([\s\S]*)$/i.exec(trimmed);
+  if (!parts) return trimmed;
+  const [, scheme = "", authority = "", path = ""] = parts;
+  // Userinfo may contain `@`, `#` and `?`; the last `@` before the first slash separates the host.
+  const at = authority.lastIndexOf("@");
+  const login = at === -1 ? undefined : authority.slice(0, at);
+  const address = authority.slice(at + 1) + path;
+  // Git reaches these schemes over SSH (`get_protocol` in connect.c compares them exactly).
+  const ssh = scheme === "ssh://" || scheme === "git+ssh://" || scheme === "ssh+git://";
+  if (!ssh) return `${scheme}${address.replace(/\?[^#]*/, "")}`;
+  const user = login?.split(":", 1)[0] ?? "";
+  return `${scheme}${user ? `${user}@` : ""}${address}`;
 }
 
 export function isScpLikeCloneUrl(url: string): boolean {
-  return SCP_LIKE_URL.test(url);
+  const trimmed = url.trim();
+  return !isWindowsDrivePath(trimmed) && SCP_LIKE_URL.test(trimmed);
 }
 
 export function cloneUrlProtocol(url: string): CloneProtocol | null {
@@ -58,7 +75,9 @@ export function cloneUrlForProtocol(url: string, protocol: CloneProtocol): strin
   const parsed = parseCloneUrl(url);
   if (!parsed) return null;
   if (parsed.protocol === protocol) return url.trim();
-  if (parsed.customPort) return null;
+  if (parsed.customPort || (parsed.scp && parsed.path.startsWith("/"))) return null;
+  // SCP treats a raw URL query or fragment as part of the host or repository path.
+  if (parsed.protocol === "https" && /[?#]/.test(url)) return null;
   // Azure's transports use different hosts and put the repository marker in
   // different positions; changing only the scheme produces an invalid clone URL.
   if (parsed.protocol === "ssh" && parsed.host.toLowerCase() === "ssh.dev.azure.com") {
@@ -80,11 +99,26 @@ export function cloneUrlForProtocol(url: string, protocol: CloneProtocol): strin
     if (protocol === "ssh") return `git@${host}:${decodeURIComponent(parsed.path)}`;
     const path = parsed.scp
       ? parsed.path.split("/").map(encodeURIComponent).join("/")
-      : parsed.path.replaceAll("#", "%23").replaceAll("?", "%3F");
+      : // Git sends an ssh:// path's space, `#`, `?` and lone `%` as typed.
+        parsed.path.replace(/%(?![\da-f]{2})|[#? ]/gi, encodeURIComponent);
     return `https://${host}/${path}`;
   } catch {
     return null;
   }
+}
+
+/**
+ * Git sends SCP paths verbatim. For folder suggestions, a `?key=` after a slash, after the
+ * first `.git` leaf, or as the first repository-page key (`ref`, `branch`, or `view`) starts
+ * a pasted query, whose value may itself end in `.git`.
+ */
+export function withoutScpQuery(path: string): string {
+  const withoutSeparatedQuery = path.replace(/(?<=\/)\?[^/?=]+=.*$/, "");
+  if (withoutSeparatedQuery !== path) return withoutSeparatedQuery;
+
+  const query =
+    /^(.*?\.git\/*)\?[^/?=]+=/i.exec(path) ?? /^(.*?[^/?])\?(?:ref|branch|view)=/.exec(path);
+  return query ? query[1]! : path.replace(/\?[^/]*\/*$/, "");
 }
 
 const UNSAFE_SEGMENT = /^\.{1,2}$|[\\:*?"<>|\p{Cc}]|[ .]$/u;
@@ -96,10 +130,14 @@ const WINDOWS_DEVICE_NAME =
  * anything with a folder that could leave the root.
  */
 export function cloneUrlRepositoryPath(url: string): string | null {
-  if (isWindowsDrivePath(url.trim())) return null;
   const parsed = parseCloneUrl(url);
   if (!parsed) return null;
-  let repositoryPath = parsed.path.split(parsed.scp ? "?" : /[?#]/, 1)[0]!;
+  let repositoryPath = parsed.scp
+    ? withoutScpQuery(parsed.path)
+    : parsed.protocol === "ssh"
+      ? // Git sends `#` in an ssh:// path and keeps a `%` that starts no escape as typed.
+        parsed.path.split("?", 1)[0]!.replace(/%(?![\da-f]{2})/gi, "%25")
+      : parsed.path.split(/[?#]/, 1)[0]!;
   try {
     if (!parsed.scp) repositoryPath = decodeURIComponent(repositoryPath);
   } catch {

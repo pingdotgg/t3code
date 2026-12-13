@@ -1,3 +1,4 @@
+import type { PreviewPassword, PreviewUnlock } from "./previewUnlock";
 import type { PreviewFailure } from "./previewFailure";
 import { ARCHIVE_MAX_BYTES } from "@t3tools/client-runtime/zip/bounded-zip";
 
@@ -27,6 +28,8 @@ export interface ArchiveEntry {
   size: number;
   modified: string | null;
   directory: boolean;
+  /** Where a symbolic link points, when the format records it. */
+  link?: string;
 }
 
 type ArchiveRowOrder = Pick<ArchiveEntry, "path" | "directory">;
@@ -39,13 +42,18 @@ export function compareArchiveRows(a: ArchiveRowOrder, b: ArchiveRowOrder): numb
 }
 
 export type BinaryWorkerRequest =
+  | PreviewUnlock
   | { type: "open"; kind: "archive" | "sqlite"; name: string; bytes: ArrayBuffer }
-  | { type: "entry"; path: string }
+  /** Disk images run to gigabytes, so the worker reads only the ranges it needs. */
+  | { type: "open"; kind: "archive"; name: string; src: string; fullDownloadLimit?: number }
+  | { type: "entry"; id: number; path: string }
+  | { type: "cancel-entry"; id: number }
   | { type: "rows"; table: string; page: number };
 
 export type BinaryWorkerResult =
-  | ({ type: "error" } & PreviewFailure)
-  | { type: "archive"; entries: ArchiveEntry[] }
-  | { type: "entry"; path: string; bytes: Uint8Array<ArrayBuffer> }
+  | PreviewPassword
+  | ({ type: "error"; id?: number } & PreviewFailure)
+  | { type: "archive"; entries: ArchiveEntry[]; volume?: string; sizeBytes?: number }
+  | { type: "entry"; id: number; path: string; bytes: Uint8Array<ArrayBuffer> }
   | { type: "sqlite"; tables: { name: string; count: number }[] }
   | { type: "rows"; table: string; page: number; columns: string[]; rows: string[][] };

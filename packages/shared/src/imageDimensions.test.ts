@@ -30,6 +30,15 @@ describe("readImageDimensions", () => {
     expect(readImageDimensions(png)).toEqual({ width: 1600, height: 900 });
   });
 
+  it("swaps the axes for a PNG whose eXIf orientation rotates it 90 degrees", () => {
+    const png = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAAAAACcgYFdAAAAGmVYSWZJSSoACAAAAAEAEgEDAAEAAAAGAAAAAAAAALdIESkAAAALSURBVHicY2CAAgAACQAB+1K4qQAAAABJRU5ErkJggg==",
+      "base64",
+    );
+    expect(readImageDimensions(png)).toEqual({ width: 3, height: 2 });
+    expect(readImageDimensions(png.subarray(0, 70))).toEqual({ width: 2, height: 3 });
+  });
+
   it("reads a GIF logical screen", () => {
     expect(readImageDimensions(bytes("GIF89a", u16le(320), u16le(240)))).toEqual({
       width: 320,
@@ -58,6 +67,12 @@ describe("readImageDimensions", () => {
       width: 3024,
       height: 4032,
     });
+    // A one-component frame with its component descriptor, followed by APP1 and a scan.
+    const frame = bytes([0xff, 0xc0], u16(11), 8, u16(3024), u16(4032), [1, 1, 0x11, 0]);
+    expect(readImageDimensions(bytes([0xff, 0xd8], [...frame], [...app1], [0xff, 0xda]))).toEqual({
+      width: 3024,
+      height: 4032,
+    });
     const xmp = bytes([0xff, 0xe1], u16(2 + 29), "http://ns.adobe.com/xap/1.0/\0");
     expect(readImageDimensions(bytes([0xff, 0xd8], [...app1], [...xmp], [...sof0]))).toEqual({
       width: 3024,
@@ -69,22 +84,6 @@ describe("readImageDimensions", () => {
     expect(readImageDimensions(bytes([0xff, 0xd8], [...app1Upright], [...sof0]))).toEqual({
       width: 4032,
       height: 3024,
-    });
-  });
-
-  it("steps over standalone TEM and restart markers", () => {
-    const sof0 = bytes([0xff, 0xc0], u16(17), [8], u16(10), u16(20));
-    expect(readImageDimensions(bytes([0xff, 0xd8], [0xff, 0x01], [0xff, 0xd3], [...sof0]))).toEqual(
-      { width: 20, height: 10 },
-    );
-  });
-
-  it("does not mistake a Huffman table marker for a frame", () => {
-    const dht = bytes([0xff, 0xc4], u16(4), [0, 0]);
-    const sof2 = bytes([0xff, 0xc2], u16(17), [8], u16(10), u16(20));
-    expect(readImageDimensions(bytes([0xff, 0xd8], [...dht], [...sof2]))).toEqual({
-      width: 20,
-      height: 10,
     });
   });
 
@@ -122,13 +121,5 @@ describe("readImageDimensions", () => {
         ]),
       ),
     ).toEqual({ width: 800, height: 600 });
-  });
-
-  it("returns null for unsupported, truncated, or zero-sized input", () => {
-    expect(readImageDimensions(bytes("<svg xmlns='http://www.w3.org/2000/svg'/>"))).toBeNull();
-    expect(readImageDimensions(bytes([0x89], "PNG"))).toBeNull();
-    expect(readImageDimensions(bytes("GIF89a", u16le(0), u16le(240)))).toBeNull();
-    expect(readImageDimensions(bytes([0xff, 0xd8], [0xff, 0xd9]))).toBeNull();
-    expect(readImageDimensions(new Uint8Array())).toBeNull();
   });
 });

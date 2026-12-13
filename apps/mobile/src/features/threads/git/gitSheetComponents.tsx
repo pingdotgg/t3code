@@ -1,7 +1,7 @@
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../../lib/changeRequestTerm";
 import { SymbolView } from "../../../components/ui/AppSymbol";
-import { msg } from "gt-react-native";
+import { msg, plural, part, select } from "gt-react-native";
 import type { ComponentProps } from "react";
 import { View } from "react-native";
 import { Button } from "../../../components/ui/Button";
@@ -33,7 +33,10 @@ export function statusSummary(
   gitStatus: {
     readonly isRepo?: boolean;
     readonly hasWorkingTreeChanges?: boolean;
-    readonly workingTree?: { readonly files: readonly { readonly path: string }[] };
+    readonly workingTree?: {
+      readonly files: readonly { readonly path: string }[];
+      readonly fileCount?: number | undefined;
+    };
     readonly aheadCount?: number;
     readonly behindCount?: number;
     readonly pr?: { readonly state?: string; readonly number?: number } | null;
@@ -51,32 +54,44 @@ export function statusSummary(
 
   const parts: string[] = [];
   if (gitStatus.hasWorkingTreeChanges) {
-    const fileCount = gitStatus.workingTree?.files.length ?? 0;
+    const fileCount = gitStatus.workingTree?.fileCount ?? gitStatus.workingTree?.files.length ?? 0;
     parts.push(
       resolve(
-        msg("{count, plural, one {{count} file changed} other {{count} files changed}}", {
-          count: fileCount,
-        }),
+        msg`${plural(
+          { count: fileCount },
+          {
+            one: part`${{ count: fileCount }} file changed`,
+            other: part`${{ count: fileCount }} files changed`,
+          },
+        )}`,
       ),
     );
   } else {
-    parts.push(resolve(msg("Clean", { $context: "git working tree has no changes" })));
+    parts.push(resolve(msg({ context: "git working tree has no changes" })`Clean`));
   }
   if ((gitStatus.aheadCount ?? 0) > 0) {
     parts.push(
       resolve(
-        msg("{count, plural, one {{count} ahead} other {{count} ahead}}", {
-          count: gitStatus.aheadCount,
-        }),
+        msg`${plural(
+          { count: gitStatus.aheadCount ?? 0 },
+          {
+            one: part`${{ count: gitStatus.aheadCount ?? 0 }} ahead`,
+            other: part`${{ count: gitStatus.aheadCount ?? 0 }} ahead`,
+          },
+        )}`,
       ),
     );
   }
   if ((gitStatus.behindCount ?? 0) > 0) {
     parts.push(
       resolve(
-        msg("{count, plural, one {{count} behind} other {{count} behind}}", {
-          count: gitStatus.behindCount,
-        }),
+        msg`${plural(
+          { count: gitStatus.behindCount ?? 0 },
+          {
+            one: part`${{ count: gitStatus.behindCount ?? 0 }} behind`,
+            other: part`${{ count: gitStatus.behindCount ?? 0 }} behind`,
+          },
+        )}`,
       ),
     );
   }
@@ -86,10 +101,14 @@ export function statusSummary(
     );
     parts.push(
       resolve(
-        msg(
-          "{term, select, mr {MR #{number} open} cr {change request #{number} open} other {PR #{number} open}}",
-          { term, number: gitStatus.pr.number },
-        ),
+        msg`${select(
+          { term },
+          {
+            mr: part`MR #${{ number: gitStatus.pr.number }} open`,
+            cr: part`change request #${{ number: gitStatus.pr.number }} open`,
+            other: part`PR #${{ number: gitStatus.pr.number }} open`,
+          },
+        )}`,
       ),
     );
   }

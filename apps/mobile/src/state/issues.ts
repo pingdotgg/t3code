@@ -18,9 +18,11 @@ const mergedIssueLists = createMergedIssueListAtoms(issueEnvironment, formatEnvi
 
 /** One listing read across every environment asked. */
 export function useIssueList(targets: ReadonlyArray<IssueListTarget>) {
-  const view = useAtomValue(mergedIssueLists.atom(targets));
+  const list = mergedIssueLists.atom(targets);
+  const view = useAtomValue(list);
   return {
     ...view,
+    readAnswers: () => appAtomRegistry.get(list).answers,
     refresh: () => mergedIssueLists.refresh(appAtomRegistry, targets, "manual"),
   };
 }

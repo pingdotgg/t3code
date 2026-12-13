@@ -25,7 +25,7 @@ export async function listAudioInputs(): Promise<BrowserMicrophone[]> {
 export async function listBrowserMicrophones(): Promise<BrowserMicrophone[]> {
   return (await listAudioInputs()).map(({ deviceId, label }, index) => ({
     deviceId,
-    label: label || m(msg("Microphone {number}", { number: index + 1 })),
+    label: label || m(msg`Microphone ${{ number: index + 1 }}`),
   }));
 }
 

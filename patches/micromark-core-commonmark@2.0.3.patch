@@ -1,0 +1,86 @@
+diff --git a/dev/lib/label-end.js b/dev/lib/label-end.js
+index 492756f04eb7e5f0b77d0c4283692ef7457e6d7c..73b6be803ef55d5fba2c1758b74d4c0dd58011eb 100644
+--- a/dev/lib/label-end.js
++++ b/dev/lib/label-end.js
+@@ -180,6 +180,12 @@ function resolveToLabelEnd(events, context) {
+   return events
+ }
+ 
++// Each `]` walks back over the events for an opening, which is quadratic on a long run of `]`.
++// A walk that finds none records where it started; later walks stop there while the event at
++// that point is unchanged (an attempt that rewinds and refills the events replaces it).
++/** @type {WeakMap<Array<Event>, {length: number, last: Event}>} */
++const searched = new WeakMap()
++
+ /**
+  * @this {TokenizeContext}
+  *   Context.
+@@ -193,8 +199,11 @@ function tokenizeLabelEnd(effects, ok, nok) {
+   /** @type {boolean} */
+   let defined
+ 
++  const clean = searched.get(self.events)
++  const floor =
++    clean && self.events[clean.length - 1] === clean.last ? clean.length : 0
+   // Find an opening.
+-  while (index--) {
++  while (index-- > floor) {
+     if (
+       (self.events[index][1].type === types.labelImage ||
+         self.events[index][1].type === types.labelLink) &&
+@@ -205,6 +214,13 @@ function tokenizeLabelEnd(effects, ok, nok) {
+     }
+   }
+ 
++  if (!labelStart && self.events.length > 0) {
++    searched.set(self.events, {
++      length: self.events.length,
++      last: self.events[self.events.length - 1]
++    })
++  }
++
+   return start
+ 
+   /**
+diff --git a/lib/label-end.js b/lib/label-end.js
+index 927808f648bac3803c8149d3b24c97e6def7e103..8a26e6390839551b444e76c61182f38973bd617b 100644
+--- a/lib/label-end.js
++++ b/lib/label-end.js
+@@ -153,6 +153,12 @@ function resolveToLabelEnd(events, context) {
+   return events;
+ }
+ 
++// Each `]` walks back over the events for an opening, which is quadratic on a long run of `]`.
++// A walk that finds none records where it started; later walks stop there while the event at
++// that point is unchanged (an attempt that rewinds and refills the events replaces it).
++/** @type {WeakMap<Array<Event>, {length: number, last: Event}>} */
++const searched = new WeakMap();
++
+ /**
+  * @this {TokenizeContext}
+  *   Context.
+@@ -166,13 +172,23 @@ function tokenizeLabelEnd(effects, ok, nok) {
+   /** @type {boolean} */
+   let defined;
+ 
++  const clean = searched.get(self.events);
++  const floor =
++    clean && self.events[clean.length - 1] === clean.last ? clean.length : 0;
+   // Find an opening.
+-  while (index--) {
++  while (index-- > floor) {
+     if ((self.events[index][1].type === "labelImage" || self.events[index][1].type === "labelLink") && !self.events[index][1]._balanced) {
+       labelStart = self.events[index][1];
+       break;
+     }
+   }
++  if (!labelStart && self.events.length > 0) {
++    searched.set(self.events, {
++      length: self.events.length,
++      last: self.events[self.events.length - 1]
++    });
++  }
++
+   return start;
+ 
+   /**

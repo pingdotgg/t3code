@@ -26,9 +26,7 @@ const layerProjection = Layer.mergeAll(
   ProjectionStore.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemory)),
   SqlitePersistence.layerMemory,
   IdAllocator.layer,
-  NodeCrypto.layer,
-  NodeServices.layer,
-);
+).pipe(Layer.provideMerge(Layer.mergeAll(NodeCrypto.layer, NodeServices.layer)));
 it.effect("resolves the thread baseline after a second root run replaces scope ownership", () =>
   Effect.gen(function* () {
     const ids = yield* IdAllocator.IdAllocatorV2;

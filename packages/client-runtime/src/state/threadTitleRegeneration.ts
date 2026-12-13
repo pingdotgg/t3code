@@ -16,6 +16,7 @@ export interface TitleRegenerationRequest {
 export interface TitleRegenerationSources {
   readonly snapshot: Atom.Atom<OrchestrationV2ShellSnapshot | null>;
   readonly disconnected: Atom.Atom<boolean>;
+  readonly historyInvalidated: Atom.Atom<boolean>;
 }
 
 function settledOutcome(
@@ -51,7 +52,9 @@ export function waitForTitleRegenerationOutcome(
       unsubscribes = [];
     };
     const check = () => {
-      let outcome = settledOutcome(registry.get(sources.snapshot), request);
+      let outcome = registry.get(sources.historyInvalidated)
+        ? null
+        : settledOutcome(registry.get(sources.snapshot), request);
       if (outcome === undefined && registry.get(sources.disconnected)) outcome = null;
       if (outcome === undefined) return;
       release();
@@ -60,6 +63,7 @@ export function waitForTitleRegenerationOutcome(
     unsubscribes = [
       registry.subscribe(sources.snapshot, check),
       registry.subscribe(sources.disconnected, check),
+      registry.subscribe(sources.historyInvalidated, check),
     ];
     check();
     return Effect.sync(release);

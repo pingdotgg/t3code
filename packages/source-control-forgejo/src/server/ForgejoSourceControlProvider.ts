@@ -15,6 +15,7 @@ import * as SourceControlProvider from "@t3tools/source-control-core/server/Sour
 import {
   combinedAuthOutput,
   firstSafeAuthLine,
+  isExecutableOnPath,
   isMissingExecutable,
   providerAuth,
   probeSourceControlProvider,
@@ -244,6 +245,7 @@ export const makeDiscovery = Effect.gen(function* () {
         if (!remote) return null;
         let failure: ForgejoCli.ForgejoCliError | undefined;
         for (const command of ["fj", "gt"] as const) {
+          if (!(yield* isExecutableOnPath(command))) continue;
           const logins = yield* listLogins({
             cwd: input.cwd,
             command,
@@ -481,14 +483,17 @@ export const make = Effect.gen(function* () {
         const source = SourceControlProvider.sourceControlRefFromInput(input);
         const branch = SourceControlProvider.sourceBranch(input);
         const limit = input.limit ?? 20;
+        const expectedRepository = source?.repository?.toLowerCase();
+        const expectedOwner = source?.owner?.toLowerCase();
         const matching = (items: Iterable<ForgejoPull>) => {
           const results: ReturnType<typeof toForgejoChangeRequest>[] = [];
           for (const item of items) {
             const normalized = toForgejoChangeRequest(item);
             if (
               normalized.headRefName !== branch ||
-              (source?.repository && item.head.repo?.full_name !== source.repository) ||
-              (source?.owner && item.head.repo?.owner.login !== source.owner)
+              (expectedRepository &&
+                item.head.repo?.full_name.toLowerCase() !== expectedRepository) ||
+              (expectedOwner && item.head.repo?.owner.login.toLowerCase() !== expectedOwner)
             )
               continue;
             if (input.state === "all" || normalized.state === input.state) results.push(normalized);
@@ -626,7 +631,7 @@ export const make = Effect.gen(function* () {
             {
               ...input,
               path:
-                owner === user.login
+                owner?.toLowerCase() === user.login.toLowerCase()
                   ? "user/repos"
                   : `orgs/${encodeURIComponent(owner ?? "")}/repos`,
               method: "POST",

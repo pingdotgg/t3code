@@ -1,0 +1,14 @@
+{
+  "name": "@t3tools/docs",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "blume dev",
+    "build": "blume build",
+    "check": "blume validate"
+  },
+  "dependencies": {
+    "blume": "2.2.7"
+  }
+}

@@ -1,26 +1,6 @@
 import ExpoModulesCore
 import Foundation
-import GhosttyKit
-import QuartzCore
 import UIKit
-
-private enum GhosttyRuntime {
-  private static let lock = NSLock()
-  private static var initialized = false
-
-  static func ensureInitialized() -> Bool {
-    lock.lock()
-    defer { lock.unlock() }
-
-    if initialized {
-      return true
-    }
-
-    let result = ghostty_init(0, nil)
-    initialized = result == GHOSTTY_SUCCESS
-    return initialized
-  }
-}
 
 /// While a text field is first responder, iPadOS may consume presses before pressesBegan.
 /// Priority UIKeyCommands capture terminal shortcuts before the text-input system handles them.
@@ -110,11 +90,6 @@ private enum TerminalHardwareKeyEncoder {
   }
 }
 
-/// Ghostty callbacks can fire during deinit and hop to main after it, so they must not retain the view.
-private final class TerminalViewRef {
-  weak var view: T3TerminalView?
-}
-
 private enum TerminalInputSequence {
   /// Terminal Enter is carriage return. Sending line feed instead is Ctrl+J,
   /// which raw-mode TUIs may interpret as the literal J key.
@@ -145,6 +120,14 @@ private final class TerminalInputField: UITextField {
   }
 
   override func deleteBackward() {
+    // With retained text after the caret, deleting the sentinel would make the diff erase the
+    // character before that text; with nothing before the caret, Backspace does nothing.
+    if markedTextRange == nil, let selection = selectedTextRange, selection.isEmpty,
+      text?.hasPrefix(T3TerminalView.inputSentinel) == true,
+      offset(from: beginningOfDocument, to: selection.start) == 1,
+      offset(from: selection.start, to: endOfDocument) > 0 {
+      return
+    }
     // Backspace edits marked or committed field text first; the field diff sends that DEL.
     if markedTextRange == nil, !hasText {
       onDeleteBackward?()
@@ -173,24 +156,6 @@ private final class TerminalInputField: UITextField {
   }
 }
 
-private enum TerminalAppearanceScheme: String {
-  case light
-  case dark
-
-  init(value: String) {
-    self = TerminalAppearanceScheme(rawValue: value) ?? .dark
-  }
-
-  var ghosttyColorScheme: ghostty_color_scheme_e {
-    switch self {
-    case .light:
-      return GHOSTTY_COLOR_SCHEME_LIGHT
-    case .dark:
-      return GHOSTTY_COLOR_SCHEME_DARK
-    }
-  }
-}
-
 private extension UIColor {
   convenience init(hexString: String) {
     let sanitized = hexString.replacingOccurrences(of: "#", with: "")
@@ -208,7 +173,8 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
   private static let minimumVerticalScrollStepPoints: CGFloat = 18
   private static let verticalScrollStepMultiplier: CGFloat = 1.15
 
-  private let terminalViewport = UIView()
+  private let terminalViewport = VTTerminalViewport()
+
   private let inputField = TerminalInputField()
   private let focusTapGesture = UITapGestureRecognizer()
   private let scrollPanGesture = UIPanGestureRecognizer()
@@ -221,13 +187,12 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
   private var streamedOutput: TerminalOutputBuffer?
   private var pendingVerticalScrollPoints: CGFloat = 0
   private var menuText: String?
+  // The keyboard stops repeating a held delete once nothing precedes the caret, so the field
+  // always starts with this invisible character; deleting it sends DEL and puts it back.
+  fileprivate static let inputSentinel = "\u{200B}"
   private var sentInput = ""
-  private var app: ghostty_app_t?
-  private let callbackRef = TerminalViewRef()
-  private var surface: ghostty_surface_t?
-  private var isCreatingSurface = false
+
   private var surfaceCreationFailed = false
-  private var appearance = TerminalAppearanceScheme.dark
   private var backgroundColorValue = UIColor(hexString: "#24292e")
 
   let onInput = EventDispatcher()
@@ -284,7 +249,16 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
   var fontSize: CGFloat = 10 {
     didSet {
       guard oldValue != fontSize else { return }
-      inputField.font = UIFont.monospacedSystemFont(ofSize: max(fontSize, 13), weight: .regular)
+      inputField.font = terminalMonoFont(family: fontFamily, size: max(fontSize, 13))
+      applyConfigInPlace()
+    }
+  }
+
+  /// A React Native family name; `ui-monospace` selects the system monospace font.
+  var fontFamily: String = "ui-monospace" {
+    didSet {
+      guard oldValue != fontFamily else { return }
+      inputField.font = terminalMonoFont(family: fontFamily, size: max(fontSize, 13))
       applyConfigInPlace()
     }
   }
@@ -317,13 +291,8 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
     }
   }
 
-  var appearanceScheme: String = TerminalAppearanceScheme.dark.rawValue {
-    didSet {
-      guard oldValue != appearanceScheme else { return }
-      appearance = TerminalAppearanceScheme(value: appearanceScheme)
-      applyConfigInPlace()
-    }
-  }
+  // Colors arrive through themeConfig and the hex props; the scheme stays for contract parity.
+  var appearanceScheme: String = "dark"
 
   var themeConfig: String = "" {
     didSet {
@@ -339,12 +308,18 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
     }
   }
 
-  var foregroundColorHex: String = "#d1d5da"
+  var foregroundColorHex: String = "#d1d5da" {
+    didSet {
+      updateVTTheme()
+    }
+  }
   var mutedForegroundColorHex: String = "#959da5"
 
   public required init(appContext: AppContext? = nil) {
     super.init(appContext: appContext)
-    callbackRef.view = self
+    terminalViewport.onReply = { [weak self] reply in
+      self?.emitInput(reply, fromUser: false)
+    }
 
     applyTheme()
     clipsToBounds = true
@@ -360,7 +335,7 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
     inputField.backgroundColor = UIColor.clear
     inputField.textColor = UIColor.clear
     inputField.tintColor = UIColor.clear
-    inputField.font = UIFont.monospacedSystemFont(ofSize: max(fontSize, 13), weight: .regular)
+    inputField.font = terminalMonoFont(family: fontFamily, size: max(fontSize, 13))
     inputField.placeholder = ""
     inputField.autocorrectionType = .no
     inputField.autocapitalizationType = .none
@@ -424,7 +399,7 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
     updateContentScale()
 
     let viewportSize = terminalViewport.bounds.size
-    if surface == nil {
+    if !hasSurface {
       createSurfaceIfPossible()
     }
 
@@ -446,6 +421,18 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
     }
   }
 
+  // The space-bar trackpad can move the caret; typing before the sentinel would send it to the PTY.
+  public func textFieldDidChangeSelection(_ textField: UITextField) {
+    guard textField.markedTextRange == nil,
+      textField.text?.hasPrefix(Self.inputSentinel) == true,
+      let selection = textField.selectedTextRange,
+      let afterSentinel = textField.position(from: textField.beginningOfDocument, offset: 1),
+      textField.compare(selection.start, to: afterSentinel) == .orderedAscending
+    else { return }
+    let end = textField.compare(selection.end, to: afterSentinel) == .orderedAscending ? afterSentinel : selection.end
+    textField.selectedTextRange = textField.textRange(from: afterSentinel, to: end)
+  }
+
   public func textFieldShouldReturn(_ textField: UITextField) -> Bool {
     // Return during a composition commits it; that is not Enter.
     guard textField.markedTextRange == nil else { return false }
@@ -460,33 +447,12 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
   }
 
   private func readViewportText() -> String? {
-    guard let surface else { return nil }
-    let selection = ghostty_selection_s(
-      top_left: ghostty_point_s(tag: GHOSTTY_POINT_VIEWPORT, coord: GHOSTTY_POINT_COORD_TOP_LEFT, x: 0, y: 0),
-      bottom_right: ghostty_point_s(tag: GHOSTTY_POINT_VIEWPORT, coord: GHOSTTY_POINT_COORD_BOTTOM_RIGHT, x: 0, y: 0),
-      rectangle: false)
-    var captured = ghostty_text_s()
-    guard ghostty_surface_read_text(surface, selection, &captured) else { return nil }
-    defer { ghostty_surface_free_text(surface, &captured) }
-    guard let text = captured.text else { return nil }
-    return String(
-      bytes: UnsafeBufferPointer(
-        start: UnsafeRawPointer(text).assumingMemoryBound(to: UInt8.self),
-        count: Int(captured.text_len)),
-      encoding: .utf8)
+    return terminalViewport.viewportText()
   }
 
   @objc
   private func handleViewportPan(_ gesture: UIPanGestureRecognizer) {
-    guard let surface else { return }
-
-    let location = gesture.location(in: terminalViewport)
-    ghostty_surface_mouse_pos(
-      surface,
-      Double(location.x * contentScaleFactor),
-      Double(location.y * contentScaleFactor),
-      GHOSTTY_MODS_NONE
-    )
+    guard hasSurface else { return }
 
     switch gesture.state {
     case .began:
@@ -507,8 +473,10 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
         return
       }
 
-      ghostty_surface_mouse_scroll(surface, 0, Double(verticalSteps), 0)
-      redrawSurface()
+      let location = gesture.location(in: terminalViewport)
+      if let input = terminalViewport.scrollInput(rows: -verticalSteps, at: location) {
+        emitInput(input)
+      }
       gesture.setTranslation(.zero, in: terminalViewport)
     default:
       pendingVerticalScrollPoints = 0
@@ -533,10 +501,10 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
     emitInput(String(repeating: "\u{7F}", count: unsent.count) + TerminalInputSequence.normalizingReturn(added))
     sentInput = text
     // A Hangul syllable never spans whitespace; past the cap, keep the last character to compose onto.
-    if text.last?.isWhitespace == true {
+    if text.isEmpty || text.last?.isWhitespace == true {
       resetInputField()
     } else if text.count > 64 {
-      let last = String(text.suffix(1))
+      let last = Self.inputSentinel + String(text.suffix(1))
       inputField.text = last
       sentInput = last
     }
@@ -585,7 +553,8 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
     else { return }
 
     inputField.resignFirstResponder()
-    let controller = TerminalTextSelectionViewController(text: text, fontSize: fontSize)
+    let controller = TerminalTextSelectionViewController(
+      text: text, font: terminalMonoFont(family: fontFamily, size: max(fontSize, 14)))
     let navigation = UINavigationController(rootViewController: controller)
     navigation.modalPresentationStyle = .pageSheet
     presenter.present(navigation, animated: !UIAccessibility.isReduceMotionEnabled)
@@ -623,76 +592,26 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
   private func handleInputEditingDidBegin() {
     // A composition abandoned by losing focus must not reach the PTY with the next keystroke.
     resetInputField()
-    textInputModeDidChange()
   }
 
   func resetInputField() {
-    inputField.text = ""
-    sentInput = ""
+    inputField.text = Self.inputSentinel
+    sentInput = Self.inputSentinel
+  }
+
+  private var hasSurface: Bool {
+    terminalViewport.hasTerminal
   }
 
   private func createSurfaceIfPossible() {
-    guard surface == nil, app == nil, !isCreatingSurface, !surfaceCreationFailed else { return }
-    guard terminalViewport.bounds.width > 0, terminalViewport.bounds.height > 0 else { return }
-    guard GhosttyRuntime.ensureInitialized() else {
+    guard !hasSurface, !surfaceCreationFailed,
+      terminalViewport.bounds.width > 0, terminalViewport.bounds.height > 0
+    else { return }
+    guard terminalViewport.start() else {
       surfaceCreationFailed = true
       return
     }
-
-    isCreatingSurface = true
-    defer { isCreatingSurface = false }
-
-    var runtimeConfig = ghostty_runtime_config_s(
-      userdata: Unmanaged.passUnretained(callbackRef).toOpaque(),
-      supports_selection_clipboard: false,
-      // The io thread queues app messages (titles, bells) in a bounded mailbox. Unless the main
-      // thread drains it, the io thread blocks and the next feed or surface free hangs the app.
-      wakeup_cb: { userdata in
-        guard let userdata else { return }
-        let ref = Unmanaged<TerminalViewRef>.fromOpaque(userdata).takeUnretainedValue()
-        DispatchQueue.main.async { ref.view?.tickApp() }
-      },
-      action_cb: { _, _, _ in false },
-      read_clipboard_cb: { _, _, _, _, _, _ in GHOSTTY_CLIPBOARD_READ_UNSUPPORTED },
-      confirm_read_clipboard_cb: { _, _, _, _ in },
-      write_clipboard_cb: { _, _, _, _, _ in },
-      close_surface_cb: { _, _ in }
-    )
-
-    guard let config = ghostty_config_new() else {
-      surfaceCreationFailed = true
-      return
-    }
-    // Creation proceeds without the file, as before; font_size is also set on the surface config.
-    _ = loadThemeConfig(into: config)
-    ghostty_config_finalize(config)
-    defer { ghostty_config_free(config) }
-
-    guard let createdApp = ghostty_app_new(&runtimeConfig, config) else {
-      surfaceCreationFailed = true
-      return
-    }
-
-    var surfaceConfig = ghostty_surface_config_new()
-    surfaceConfig.platform_tag = GHOSTTY_PLATFORM_IOS
-    surfaceConfig.platform.ios.uiview = Unmanaged.passUnretained(terminalViewport).toOpaque()
-    surfaceConfig.userdata = Unmanaged.passUnretained(self).toOpaque()
-    surfaceConfig.scale_factor = Double(contentScaleFactor)
-    surfaceConfig.font_size = Float(fontSize)
-    surfaceConfig.context = GHOSTTY_SURFACE_CONTEXT_WINDOW
-    surfaceConfig.use_custom_io = true
-
-    guard let createdSurface = ghostty_surface_new(createdApp, &surfaceConfig) else {
-      ghostty_app_free(createdApp)
-      surfaceCreationFailed = true
-      return
-    }
-
-    app = createdApp
-    surface = createdSurface
-    ghostty_app_set_color_scheme(createdApp, appearance.ghosttyColorScheme)
-    ghostty_surface_set_color_scheme(createdSurface, appearance.ghosttyColorScheme)
-    setupWriteCallback()
+    updateVTTheme()
     resizeSurface()
     if let streamedOutput {
       feedData(streamedOutput.data)
@@ -711,46 +630,18 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
     setNeedsLayout()
   }
 
-  // Font and theme change in place: a new surface would replay output and re-answer its queries.
   private func applyConfigInPlace() {
-    guard let app, let surface else {
-      resetSurface()
-      return
-    }
-    guard let config = ghostty_config_new() else { return }
-    defer { ghostty_config_free(config) }
-    let loaded = loadThemeConfig(into: config)
-    ghostty_config_finalize(config)
-    ghostty_app_set_color_scheme(app, appearance.ghosttyColorScheme)
-    ghostty_surface_set_color_scheme(surface, appearance.ghosttyColorScheme)
-    tickApp()
-    // Without the file, the config lacks font-size and would reset the surface to defaults.
-    if loaded {
-      ghostty_surface_update_config(surface, config)
-    }
+    updateVTTheme()
     resizeSurface()
-    setNeedsLayout()
+  }
+
+  private func updateVTTheme() {
+    terminalViewport.applyTheme(
+      foreground: foregroundColorHex, background: backgroundColorHex, config: themeConfig)
   }
 
   private func destroySurface() {
-    // Unblock the io thread before ghostty_surface_free joins it.
-    tickApp()
-    if let surface {
-      ghostty_surface_set_write_callback(surface, nil, nil)
-      ghostty_surface_free(surface)
-    }
-    if let app {
-      ghostty_app_free(app)
-    }
-    surface = nil
-    app = nil
-    // Ghostty adds its IOSurface layer to the viewport on iOS but never removes it on
-    // free, leaving the last frame on screen under the next surface's layer. The
-    // viewport has no subviews, so every sublayer belongs to a freed surface.
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    terminalViewport.layer.sublayers?.forEach { $0.removeFromSuperlayer() }
-    CATransaction.commit()
+    terminalViewport.reset()
   }
 
   func applyPendingBuffer() {
@@ -759,14 +650,9 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
     applyRemoteBuffer(initialBuffer)
   }
 
-  private func tickApp() {
-    guard let app else { return }
-    ghostty_app_tick(app)
-  }
-
   private func applyRemoteBuffer(_ buffer: String) {
     guard streamedOutput == nil else { return }
-    guard surface != nil else {
+    guard hasSurface else {
       createSurfaceIfPossible()
       return
     }
@@ -795,7 +681,7 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
     streamedOutput = output
     if reset {
       resetSurface()
-    } else if surface == nil {
+    } else if !hasSurface {
       createSurfaceIfPossible()
     } else {
       feedData(bytes)
@@ -809,74 +695,14 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
   }
 
   private func feedData(_ data: Data) {
-    guard let surface, !data.isEmpty else { return }
-
-    tickApp()
-    data.withUnsafeBytes { buffer in
-      guard let pointer = buffer.baseAddress?.assumingMemoryBound(to: UInt8.self) else {
-        return
-      }
-      ghostty_surface_feed_data(surface, pointer, buffer.count)
-    }
-
-    redrawSurface()
-  }
-
-  private func setupWriteCallback() {
-    guard let surface else { return }
-
-    let userdata = Unmanaged.passUnretained(callbackRef).toOpaque()
-    ghostty_surface_set_write_callback(surface, { userdata, data, len in
-      guard let userdata, let data, len > 0 else { return }
-      let ref = Unmanaged<TerminalViewRef>.fromOpaque(userdata).takeUnretainedValue()
-      let bytes = Data(bytes: data, count: len)
-      guard let input = String(data: bytes, encoding: .utf8), !input.isEmpty else { return }
-
-      DispatchQueue.main.async {
-        ref.view?.emitInput(input)
-      }
-    }, userdata)
+    terminalViewport.feed(data)
   }
 
   private func resizeSurface() {
-    guard let surface else {
-      emitEstimatedResize()
-      return
-    }
-
-    let scale = contentScaleFactor
-    let width = UInt32(max(floor(terminalViewport.bounds.width * scale), 1))
-    let height = UInt32(max(floor(terminalViewport.bounds.height * scale), 1))
-
-    terminalViewport.contentScaleFactor = scale
-    ghostty_surface_set_content_scale(surface, Double(scale), Double(scale))
-    ghostty_surface_set_size(surface, width, height)
-    let fitted = ghostty_surface_size(surface)
-    let fittedCols = max(1, Int(fitted.columns))
-    let fittedRows = max(1, Int(fitted.rows))
-    // Trimming whole cells keeps ghostty's padding, and the surface can only shrink
-    // within the view, so a stale larger grid falls back to the fitted one.
-    var surfaceWidth = width
-    var surfaceHeight = height
-    if sharedGrid.count == 2, sharedGrid[0] > 0, sharedGrid[1] > 0 {
-      surfaceWidth -= UInt32(max(fittedCols - sharedGrid[0], 0)) * fitted.cell_width_px
-      surfaceHeight -= UInt32(max(fittedRows - sharedGrid[1], 0)) * fitted.cell_height_px
-      if surfaceWidth != width || surfaceHeight != height {
-        ghostty_surface_set_size(surface, surfaceWidth, surfaceHeight)
-      }
-    }
-    ghostty_surface_set_occlusion(surface, window != nil)
-    configureIOSurfaceLayers(
-      size: CGSize(width: CGFloat(surfaceWidth) / scale, height: CGFloat(surfaceHeight) / scale))
-    redrawSurface()
-    emitResize(cols: fittedCols, rows: fittedRows)
-  }
-
-  private func redrawSurface() {
-    guard let surface else { return }
-    ghostty_surface_refresh(surface)
-    ghostty_surface_draw(surface)
-    markIOSurfaceLayersForDisplay()
+    guard hasSurface else { return }
+    let font = terminalMonoFont(family: fontFamily, size: max(fontSize, 1))
+    let fitted = terminalViewport.resize(font: font, scale: max(contentScaleFactor, 1), sharedGrid: sharedGrid)
+    emitResize(cols: fitted.cols, rows: fitted.rows)
   }
 
   private func emitEstimatedResize() {
@@ -914,69 +740,33 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
   private func requestKeyboardFocus() {
     guard window != nil, !readOnly else { return }
     inputField.becomeFirstResponder()
-    textInputModeDidChange()
   }
 
-  private func emitInput(_ data: String) {
+  private func emitInput(_ data: String, fromUser: Bool = true) {
     guard !readOnly, !data.isEmpty else { return }
+    // Ghostty's scroll-to-bottom = keystroke. A viewport left in scrollback stays pinned, so a
+    // later clear (ED 3) would leave it below the top of the screen.
+    if fromUser { terminalViewport.scrollToBottom() }
     onInput(["data": data])
   }
 
   private func emitPaste() {
     guard let text = UIPasteboard.general.string, !text.isEmpty else { return }
+    terminalViewport.scrollToBottom()
     onPaste(["text": text])
-  }
-
-  private func textInputModeDidChange() {
-    guard let app else { return }
-    ghostty_app_keyboard_changed(app)
-  }
-
-  private func configureIOSurfaceLayers(size: CGSize) {
-    let targetBounds = CGRect(origin: .zero, size: size)
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    terminalViewport.layer.sublayers?.forEach { sublayer in
-      sublayer.frame = targetBounds
-      sublayer.contentsScale = contentScaleFactor
-    }
-    CATransaction.commit()
-  }
-
-  private func markIOSurfaceLayersForDisplay() {
-    terminalViewport.layer.setNeedsDisplay()
-    terminalViewport.layer.sublayers?.forEach { layer in
-      layer.setNeedsDisplay()
-    }
   }
 
   private func applyTheme() {
     backgroundColor = backgroundColorValue
     terminalViewport.backgroundColor = backgroundColorValue
+    updateVTTheme()
   }
 
-  private func loadThemeConfig(into config: ghostty_config_t) -> Bool {
-    guard let path = writeThemeConfigFile() else { return false }
-    path.withCString { cString in
-      ghostty_config_load_file(config, cString)
-    }
-    return true
+}
+
+func terminalMonoFont(family: String, size: CGFloat) -> UIFont {
+  if family != "ui-monospace", let font = UIFont(name: family, size: size) {
+    return font
   }
-
-  private func writeThemeConfigFile() -> String? {
-    let configContents = "\(themeConfig)\nfont-size = \(String(format: "%g", Double(fontSize)))\n"
-    let url = URL(fileURLWithPath: NSTemporaryDirectory())
-      .appendingPathComponent("t3-terminal-theme-\(appearance.rawValue).ghostty")
-
-    do {
-      if let existing = try? String(contentsOf: url, encoding: .utf8), existing == configContents {
-        return url.path
-      }
-
-      try configContents.write(to: url, atomically: true, encoding: .utf8)
-      return url.path
-    } catch {
-      return nil
-    }
-  }
+  return .monospacedSystemFont(ofSize: size, weight: .regular)
 }

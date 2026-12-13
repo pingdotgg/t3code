@@ -9,10 +9,11 @@ import {
 import * as Result from "effect/Result";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
-import { FetchHttpClient, type HttpMethod } from "effect/http";
+import { FetchHttpClient, HttpClientError, type HttpMethod } from "effect/http";
 
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import type { PreparedConnection, PreparedHttpAuthorization } from "../connection/model.ts";
+import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
 import {
@@ -116,6 +117,17 @@ export const executeAuthenticatedEnvironmentHttpRequest = <
       )
     : executeEnvironmentRequest(input).pipe(Effect.withSpan(ENVIRONMENT_REQUEST_SPAN));
 
+const HTTP_ORIGIN_REPORT_TIMEOUT_MS = 5_000;
+
+function isHttpOriginTransportFailure(error: RemoteEnvironmentRequestError): boolean {
+  return (
+    error._tag === "RemoteEnvironmentAuthTimeoutError" ||
+    (error._tag === "RemoteEnvironmentAuthFetchError" &&
+      HttpClientError.isHttpClientError(error.cause) &&
+      error.cause.reason._tag === "TransportError")
+  );
+}
+
 /** Sends the request with this client's own credentials on the supervised environment. */
 export const executeConnectedEnvironmentHttpRequest = Effect.fn(
   "clientRuntime.state.executeConnectedEnvironmentHttpRequest",
@@ -181,7 +193,44 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
   RemoteEnvironmentRequestError,
   Effect.Services<ReturnType<typeof makeEnvironmentHttpApiGroupClient<Group>>> | R
 > {
+  const supervisor = yield* Effect.serviceOption(EnvironmentSupervisor.EnvironmentSupervisor);
+  const registry = yield* Effect.serviceOption(EnvironmentRegistry.EnvironmentRegistry);
+  const reportHttpOriginTransportFailure = (failedOrigin: string) => {
+    const checkForSupervisor = (
+      candidate: EnvironmentSupervisor.EnvironmentSupervisor["Service"],
+    ) =>
+      candidate.target.environmentId === input.prepared.environmentId &&
+      candidate.checkHttpOrigin !== undefined
+        ? SubscriptionRef.get(candidate.prepared).pipe(
+            Effect.flatMap((current) =>
+              Option.isSome(current) && current.value.httpBaseUrl === failedOrigin
+                ? candidate.checkHttpOrigin!
+                : Effect.void,
+            ),
+          )
+        : Effect.void;
+    if (
+      Option.isSome(supervisor) &&
+      supervisor.value.target.environmentId === input.prepared.environmentId
+    ) {
+      return checkForSupervisor(supervisor.value);
+    }
+    if (Option.isSome(registry) && typeof registry.value.run === "function") {
+      return Effect.forkDetach(
+        registry.value
+          .run(
+            input.prepared.environmentId,
+            EnvironmentSupervisor.EnvironmentSupervisor.pipe(Effect.flatMap(checkForSupervisor)),
+          )
+          .pipe(Effect.timeoutOption(HTTP_ORIGIN_REPORT_TIMEOUT_MS), Effect.ignore),
+        { startImmediately: true },
+      ).pipe(Effect.asVoid);
+    }
+    return Effect.void;
+  };
+
   let httpBaseUrl = input.prepared.httpBaseUrl;
+  let requestInFlight = false;
   const requestUrlFor = (baseUrl: string) =>
     input.url(makeEnvironmentHttpApiUrlBuilder(baseUrl)[input.group]);
   return yield* Effect.gen(function* () {
@@ -231,6 +280,7 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
         requestUrl,
         input.signer,
       );
+      requestInFlight = true;
       const result = yield* executeEnvironmentHttpRequest(
         requestUrl,
         input.timeoutMs,
@@ -240,16 +290,23 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
           input.request({ client, headers }),
         ),
       ).pipe(Effect.result);
+      requestInFlight = false;
 
       if (Result.isFailure(result)) {
         if (
           authorization?._tag === "Dpop" &&
           rejectedAccessToken === undefined &&
           result.failure._tag === "EnvironmentAuthInvalidError" &&
-          result.failure.reason === "invalid_credential"
+          result.failure.reason === "invalid_credential" &&
+          (authorization.directConnection === undefined ||
+            (result.failure.credentialFailureReason !== "session_revoked" &&
+              result.failure.dpopFailureReason === undefined))
         ) {
           rejectedAccessToken = authorization.accessToken;
           continue;
+        }
+        if (isHttpOriginTransportFailure(result.failure)) {
+          yield* reportHttpOriginTransportFailure(httpBaseUrl);
         }
         return yield* result.failure;
       }
@@ -275,11 +332,15 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
     Effect.timeoutOrElse({
       duration: input.timeoutMs,
       orElse: () =>
-        Effect.fail(
-          new RemoteEnvironmentAuthTimeoutError({
-            requestUrl: requestUrlFor(httpBaseUrl),
-            timeoutMs: input.timeoutMs,
-          }),
+        (requestInFlight ? reportHttpOriginTransportFailure(httpBaseUrl) : Effect.void).pipe(
+          Effect.andThen(
+            Effect.fail(
+              new RemoteEnvironmentAuthTimeoutError({
+                requestUrl: requestUrlFor(httpBaseUrl),
+                timeoutMs: input.timeoutMs,
+              }),
+            ),
+          ),
         ),
     }),
   );

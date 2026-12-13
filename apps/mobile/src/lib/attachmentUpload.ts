@@ -1,3 +1,4 @@
+import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import {
   isAssetAttachmentNotFoundFailure,
@@ -139,7 +140,7 @@ function supportedImageWireMimeType(
     (type) => type === attachment.mimeType.toLowerCase() || type === inferred,
   );
   if (!mimeType) {
-    throw new Error(m(msg("Unsupported image type for ''{name}''.", { name: attachment.name })));
+    throw new Error(m(msg`Unsupported image type for '${{ name: attachment.name }}'.`));
   }
   return mimeType;
 }
@@ -206,14 +207,18 @@ async function composerImageAttachmentDataUrl(
   }
 }
 
+const UPLOAD_STALL_CHECK_MS = 10_000;
+const RETRYABLE_UPLOAD_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
+
 async function uploadFileBytes(
   environmentId: EnvironmentId,
   attachment: DraftComposerAttachment,
   url: string,
   signal: AbortSignal,
   onProgress?: (progress: number) => void,
+  onTransportFailure?: () => void,
 ): Promise<void> {
-  const { File, Paths, UploadType } = await import("expo-file-system");
+  const { File, FileMode, Paths, UploadType } = await import("expo-file-system");
   if (signal.aborted) throw new Error("Upload cancelled.");
   if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) {
     throw new Error(m(msg("This connection cannot upload attachments.")));
@@ -234,30 +239,59 @@ async function uploadFileBytes(
         encoding: "base64",
       });
     }
-    const result = await file.upload(url, {
-      httpMethod: "POST",
-      uploadType: UploadType.BINARY_CONTENT,
-      headers: { "Content-Type": composerAttachmentWireMimeType(attachment) },
-      signal,
-      ...(onProgress
-        ? {
-            // Native events carry Int64 counts, which expo-modules-jsi delivers as BigInt despite the `number` type.
-            onProgress: ({ bytesSent, totalBytes }) => {
-              const total = Number(totalBytes);
-              if (total > 0) onProgress(Number(bytesSent) / total);
-            },
-          }
-        : {}),
-    });
+    // Native uploads to an origin that stopped accepting connections can hang without rejecting.
+    let stallTimer: ReturnType<typeof setTimeout> | undefined;
+    const armStallCheck = () => {
+      clearTimeout(stallTimer);
+      stallTimer = setTimeout(() => {
+        onTransportFailure?.();
+        armStallCheck();
+      }, UPLOAD_STALL_CHECK_MS);
+    };
+    armStallCheck();
+    let result: Awaited<ReturnType<typeof file.upload>>;
+    try {
+      result = await file.upload(url, {
+        httpMethod: "POST",
+        uploadType: UploadType.BINARY_CONTENT,
+        headers: { "Content-Type": composerAttachmentWireMimeType(attachment) },
+        signal,
+        // Native events carry Int64 counts, which expo-modules-jsi delivers as BigInt despite the `number` type.
+        onProgress: ({ bytesSent, totalBytes }) => {
+          armStallCheck();
+          const total = Number(totalBytes);
+          if (total > 0) onProgress?.(Number(bytesSent) / total);
+        },
+      });
+    } catch (cause) {
+      if (signal.aborted || !file.exists) throw cause;
+      // A file that exists but cannot be read fails the same way on every attempt.
+      try {
+        file.open(FileMode.ReadOnly).close();
+      } catch {
+        throw cause;
+      }
+      onTransportFailure?.();
+      // Expo reports network failures in localized text. Keep the send at the head of the outbox.
+      throw new ConnectionTransientError({
+        reason: "transport",
+        detail: cause instanceof Error ? cause.message : String(cause),
+      });
+    } finally {
+      clearTimeout(stallTimer);
+    }
     if (result.status < 200 || result.status >= 300) {
-      throw new Error(
-        m(
-          msg("Upload failed for ''{name}'' ({status}).", {
-            name: attachment.name,
-            status: String(result.status),
-          }),
-        ),
+      const detail = m(
+        msg`Upload failed for '${{ name: attachment.name }}' (${{ status: String(result.status) }}).`,
       );
+      if (RETRYABLE_UPLOAD_STATUSES.has(result.status)) {
+        throw new ConnectionTransientError({
+          reason: "remote-unavailable",
+          httpStatus: result.status,
+          detail,
+        });
+      }
+      throw new Error(detail);
     }
   } finally {
     if (fileUri === undefined && file.exists) file.delete();
@@ -310,6 +344,12 @@ export const uploadComposerAttachment = Effect.fn("uploadComposerAttachment")(fu
   ) {
     return yield* attachmentUploadError(new Error(m(msg("The environment is not connected."))));
   }
+  const checkHttpOrigin = () => {
+    void runAtomCommand(appAtomRegistry, attachmentEnvironment.checkHttpOrigin, environmentId, {
+      reportFailure: false,
+      reportDefect: false,
+    });
+  };
   const result = yield* runAttachmentUploadCycle({
     registry: appAtomRegistry,
     createUploadUrl: attachmentEnvironment.createUploadUrl,
@@ -328,7 +368,8 @@ export const uploadComposerAttachment = Effect.fn("uploadComposerAttachment")(fu
     },
     transport: (url) =>
       Effect.tryPromise({
-        try: (signal) => uploadFileBytes(environmentId, attachment, url, signal, onProgress),
+        try: (signal) =>
+          uploadFileBytes(environmentId, attachment, url, signal, onProgress, checkHttpOrigin),
         catch: attachmentUploadError,
       }),
   });
@@ -344,7 +385,7 @@ export const uploadComposerAttachment = Effect.fn("uploadComposerAttachment")(fu
       ? new Error(m(msg("This connection cannot upload attachments.")))
       : result.error instanceof Error
         ? result.error
-        : new Error(m(msg("Upload failed for ''{name}''.", { name: attachment.name }))),
+        : new Error(m(msg`Upload failed for '${{ name: attachment.name }}'.`)),
   );
 });
 
