@@ -285,14 +285,18 @@ const normalizeWorkspaceRootForProjectCommand = Effect.fn(
   "normalizeWorkspaceRootForProjectCommand",
 )(function* (workspaceRoot: string) {
   const workspacePaths = yield* WorkspacePaths.WorkspacePaths;
-  if (workspaceRoot !== workspaceRoot.trimStart()) {
+  let input = workspaceRoot;
+  if (input !== input.trimStart()) {
     const path = yield* Path.Path;
     const home = yield* HostProcess.HomeDirectory;
-    if (path.parse(expandHomePath(workspaceRoot.trim(), home)).root !== "") {
-      return yield* workspacePaths.normalizeWorkspaceRoot(workspaceRoot.trim());
+    if (path.parse(expandHomePath(input.trim(), home)).root !== "") {
+      input = input.trimStart();
     }
   }
-  const input = (yield* HostProcess.isWindows) ? workspaceRoot.trimEnd() : workspaceRoot;
+  // Windows drops trailing spaces from file names; POSIX keeps them, so "ws " is a sibling of "ws".
+  if (yield* HostProcess.isWindows) {
+    input = input.trimEnd();
+  }
   return yield* workspacePaths.normalizeWorkspaceRoot(input);
 });
 
