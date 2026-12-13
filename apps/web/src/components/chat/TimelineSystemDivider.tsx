@@ -30,9 +30,9 @@ export function TimelineSystemDivider(props: {
   const label = (
     <span
       className={cn(
-        "flex min-w-0 items-baseline gap-1.5",
-        inlineDetail && "flex-wrap",
+        "flex min-w-0 flex-wrap items-baseline gap-1.5",
         danger && "text-destructive",
+        props.onAction && !danger && "group-hover/timeline-row:text-foreground",
       )}
     >
       <span className="max-w-full shrink-0">{props.label}</span>
