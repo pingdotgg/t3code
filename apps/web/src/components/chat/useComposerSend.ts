@@ -1232,7 +1232,7 @@ export function useComposerSend(input: ComposerSendInput) {
       });
       if (
         dispatched &&
-        submissionIntent === "background" &&
+        (submissionIntent === "background" || requestedNewSandbox) &&
         currentRouteThreadKeyRef.current === routeThreadKey
       ) {
         handleNewThreadInActiveProject();

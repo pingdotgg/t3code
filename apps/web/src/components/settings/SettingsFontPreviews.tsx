@@ -11,6 +11,7 @@ import {
 } from "../ComposerPromptEditorTiptap";
 import { EMPTY_COMPOSER_CONTEXT_RECORDS } from "../composerContextPresentation";
 import { terminalThemeFromApp } from "../ThreadTerminalDrawer";
+import { useStableCallback } from "../../hooks/useStableCallback";
 import { useRenderedAppearance } from "../../hooks/useTheme";
 import { DEFAULT_COMPOSER_PLACEHOLDER } from "../../composerPlaceholder";
 import { useDiffThemeName, type DiffThemeName } from "../../lib/diffRendering";
@@ -187,7 +188,7 @@ export function TerminalFontPreview({ family, size }: { family: string; size: nu
     return () => observer.disconnect();
   }, [surface]);
 
-  const mountSurface = (mount: HTMLDivElement) => {
+  const mountSurface = useStableCallback((mount: HTMLDivElement) => {
     mountRef.current = mount;
     let cancelled = false;
     let created: GhosttyTerminalSurface | null = null;
@@ -243,7 +244,7 @@ export function TerminalFontPreview({ family, size }: { family: string; size: nu
       mountRef.current = null;
       setSurface(null);
     };
-  };
+  });
 
   return (
     <div

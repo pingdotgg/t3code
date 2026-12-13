@@ -133,8 +133,16 @@ describe("control plane sandboxes", () => {
     const events: SandboxEnsureEvent[] = [];
     const ready = await ControlPlaneSandboxes.ensure(
       CONTROL_PLANE,
-      { mode: "new", repo: "https://github.com/acme/api.git", provider: "aws" },
-      { fetch: plane.fetch, onEvent: (event) => events.push(event), uuid: () => "a1b2c3d4-0000" },
+      {
+        mode: "new",
+        repo: "https://github.com/acme/api.git",
+        provider: "aws",
+        nameStyle: "norse",
+        nameSeed: "a1b2c3d4",
+        waitSetup: true,
+        skipStart: true,
+      },
+      { fetch: plane.fetch, onEvent: (event) => events.push(event), uuid: () => "00000000" },
     );
     expect(ready).toEqual({
       stage: "ready",
@@ -171,6 +179,8 @@ describe("control plane sandboxes", () => {
         "https://github.com/acme/api.git",
         "--provider",
         "aws",
+        "--wait-setup",
+        "--no-start",
         "--tag",
         "created-by=t3",
         "--no-open",

@@ -289,6 +289,8 @@ exit 1
             name: "from-s3",
             profile: "dev",
             provider: "nitro",
+            waitSetup: true,
+            skipStart: true,
             repo: "acme/repo",
             branch: "main",
             projectCwd: projectDir,
@@ -307,6 +309,7 @@ exit 1
         });
         const logged = yield* fs.readFileString(argsLog);
         assert.include(logged, "<--provider>\n<nitro>");
+        assert.include(logged, "<--wait-setup>\n<--no-start>");
         assert.isFalse(logged.includes("<--pair>"));
       }),
     );

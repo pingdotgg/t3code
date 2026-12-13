@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { MenuAction } from "@react-native-menu/menu";
 import { useGT } from "gt-react-native";
 import { Pressable, TextInput as RNTextInput, View } from "react-native";
@@ -19,31 +20,37 @@ export function TextFieldRow(props: {
   readonly error?: string | null;
   readonly disabled?: boolean;
   readonly multiline?: boolean;
+  readonly trailing?: ReactNode;
+  readonly selectTextOnFocus?: boolean;
   readonly keyboardType?: "default" | "url" | "email-address";
   readonly borderTop?: boolean;
 }) {
   return (
     <View className={cn("px-4 pb-1 pt-3", props.borderTop && "border-t border-border-subtle")}>
       <Text className="text-sm text-foreground-muted">{props.label}</Text>
-      <RNTextInput
-        accessibilityLabel={props.label}
-        value={props.value}
-        readOnly={props.disabled}
-        onChangeText={props.onChange}
-        onEndEditing={props.onEndEditing}
-        autoCapitalize="none"
-        autoCorrect={false}
-        multiline={props.multiline}
-        keyboardType={props.keyboardType}
-        textAlignVertical={props.multiline ? "top" : "center"}
-        placeholder={props.placeholder}
-        placeholderTextColorClassName="accent-foreground-muted"
-        className={cn(
-          "font-sans text-base text-foreground",
-          // 44pt: a field shorter than that is a hard target to hit.
-          props.multiline ? "min-h-20 pt-2" : "min-h-[44px]",
-        )}
-      />
+      <View className="flex-row items-center">
+        <RNTextInput
+          selectTextOnFocus={props.selectTextOnFocus}
+          accessibilityLabel={props.label}
+          value={props.value}
+          readOnly={props.disabled}
+          onChangeText={props.onChange}
+          onEndEditing={props.onEndEditing}
+          autoCapitalize="none"
+          autoCorrect={false}
+          multiline={props.multiline}
+          keyboardType={props.keyboardType}
+          textAlignVertical={props.multiline ? "top" : "center"}
+          placeholder={props.placeholder}
+          placeholderTextColorClassName="accent-foreground-muted"
+          className={cn(
+            "min-w-0 flex-1 font-sans text-base text-foreground",
+            // 44pt: a field shorter than that is a hard target to hit.
+            props.multiline ? "min-h-20 pt-2" : "min-h-[44px]",
+          )}
+        />
+        {props.trailing}
+      </View>
       {props.error ? (
         <Text className="pb-2 text-sm text-danger-foreground">{props.error}</Text>
       ) : null}
@@ -56,6 +63,7 @@ export function MenuSelectRow(props: {
   readonly label: string;
   readonly value: string;
   readonly actions: MenuAction[];
+  readonly leading?: ReactNode;
   readonly onSelect: (id: string) => void;
   readonly borderTop?: boolean;
   readonly disabled?: boolean;
@@ -64,6 +72,7 @@ export function MenuSelectRow(props: {
   const className = cn(ROW_CLASS_NAME, props.borderTop && "border-t border-border-subtle");
   const content = (
     <>
+      {props.leading}
       <Text textRole="body" className="text-foreground">
         {props.label}
       </Text>

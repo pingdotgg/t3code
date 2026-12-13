@@ -25,6 +25,7 @@ import {
 import { DEV_SANDBOX_CONTROL_PLANE_URL } from "../../state/sandboxControlPlane";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { resolveEffectiveDefaultProfile } from "../BranchToolbarSandboxSelector.logic";
+import { SandboxMark, SandboxProviderLabel, useSandboxMarks } from "../sandbox/SandboxMark";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
@@ -746,7 +747,9 @@ function ProfileSettings(props: {
           ) : null}
         </span>
       }
-      description={props.provider || undefined}
+      description={
+        props.provider ? <SandboxProviderLabel description={props.provider} /> : undefined
+      }
       control={
         <div className="flex items-center gap-1.5">
           {props.canSetDefault ? (
@@ -783,6 +786,7 @@ function ProfileSettingsList(props: {
   readonly onRemoved: () => void;
 }) {
   const gt = useGT();
+  const marks = useSandboxMarks();
   const [teamQuery, setTeamQuery] = useState("");
   const [removing, setRemoving] = useState(false);
   const removeProfile = useAtomCommand(sandboxEnvironment.removeProfile, { reportFailure: true });
@@ -852,6 +856,7 @@ function ProfileSettingsList(props: {
             environmentId={props.environmentId}
             profile={props.profile}
             setting={setting}
+            marks={marks}
             scope="yours"
             stored={stored}
           />
@@ -899,6 +904,7 @@ function ProfileSettingsList(props: {
               environmentId={props.environmentId}
               profile={props.profile}
               setting={setting}
+              marks={marks}
               scope="team"
               stored={stored}
             />
@@ -951,6 +957,7 @@ function ProfileSettingRow(props: {
   readonly environmentId: EnvironmentId;
   readonly profile: string;
   readonly setting: SandboxProfileSetting;
+  readonly marks: ReturnType<typeof useSandboxMarks>;
   readonly scope: "yours" | "team";
   readonly stored: boolean;
 }) {
@@ -985,7 +992,10 @@ function ProfileSettingRow(props: {
           : gt`file`;
   return (
     <div className="flex items-center gap-2 text-xs">
-      <code className="w-56 shrink-0 truncate">{props.setting.setting}</code>
+      <span className="flex w-56 shrink-0 items-center gap-2">
+        <SandboxMark mark={props.marks.get(props.setting.setting.split(".")[0] ?? "")} />
+        <code className="truncate">{props.setting.setting}</code>
+      </span>
       <Input
         className="flex-1"
         value={draft ?? current}

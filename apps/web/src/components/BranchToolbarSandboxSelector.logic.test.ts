@@ -134,7 +134,7 @@ describe("BranchToolbarSandboxSelector.logic", () => {
     expect(validateDraftSandboxName("a")).toBeNull();
     expect(validateDraftSandboxName("-bad")).not.toBeNull();
     expect(validateDraftSandboxName("UpperCase")).not.toBeNull();
-    expect(validateDraftSandboxName("a".repeat(64))).not.toBeNull();
+    expect(validateDraftSandboxName("a".repeat(32))).not.toBeNull();
   });
 
   it("resolves effective profile with fallback to default", () => {

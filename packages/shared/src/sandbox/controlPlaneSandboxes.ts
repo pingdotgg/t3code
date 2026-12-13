@@ -194,8 +194,9 @@ export async function ensure(
       const existing = await status(controlPlane, { fetch: get });
       profile ??= existing.defaultProfile ?? undefined;
       sandboxName = generateSandboxName(
-        options.uuid(),
+        input.nameSeed ?? options.uuid(),
         new Set(existing.sandboxes.map((entry) => entry.name)),
+        input.nameStyle,
       );
     }
   } else {
@@ -230,6 +231,8 @@ export async function ensure(
     const branch = input.branch?.trim();
     if (branch) argv.push("--branch", branch);
     if (provider) argv.push("--provider", provider);
+    if (input.waitSetup) argv.push("--wait-setup");
+    if (input.skipStart) argv.push("--no-start");
     argv.push("--tag", `${SANDBOX_CREATED_BY_TAG_KEY}=${SANDBOX_CREATED_BY_TAG_VALUE}`);
   }
   argv.push("--no-open", "--json");

@@ -10,6 +10,7 @@ import {
   selectEnvironmentQueryData,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
@@ -32,7 +33,7 @@ import {
   type DraftThreadEnvMode,
   useComposerDraftStore,
 } from "../../composerDraftStore";
-import { getClientSettings } from "../../hooks/useSettings";
+import { configuredControlPlaneUrl } from "../../state/sandboxControlPlane";
 import { m } from "../../i18n/messages";
 import {
   awaitAttachmentUploads,
@@ -67,7 +68,10 @@ import { environmentShell } from "../../state/shell";
 import { threadEnvironment } from "../../state/threads";
 import { vcsEnvironment } from "../../state/vcs";
 import { buildThreadRouteParams } from "../../threadRoutes";
-import { resolveSandboxTargetExplicitBranch } from "../BranchToolbarSandboxSelector.logic";
+import {
+  repoMatchesSandbox,
+  resolveSandboxTargetExplicitBranch,
+} from "../BranchToolbarSandboxSelector.logic";
 import { boundAttachmentIds, withMessageContext } from "../ChatView.logic";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { prepareTurnAttachments } from "./chatViewSend";
@@ -368,10 +372,12 @@ async function ensureAndPrepareSandbox(input: {
     throw new Error(m(msg("No sandbox selected.")));
   }
   const hostServerConfig = appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId);
+  const settingsProject =
+    sourceProject && !isScratchProject(sourceProject, hostServerConfig?.scratchWorkspaceRoot)
+      ? sourceProject
+      : null;
   const resolvedProjectSettings = hostServerConfig
-    ? sourceProject
-      ? resolveProjectSettings(hostServerConfig.settings, sourceProject.id).settings
-      : hostServerConfig.settings
+    ? resolveProjectSettings(hostServerConfig.settings, settingsProject?.id ?? null).settings
     : null;
   const cloneBranch =
     sandboxTarget.mode === "new"
@@ -379,7 +385,7 @@ async function ensureAndPrepareSandbox(input: {
           resolveSandboxTargetExplicitBranch(sandboxTarget, currentBranch),
         )
       : null;
-  const hasControlPlane = getClientSettings().sandboxControlPlaneUrl.trim().length > 0;
+  const hasControlPlane = configuredControlPlaneUrl() !== null;
   const localProjectCwd =
     !hasControlPlane && sourceProject && sourceProject.environmentId === environmentId
       ? sourceProject.workspaceRoot
@@ -390,7 +396,7 @@ async function ensureAndPrepareSandbox(input: {
     (sandboxTarget.mode === "existing" &&
       !sandboxTarget.profile &&
       Boolean(sandboxTarget.sandboxName)) ||
-    Boolean(rawNewProvider);
+    sandboxTarget.mode === "new";
   const cachedSandboxStatus = needsCachedStatus
     ? ((localProjectCwd
         ? selectEnvironmentQueryData(
@@ -418,10 +424,10 @@ async function ensureAndPrepareSandbox(input: {
     (sandboxTarget.mode === "new"
       ? resolvedProjectSettings?.sandboxProfile?.trim() || readSandboxDefaultProfileOverride()
       : null);
-  const resolvedProfileProviders = resolvedProfile
+  const profile = resolvedProfile
     ? cachedSandboxStatus?.profiles.find((candidate) => candidate.name === resolvedProfile)
-        ?.providers
-    : cachedSandboxStatus?.profiles.find((candidate) => candidate.isDefault)?.providers;
+    : cachedSandboxStatus?.profiles.find((candidate) => candidate.isDefault);
+  const resolvedProfileProviders = profile?.providers;
   const resolvedProvider =
     rawNewProvider &&
     (!resolvedProfileProviders ||
@@ -434,14 +440,21 @@ async function ensureAndPrepareSandbox(input: {
     environmentId,
     rpcInput: {
       mode: sandboxTarget.mode,
+      ...(sandboxTarget.mode === "new" && !sandboxTarget.sandboxName?.trim()
+        ? { nameSeed: sandboxTarget.nameSeed ?? ownerKey }
+        : {}),
       ...(sandboxTarget.sandboxName ? { name: sandboxTarget.sandboxName } : {}),
       ...(resolvedProfile ? { profile: resolvedProfile } : {}),
       ...(resolvedProvider ? { provider: resolvedProvider } : {}),
+      ...(sandboxTarget.mode === "new" && sandboxTarget.waitSetup ? { waitSetup: true } : {}),
+      ...(sandboxTarget.mode === "new" && sandboxTarget.skipStart ? { skipStart: true } : {}),
       ...(localProjectCwd ? { projectCwd: localProjectCwd } : {}),
-      ...(sandboxTarget.mode === "new" && (sandboxTarget.repoUrl ?? repoUrl)
-        ? { repo: sandboxTarget.repoUrl ?? repoUrl }
+      ...(sandboxTarget.mode === "new" && !profile?.defaultRepo && repoUrl
+        ? { repo: repoUrl }
         : {}),
-      ...(cloneBranch ? { branch: cloneBranch } : {}),
+      ...(cloneBranch && (!profile?.defaultRepo || repoMatchesSandbox(profile.defaultRepo, repoUrl))
+        ? { branch: cloneBranch }
+        : {}),
     },
     signal: controller.signal,
     onEvent: (event) => {
@@ -461,7 +474,7 @@ async function ensureAndPrepareSandbox(input: {
   if (
     sandboxTarget.mode === "new" &&
     sandboxTarget.profile &&
-    sourceProject?.environmentId === environmentId &&
+    settingsProject?.environmentId === environmentId &&
     hostServerConfig?.environment.capabilities.projectSettingsOverrides === true &&
     resolvedProjectSettings?.sandboxProfile?.trim() !== sandboxTarget.profile &&
     appAtomRegistry.get(serverEnvironment.updateSettings.permissionAtom(environmentId))
@@ -475,8 +488,8 @@ async function ensureAndPrepareSandbox(input: {
         input: {
           patch: {
             projectSettingsOverrides: {
-              [sourceProject.id]: {
-                ...hostServerConfig.settings.projectSettingsOverrides[sourceProject.id],
+              [settingsProject.id]: {
+                ...hostServerConfig.settings.projectSettingsOverrides[settingsProject.id],
                 sandboxProfile: sandboxTarget.profile,
               },
             },

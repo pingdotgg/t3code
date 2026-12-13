@@ -15,6 +15,7 @@ export function useSandboxPreferences() {
   const defaultProfile = saved.sandboxDefaultProfile ?? "";
   return {
     controlPlaneUrl,
+    nameStyle: saved.sandboxNameStyle,
     defaultProfile,
     defaultProfileOverride: defaultProfile.trim() || null,
     hostEnvironmentId: saved.sandboxHostEnvironmentId,

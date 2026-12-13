@@ -2272,8 +2272,7 @@ export default function ChatView(props: ChatViewProps) {
         : null;
   const sandboxHostProject = useProject(sandboxHostProjectRef);
   const sandboxSourceProject = sandboxHostProject ?? activeProject;
-  const showSandboxContextControl =
-    !isServerThread && activeProject !== null && !activeProjectIsScratch;
+  const showSandboxContextControl = !isServerThread && activeProject !== null;
   const showComposerContextStrip =
     !embedded &&
     shouldShowComposerContextStrip({

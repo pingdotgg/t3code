@@ -12,7 +12,7 @@
 #   --version <ver>     build this exact release version instead of resolving the next one.
 #   --stage-only        upload immutable versioned artifacts to R2 and write publish metadata
 #                       for a downstream publish step (used by release-slop3-local.yml to merge
-#                       the linux-x64 archive before updating latest*.yml).
+#                       both Linux archives before updating latest*.yml).
 #
 # Builds origin/main (or --ref) in its own clone under ~/Library/Caches/slop3-release (or
 # $SLOP3_RELEASE_WORKTREE), so no checkout of yours is touched and caches stay warm.
@@ -20,7 +20,7 @@
 # "Release slop3 (fast)" workflow writes that folder from the repo's Actions secrets on each run;
 # docs/operations/s3-fast-release.md lists the files.
 # Running this script standalone on a Mac skips linux-x64 (latest-linux.yml is left alone);
-# the "Release slop3 (fast)" workflow builds linux-x64 in parallel on ubuntu-24.04.
+# the "Release slop3 (fast)" workflow builds both Linux archives on native Ubuntu runners.
 set -euo pipefail
 
 DRY_RUN=0 IOS=1 REF=origin/main EXPLICIT_VERSION="" STAGE_ONLY=0 PUBLISH_META_DIR=""
@@ -55,7 +55,9 @@ die() { echo "error: $*" >&2; exit 1; }
 for f in devid.key devid.pem slop3-desktop.provisionprofile "AuthKey_$ASC_KEY_ID.p8" asc-issuer-id r2env.sh ios-dist.key ios-dist.pem; do
   [ -f "$SECRETS/$f" ] || die "missing $SECRETS/$f"
 done
-docker info >/dev/null 2>&1 || die "Docker is not running"
+if [ "$STAGE_ONLY" = 0 ]; then
+  docker info >/dev/null 2>&1 || die "Docker is not running"
+fi
 if [ $STAGE_ONLY = 1 ] && [ -z "$PUBLISH_META_DIR" ]; then
   die "--stage-only requires --publish-meta-dir"
 fi
@@ -273,10 +275,12 @@ run() {
 }
 
 START=$SECONDS
-log "Writing release notes and building linux-arm64, macOS (server + desktop)$([ $IOS = 1 ] && echo ' and iOS'); logs in $OUT/logs"
+log "Writing release notes and building $([ $STAGE_ONLY = 0 ] && echo 'linux-arm64, ')macOS (server + desktop)$([ $IOS = 1 ] && echo ' and iOS'); logs in $OUT/logs"
 pids=()
 run notes & pids+=($!)
-run linux & pids+=($!)
+if [ "$STAGE_ONLY" = 0 ]; then
+  run linux & pids+=($!)
+fi
 run mac & pids+=($!)
 [ $IOS = 1 ] && { run ios & pids+=($!); }
 failed=0

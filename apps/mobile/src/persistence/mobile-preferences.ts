@@ -12,6 +12,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { SavedViewIdentity } from "@t3tools/client-runtime/saved-views";
 import { readSearchQueryHistory } from "@t3tools/client-runtime/search-query-history";
+import type { SandboxNameStyle } from "@t3tools/contracts";
 import type { SandboxNameScript } from "@t3tools/shared/sandbox/sandboxNames";
 import {
   PullRequestListControls,
@@ -164,6 +165,7 @@ export interface Preferences {
   readonly usageLimitsShowUsed?: boolean;
   readonly mathRenderingEnabled?: boolean;
   /** Unset means runes. */
+  readonly sandboxNameStyle?: SandboxNameStyle;
   readonly sandboxNameScript?: SandboxNameScript;
   /** Unset means on: crash reports are sent unless the user turns them off. */
   readonly crashReportsEnabled?: boolean;
@@ -298,6 +300,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     codeWordBreak?: boolean;
     usageLimitsShowUsed?: boolean;
     mathRenderingEnabled?: boolean;
+    sandboxNameStyle?: SandboxNameStyle;
     sandboxNameScript?: SandboxNameScript;
     crashReportsEnabled?: boolean;
     connectionTracesEnabled?: boolean;
@@ -431,6 +434,13 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     preferences.usageLimitsShowUsed = parsed.usageLimitsShowUsed;
   if (typeof parsed.mathRenderingEnabled === "boolean")
     preferences.mathRenderingEnabled = parsed.mathRenderingEnabled;
+  if (
+    parsed.sandboxNameStyle === "adjective-animal" ||
+    parsed.sandboxNameStyle === "color-noun" ||
+    parsed.sandboxNameStyle === "norse"
+  ) {
+    preferences.sandboxNameStyle = parsed.sandboxNameStyle;
+  }
   if (parsed.sandboxNameScript === "runes" || parsed.sandboxNameScript === "latin") {
     preferences.sandboxNameScript = parsed.sandboxNameScript;
   }

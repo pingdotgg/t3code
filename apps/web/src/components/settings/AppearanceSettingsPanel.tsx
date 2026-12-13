@@ -1,3 +1,5 @@
+import type { SandboxNameStyle } from "@t3tools/contracts";
+import { generateSandboxName } from "@t3tools/shared/sandbox/sandboxNames";
 import type { CSSProperties } from "react";
 import { useState } from "react";
 import { msg, useGT, useMessages, type Msg } from "gt-react";
@@ -93,6 +95,12 @@ const EFFORT_DISPLAY_LABELS: Record<EffortDisplay, string | Msg> = {
   label: msg({ context: "show effort as a word" })`Word`,
   bars: msg({ context: "show effort as bars" })`Bars`,
 };
+
+const SANDBOX_NAME_STYLES = [
+  { id: "adjective-animal", label: msg("Adjective + animal") },
+  { id: "color-noun", label: msg("Color + noun") },
+  { id: "norse", label: msg("Norse") },
+] as const satisfies ReadonlyArray<{ id: SandboxNameStyle; label: string | Msg }>;
 
 const SANDBOX_NAME_SCRIPT_LABELS: Record<SandboxNameScript, string | Msg> = {
   runes: msg({ context: "write sandbox names in runes" })`Runes`,
@@ -384,6 +392,55 @@ export function AppearanceSettingsPanel() {
           }
         />
         <SettingsRow
+          {...searchableSetting("sandbox-name-style")}
+          description={gt`Names for new sandboxes`}
+          resetAction={
+            settings.sandboxNameStyle !== DEFAULT_UNIFIED_SETTINGS.sandboxNameStyle ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset sandbox names to default`}
+                onClick={() =>
+                  updateSettings({ sandboxNameStyle: DEFAULT_UNIFIED_SETTINGS.sandboxNameStyle })
+                }
+              />
+            ) : null
+          }
+          control={
+            <div className="w-full sm:w-40">
+              <Select
+                value={settings.sandboxNameStyle}
+                onValueChange={(value) => {
+                  if (value) updateSettings({ sandboxNameStyle: value });
+                }}
+              >
+                <SelectTrigger
+                  size="sm"
+                  className="w-full min-w-0"
+                  aria-label={gt`Sandbox name style`}
+                >
+                  <SelectValue>
+                    {m(
+                      SANDBOX_NAME_STYLES.find(({ id }) => id === settings.sandboxNameStyle)
+                        ?.label ?? SANDBOX_NAME_STYLES[0].label,
+                    )}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectPopup align="end" alignItemWithTrigger={false}>
+                  {SANDBOX_NAME_STYLES.map(({ id, label }) => (
+                    <SelectItem key={id} value={id}>
+                      <span className="flex w-full items-center justify-between gap-4">
+                        {m(label)}
+                        <span className="font-mono text-2xs text-muted-foreground">
+                          {generateSandboxName("0", undefined, id)}
+                        </span>
+                      </span>
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+            </div>
+          }
+        />
+        <SettingsRow
           {...searchableSetting("sandbox-names")}
           description={gt`How sandbox names are shown. Runes write each name in the Elder Futhark.`}
           resetAction={
@@ -411,8 +468,8 @@ export function AppearanceSettingsPanel() {
                   </SelectValue>
                 </SelectTrigger>
                 <SelectPopup align="end" alignItemWithTrigger={false}>
-                  <SelectItem value="runes">{gt`Runes (default)`}</SelectItem>
                   <SelectItem value="latin">{m(SANDBOX_NAME_SCRIPT_LABELS.latin)}</SelectItem>
+                  <SelectItem value="runes">{m(SANDBOX_NAME_SCRIPT_LABELS.runes)}</SelectItem>
                 </SelectPopup>
               </Select>
             </div>

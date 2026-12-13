@@ -1,10 +1,10 @@
 # S3 fast release
 
 "Release slop3 (fast)" (`.github/workflows/release-slop3-local.yml`) ships a whole S3 Code
-release without GitHub's macOS runners or EAS: the darwin-arm64 and linux-arm64 server archives,
-the notarized desktop app, and the iOS app to TestFlight build in parallel on one of the team's
-Macs (`scripts/release-local/release.sh`), while the linux-x64 server archive builds in parallel
-on GitHub's `ubuntu-24.04` runner. Once both finish, `publish` combines `SHA256SUMS` and updates
+release. A team Mac builds the darwin-arm64 server archive, notarized desktop app and iOS
+app for TestFlight with `scripts/release-local/release.sh`. In parallel, GitHub's native Ubuntu
+runners build and smoke-test the linux-x64 and linux-arm64 server archives.
+Once all builds finish, `publish` combines `SHA256SUMS` and updates
 `latest-linux.yml`, `latest-linux-arm64.yml`, and `latest-mac.yml` in the same order as
 `release-slop3.yml`. A warm build takes about 6 minutes, plus Apple processing for iOS releases.
 
@@ -50,7 +50,8 @@ node scripts/release-local/testflight.ts --app-version <iOS-version> --build <bu
 Omit `--release` for a standalone iOS build. The command refuses to edit a build that already has
 an answer. Apple controls email delivery; changing notes cannot resend an earlier notification.
 
-TestFlight only emails the internal testers in App Store Connect, not S3 Connect accounts. After
+TestFlight only emails the internal testers in App Store Connect, not S3 Connect accounts. Pass
+`-f email_users=false` to the fast workflow to skip the S3 Connect email. By default, after
 publishing, both workflows email the changelog to every S3 Connect account (verified primary
 addresses of the relay's Clerk users) from `releases@mail.bpafreereceipts.com` through Cloudflare
 Email Sending, one message per person. Releases with no user-facing commits send no email. The account's quota is 200 messages a day. Preview the

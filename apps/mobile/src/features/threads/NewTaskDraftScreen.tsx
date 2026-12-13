@@ -100,7 +100,7 @@ import {
 } from "../sharing/IncomingShareProvider";
 import { idleShareFlagAtom, idleShareImportPhaseAtom } from "./incomingShareImport";
 import { newTaskFlowKey } from "./new-task-flow-state";
-import { NewTaskWorkspaceControl } from "./NewTaskWorkspaceControl";
+import { NewTaskWorkspaceControl, NewTaskSandboxControl } from "./NewTaskWorkspaceControl";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { ConnectionStatusDot } from "../connection/ConnectionStatusDot";
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -763,13 +763,15 @@ export function NewTaskDraftScreen(props: {
   };
   const openContextPicker = (
     routeName: "NewTaskBranch" | "NewTaskEnvironment" | "NewTaskRepositories",
+    initialTab: "new" | "connections" = "connections",
   ) => {
     if (isComposerInteractionLocked) {
       return;
     }
     promptInputRef.current?.blur();
     void KeyboardController.dismiss({ animated: true });
-    navigation.navigate(routeName);
+    if (routeName === "NewTaskEnvironment") navigation.navigate(routeName, { initialTab });
+    else navigation.navigate(routeName);
   };
 
   const environmentControl = (
@@ -949,7 +951,7 @@ export function NewTaskDraftScreen(props: {
           />
         )}
         onSetWorkspaceMode={flow.setWorkspaceMode}
-        onChooseSandbox={() => openContextPicker("NewTaskEnvironment")}
+        onChooseSandbox={(tab) => openContextPicker("NewTaskEnvironment", tab)}
       />
 
       {offersRepositoryChoice ? (
@@ -1023,7 +1025,16 @@ export function NewTaskDraftScreen(props: {
         </View>
       ) : null}
       {viewportHeight < SHORT_DRAFT_VIEWPORT_HEIGHT ? contextControls : null}
-      {flow.canChooseWorkspace ? workspaceControls : null}
+      {flow.canChooseWorkspace ? (
+        workspaceControls
+      ) : flow.isScratchDraft ? (
+        <View className="flex-row items-center px-2">
+          <NewTaskSandboxControl
+            disabled={isComposerInteractionLocked}
+            onPress={() => openContextPicker("NewTaskEnvironment", "new")}
+          />
+        </View>
+      ) : null}
     </View>
   );
 

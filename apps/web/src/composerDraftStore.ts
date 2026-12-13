@@ -436,8 +436,10 @@ const DraftSandboxTargetSchema = Schema.Struct({
   mode: DraftSandboxModeSchema,
   profile: Schema.optionalKey(Schema.String),
   provider: Schema.optionalKey(Schema.String),
+  waitSetup: Schema.optionalKey(Schema.Boolean),
+  nameSeed: Schema.optionalKey(Schema.String),
+  skipStart: Schema.optionalKey(Schema.Boolean),
   sandboxName: Schema.optionalKey(Schema.String),
-  repoUrl: Schema.optionalKey(Schema.String),
   branch: Schema.optionalKey(Schema.String),
   useCurrentBranch: Schema.optionalKey(Schema.Boolean),
 });
@@ -446,8 +448,10 @@ export interface DraftSandboxTarget {
   readonly mode: DraftSandboxMode;
   readonly profile?: string;
   readonly provider?: string;
+  readonly waitSetup?: boolean;
+  readonly nameSeed?: string;
+  readonly skipStart?: boolean;
   readonly sandboxName?: string;
-  readonly repoUrl?: string;
   readonly branch?: string;
   readonly useCurrentBranch?: boolean;
 }
@@ -1919,10 +1923,14 @@ function normalizeDraftSandboxTarget(candidate: unknown): DraftSandboxTarget | u
     mode: raw.mode,
     ...(typeof raw.profile === "string" && raw.profile.length > 0 ? { profile: raw.profile } : {}),
     ...(provider.length > 0 ? { provider } : {}),
+    ...(raw.mode === "new" && raw.waitSetup === true ? { waitSetup: true } : {}),
+    ...(raw.mode === "new" && typeof raw.nameSeed === "string" && raw.nameSeed
+      ? { nameSeed: raw.nameSeed }
+      : {}),
+    ...(raw.mode === "new" && raw.skipStart === true ? { skipStart: true } : {}),
     ...(typeof raw.sandboxName === "string" && raw.sandboxName.length > 0
       ? { sandboxName: raw.sandboxName }
       : {}),
-    ...(typeof raw.repoUrl === "string" && raw.repoUrl.length > 0 ? { repoUrl: raw.repoUrl } : {}),
     ...(typeof raw.branch === "string" && raw.branch.length > 0 ? { branch: raw.branch } : {}),
     ...(typeof raw.useCurrentBranch === "boolean"
       ? { useCurrentBranch: raw.useCurrentBranch }
@@ -1933,7 +1941,6 @@ function normalizeDraftSandboxTarget(candidate: unknown): DraftSandboxTarget | u
     normalized.profile === undefined &&
     normalized.provider === undefined &&
     normalized.sandboxName === undefined &&
-    normalized.repoUrl === undefined &&
     normalized.branch === undefined &&
     normalized.useCurrentBranch === undefined
   ) {
@@ -1952,8 +1959,10 @@ function sandboxTargetsEqual(
     left.mode === right.mode &&
     left.profile === right.profile &&
     left.provider === right.provider &&
+    left.waitSetup === right.waitSetup &&
+    left.nameSeed === right.nameSeed &&
+    left.skipStart === right.skipStart &&
     left.sandboxName === right.sandboxName &&
-    left.repoUrl === right.repoUrl &&
     left.branch === right.branch &&
     left.useCurrentBranch === right.useCurrentBranch
   );

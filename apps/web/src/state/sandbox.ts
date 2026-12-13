@@ -1013,6 +1013,7 @@ export async function streamSandboxEnsure(input: {
   let lastEvent: SandboxEnsureEvent | null = null;
   const controlPlane = await controlPlaneForRequest();
   const rpcInput: SandboxEnsureInput = {
+    ...(input.rpcInput.mode === "new" ? { nameStyle: getClientSettings().sandboxNameStyle } : {}),
     ...input.rpcInput,
     ...(!controlPlane && input.rpcInput.preferServerSshBridge === undefined
       ? { preferServerSshBridge: defaultPreferServerSshBridge() }

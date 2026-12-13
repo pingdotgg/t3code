@@ -366,7 +366,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   resizeImageAttachments: true,
   usageLimitsShowUsed: false,
   usagePagePreferences: DEFAULT_USAGE_PAGE_PREFERENCES,
-  sandboxNameScript: "runes",
+  sandboxNameScript: "latin",
 };
 
 const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));

@@ -134,8 +134,8 @@ export const usageLimitsShowUsedAtom = Atom.make((get): boolean | null => {
 export const sandboxNameScriptAtom = Atom.make((get): SandboxNameScript => {
   const preferences = get(mobilePreferencesAtom);
   return AsyncResult.isSuccess(preferences)
-    ? (preferences.value.sandboxNameScript ?? "runes")
-    : "runes";
+    ? (preferences.value.sandboxNameScript ?? "latin")
+    : "latin";
 }).pipe(Atom.withLabel("mobile:preferences:sandbox-name-script"));
 
 /** A sandbox's name as shown right now, for alerts and toasts outside React. */
