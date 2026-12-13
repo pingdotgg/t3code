@@ -17,6 +17,7 @@ import { reportLabel } from "@t3tools/provider-core/server/notification";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 
 import { forkParked } from "../serverActivation.ts";
+import { stripTaskRolePrefix } from "../mcp/delegatedTaskModes.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
@@ -38,7 +39,7 @@ const make = Effect.gen(function* () {
   ) {
     if (task.childThreadId === null) return;
     const key = `${task.threadId}:${request.id}`;
-    const label = reportLabel(task.title?.trim() || task.prompt);
+    const label = reportLabel(task.title?.trim() || stripTaskRolePrefix(task.prompt));
     const situation =
       request.responseCapability.type === "message"
         ? `Delegated task ${task.id} asked a question and is still working.`

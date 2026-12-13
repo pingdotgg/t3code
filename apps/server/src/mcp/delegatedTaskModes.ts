@@ -4,6 +4,7 @@ import {
   type OrchestratorMcpDelegateTaskInput,
   type OrchestratorMcpInteractionMode,
   type OrchestratorMcpRuntimeMode,
+  OrchestratorMcpTaskRole,
   type ProviderInteractionMode,
   type ProviderOptionDescriptor,
   type ProviderOptionSelection,
@@ -148,9 +149,27 @@ export const providerOptionDescriptors = (
 ): ReadonlyArray<ProviderOptionDescriptor> =>
   provider?.models.flatMap((model) => model.capabilities?.optionDescriptors ?? []) ?? [];
 
+const taskRolePrefix = (role: Exclude<OrchestratorMcpTaskRole, "general">): string =>
+  `Act as the ${role} sub-agent for this task.\n\n`;
+
+const TASK_ROLE_PREFIXES = OrchestratorMcpTaskRole.literals
+  .filter((role): role is Exclude<OrchestratorMcpTaskRole, "general"> => role !== "general")
+  .map(taskRolePrefix);
+
 /** The task as its child receives it, with the role the caller asked for. */
 export function taskPrompt(input: OrchestratorMcpDelegateTaskInput): string {
   return input.role === undefined || input.role === "general"
     ? input.task
-    : `Act as the ${input.role} sub-agent for this task.\n\n${input.task}`;
+    : `${taskRolePrefix(input.role)}${input.task}`;
+}
+
+/** Removes the synthetic role preamble added by `taskPrompt` when deriving a fallback title. */
+export function stripTaskRolePrefix(task: string): string {
+  for (const prefix of TASK_ROLE_PREFIXES) {
+    if (task.startsWith(prefix)) {
+      const remainder = task.slice(prefix.length);
+      return remainder.trim().length > 0 ? remainder : task;
+    }
+  }
+  return task;
 }

@@ -247,6 +247,7 @@ import {
 import { newGroupFor } from "./threadGroups.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { stripTaskRolePrefix } from "../mcp/delegatedTaskModes.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
 
@@ -10964,7 +10965,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
       const taskTitle = subagentThreadTitle({
         parentTitle: parentProjection.thread.title,
-        prompt: command.task,
+        prompt: stripTaskRolePrefix(command.task),
         ...(command.title === undefined ? {} : { title: command.title }),
         ordinal: (yield* subagentCount(command.parentThreadId)) + 1,
       });
@@ -11627,7 +11628,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     });
     const taskTitle = subagentThreadTitle({
       parentTitle: parentProjection.thread.title,
-      prompt: command.task,
+      prompt: stripTaskRolePrefix(command.task),
       ...(command.title === undefined ? {} : { title: command.title }),
       ordinal: (yield* subagentCount(command.parentThreadId)) + 1,
     });

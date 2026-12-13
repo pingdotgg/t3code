@@ -47,6 +47,7 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+import { taskPrompt } from "../mcp/delegatedTaskModes.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
 declare module "node:sqlite" {
@@ -1267,13 +1268,14 @@ it.effect("wakes the parent once when its delegated task asks a question", () =>
       creationSource: "web",
     });
     const parentRun = (yield* projections.getThreadProjection(parentThreadId)).runs[0]!;
+    const delegatedTask = taskPrompt({ task: "Research the sources", role: "research" });
     yield* orchestrator.dispatch({
       type: "delegated_task.request",
       commandId: CommandId.make("delegate-question-task"),
       parentThreadId,
       parentRunId: parentRun.id,
       parentNodeId: parentRun.rootNodeId!,
-      task: "Research the sources",
+      task: delegatedTask,
       completionWake: "settled_only",
       modelSelection,
       runtimeMode: "full-access",
@@ -1281,8 +1283,21 @@ it.effect("wakes the parent once when its delegated task asks a question", () =>
       createdBy: "agent",
       creationSource: "mcp",
     });
-    const task = (yield* projections.getThreadProjection(parentThreadId)).subagents[0]!;
-    const childRun = (yield* projections.getThreadRecords(task.childThreadId!, ["runs"])).runs[0]!;
+    const parentAfterDelegate = yield* projections.getThreadProjection(parentThreadId);
+    const task = parentAfterDelegate.subagents[0]!;
+    const childRecords = yield* projections.getThreadRecords(task.childThreadId!, [
+      "runs",
+      "messages",
+    ]);
+    assert.equal(childRecords.thread.title, "Research the sources");
+    assert.equal(
+      parentAfterDelegate.turnItems.find(
+        (item) => item.type === "subagent" && item.subagentId === task.id,
+      )?.title,
+      "Research the sources",
+    );
+    assert.equal(childRecords.messages[0]?.text, delegatedTask);
+    const childRun = childRecords.runs[0]!;
     const now = yield* DateTime.now;
     const requestEvent = (
       eventId: string,
