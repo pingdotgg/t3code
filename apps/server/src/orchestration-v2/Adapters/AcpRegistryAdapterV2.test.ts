@@ -530,9 +530,12 @@ describe("AcpRegistryAdapterV2", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect.each(["approval-required"] as const)(
-    "continues an agy permission request after the prompt settles (%s)",
-    (runtimeMode) =>
+  it.effect.each([
+    { runtimeMode: "approval-required", requireExplicitToolApproval: false },
+    { runtimeMode: "full-access", requireExplicitToolApproval: true },
+  ] as const)(
+    "continues an agy permission request after the prompt settles (%j)",
+    ({ runtimeMode, requireExplicitToolApproval }) =>
       Effect.gen(function* () {
         const gate = makeProviderReplayGate(["wake", "reply"]);
         const session = yield* openClaudeReplaySession(
@@ -608,7 +611,12 @@ describe("AcpRegistryAdapterV2", () => {
           ],
           gate,
           true,
-          { source: "local", commandPath: "/root/.local/bin/agy", commandArgs: ["acp"] },
+          {
+            source: "local",
+            commandPath: "/root/.local/bin/agy",
+            commandArgs: ["acp"],
+            requireExplicitToolApproval,
+          },
           undefined,
           runtimeMode,
         );
@@ -619,7 +627,7 @@ describe("AcpRegistryAdapterV2", () => {
         assert.lengthOf(session.offers, 1, "a permission request must offer a continuation");
         yield* session.offers[0]!.dispatchIfCurrent!(Effect.void);
         yield* session.runtime.startTurn(session.turnInput(2, { continuation: true }));
-        if (runtimeMode === "approval-required") {
+        if (runtimeMode === "approval-required" || requireExplicitToolApproval) {
           const events = yield* session.until(
             (event) =>
               event.type === "runtime_request.updated" && event.runtimeRequest.status === "pending",

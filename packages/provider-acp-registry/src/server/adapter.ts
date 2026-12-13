@@ -7,6 +7,11 @@ import {
   rewriteDevinSkillMentions,
 } from "./devinAcp.ts";
 import { extractDroidElicitationForm } from "./droidAcp.ts";
+import {
+  explicitApprovalDisposition,
+  explicitApprovalOptions,
+  explicitAnswerableOptions,
+} from "./explicitApproval.ts";
 import { makeKimiPromptOutcomeWatch } from "./kimiAcp.ts";
 import { extractOmpElicitationForm } from "./ompAcp.ts";
 import { extractOpenCodeElicitationForm } from "./opencodeAcp.ts";
@@ -468,6 +473,13 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
             runtimeCoordinator.withForegroundStartup(startupKey, effect),
         }),
     ...(options.assertComplete === undefined ? {} : { assertComplete: options.assertComplete }),
+    ...(options.settings.requireExplicitToolApproval
+      ? {
+          permissionDisposition: explicitApprovalDisposition,
+          approvalOptions: explicitApprovalOptions,
+          answerablePermissionOptions: explicitAnswerableOptions,
+        }
+      : {}),
   };
   return yield* makeAcpAdapterV2({
     instanceId: options.instanceId,
