@@ -10911,8 +10911,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const createRef: GitVcsDriver.GitVcsDriver["Service"]["createRef"] = Effect.fn("createRef")(
     function* (input) {
       yield* checkStartingPoint(input);
-      // Name the reviewed commit even if an external tool moves HEAD after the check.
-      const start = input.startPoint ?? input.expectedCheckout?.head;
+      // Git needs the source ref to honor branch.autoSetupMerge, including inherited remotes.
+      const source = input.expectedCheckout;
+      const start =
+        input.startPoint ?? (source?.refName ? `refs/heads/${source.refName}` : source?.head);
       yield* executeGit(
         "GitVcsDriver.createRef",
         input.cwd,
@@ -10925,7 +10927,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         },
       );
       if (input.switchRef) {
-        yield* switchRef({ cwd: input.cwd, refName: input.refName });
+        yield* switchRef(input);
       }
 
       return { refName: input.refName };

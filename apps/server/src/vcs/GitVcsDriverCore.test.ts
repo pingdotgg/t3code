@@ -8957,8 +8957,12 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* git(cwd, ["add", "feature.txt"]);
         const { commitSha } = yield* driver.commit(cwd, "Add feature", "");
         yield* git(cwd, ["config", "branch.autoSetupMerge", "always"]);
-        yield* driver.createRef({ cwd, refName: "feature/push" });
-        yield* driver.switchRef({ cwd, refName: "feature/push" });
+        yield* driver.createRef({
+          cwd,
+          refName: "feature/push",
+          switchRef: true,
+          expectedCheckout: { refName: initialBranch, head: commitSha },
+        });
         assert.equal(
           yield* git(cwd, ["rev-parse", "--symbolic-full-name", "@{upstream}"]),
           `refs/heads/${initialBranch}`,
