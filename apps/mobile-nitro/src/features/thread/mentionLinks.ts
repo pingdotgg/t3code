@@ -1,7 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { resolveProviderSkillsForCwd } from "@t3tools/client-runtime/providerSkills";
 import { EnvironmentId, type ScopedThreadRef, ThreadId } from "@t3tools/contracts";
-import { flattenThemeColor } from "@t3tools/shared/mobileTheme";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { Atom } from "effect/reactivity";
@@ -13,6 +12,7 @@ import {
   environmentThreadShells,
   projectAtomOrNone,
 } from "../../state/threads.ts";
+import type { MarkdownStyleVariant } from "../markdown/markdownStyle.ts";
 import { useAppearanceTypography } from "../../ui/fonts.ts";
 import { useTheme } from "../../ui/theme.ts";
 import {
@@ -26,7 +26,7 @@ import {
   mentionModels,
   type MentionSkill,
 } from "./mentionLinks.logic.ts";
-import { messageChipColor } from "./threadLinkChips.ts";
+import { messageChipColor, messageTextColor } from "./threadLinkChips.logic.ts";
 
 export type { MentionLinkTarget };
 
@@ -113,6 +113,7 @@ export function hasMentionCandidates(text: string): boolean {
 export function useMentionLinks(
   threadRef: ScopedThreadRef,
   text: string,
+  variant?: MarkdownStyleVariant,
 ): {
   readonly linksJson: string;
   readonly target: (url: string) => MentionLinkTarget | null;
@@ -134,16 +135,13 @@ export function useMentionLinks(
   const { regular, medium } = typography.nativeUiFonts;
   return useMemo(() => {
     const skills = mentionedSkills(text, threadSkills);
-    const body = flattenThemeColor(
-      theme.variables["--color-md-body"],
-      theme.variables["--color-screen"],
-    );
+    const body = messageTextColor(theme, variant);
     return {
       linksJson: mentionLinksJson(skills, models, {
-        color: (accent) => (accent === undefined ? body : messageChipColor(theme, accent)),
+        color: (accent) => (accent === undefined ? body : messageChipColor(theme, accent, body)),
         fontFamily: medium === regular ? "" : medium,
       }),
       target: (url: string) => mentionLinkTarget(url, skills, models),
     };
-  }, [text, threadSkills, models, theme, regular, medium]);
+  }, [text, threadSkills, models, theme, variant, regular, medium]);
 }

@@ -250,7 +250,19 @@ export function ThreadHandoffCard(props: { readonly thread: EnvironmentThreadShe
             label={m(msg("Dismiss"))}
             compact
             tone="text"
-            onPress={() => setDismissed(handoff.handoffId)}
+            onPress={() => {
+              // Hidden here at once; clearing it on the environment closes it on every device.
+              setDismissed(handoff.handoffId);
+              void runAtomCommand(
+                appAtomRegistry,
+                threadHandoffEnvironment.cancel,
+                {
+                  environmentId: thread.environmentId,
+                  input: { threadId: thread.id, handoffId: handoff.handoffId },
+                },
+                { reportFailure: false },
+              );
+            }}
           />
         </View>
       ) : null}

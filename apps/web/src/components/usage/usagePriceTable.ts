@@ -114,7 +114,7 @@ export function usagePriceTableChanges(
     }
     if (currentAlias !== undefined) changes.push({ model, alias: null });
     if (
-      (currentAlias !== undefined || (!draft.isNew && draft.alias !== undefined)) &&
+      (currentAlias !== undefined || !draft.isNew) &&
       !modelPrice(target, model) &&
       Object.values(draft.values).every((value) => value.trim() === "")
     )

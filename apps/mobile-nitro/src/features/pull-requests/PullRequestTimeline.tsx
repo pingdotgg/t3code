@@ -236,7 +236,7 @@ function TimelineEvent(props: {
             size={15}
             color={
               props.tone === "success"
-                ? theme.done
+                ? theme.online
                 : props.tone === "danger"
                   ? theme.danger
                   : theme.iconMuted
@@ -266,11 +266,12 @@ function EventHeader(props: {
           fontWeight="medium"
           color={theme.foreground}
           numberOfLines={1}
+          iosRenderer="label"
           layout={FLEX_SHRINK_1}
         >
           {props.author?.login ?? m(msg("Unknown author"))}
         </Text>
-        <Text fontSize={14} color={theme.secondary} numberOfLines={1}>
+        <Text fontSize={14} color={theme.secondary} numberOfLines={1} iosRenderer="label">
           {props.verb}
         </Text>
       </View>
@@ -426,7 +427,13 @@ export const TimelineCommitRow = memo(function TimelineCommitRow(props: {
     <TimelineEvent icon="smallcircle.filled.circle">
       <View layout={COMMIT_ROW_LAYOUT}>
         <Avatar actor={commit.authors?.[0] ?? null} size={22} />
-        <Text fontSize={14} color={theme.foreground} numberOfLines={1} layout={FLEX_1}>
+        <Text
+          fontSize={14}
+          color={theme.foreground}
+          numberOfLines={1}
+          iosRenderer="core-text"
+          layout={FLEX_1}
+        >
           {commit.messageHeadline}
         </Text>
         <Text fontSize={11} color={theme.secondary}>

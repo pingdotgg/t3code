@@ -86,3 +86,22 @@ it("detects a semicolon CSV streamed with quotes and line breaks across chunks",
     vi.unstubAllGlobals();
   }
 });
+
+it("shows a CP949 CSV as Korean instead of GB18030 Chinese", async () => {
+  // "배정번호,건조 1존 OP\n102410,75.6648\n" encoded as CP949.
+  const cp949 = new Uint8Array([
+    0xb9, 0xe8, 0xc1, 0xa4, 0xb9, 0xf8, 0xc8, 0xa3, 0x2c, 0xb0, 0xc7, 0xc1, 0xb6, 0x20, 0x31, 0xc1,
+    0xb8, 0x20, 0x4f, 0x50, 0x0a, 0x31, 0x30, 0x32, 0x34, 0x31, 0x30, 0x2c, 0x37, 0x35, 0x2e, 0x36,
+    0x36, 0x34, 0x38, 0x0a,
+  ]);
+  vi.stubGlobal("fetch", async () => new Response(new Blob([cp949])));
+  try {
+    const page = await openWorker({ src: "/cp949.csv", delimiter: "," });
+    expect(await page(0)).toEqual([
+      ["배정번호", "건조 1존 OP"],
+      ["102410", "75.6648"],
+    ]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

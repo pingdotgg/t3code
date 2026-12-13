@@ -7,6 +7,7 @@ import { m } from "../../i18n/messages";
 import { tryCopyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import {
   getComposerDraftSnapshot,
+  replaceComposerDraftAttachments,
   setComposerDraftText,
   waitForComposerDraftsLoaded,
 } from "../../state/use-composer-drafts";
@@ -14,6 +15,11 @@ import { linkedThreadDraftAction } from "./prompt-link-model";
 
 export function showPromptLinkNotice(notice: string): void {
   Dialog.alert(m(msg("Prompt from a link")), notice);
+}
+
+function replaceDraftWithPrompt(draftKey: string, text: string): void {
+  replaceComposerDraftAttachments(draftKey, []);
+  setComposerDraftText(draftKey, text);
 }
 
 export async function applyLinkedPromptToThreadDraft(
@@ -30,9 +36,10 @@ export async function applyLinkedPromptToThreadDraft(
     );
     return;
   }
-  const action = linkedThreadDraftAction(getComposerDraftSnapshot(draftKey).text, prompt.text);
+  const draft = getComposerDraftSnapshot(draftKey);
+  const action = linkedThreadDraftAction(draft.text, prompt.text, draft.attachments.length > 0);
   if (action !== "ask") {
-    if (action === "fill") setComposerDraftText(draftKey, prompt.text);
+    if (action === "fill") replaceDraftWithPrompt(draftKey, prompt.text);
     showPromptLinkNotice(notice);
     return;
   }
@@ -40,7 +47,7 @@ export async function applyLinkedPromptToThreadDraft(
     { text: m(msg("Keep mine")), style: "cancel" },
     {
       text: m(msg({ context: "verb, replaces the draft" })`Replace`),
-      onPress: () => setComposerDraftText(draftKey, prompt.text),
+      onPress: () => replaceDraftWithPrompt(draftKey, prompt.text),
     },
   ]);
 }

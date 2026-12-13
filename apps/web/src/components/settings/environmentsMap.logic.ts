@@ -12,6 +12,8 @@ import {
 } from "@t3tools/contracts";
 import type * as DateTime from "effect/DateTime";
 
+import { normalizeSearchText } from "~/lib/utils";
+
 export const FLEET_CLIENT_NODE_ID = "client";
 
 /** What this client knows of the links an environment holds to others. */
@@ -1819,11 +1821,9 @@ export function fleetLinkAction(
   return offer.kind === "link" ? { kind: "single", sourceEnvironmentId, offer } : null;
 }
 
-const searchKey = (text: string) => text.normalize("NFC").toLocaleLowerCase();
-
 export function fleetNameMatches(label: string, query: string): boolean {
-  const needle = searchKey(query.trim());
-  return needle !== "" && searchKey(label).includes(needle);
+  const needle = normalizeSearchText(query);
+  return needle !== "" && normalizeSearchText(label).includes(needle);
 }
 
 /** Machines whose name holds the query, drawn or folded, in name order. */
