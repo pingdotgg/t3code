@@ -159,6 +159,25 @@ describe("inline markdown image extraction and rewriting", () => {
     expect(rewritten).toContain("| ![Table](<http://127.0.0.1:4100/api/assets/signed-b>) |");
     expect(rewritten).toContain("`![Ignored](/Users/julius/c.png)`");
     expect(rewritten).toContain("![Code](/Users/julius/d.png)");
+
+    const clips = [
+      "Watch ![Demo](./clip.mp4) here. ![Demo](./clip.mp4)",
+      "- ![](./clip.mp4)",
+      "`![Demo](./clip.mp4)` and [![Demo](./clip.mp4)](https://example.com)",
+    ];
+    expect(
+      rewriteInlineMarkdownImageUrls(
+        clips.join("\n"),
+        new Map(),
+        new Map([["./clip.mp4", { name: "clip.mp4" }]]),
+      ),
+    ).toBe(
+      [
+        "Watch [Demo](<./clip.mp4>) here. ![Demo](./clip.mp4)",
+        "- [clip.mp4](<./clip.mp4>)",
+        clips[2],
+      ].join("\n"),
+    );
   });
 
   it("keeps fenced images literal after a fence line with trailing text", () => {

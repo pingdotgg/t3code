@@ -75,6 +75,7 @@ import {
   buildMessageImageGallery,
   type MessageImageContext,
   type MessageImageGallery,
+  type ResolvedMessageMedia,
   resolveMessageMedia,
 } from "./messageImageSource.ts";
 import {
@@ -724,10 +725,14 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
     [threadRef.environmentId, threadRef.threadId, workspaceRoot, directory],
   );
 
-  const { gallery, inlineAssets } = useMemo(() => {
+  const { gallery, inlineAssets, videos, displayText } = useMemo(() => {
     const parts = markdownParts(text);
     const images: MarkdownImage[] = [];
     const nestedAssets: InlineAssetEntry[] = [];
+    const videos = new Map<
+      string,
+      Extract<ResolvedMessageMedia, { kind: "direct-video" | "environment-video" }>
+    >();
     const seenNested = new Set<string>();
     for (const part of parts) {
       if (part.kind === "image") {
@@ -737,7 +742,9 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
           if (seenNested.has(href)) continue;
           seenNested.add(href);
           const resolved = resolveMessageMedia(href, "", mediaContext);
-          if (resolved.kind === "environment-image") {
+          if (resolved.kind === "direct-video" || resolved.kind === "environment-video") {
+            videos.set(href, resolved);
+          } else if (resolved.kind === "environment-image") {
             nestedAssets.push({
               href,
               resource: resolved.resource,
@@ -759,8 +766,26 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
     return {
       gallery: buildMessageImageGallery(images, mediaContext),
       inlineAssets: nestedAssets,
+      videos,
+      displayText: videos.size ? rewriteInlineMarkdownImageUrls(text, new Map(), videos) : text,
     };
   }, [text, mediaContext]);
+
+  const openInlineLink = useCallback(
+    (href: string) => {
+      const video = videos.get(href);
+      if (video?.kind === "direct-video") {
+        navigation.push("VideoPreview", {
+          url: video.uri,
+          name: video.name,
+          mimeType: video.mimeType,
+        });
+        return;
+      }
+      onLinkPress(href);
+    },
+    [navigation, onLinkPress, videos],
+  );
 
   const onImagePress = useCallback(
     (href: string) => {
@@ -814,11 +839,11 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
   if (inlineAssets.length > 0) {
     return (
       <InlineResolvedMarkdown
-        text={text}
+        text={displayText}
         streaming={props.streaming}
         environmentId={threadRef.environmentId}
         inlineAssets={inlineAssets}
-        onLinkPress={onLinkPress}
+        onLinkPress={openInlineLink}
         linkMenusJson={linkMenusJson}
         onLinkMenuAction={onLinkMenuAction}
         linksJson={props.linksJson}
@@ -831,9 +856,9 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
 
   return (
     <Markdown
-      text={text}
+      text={displayText}
       streaming={props.streaming}
-      onLinkPress={onLinkPress}
+      onLinkPress={openInlineLink}
       linkMenusJson={linkMenusJson}
       onLinkMenuAction={onLinkMenuAction}
       linksJson={props.linksJson}

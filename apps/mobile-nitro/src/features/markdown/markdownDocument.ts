@@ -725,31 +725,29 @@ export function extractInlineMarkdownImageUrls(markdown: string): ReadonlyArray<
   return urls;
 }
 
-/**
- * An HTML `<img>` as a Markdown image; `|` is escaped so it stays inside a table cell. The
- * destination keeps `&` bare: parseMarkdownImageAt and the Android renderer read it verbatim.
- */
-function htmlImageMarkdown(alt: string, url: string): string {
-  const escapedAlt = alt.replace(/[\\[\]&|]/g, "\\$&");
+/** Keep pipes inside table cells and leave URL ampersands literal for the Android renderer. */
+function mediaMarkdown(alt: string, url: string, kind: "image" | "link"): string {
+  const escapedAlt = alt.replace(kind === "image" ? /[\\[\]&|]/g : /[\\[\]&|`*_~<>]/g, "\\$&");
   const destination = url
     .replace(/[\r\n]/g, "")
     .replace(/</g, "%3C")
     .replace(/>/g, "%3E")
     .replace(/\|/g, "%7C");
-  return `![${escapedAlt}](<${destination}>)`;
+  return `${kind === "image" ? "!" : ""}[${escapedAlt}](<${destination}>)`;
 }
 
 /**
- * Rewrites inline markdown image destinations inside a markdown text part using `replacements`
+ * Turns inline videos into links and rewrites image destinations using `replacements`
  * (e.g. substituting local host paths in lists/tables/blockquotes with signed server asset URLs),
  * and turns every HTML `<img>` into a Markdown image, which the native renderer would show as text.
  */
 export function rewriteInlineMarkdownImageUrls(
   markdown: string,
   replacements: ReadonlyMap<string, string>,
+  videos?: ReadonlyMap<string, { readonly name: string }>,
 ): string {
   const hasHtmlImage = /<img\b/i.test(markdown);
-  if (!hasHtmlImage && (replacements.size === 0 || !markdown.includes("!["))) {
+  if (!hasHtmlImage && ((!videos?.size && replacements.size === 0) || !markdown.includes("!["))) {
     return markdown;
   }
   const rawLines = markdown.split(/\r?\n/);
@@ -758,7 +756,8 @@ export function rewriteInlineMarkdownImageUrls(
     : new Map<string, string>();
   let fence: OpenFence | null = null;
   let changed = false;
-  const rewritten = rawLines.map((line) => {
+  const rewritten = rawLines.map((source) => {
+    let line = source;
     fence = fenceSurvives(line, fence);
     const marker = fenceMarker(line, fence);
     if (fence !== null) {
@@ -772,6 +771,24 @@ export function rewriteInlineMarkdownImageUrls(
       return line;
     }
     if (!line.includes("![") && !/<img\b/i.test(line)) return line;
+
+    if (videos?.size) {
+      // The same URL can also have a standalone player at the end of this line.
+      const inline = splitParagraphLineImages(line, definitions)?.prefix ?? line;
+      let linked = "";
+      let startOfText = 0;
+      for (const { start, end, image } of findLineImages(inline, definitions)) {
+        const video = videos.get(image.url);
+        if (video === undefined) continue;
+        changed = true;
+        linked +=
+          line.slice(startOfText, start) +
+          mediaMarkdown(image.alt || video.name, image.url, "link");
+        startOfText = end;
+      }
+      if (startOfText > 0) line = linked + line.slice(startOfText);
+      if (!hasHtmlImage && replacements.size === 0) return line;
+    }
 
     let out = "";
     let cursor = 0;
@@ -816,7 +833,7 @@ export function rewriteInlineMarkdownImageUrls(
         if (parsed !== null) {
           changed = true;
           out += line.slice(cursor, pos);
-          out += htmlImageMarkdown(parsed.alt, replacements.get(parsed.url) ?? parsed.url);
+          out += mediaMarkdown(parsed.alt, replacements.get(parsed.url) ?? parsed.url, "image");
           cursor = pos + tag.length;
         }
         pos += tag.length;
