@@ -376,7 +376,12 @@ describe("MessagesTimeline work rows", () => {
       expect(distance()).toBeLessThanOrEqual(1);
     });
     const shortfalls: number[] = [];
-    viewport.addEventListener("scroll", () => shortfalls.push(distance()));
+    // The initial pin's scroll event can still be queued; it may dispatch after the rerender
+    // grows the content but before Legend's ResizeObserver pins the end, so skip it.
+    const settledScrollTop = viewport.scrollTop;
+    viewport.addEventListener("scroll", () => {
+      if (viewport.scrollTop !== settledScrollTop) shortfalls.push(distance());
+    });
 
     await screen.rerender(timeline(275));
     await vi.waitFor(() => {
