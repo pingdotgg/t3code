@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- adapts the standalone workspace worker to MCP and Node processes.
+// oxlint-disable effecttsgo/node-builtin-import -- adapts the standalone workspace worker to MCP and Node processes.
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";

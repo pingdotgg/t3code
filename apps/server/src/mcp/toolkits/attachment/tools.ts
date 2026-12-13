@@ -1,6 +1,6 @@
 import { McpAttachmentInput } from "./input.ts";
 import {
-  AttachmentCreateUploadUrlInput,
+  AgentAttachmentCreateUploadUrlInput,
   AttachmentCreateUploadUrlResult,
   AttachmentDeleteInput,
   MessageId,
@@ -34,8 +34,8 @@ const shared = {
 const AttachmentUploadTool = Tool.make("t3_attachment_prepare_upload", {
   ...shared,
   description:
-    "Get uploadUrl/relativeUrl. POST exact bytes; pass attachmentId to t3_thread_send_attachments.",
-  parameters: Schema.Struct({ upload: AttachmentCreateUploadUrlInput }),
+    "POST exact bytes to uploadUrl or relativeUrl here. Send attachmentId with t3_thread_send_attachments.",
+  parameters: Schema.Struct({ upload: AgentAttachmentCreateUploadUrlInput }),
   success: Schema.Struct({
     ...AttachmentCreateUploadUrlResult.fields,
     uploadUrl: Schema.optionalKey(Schema.String),
@@ -43,7 +43,7 @@ const AttachmentUploadTool = Tool.make("t3_attachment_prepare_upload", {
 }).annotate(Tool.Destructive, true);
 const AttachmentDiscardTool = Tool.make("t3_attachment_discard", {
   ...shared,
-  description: "Discard a pending upload (not a sent attachment).",
+  description: "Discard pending upload only.",
   parameters: AttachmentDeleteInput,
   success: Schema.Struct({}),
 }).annotate(Tool.Destructive, true);

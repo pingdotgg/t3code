@@ -1,9 +1,8 @@
-// @effect-diagnostics nodeBuiltinImport:off -- build configuration embeds the standalone workspace bundle.
+// oxlint-disable effecttsgo/node-builtin-import -- This synchronous build config embeds the standalone workspace worker.
 import * as NodeFS from "node:fs";
 import * as NodeChildProcess from "node:child_process";
 import { buildWorkspaceWorker } from "./scripts/build-workspace-worker.ts";
 import "vite-plus/test/config";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- tsdown needs the asset path when it reads this config.
 import * as NodePath from "node:path";
 import { defineConfig, mergeConfig } from "vite-plus";
 
@@ -89,11 +88,6 @@ export default mergeConfig(
           command: "node scripts/cli.ts build",
           dependsOn: ["@t3tools/web#build"],
           cache: false,
-        },
-        // A local tsbuildinfo is leftover build state, not a typecheck input.
-        typecheck: {
-          command: "effect-tsgo tsrs --noEmit",
-          cache: { input: [{ auto: true }, "!*.tsbuildinfo"] },
         },
       },
     },

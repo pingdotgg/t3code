@@ -18,7 +18,8 @@ interface FindRunNode {
   readonly node: Node;
   readonly start: number;
   readonly end: number;
-  readonly crlf: boolean;
+  /** The DOM offset of each character of the node's shown text, when the two differ in length. */
+  readonly domOffsets: readonly number[] | null;
 }
 
 /** A stretch of shown text that a phrase can match inside, with the text nodes that hold it. */
@@ -27,8 +28,44 @@ export interface FindRun {
   readonly nodes: readonly FindRunNode[];
 }
 
-/** One element's shown text as runs. A phrase can cross inline elements but not blocks. */
-export function collectFindRuns(scope: Element): FindRun[] {
+const COLLAPSIBLE_SPACE = /[ \t\n\r\f]/;
+
+// Spaces collapse unless white-space preserves them; a detached element has no style and collapses.
+const collapsesSpaces = (element: Element | null) =>
+  element !== null && !/^(pre|pre-wrap|break-spaces)$/.test(getComputedStyle(element).whiteSpace);
+
+// A text node's shown text: line breaks read as spaces, and collapsed space runs as one space.
+function shownText(value: string, collapse: boolean, afterSpace: boolean) {
+  let text = "";
+  const domOffsets: number[] = [];
+  let space = afterSpace;
+  for (let index = 0; index < value.length; index++) {
+    const domOffset = index;
+    let char = value[index]!;
+    if (char === "\r" && value[index + 1] === "\n") {
+      index++;
+      char = "\n";
+    }
+    if (collapse && COLLAPSIBLE_SPACE.test(char)) {
+      if (space) continue;
+      space = true;
+      char = " ";
+    } else {
+      space = false;
+      if (char === "\n") char = " ";
+    }
+    text += char;
+    domOffsets.push(domOffset);
+  }
+  domOffsets.push(value.length);
+  return { text, domOffsets: text.length === value.length ? null : domOffsets };
+}
+
+/**
+ * One element's shown text as runs. A phrase can cross inline elements but not blocks.
+ * `collapseSpaces` reads whitespace runs as the one space the browser shows.
+ */
+export function collectFindRuns(scope: Element, collapseSpaces = false): FindRun[] {
   const runs: FindRun[] = [];
   let text = "";
   let nodes: FindRunNode[] = [];
@@ -40,7 +77,7 @@ export function collectFindRuns(scope: Element): FindRun[] {
   const visit = (node: Node, inPre = false) => {
     const element = node.nodeType === 1 ? (node as Element) : null;
     if (element?.matches("svg")) return;
-    if (element?.matches(`${THREAD_FIND_IGNORE_SELECTOR}, [role="toolbar"]`)) {
+    if (element?.matches(`${THREAD_FIND_IGNORE_SELECTOR}, [role="toolbar"], .sr-only`)) {
       flush();
       return;
     }
@@ -50,8 +87,21 @@ export function collectFindRuns(scope: Element): FindRun[] {
     if (node.nodeType === 3) {
       const value = node.nodeValue ?? "";
       const start = text.length;
-      text += inPre ? value : value.replace(/\r?\n/g, " ");
-      nodes.push({ node, start, end: text.length, crlf: !inPre && value.includes("\r\n") });
+      const afterSpace = text.endsWith(" ");
+      const collapse =
+        collapseSpaces &&
+        !inPre &&
+        (/[\t\r\f]|[ \n]{2}/.test(value) ||
+          (afterSpace && COLLAPSIBLE_SPACE.test(value[0] ?? ""))) &&
+        collapsesSpaces(node.parentElement);
+      if (inPre || (!collapse && !value.includes("\r\n"))) {
+        text += inPre ? value : value.replace(/\n/g, " ");
+        nodes.push({ node, start, end: text.length, domOffsets: null });
+      } else {
+        const shown = shownText(value, collapse, afterSpace);
+        text += shown.text;
+        nodes.push({ node, start, end: text.length, domOffsets: shown.domOffsets });
+      }
     }
     for (const child of node.childNodes) visit(child, inPre || tag === "pre");
     if (block) flush();
@@ -80,17 +130,8 @@ export function findRunRange(run: FindRun, offset: number, length: number): Rang
   const start = nodes[startIndex];
   const end = nodes[nodeAt(offset + length, startIndex, true)];
   if (!start || !end) return null;
-  // Each CRLF is one character in the matched text but two in the DOM node.
-  const domOffset = (entry: FindRunNode, position: number) => {
-    let raw = position - entry.start;
-    if (!entry.crlf) return raw;
-    const value = entry.node.nodeValue ?? "";
-    for (let index = value.indexOf("\r\n"); index !== -1 && index < raw;) {
-      raw++;
-      index = value.indexOf("\r\n", index + 2);
-    }
-    return raw;
-  };
+  const domOffset = (entry: FindRunNode, position: number) =>
+    entry.domOffsets?.[position - entry.start] ?? position - entry.start;
   const range = new Range();
   range.setStart(start.node, domOffset(start, offset));
   range.setEnd(end.node, domOffset(end, offset + length));
@@ -108,8 +149,10 @@ export function collectThreadFindRanges(container: HTMLElement, query: string): 
     const rowId = scope.closest("[data-timeline-row-id]")?.getAttribute("data-timeline-row-id");
     if (!rowId) continue;
     for (const run of collectFindRuns(scope)) {
-      for (const offset of findThreadSearchOccurrences(run.text, query)) {
-        const range = findRunRange(run, offset, query.length);
+      const lengths: number[] = [];
+      const offsets = findThreadSearchOccurrences(run.text, query, lengths);
+      for (const [index, offset] of offsets.entries()) {
+        const range = findRunRange(run, offset, lengths[index]!);
         if (!range) continue;
         const occurrence = occurrenceByRowId.get(rowId) ?? 0;
         ranges.push({ rowId, occurrence, range });
@@ -162,6 +205,7 @@ export function useThreadFindHighlights(input: {
   readonly query: string;
   readonly activeRowId: string | null;
   readonly activeOccurrence: number;
+  readonly navigationId: number;
   readonly onActiveRange: (range: Range | null) => void;
   readonly highlightPrefix?: string;
   readonly onMatchCountChange?: (count: number) => void;
@@ -171,42 +215,40 @@ export function useThreadFindHighlights(input: {
     query,
     activeRowId,
     activeOccurrence,
+    navigationId,
     onActiveRange,
     highlightPrefix = "t3-thread-find",
     onMatchCountChange,
   } = input;
 
-  const rangesRef = useRef<readonly ThreadFindRange[]>([]);
   const paintRef = useRef<ReturnType<typeof makeThreadFindHighlightPainter> | null>(null);
   // The observer repaints with whichever match is selected when text changes.
   const readSelection = useEffectEvent(() => ({
     activeRowId,
     activeOccurrence,
+    navigationId,
     onActiveRange,
     onMatchCountChange,
   }));
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- paints CSS Highlight ranges for the query, repainting on DOM mutations, and clears them on cleanup
   useEffect(() => {
-    if (typeof CSS === "undefined" || !CSS.highlights || typeof Highlight === "undefined") {
+    const view = container?.ownerDocument.defaultView;
+    const highlights = view?.CSS.highlights;
+    if (!container || !query || !highlights || !view?.Highlight) {
       readSelection().onActiveRange(null);
       readSelection().onMatchCountChange?.(0);
       return;
     }
     const activeName = `${highlightPrefix}-active`;
-    rangesRef.current = [];
-    if (!container || query.length === 0) {
-      readSelection().onActiveRange(null);
-      readSelection().onMatchCountChange?.(0);
-      return;
-    }
+    let ownedRanges: readonly ThreadFindRange[] = [];
 
     const cache = new Map<Element, readonly ThreadFindRange[]>();
-    const inactive = CSS.highlights.get(highlightPrefix) ?? new Highlight();
-    const active = CSS.highlights.get(activeName) ?? new Highlight();
+    const inactive = highlights.get(highlightPrefix) ?? new view.Highlight();
+    const active = highlights.get(activeName) ?? new view.Highlight();
     highlightUsers.set(inactive, (highlightUsers.get(inactive) ?? 0) + 1);
-    CSS.highlights.set(highlightPrefix, inactive);
-    CSS.highlights.set(activeName, active);
+    highlights.set(highlightPrefix, inactive);
+    highlights.set(activeName, active);
     const paint = makeThreadFindHighlightPainter(container, inactive, active);
     paintRef.current = paint;
     const repaint = () => {
@@ -226,7 +268,7 @@ export function useThreadFindHighlights(input: {
         for (const match of matches) ranges.push(match);
       }
       for (const row of cache.keys()) if (!rows.has(row)) cache.delete(row);
-      rangesRef.current = ranges;
+      ownedRanges = ranges;
       readSelection().onMatchCountChange?.(ranges.length);
       paint.update(cache, ranges, readSelection());
     };
@@ -284,19 +326,18 @@ export function useThreadFindHighlights(input: {
       if (frame !== null) cancelAnimationFrame(frame);
       cache.clear();
       paintRef.current = null;
-      for (const { range } of rangesRef.current) {
+      for (const { range } of ownedRanges) {
         inactive.delete(range);
         active.delete(range);
       }
-      rangesRef.current = [];
+      ownedRanges = [];
       const remainingUsers = (highlightUsers.get(inactive) ?? 1) - 1;
       if (remainingUsers > 0) {
         highlightUsers.set(inactive, remainingUsers);
       } else {
         highlightUsers.delete(inactive);
-        if (CSS.highlights.get(highlightPrefix) === inactive)
-          CSS.highlights.delete(highlightPrefix);
-        if (CSS.highlights.get(activeName) === active) CSS.highlights.delete(activeName);
+        if (highlights.get(highlightPrefix) === inactive) highlights.delete(highlightPrefix);
+        if (highlights.get(activeName) === active) highlights.delete(activeName);
       }
     };
   }, [container, query, highlightPrefix]);
@@ -308,14 +349,15 @@ export function useThreadFindHighlights(input: {
     paintRef.current?.select({
       activeRowId,
       activeOccurrence,
+      navigationId,
       onActiveRange: readSelection().onActiveRange,
     });
-  }, [activeOccurrence, activeRowId]);
+  }, [activeOccurrence, activeRowId, navigationId]);
 }
 
 type ThreadFindSelection = Pick<
   Parameters<typeof useThreadFindHighlights>[0],
-  "activeRowId" | "activeOccurrence" | "onActiveRange"
+  "activeRowId" | "activeOccurrence" | "navigationId" | "onActiveRange"
 >;
 
 interface TextRun {
@@ -439,6 +481,8 @@ function makeThreadFindHighlightPainter(
   const windows = new Map<Element, Set<Range>>();
   const rangesByRow = new Map<string, Range[]>();
   let selected: Range | null = null;
+  const opened = new WeakSet<Element>();
+  let shownKey: string | null = null;
   const show = (range: Range) => {
     zoned.add(range);
     if (range !== selected && foldsHiding(range, container).length === 0) inactive.add(range);
@@ -476,10 +520,22 @@ function makeThreadFindHighlightPainter(
     if (selected) active.delete(selected);
     selected = next;
     if (next) inactive.delete(next);
-    if (next && revealFolded(next, container)) {
+    const key = `${selection.navigationId}:${selection.activeRowId}:${selection.activeOccurrence}`;
+    const folds = next ? foldsHiding(next, container) : [];
+    // Once the selected match is shown, only folds find never opened (a row that folds itself
+    // after mounting) open again; one the user closes stays closed until the next navigation.
+    for (const fold of folds) {
+      if (shownKey === key && opened.has(fold)) continue;
+      opened.add(fold);
+      fold.dispatchEvent(new Event("beforematch"));
+    }
+    if (folds.length > 0) {
       selection.onActiveRange(null);
     } else {
-      if (next) active.add(next);
+      if (next) {
+        active.add(next);
+        shownKey = key;
+      }
       selection.onActiveRange(next);
     }
   };

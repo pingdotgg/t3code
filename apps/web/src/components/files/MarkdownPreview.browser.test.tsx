@@ -1,16 +1,40 @@
 import { act, render } from "../../../test/render";
 import { describe, expect, it, vi } from "vite-plus/test";
-import ChatMarkdown from "../ChatMarkdown";
-import { MarkdownPreview } from "./MarkdownPreview";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { splitMarkdown } from "@t3tools/shared/markdownChunks";
+import { ChunkedMarkdown } from "./ChunkedMarkdown";
+import appCss from "~/index.css?inline";
 import { requestMarkdownFindOpen } from "./markdownFindActionBus";
 
-const highlights = (name = "t3-markdown-find-active") =>
+const highlights = (name = "t3-file-find-active") =>
   [...(CSS.highlights.get(name) ?? [])].map((range) => (range as Range).toString());
 const input = (host: HTMLElement) =>
   host.querySelector<HTMLInputElement>('input[aria-label="Find in file"]')!;
 const count = (host: HTMLElement) =>
-  host.querySelector('[data-thread-find-bar] span[aria-hidden="true"]')?.textContent;
-const announcement = (host: HTMLElement) => host.querySelector('[aria-live="polite"]')?.textContent;
+  host.querySelector('[role="search"] [role="status"]')?.textContent;
+const threadRef = {
+  environmentId: EnvironmentId.make("markdown-preview"),
+  threadId: ThreadId.make("markdown-preview"),
+};
+function Preview({ text, path = "preview.md" }: { text: string; path?: string }) {
+  return (
+    <div style={{ width: 300, height: 350, display: "flex", flexDirection: "column" }}>
+      <ChunkedMarkdown
+        {...splitMarkdown(text)}
+        cwd="/workspace"
+        relativePath={path}
+        threadRef={threadRef}
+        workspaceMutationId={null}
+      />
+    </div>
+  );
+}
+function withAppCss() {
+  const style = document.createElement("style");
+  style.textContent = appCss;
+  document.head.append(style);
+  return { [Symbol.dispose]: () => style.remove() };
+}
 
 async function search(query: string, field: HTMLInputElement) {
   await act(async () => {
@@ -29,12 +53,8 @@ describe("Markdown preview find", () => {
   it("keeps simultaneous previews highlighted when another search changes or closes", async () => {
     await using screen = await render(
       <>
-        <MarkdownPreview>
-          <p>First needle.</p>
-        </MarkdownPreview>
-        <MarkdownPreview>
-          <p>Second needle.</p>
-        </MarkdownPreview>
+        <Preview text="First needle." path="first.md" />
+        <Preview text="Second needle." path="second.md" />
       </>,
     );
     const host = screen.container;
@@ -51,35 +71,37 @@ describe("Markdown preview find", () => {
       'input[aria-label="Find in file"]',
     )[1]!;
     await search("Second", secondInput);
-    expect(highlights()).toEqual(["First", "Second"]);
+    await vi.waitFor(() => expect(highlights()).toEqual(["First", "Second"]));
     await search("needle", secondInput);
-    expect(highlights()).toEqual(["First", "needle"]);
+    await vi.waitFor(() => expect(highlights()).toEqual(["First", "needle"]));
     await key("Escape", false, secondInput);
-    expect(highlights()).toEqual(["First"]);
+    await vi.waitFor(() => expect(highlights()).toEqual(["First"]));
     await search("needle", firstInput);
-    expect(highlights()).toEqual(["needle"]);
+    await vi.waitFor(() => expect(highlights()).toEqual(["needle"]));
   });
 
   it("scrolls horizontally to code matches and back to earlier matches", async () => {
-    await using screen = await render(
-      <MarkdownPreview>
-        <pre style={{ width: 240, overflowX: "auto" }}>
-          <code>{`needle ${"x".repeat(300)} needle`}</code>
-        </pre>
-      </MarkdownPreview>,
-    );
+    using _style = withAppCss();
+    const code = [
+      String.fromCharCode(96).repeat(3),
+      `needle ${"x".repeat(300)} needle`,
+      String.fromCharCode(96).repeat(3),
+    ].join("\n");
+    await using screen = await render(<Preview text={code} />);
     const host = screen.container;
     const block = host.querySelector("pre")!;
     await act(async () => {
+      host.querySelector<HTMLButtonElement>('[aria-label="Disable line wrap"]')?.click();
       requestMarkdownFindOpen(block);
     });
+    expect(block.scrollWidth).toBeGreaterThan(block.clientWidth);
     await search("needle", input(host));
-    expect(count(host)).toBe("1/2");
+    await vi.waitFor(() => expect(count(host)).toBe("1/2"));
     expect(block.scrollLeft).toBe(0);
     await key("Enter", false, input(host));
-    expect(count(host)).toBe("2/2");
+    await vi.waitFor(() => expect(count(host)).toBe("2/2"));
     expect(block.scrollLeft).toBeGreaterThan(0);
-    const selected = [...CSS.highlights.get("t3-markdown-find-active")!][0] as Range;
+    const selected = [...CSS.highlights.get("t3-file-find-active")!][0] as Range;
     const match = selected.getBoundingClientRect();
     const bounds = block.getBoundingClientRect();
     expect(match.left).toBeGreaterThanOrEqual(bounds.left);
@@ -92,13 +114,9 @@ describe("Markdown preview find", () => {
     await using screen = await render(
       <div data-file-preview-panel>
         <div hidden>
-          <MarkdownPreview>
-            <p>Hidden file.</p>
-          </MarkdownPreview>
+          <Preview text="Hidden file." path="hidden.md" />
         </div>
-        <MarkdownPreview>
-          <p>Visible file.</p>
-        </MarkdownPreview>
+        <Preview text="Visible file." />
       </div>,
     );
     const host = screen.container;
@@ -112,77 +130,53 @@ describe("Markdown preview find", () => {
   });
 
   it("finds across inline formatting, wraps navigation, and clears on Escape", async () => {
+    using _style = withAppCss();
     await using screen = await render(
-      <MarkdownPreview>
-        <p>
-          First <strong>match</strong> here.
-        </p>
-        <p>first match again.</p>
-        <button data-thread-find-ignore>first match ignored</button>
-      </MarkdownPreview>,
+      <Preview text={"First **match** here.\n\nfirst match again."} />,
     );
-    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    await expect.element(screen.getByText("first match again.")).toBeVisible();
     const host = screen.container;
+    const preview = host.querySelector<HTMLElement>("[data-markdown-preview] [tabindex]")!;
     await act(async () => {
-      expect(requestMarkdownFindOpen(host.querySelector("p"))).toBe(true);
+      preview.focus();
+      expect(requestMarkdownFindOpen(preview)).toBe(true);
     });
     expect(document.activeElement).toBe(input(host));
     await search("first match", input(host));
-    expect(count(host)).toBe("1/2");
-    expect(announcement(host)).toBe("1/2");
-    expect(highlights()).toEqual(["First match"]);
+    await vi.waitFor(() => expect(count(host)).toBe("1/2"));
+    await vi.waitFor(() => expect(highlights()).toEqual(["First match"]));
     await key("Enter", false, input(host));
-    expect(count(host)).toBe("2/2");
-    expect(announcement(host)).toBe("2/2");
-    expect(highlights()).toEqual(["first match"]);
+    await vi.waitFor(() => expect(count(host)).toBe("2/2"));
+    await vi.waitFor(() => expect(highlights()).toEqual(["first match"]));
     await key("Enter", false, input(host));
-    expect(count(host)).toBe("1/2");
+    await vi.waitFor(() => expect(count(host)).toBe("1/2"));
     await key("Enter", true, input(host));
-    expect(count(host)).toBe("2/2");
+    await vi.waitFor(() => expect(count(host)).toBe("2/2"));
     await search("missing", input(host));
-    expect(count(host)).toBe("0/0");
-    expect(announcement(host)).toBe("0/0");
+    await vi.waitFor(() => expect(count(host)).toBe("0/0"));
     expect(host.querySelector<HTMLButtonElement>('[aria-label="Next match"]')?.disabled).toBe(true);
     await key("Escape", false, input(host));
     expect(input(host)).toBeNull();
-    expect(CSS.highlights.has("t3-markdown-find-active")).toBe(false);
-    const preview = host.querySelector<HTMLElement>("[data-markdown-preview]")!;
+    await vi.waitFor(() => expect(highlights()).toEqual([]));
     expect(document.activeElement).toBe(preview);
-    window.getSelection()?.removeAllRanges();
-    const selectAll = new KeyboardEvent("keydown", {
-      key: "a",
-      metaKey: true,
-      bubbles: true,
-      cancelable: true,
-    });
-    await act(async () => {
-      preview.dispatchEvent(selectAll);
-    });
-    expect(selectAll.defaultPrevented).toBe(true);
-    expect(window.getSelection()?.toString().replace(/\s+/g, " ").trim()).toBe(
-      "First match here. first match again. first match ignored",
-    );
   });
 
   it("reveals folded Markdown and preserves chat highlights", async () => {
     const threadHighlight = new Highlight();
     CSS.highlights.set("t3-thread-find", threadHighlight);
     await using screen = await render(
-      <MarkdownPreview>
-        <ChatMarkdown
-          cwd={undefined}
-          text={
-            "Visible needle.\n\n<details><summary>Folded</summary><p>Hidden needle.</p></details>"
-          }
-        />
-      </MarkdownPreview>,
+      <Preview
+        text={
+          "Visible needle.\n\n<details><summary>Folded</summary><p>Hidden needle.</p></details>"
+        }
+      />,
     );
     const host = screen.container;
     await act(async () => {
       requestMarkdownFindOpen(host.querySelector("p"));
     });
     await search("needle", input(host));
-    expect(count(host)).toBe("1/2");
+    await vi.waitFor(() => expect(count(host)).toBe("1/2"));
     expect(
       host
         .querySelector("[data-markdown-details-open]")
@@ -206,9 +200,7 @@ describe("Markdown preview find", () => {
     const view = (text: string) => (
       <div data-file-preview-panel>
         <button>File toolbar</button>
-        <MarkdownPreview>
-          <p>{text}</p>
-        </MarkdownPreview>
+        <Preview text={text} />
       </div>
     );
     await using screen = await render(view("needle needle"));
@@ -217,7 +209,7 @@ describe("Markdown preview find", () => {
       requestMarkdownFindOpen(host.querySelector("button"));
     });
     await search("needle", input(host));
-    expect(count(host)).toBe("1/2");
+    await vi.waitFor(() => expect(count(host)).toBe("1/2"));
     await key("Enter", false, input(host));
     await screen.rerender(view("needle"));
     await vi.waitFor(() => {

@@ -511,6 +511,19 @@ async function fitImageFileToMaxEdge(
   }
 }
 
+/** A readable header is not proof: a truncated file keeps its dimensions but fails to decode. */
+async function isDecodableImage(file: File): Promise<boolean> {
+  if (typeof createImageBitmap !== "function") return true;
+  try {
+    const inWorker = await runInImageWorker({ kind: "decode", file });
+    if (inWorker) return inWorker.value;
+    (await createImageBitmap(file)).close();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function compressImageToByteLimit(
   file: File,
   maxBytes: number,
@@ -522,7 +535,9 @@ export async function compressImageToByteLimit(
     return { ok: true, file: fitted.file, recompressed: true, imageSize: fitted.imageSize };
   }
   if (!fitted && file.size <= maxBytes) {
-    return { ok: true, file, recompressed: false };
+    return (await isDecodableImage(file))
+      ? { ok: true, file, recompressed: false }
+      : { ok: false, reason: "unreadable" };
   }
   if ((options?.sourceSizeBytes ?? file.size) > MAX_COMPRESSIBLE_SOURCE_BYTES) {
     return { ok: false, reason: "too-large" };

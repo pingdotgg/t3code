@@ -1,6 +1,6 @@
+// oxlint-disable effecttsgo/node-builtin-import -- listing needs Dirents from readdir and Promise-based stat/realpath inside async scans
 import * as CodespacesWorkspace from "../codespaces/CodespacesWorkspace.ts";
 import * as Option from "effect/Option";
-// @effect-diagnostics nodeBuiltinImport:off
 import * as NodeFSP from "node:fs/promises";
 
 import * as Clock from "effect/Clock";
@@ -402,14 +402,15 @@ export const make = Effect.gen(function* () {
         ? []
         : [relativeRoot.split(path.sep).join("/")];
     });
-    const matches = yield* Effect.promise(() =>
-      Promise.all(
-        worktreeRoots.map(async (relativeRoot) => {
+    const matches = yield* Effect.forEach(
+      worktreeRoots,
+      (relativeRoot) =>
+        Effect.promise(async () => {
           const candidate = `${relativeRoot}/${relativePath}`;
           const stat = await NodeFSP.stat(path.join(realCwd, candidate)).catch(() => null);
           return stat?.isFile() ? candidate : null;
         }),
-      ),
+      { concurrency: "unbounded" },
     );
     return matches
       .filter((candidate) => candidate !== null)
@@ -503,6 +504,7 @@ export const make = Effect.gen(function* () {
             const kinds: Array<ProjectEntry["kind"] | undefined> = [];
             for (let offset = 0; offset < children.length; offset += SYMLINK_RESOLVE_BATCH_SIZE) {
               kinds.push(
+                // oxlint-disable-next-line effecttsgo/promise-all-in-effect -- already batched; resolveSymlinkKind shares this async function's memoized realpaths
                 ...(await Promise.all(
                   children
                     .slice(offset, offset + SYMLINK_RESOLVE_BATCH_SIZE)
@@ -745,16 +747,17 @@ export const make = Effect.gen(function* () {
       .pipe(Effect.orElseSucceed(() => undefined));
     if (!result || result.exitCode !== 0) return { files: [], truncated: false };
     keepSmallest();
-    const files = yield* Effect.promise(() =>
-      Promise.all(
-        paths.map(async (relativePath) => {
+    const files = yield* Effect.forEach(
+      paths,
+      (relativePath) =>
+        Effect.promise(async () => {
           // lstat: following a link could stall on a slow or remote target.
           const stat = await NodeFSP.lstat(path.join(normalizedCwd, relativePath)).catch(
             () => null,
           );
           return stat?.isFile() ? { path: relativePath, byteLength: stat.size } : null;
         }),
-      ),
+      { concurrency: "unbounded" },
     );
     return {
       files: files.filter((file) => file !== null),

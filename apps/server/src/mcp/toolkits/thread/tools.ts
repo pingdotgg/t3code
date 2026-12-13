@@ -14,7 +14,9 @@ import {
   ProviderUserInputAnswers,
   IsoDateTime,
   OrchestratorMcpFailure,
+  OrchestratorMcpModelSelection,
   OrchestrationV2DispatchCommandResult,
+  ThreadGroup,
   ThreadId,
   RunId,
   NonNegativeInt,
@@ -33,7 +35,7 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 const ThreadOrganizeTool = Tool.make("t3_thread_organize", {
   description:
-    "Pin/snooze/settle/archive/mark unread. Default thread here. Snooze needs snoozedUntil. Settles at turn end unless failed or message queued.",
+    "Pin/snooze/settle/archive/unread, default here. Snooze uses snoozedUntil. Settle at turn end if successful and idle.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
@@ -76,6 +78,23 @@ const commandTool = {
     SecureRandom.SecureRandom,
   ],
 };
+// Its own tool, so a machine with Labs → Thread groups off advertises nothing about groups.
+const ThreadGroupTool = Tool.make("t3_thread_group", {
+  ...commandTool,
+  description:
+    "Group/ungroup threadId (default here). group={id,name}; reuse ID or make UUID and short name. IDs span projects/hosts. Use allProjects for loose threads; group only ungrouped. Ungroup before moving.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    threadId: Schema.optional(ThreadId),
+    action: Schema.Literals(["group", "ungroup"]),
+    group: Schema.optional(ThreadGroup),
+  }),
+})
+  .annotate(Tool.Title, "Group a thread")
+  .annotate(Tool.Strict, true)
+  .annotate(Tool.Destructive, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWhileThreadGroupsOff);
+
 const queueEntry = Schema.Struct({
   queuedRunId: RunId,
   text: Schema.String,
@@ -85,7 +104,7 @@ const QUEUE_READ_ACTIONS = ["list", "read"] as const;
 const QueueTool = Tool.make("t3_queue", {
   ...commandTool,
   description:
-    "Queue: list(order,cursor,limit), read ≤16K chars, edit keeps attachments, cancel, reorder beforeRunId(null=end), promote_to_steer active targetRunId. Queued only.",
+    "Queued only: list, read ≤16K chars, edit keeps attachments, cancel, reorder beforeRunId(null=end), promote_to_steer targetRunId.",
   parameters: Schema.Struct({
     action: Schema.Literals([
       ...QUEUE_READ_ACTIONS,
@@ -160,7 +179,7 @@ const ThreadConfigureTool = Tool.make("t3_thread_configure", {
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
-    modelSelection: Schema.optional(ModelSelection),
+    modelSelection: Schema.optional(OrchestratorMcpModelSelection),
   }),
   success: Schema.Union([threadConfiguration, OrchestrationV2DispatchCommandResult]),
   dependencies: [...commandTool.dependencies, ProviderRegistry.ProviderRegistry],
@@ -169,7 +188,7 @@ const ThreadConfigureTool = Tool.make("t3_thread_configure", {
 const ThreadTransferTool = Tool.make("t3_thread_transfer", {
   ...commandTool,
   description:
-    "Fork thread (default here) at sourcePoint (default latest stable run): same setup, no turn. merge_back to related targetThreadId in same project. status lists transfers.",
+    "Fork thread (default here) at sourcePoint (default last stable run), same setup, idle. merge_back to related thread in same project. status lists transfers.",
   parameters: Schema.Struct({
     action: Schema.Literals(["fork", "merge_back", "status"]),
     environmentId: OrchestratorMcpEnvironmentTarget,
@@ -262,6 +281,7 @@ export const ThreadToolkit = Toolkit.make(
   ThreadConfigureTool,
   ThreadTransferTool,
   ThreadOrganizeTool,
+  ThreadGroupTool,
   PendingRequestTool,
   QueueTool,
   SubmitOutputTool,

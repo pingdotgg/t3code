@@ -45,6 +45,7 @@ export function createCodexWorkspaceExecution<E>(
         }).pipe(
           Effect.mapError(
             () =>
+              // oxlint-disable-next-line t3code/require-error-cause -- The executor request can contain its bearer token.
               new CodespacesError({
                 code: "configuration",
                 message:

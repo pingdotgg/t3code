@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- the standalone worker owns process and filesystem boundaries.
+// oxlint-disable effecttsgo/node-builtin-import -- the standalone worker owns process and filesystem boundaries.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";

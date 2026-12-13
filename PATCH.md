@@ -18,7 +18,8 @@ Keep project Codespaces work available with the user's existing local provider l
 
 ## Baseline
 
-- Fork/main integrated upstream stable `v0.1.14` (`c0eed7328db2609e5a535be704e90638aef1c111`) through PR #34 (`8a29918307797661a0ea2018dc2dcde8087eba2f`). The signed Intel Mac fork `0.1.14` was published from that merge commit on 2026-12-06.
+- Fork/main integrated upstream stable `v0.1.15` (`4a68c84103da3859d8b363a009216590b1b795ed`) through PR #36 (`52fb3d2c2d6d517a7f5940566eeb0db1ae3b04e6`). The signed Intel Mac fork `0.1.15` was published from that merge commit on 2026-12-11.
+- Previous integrated upstream baseline was stable `v0.1.14` (`c0eed7328db2609e5a535be704e90638aef1c111`) through PR #34 (`8a29918307797661a0ea2018dc2dcde8087eba2f`). The signed Intel Mac fork `0.1.14` was published from that merge commit on 2026-12-06.
 - Previous integrated upstream baseline was stable `v0.1.13` (`bc0f04da94f64b5e487c598761a43b4cf06b2ac9`). PR #30 merged at `94ab3345ea989e4cc925bfd6614736e637db6218` and the signed Intel Mac fork `0.1.13` was published on 2026-11-27.
 - Previous integrated upstream baseline: stable `v0.1.12`, `ca81b7b97a1c4b91e5ac25768d0f6629f37732fd`, landed through PR #28 at `3059c52bb4`. PR #29 selected Xcode 26.3 for Intel Mac packaging. Fork release `0.1.12` published 2026-11-25 from `0471653a774463f3d9148e42141b0dd18de908d4`.
 - Previous integrated upstream baseline: stable `v0.1.11`, `59651c1761f6c63e9b6056839067066968e6a406`, landed through PR #24 at `97d2bddc2a`. PR #26 fixed migrations, Codespaces asset routing and selection, Markdown find, and translations. PR #27 scoped the release compatibility tests to their owning packages. Fork release `0.1.11` published 2026-11-20.
@@ -42,7 +43,7 @@ Keep project Codespaces work available with the user's existing local provider l
 - Required behavior: text copying remains tolerant of clipboard failures and a synchronous return value. Preview image copying works without relying on `ClipboardItem`; invalid images and clipboard write failures retain meaningful errors. Desktop preview paste uses native Chromium clipboard handling through upstream server-owned browser automation, preserving native formats without Electron 44 clipboard APIs.
 - Implementation hints: `apps/desktop/src/electron/ElectronShell.ts` awaits `clipboard.writeText` inside try/catch without calling `.catch` on its return value. `apps/desktop/src/preview/Manager.ts` uses `clipboard.writeImage` through the synchronous error wrapper. `apps/desktop/src/preview/Manager.test.ts` covers that clipboard path and synchronous failure. Upstream iframe image copying in `apps/desktop/src/window/ContextMenuImage.ts` keeps bounded fetching and Chromium decoding, then uses native `clipboard.writeImage` without `ClipboardItem`. Its focused tests cover synchronous clipboard failure.
 - Paste implementation: upstream `ac8e9453c` moved automation to `apps/server/src/preview/ServerBrowserPage.ts`, whose `press` uses Playwright keyboard events against desktop tabs through the CDP relay. The old synchronous format reader and its tests are retired because that Electron clipboard API path no longer exists. Interactive native-format paste acceptance remains pending.
-- Verification from repo root: `./node_modules/.bin/vp test run apps/desktop/src/preview/Manager.test.ts apps/desktop/src/electron/ElectronShell.test.ts apps/desktop/src/preview/DesktopBrowserHost.test.ts apps/server/src/preview/ServerBrowser.test.ts apps/desktop/src/window/ContextMenuImage.test.ts` and `vp run --filter @t3tools/desktop typecheck`. Confirm text and preview-image copying in the desktop application when runtime testing is authorized.
+- Verification from repo root: `./node_modules/.bin/vp test run apps/desktop/src/preview/Manager.test.ts apps/desktop/src/electron/ElectronShell.test.ts apps/desktop/src/preview/DesktopBrowserHost.test.ts apps/server/src/preview/ServerBrowser.test.ts apps/desktop/src/window/ContextMenuImage.test.ts` and `vp exec effect-tsgo tsrs --noEmit -p apps/desktop/tsconfig.json`. Confirm text and preview-image copying in the desktop application when runtime testing is authorized.
 - Retirement: the selected runtime supports an equivalent upstream implementation and clipboard checks pass.
 
 ## P003: Cloud releases for the Intel Mac fork
@@ -127,6 +128,12 @@ Follow AGENTS.md. Use focused checks; no repo-wide suites. Browser/computer use 
 - Prior successful release: 2026-10-07, version `0.0.45`, source `49b07dc3cb8e105c69ed93885ba0e6e80990762b`. DMG and ZIP integrity, packaged Electron `43.6.0`, x64 architecture, and fork feed checks passed. CodeRabbit had zero findings; Greptile's merged review was unavailable because reviews were disabled for the organization.
 
 ## Latest attempt
+
+- The `chore/release-v0-1-16` candidate integrates upstream stable `v0.1.16` (`64fe9a63cd58b36bf61ef950796c1a2f7fcfcbff`) on fork/main `52fb3d2c2d6d517a7f5940566eeb0db1ae3b04e6`.
+- Shipped migration IDs 1–134 keep their names and order. Link-label search and scheduled-task script gates use IDs 135 and 136.
+- Preserve Electron `43.6.0`, native image clipboard writes, packaged ASAR startup, and the signed Intel Mac release feed. Codespace threads keep their pinned workspace for launches, previews, and worktree recovery. Full-file Markdown search uses the new chunked renderer and keeps the fork panel's keyboard shortcut.
+
+## Previous attempt, 2026-12-11
 
 - The `chore/release-v0-1-15` candidate integrates upstream stable `v0.1.15` (`4a68c84103da3859d8b363a009216590b1b795ed`) on fork/main `8a29918307797661a0ea2018dc2dcde8087eba2f`.
 - Shipped migration IDs 1–131 keep their names and order. The new migrations use IDs 132–134.
