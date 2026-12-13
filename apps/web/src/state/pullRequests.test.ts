@@ -1,7 +1,9 @@
+import { it as effectIt } from "@effect/vitest";
 import { SourceControlProviderKind } from "@t3tools/contracts";
 import {
   EnvironmentId,
   ProjectId,
+  type PullRequestDetail,
   type PullRequestListEntry,
   type PullRequestListInput,
   PullRequestUnavailableError,
@@ -15,6 +17,13 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 const listAnswers = vi.hoisted(() => new Map<string, unknown>());
+const observations = vi.hoisted(() => ({
+  handlers: undefined as
+    | Parameters<
+        typeof import("@t3tools/client-runtime/state/pull-requests").createPullRequestEnvironmentAtoms
+      >[1]
+    | undefined,
+}));
 const registry = await vi.hoisted(async () =>
   (await import("effect/reactivity")).AtomRegistry.make(),
 );
@@ -31,15 +40,19 @@ vi.mock("@t3tools/client-runtime/state/pull-requests", async (importOriginal) =>
     ...actual,
     createPullRequestEnvironmentAtoms: (
       ...args: Parameters<typeof actual.createPullRequestEnvironmentAtoms>
-    ) => ({
-      ...actual.createPullRequestEnvironmentAtoms(...args),
-      list: ({ environmentId }: { readonly environmentId: string }) =>
-        listAnswers.get(environmentId),
-    }),
+    ) => {
+      observations.handlers = args[1];
+      return {
+        ...actual.createPullRequestEnvironmentAtoms(...args),
+        list: ({ environmentId }: { readonly environmentId: string }) =>
+          listAnswers.get(environmentId),
+      };
+    },
   };
 });
 
 import {
+  withObservedMergeability,
   newestPullRequestObservation,
   observedPullRequestSummary,
   observePullRequestChecks,
@@ -338,6 +351,62 @@ describe("pull request list answers across a reload", () => {
   const remote = EnvironmentId.make("env-remote");
   const input: PullRequestListInput = { state: "open", involvement: "all", limit: 99 };
 
+  const openMergeRequest = {
+    ...listEntry(7),
+    provider: SourceControlProviderKind.make("gitlab"),
+    host: "gitlab.com",
+    url: "https://gitlab.com/pingdotgg/t3code/-/merge_requests/7",
+    workspaceRoot: "/repo",
+    body: "",
+    changedFiles: 1,
+    closedAt: null,
+    mergedAt: null,
+    reviewers: [],
+    checks: [],
+    mergeCapabilities: { merge: true, squash: true, rebase: false },
+    capabilities: {
+      diff: true,
+      comment: false,
+      search: true,
+      actions: [],
+      mergeMethods: [],
+      review: { inlineComment: false, reply: false, resolve: false, verdicts: [] },
+      reviewers: { request: false, listCandidates: false },
+    },
+    viewerPermissions: {
+      actions: [],
+      comment: false,
+      resolve: false,
+      verdicts: [],
+      requestReviewers: false,
+    },
+  } satisfies PullRequestDetail & PullRequestListEntry;
+
+  effectIt.effect("held rows follow newer conflict verdicts for the same PR and branches", () =>
+    Effect.gen(function* () {
+      const row = { ...listEntry(42), mergeability: "unknown" as const, observedAt: 10 };
+      const read = (entry: PullRequestListEntry) =>
+        withObservedMergeability((atom) => registry.get(atom), local, entry);
+      const detail = observations.handlers!.detail!;
+      const target = { environmentId: local, input: row };
+      yield* detail(
+        target,
+        { ...openMergeRequest, ...row, observedAt: 20, mergeability: "conflicting" },
+        registry,
+      );
+      const conflicting = read(row);
+      expect(conflicting.mergeability).toBe("conflicting");
+      expect(read({ ...row, host: "other.example.com" }).mergeability).toBe("unknown");
+      expect(read({ ...row, baseBranch: "release" }).mergeability).toBe("unknown");
+      expect(read({ ...row, observedAt: 30 }).mergeability).toBe("unknown");
+      yield* detail(
+        target,
+        { ...openMergeRequest, ...row, observedAt: 40, mergeability: "mergeable" },
+        registry,
+      );
+      expect(read(conflicting).mergeability).toBe("mergeable");
+    }),
+  );
   it("restores every environment's first page as one merged list without stale failures or cursors", () => {
     const storage = makeStorage();
     rememberPullRequestListAnswer(

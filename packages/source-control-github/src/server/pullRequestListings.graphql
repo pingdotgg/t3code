@@ -9,6 +9,7 @@
 # at a hundred rows, a search answers in ~4.0s without them and ~7.1s with them, for two numbers at
 # the end of a row. The cross-repository search reads them afterwards, in `PullRequestStats`.
 fragment PullRequestRow on PullRequest {
+  id
   number
   title
   url
