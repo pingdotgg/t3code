@@ -1472,6 +1472,78 @@ describe("CodexAdapterV2 session initialize", () => {
       }
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
+
+  // regression: #54722 one thread's unanswered config/read retired the shared app-server
+  it.effect("keeps the shared app-server when only a config/read passes its deadline", () =>
+    Effect.gen(function* () {
+      const written = yield* Deferred.make<void>();
+      const session = yield* openReplaySession(
+        makeCodexReplayTranscript({
+          scenario: "turn-start-unanswered",
+          entries: [
+            ...turnPreamble.slice(0, 5),
+            {
+              type: "expect_outbound",
+              label: "thread/name/set",
+              frame: {
+                id: 3,
+                method: "thread/name/set",
+                params: { threadId: "turn-start-unanswered", name: CODEX_TEST_THREAD_TITLE },
+              },
+            },
+            { type: "emit_inbound", label: "thread/name/set", frame: { id: 3, result: {} } },
+            {
+              type: "expect_outbound",
+              label: "config/read",
+              frame: {
+                id: 4,
+                method: "config/read",
+                params: { cwd: "/workspace", includeLayers: false },
+              },
+            },
+            requestWritten,
+          ],
+        }),
+        awaitRequestWritten(written),
+      );
+      const events = yield* session.runtime.events.pipe(
+        Stream.runDrain,
+        Effect.exit,
+        Effect.timeoutOption(UNANSWERED_REQUEST_BUDGET),
+        Effect.forkChild({ startImmediately: true }),
+      );
+      const threadId = ThreadId.make("thread-turn-start-unanswered");
+      const providerThread = yield* session.ensureThread(threadId);
+      const outcome = yield* session.runtime
+        .startTurn(
+          makeCodexTestTurnInput({
+            threadId,
+            providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("config-read-unanswered-attempt"),
+            text: "Hello",
+          }),
+        )
+        .pipe(
+          Effect.exit,
+          Effect.timeoutOption(UNANSWERED_REQUEST_BUDGET),
+          Effect.forkChild({ startImmediately: true }),
+        );
+      yield* Deferred.await(written);
+      yield* TestClock.adjust(UNANSWERED_REQUEST_BUDGET);
+
+      const settled = yield* Fiber.join(outcome);
+      assert.isTrue(
+        Option.isSome(settled) && Exit.isFailure(settled.value),
+        "the turn waiting on config/read did not fail",
+      );
+      const retired = yield* Fiber.join(events);
+      assert.isTrue(
+        Option.isNone(retired),
+        "a config/read deadline failed the shared event stream, ending every other thread's turn",
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
 });
 
 describe("CodexAdapterV2 post-settle continuation", () => {
