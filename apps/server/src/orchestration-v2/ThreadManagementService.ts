@@ -217,7 +217,8 @@ export interface ThreadManagementWaitInput {
 }
 
 export interface ThreadManagementWaitResult {
-  readonly pendingRequest?: LinkedTaskRequest | null;
+  readonly pendingRequest?: "user_input" | "approval" | null;
+  readonly userOnly?: true;
   readonly threadId: ThreadId;
   readonly run: OrchestrationV2Run | null;
   readonly timedOut: boolean;
@@ -1349,25 +1350,38 @@ const make = Effect.gen(function* () {
       }
       const work = waitForWork ? yield* delegatedWork : undefined;
       if (input.whileProgress !== undefined) {
-        const run = work === undefined ? current.run : latestActiveRun(work.records);
-        // Only the active run owns the thread's request. A queued sibling keeps waiting.
-        const shell =
-          run !== undefined && isActiveRun(run)
-            ? yield* orchestrator.getThreadShell(input.threadId).pipe(Effect.mapError(loadError))
+        const active = work === undefined ? current.run : latestActiveRun(work.records);
+        const shell = yield* orchestrator
+          .getThreadShell(input.threadId)
+          .pipe(Effect.mapError(loadError));
+        const request = shell?.pendingRuntimeRequest;
+        const ownsRuntime =
+          active &&
+          isActiveRun(active) &&
+          (shell?.activeRunId === active.id ||
+            (shell?.activeRunId === null && active.status === "waiting"));
+        // A link card can outlive its run and overlap another run's approval.
+        // Only the runs contributing to this answer can hold up the task.
+        const cardIds =
+          shell?.pendingUserInputRunIds ??
+          (request?.userOnly ? [shell?.activeRunId ?? shell?.latestRunId ?? current.run.id] : []);
+        const card = (work?.records.runs ?? runs).find((run) => cardIds.includes(run.id));
+        const runtime =
+          ownsRuntime &&
+          request &&
+          !request.userOnly &&
+          request.kind !== "auth_refresh" &&
+          request.blocking !== false
+            ? request
             : null;
-        const request =
-          run &&
-          shell &&
-          (shell.activeRunId === run.id || (shell.activeRunId === null && run.status === "waiting"))
-            ? shell.pendingRuntimeRequest
+        const pendingRequest: LinkedTaskRequest | null = runtime
+          ? runtime.kind === "user_input"
+            ? "user_input"
+            : "approval"
+          : card
+            ? "user_only_input"
             : null;
-        const pendingRequest: LinkedTaskRequest | null =
-          request == null || request.kind === "auth_refresh" || request.blocking === false
-            ? null
-            : request.kind === "user_input"
-              ? "user_input"
-              : "approval";
-        const answering = run ?? current.run;
+        const answering = (runtime ? active : card) ?? active ?? current.run;
         if (linkedTaskProgress(answering.id, pendingRequest) !== input.whileProgress) {
           return {
             ...current,
@@ -1377,6 +1391,7 @@ const make = Effect.gen(function* () {
             pendingRequest,
           };
         }
+        if (pendingRequest !== null) return { ...current, settled: false, resultRun: undefined };
       }
       if (work === undefined) return { ...current, resultRun: undefined };
       const resultRun = yield* delegatedWorkResult(work);
@@ -1386,7 +1401,11 @@ const make = Effect.gen(function* () {
       threadId: input.threadId,
       run: current.run,
       timedOut: !current.settled,
-      ...("pendingRequest" in current ? { pendingRequest: current.pendingRequest } : {}),
+      ...("pendingRequest" in current
+        ? current.pendingRequest === "user_only_input"
+          ? { pendingRequest: "user_input" as const, userOnly: true as const }
+          : { pendingRequest: current.pendingRequest }
+        : {}),
       ...(current.resultRun === undefined ? {} : { resultRun: current.resultRun }),
     });
     const initial = yield* evaluate(runs);
@@ -1400,7 +1419,9 @@ const make = Effect.gen(function* () {
           [
             "run.updated",
             "thread.deleted",
-            ...(input.whileProgress !== undefined ? (["runtime-request.updated"] as const) : []),
+            ...(input.whileProgress !== undefined
+              ? (["runtime-request.updated", "turn-item.updated", "message.updated"] as const)
+              : []),
             ...(input.untilOutput === true ? (["run.output-submitted"] as const) : []),
             // What delegated work reads besides runs: tasks and their
             // deliveries, and a provider thread's background tasks.
@@ -1418,6 +1439,13 @@ const make = Effect.gen(function* () {
         { concurrency: "unbounded" },
       ).pipe(
         Stream.mapError(loadError),
+        Stream.filter(({ event }) => {
+          if (event.type === "turn-item.updated")
+            return event.payload.type === "link_request" || event.payload.type === "secret_request";
+          if (event.type === "message.updated")
+            return event.payload.role === "user" && event.payload.createdBy === "user";
+          return true;
+        }),
         Stream.filter(
           (stored) =>
             untilDelegatedWorkSettled ||

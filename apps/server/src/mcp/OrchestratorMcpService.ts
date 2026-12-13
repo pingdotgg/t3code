@@ -1242,6 +1242,9 @@ function threadDetail(
     runCount,
     itemCount,
     pendingRequestCount: pending.length,
+    ...(shell.pendingUserInputRunIds === undefined
+      ? {}
+      : { pendingUserInputRunIds: shell.pendingUserInputRunIds }),
     ...(blocking.length === pending.length ? {} : { blockingRequestCount: blocking.length }),
     ...(pendingApproval && activeRunId !== null && isApprovalRequestKind(pendingApproval.kind)
       ? {
@@ -4310,7 +4313,11 @@ const make = Effect.gen(function* () {
         runId: result.run?.id ?? null,
         status,
         timedOut: result.timedOut,
-        ...(result.pendingRequest === undefined ? {} : { pendingRequest: result.pendingRequest }),
+        ...(result.pendingRequest === undefined
+          ? {}
+          : {
+              pendingRequest: result.userOnly ? "user_only_input" : result.pendingRequest,
+            }),
         ...(wakesCaller ? { next: ORCHESTRATOR_MCP_RUNNING_TASK_NEXT } : {}),
         ...(result.resultRun === undefined
           ? {}

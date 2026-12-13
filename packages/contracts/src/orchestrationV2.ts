@@ -1108,7 +1108,7 @@ export type OrchestrationV2SubagentWorkflow = typeof OrchestrationV2SubagentWork
  */
 const DedupedBodyMarker = Schema.optionalKey(Schema.Literal(true));
 
-export const LinkedTaskRequest = Schema.Literals(["user_input", "approval"]);
+export const LinkedTaskRequest = Schema.Literals(["user_input", "user_only_input", "approval"]);
 export type LinkedTaskRequest = typeof LinkedTaskRequest.Type;
 
 /**
@@ -2705,6 +2705,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   lastErrorCode: Schema.optional(Schema.NullOr(Schema.String)),
   usageLimitResetAt: Schema.optional(Schema.NullOr(IsoDateTime)),
   pendingRuntimeRequest: Schema.NullOr(OrchestrationV2PendingRuntimeRequestSummary),
+  /** Link cards can outlive their run and overlap a later run's approval. */
+  pendingUserInputRunIds: Schema.optional(Schema.Array(RunId)),
   /** Guest messages waiting for the owner to send or dismiss. Absent from older servers. */
   pendingGuestMessageCount: Schema.optional(NonNegativeInt),
   latestVisibleMessage: Schema.NullOr(OrchestrationV2LatestVisibleMessageSummary),
@@ -2812,6 +2814,7 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   pendingRuntimeRequest: Schema.optionalKey(
     OrchestrationV2ThreadShell.fields.pendingRuntimeRequest,
   ),
+  pendingUserInputRunIds: OrchestrationV2ThreadShell.fields.pendingUserInputRunIds,
   pendingGuestMessageCount: OrchestrationV2ThreadShell.fields.pendingGuestMessageCount,
   latestVisibleMessage: Schema.optionalKey(OrchestrationV2ThreadShell.fields.latestVisibleMessage),
   latestUserMessageAt: Schema.optionalKey(OrchestrationV2ThreadShell.fields.latestUserMessageAt),

@@ -1423,7 +1423,9 @@ const make = Effect.gen(function* () {
             // Send now and result wakes can leave the task waiting on another live run.
             // Cancel that wait locally. A finished answer still belongs to the follower.
             const answer =
-              remote.answeringRunId === undefined ? undefined : yield* runState(scope, task);
+              remote.answeringRunId === undefined && remote.pendingRequest !== "user_only_input"
+                ? undefined
+                : yield* runState(scope, task);
             if (answer === null) {
               return yield* new OrchestratorMcpFailure({
                 code: "orchestration_error",
@@ -1495,15 +1497,15 @@ const make = Effect.gen(function* () {
         runId = next.runId;
       }
       const status = read.recentRuns.find((run) => run.runId === runId)?.status ?? null;
-      // Only the active run there waits on the thread's requests. A task whose run ended, is
-      // still queued, or is not listed is not held up by what a later run asks.
+      // Runtime requests belong to the active run. A user-only link card can outlive it.
       const blocks = read.thread.activeRunId === runId;
+      const cards = read.thread.pendingUserInputRunIds?.filter((id) => id === runId).length ?? 0;
       return {
         status,
-        active: blocks,
-        pendingRequestCount: blocks
-          ? (read.thread.blockingRequestCount ?? read.thread.pendingRequestCount)
-          : 0,
+        active: blocks || cards > 0,
+        pendingRequestCount:
+          cards +
+          (blocks ? (read.thread.blockingRequestCount ?? read.thread.pendingRequestCount) : 0),
         pendingApproval:
           blocks && read.thread.pendingApproval?.runId === runId
             ? read.thread.pendingApproval

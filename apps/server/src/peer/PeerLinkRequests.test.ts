@@ -484,6 +484,21 @@ it.effect("a link answer holds only the follow-up that requested it", () =>
     const card = yield* pendingCard(a);
     expect(card.runId).toBe(askingRun.id);
     yield* endRun(a, askingRun.id);
+    const wait = (targetRunId: RunId, whileProgress?: string) =>
+      a.threads.waitForThread({
+        projectId: beforeRequest.thread.projectId,
+        threadId,
+        runId: targetRunId,
+        untilDelegatedWorkSettled: true,
+        timeoutMs: 1_000,
+        ...(whileProgress === undefined ? {} : { whileProgress }),
+      });
+    const linked = (id: RunId) => wait(id, ThreadManagement.linkedTaskProgress(id));
+    expect(yield* linked(runId)).toMatchObject({ resultRun: { id: runId } });
+    expect(yield* linked(askingRun.id)).toMatchObject({
+      pendingRequest: "user_input",
+      userOnly: true,
+    });
     yield* a.requests.answer({ threadId, turnItemId: card.id, answer: { type: "decline" } });
 
     const projection = yield* a.orchestrator.getThreadProjection(threadId);
@@ -493,14 +508,6 @@ it.effect("a link answer holds only the follow-up that requested it", () =>
       { notification: { outcome: "cancelled" } },
     ]);
 
-    const wait = (targetRunId: RunId) =>
-      a.threads.waitForThread({
-        projectId: projection.thread.projectId,
-        threadId,
-        runId: targetRunId,
-        untilDelegatedWorkSettled: true,
-        timeoutMs: 1_000,
-      });
     const earlier = yield* wait(runId).pipe(Effect.forkChild);
     const owner = yield* wait(askingRun.id).pipe(Effect.forkChild);
     yield* TestClock.adjust("1 second");

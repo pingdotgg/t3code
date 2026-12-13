@@ -566,6 +566,8 @@ export const OrchestratorMcpThreadDetail = Schema.Struct({
   pendingRequestCount: NonNegativeInt,
   /** When different, only these requests block the active run. */
   blockingRequestCount: Schema.optional(NonNegativeInt),
+  /** Runs with a user-only card, even after the run has ended. */
+  pendingUserInputRunIds: Schema.optional(Schema.Array(RunId)),
   pendingApproval: Schema.optional(PendingApproval),
   /** Live questions the active turn waits on; answer them with `t3_pending_request`. Absent when none. */
   pendingQuestionRequestIds: Schema.optional(Schema.Array(RuntimeRequestId)),

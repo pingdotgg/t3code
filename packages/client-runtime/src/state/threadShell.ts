@@ -853,7 +853,12 @@ export function createEnvironmentThreadShellAtoms(input: {
       // Prefer a directly connected child. A client paired only to the parent opens the
       // linked read view, where it can connect to answer.
       for (const parent of pending) {
-        for (const request of linked.get(parent) ?? []) {
+        // Follow-ups can ask in the same child. Keep the action in sync with its badge.
+        const requests = linked.get(parent);
+        if (!requests) continue;
+        for (const request of [...requests].sort(
+          (a, b) => REQUEST_RANK[b.kind] - REQUEST_RANK[a.kind],
+        )) {
           const childKey = threadKey(request);
           if (seen.has(childKey)) continue;
           seen.add(childKey);
