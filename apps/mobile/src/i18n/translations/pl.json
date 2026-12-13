@@ -4056,6 +4056,7 @@
   "e49f3905197ce71b": "Couldn't load output.",
   "cebc83d08a9ca1ac": "Wyjście nie jest już dostępne.",
   "2a114c4f5385d50d": "Ładowanie wyjścia…",
+  "efa41c7f82094d6a": ["Kopiuj wiadomość nr ", ["number"]],
   "6c7a46304d5a10a9": ["Osiągnięto limit użycia. Ponów po ", ["resetTime"], "."],
   "1879b8ed43369156": "Osiągnięto limit użycia.",
   "6000c9d9d237a5f1": "Podaj ścieżkę obszaru roboczego",

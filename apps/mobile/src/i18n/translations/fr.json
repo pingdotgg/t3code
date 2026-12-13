@@ -3952,6 +3952,7 @@
   "e49f3905197ce71b": "Impossible de charger la sortie.",
   "cebc83d08a9ca1ac": "La sortie n’est plus disponible.",
   "2a114c4f5385d50d": "Chargement de la sortie…",
+  "efa41c7f82094d6a": ["Copier le message ", ["number"]],
   "6c7a46304d5a10a9": ["Limite d’utilisation atteinte. Réessayez après ", ["resetTime"], "."],
   "1879b8ed43369156": "Limite d’utilisation atteinte.",
   "6000c9d9d237a5f1": "Saisissez un chemin d’espace de travail",

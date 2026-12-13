@@ -3908,6 +3908,7 @@
   "e49f3905197ce71b": "Kunde inte läsa in utdata.",
   "cebc83d08a9ca1ac": "Utdata är inte längre tillgängliga.",
   "2a114c4f5385d50d": "Läser in utdata…",
+  "efa41c7f82094d6a": ["Kopiera meddelande ", ["number"]],
   "6c7a46304d5a10a9": ["Användningsgränsen har nåtts. Försök igen efter ", ["resetTime"], "."],
   "1879b8ed43369156": "Användningsgränsen har nåtts.",
   "6000c9d9d237a5f1": "Ange en sökväg i arbetsytan",

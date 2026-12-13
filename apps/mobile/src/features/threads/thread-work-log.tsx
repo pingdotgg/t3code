@@ -629,7 +629,7 @@ function ThreadReasoningGroupEntry(props: {
       </View>
       {text && status === null ? (
         <CopyTextButton
-          accessibilityLabel={`${gt`Copy message`} ${props.index + 1}`}
+          accessibilityLabel={gt`Copy message ${{ number: props.index + 1 }}`}
           text={text}
           tintColor={props.iconSubtleColor}
           buttonSize={44}

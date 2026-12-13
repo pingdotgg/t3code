@@ -3933,6 +3933,7 @@
   "e49f3905197ce71b": "Não foi possível carregar a saída.",
   "cebc83d08a9ca1ac": "A saída não está mais disponível.",
   "2a114c4f5385d50d": "Carregando a saída…",
+  "efa41c7f82094d6a": ["Copiar a mensagem ", ["number"]],
   "6c7a46304d5a10a9": ["Limite de uso atingido. Tente novamente após ", ["resetTime"], "."],
   "1879b8ed43369156": "Limite de uso atingido.",
   "6000c9d9d237a5f1": "Informe um caminho do workspace",
