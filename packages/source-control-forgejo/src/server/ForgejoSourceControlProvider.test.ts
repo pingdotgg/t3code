@@ -160,7 +160,12 @@ const requiredChecksLayer = (
     },
   });
 
-it.effect.each([["ci/required-deploy", true]] as const)(
+const missingPatterns = [
+  ["ci/required-deploy", true],
+  ["ci/[ab]", false],
+] as const;
+
+it.effect.each(missingPatterns)(
   "keeps missing required pattern %s pending (supported: %s)",
   ([missing, supported]) =>
     Effect.gen(function* () {
@@ -170,6 +175,10 @@ it.effect.each([["ci/required-deploy", true]] as const)(
       const summary = yield* readChecks(requiredChecksInput);
       const detail = yield* provider.getChangeRequest(requiredChecksInput);
       for (const checks of [summary.checks, detail.checks]) {
+        assert.deepStrictEqual(
+          checks.filter((check) => check.unreported).map((check) => check.name),
+          supported ? [missing] : [],
+        );
         assert.deepStrictEqual(
           checks.map((check) => [check.name, check.status, check.required]),
           supported

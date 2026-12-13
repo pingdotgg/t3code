@@ -67,7 +67,16 @@ export function markRequiredForgejoChecks(
   const missing = patterns.flatMap((name) =>
     !name.trim() || checks.some((check) => matchesContext(name, check.name))
       ? []
-      : [{ name, status: "pending", description: null, url: null, required: true } as const],
+      : [
+          {
+            name,
+            status: "pending",
+            description: null,
+            url: null,
+            required: true,
+            unreported: true,
+          } as const,
+        ],
   );
   return [...marked, ...missing];
 }

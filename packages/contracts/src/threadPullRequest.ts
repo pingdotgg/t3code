@@ -92,6 +92,8 @@ export const ThreadPullRequestWatch = Schema.Struct({
   passedChecks: Schema.Array(TrimmedNonEmptyString).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
+  /** Checks already announced as green while a required context had yet to report. */
+  reportedChecks: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   /**
    * Marks one wake owed once every check has finished: the checks still pending when the required
    * ones passed early, or the failed ones while a failure keeps the required ones from passing.
