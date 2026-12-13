@@ -2776,8 +2776,6 @@ export const layerWsRpc = (
           nativeChildWork.getNativeChildWork(input),
         [ORCHESTRATION_V2_WS_METHODS.getTurnItem]: (input) =>
           threadManagement.getTurnItem(input).pipe(
-            Effect.flatMap(({ item }) => commandOutputHub.withLiveOutput(item)),
-            Effect.map((item) => ({ item })),
             Effect.mapError(
               (cause) =>
                 new OrchestrationV2GetThreadProjectionError({

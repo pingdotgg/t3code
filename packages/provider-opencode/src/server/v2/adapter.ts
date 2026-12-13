@@ -2103,8 +2103,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       return commitShellOutput(shell, next);
     });
 
+    // Matches the wire's outputOmitted test, so whitespace cannot spend the one running row.
     const needsOutputRow = (shell: TrackedShell) =>
-      shell.outputPublished !== true && shell.output.length > 0;
+      shell.outputPublished !== true && shell.output.trim().length > 0;
 
     const readShellDelta = (id: string, settled = false) =>
       readShellOutput(id, settled).pipe(

@@ -35,17 +35,12 @@ import * as ServerHttp from "../http.ts";
 
 import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
-import * as CommandOutputHub from "../orchestration-v2/CommandOutputHub.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as LinkThreadHttp from "./linkThreadHttp.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import { descriptorOf, layerLinkingEnvironment, linkTo, servePeer } from "./PeerLinks.testkit.ts";
 import * as PeerThreadRelay from "./PeerThreadRelay.ts";
-
-const liveOutputPassThrough = Layer.mock(CommandOutputHub.CommandOutputHub)({
-  withLiveOutput: Effect.succeed,
-});
 
 const laptop = descriptorOf("environment-laptop", "Laptop");
 const box = descriptorOf("environment-box", "Box", { linkThreadStream: true });
@@ -88,11 +83,7 @@ const serveBox = Effect.gen(function* () {
   });
   const peer = yield* servePeer(box, Layer.empty, LinkThreadHttp.layer).pipe(
     Effect.provide(
-      Layer.mergeAll(
-        threads,
-        Layer.mock(OrchestrationEventStore.OrchestrationEventStore)({}),
-        liveOutputPassThrough,
-      ),
+      Layer.merge(threads, Layer.mock(OrchestrationEventStore.OrchestrationEventStore)({})),
     ),
   );
   return { ...peer, live, closed };
@@ -370,11 +361,7 @@ it.effect(
           Layer.mergeAll(LinkThreadHttp.layer, ServerHttp.layerHttpCompression, recordUrls),
         ).pipe(
           Effect.provide(
-            Layer.mergeAll(
-              threads,
-              Layer.mock(OrchestrationEventStore.OrchestrationEventStore)({}),
-              liveOutputPassThrough,
-            ),
+            Layer.merge(threads, Layer.mock(OrchestrationEventStore.OrchestrationEventStore)({})),
           ),
         );
         const a = yield* makeLaptop;
