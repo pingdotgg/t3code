@@ -51,17 +51,21 @@ esac
 `;
 
 const makeHarness = Effect.fn("ClaudeAuth.test.makeHarness")(function* (
-  options: { readonly statusSaysSignedOut?: boolean } = {},
+  options: { readonly statusSaysSignedOut?: boolean; readonly linkOnSameLine?: boolean } = {},
 ) {
   const fs = yield* FileSystem.FileSystem;
   const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-auth-" });
   const binaryPath = `${dir}/claude`;
-  const script = fakeClaude(dir);
-  yield* fs.writeFileString(
-    binaryPath,
-    options.statusSaysSignedOut ? script.replace('touch "$dir/signed-in"', ":") : script,
-    { mode: 0o755 },
-  );
+  let script = fakeClaude(dir);
+  if (options.statusSaysSignedOut) script = script.replace('touch "$dir/signed-in"', ":");
+  // Claude Code 2.1.296-2.1.300 prints the link after the text on the same line.
+  if (options.linkOnSameLine) {
+    script = script.replace(
+      `echo "If the browser didn't open, visit:"\n  echo '${PRINTED_URL}'`,
+      `echo "If the browser didn't open, visit: ${PRINTED_URL}"`,
+    );
+  }
+  yield* fs.writeFileString(binaryPath, script, { mode: 0o755 });
   let changes = 0;
   const controller = yield* makeClaudeAuth({
     instanceId: ProviderInstanceId.make("claudeAgent"),
@@ -116,6 +120,17 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude Code si
       yield* fs.writeFileString(`${dir}/callback`, "done\n");
       assert.strictEqual((yield* finished).phase, "succeeded");
       assert.strictEqual((yield* fs.readFileString(`${dir}/method`)).trim(), "--claudeai");
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.live("finds the link when the CLI prints it after text on the same line", () =>
+    Effect.gen(function* () {
+      const { controller, waiting, finished } = yield* makeHarness({ linkOnSameLine: true });
+      yield* controller.start(owner, Effect.void, "claudeai", undefined, "client");
+      const prompt = yield* waiting;
+      assert.deepInclude(prompt.interaction, { url: PRINTED_URL, acceptsCallback: true });
+      yield* controller.complete(owner, { flowId: prompt.flowId!, callbackUrl: "good-code" });
+      assert.strictEqual((yield* finished).phase, "succeeded");
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 

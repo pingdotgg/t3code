@@ -234,7 +234,8 @@ export const makeClaudeAuth = Effect.fn("ClaudeAuth.make")(function* (options: {
       Stream.decodeText(),
       Stream.splitLines,
       Stream.runForEach((line) => {
-        const url = line.trim().startsWith("https://") ? claudeSignInUrl(line) : undefined;
+        // Some CLI versions print "If the browser didn't open, visit: <link>" on one line.
+        const url = claudeSignInUrl(/https:\/\/\S+/u.exec(line)?.[0] ?? "");
         return url === undefined
           ? Effect.void
           : Deferred.succeed(printedUrl, url).pipe(Effect.asVoid);
