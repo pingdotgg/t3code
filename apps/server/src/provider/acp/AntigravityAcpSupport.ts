@@ -614,7 +614,9 @@ const decodeAntigravityPluginPreferences = Schema.decodeEffect(
 );
 
 const decodeAntigravityPluginManifest = Schema.decodeEffect(
-  Schema.fromJsonString(Schema.Struct({ disabled: Schema.optional(Schema.Boolean) })),
+  Schema.fromJsonString(
+    Schema.Struct({ disabled: Schema.optional(Schema.NullOr(Schema.Boolean)) }),
+  ),
 );
 
 // agy skips a plugin without a manifest, with one that does not parse, or with
