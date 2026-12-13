@@ -215,11 +215,13 @@ extension ChatController {
         guard let threadID, workspace?.availableActions(for: self).contains(.files) == true else { return nil }
         let directory = cwd
         let branch = thread?.branch
+        let browser = WorkspaceFiles(rpc: rpc, environment: environment, cwd: directory)
         var seen = Set<Data>()
         var actions: [UIAction] = []
         for url in timeline.visibleFileLinks {
             let target = WorkspaceLink(url)
-            guard let path = CheckoutPath.clipboardPaths(target.path, in: directory)?.relative,
+            let path = browser.relativePath(target.path)
+            guard CheckoutPath.clipboardPaths(target.path, in: directory)?.relative != nil,
                   !path.contains(where: \.isNewline) else { continue }
             let label = path + (target.line.map { ":\($0)" } ?? "")
             guard seen.insert(Data(label.utf8)).inserted else { continue }
