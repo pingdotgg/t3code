@@ -1,9 +1,14 @@
 /* oxlint-disable t3code/no-untranslated-copy -- the fork's Bots UI stays English until its words join the catalogs (FORK.md) */
 import { useAtomValue } from "@effect/atom-react";
 import { type PendingRoomSendKey } from "@t3tools/client-runtime/bot-room";
-import { botSpendSummary, formatBotUsd, stopBotCommand } from "@t3tools/client-runtime/bots";
+import {
+  botSpendSummary,
+  defaultRoomPrompt,
+  formatBotUsd,
+  stopBotCommand,
+} from "@t3tools/client-runtime/bots";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { EnvironmentId, type BotListItem } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId, type BotListItem } from "@t3tools/contracts";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { AsyncResult } from "effect/reactivity";
 import { useEffect, useRef, useState } from "react";
@@ -22,15 +27,18 @@ import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListSection } from "../../components/ui/ListSection";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { uuidv4 } from "../../lib/uuid";
+import { useProjects } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentPresentation } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useScheduledTaskEditor } from "../settings/scheduled-task-editor";
 import { useOpenThread } from "../threads/thread-inspector-navigation";
 import {
   botCardSummary,
   botsRouteProject,
   botsScreenState,
+  roomScheduleEditorDraft,
   roomSentSummary,
 } from "./botsScreenModel";
 import { sendToKeeperlessRoom, warnIfRoomPostFailed } from "./roomSend";
@@ -292,6 +300,27 @@ function BotsProjectScreen(props: { readonly environmentId: string; readonly pro
     });
   };
 
+  // "Schedule a message": the new-task form, bound to the room (fork/workflows/BOTS.md, "Schedules").
+  const scheduledTaskEditor = useScheduledTaskEditor();
+  const projectId =
+    useProjects().find(
+      (entry) => entry.environmentId === environmentId && entry.workspaceRoot === project,
+    )?.id ?? null;
+  const scheduleMessage = (roomThreadId: string, listening: ReadonlyArray<string>) => {
+    if (projectId === null) return;
+    const prompt = draftRef.current.trim() !== "" ? draftRef.current : defaultRoomPrompt(listening);
+    scheduledTaskEditor.startEditor({
+      environmentId,
+      environmentLabel: environment?.entry.target.label ?? "",
+      draft: roomScheduleEditorDraft(scheduledTaskEditor.draftForEnvironment(environmentId), {
+        threadId: ThreadId.make(roomThreadId),
+        projectId,
+        prompt,
+      }),
+    });
+    navigation.dispatch(StackActions.push("SettingsScheduledTaskNew"));
+  };
+
   const editBot = (name: string | null) =>
     navigation.dispatch(
       StackActions.push("BotForm", {
@@ -382,11 +411,26 @@ function BotsProjectScreen(props: { readonly environmentId: string; readonly pro
                   onPress={openRoom}
                 />
               ) : (
-                <ListActionRow
-                  label="Open the Room thread"
-                  icon="bubble.left"
-                  onPress={() => openThread({ environmentId, threadId: list.room!.threadId })}
-                />
+                <>
+                  <ListActionRow
+                    label="Open the Room thread"
+                    icon="bubble.left"
+                    onPress={() => openThread({ environmentId, threadId: list.room!.threadId })}
+                  />
+                  <ListActionRow
+                    label="Schedule a message"
+                    icon="calendar.badge.clock"
+                    disabled={state.readOnly || state.offline || projectId === null}
+                    onPress={() =>
+                      scheduleMessage(
+                        list.room!.threadId,
+                        list.bots
+                          .filter((bot) => bot.record?.listen === true)
+                          .map((bot) => bot.name),
+                      )
+                    }
+                  />
+                </>
               )}
             </ListSection>
             <ListSection

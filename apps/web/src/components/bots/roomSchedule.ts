@@ -8,10 +8,10 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
+import { roomScheduleTitle } from "@t3tools/client-runtime/bots";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-const TITLE_CHARS = 60;
 const decodeId = Schema.decodeUnknownOption(TrimmedNonEmptyString);
 
 export interface RoomScheduleSearch {
@@ -76,9 +76,8 @@ export function withoutRoomSchedule<S extends RoomScheduleSearch>(
 export function roomScheduleDraft(search: RoomScheduleSearch) {
   if (search.roomThreadId === undefined || search.roomProjectId === undefined) return null;
   const prompt = search.roomPrompt ?? "";
-  const title = `Room: ${prompt.trim().split("\n")[0] ?? ""}`.trim();
   return {
-    title: title.length > TITLE_CHARS ? `${title.slice(0, TITLE_CHARS - 1)}…` : title,
+    title: roomScheduleTitle(prompt),
     prompt,
     projectId: search.roomProjectId,
     threadId: search.roomThreadId,
@@ -88,8 +87,5 @@ export function roomScheduleDraft(search: RoomScheduleSearch) {
   };
 }
 
-/** The prompt a room link starts with: the only bot's mention, or every listening bot's. */
-export function defaultRoomPrompt(botNames: ReadonlyArray<string>): string {
-  if (botNames.length === 0) return "";
-  return botNames.length === 1 ? `@${botNames[0]} ` : "@all ";
-}
+/** The prompt a room link starts with: the only listening bot's mention, or every listening bot's (shared with the phone). */
+export { defaultRoomPrompt } from "@t3tools/client-runtime/bots";

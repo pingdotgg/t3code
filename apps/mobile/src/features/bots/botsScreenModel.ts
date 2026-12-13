@@ -1,6 +1,8 @@
 /* oxlint-disable t3code/no-untranslated-copy -- the fork's Bots UI stays English until its words join the catalogs (FORK.md) */
-import { botsUnsupportedByServer } from "@t3tools/client-runtime/bots";
-import type { BotsListResult } from "@t3tools/contracts";
+import { botsUnsupportedByServer, roomScheduleTitle } from "@t3tools/client-runtime/bots";
+import type { BotsListResult, ProjectId, ThreadId } from "@t3tools/contracts";
+
+import type { ScheduledTaskDraft } from "../settings/scheduledTaskDraft";
 
 export type BotsScreenState =
   | { readonly kind: "loading" }
@@ -133,5 +135,25 @@ export function botFormState(input: {
     canSave: canChange,
     canDelete: canChange,
     ...(bot.revision === undefined ? {} : { revision: bot.revision }),
+  };
+}
+
+/**
+ * The new-task form "Schedule a message" opens (fork/workflows/BOTS.md, "Schedules"): bound to the room's thread,
+ * continuing it, in the project's own checkout (a room's runs go through bots.send and use no workspace of the task's),
+ * named "Room: …" and with the message as its prompt.
+ */
+export function roomScheduleEditorDraft(
+  base: ScheduledTaskDraft,
+  room: { readonly threadId: ThreadId; readonly projectId: ProjectId; readonly prompt: string },
+): ScheduledTaskDraft {
+  return {
+    ...base,
+    title: roomScheduleTitle(room.prompt),
+    prompt: room.prompt,
+    projectId: room.projectId,
+    threadId: room.threadId,
+    threadMode: "continue",
+    workspace: "root",
   };
 }

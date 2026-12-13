@@ -1,13 +1,15 @@
 import { describe, expect, it } from "vite-plus/test";
-import { ThreadId, type BotsListResult } from "@t3tools/contracts";
+import { ProjectId, ThreadId, type BotsListResult } from "@t3tools/contracts";
 
 import {
   botCardSummary,
   botFormState,
   botsRouteProject,
   botsScreenState,
+  roomScheduleEditorDraft,
   roomSentSummary,
 } from "./botsScreenModel";
+import { createDraft } from "../settings/scheduledTaskDraft";
 
 const list: BotsListResult = {
   project: "/repos/web",
@@ -302,5 +304,25 @@ describe("the line after a room send whose post failed", () => {
     expect(roomSentSummary({ kind: "stop", bot: "docs", postFailed: true })).toBe(
       "Sent stop @docs to room, but its post didn't reach the room thread",
     );
+  });
+});
+
+describe("a scheduled message to the room", () => {
+  it("opens the new-task form bound to the room's thread, continuing it, in the project's checkout", () => {
+    const base = createDraft(ProjectId.make("project-other"), null);
+    const draft = roomScheduleEditorDraft(base, {
+      threadId: ThreadId.make("bot-room:7d88b54f"),
+      projectId: ProjectId.make("project-web"),
+      prompt: "@docs check the README",
+    });
+    expect(draft).toEqual({
+      ...base,
+      title: "Room: @docs check the README",
+      prompt: "@docs check the README",
+      projectId: ProjectId.make("project-web"),
+      threadId: ThreadId.make("bot-room:7d88b54f"),
+      threadMode: "continue",
+      workspace: "root",
+    });
   });
 });

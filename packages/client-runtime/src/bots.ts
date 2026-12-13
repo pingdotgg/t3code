@@ -360,3 +360,19 @@ export function botsCeilingSignature(
     .sort()
     .join("|");
 }
+
+const ROOM_SCHEDULE_TITLE_CHARS = 60;
+
+/** A scheduled message to a room starts from the only listening bot's mention, or every listening bot's. */
+export function defaultRoomPrompt(listening: ReadonlyArray<string>): string {
+  if (listening.length === 0) return "";
+  return listening.length === 1 ? `@${listening[0]} ` : "@all ";
+}
+
+/** A scheduled message to a room is named "Room:" and its message's first line, cut to 60 characters. */
+export function roomScheduleTitle(prompt: string): string {
+  const title = `Room: ${prompt.trim().split("\n")[0] ?? ""}`.trim();
+  return title.length > ROOM_SCHEDULE_TITLE_CHARS
+    ? `${title.slice(0, ROOM_SCHEDULE_TITLE_CHARS - 1)}…`
+    : title;
+}
