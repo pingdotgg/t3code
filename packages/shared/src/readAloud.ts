@@ -534,15 +534,22 @@ export function readAloudPosition(
   if (!block) return null;
   // A rendered formula or a named symbol is no text a renderer can search, so cues leave it out.
   const hidden = [...speech.formulas, ...speech.named];
+  const shownSource = (source: number) =>
+    !hidden.some((range) => source >= range.start && source < range.end);
   const shownAt = (index: number) => {
     const source = speech.sources[index] ?? ADDED;
-    return source !== ADDED && !hidden.some((range) => source >= range.start && source < range.end);
+    return source !== ADDED && shownSource(source);
   };
   const shown = (start: number, end: number) => {
     let result = "";
     for (let index = start; index < end; index++) if (shownAt(index)) result += speech.text[index];
     return result;
   };
+  // A word said for a formula or symbol, as "england," for a flag, shows only the punctuation after
+  // it; that punctuation is no cue for the word.
+  const saidFor = (start: number, end: number) =>
+    !/[\p{L}\p{N}]/u.test(shown(start, end)) &&
+    speech.sources.slice(start, end).some((source) => source !== ADDED && !shownSource(source));
   const cue = (start: number, end: number) => {
     const text = shown(start, end);
     return text
@@ -571,7 +578,7 @@ export function readAloudPosition(
     word: {
       start: Math.min(...wordSources),
       end: Math.max(...wordSources) + 1,
-      cue: cue(spokenStart, spokenEnd) ?? null,
+      cue: saidFor(spokenStart, spokenEnd) ? null : (cue(spokenStart, spokenEnd) ?? null),
     },
   };
 }

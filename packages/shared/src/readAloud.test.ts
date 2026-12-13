@@ -101,6 +101,9 @@ it("reads emoji by the names it is given, mapped back to the emoji", () => {
     start: markdown.indexOf(england),
     end: markdown.indexOf(england) + england.length,
   });
+  // "england." is said for the flag; the period after it is not the word to highlight.
+  const name = speech.text.indexOf("england.");
+  expect(readAloudPosition(speech, name, name + 8)?.word.cue).toBeNull();
   expect(readAloudText(markdown, true)).toBe(markdown);
 });
 
