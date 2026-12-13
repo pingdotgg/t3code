@@ -1097,9 +1097,9 @@ export function Composer(props: {
       return;
     }
     consumedPendingVoiceSend.current = pendingVoiceSend;
-    // oxlint-disable-next-line react/set-state-in-effect -- Consumes the committed voice send so it runs once.
     setPendingVoiceSend(null);
     if (pendingVoiceSend.key === composerKey && canSend) {
+      // oxlint-disable-next-line react/set-state-in-effect -- Sends the committed voice draft once the render has the transcript.
       sendPendingVoiceDraft(pendingVoiceSend.followUp);
     }
   }, [canSend, composerKey, pendingVoiceSend]);

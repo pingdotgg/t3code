@@ -687,7 +687,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       return;
     }
     consumedPendingVoiceSendRef.current = pendingVoiceSend;
-    // oxlint-disable-next-line react/set-state-in-effect -- Consumes the committed voice send so it runs once.
     setPendingVoiceSend(null);
     if (pendingVoiceSend.key === composerDraftKey && canSend) {
       sendPendingVoiceDraft(pendingVoiceSend.followUp);
