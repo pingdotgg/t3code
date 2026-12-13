@@ -54,7 +54,7 @@ export const listedOnItsOwn = (
 /**
  * The pin key for a thread joining a group, or undefined when the group is not pinned: no member
  * is, and not every member settled remembering its key. Null when no key fits before the next of
- * `pinnedKeys` or a listed member has none; the thread then lists below the group's others.
+ * `takenKeys` or a listed member has none; the thread then lists below the group's others.
  */
 export function joinedGroupPinKey(
   members: ReadonlyArray<
@@ -69,7 +69,7 @@ export function joinedGroupPinKey(
       | "settledOverride"
     >
   >,
-  pinnedKeys: ReadonlyArray<string | null | undefined>,
+  takenKeys: ReadonlyArray<string | null | undefined>,
 ): string | null | undefined {
   const listed = members.filter((member) => member.archivedAt === null && listedOnItsOwn(member));
   const pinned = listed.filter((member) => member.pinnedAt != null);
@@ -102,7 +102,7 @@ export function joinedGroupPinKey(
   }
   if (base === null) return null;
   let next: string | null = null;
-  for (const key of [...pinnedKeys, ...keyed.map((member) => member.pinOrderKey)]) {
+  for (const key of [...takenKeys, ...keyed.map((member) => member.pinOrderKey)]) {
     if (key != null && key > base && (next === null || key < next)) next = key;
   }
   return pinOrderKeyBetween(base, next);

@@ -4589,7 +4589,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const index = yield* projectionStore.listActiveShellIndex().pipe(mapDispatchError(command));
     return joinedGroupPinKey(
       members,
-      index.flatMap((entry) => (entry.pinnedAt == null ? [] : [entry.pinOrderKey])),
+      // Settled groups' remembered keys too, so restored groups keep their order.
+      index.map((entry) => entry.pinOrderKey),
     );
   });
 

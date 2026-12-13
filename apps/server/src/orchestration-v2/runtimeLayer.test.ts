@@ -3446,6 +3446,15 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           .pipe(Effect.flip),
         Orchestrator.OrchestratorDispatchError,
       );
+      // Another pinned group just below this one, settled too, keeps its place below it.
+      yield* orchestrator.dispatch({
+        ...create,
+        commandId: CommandId.make("pin-other-c"),
+        threadId: ThreadId.make("pin-other"),
+        group: { id: "other-pinned-group", name: "Review" },
+      });
+      yield* pin("pin-other", "n");
+      yield* settle("pin-other");
       yield* settle("pin-first");
       yield* settle("pin-joiner");
       // Settled threads list unpinned; a new thread brings the group back to its place.
@@ -3458,7 +3467,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       });
       const [restoredPinned, restoredKey] = yield* pinOf("pin-restored");
       assert.isTrue(restoredPinned);
-      assert.isTrue(restoredKey! > "m" && restoredKey! < joinedKey!, String(restoredKey));
+      assert.isTrue(restoredKey! > "m" && restoredKey! < "n", String(restoredKey));
       // Once the user unpins it, settling the group again does not bring the old place back.
       yield* unpin("pin-restored");
       yield* settle("pin-restored");
