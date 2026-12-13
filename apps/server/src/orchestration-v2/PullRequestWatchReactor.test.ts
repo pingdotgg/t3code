@@ -1189,4 +1189,82 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         );
       }),
   );
+
+  // regression: #54681 each rearm of an open PR restarted the eight-failure count, so a
+  // detail read that always fails woke the thread once per rearm, forever
+  it.effect("stops waking a thread whose rearmed watch keeps failing to read the PR", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const threadId = ThreadId.make("runtime-pull-request-watch-unreadable-rearm");
+      const projectId = ProjectId.make("pr-watch-unreadable-rearm-project");
+      yield* seedProject({
+        projectId,
+        title: "Watch unreadable",
+        workspaceRoot: "/workspace/watch-unreadable",
+        defaultModelSelection: null,
+        createdAt: "2026-10-01T00:00:00.000Z",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("pr-watch-unreadable-rearm-create"),
+        threadId,
+        projectId,
+        title: "Watch unreadable",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      const rearm = (round: number) =>
+        orchestrator.dispatch({
+          type: "thread.pull-request.watch",
+          commandId: CommandId.make(`pr-watch-unreadable-rearm-${round}`),
+          threadId,
+          host: "github.com",
+          repository: "pingdotgg/t3code",
+          number: 21,
+          watching: true,
+          link: { url: "https://github.com/pingdotgg/t3code/pull/21", source: "agent" },
+        });
+      const host = Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        layerWatchSource({
+          detail: () =>
+            Effect.fail(
+              new PullRequestOperationError({
+                operation: "detail",
+                detail: "Resource not accessible by integration: statusCheckRollup.contexts",
+              }),
+            ),
+        }),
+      );
+      const reactor = yield* PullRequestWatchReactor.makeFromSource.pipe(Effect.provide(host));
+      const recoveryWakes = Effect.map(
+        orchestrator.getThreadRecords(threadId, ["messages"]),
+        ({ messages }) =>
+          messages.filter((message) =>
+            (message.notification?.summary ?? "").includes("stopped watching"),
+          ).length,
+      );
+
+      // The agent follows each recovery message: the PR is still open, so it watches again.
+      for (let round = 0; round < 4; round++) {
+        yield* rearm(round);
+        for (let read = 0; read < 8; read++) {
+          yield* TestClock.adjust("2 minutes");
+          yield* reactor.sweep;
+          yield* worker.drain();
+        }
+        assert.isUndefined(
+          (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch,
+        );
+      }
+      assert.isBelow(yield* recoveryWakes, 4);
+    }),
+  );
 });
