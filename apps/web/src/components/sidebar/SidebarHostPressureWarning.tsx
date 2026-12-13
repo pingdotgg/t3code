@@ -101,15 +101,16 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
           </span>
         </SharedTooltipTrigger>
         <PopoverPopup side="top" align="end" padding="compact" width="md">
-          <Button
-            className="float-right ml-2"
-            variant="ghost-warning"
-            size="icon-tiny"
-            aria-label={gt`Dismiss notice`}
-            onClick={() => hide(canHideUntilClear ? "untilClear" : "hour")}
-          >
-            <XIcon />
-          </Button>
+          <div className="float-right ml-2 flex">
+            <Button
+              variant="ghost-warning"
+              size="icon-tiny"
+              aria-label={gt`Dismiss notice`}
+              onClick={() => hide(canHideUntilClear ? "untilClear" : "hour")}
+            >
+              <XIcon />
+            </Button>
+          </div>
           {only === null ? (
             <MachinesDetails strained={strained} />
           ) : (
@@ -132,33 +133,24 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
             </p>
             <div className="-mx-2 mt-1 flex flex-col">
               {canHideUntilClear ? (
-                <Button
-                  variant="ghost"
-                  size="compact"
-                  className="w-full justify-start"
-                  onClick={() => hide("untilClear")}
-                >
+                <Button variant="ghost" size="compact" onClick={() => hide("untilClear")}>
                   <CircleCheckIcon />
-                  <T>Until it clears</T>
+                  <span className="me-auto">
+                    <T>Until it clears</T>
+                  </span>
                 </Button>
               ) : null}
-              <Button
-                variant="ghost"
-                size="compact"
-                className="w-full justify-start"
-                onClick={() => hide("hour")}
-              >
+              <Button variant="ghost" size="compact" onClick={() => hide("hour")}>
                 <ClockIcon />
-                <T>For 1 hour</T>
+                <span className="me-auto">
+                  <T>For 1 hour</T>
+                </span>
               </Button>
-              <Button
-                variant="ghost"
-                size="compact"
-                className="w-full justify-start"
-                onClick={() => hide("tomorrow")}
-              >
+              <Button variant="ghost" size="compact" onClick={() => hide("tomorrow")}>
                 <CalendarClockIcon />
-                <T>Until tomorrow</T>
+                <span className="me-auto">
+                  <T>Until tomorrow</T>
+                </span>
               </Button>
             </div>
           </div>
@@ -317,9 +309,8 @@ function HostPressureAgentRow(props: {
       {threadRef === null ? (
         <span className="min-w-0 flex-1 truncate">{name}</span>
       ) : (
-        <span className="min-w-0 flex-1 truncate">
+        <span className="min-w-0 flex-1 truncate *:max-w-full">
           <InlineButton
-            className="max-w-full"
             onClick={() =>
               void navigate({
                 to: "/$environmentId/$threadId",
