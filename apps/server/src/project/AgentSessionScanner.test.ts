@@ -873,6 +873,84 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
       }),
     );
 
+    it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+      "imports a whitespace-ending worktree apart from its trimmed sibling",
+      () =>
+        Effect.gen(function* () {
+          const path = yield* Path.Path;
+          const nowMs = Date.parse("2026-08-24T12:00:00.000Z");
+          yield* TestClock.setTime(nowMs);
+          const claudeHomePath = yield* makeTempDir("t3code-claude-home-");
+          const codexHomePath = yield* makeTempDir("t3code-codex-home-");
+          const repo = yield* makeTempDir("t3code-workspace-repo-");
+          const worktree = path.join(repo, ".claude", "worktrees", "feature");
+          yield* Effect.sync(() => {
+            const git = (...args: string[]) =>
+              NodeChildProcess.execFileSync("git", ["-C", repo, ...args], { stdio: "ignore" });
+            git("init");
+            git(
+              "-c",
+              "user.name=Test",
+              "-c",
+              "user.email=test@example.com",
+              "-c",
+              "commit.gpgsign=false",
+              "commit",
+              "--allow-empty",
+              "-m",
+              "Initial commit",
+            );
+            git("worktree", "add", "-b", "feature", worktree);
+            git("worktree", "add", "-b", "feature-spaced", `${worktree} `);
+          });
+
+          for (const [index, [cwd, sessionId]] of [
+            [worktree, "in-worktree"],
+            [`${worktree} `, "in-spaced-worktree"],
+          ].entries()) {
+            yield* writeTranscript({
+              filePath: path.join(
+                claudeHomePath,
+                "projects",
+                `-slug-${index}`,
+                `${sessionId}.jsonl`,
+              ),
+              contents: `${JSON.stringify({
+                type: "user",
+                cwd,
+                sessionId,
+                message: { role: "user", content: "Fix the project" },
+              })}\n${JSON.stringify({
+                type: "assistant",
+                sessionId,
+                message: { role: "assistant", content: [{ type: "text", text: "Done" }] },
+              })}\n`,
+              mtimeMs: nowMs - (index + 1) * 60 * 60 * 1000,
+            });
+          }
+
+          const input = { claudeHomePath, codexHomePath };
+          const { candidates } = yield* runScan(input);
+          expect(candidates.map(({ path, threadCount }) => ({ path, threadCount }))).toEqual([
+            { path: repo, threadCount: 2 },
+          ]);
+          const outcomes = yield* runRecentThreadOutcomes({ ...input, workspaceRoot: repo });
+          expect(
+            outcomes.flatMap((outcome) =>
+              outcome._tag === "Importable"
+                ? [{ sessionId: outcome.thread.providerSessionId, worktree: outcome.worktree }]
+                : [],
+            ),
+          ).toEqual([
+            { sessionId: "in-worktree", worktree: { path: worktree, branch: "feature" } },
+            {
+              sessionId: "in-spaced-worktree",
+              worktree: { path: `${worktree} `, branch: "feature-spaced" },
+            },
+          ]);
+        }),
+    );
+
     it.effect("finds the cwd on a later line when the first records carry none", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
