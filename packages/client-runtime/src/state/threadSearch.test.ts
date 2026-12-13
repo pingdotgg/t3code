@@ -13,6 +13,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { searchThreadList } from "./threadList.ts";
 
 import {
+  claimThreadOpen,
   createThreadSearchResultsAtomFamily,
   filterSearchableThreads,
   groupProjectIdsByEnvironment,
@@ -307,6 +308,27 @@ it("reranks freely while nextShownOrder is unlocked, then locks on settlement", 
   const locked = nextShownOrder(unlocked, "rust", ["c0", ...slow, ...fast], 10, { locked: true });
   expect(locked.keys.slice(0, 10)).toEqual(unlocked.keys.slice(0, 10));
   expect(locked.keys[10]).toBe("c0");
+});
+
+it("keeps recent local opens while older search results fall back to server order", () => {
+  const thread = {
+    environmentId: envA,
+    id: ThreadId.make("first"),
+    title: "First",
+    branch: null,
+    createdAt: "2026-10-01T00:00:00.000Z",
+    updatedAt: "2026-10-01T00:00:00.000Z",
+    latestUserMessageAt: null,
+    latestUserAuthoredMessageAt: null,
+    opens: null,
+  };
+  claimThreadOpen(envA, thread.id, 1);
+  claimThreadOpen(envA, "second", 2);
+  for (let i = 3; i <= 1_024; i++) claimThreadOpen(envA, String(i), i);
+  claimThreadOpen(envA, thread.id, 1_025);
+  claimThreadOpen(envA, "latest", 1_026);
+  expect(threadSearchSubject(thread, null).opens?.openedAt).toBe(1_025);
+  expect(threadSearchSubject({ ...thread, id: ThreadId.make("second") }, null).opens).toBeNull();
 });
 
 it("marks untouched automated threads and settled/pinned flags in subjects", () => {

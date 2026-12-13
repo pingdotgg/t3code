@@ -16,6 +16,7 @@ import {
   deriveAvailableRevertTurnCounts,
   deriveThreadPendingBackgroundTasks,
   hasThreadStartCheckpoint,
+  reconcileMountedTerminalThreadIds,
   snapshotComposerSend,
   resolveProactiveSubagentsOfferRevision,
 } from "./ChatView.logic";
@@ -70,6 +71,18 @@ const environmentId = EnvironmentId.make("environment-local");
 const projectId = ProjectId.make("project-1");
 const threadId = ThreadId.make("thread-1");
 const now = "2026-03-29T00:00:00.000Z";
+
+it("keeps the active terminal drawer and only the two most recent hidden drawers mounted", () => {
+  const openThreadIds = ["oldest", "older", "recent", "latest"];
+  expect(
+    reconcileMountedTerminalThreadIds({
+      currentThreadIds: openThreadIds,
+      openThreadIds,
+      activeThreadId: "older",
+      activeThreadTerminalOpen: true,
+    }),
+  ).toEqual(["recent", "latest", "older"]);
+});
 
 function makeThread(overrides: Partial<Thread> = {}): Thread {
   return makeThreadFixture({

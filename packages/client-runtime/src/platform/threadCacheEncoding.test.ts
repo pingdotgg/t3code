@@ -23,6 +23,7 @@ import {
 import {
   decodeStoredThreadSnapshot,
   makeStoredThreadSnapshotEncoder,
+  makeThreadCacheWriteOrder,
 } from "./threadCacheEncoding.ts";
 
 const environmentId = EnvironmentId.make("environment-thread-cache");
@@ -90,6 +91,27 @@ const stored = (projection: OrchestrationV2ThreadProjection) => ({
   environmentId,
   threadId: v2ThreadId,
   snapshot: { snapshotSequence: 7, projection, historyCursor: null, hasMoreHistory: false },
+});
+
+it("drops old write tickets without reviving superseded, removed, or cleared saves", () => {
+  const order = makeThreadCacheWriteOrder();
+  const oldest = order.beginSave("env", "oldest");
+  const superseded = order.beginSave("env", "recent");
+  for (let i = 0; i < 4_094; i++) order.beginSave("env", String(i));
+  const recent = order.beginSave("env", "recent");
+  order.beginSave("env", "another");
+  const other = order.beginSave("env-other", "recent");
+  expect(oldest()).toBe(false);
+  expect(superseded()).toBe(false);
+  expect(recent()).toBe(true);
+  order.clearEnvironment("env");
+  expect(recent()).toBe(false);
+  const reopened = order.beginSave("env", "recent");
+  expect(recent()).toBe(false);
+  expect(reopened()).toBe(true);
+  expect(other()).toBe(true);
+  order.removeThread("env", "recent");
+  expect(reopened()).toBe(false);
 });
 
 describe("cooperative thread cache encoding", () => {

@@ -16,6 +16,8 @@ import {
   applyPreviewServerSnapshot,
   beginPreviewSessionClose,
   cancelPreviewSessionClose,
+  previewStateAtom,
+  previewThreadRefsAtom,
   readThreadPreviewState,
   reconcilePreviewServerSessions,
   resetPreviewStateForTests,
@@ -23,6 +25,7 @@ import {
   type ThreadPreviewState,
 } from "../../previewStateStore";
 import { useRightPanelStore } from "../../rightPanelStore";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
 import {
   applyDeviceSnapshot,
   dockFloatingPreviewInPanel,
@@ -344,6 +347,15 @@ describe("startAgentOpenedPreviews", () => {
       .byThreadKey[threadKeyToRead]?.surfaces.filter((surface) => surface.kind === "preview")
       .map((surface) => surface.id);
 
+  it("removes stale panel tabs on an empty first list and stops following the thread", () => {
+    using _following = following();
+    useRightPanelStore.getState().openBrowser(ref, "tab_stale");
+    expect(browserTabs()).toEqual(["browser:tab_stale"]);
+    reconcilePreviewServerSessions(ref, { sessions: [], serverEpoch, revision: 1 });
+    expect(browserTabs() ?? []).toEqual([]);
+    expect(appAtomRegistry.getNodes().get(previewStateAtom(threadKey))?.listeners.size).toBe(0);
+  });
+
   it("treats the first list as a baseline and floats tabs opened later", () => {
     using _following = following();
     reconcilePreviewServerSessions(ref, {
@@ -455,6 +467,8 @@ describe("startAgentOpenedPreviews", () => {
       revision: 3,
     });
     expect(floatingTabId()).toBeNull();
+    expect(appAtomRegistry.get(previewThreadRefsAtom).has(threadKey)).toBe(false);
+    expect(appAtomRegistry.getNodes().get(previewStateAtom(threadKey))?.listeners.size).toBe(0);
   });
 
   describe("a popup tab that closes itself", () => {

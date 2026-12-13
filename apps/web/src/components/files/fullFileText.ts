@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { DEFAULT_TOKENIZE_MAX_LENGTH } from "@pierre/diffs";
 import { createLegacyTextEncodingDetector } from "@t3tools/shared/filePreview";
 import { splitMarkdown, type SplitMarkdown } from "@t3tools/shared/markdownChunks";
 import * as Effect from "effect/Effect";
@@ -22,7 +23,7 @@ interface Downloaded {
   readonly cr: boolean;
 }
 
-export function countLineBreaks(text: string, prevCr = false): number {
+function countLineBreaks(text: string, prevCr = false): number {
   let lines = 0;
   for (let i = 0; i < text.length; i += 1) {
     const code = text.charCodeAt(i);
@@ -30,6 +31,19 @@ export function countLineBreaks(text: string, prevCr = false): number {
     prevCr = code === 13;
   }
   return lines;
+}
+
+// Pierre keeps every token of a highlighted file in memory: a 320k-line log took about 280 MB.
+export const HIGHLIGHT_MAX_LINES = DEFAULT_TOKENIZE_MAX_LENGTH;
+
+/** Estimates the whole file's lines from the preview, so highlighting is decided once. */
+export function estimatedLines(preview: string, sizeBytes: number): number {
+  const lines = 1 + countLineBreaks(preview);
+  return (lines / Math.max(1, new TextEncoder().encode(preview).length)) * sizeBytes;
+}
+
+export function shouldHighlightFile(estimate: number, _lines?: number): boolean {
+  return estimate <= HIGHLIGHT_MAX_LINES;
 }
 
 // Past either cap the main thread cannot hold or lay the text out.
