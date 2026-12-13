@@ -86,6 +86,7 @@ export function createThreadFeedGrouping() {
       const entry = feed[index];
       return entry?.type === "message" &&
         entry.message.role === "user" &&
+        !entry.answeredQuestion &&
         !isCompactionCommandFeedEntry(entry) &&
         entry.message.id !== options.workflowOpeningMessageId
         ? entry.message

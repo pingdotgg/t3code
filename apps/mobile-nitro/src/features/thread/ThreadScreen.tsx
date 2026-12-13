@@ -1283,7 +1283,9 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         : null,
     );
 
-    const toRow = (entry: ThreadFeedEntry): ListItem<Rows> => {
+    const toRow = (source: ThreadFeedEntry): ListItem<Rows> => {
+      const entry =
+        source.type === "message" && source.answeredQuestion ? source.answeredQuestion : source;
       const message = entry.type === "message" ? entry.message : null;
       const showAssistantMeta =
         message !== null &&

@@ -2879,6 +2879,7 @@ function timelineRowIsOwnUserMessage(
   return (
     row?.kind === "message" &&
     row.message.role === "user" &&
+    !row.message.answeredQuestion &&
     resolveUserMessagePresentation(row.message).attribution === null
   );
 }
