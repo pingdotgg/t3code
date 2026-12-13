@@ -479,7 +479,7 @@ function WelcomeSection({
   );
 }
 
-interface AgentTerminalSession {
+export interface AgentTerminalSession {
   readonly environmentId: EnvironmentId;
   readonly providerInstanceId: ServerProvider["instanceId"];
   readonly agent: string;
@@ -1409,7 +1409,7 @@ function AgentRow({
   );
 }
 
-function AgentInstallTerminal({
+export function AgentInstallTerminal({
   session,
   onCommandFinished,
   onClose,
