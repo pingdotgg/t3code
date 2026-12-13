@@ -173,7 +173,6 @@ import {
   delegatedTaskResultRun,
   delegatedTaskRuns,
   isRestartContinuationSource,
-  latestRestartContinuation,
   runOutcome,
 } from "./RestartBackgroundNote.ts";
 import {
@@ -19299,7 +19298,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               cause: `Run ${command.runId} no longer exists.`,
             });
           }
-          const run = latestRestartContinuation(projection.runs, source);
+          // Runs arrive in ordinal order. Only automatic retries carry the original
+          // task's stop forward, never a later send or a shared answer.
+          const ownedRuns = [source];
+          let run = source;
+          for (const next of projection.runs) {
+            if (
+              next.restartContinuationOfRunId === run.id ||
+              next.usageLimitContinuationOfRunId === run.id
+            ) {
+              ownedRuns.push(next);
+              run = next;
+            }
+          }
           const target = { ...command, runId: run.id };
           if (run.status === "queued") {
             const dispatch = yield* dispatchWithReceiptEffect({
@@ -19324,16 +19335,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             const queued = projection.runs.filter((other) => other.status === "queued");
             const owned = yield* loadProjectionForCommand(
               command,
-              ["runs", "messages", "subagents", "providerThreads"],
-              {
-                runIds: [source.id],
-                includeRestartContinuations: true,
-                messageIds: queued.map((other) => other.userMessageId),
-              },
+              ["messages", "subagents", "providerThreads"],
+              { messageIds: queued.map((other) => other.userMessageId) },
             );
-            const ownerRunIds = new Set(owned.runs.map((owner) => owner.id));
+            const ownerRunIds = new Set(ownedRuns.map((owner) => owner.id));
             const canStop = isActiveRun(run)
-              ? !owned.messages.some((message) => {
+              ? (run.id === source.id || queued.length === 0) &&
+                !owned.messages.some((message) => {
                   const from =
                     message.delegatedCompletion?.parentRunId ?? message.notification?.sourceRunId;
                   return (
@@ -19343,7 +19351,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 })
               : queued.length === 0 &&
                 !projection.runs.some(isActiveRun) &&
-                delegatedTaskAwaitsWork(owned.runs, owned);
+                delegatedTaskAwaitsWork(ownedRuns, owned);
             // An unrelated queued wake rules out holding the queue. The interrupt
             // still owns the nested tasks started by this run.
             if (canStop || isActiveRun(run)) {
@@ -19390,7 +19398,34 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               (yield* readContinuationStartRetry(command.threadId, run.id).pipe(
                 mapDispatchError(command),
               )) !== undefined;
-          if (!owesContinuation) return { run };
+          if (!owesContinuation) {
+            if (run.status === "failed") {
+              // Record the choice even if the recovery worker has only read its
+              // candidate. The failure still stands and the queue stays runnable.
+              const [retry] = yield* projectionStore
+                .getLimitRecoveryCandidates({
+                  threadId: command.threadId,
+                  now: yield* DateTime.now,
+                  autoResume: true,
+                  snooze: false,
+                  includePendingResumes: true,
+                })
+                .pipe(mapDispatchError(command));
+              if (retry?.latestRunId === run.id && retry.usageLimitResetAt != null) {
+                yield* dispatchWithReceiptEffect({
+                  type: "thread.metadata.update",
+                  commandId: command.commandId,
+                  threadId: command.threadId,
+                  limitRecovery: {
+                    runId: run.id,
+                    resetAt: retry.usageLimitResetAt,
+                    autoResume: false,
+                  },
+                });
+              }
+            }
+            return { run };
+          }
           if (run.rootNodeId === null || run.providerThreadId === null) {
             return yield* new OrchestratorDispatchError({
               commandId: command.commandId,

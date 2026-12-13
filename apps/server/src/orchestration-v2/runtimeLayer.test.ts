@@ -5128,6 +5128,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
     "resume",
     "archive",
     "stop",
+    "linked-stop",
     "manual-snooze",
     "auto-settle",
     "auto-settle-disabled",
@@ -5356,6 +5357,15 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           commandId: CommandId.make(`recovery:stop:${scenario}`),
           threadId,
         });
+      }
+      if (scenario === "linked-stop") {
+        const stopped = yield* orchestrator.interruptRunFollowingRestart({
+          type: "run.interrupt",
+          commandId: CommandId.make(`recovery:stop:${scenario}`),
+          threadId,
+          runId: run.id,
+        });
+        assert.equal(stopped.run.status, "failed");
       }
       const before = yield* orchestrator.getThreadProjection(threadId);
       yield* orchestrator.dispatch(resume!);
