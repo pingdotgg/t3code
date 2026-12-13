@@ -1,7 +1,11 @@
 import { useSyncExternalStore } from "react";
 import { type OrchestrationMessageContext, ReviewCommentContextRecord } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import { upgradeLegacyContextMessage } from "@t3tools/shared/composerContextLegacy";
+import {
+  findLegacyReviewBlocks,
+  type LegacyReviewBlock,
+  upgradeLegacyContextMessage,
+} from "@t3tools/shared/composerContextLegacy";
 import {
   collectComposerContextReferences,
   formatComposerContextReference,
@@ -78,7 +82,6 @@ export interface ReviewCommentSelection {
 const EMPTY_SELECTION: ReviewCommentSelection = { scope: null, target: null, pending: null };
 let selection = EMPTY_SELECTION;
 const listeners = new Set<() => void>();
-const REVIEW_COMMENT_BLOCK_PATTERN = /<review_comment\b([^>]*)>\s*([\s\S]*?)<\/review_comment>/g;
 const REVIEW_COMMENT_ATTRIBUTE_PATTERN = /([a-zA-Z][a-zA-Z0-9_-]*)="([^"]*)"/g;
 const REVIEW_COMMENT_FENCE_PATTERN = /(`{3,})([^\s`]*)[^\n]*\n([\s\S]*?)\n\1/g;
 
@@ -303,6 +306,20 @@ function parseReviewInlineComment(
   };
 }
 
+function parseReviewBlock(
+  value: string,
+  block: LegacyReviewBlock,
+  index: number,
+  resolve: MessageResolver,
+): ReviewInlineComment | null {
+  return parseReviewInlineComment(
+    value.slice(block.start + "<review_comment".length, block.bodyStart - 1),
+    value.slice(block.bodyStart, block.bodyEnd),
+    index,
+    resolve,
+  );
+}
+
 const isReviewCommentContextRecord = Schema.is(ReviewCommentContextRecord);
 
 /** Builds a bounded context record directly, so markup in the note cannot end a block or fence. */
@@ -322,24 +339,9 @@ export function parseReviewInlineComments(
   const masked = replaceComposerContextReferences(value, (reference) =>
     " ".repeat(reference.source.length),
   );
-  for (const [index, match] of Array.from(
-    masked.matchAll(REVIEW_COMMENT_BLOCK_PATTERN),
-  ).entries()) {
-    const matchIndex = match.index;
-    const raw = value.slice(matchIndex, matchIndex + match[0].length);
-    const attributeStart = "<review_comment".length;
-    const attributeEnd = attributeStart + (match[1]?.length ?? 0);
-    const comment = parseReviewInlineComment(
-      raw.slice(attributeStart, attributeEnd),
-      raw.slice(attributeEnd + 1, -"</review_comment>".length),
-      index,
-      resolve,
-    );
-    if (!comment) {
-      continue;
-    }
-
-    comments.push(comment);
+  for (const [index, block] of findLegacyReviewBlocks(masked).entries()) {
+    const comment = parseReviewBlock(value, block, index, resolve);
+    if (comment) comments.push(comment);
   }
   const referencedIds = new Set(
     collectComposerContextReferences(value)
@@ -414,8 +416,8 @@ export function parseReviewCommentMessageSegments(
   const masked = replaceComposerContextReferences(value, (reference) =>
     " ".repeat(reference.source.length),
   );
-  for (const match of masked.matchAll(REVIEW_COMMENT_BLOCK_PATTERN)) {
-    const matchIndex = match.index;
+  for (const block of findLegacyReviewBlocks(masked)) {
+    const matchIndex = block.start;
     const beforeText = value.slice(cursor, matchIndex);
     if (beforeText.length > 0) {
       segments.push({
@@ -425,15 +427,7 @@ export function parseReviewCommentMessageSegments(
       });
     }
 
-    const raw = value.slice(matchIndex, matchIndex + match[0].length);
-    const attributeStart = "<review_comment".length;
-    const attributeEnd = attributeStart + (match[1]?.length ?? 0);
-    const comment = parseReviewInlineComment(
-      raw.slice(attributeStart, attributeEnd),
-      raw.slice(attributeEnd + 1, -"</review_comment>".length),
-      parsedCommentIndex,
-      resolve,
-    );
+    const comment = parseReviewBlock(value, block, parsedCommentIndex, resolve);
     if (comment) {
       segments.push({ kind: "review-comment", comment });
       parsedCommentIndex += 1;
@@ -441,11 +435,11 @@ export function parseReviewCommentMessageSegments(
       segments.push({
         kind: "text",
         id: `review-comment-invalid:${matchIndex}`,
-        text: value.slice(matchIndex, matchIndex + match[0].length),
+        text: value.slice(matchIndex, block.end),
       });
     }
 
-    cursor = matchIndex + match[0].length;
+    cursor = block.end;
   }
 
   const rest = value.slice(cursor);

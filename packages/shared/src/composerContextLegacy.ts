@@ -269,14 +269,20 @@ function stripTrailing(
   return { text: text.slice(0, match.index).replace(/\n+$/, ""), match };
 }
 
-/** Review source can contain literal closing tags inside its dynamically sized code fence. */
-function replaceReviewBlocks(
-  text: string,
-  replace: (whole: string, attributes: string, body: string) => string,
-): string {
-  const parts: string[] = [];
+export interface LegacyReviewBlock {
+  readonly start: number;
+  readonly bodyStart: number;
+  readonly bodyEnd: number;
+  readonly end: number;
+}
+
+/**
+ * Legacy `<review_comment>` blocks whose opening tag is valid, in order. Review source can contain
+ * literal closing tags inside its dynamically sized code fence.
+ */
+export function findLegacyReviewBlocks(text: string): LegacyReviewBlock[] {
+  const blocks: LegacyReviewBlock[] = [];
   const openings = new RegExp(REVIEW_OR_CONTEXT_BLOCK);
-  let consumed = 0;
   for (let opening = openings.exec(text); opening; opening = openings.exec(text)) {
     // Other context blocks own their payload, including any review-shaped source text.
     if (opening[2]) continue;
@@ -291,20 +297,37 @@ function replaceReviewBlocks(
         if (fenceLength === 0) fenceLength = boundary[1].length;
         else if (boundary[1].length >= fenceLength && !boundary[2]?.trim()) fenceLength = 0;
       } else if (fenceLength === 0) {
-        parts.push(text.slice(consumed, opening.index));
-        consumed = boundaries.lastIndex;
-        parts.push(
-          replace(
-            text.slice(opening.index, consumed),
-            opening[1]!,
-            text.slice(bodyStart, boundary.index),
-          ),
-        );
-        openings.lastIndex = consumed;
+        blocks.push({
+          start: opening.index,
+          bodyStart,
+          bodyEnd: boundary.index,
+          end: boundaries.lastIndex,
+        });
+        openings.lastIndex = boundaries.lastIndex;
         break;
       }
     }
-    if (consumed < bodyStart) break;
+    if (openings.lastIndex <= bodyStart) break;
+  }
+  return blocks;
+}
+
+function replaceReviewBlocks(
+  text: string,
+  replace: (whole: string, attributes: string, body: string) => string,
+): string {
+  const parts: string[] = [];
+  let consumed = 0;
+  for (const block of findLegacyReviewBlocks(text)) {
+    parts.push(
+      text.slice(consumed, block.start),
+      replace(
+        text.slice(block.start, block.end),
+        text.slice(block.start + "<review_comment".length, block.bodyStart - 1),
+        text.slice(block.bodyStart, block.bodyEnd),
+      ),
+    );
+    consumed = block.end;
   }
   parts.push(text.slice(consumed));
   return parts.join("");
