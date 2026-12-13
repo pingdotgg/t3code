@@ -10,14 +10,15 @@ import type * as EffectAcpClient from "effect-acp/client";
 import * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
-import { ACP_PROTOCOL } from "./server/adapter.ts";
+import { ACP_PROTOCOL, type AcpAdapterV2RuntimeInput } from "./server/adapter.ts";
 import type {
+  AcpProcessGroupTerminationError,
   AcpSessionActivationOptions,
   AcpSessionRuntime,
   AcpSessionRuntimeEvent,
   AcpSessionRuntimeStartResult,
 } from "./server/AcpSessionRuntime.ts";
-import type { AcpSessionModeState } from "./server/runtimeModel.ts";
+import { parseSessionModeState, type AcpSessionModeState } from "./server/runtimeModel.ts";
 
 export interface RecordedAcpConfigWrite {
   readonly configId: string;
@@ -29,6 +30,7 @@ export interface FakeAcpRuntimeOptions {
   readonly initializeResult?: EffectAcpSchema.InitializeResponse;
   readonly configOptions?: ReadonlyArray<EffectAcpSchema.SessionConfigOption>;
   readonly modes?: AcpSessionModeState;
+  readonly models?: EffectAcpSchema.SessionModelState;
   readonly modelConfigId?: string;
   readonly acceptsHttpMcpServers?: boolean;
   /** When true, custom `onPrompt` handlers must resolve `promptOptions.dispatched` themselves. */
@@ -90,6 +92,10 @@ export interface FakeAcpRuntimeOptions {
     configId: string,
     value: string | boolean,
     controller: FakeAcpRuntimeController,
+    setOptions?: {
+      readonly allowUnlistedValue?: boolean;
+      readonly resendCurrentValue?: boolean;
+    },
   ) => Effect.Effect<EffectAcpSchema.SetSessionConfigOptionResponse, EffectAcpErrors.AcpError>;
   readonly onRequest?: (
     method: string,
@@ -101,13 +107,40 @@ export interface FakeAcpRuntimeOptions {
     payload: unknown,
     controller: FakeAcpRuntimeController,
   ) => Effect.Effect<void, EffectAcpErrors.AcpError>;
+  readonly onCloseSession?: (
+    sessionId: string | undefined,
+    controller: FakeAcpRuntimeController,
+  ) => Effect.Effect<EffectAcpSchema.CloseSessionResponse, EffectAcpErrors.AcpError>;
+  readonly onListSessions?: (
+    cursor: string | undefined,
+    controller: FakeAcpRuntimeController,
+  ) => Effect.Effect<EffectAcpSchema.ListSessionsResponse, EffectAcpErrors.AcpError>;
+  readonly onListProviders?: (
+    controller: FakeAcpRuntimeController,
+  ) => Effect.Effect<EffectAcpSchema.ListProvidersResponse, EffectAcpErrors.AcpError>;
+  readonly onSetProvider?: (
+    provider: EffectAcpSchema.SetProviderRequest,
+    controller: FakeAcpRuntimeController,
+  ) => Effect.Effect<EffectAcpSchema.SetProviderResponse, EffectAcpErrors.AcpError>;
+  readonly terminateProcessGroup?: Effect.Effect<void, AcpProcessGroupTerminationError>;
 }
 
 export interface FakeAcpRuntimeController {
   readonly sessionId: string;
+  readonly attachedInput: () => FakeAcpRuntimeAttachment;
   readonly emit: (event: AcpSessionRuntimeEvent) => Effect.Effect<void>;
   readonly emitSessionUpdate: (
     update: EffectAcpSchema.SessionUpdate,
+    targetSessionId?: string,
+    meta?: EffectAcpSchema.SessionNotification["_meta"],
+  ) => Effect.Effect<void, EffectAcpErrors.AcpError>;
+  readonly emitAvailableCommands: (
+    commands: ReadonlyArray<EffectAcpSchema.AvailableCommand>,
+    targetSessionId?: string,
+  ) => Effect.Effect<void, EffectAcpErrors.AcpError>;
+  readonly emitUndecodableNotification: (
+    method: string,
+    payload: unknown,
   ) => Effect.Effect<void, EffectAcpErrors.AcpError>;
   readonly emitText: (
     text: string,
@@ -117,12 +150,32 @@ export interface FakeAcpRuntimeController {
     configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption>,
   ) => Effect.Effect<void>;
   readonly terminate: (error: EffectAcpErrors.AcpError) => Effect.Effect<void>;
+  /** Ends in-flight prompts when the runtime's scope closes without firing `onTermination`. */
+  readonly close: () => Effect.Effect<void>;
   readonly requestPermission: (
     request: EffectAcpSchema.RequestPermissionRequest,
   ) => Effect.Effect<EffectAcpSchema.RequestPermissionResponse, EffectAcpErrors.AcpError>;
   readonly requestElicitation: (
     request: EffectAcpSchema.CreateElicitationRequest,
   ) => Effect.Effect<EffectAcpSchema.CreateElicitationResponse, EffectAcpErrors.AcpError>;
+  readonly readTextFile: (
+    request: EffectAcpSchema.ReadTextFileRequest,
+  ) => Effect.Effect<EffectAcpSchema.ReadTextFileResponse, EffectAcpErrors.AcpError>;
+  readonly createTerminal: (
+    request: EffectAcpSchema.CreateTerminalRequest,
+  ) => Effect.Effect<EffectAcpSchema.CreateTerminalResponse, EffectAcpErrors.AcpError>;
+  readonly terminalOutput: (
+    request: EffectAcpSchema.TerminalOutputRequest,
+  ) => Effect.Effect<EffectAcpSchema.TerminalOutputResponse, EffectAcpErrors.AcpError>;
+  readonly terminalWaitForExit: (
+    request: EffectAcpSchema.WaitForTerminalExitRequest,
+  ) => Effect.Effect<EffectAcpSchema.WaitForTerminalExitResponse, EffectAcpErrors.AcpError>;
+  readonly mcpConnect: (
+    request: EffectAcpSchema.ConnectMcpRequest,
+  ) => Effect.Effect<EffectAcpSchema.ConnectMcpResponse, EffectAcpErrors.AcpError>;
+  readonly mcpMessage: (
+    request: EffectAcpSchema.MessageMcpRequest,
+  ) => Effect.Effect<EffectAcpSchema.MessageMcpResponse, EffectAcpErrors.AcpError>;
   readonly emitExtNotification: (
     method: string,
     params: unknown,
@@ -139,7 +192,7 @@ export interface FakeAcpRuntimeController {
   }>;
 }
 
-const defaultAcpInitializeResult = (
+export const defaultAcpInitializeResult = (
   overrides: Partial<EffectAcpSchema.InitializeResponse> = {},
 ): EffectAcpSchema.InitializeResponse => ({
   protocolVersion: 1,
@@ -156,18 +209,16 @@ function promptTextOf(payload: Omit<EffectAcpSchema.PromptRequest, "sessionId">)
   return payload.prompt.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("\n");
 }
 
-export interface FakeAcpRuntimeAttachment {
-  readonly onOutgoingResponse?: ((requestId: string) => Effect.Effect<void>) | undefined;
-  readonly onOutgoingResponseFailure?:
-    | ((requestId: string, error: EffectAcpErrors.AcpError) => Effect.Effect<void>)
-    | undefined;
+export interface FakeAcpRuntimeAttachment extends Partial<AcpAdapterV2RuntimeInput> {
+  readonly additionalDirectories?: ReadonlyArray<string> | undefined;
+  readonly resumeMethod?: "load" | "resume" | undefined;
 }
 
 /**
  * Creates a fast, in-process, `TestClock`-friendly `AcpSessionRuntime` fake + controller
  * for testing any ACP-based adapter without spawning subprocesses.
  */
-const makeFakeAcpRuntime = Effect.fn("AcpTesting.makeFakeAcpRuntime")(function* (
+export const makeFakeAcpRuntime = Effect.fn("AcpTesting.makeFakeAcpRuntime")(function* (
   options: FakeAcpRuntimeOptions = {},
 ): Effect.fn.Return<{
   readonly runtime: AcpSessionRuntime["Service"];
@@ -178,10 +229,16 @@ const makeFakeAcpRuntime = Effect.fn("AcpTesting.makeFakeAcpRuntime")(function* 
   const initializeResult = options.initializeResult ?? defaultAcpInitializeResult();
   const eventsQueue = yield* Queue.unbounded<AcpSessionRuntimeEvent>();
   const terminated = yield* Deferred.make<never, EffectAcpErrors.AcpError>();
+  let activePromptCancelled: Deferred.Deferred<EffectAcpSchema.PromptResponse> | undefined;
   const configOptionsRef = yield* SubscriptionRef.make<
     ReadonlyArray<EffectAcpSchema.SessionConfigOption>
   >(options.configOptions ?? []);
-  const modeStateRef = yield* Ref.make<AcpSessionModeState | undefined>(options.modes);
+  const modeStateRef = yield* Ref.make<AcpSessionModeState | undefined>(
+    options.modes ??
+      (options.configOptions === undefined
+        ? undefined
+        : parseSessionModeState({ configOptions: options.configOptions })),
+  );
 
   const prompts: Array<Omit<EffectAcpSchema.PromptRequest, "sessionId">> = [];
   const configWrites: Array<RecordedAcpConfigWrite> = [];
@@ -200,6 +257,24 @@ const makeFakeAcpRuntime = Effect.fn("AcpTesting.makeFakeAcpRuntime")(function* 
     | undefined;
   let elicitationHandler:
     | Parameters<EffectAcpClient.AcpClient["Service"]["handleElicitation"]>[0]
+    | undefined;
+  let readTextFileHandler:
+    | Parameters<EffectAcpClient.AcpClient["Service"]["handleReadTextFile"]>[0]
+    | undefined;
+  let createTerminalHandler:
+    | Parameters<EffectAcpClient.AcpClient["Service"]["handleCreateTerminal"]>[0]
+    | undefined;
+  let terminalOutputHandler:
+    | Parameters<EffectAcpClient.AcpClient["Service"]["handleTerminalOutput"]>[0]
+    | undefined;
+  let terminalWaitForExitHandler:
+    | Parameters<EffectAcpClient.AcpClient["Service"]["handleTerminalWaitForExit"]>[0]
+    | undefined;
+  let mcpConnectHandler:
+    | Parameters<EffectAcpClient.AcpClient["Service"]["handleMcpConnect"]>[0]
+    | undefined;
+  let mcpMessageHandler:
+    | Parameters<EffectAcpClient.AcpClient["Service"]["handleMcpMessage"]>[0]
     | undefined;
   let attachment: FakeAcpRuntimeAttachment = {};
   const extNotificationHandlers = new Map<
@@ -225,6 +300,7 @@ const makeFakeAcpRuntime = Effect.fn("AcpTesting.makeFakeAcpRuntime")(function* 
         sessionId: id,
         ...(configOptions.length > 0 ? { configOptions } : {}),
         ...(modes === undefined ? {} : { modes }),
+        ...(options.models === undefined ? {} : { models: options.models }),
       },
       modelConfigId:
         options.modelConfigId ?? configOptions.find((option) => option.category === "model")?.id,
@@ -245,18 +321,96 @@ const makeFakeAcpRuntime = Effect.fn("AcpTesting.makeFakeAcpRuntime")(function* 
       ),
     );
 
+  const invokeClientHandler = <Req, Res>(
+    name: string,
+    method: string,
+    handler:
+      | ((
+          request: Req,
+          context: { readonly method: string; readonly requestId: string },
+        ) => Effect.Effect<Res, EffectAcpErrors.AcpError>)
+      | undefined,
+    request: Req,
+  ): Effect.Effect<Res, EffectAcpErrors.AcpError> =>
+    Effect.suspend(() => {
+      if (handler === undefined) {
+        return Effect.die(`FakeAcpRuntime: adapter did not register ${name}`);
+      }
+      const requestId = `fake-req-${++nextRpcRequestId}`;
+      return handler(request, { method, requestId }).pipe(
+        Effect.tap(() => attachment.onOutgoingResponse?.(requestId) ?? Effect.void),
+      );
+    });
+
   const controller: FakeAcpRuntimeController = {
     get sessionId() {
       return activeSessionId;
     },
-    emit: (event) => Queue.offer(eventsQueue, event).pipe(Effect.asVoid),
+    attachedInput: () => attachment,
+    emit: (event) =>
+      (event._tag === "SessionSetupAdopted" && event.result.sessionSetupResult.configOptions != null
+        ? SubscriptionRef.set(configOptionsRef, event.result.sessionSetupResult.configOptions)
+        : Effect.void
+      ).pipe(Effect.andThen(Queue.offer(eventsQueue, event)), Effect.asVoid),
     emitSessionUpdate: Effect.fn("AcpTesting.emitSessionUpdate")(function* (
       update: EffectAcpSchema.SessionUpdate,
+      targetSessionId?: string,
+      meta?: EffectAcpSchema.SessionNotification["_meta"],
     ) {
+      if (update.sessionUpdate === "config_option_update") {
+        yield* SubscriptionRef.set(configOptionsRef, update.configOptions);
+        yield* Ref.update(
+          modeStateRef,
+          (current) => parseSessionModeState({ configOptions: update.configOptions }) ?? current,
+        );
+        yield* Queue.offer(eventsQueue, {
+          _tag: "ConfigOptionsUpdated",
+          configOptions: update.configOptions,
+          rawPayload: update,
+        });
+      } else if (update.sessionUpdate === "current_mode_update") {
+        yield* Ref.update(modeStateRef, (current) =>
+          current === undefined ? undefined : { ...current, currentModeId: update.currentModeId },
+        );
+        const currentConfig = yield* SubscriptionRef.get(configOptionsRef);
+        const nextConfig = currentConfig.map((option) =>
+          option.category === "mode" &&
+          option.type === "select" &&
+          option.currentValue !== update.currentModeId
+            ? { ...option, currentValue: update.currentModeId }
+            : option,
+        );
+        if (nextConfig.some((opt, idx) => opt !== currentConfig[idx])) {
+          yield* SubscriptionRef.set(configOptionsRef, nextConfig);
+        }
+        yield* Queue.offer(eventsQueue, {
+          _tag: "ModeChanged",
+          modeId: update.currentModeId,
+        });
+      } else if (update.sessionUpdate === "available_commands_update") {
+        yield* Queue.offer(eventsQueue, {
+          _tag: "AvailableCommandsUpdated",
+          availableCommands: update.availableCommands,
+          rawPayload: update,
+        });
+      }
       if (sessionUpdateHandler !== undefined) {
-        yield* sessionUpdateHandler({ sessionId: activeSessionId, update });
+        yield* sessionUpdateHandler({
+          sessionId: targetSessionId ?? activeSessionId,
+          update,
+          ...(meta === undefined ? {} : { _meta: meta }),
+        });
       }
     }),
+    emitAvailableCommands: (commands, targetSessionId) =>
+      controller.emitSessionUpdate(
+        { sessionUpdate: "available_commands_update", availableCommands: [...commands] },
+        targetSessionId,
+      ),
+    emitUndecodableNotification: (method, payload) =>
+      attachment.onUndecodableNotification
+        ? attachment.onUndecodableNotification(method, payload)
+        : Effect.void,
     emitText: Effect.fn("AcpTesting.emitText")(function* (text: string, itemId?: string) {
       const resolvedId = itemId ?? `fake-acp-item-${++itemCounter}`;
       yield* controller.emitSessionUpdate({
@@ -285,43 +439,48 @@ const makeFakeAcpRuntime = Effect.fn("AcpTesting.makeFakeAcpRuntime")(function* 
       ),
     terminate: (error) =>
       Queue.offer(eventsQueue, { _tag: "ConnectionTerminated", error }).pipe(
+        Effect.andThen(attachment.onTermination ? attachment.onTermination(error) : Effect.void),
         Effect.andThen(Deferred.fail(terminated, error)),
         Effect.asVoid,
       ),
-    requestPermission: Effect.fn("AcpTesting.requestPermission")(function* (
-      request: EffectAcpSchema.RequestPermissionRequest,
-    ) {
-      if (permissionHandler === undefined) {
-        return yield* Effect.die(
-          "FakeAcpRuntime: adapter did not register handleRequestPermission",
-        );
-      }
-      const requestId = `fake-perm-${++nextRpcRequestId}`;
-      const response = yield* permissionHandler(request, {
-        method: "session/request_permission",
-        requestId,
-      });
-      if (attachment.onOutgoingResponse !== undefined) {
-        yield* attachment.onOutgoingResponse(requestId);
-      }
-      return response;
-    }),
-    requestElicitation: Effect.fn("AcpTesting.requestElicitation")(function* (
-      request: EffectAcpSchema.CreateElicitationRequest,
-    ) {
-      if (elicitationHandler === undefined) {
-        return yield* Effect.die("FakeAcpRuntime: adapter did not register handleElicitation");
-      }
-      const requestId = `fake-elicit-${++nextRpcRequestId}`;
-      const response = yield* elicitationHandler(request, {
-        method: "elicitation/create",
-        requestId,
-      });
-      if (attachment.onOutgoingResponse !== undefined) {
-        yield* attachment.onOutgoingResponse(requestId);
-      }
-      return response;
-    }),
+    close: () =>
+      Deferred.fail(terminated, acpTransportError("Fake ACP runtime closed")).pipe(Effect.asVoid),
+    requestPermission: (request) =>
+      invokeClientHandler(
+        "handleRequestPermission",
+        "session/request_permission",
+        permissionHandler,
+        request,
+      ),
+    requestElicitation: (request) =>
+      invokeClientHandler("handleElicitation", "elicitation/create", elicitationHandler, request),
+    readTextFile: (request) =>
+      invokeClientHandler("handleReadTextFile", "fs/read_text_file", readTextFileHandler, request),
+    createTerminal: (request) =>
+      invokeClientHandler(
+        "handleCreateTerminal",
+        "terminal/create",
+        createTerminalHandler,
+        request,
+      ),
+    terminalOutput: (request) =>
+      invokeClientHandler(
+        "handleTerminalOutput",
+        "terminal/output",
+        terminalOutputHandler,
+        request,
+      ),
+    terminalWaitForExit: (request) =>
+      invokeClientHandler(
+        "handleTerminalWaitForExit",
+        "terminal/wait_for_exit",
+        terminalWaitForExitHandler,
+        request,
+      ),
+    mcpConnect: (request) =>
+      invokeClientHandler("handleMcpConnect", "mcp/connect", mcpConnectHandler, request),
+    mcpMessage: (request) =>
+      invokeClientHandler("handleMcpMessage", "mcp/message", mcpMessageHandler, request),
     emitExtNotification: (method, params) => {
       const exact = extNotificationHandlers.get(method);
       if (exact !== undefined) return exact(params);
@@ -339,8 +498,6 @@ const makeFakeAcpRuntime = Effect.fn("AcpTesting.makeFakeAcpRuntime")(function* 
     notifications: () => notifications.slice(),
   };
 
-  const noopRegister = () => Effect.void;
-
   const runtime: AcpSessionRuntime["Service"] = {
     handleRequestPermission: (handler) =>
       Effect.sync(() => {
@@ -350,32 +507,34 @@ const makeFakeAcpRuntime = Effect.fn("AcpTesting.makeFakeAcpRuntime")(function* 
       Effect.sync(() => {
         elicitationHandler = handler;
       }),
-    handleMcpConnect: noopRegister,
-    handleMcpMessage: noopRegister,
-    handleMcpDisconnect: noopRegister,
-    handleMcpNotification: noopRegister,
-    handleReadTextFile: noopRegister,
-    handleWriteTextFile: noopRegister,
-    handleCreateTerminal: noopRegister,
-    handleTerminalOutput: noopRegister,
-    handleTerminalWaitForExit: noopRegister,
-    handleTerminalKill: noopRegister,
-    handleTerminalRelease: noopRegister,
-    handleSessionUpdate: (handler) =>
+    handleMcpConnect: (handler) =>
       Effect.sync(() => {
-        sessionUpdateHandler = handler;
+        mcpConnectHandler = handler;
       }),
-    handleElicitationComplete: noopRegister,
-    handleUnknownExtRequest: noopRegister,
+    handleMcpMessage: (handler) =>
+      Effect.sync(() => {
+        mcpMessageHandler = handler;
+      }),
+    handleMcpDisconnect: () => Effect.void,
+    handleMcpNotification: () => Effect.void,
+    handleReadTextFile: (handler) => Effect.sync(() => void (readTextFileHandler = handler)),
+    handleWriteTextFile: () => Effect.void,
+    handleCreateTerminal: (handler) => Effect.sync(() => void (createTerminalHandler = handler)),
+    handleTerminalOutput: (handler) => Effect.sync(() => void (terminalOutputHandler = handler)),
+    handleTerminalWaitForExit: (handler) =>
+      Effect.sync(() => void (terminalWaitForExitHandler = handler)),
+    handleTerminalKill: () => Effect.void,
+    handleTerminalRelease: () => Effect.void,
+    handleSessionUpdate: (handler) => Effect.sync(() => void (sessionUpdateHandler = handler)),
+    handleElicitationComplete: () => Effect.void,
+    handleUnknownExtRequest: () => Effect.void,
     handleUnknownExtNotification: (handler) =>
-      Effect.sync(() => {
-        unknownExtNotificationHandler = handler;
-      }),
-    handleExtRequest: noopRegister,
+      Effect.sync(() => void (unknownExtNotificationHandler = handler)),
+    handleExtRequest: () => Effect.void,
     handleExtNotification: (method, _schema, handler) =>
-      Effect.sync(() => {
-        extNotificationHandlers.set(method, (params) => handler(params as never));
-      }),
+      Effect.sync(
+        () => void extNotificationHandlers.set(method, (params) => handler(params as never)),
+      ),
     initialize: () =>
       options.onInitialize ? options.onInitialize() : Effect.succeed(initializeResult),
     start: () =>
@@ -413,13 +572,25 @@ const makeFakeAcpRuntime = Effect.fn("AcpTesting.makeFakeAcpRuntime")(function* 
           ? options.onForkSession(targetSessionId, activation, meta, controller)
           : makeStartResult(`${targetSessionId}-fork`),
       ),
-    listSessions: () => Effect.succeed({ sessions: [] }),
-    closeSession: () => Effect.succeed({}),
+    listSessions: (cursor) =>
+      options.onListSessions
+        ? options.onListSessions(cursor, controller)
+        : Effect.succeed({ sessions: [] }),
+    closeSession: (targetSessionId) =>
+      options.onCloseSession
+        ? options.onCloseSession(targetSessionId, controller)
+        : Effect.succeed({}),
     deleteSession: () => Effect.succeed({}),
-    listProviders: Effect.succeed({ providers: [] }),
-    setProvider: () => Effect.succeed({}),
+    listProviders: options.onListProviders
+      ? Effect.suspend(() => options.onListProviders!(controller))
+      : Effect.succeed({ providers: [] }),
+    setProvider: (provider) =>
+      options.onSetProvider ? options.onSetProvider(provider, controller) : Effect.succeed({}),
     disableProvider: () => Effect.succeed({}),
     logout: Effect.succeed({}),
+    ...(options.terminateProcessGroup === undefined
+      ? {}
+      : { terminateProcessGroup: options.terminateProcessGroup }),
     prompt: Effect.fn("AcpTesting.prompt")(function* (
       payload: Omit<EffectAcpSchema.PromptRequest, "sessionId">,
       promptOptions?: {
@@ -431,26 +602,64 @@ const makeFakeAcpRuntime = Effect.fn("AcpTesting.makeFakeAcpRuntime")(function* 
       if (options.manualDispatch !== true && promptOptions?.dispatched !== undefined) {
         yield* Deferred.succeed(promptOptions.dispatched, undefined);
       }
+      const promptCancelled = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
+      activePromptCancelled = promptCancelled;
       const runPrompt =
         options.onPrompt !== undefined
           ? options.onPrompt(payload, promptOptions, controller)
           : controller
               .emitText(`Reply to: ${promptTextOf(payload)}`)
               .pipe(Effect.as({ stopReason: "end_turn" as const }));
-      return yield* Effect.raceFirst(runPrompt, Deferred.await(terminated));
+      return yield* Effect.raceFirst(
+        Effect.raceFirst(runPrompt, Deferred.await(promptCancelled)),
+        Deferred.await(terminated),
+      ).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            if (activePromptCancelled === promptCancelled) activePromptCancelled = undefined;
+          }),
+        ),
+      );
     }),
     cancel: Effect.suspend(() => {
       cancelCount += 1;
-      return options.onCancel ? options.onCancel(controller) : Effect.void;
+      if (options.onCancel) return options.onCancel(controller);
+      return activePromptCancelled === undefined
+        ? Effect.void
+        : Deferred.succeed(activePromptCancelled, { stopReason: "cancelled" as const }).pipe(
+            Effect.asVoid,
+          );
     }),
-    setMode: (modeId) =>
-      Effect.suspend(() => {
+    setMode: Effect.fn("AcpTesting.setMode")(function* (modeId: string) {
+      if (options.onSetMode) {
         modeWrites.push(modeId);
-        if (options.onSetMode) return options.onSetMode(modeId, controller);
-        return Ref.update(modeStateRef, (current) =>
+        const result = yield* options.onSetMode(modeId, controller);
+        yield* Ref.update(modeStateRef, (current) =>
           current === undefined ? undefined : { ...current, currentModeId: modeId },
-        ).pipe(Effect.as({}));
-      }),
+        );
+        return result;
+      }
+      const modeState = yield* Ref.get(modeStateRef);
+      if (modeState?.currentModeId === modeId) return {};
+      const modeConfigOption = (yield* SubscriptionRef.get(configOptionsRef)).find(
+        (option) => option.category === "mode" && option.type === "select",
+      );
+      if (modeConfigOption !== undefined) {
+        const response = yield* runtime.setConfigOption(modeConfigOption.id, modeId);
+        const reported = parseSessionModeState({ configOptions: response.configOptions });
+        yield* Ref.update(modeStateRef, (current) =>
+          current === undefined
+            ? undefined
+            : { ...current, currentModeId: reported?.currentModeId ?? modeId },
+        );
+        return {};
+      }
+      modeWrites.push(modeId);
+      yield* Ref.update(modeStateRef, (current) =>
+        current === undefined ? undefined : { ...current, currentModeId: modeId },
+      );
+      return {};
+    }),
     setSessionModel: (modelId, meta) =>
       Effect.suspend(() => {
         modelWrites.push(modelId);
@@ -461,14 +670,29 @@ const makeFakeAcpRuntime = Effect.fn("AcpTesting.makeFakeAcpRuntime")(function* 
     setConfigOption: Effect.fn("AcpTesting.setConfigOption")(function* (
       configId: string,
       value: string | boolean,
-      setOptions?: { readonly allowUnlistedValue?: boolean },
+      setOptions?: {
+        readonly resendCurrentValue?: boolean;
+        readonly allowUnlistedValue?: boolean;
+      },
     ) {
-      configWrites.push({ configId, value });
-      if (options.onSetConfigOption) {
-        return yield* options.onSetConfigOption(configId, value, controller);
-      }
       const current = yield* SubscriptionRef.get(configOptionsRef);
       const existing = current.find((option) => option.id === configId);
+      if (
+        options.onSetConfigOption === undefined &&
+        existing !== undefined &&
+        setOptions?.resendCurrentValue !== true &&
+        existing.currentValue === value
+      ) {
+        return { configOptions: current };
+      }
+      configWrites.push({ configId, value });
+      if (options.onSetConfigOption !== undefined) {
+        const response = yield* options.onSetConfigOption(configId, value, controller, setOptions);
+        if (response.configOptions !== undefined) {
+          yield* SubscriptionRef.set(configOptionsRef, response.configOptions);
+        }
+        return response;
+      }
       if (
         existing !== undefined &&
         existing.type === "select" &&
@@ -490,8 +714,8 @@ const makeFakeAcpRuntime = Effect.fn("AcpTesting.makeFakeAcpRuntime")(function* 
           });
         }
       }
-      const configOptions = yield* SubscriptionRef.updateAndGet(configOptionsRef, (list) =>
-        list.map((option) =>
+      const updated = yield* SubscriptionRef.updateAndGet(configOptionsRef, (optionsList) =>
+        optionsList.map((option) =>
           option.id === configId && option.type === "select" && typeof value === "string"
             ? { ...option, currentValue: value }
             : option.id === configId && option.type === "boolean" && typeof value === "boolean"
@@ -499,7 +723,7 @@ const makeFakeAcpRuntime = Effect.fn("AcpTesting.makeFakeAcpRuntime")(function* 
               : option,
         ),
       );
-      return { configOptions };
+      return { configOptions: updated };
     }),
     setModel: (model) =>
       Effect.suspend(() => {
@@ -610,7 +834,7 @@ export const AcpScript = {
 };
 
 /** Helper to build a standard `AcpRequestError` for adapter fault tests. */
-const acpRequestError = (input: {
+export const acpRequestError = (input: {
   readonly code: number;
   readonly message: string;
   readonly method?: string;
@@ -623,7 +847,7 @@ const acpRequestError = (input: {
     ...(input.data === undefined ? {} : { data: input.data }),
   });
 
-const acpTransportError = (detail: string) =>
+export const acpTransportError = (detail: string) =>
   new EffectAcpErrors.AcpTransportError({
     operation: "call-rpc",
     detail,
