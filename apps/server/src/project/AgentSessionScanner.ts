@@ -1296,6 +1296,11 @@ export const make = Effect.gen(function* () {
         if (Option.isNone(stats) || gitIdentity === undefined) {
           projects.set(resolved, null);
         } else if (gitIdentity._tag === "Worktree") {
+          // Thread worktree paths trim edge whitespace, so an import could only point at a sibling.
+          if (resolved !== resolved.trim()) {
+            projects.set(resolved, null);
+            continue;
+          }
           const { mainCheckout } = gitIdentity;
           const mainStats =
             mainCheckout === null ? Option.none() : yield* projectDirectoryStats(mainCheckout);
@@ -2178,6 +2183,7 @@ export const make = Effect.gen(function* () {
         });
         continue;
       }
+      if (existing.path !== existing.path.trim()) existing.path = project.path;
       if (!existing.sources.includes(candidate.source)) {
         existing.sources.push(candidate.source);
       }
