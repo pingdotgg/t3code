@@ -684,30 +684,25 @@ export function ThreadRelationshipsPanel(props: {
 
   const {
     related = [],
-    active = [],
-    previous = [],
+    agents = [],
     sideChats = [],
   } = groupBy(visibleRelationships, ({ threadId, edge }) => {
     const isParent = isParentThreadRelationship(edge, props.threadId);
     if (!isParent && graph.nodes.get(threadId)?.thread?.lineage.sideChat === true)
       return "sideChats";
-    if (edge.kind !== "subagent" || isParent) return "related";
-    return isFinishedAgentStatus(edge.status) ? "previous" : "active";
+    return edge.kind === "subagent" && !isParent ? "agents" : "related";
   });
   const liveShellIds = new Set(relationshipShells.map((thread) => thread.id));
-  const hasOmittedAppOwnedChild = (rows: ReadonlyArray<ThreadRelationshipWalkRow>) =>
-    rows.some(({ threadId, edge }) => {
-      if (edge.kind !== "subagent" || isParentThreadRelationship(edge, props.threadId)) {
-        return false;
-      }
-      const subagent = subagentsByThreadId.get(threadId);
-      return subagent?.origin === "app_owned" && !liveShellIds.has(threadId);
-    });
-  // Idle children are omitted from the shell. Load the family once an omitted child row is visible
-  // (typically when Previous agents is expanded).
+  // Decide whether to fetch from the original rows, so moving a stale row to Previous
+  // agents doesn't disable the query that corrected it.
+  const needsFamily = agents.some(
+    ({ threadId, edge }) =>
+      (previousExpanded || !isFinishedAgentStatus(edge.status)) &&
+      !liveShellIds.has(threadId) &&
+      subagentsByThreadId.get(threadId)?.origin === "app_owned",
+  );
   const family = useEnvironmentQuery(
-    props.showLineage &&
-      (hasOmittedAppOwnedChild(active) || (previousExpanded && hasOmittedAppOwnedChild(previous)))
+    props.showLineage && needsFamily
       ? orchestrationEnvironment.threadFamily({
           environmentId: props.environmentId,
           input: { threadId: props.threadId },
@@ -716,6 +711,26 @@ export function ThreadRelationshipsPanel(props: {
   );
   const familyShellById = new Map(
     (family.data?.threads ?? []).map((thread) => [thread.id, thread]),
+  );
+  const resolvedAgents = agents.map((row) => {
+    const { threadId, edge } = row;
+    const child = familyShellById.get(threadId);
+    const agent = subagentsByThreadId.get(threadId);
+    if (
+      !child ||
+      liveShellIds.has(threadId) ||
+      !graph.nodes.get(threadId)?.thread ||
+      !agent ||
+      !isFinishedAgentStatus(agent.status) ||
+      workflowGroupsById.has(agent.id)
+    ) {
+      return row;
+    }
+    const status = child.activityRunStatus ?? (child.latestRunId ? child.status : agent.status);
+    return status === edge.status ? row : { ...row, edge: { ...edge, status } };
+  });
+  const { active = [], previous = [] } = groupBy(resolvedAgents, ({ edge }) =>
+    isFinishedAgentStatus(edge.status) ? "previous" : "active",
   );
   const reopened = useReopenedRemoteTasks(ref);
   const { remoteActive = [], remotePrevious = [] } = groupBy(
