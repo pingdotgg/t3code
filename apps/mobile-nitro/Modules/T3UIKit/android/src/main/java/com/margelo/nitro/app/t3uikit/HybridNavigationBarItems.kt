@@ -479,12 +479,12 @@ private constructor(
       maxLines = 1
       ellipsize = TextUtils.TruncateAt.END
     }
-    if (subtitle.isNullOrEmpty()) {
+    if (subtitle == null) {
       row.addView(text)
     } else {
       text.typeface = Typeface.create("sans-serif", Typeface.NORMAL)
       text.letterSpacing = 0f
-      val titles = LinearLayout(context).apply {
+      val titles = if (subtitle.isEmpty()) text else LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
         addView(text)
         addView(
