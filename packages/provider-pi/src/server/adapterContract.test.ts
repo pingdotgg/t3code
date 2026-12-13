@@ -230,6 +230,7 @@ AdapterContract.suite("PiAdapterV2", {
   runtimeRequest: () =>
     Effect.gen(function* () {
       let confirmed: unknown;
+      let respondedId: unknown;
       const fake = yield* makePiContractFake({
         onPrompt: (_record, emit) =>
           Effect.gen(function* () {
@@ -244,7 +245,11 @@ AdapterContract.suite("PiAdapterV2", {
           }),
         onExtensionUiResponse: (record, emit) =>
           Effect.gen(function* () {
+            respondedId = record["id"];
             confirmed = record["confirmed"];
+            if (respondedId !== "pi-confirm-1") {
+              return;
+            }
             yield* emit({
               type: "message_end",
               message: {
@@ -262,9 +267,9 @@ AdapterContract.suite("PiAdapterV2", {
         responseFor: () => ({ decision: "accept" as const }),
         assertResponse: () =>
           Effect.sync(() => {
-            if (confirmed !== true) {
+            if (respondedId !== "pi-confirm-1" || confirmed !== true) {
               throw new Error(
-                `expected Pi extension_ui_response confirmed=true, got ${String(confirmed)}`,
+                `expected Pi extension_ui_response id="pi-confirm-1" confirmed=true, got id=${String(respondedId)} confirmed=${String(confirmed)}`,
               );
             }
           }),

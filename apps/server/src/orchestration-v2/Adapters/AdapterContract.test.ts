@@ -326,15 +326,38 @@ AdapterContract.suite("CodexAdapterV2", {
       return {
         adapter,
         awaitTurnStarted: Deferred.await(started),
-        afterSteer: Effect.suspend(() =>
-          active === undefined
-            ? Effect.void
-            : controller.emitTextTurn({
-                threadId: active.threadId,
-                turnId: active.turnId,
-                text: "Steered reply",
-              }),
-        ).pipe(Effect.orDie),
+        afterSteer: Effect.suspend(() => {
+          if (active === undefined) return Effect.void;
+          const steerReq = controller.requests().find((req) => req.method === "turn/steer");
+          const params = steerReq?.params as
+            | {
+                readonly threadId?: unknown;
+                readonly expectedTurnId?: unknown;
+                readonly input?: ReadonlyArray<{
+                  readonly type?: unknown;
+                  readonly text?: unknown;
+                }>;
+              }
+            | undefined;
+          const steerText = (params?.input ?? [])
+            .filter((part) => part.type === "text" && typeof part.text === "string")
+            .map((part) => part.text as string)
+            .join("\n");
+          if (
+            params?.threadId !== active.threadId ||
+            params?.expectedTurnId !== active.turnId ||
+            !steerText.includes("Follow-up steer")
+          ) {
+            return Effect.die(
+              `expected turn/steer for ${active.threadId}/${active.turnId} containing "Follow-up steer", got ${JSON.stringify(params)}`,
+            );
+          }
+          return controller.emitTextTurn({
+            threadId: active.threadId,
+            turnId: active.turnId,
+            text: "Steered reply",
+          });
+        }).pipe(Effect.orDie),
       };
     }),
 });

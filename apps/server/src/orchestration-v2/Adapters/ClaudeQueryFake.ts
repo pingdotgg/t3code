@@ -4,16 +4,20 @@ import type {
   SDKMessage,
   SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
+import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FiberSet from "effect/FiberSet";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import * as ClaudeAdapterV2 from "./ClaudeAdapterV2.ts";
+
+const isClaudeRunnerError = Schema.is(ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError);
 
 export interface FakeClaudeQueryOptions {
   readonly sessionId?: string;
@@ -189,7 +193,22 @@ export const makeFakeClaudeQueryRunner = Effect.fn("ClaudeQueryFake.make")(funct
         } as unknown as SDKMessage,
       }).pipe(Effect.asVoid),
     schedule: (effect) =>
-      FiberSet.run(fibers)(Effect.yieldNow.pipe(Effect.andThen(effect))).pipe(Effect.asVoid),
+      FiberSet.run(fibers)(
+        Effect.yieldNow.pipe(
+          Effect.andThen(effect),
+          Effect.tapCause((cause) => {
+            if (Cause.hasInterruptsOnly(cause)) return Effect.void;
+            const squashed = Cause.squash(cause);
+            const error = isClaudeRunnerError(squashed)
+              ? squashed
+              : new ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError({
+                  method: "schedule",
+                  cause: squashed,
+                });
+            return Queue.offer(queue, { _tag: "Fail", error }).pipe(Effect.asVoid);
+          }),
+        ),
+      ).pipe(Effect.asVoid),
     failStream: (error) => Queue.offer(queue, { _tag: "Fail", error }).pipe(Effect.asVoid),
     endStream: Queue.offer(queue, { _tag: "End" }).pipe(Effect.asVoid),
     requestToolPermission: (input) =>

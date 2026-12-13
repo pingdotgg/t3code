@@ -463,9 +463,45 @@ export const open = Effect.fn("AdapterHarness.open")(function* (
       );
     });
 
+  const latestProviderThreadById = new Map<string, OrchestrationV2ProviderThread>();
+  const latestTurnItemsById = new Map<string, OrchestrationV2TurnItem>();
+  const latestRequestsById = new Map<string, OrchestrationV2RuntimeRequest>();
+  const latestSubagentsById = new Map<string, OrchestrationV2Subagent>();
+  const latestProviderTurnsById = new Map<string, OrchestrationV2ProviderTurn>();
+  const respondedRequestIds = new Set<string>();
+  let derivedSyncedCount = 0;
+
+  const applyDerivedEvent = (event: ProviderAdapter.ProviderAdapterV2Event) => {
+    switch (event.type) {
+      case "provider_thread.updated":
+        latestProviderThreadById.set(event.providerThread.id, event.providerThread);
+        break;
+      case "turn_item.updated":
+        latestTurnItemsById.set(event.turnItem.id, event.turnItem);
+        break;
+      case "runtime_request.updated":
+        latestRequestsById.set(event.runtimeRequest.id, event.runtimeRequest);
+        break;
+      case "subagent.updated":
+        latestSubagentsById.set(event.subagent.id, event.subagent);
+        break;
+      case "provider_turn.updated":
+        latestProviderTurnsById.set(event.providerTurn.id, event.providerTurn);
+        break;
+    }
+  };
+
+  const syncDerivedMaps = () => {
+    while (derivedSyncedCount < recorded.length) {
+      applyDerivedEvent(recorded[derivedSyncedCount]!);
+      derivedSyncedCount += 1;
+    }
+  };
+
   const collectorFiber = yield* Stream.runForEach(session.events, (event) =>
     Effect.sync(() => {
       recorded.push(event);
+      syncDerivedMaps();
     }).pipe(Effect.andThen(notifyWaiters(event))),
   ).pipe(
     Effect.exit,
@@ -482,39 +518,18 @@ export const open = Effect.fn("AdapterHarness.open")(function* (
 
   yield* Effect.addFinalizer(() => Fiber.interrupt(collectorFiber));
 
-  const latestProviderThreadById = new Map<string, OrchestrationV2ProviderThread>();
-  const latestTurnItemsById = new Map<string, OrchestrationV2TurnItem>();
-  const latestRequestsById = new Map<string, OrchestrationV2RuntimeRequest>();
-  const latestSubagentsById = new Map<string, OrchestrationV2Subagent>();
-  const latestProviderTurnsById = new Map<string, OrchestrationV2ProviderTurn>();
-  const respondedRequestIds = new Set<string>();
-
-  const syncDerivedMaps = () => {
-    latestProviderThreadById.clear();
-    latestTurnItemsById.clear();
-    latestRequestsById.clear();
-    latestSubagentsById.clear();
-    latestProviderTurnsById.clear();
-    for (const event of recorded) {
-      switch (event.type) {
-        case "provider_thread.updated":
-          latestProviderThreadById.set(event.providerThread.id, event.providerThread);
-          break;
-        case "turn_item.updated":
-          latestTurnItemsById.set(event.turnItem.id, event.turnItem);
-          break;
-        case "runtime_request.updated":
-          latestRequestsById.set(event.runtimeRequest.id, event.runtimeRequest);
-          break;
-        case "subagent.updated":
-          latestSubagentsById.set(event.subagent.id, event.subagent);
-          break;
-        case "provider_turn.updated":
-          latestProviderTurnsById.set(event.providerTurn.id, event.providerTurn);
-          break;
-      }
-    }
-  };
+  const streamEndedError = (
+    exit: Exit.Exit<void, ProviderAdapter.ProviderAdapterV2Error>,
+    label: string,
+  ): AdapterHarnessWaitError =>
+    new AdapterHarnessWaitError({
+      waitingFor: label,
+      reason: Exit.isFailure(exit)
+        ? `event stream already failed with ${Cause.pretty(exit.cause)}`
+        : "event stream already ended before a matching event arrived",
+      eventSummary: summarizeAdapterEvents(recorded),
+      ...(Exit.isFailure(exit) ? { cause: Cause.squash(exit.cause) } : {}),
+    });
 
   const awaitMatchingEvent = (
     predicate: (event: ProviderAdapter.ProviderAdapterV2Event) => boolean,
@@ -524,20 +539,15 @@ export const open = Effect.fn("AdapterHarness.open")(function* (
       const existing = recorded.find(predicate);
       if (existing !== undefined) return Effect.succeed(existing);
       if (streamExit !== undefined) {
-        const reason = Exit.isFailure(streamExit)
-          ? `event stream already failed with ${Cause.pretty(streamExit.cause)}`
-          : "event stream already ended before a matching event arrived";
-        return Effect.fail(
-          new AdapterHarnessWaitError({
-            waitingFor: label,
-            reason,
-            eventSummary: summarizeAdapterEvents(recorded),
-            ...(Exit.isFailure(streamExit) ? { cause: Cause.squash(streamExit.cause) } : {}),
-          }),
-        );
+        return Effect.fail(streamEndedError(streamExit, label));
       }
       return Deferred.make<ProviderAdapter.ProviderAdapterV2Event, AdapterHarnessWaitError>().pipe(
         Effect.flatMap((deferred) => {
+          const raced = recorded.find(predicate);
+          if (raced !== undefined) return Effect.succeed(raced);
+          if (streamExit !== undefined) {
+            return Effect.fail(streamEndedError(streamExit, label));
+          }
           waiters.push({ label, predicate, deferred });
           return Deferred.await(deferred);
         }),
@@ -658,12 +668,23 @@ export const open = Effect.fn("AdapterHarness.open")(function* (
       });
 
       let currentProviderThread = initialProviderThread;
+      let appliedProviderThreadEventIndex = recorded.length - 1;
+      const setAuthoritativeProviderThread = (next: OrchestrationV2ProviderThread) => {
+        currentProviderThread = next;
+        appliedProviderThreadEventIndex = recorded.length - 1;
+      };
       const refreshProviderThread = () => {
         syncDerivedMaps();
-        const updated = latestProviderThreadById.get(currentProviderThread.id);
-        if (updated !== undefined) {
-          currentProviderThread = updated;
+        for (let i = appliedProviderThreadEventIndex + 1; i < recorded.length; i += 1) {
+          const event = recorded[i]!;
+          if (
+            event.type === "provider_thread.updated" &&
+            event.providerThread.id === currentProviderThread.id
+          ) {
+            currentProviderThread = event.providerThread;
+          }
         }
+        appliedProviderThreadEventIndex = recorded.length - 1;
         return currentProviderThread;
       };
 
@@ -691,6 +712,9 @@ export const open = Effect.fn("AdapterHarness.open")(function* (
       } => {
         const latest = refreshProviderThread();
         const ordinal = turnOptions.runOrdinal ?? ++ordinalCounter;
+        if (ordinal > ordinalCounter) {
+          ordinalCounter = ordinal;
+        }
         const providerTurnOrdinal = turnOptions.providerTurnOrdinal ?? ordinal;
         const runId = turnOptions.runId ?? RunId.make(`run:${threadId}:${ordinal}`);
         const attemptId =
@@ -738,7 +762,7 @@ export const open = Effect.fn("AdapterHarness.open")(function* (
         runOrdinal: number,
         providerTurnOrdinal: number,
       ): TurnHandle => {
-        const resolveTurnId = Effect.sync((): ProviderTurnId | undefined => {
+        const findTurnIdSync = (): ProviderTurnId | undefined => {
           for (let index = recorded.length - 1; index >= 0; index -= 1) {
             const event = recorded[index]!;
             if (
@@ -757,7 +781,8 @@ export const open = Effect.fn("AdapterHarness.open")(function* (
             }
           }
           return undefined;
-        });
+        };
+        const resolveTurnId = Effect.sync(findTurnIdSync);
 
         const awaitStarted = (): Effect.Effect<
           OrchestrationV2ProviderTurn,
@@ -837,11 +862,18 @@ export const open = Effect.fn("AdapterHarness.open")(function* (
               }),
             ),
           awaitRequest: (predicate) =>
-            awaitRequest(
-              (request, eventThreadId) =>
-                (eventThreadId === undefined || eventThreadId === threadId) &&
-                (predicate === undefined || predicate(request)),
-            ),
+            awaitRequest((request, eventThreadId) => {
+              if (eventThreadId !== undefined && eventThreadId !== threadId) return false;
+              const knownTurnId = findTurnIdSync();
+              const belongsToTurn =
+                request.nodeId === input.rootNodeId ||
+                (knownTurnId !== undefined && request.providerTurnId === knownTurnId);
+              if (!belongsToTurn) return false;
+              syncDerivedMaps();
+              const latest = latestRequestsById.get(request.id);
+              if ((latest?.status ?? request.status) !== "pending") return false;
+              return predicate === undefined || predicate(request);
+            }),
           respond: (response) =>
             session.respondToRuntimeRequest(response).pipe(
               Effect.tap(() =>
@@ -890,7 +922,7 @@ export const open = Effect.fn("AdapterHarness.open")(function* (
             .pipe(
               Effect.tap((resumed) =>
                 Effect.sync(() => {
-                  currentProviderThread = resumed;
+                  setAuthoritativeProviderThread(resumed);
                 }),
               ),
             ),
@@ -915,7 +947,7 @@ export const open = Effect.fn("AdapterHarness.open")(function* (
             .pipe(
               Effect.tap((snapshot) =>
                 Effect.sync(() => {
-                  currentProviderThread = snapshot.providerThread;
+                  setAuthoritativeProviderThread(snapshot.providerThread);
                 }),
               ),
             );
@@ -1002,7 +1034,7 @@ export const open = Effect.fn("AdapterHarness.open")(function* (
       syncDerivedMaps();
       const violations: Array<string> = [];
       const seenTerminals = new Set<string>();
-      const retainedRequestIds = new Set<string>();
+      const terminalsByProviderTurnId = new Map<string, TurnTerminalEvent>();
       for (const [index, event] of recorded.entries()) {
         if (event.driver !== adapter.driver) {
           violations.push(
@@ -1015,28 +1047,45 @@ export const open = Effect.fn("AdapterHarness.open")(function* (
             violations.push(`duplicate turn.terminal emitted for ${key}`);
           }
           seenTerminals.add(key);
+          terminalsByProviderTurnId.set(event.providerTurnId, event);
           if (event.status === "failed" && event.failure === null) {
             violations.push(`turn.terminal for ${key} has status="failed" with null failure`);
           }
           if (event.status !== "failed" && event.failure !== null) {
             violations.push(`turn.terminal for ${key} has non-failed status with non-null failure`);
           }
-          for (const retained of event.retainedRuntimeRequestIds ?? []) {
-            retainedRequestIds.add(retained);
-          }
         }
       }
       if (!invariantOptions.allowUnsettledRequests && seenTerminals.size > 0) {
+        const providerTurnIdByNodeId = new Map<string, ProviderTurnId>();
+        for (const turn of latestProviderTurnsById.values()) {
+          providerTurnIdByNodeId.set(turn.nodeId, turn.id);
+        }
         for (const request of latestRequestsById.values()) {
-          if (
-            request.status === "pending" &&
-            !respondedRequestIds.has(request.id) &&
-            !retainedRequestIds.has(request.id)
-          ) {
-            violations.push(
-              `runtime request ${request.id} (${request.kind}) remained pending and unanswered after turn.terminal without being in retainedRuntimeRequestIds`,
-            );
+          if (request.status !== "pending" || respondedRequestIds.has(request.id)) {
+            continue;
           }
+          const owningTurnId =
+            request.providerTurnId ?? providerTurnIdByNodeId.get(request.nodeId) ?? null;
+          if (owningTurnId !== null) {
+            const owningTerminal = terminalsByProviderTurnId.get(owningTurnId);
+            if (owningTerminal === undefined) {
+              continue;
+            }
+            if ((owningTerminal.retainedRuntimeRequestIds ?? []).includes(request.id)) {
+              continue;
+            }
+          } else {
+            const retainedByAnyTerminal = [...terminalsByProviderTurnId.values()].some((terminal) =>
+              (terminal.retainedRuntimeRequestIds ?? []).includes(request.id),
+            );
+            if (retainedByAnyTerminal) {
+              continue;
+            }
+          }
+          violations.push(
+            `runtime request ${request.id} (${request.kind}) remained pending and unanswered after turn.terminal without being in retainedRuntimeRequestIds`,
+          );
         }
       }
       if (violations.length > 0) {

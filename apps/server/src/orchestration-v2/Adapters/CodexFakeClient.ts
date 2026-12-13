@@ -1,13 +1,18 @@
 import * as CodexClient from "effect-codex-app-server/client";
 import * as CodexError from "effect-codex-app-server/errors";
+import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FiberSet from "effect/FiberSet";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import * as CodexAdapterV2 from "./CodexAdapterV2.ts";
+
+const decodeCodexTurnStartParams = Schema.decodeUnknownEffect(CodexClient.V2TurnStartParams);
+const isCodexAppServerError = Schema.is(CodexError.CodexAppServerError);
 
 export interface RecordedCodexRequest {
   readonly method: string;
@@ -85,22 +90,10 @@ export interface FakeCodexClientController {
   readonly notifications: () => ReadonlyArray<RecordedCodexRequest>;
 }
 
-function extractCodexTurnText(params: unknown): string {
-  if (typeof params !== "object" || params === null || !("input" in params)) return "";
-  const input = (params as { readonly input?: unknown }).input;
-  if (!Array.isArray(input)) return "";
-  return input
-    .flatMap((part) =>
-      typeof part === "object" &&
-      part !== null &&
-      "type" in part &&
-      part.type === "text" &&
-      "text" in part &&
-      typeof part.text === "string"
-        ? [part.text]
-        : [],
-    )
-    .join("\n");
+function extractCodexTurnText(
+  input: ReadonlyArray<(typeof CodexClient.V2TurnStartParams.Type)["input"][number]>,
+): string {
+  return input.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n");
 }
 
 function stringField(params: unknown, key: string, fallback: string): string {
@@ -181,12 +174,14 @@ export const makeFakeCodexClient = Effect.fn("CodexFakeClient.make")(function* (
       FiberSet.run(fibers)(
         Effect.yieldNow.pipe(
           Effect.andThen(effect),
-          Effect.tapDefect((defect) =>
-            Deferred.fail(
-              termination,
-              codexTransportError(`CodexFakeClient scheduled defect: ${String(defect)}`),
-            ),
-          ),
+          Effect.tapCause((cause) => {
+            if (Cause.hasInterruptsOnly(cause)) return Effect.void;
+            const squashed = Cause.squash(cause);
+            const error = isCodexAppServerError(squashed)
+              ? squashed
+              : codexTransportError(`CodexFakeClient scheduled failure: ${Cause.pretty(cause)}`);
+            return Deferred.fail(termination, error).pipe(Effect.asVoid);
+          }),
         ),
       ).pipe(Effect.asVoid),
     emitAgentText: Effect.fn("CodexFakeClient.emitAgentText")(function* (input) {
@@ -284,32 +279,38 @@ export const makeFakeCodexClient = Effect.fn("CodexFakeClient.make")(function* (
         });
       }
       case "turn/start": {
-        const turnId = `fake-codex-turn-${++turnCounter}`;
-        const threadId = stringField(params, "threadId", "fake-codex-thread-1");
-        const prompt = extractCodexTurnText(params);
-        lastTurn = { threadId, turnId };
-        const runTurn = Effect.gen(function* () {
-          yield* controller.emitNotification("turn/started", {
-            threadId,
-            turn: {
-              id: turnId,
-              items: [],
-              itemsView: "notLoaded",
-              status: "inProgress",
-              error: null,
-              startedAt: 1_782_622_440,
-              completedAt: null,
-              durationMs: null,
-            },
+        return Effect.gen(function* () {
+          const decoded = yield* decodeCodexTurnStartParams(params).pipe(
+            Effect.mapError((cause) =>
+              codexTransportError(`Invalid turn/start params: ${String(cause)}`),
+            ),
+          );
+          const turnId = `fake-codex-turn-${++turnCounter}`;
+          const threadId = decoded.threadId;
+          const prompt = extractCodexTurnText(decoded.input);
+          lastTurn = { threadId, turnId };
+          const runTurn = Effect.gen(function* () {
+            yield* controller.emitNotification("turn/started", {
+              threadId,
+              turn: {
+                id: turnId,
+                items: [],
+                itemsView: "notLoaded",
+                status: "inProgress",
+                error: null,
+                startedAt: 1_782_622_440,
+                completedAt: null,
+                durationMs: null,
+              },
+            });
+            if (options.onTurnStart !== undefined) {
+              yield* options.onTurnStart({ threadId, turnId, prompt, params, controller });
+            } else {
+              yield* controller.emitTextTurn({ threadId, turnId, text: `Reply to: ${prompt}` });
+            }
           });
-          if (options.onTurnStart !== undefined) {
-            yield* options.onTurnStart({ threadId, turnId, prompt, params, controller });
-          } else {
-            yield* controller.emitTextTurn({ threadId, turnId, text: `Reply to: ${prompt}` });
-          }
-        });
-        return controller.schedule(runTurn).pipe(
-          Effect.as({
+          yield* controller.schedule(runTurn);
+          return {
             turn: {
               id: turnId,
               items: [],
@@ -320,8 +321,8 @@ export const makeFakeCodexClient = Effect.fn("CodexFakeClient.make")(function* (
               completedAt: null,
               durationMs: null,
             },
-          }),
-        );
+          };
+        });
       }
       case "turn/interrupt": {
         const threadId = stringField(

@@ -6,6 +6,7 @@ import {
   ProviderTurnId,
   type ProviderUserInputAnswers,
   RunId,
+  ThreadId,
 } from "@t3tools/contracts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Cause from "effect/Cause";
@@ -260,10 +261,18 @@ export function suite<R = never, E = never, LE = never>(
                   "adapter with supportsActiveSteering=false must reject steerTurn",
                 );
                 if (Exit.isFailure(exit)) {
+                  const error = Cause.squash(exit.cause);
                   assert.isTrue(
-                    isProviderAdapterError(Cause.squash(exit.cause)),
+                    isProviderAdapterError(error),
                     "steerTurn rejection must be a typed ProviderAdapterV2Error",
                   );
+                  if (isProviderAdapterError(error)) {
+                    assert.equal(
+                      error._tag,
+                      "ProviderAdapterSteerRunUnsupportedError",
+                      "adapter with supportsActiveSteering=false must fail with ProviderAdapterSteerRunUnsupportedError",
+                    );
+                  }
                 }
               }
 
@@ -389,7 +398,8 @@ export function suite<R = never, E = never, LE = never>(
         provide(
           withTempWorkspace(`t3-contract-close-active-${driver.driver}-`, (cwd) =>
             Effect.gen(function* () {
-              const sessionScope = yield* Scope.make();
+              const parentScope = yield* Effect.scope;
+              const sessionScope = yield* Scope.fork(parentScope);
               const fixture = yield* makeInterruptible({ cwd, model: driver.defaultModel }).pipe(
                 Scope.provide(sessionScope),
               );
@@ -556,6 +566,18 @@ export function suite<R = never, E = never, LE = never>(
                   assert.equal(outcome.terminal.status, "failed");
                   assert.isNotNull(outcome.terminal.failure);
                 } else {
+                  const completedTerminal = harness
+                    .terminals()
+                    .find(
+                      (terminal) =>
+                        terminal.providerThreadId === turn.providerThread.id &&
+                        terminal.runOrdinal === turn.runOrdinal &&
+                        terminal.status === "completed",
+                    );
+                  assert.isUndefined(
+                    completedTerminal,
+                    `transport crash must not record a completed terminal\n${harness.formatEventLog()}`,
+                  );
                   const failedTerminal = harness
                     .terminals()
                     .find((terminal) => terminal.status === "failed");
@@ -675,15 +697,20 @@ export function suite<R = never, E = never, LE = never>(
                 const first = yield* source.turn(fixture.prompt ?? "Before fork");
                 assert.equal(first.terminal.status, "completed");
 
-                const forkedProviderThread = yield* source.fork();
+                const forkedThreadId = ThreadId.make(`${source.threadId}:fork`);
+                const forkedProviderThread = yield* source.fork({
+                  targetThreadId: forkedThreadId,
+                });
                 assert.equal(forkedProviderThread.driver, driver.driver);
                 assert.notEqual(forkedProviderThread.id, source.currentProviderThread().id);
 
                 const forked = yield* harness.ensureThread({
+                  threadId: forkedThreadId,
                   existingProviderThread: forkedProviderThread,
                 });
                 const second = yield* forked.turn(fixture.secondPrompt ?? "After fork");
                 assert.equal(second.terminal.status, "completed");
+                assert.equal(second.terminal.providerThreadId, forkedProviderThread.id);
                 assert.isNull(second.terminal.failure);
                 yield* harness.assertCanonicalInvariants();
                 if (fixture.verify) yield* fixture.verify(harness);
@@ -716,6 +743,11 @@ export function suite<R = never, E = never, LE = never>(
 
               const snapshot = yield* thread.rollback();
               assert.equal(snapshot.providerThread.id, thread.currentProviderThread().id);
+              assert.equal(
+                snapshot.messages.length,
+                0,
+                "rollback to thread_start should discard prior turn messages",
+              );
 
               const second = yield* thread.turn(fixture.secondPrompt ?? "Turn after rollback");
               assert.equal(second.terminal.status, "completed");

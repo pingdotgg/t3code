@@ -211,6 +211,8 @@ const makeFakeAcpRuntime = Effect.fn("AcpTesting.makeFakeAcpRuntime")(function* 
     | undefined;
   let nextRpcRequestId = 0;
 
+  let activeSessionId = sessionId;
+
   const makeStartResult = Effect.fn("AcpTesting.makeStartResult")(function* (
     id: string = sessionId,
   ): Effect.fn.Return<AcpSessionRuntimeStartResult> {
@@ -232,14 +234,27 @@ const makeFakeAcpRuntime = Effect.fn("AcpTesting.makeFakeAcpRuntime")(function* 
     };
   });
 
+  const trackActivatedSession = <E, R>(
+    effect: Effect.Effect<AcpSessionRuntimeStartResult, E, R>,
+  ): Effect.Effect<AcpSessionRuntimeStartResult, E, R> =>
+    effect.pipe(
+      Effect.tap((result) =>
+        Effect.sync(() => {
+          activeSessionId = result.sessionId;
+        }),
+      ),
+    );
+
   const controller: FakeAcpRuntimeController = {
-    sessionId,
+    get sessionId() {
+      return activeSessionId;
+    },
     emit: (event) => Queue.offer(eventsQueue, event).pipe(Effect.asVoid),
     emitSessionUpdate: Effect.fn("AcpTesting.emitSessionUpdate")(function* (
       update: EffectAcpSchema.SessionUpdate,
     ) {
       if (sessionUpdateHandler !== undefined) {
-        yield* sessionUpdateHandler({ sessionId, update });
+        yield* sessionUpdateHandler({ sessionId: activeSessionId, update });
       }
     }),
     emitText: Effect.fn("AcpTesting.emitText")(function* (text: string, itemId?: string) {
@@ -363,7 +378,8 @@ const makeFakeAcpRuntime = Effect.fn("AcpTesting.makeFakeAcpRuntime")(function* 
       }),
     initialize: () =>
       options.onInitialize ? options.onInitialize() : Effect.succeed(initializeResult),
-    start: () => (options.onStart ? options.onStart(controller) : makeStartResult()),
+    start: () =>
+      trackActivatedSession(options.onStart ? options.onStart(controller) : makeStartResult()),
     getEvents: () => Stream.fromQueue(eventsQueue),
     drainEvents: Deferred.make<void>().pipe(
       Effect.flatMap((acknowledge) =>
@@ -376,19 +392,27 @@ const makeFakeAcpRuntime = Effect.fn("AcpTesting.makeFakeAcpRuntime")(function* 
     getConfigOptions: SubscriptionRef.get(configOptionsRef),
     configOptionChanges: SubscriptionRef.changes(configOptionsRef),
     newSession: (activation) =>
-      options.onNewSession ? options.onNewSession(activation, controller) : makeStartResult(),
+      trackActivatedSession(
+        options.onNewSession ? options.onNewSession(activation, controller) : makeStartResult(),
+      ),
     loadSession: (targetSessionId, activation) =>
-      options.onLoadSession
-        ? options.onLoadSession(targetSessionId, activation, controller)
-        : makeStartResult(targetSessionId),
+      trackActivatedSession(
+        options.onLoadSession
+          ? options.onLoadSession(targetSessionId, activation, controller)
+          : makeStartResult(targetSessionId),
+      ),
     resumeSession: (targetSessionId, activation) =>
-      options.onResumeSession
-        ? options.onResumeSession(targetSessionId, activation, controller)
-        : makeStartResult(targetSessionId),
+      trackActivatedSession(
+        options.onResumeSession
+          ? options.onResumeSession(targetSessionId, activation, controller)
+          : makeStartResult(targetSessionId),
+      ),
     forkSession: (targetSessionId, activation, meta) =>
-      options.onForkSession
-        ? options.onForkSession(targetSessionId, activation, meta, controller)
-        : makeStartResult(`${targetSessionId}-fork`),
+      trackActivatedSession(
+        options.onForkSession
+          ? options.onForkSession(targetSessionId, activation, meta, controller)
+          : makeStartResult(`${targetSessionId}-fork`),
+      ),
     listSessions: () => Effect.succeed({ sessions: [] }),
     closeSession: () => Effect.succeed({}),
     deleteSession: () => Effect.succeed({}),
@@ -434,22 +458,49 @@ const makeFakeAcpRuntime = Effect.fn("AcpTesting.makeFakeAcpRuntime")(function* 
           ? options.onSetSessionModel(modelId, meta, controller)
           : Effect.succeed({});
       }),
-    setConfigOption: (configId, value) =>
-      Effect.suspend(() => {
-        configWrites.push({ configId, value });
-        if (options.onSetConfigOption) {
-          return options.onSetConfigOption(configId, value, controller);
+    setConfigOption: Effect.fn("AcpTesting.setConfigOption")(function* (
+      configId: string,
+      value: string | boolean,
+      setOptions?: { readonly allowUnlistedValue?: boolean },
+    ) {
+      configWrites.push({ configId, value });
+      if (options.onSetConfigOption) {
+        return yield* options.onSetConfigOption(configId, value, controller);
+      }
+      const current = yield* SubscriptionRef.get(configOptionsRef);
+      const existing = current.find((option) => option.id === configId);
+      if (
+        existing !== undefined &&
+        existing.type === "select" &&
+        typeof value === "string" &&
+        setOptions?.allowUnlistedValue !== true
+      ) {
+        const allowedValues = existing.options.flatMap((entry) =>
+          "options" in entry ? entry.options.map((nested) => nested.value) : [entry.value],
+        );
+        if (!allowedValues.includes(value)) {
+          return yield* new EffectAcpErrors.AcpRequestError({
+            code: -32602,
+            errorMessage: `Invalid value "${value}" for session config option "${existing.id}": expected one of ${allowedValues.join(", ")}`,
+            data: {
+              configId: existing.id,
+              allowedValues,
+              receivedValue: value,
+            },
+          });
         }
-        return SubscriptionRef.updateAndGet(configOptionsRef, (current) =>
-          current.map((option) =>
-            option.id === configId && option.type === "select" && typeof value === "string"
+      }
+      const configOptions = yield* SubscriptionRef.updateAndGet(configOptionsRef, (list) =>
+        list.map((option) =>
+          option.id === configId && option.type === "select" && typeof value === "string"
+            ? { ...option, currentValue: value }
+            : option.id === configId && option.type === "boolean" && typeof value === "boolean"
               ? { ...option, currentValue: value }
-              : option.id === configId && option.type === "boolean" && typeof value === "boolean"
-                ? { ...option, currentValue: value }
-                : option,
-          ),
-        ).pipe(Effect.map((configOptions) => ({ configOptions })));
-      }),
+              : option,
+        ),
+      );
+      return { configOptions };
+    }),
     setModel: (model) =>
       Effect.suspend(() => {
         modelWrites.push(model);
