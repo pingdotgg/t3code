@@ -3253,6 +3253,46 @@ function UserMessageMarkdownContent(props: UserMessageContentProps) {
   );
 }
 
+// LegendList hides its rows until the initial scroll lands. Read from this thread's
+// presented rows so opening another chat can't flash the previous chat's text.
+function OpeningMessages({ rows }: { readonly rows: ReadonlyArray<GroupedThreadFeedRow> }) {
+  const messages: ReactNode[] = [];
+  for (let index = rows.length - 1; index >= 0 && messages.length < 2; index--) {
+    const row = rows[index]!;
+    if (
+      row.type === "run-fold" ||
+      row.type === "thinking" ||
+      row.type === "work-toggle" ||
+      row.type === "activity-group"
+    )
+      continue;
+    if (row.type !== "message" || row.pendingMessage) break;
+    const { message } = row;
+    if (!message.projectedItem || isThreadMoveMessage(message) || isCompactionCommandFeedEntry(row))
+      break;
+    const { text, attribution } = resolveUserMessagePresentation(message);
+    // Let the real row handle file cards, attributed prompts and embedded directives.
+    if (attribution !== null || message.context || message.attachments.length) break;
+    const preview = text.slice(0, 800).trim();
+    if (!preview || /<[a-z!/]|\]\(|^::/imu.test(preview)) break;
+    const user = message.role === "user";
+    messages.unshift(
+      <Text
+        key={row.id}
+        numberOfLines={user ? 3 : 8}
+        className={
+          user
+            ? "max-w-[85%] self-end rounded-2xl bg-user-bubble px-3.5 py-2.5 text-base text-user-bubble-foreground"
+            : "px-1 text-base text-foreground"
+        }
+      >
+        {preview}
+      </Text>,
+    );
+  }
+  return <>{messages}</>;
+}
+
 function ThreadFeedPlaceholder(props: {
   readonly bottomInset: number;
   readonly detail: string;
@@ -5079,6 +5119,16 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     </DisclosureRow>
   );
 
+  // An empty list can report ready before the cached rows arrive, consuming its initial scroll.
+  if (
+    props.contentPresentation.kind === "loading" &&
+    groupedFeed.length === 0 &&
+    !props.worktreeSetup &&
+    !props.preparingWorktree
+  ) {
+    return <View ref={viewportRef} className="flex-1" onLayout={handleViewportLayout} />;
+  }
+
   if (props.contentPresentation.kind === "unavailable" && props.queuedMessages.length === 0) {
     return (
       <View style={{ flex: 1, marginLeft: contentLeftInset, marginRight: contentRightInset }}>
@@ -5256,6 +5306,28 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             }}
           />
         </View>
+        {settling &&
+        !workflowOpening &&
+        !props.anchorMessageId &&
+        !resumeScroll &&
+        !props.jumpToMessageId &&
+        props.contentPresentation.kind === "ready" ? (
+          <View
+            pointerEvents="none"
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants"
+            className="absolute justify-end gap-2 overflow-hidden"
+            style={{
+              ...(props.syncing ? SYNC_DIMMED_STYLE : {}),
+              top: anchorTopInset,
+              bottom: bottomContentInset,
+              left: contentHorizontalPadding + contentLeftInset,
+              right: contentHorizontalPadding + contentRightInset,
+            }}
+          >
+            <OpeningMessages rows={groupedFeed} />
+          </View>
+        ) : null}
         {presentedFeed.length === 0 &&
         !props.worktreeSetup &&
         props.activeWorkStartedAt === null &&
