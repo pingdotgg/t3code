@@ -20,6 +20,12 @@ describe("layoutGitGraph", () => {
       1,
     ],
     [
+      "parents outside the history window do not reserve lanes across the remaining rows",
+      [c("m", "a", "older", "oldest"), c("a", "root")],
+      [r("m", 0, [], [], [0]), r("a", 0, [], [0], [])],
+      1,
+    ],
+    [
       "branch fork and merge",
       [c("m", "a", "f"), c("f", "r"), c("a", "r"), c("r")],
       [

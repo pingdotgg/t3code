@@ -5542,7 +5542,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         const { initialBranch } = yield* initRepoWithCommit(cwd);
         const driver = yield* GitVcsDriver.GitVcsDriver;
         yield* git(cwd, ["checkout", "-b", "feature/side"]);
-        yield* git(cwd, ["commit", "--allow-empty", "-m", "side change"], {
+        yield* git(cwd, ["commit", "--allow-empty", "-m", "café"], {
           GIT_COMMITTER_DATE: "2000-01-01T00:00:00Z",
         });
         const sideParent = yield* git(cwd, ["rev-parse", "HEAD"]);
@@ -5562,6 +5562,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         // A worktree file named HEAD must not turn the revision into a pathspec.
         yield* writeTextFile(cwd, "HEAD", "not a ref\n");
 
+        yield* git(cwd, ["config", "i18n.logOutputEncoding", "ISO-8859-1"]);
         const graph = yield* driver.listCommitGraph({ cwd });
         assert.isFalse(graph.truncated);
         assert.deepStrictEqual(
@@ -5577,6 +5578,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           [`HEAD -> ${initialBranch}`, "origin/main", "tag: v1"],
         );
         assert.deepStrictEqual(graph.commits[2]!.refs, ["feature/side"]);
+        assert.strictEqual(graph.commits[2]!.subject, "café");
         assert.strictEqual(graph.commits.length, 4);
 
         yield* git(cwd, ["checkout", "--detach", "HEAD~1"]);

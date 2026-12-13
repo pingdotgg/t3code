@@ -7034,7 +7034,7 @@
   "73b91be7be458d59": "Graphe Git",
   "2b17b1f497cf2a61": "Mettez à jour le serveur T3 Code de cet environnement pour afficher le graphe Git.",
   "1f6b6c5e9ca7fdc7": "Aucun commit pour le moment",
-  "be63d5568c0f11bf": ["Affichage des ", ["count"], " derniers commits"],
+  "a90c82ace5f2afa2": ["Commits parents : ", ["parents"]],
   "cb6401c0e520f909": "Commits",
   "edde0b7e8a04b15b": "Chargement des commits...",
   "847e680908469878": "Aucun commit sur cette branche.",

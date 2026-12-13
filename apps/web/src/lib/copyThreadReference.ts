@@ -183,6 +183,26 @@ function filePathCopyTarget(
   };
 }
 
+export function commitCopyTarget(
+  sha: string,
+  resolve: MessageResolver = m,
+): ActiveReferenceCopyTarget {
+  return {
+    kind: "commit",
+    value: sha,
+    description: sha,
+    clipboardTarget: {
+      target: "commit SHA",
+      unavailableMessage: msg("Clipboard API is unavailable while copying commit SHA."),
+      failureMessage: msg("Failed to copy commit SHA to the clipboard."),
+    },
+    paletteTitle: resolve(msg("Copy commit SHA")),
+    paletteSearchTerms: ["copy", "commit", "sha", "hash", "diff", "reference"],
+    successTitle: resolve(msg("Commit SHA copied")),
+    failureTitle: resolve(msg("Failed to copy commit SHA")),
+  };
+}
+
 /**
  * Resolves what `thread.copyReference` (Cmd/Ctrl+Shift+C) should copy.
  * An open right-panel surface with its own URL, path, commit, or thread takes priority;
@@ -279,20 +299,7 @@ export function resolveActiveReferenceCopyTarget(
           return filePathCopyTarget(selection.filePath, input.workspaceRoot, resolve);
         }
         if (selection?.kind === "commit" && selection.sha.trim().length > 0) {
-          return {
-            kind: "commit",
-            value: selection.sha,
-            description: selection.sha,
-            clipboardTarget: {
-              target: "commit SHA",
-              unavailableMessage: msg("Clipboard API is unavailable while copying commit SHA."),
-              failureMessage: msg("Failed to copy commit SHA to the clipboard."),
-            },
-            paletteTitle: resolve(msg("Copy commit SHA")),
-            paletteSearchTerms: ["copy", "commit", "sha", "hash", "diff", "reference"],
-            successTitle: resolve(msg("Commit SHA copied")),
-            failureTitle: resolve(msg("Failed to copy commit SHA")),
-          };
+          return commitCopyTarget(selection.sha, resolve);
         }
         break;
       }

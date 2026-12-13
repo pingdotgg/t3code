@@ -6588,6 +6588,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         "-z",
         "--no-notes",
         "--no-show-signature",
+        "--encoding=UTF-8",
         "--date-order",
         "--decorate=short",
         "--decorate-refs=HEAD",
@@ -6601,7 +6602,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         "HEAD",
         "--",
       ],
-      { maxOutputBytes: REVIEW_BRANCH_COMMIT_MAX_OUTPUT_BYTES * 4, appendTruncationMarker: true },
+      {
+        env: { GIT_NO_LAZY_FETCH: "1" },
+        maxOutputBytes: 512 * 1024,
+        appendTruncationMarker: true,
+        stopAtOutputLimit: true,
+      },
     );
     if (!result.stdoutTruncated && result.stdout.length > 0 && !result.stdout.endsWith("\0")) {
       return yield* fail();

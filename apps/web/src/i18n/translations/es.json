@@ -6986,7 +6986,7 @@
   "73b91be7be458d59": "Grafo de Git",
   "2b17b1f497cf2a61": "Actualiza el servidor de T3 Code de este entorno para ver el grafo de Git.",
   "1f6b6c5e9ca7fdc7": "Aún no hay commits",
-  "be63d5568c0f11bf": ["Mostrando los ", ["count"], " commits más recientes"],
+  "a90c82ace5f2afa2": ["Commits padre: ", ["parents"]],
   "cb6401c0e520f909": "Commits",
   "edde0b7e8a04b15b": "Cargando commits...",
   "847e680908469878": "No hay commits en esta rama.",

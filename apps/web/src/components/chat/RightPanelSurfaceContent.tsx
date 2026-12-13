@@ -267,6 +267,7 @@ export function RightPanelSurfaceContent(props: {
     case "subagents":
       return <ThreadSubagentsPanel key={scopedThreadKey(threadRef)} threadRef={threadRef} />;
     case "git-graph":
+      if (!visible) return null;
       return (
         <Suspense fallback={null}>
           <GitGraphPanel key={scopedThreadKey(threadRef)} threadRef={threadRef} />

@@ -4771,7 +4771,7 @@ export default function ChatView(props: ChatViewProps) {
           onAddSideChat={sideChatsOffered ? openSideChatStable : undefined}
           onAddGitGraph={
             isServerThread &&
-            isGitRepo &&
+            knownIsGitRepo === true &&
             serverConfig?.environment.capabilities.commitGraph === true
               ? addGitGraphSurfaceStable
               : undefined
