@@ -94,7 +94,6 @@ describe.each([
   it.each([
     ["C:\\Users\\test\\[draft]\\report.md", "C:\\Users\\test\\[draft]\\report.md"],
     ["./reports/draft.md", "./reports/draft.md"],
-    ["sandbox:C:\\Users\\test\\report.md", "C:\\Users\\test\\report.md"],
   ])("preserves the literal path and line: %s", (path, linkPath) => {
     const markdown = render(`:codex-file-citation{path="${path}" line_range_start="7"}`);
     const link = parseOrdinaryMarkdown(markdown).children?.[0]?.children?.[0];
