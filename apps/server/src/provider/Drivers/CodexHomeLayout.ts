@@ -262,6 +262,7 @@ const checkSqliteFiles = Effect.fn("CodexHomeLayout.checkSqliteFiles")(function*
   const path = yield* Path.Path;
   const windows = yield* HostProcess.isWindows;
   const files = new Map<string, SqliteLocation>();
+  let backupLink: string | undefined;
   const conflict = (entryName: string, cause?: PlatformError.PlatformError) =>
     new CodexShadowHomeSqliteConflictError({ ...homes, entryName, cause });
   const inspect = <A>(name: string, read: Effect.Effect<A, PlatformError.PlatformError>) =>
@@ -278,16 +279,24 @@ const checkSqliteFiles = Effect.fn("CodexHomeLayout.checkSqliteFiles")(function*
     const entryPath = path.join(shadowDirectory, entryName);
     let info = yield* stat(entryPath);
     if (!info) continue;
-    if (name === SQLITE_BACKUPS) {
-      // Codex moves damaged databases into this directory during recovery.
-      if (info.type !== "Directory") return yield* conflict(entryName);
-      continue;
-    }
     const linked = info.type === "SymbolicLink";
+    if (name === SQLITE_BACKUPS) {
+      if (info.type === "Directory") continue;
+      if (!sharedEntries || !linked) return yield* conflict(entryName);
+    }
     if (linked) {
       // Windows derives logs from the supplied path even if the database is a link.
       if (windows) return yield* conflict(entryName);
-      const link = yield* inspect(entryName, fs.readLink(entryPath));
+      const target = yield* fs.readLink(entryPath).pipe(Effect.result);
+      if (target._tag === "Failure") {
+        // Another setup may already have replaced the backup link with a private folder.
+        if (name === SQLITE_BACKUPS) {
+          const current = yield* stat(entryPath);
+          if (!current || current.type === "Directory") continue;
+        }
+        return yield* conflict(entryName, target.failure);
+      }
+      const link = target.success;
       const parent = path.dirname(link);
       const directory = yield* inspect(
         entryName,
@@ -297,6 +306,11 @@ const checkSqliteFiles = Effect.fn("CodexHomeLayout.checkSqliteFiles")(function*
         return yield* conflict(entryName);
       }
       info = yield* stat(path.join(sharedDirectory, entryName));
+      if (name === SQLITE_BACKUPS) {
+        if (info && info.type !== "Directory") return yield* conflict(entryName);
+        backupLink = link;
+        continue;
+      }
     }
     if (info && !isSingleFile(info)) return yield* conflict(entryName);
     files.set(name, !info ? "dangling" : linked ? "shared" : "local");
@@ -358,6 +372,44 @@ const checkSqliteFiles = Effect.fn("CodexHomeLayout.checkSqliteFiles")(function*
       yield* inspect(name, fs.rename(entry, path.join(saved, name)));
     }
   }
+  return backupLink;
+});
+
+const retireBackupLink = Effect.fn("CodexHomeLayout.retireBackupLink")(function* (
+  homes: ShadowHomes,
+  link: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const entry = path.join(homes.effectiveHomePath, SQLITE_BACKUPS);
+  const conflict = () =>
+    new CodexShadowHomeSqliteConflictError({ ...homes, entryName: SQLITE_BACKUPS });
+
+  // POSIX rename can replace this empty file with a link, never a backup directory
+  // another launch may already have created. The shared backups stay in place.
+  const archive = yield* fs.makeTempDirectory({
+    directory: homes.effectiveHomePath,
+    prefix: ".t3-retired-sqlite-",
+  });
+  const saved = path.join(archive, SQLITE_BACKUPS);
+  yield* fs.writeFileString(saved, "", { flag: "wx" });
+  const moved = yield* fs.readLink(entry).pipe(
+    Effect.filterOrFail((target) => target === link, conflict),
+    Effect.andThen(fs.rename(entry, saved)),
+    Effect.result,
+  );
+  if (moved._tag === "Failure") {
+    yield* fs.remove(saved);
+    yield* fs.remove(archive);
+    const current = yield* fs
+      .lstat(entry)
+      .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined));
+    if (current && current.type !== "Directory") return yield* moved.failure;
+  } else if ((yield* fs.readLink(saved)) !== link) {
+    return yield* conflict();
+  }
+  yield* fs.makeDirectory(entry, { recursive: true });
+  if ((yield* fs.lstat(entry)).type !== "Directory") return yield* conflict();
 });
 
 const removePrivateSymlink = Effect.fn("CodexHomeLayout.removePrivateSymlink")(function* (input: {
@@ -530,7 +582,8 @@ export const checkCodexShadowHome = Effect.fn("checkCodexShadowHome")(function* 
   sharedEntries?: ReadonlyArray<string>,
 ) {
   const { sharedHomePath, effectiveHomePath } = layout;
-  if (layout.mode !== "authOverlay" || !effectiveHomePath) return [];
+  if (layout.mode !== "authOverlay" || !effectiveHomePath)
+    return { shadowEntryNames: [], backupLink: undefined };
   const homes = { sharedHomePath, effectiveHomePath };
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -565,8 +618,14 @@ export const checkCodexShadowHome = Effect.fn("checkCodexShadowHome")(function* 
     });
   }
 
-  yield* checkSqliteFiles(homes, shadowEntryNames, sharedDirectory, shadowDirectory, sharedEntries);
-  return shadowEntryNames;
+  const backupLink = yield* checkSqliteFiles(
+    homes,
+    shadowEntryNames,
+    sharedDirectory,
+    shadowDirectory,
+    sharedEntries,
+  );
+  return { shadowEntryNames, backupLink };
 });
 
 export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome")(function* (
@@ -605,7 +664,7 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
     layout.sharedHomePath,
     fileSystem.readDirectory(layout.sharedHomePath),
   );
-  const shadowEntryNames = yield* checkCodexShadowHome(layout, sharedEntryNames);
+  const { shadowEntryNames, backupLink } = yield* checkCodexShadowHome(layout, sharedEntryNames);
 
   const windows = yield* HostProcess.isWindows;
   const entries = new Set<string>(KNOWN_SHARED_DIRECTORIES);
@@ -633,6 +692,14 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
     (entryName) => ensureSymlink({ fileSystem, ...homes, entryName }),
     { discard: true },
   );
+  if (backupLink) {
+    yield* retireBackupLink(homes, backupLink).pipe(
+      Effect.catchTags({
+        PlatformError: (cause) =>
+          new CodexShadowHomeSqliteConflictError({ ...homes, entryName: SQLITE_BACKUPS, cause }),
+      }),
+    );
+  }
 });
 
 export function codexContinuationIdentity(layout: CodexHomeLayout) {

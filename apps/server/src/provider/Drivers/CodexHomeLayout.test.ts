@@ -248,6 +248,40 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
         }),
     );
 
+    it.effect.skipIf(!symlinksSupported)(
+      "keeps existing shared backups intact when Codex moves a damaged shadow database",
+      () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const homePath = yield* makeTempDir("t3code-codex-shared-");
+          const shadowHomePath = yield* makeTempDir("t3code-codex-shadow-");
+          const layout = yield* resolveCodexHomeLayout(
+            decodeCodexSettings({ homePath, shadowHomePath }),
+          );
+          const shared = path.join(homePath, "db-backups");
+          const local = path.join(shadowHomePath, "db-backups");
+          const damaged = path.join(shadowHomePath, "state_5.sqlite");
+          yield* writeTextFile(path.join(shared, "saved.sqlite"), "shared");
+          yield* fs.symlink(shared, local);
+          yield* writeTextFile(damaged, "damaged");
+
+          if (yield* HostProcess.isWindows) {
+            const error = yield* materializeCodexShadowHome(layout).pipe(Effect.flip);
+            expect(error).toBeInstanceOf(CodexShadowHomeSqliteConflictError);
+            expect(yield* fs.readLink(local)).toBe(shared);
+          } else {
+            yield* materializeCodexShadowHome(layout);
+            yield* fs.rename(damaged, path.join(local, "state_5.sqlite"));
+            yield* materializeCodexShadowHome(layout);
+            expect((yield* fs.lstat(local)).type).toBe("Directory");
+            expect(yield* fs.readFileString(path.join(local, "state_5.sqlite"))).toBe("damaged");
+          }
+          expect(yield* fs.readDirectory(shared)).toEqual(["saved.sqlite"]);
+          expect(yield* fs.readFileString(path.join(shared, "saved.sqlite"))).toBe("shared");
+        }),
+    );
+
     it.effect("preserves a rollback journal when the shadow database is missing", () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;

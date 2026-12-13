@@ -42,7 +42,9 @@ On Windows, an old database link can cause Codex to write a separate transaction
 
 On macOS and Linux, an existing link to a shared database can stay in use with one shared maintenance lock. T3 Code keeps this lock even if the database is later retired. If only empty links remain for a database and its transaction files, T3 Code saves the links in a new `.t3-retired-sqlite-` folder inside the shadow home. Codex can then create a private database with that name.
 
-On Windows, use private databases, transaction files and maintenance locks. Old links to those files require recovery. On all systems, T3 Code blocks a linked `db-backups` directory, separate locks on the same database, and ambiguous transaction files. A backup link could send a damaged database to the other account.
+On macOS and Linux, setup also moves aside an old link to the shared home’s `db-backups` folder. It leaves existing backups in place and creates a private folder for new backups. Links to other locations require manual recovery.
+
+On Windows, use private databases, transaction files, backup folders and maintenance locks. Old links to those entries require recovery. On all systems, T3 Code blocks separate locks on the same database and ambiguous transaction files.
 
 1. Stop T3 Code and all Codex processes on the host. Make independent backups of both homes, including symbolic links and any `-wal`, `-shm`, and `-journal` files. Keep each set together. A hard link to a live file is not a backup.
 2. To resume with a fresh database, rename only the **shadow home** shown in the error to an unused name in the same directory. Leave the shared home in place.
