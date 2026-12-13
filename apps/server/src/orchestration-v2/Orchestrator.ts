@@ -139,6 +139,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as ProjectStore from "./ProjectStore.ts";
+import { isCheckpointRestoreReserved } from "../workspace/workspaceLease.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import {
   CHECKPOINT_WORKTREE_MESSAGES,
@@ -5301,6 +5302,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
 
     let workspaceChanged = false;
+    let destination: string | undefined;
     if (command.type === "thread.workspace.move") {
       yield* refuseMovedThread(command, thread.handoff);
       const reject = (cause: string) =>
@@ -5337,6 +5339,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return yield* reject("The destination project is unavailable.");
       }
       const cwd = command.worktreePath ?? target.value.workspaceRoot;
+      destination = cwd;
       if (
         !(yield* fileSystem.stat(cwd).pipe(
           Effect.map((stat) => stat.type === "Directory"),
@@ -5350,13 +5353,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     } else if (command.type === "thread.metadata.update") {
       workspaceChanged =
         command.worktreePath !== undefined && command.worktreePath !== thread.worktreePath;
-      if (workspaceChanged && (yield* hasUnsettledFileRestore(thread.id))) {
-        return yield* new OrchestratorDispatchError({
-          commandId: command.commandId,
-          commandType: command.type,
-          cause: WORKSPACE_MOVE_BLOCKERS["file-restore"],
-        });
+      if (workspaceChanged) {
+        destination =
+          command.worktreePath ??
+          Option.getOrUndefined(
+            yield* projects.get(thread.projectId).pipe(mapDispatchError(command)),
+          )?.workspaceRoot;
       }
+    }
+    if (
+      workspaceChanged &&
+      ((command.type === "thread.metadata.update" && (yield* hasUnsettledFileRestore(thread.id))) ||
+        (destination !== undefined &&
+          (yield* isCheckpointRestoreReserved(fileSystem, path, destination))))
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: WORKSPACE_MOVE_BLOCKERS["file-restore"],
+      });
     }
     // A repaired project folder keeps the thread's path fields, but live sessions still run in the old folder.
     const workspaceSessionsDetach = workspaceChanged || command.type === "thread.workspace.move";
@@ -16497,16 +16512,38 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }),
       );
 
-      const targetCheckpoint = projection.checkpoints.find(
+      const requested = projection.checkpoints.find(
         (candidate) => candidate.id === command.checkpointId,
       );
-      if (targetCheckpoint === undefined) {
+      if (requested === undefined) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
           cause: `Checkpoint ${command.checkpointId} was not found.`,
         });
       }
+      if (requested.scopeId !== command.scopeId) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: `Checkpoint ${requested.id} belongs to scope ${requested.scopeId}, not ${command.scopeId}.`,
+        });
+      }
+      // Older live clients select the new checkout's baseline over the preceding
+      // turn. Only a conversation rewind can use the turn at the same ordinal.
+      const targetCheckpoint =
+        command.restoreFiles === false &&
+        requested.status !== "stale" &&
+        isIntermediateCheckpointBaseline(requested) &&
+        projection.checkpointScopes.some(
+          (scope) => scope.id === requested.scopeId && scope.kind === "root_run",
+        )
+          ? (projection.checkpoints.find(
+              (checkpoint) =>
+                checkpoint.appRunOrdinal === requested.ordinalWithinScope &&
+                checkpoint.status !== "stale",
+            ) ?? requested)
+          : requested;
       const intermediateBaseline = isIntermediateCheckpointBaseline(targetCheckpoint);
       const targetOrdinal = targetCheckpoint.appRunOrdinal ?? targetCheckpoint.ordinalWithinScope;
       if (intermediateBaseline) {
@@ -16583,13 +16620,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           commandId: command.commandId,
           commandType: command.type,
           cause: `Checkpoint scope ${targetCheckpoint.scopeId} was not found.`,
-        });
-      }
-      if (targetScope.id !== command.scopeId) {
-        return yield* new OrchestratorDispatchError({
-          commandId: command.commandId,
-          commandType: command.type,
-          cause: `Checkpoint ${command.checkpointId} belongs to scope ${targetScope.id}, not ${command.scopeId}.`,
         });
       }
       // A repository's checkpoints follow the thread's; they are not a place to rewind to.

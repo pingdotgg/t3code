@@ -17,6 +17,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { withSharedWorkspaceLease } from "../workspace/workspaceLease.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -206,15 +207,20 @@ export const layer: Layer.Layer<
           onSome: (capture) => [{ scope: changed ? target : null, ...capture }],
         });
       });
+      // Task folder removal takes the project checkout exclusively. Release it
+      // before waiting for a command, which can itself be moving the thread.
       const [{ threadStartCheckpoint, baselineCheckpoint, checkpoint }, repositoryCaptures] =
-        yield* Effect.all(
-          [
-            captureRoot,
-            Effect.forEach(repositoryScopes, captureRepository, {
-              concurrency: REPOSITORY_CAPTURE_CONCURRENCY,
-            }),
-          ],
-          { concurrency: 2 },
+        yield* withSharedWorkspaceLease(
+          scope.cwd,
+          Effect.all(
+            [
+              captureRoot,
+              Effect.forEach(repositoryScopes, captureRepository, {
+                concurrency: REPOSITORY_CAPTURE_CONCURRENCY,
+              }),
+            ],
+            { concurrency: 2 },
+          ),
         );
       const commandId = CommandId.make(`command:effect:checkpoint.capture:${run.id}`);
       const checkpointEvent = (payload: OrchestrationV2Checkpoint) =>

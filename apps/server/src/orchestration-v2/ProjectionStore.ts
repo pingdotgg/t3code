@@ -521,7 +521,7 @@ export interface ProjectionRecordFilter {
   readonly providerTurnAttemptIds?: ReadonlyArray<RunAttemptId>;
   readonly attemptIds?: ReadonlyArray<RunAttemptId>;
   readonly checkpointIds?: ReadonlyArray<CheckpointId>;
-  readonly discardedCheckpointsAfterOrdinal?: number;
+  readonly rewindFromOrdinal?: number;
   readonly messageRoles?: ReadonlyArray<OrchestrationV2ConversationMessage["role"]>;
   readonly recentMessageLimit?: number;
   readonly monitorNotificationsOnly?: boolean;
@@ -5825,10 +5825,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             WHERE ${threadColumn(filter?.checkpointIds)} = ${threadId}
               ${filter?.checkpointIds === undefined ? sql`` : sql`AND checkpoint_id IN (SELECT value FROM json_each(${encodeIdList(filter.checkpointIds)}))`}
               ${
-                filter?.discardedCheckpointsAfterOrdinal === undefined
+                filter?.rewindFromOrdinal === undefined
                   ? sql``
                   : sql`
-                AND status != 'stale' AND ordinal_within_scope > ${filter.discardedCheckpointsAfterOrdinal}
+                AND status != 'stale' AND ordinal_within_scope >= ${filter.rewindFromOrdinal}
                 AND scope_id IN (
                   SELECT scope_id FROM orchestration_v2_projection_checkpoint_scopes
                   WHERE thread_id = ${threadId} AND kind IN ('root_run', 'manual'))`

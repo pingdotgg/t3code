@@ -129,7 +129,7 @@ export function AnnotatableCodeView({
   environmentId,
   projectId,
   codeViewKey,
-  files,
+  files: entries,
   pendingFiles,
   sectionId,
   sectionTitle,
@@ -167,6 +167,17 @@ export function AnnotatableCodeView({
   } | null>(null);
   const [draftText, setDraftText] = useState("");
 
+  // The same path can have one patch per checkout visit. A saved comment
+  // belongs to the occurrence selected in the viewer.
+  const occurrences = new Map<string, number>();
+  const files = entries.map((file) => {
+    const occurrence = occurrences.get(file.filePath) ?? 0;
+    occurrences.set(file.filePath, occurrence + 1);
+    return {
+      ...file,
+      sectionId: occurrence === 0 ? sectionId : `${sectionId}:occurrence:${occurrence}`,
+    };
+  });
   const filesByKey = new Map(files.map((file) => [file.fileKey, file]));
   if (
     draft !== null &&
@@ -195,12 +206,11 @@ export function AnnotatableCodeView({
   useEffect(() => {
     let moved = false;
     const next = reviewComments.map((comment) => {
-      const file = files.find((candidate) => candidate.filePath === comment.filePath);
-      if (
-        !file ||
-        comment.sectionId !== sectionId ||
-        (comment.fenceLanguage ?? "diff") !== "diff"
-      ) {
+      const file = files.find(
+        (candidate) =>
+          candidate.filePath === comment.filePath && candidate.sectionId === comment.sectionId,
+      );
+      if (!file || (comment.fenceLanguage ?? "diff") !== "diff") {
         return comment;
       }
       const relocated = relocateDiffReviewComment(file.fileDiff, comment);
@@ -209,11 +219,11 @@ export function AnnotatableCodeView({
       return { ...comment, ...relocated };
     });
     if (moved) setReviewComments(composerDraftTarget, next);
-  }, [composerDraftTarget, files, reviewComments, sectionId, setReviewComments]);
+  }, [composerDraftTarget, files, reviewComments, setReviewComments]);
 
   const draftEntry = draft ? draftAnnotation(draft.comment) : null;
   const items: CodeViewDiffItem<DiffCommentAnnotationGroup>[] = files.map(
-    ({ fileDiff, filePath, fileKey, fileVersion, collapsed }) => {
+    ({ fileDiff, filePath, fileKey, fileVersion, collapsed, sectionId }) => {
       const persisted = reviewComments
         .filter(
           (comment) =>
@@ -287,7 +297,7 @@ export function AnnotatableCodeView({
     const filePath = resolveFileDiffPath(item.fileDiff);
     const comment = buildDiffReviewComment({
       id,
-      sectionId,
+      sectionId: file.sectionId,
       sectionTitle,
       filePath,
       fileDiff: item.fileDiff,

@@ -26,6 +26,7 @@ import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import {
   withCheckpointRestoreReservation,
+  withTurnStartLease,
   withWorkspaceLease,
 } from "../workspace/workspaceLease.ts";
 import {
@@ -519,10 +520,21 @@ export const layer: Layer.Layer<
         Effect.gen(function* () {
           // Conversation-only rewind can overlap a capture. Read the checkpoints under
           // the same lock that publishes them, after the provider has finished.
-          const discarded = yield* projections.getThreadRecords(
+          const { checkpoints, checkpointScopes } = yield* projections.getThreadRecords(
             input.threadId,
             ["checkpointScopes", "checkpoints"],
-            { discardedCheckpointsAfterOrdinal: targetOrdinal },
+            { rewindFromOrdinal: targetOrdinal },
+          );
+          // The next checkout's baseline shares the kept turn's ordinal.
+          const kept = new Set(
+            checkpointScopes
+              .filter((s) => s.id === scope.id || s.parentScopeId === scope.id)
+              .map((s) => s.id),
+          );
+          const discarded = checkpoints.filter(
+            (candidate) =>
+              candidate.ordinalWithinScope > targetOrdinal ||
+              (isIntermediateCheckpointBaseline(candidate) && !kept.has(candidate.scopeId)),
           );
           const now = yield* DateTime.now;
           const makeEvent = <Event extends OrchestrationV2DomainEvent>(event: Omit<Event, "id">) =>
@@ -599,7 +611,7 @@ export const layer: Layer.Layer<
               }),
             );
           }
-          for (const staleCheckpoint of discarded.checkpoints) {
+          for (const staleCheckpoint of discarded) {
             events.push(
               yield* makeEvent({
                 type: "checkpoint.captured",
@@ -654,7 +666,7 @@ export const layer: Layer.Layer<
             }
           }
           yield* eventSink.write({ events });
-          return discarded;
+          return { checkpointScopes, checkpoints: discarded };
         }),
       );
 
@@ -662,13 +674,7 @@ export const layer: Layer.Layer<
       // hold until its Git timeout. Still before this effect ends, so the next turn's baseline
       // is taken after them.
       const staleByScope = Map.groupBy(staleCheckpoints, (stale) => stale.scopeId);
-      const ordinals = [
-        ...new Set([
-          ...runsToRollback.map((run) => run.ordinal),
-          ...staleCheckpoints.map((checkpoint) => checkpoint.ordinalWithinScope),
-        ]),
-      ];
-      if (ordinals.length === 0) return;
+      if (staleCheckpoints.length === 0 && runsToRollback.length === 0) return;
       const workspaceRoot = yield* projects.get(context.thread.projectId).pipe(
         Effect.map((project) => Option.getOrNull(project)?.workspaceRoot),
         Effect.orElseSucceed(() => undefined),
@@ -686,13 +692,21 @@ export const layer: Layer.Layer<
           (candidate) =>
             candidate.parentScopeId === root.id && candidate.repositoryPath !== undefined,
         );
-        if (staleByScope.get(root.id)?.some((discarded) => discarded.status === "ready")) {
+        const discarded = staleByScope.get(root.id) ?? [];
+        if (discarded.some((checkpoint) => checkpoint.status === "ready")) {
           const cwd = (yield* fileSystem.exists(root.cwd).pipe(Effect.orElseSucceed(() => false)))
             ? root.cwd
-            : (worktreePath ?? scope.cwd);
+            : (worktreePath ?? workspaceRoot ?? scope.cwd);
           scopes.push({ ...root, cwd });
         }
-        yield* checkpoints.discardSnapshots({ scopes: [...scopes, ...reachable], ordinals });
+        const ordinals = new Set(discarded.map((checkpoint) => checkpoint.ordinalWithinScope));
+        if (root.id === scope.id) {
+          for (const run of runsToRollback) ordinals.add(run.ordinal);
+        }
+        yield* checkpoints.discardSnapshots({
+          scopes: [...scopes, ...reachable],
+          ordinals: [...ordinals],
+        });
       }
     }, Effect.scoped);
 
@@ -704,15 +718,17 @@ export const layer: Layer.Layer<
           const thread = yield* projections.getThread(input.threadId);
           if (thread.worktreePath === null) return yield* execute(input);
           const worktreePath = path.resolve(thread.worktreePath);
-          const rollback = withWorkspaceLease(worktreePath, execute(input));
-          if (input.restoreFiles === false) return yield* rollback;
+          // A conversation rewind can reopen a removed checkout, like a turn
+          // start. It must still be able to run alongside a turn-end capture.
+          if (input.restoreFiles === false)
+            return yield* withTurnStartLease(worktreePath, execute(input));
           // A task can restore sibling checkouts outside its project directory.
           const taskFolder = yield* taskFolders.find(worktreePath);
           yield* withCheckpointRestoreReservation(
             fileSystem,
             path,
             taskFolder?.root ?? worktreePath,
-            rollback,
+            withWorkspaceLease(worktreePath, execute(input)),
           );
         },
         (effect, input) =>

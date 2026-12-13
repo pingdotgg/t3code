@@ -43,7 +43,7 @@ export const withWorkspaceLease = <A, E, R>(
 ): Effect.Effect<A, E, R> => workspaceLease(cwd, EXCLUSIVE, effect);
 
 /** Waits out exclusive holders of the folder; shared holders never wait on each other. */
-const withSharedWorkspaceLease = <A, E, R>(
+export const withSharedWorkspaceLease = <A, E, R>(
   cwd: string,
   effect: Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E, R> => workspaceLease(cwd, 1, effect);
@@ -157,6 +157,21 @@ const canonicalize = (
     }),
     Effect.orElseSucceed(() => target),
   );
+
+// Workspace moves already hold a thread lock. Refuse rather than wait for a
+// restore that may need that same lock to commit.
+export const isCheckpointRestoreReserved = Effect.fnUntraced(function* (
+  fileSystem: FileSystem.FileSystem,
+  path: Path.Path,
+  target: string,
+) {
+  if (reservations.size === 0) return false;
+  const cwd = yield* canonicalize(fileSystem, path, path.resolve(target));
+  for (const held of reservations) {
+    if (conflicts(path, held, { cwd, kind: "turn-start" })) return true;
+  }
+  return false;
+});
 
 const withReservation =
   (kind: Reservation["kind"]) =>
