@@ -10,6 +10,7 @@ import {
   TextIcon,
   XIcon,
 } from "lucide-react";
+import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
 import type { ExpandedImageItem, ExpandedImagePreview } from "./ExpandedImagePreview";
@@ -304,23 +305,18 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
         <DialogTitle className="sr-only">
           {isVideo ? gt`Expanded video preview` : gt`Expanded image preview`}
         </DialogTitle>
-        <Button
-          type="button"
-          ref={closeButtonRef}
-          size="icon"
-          variant="media-close"
-          className="absolute end-0 top-0 z-20 max-[8rem]:end-auto max-[8rem]:left-1/2 max-[8rem]:-translate-x-1/2"
-          onClick={editing ? cancelEdit : close}
-          aria-label={
-            editing
-              ? gt`Cancel drawing`
-              : isVideo
-                ? gt`Close video preview`
-                : gt`Close image preview`
-          }
-        >
-          <XIcon aria-hidden="true" />
-        </Button>
+        {editing && (
+          <Button
+            type="button"
+            size="icon"
+            variant="media-close"
+            className="absolute end-0 top-0 z-20"
+            onClick={cancelEdit}
+            aria-label={gt`Cancel drawing`}
+          >
+            <XIcon aria-hidden="true" />
+          </Button>
+        )}
         {preview.images.length > 1 && (
           <Button
             type="button"
@@ -336,6 +332,88 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
         )}
         <MediaActions source={actionsSource} showTooltip={false}>
           <div className="relative isolate z-10 flex max-h-full max-w-[var(--media-width)] flex-col items-center">
+            {/* Drawing hides the header; the floating drawing toolbar takes its place. */}
+            <div
+              className={cn(
+                "mb-2 flex w-full min-w-[min(14rem,var(--media-width))] items-center gap-2 contain-inline-size text-xs text-white/80",
+                editing && "invisible",
+              )}
+            >
+              <span className="me-auto truncate" aria-live="polite" aria-atomic="true">
+                {item.name}
+                {preview.images.length > 1 ? ` (${index + 1}/${preview.images.length})` : ""}
+              </span>
+              {accessibilityDetails && item.source ? (
+                <SharedTooltipTrigger
+                  render={
+                    <Button
+                      aria-label={contentsLabel}
+                      aria-pressed={showingAccessibilityDetails}
+                      disabled={editing}
+                      onClick={() =>
+                        setAccessibilityDetailsSrc(showingAccessibilityDetails ? null : item.src)
+                      }
+                      size="icon-micro"
+                      variant="overlay"
+                    />
+                  }
+                  label={contentsLabel}
+                >
+                  {showingAccessibilityDetails ? (
+                    <ImageIcon className="size-3" aria-hidden="true" />
+                  ) : (
+                    <TextIcon className="size-3" aria-hidden="true" />
+                  )}
+                </SharedTooltipTrigger>
+              ) : item.source ? (
+                <SnapShotContentsButton source={item.source} side="top" />
+              ) : null}
+              {onAttachFile ? (
+                <AttachPreviewFileButton
+                  source={actionsSource}
+                  disabled={
+                    (item.src === null && actionsSource.asset === undefined) ||
+                    (!isVideo && failedImageSrc === item.src) ||
+                    editing
+                  }
+                  onAttach={onAttachFile}
+                />
+              ) : null}
+              {item.onCopySnapshot && (
+                <div className="-my-1.5">
+                  <SnapShotCopyButton onCopy={item.onCopySnapshot} />
+                </div>
+              )}
+              {item.edit && !isVideo ? (
+                <SharedTooltipTrigger
+                  render={
+                    <Button
+                      ref={editButtonRef}
+                      aria-label={gt`Draw on image`}
+                      disabled={
+                        showingAccessibilityDetails || imageUnavailable || editStatus.saving
+                      }
+                      onClick={() => setEditing(true)}
+                      size="icon"
+                      variant="media-close"
+                    />
+                  }
+                  label={gt`Draw on image`}
+                >
+                  <PencilIcon aria-hidden="true" />
+                </SharedTooltipTrigger>
+              ) : null}
+              <Button
+                type="button"
+                ref={closeButtonRef}
+                size="icon"
+                variant="media-close"
+                onClick={close}
+                aria-label={isVideo ? gt`Close video preview` : gt`Close image preview`}
+              >
+                <XIcon aria-hidden="true" />
+              </Button>
+            </div>
             {item.type === "video" ? (
               <ExpandedVideo key={index} item={item} />
             ) : showingAccessibilityDetails ? (
@@ -381,73 +459,6 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                 }
               />
             )}
-            <div className="mt-2 flex max-w-[var(--media-width)] items-center justify-center gap-1.5 text-xs text-white/80 max-sm:px-10">
-              <span className="truncate" aria-live="polite" aria-atomic="true">
-                {item.name}
-                {preview.images.length > 1 ? ` (${index + 1}/${preview.images.length})` : ""}
-              </span>
-              {accessibilityDetails && item.source ? (
-                <SharedTooltipTrigger
-                  render={
-                    <Button
-                      aria-label={contentsLabel}
-                      aria-pressed={showingAccessibilityDetails}
-                      disabled={editing}
-                      onClick={() =>
-                        setAccessibilityDetailsSrc(showingAccessibilityDetails ? null : item.src)
-                      }
-                      size="icon-micro"
-                      variant="overlay"
-                    />
-                  }
-                  label={contentsLabel}
-                >
-                  {showingAccessibilityDetails ? (
-                    <ImageIcon className="size-3" aria-hidden="true" />
-                  ) : (
-                    <TextIcon className="size-3" aria-hidden="true" />
-                  )}
-                </SharedTooltipTrigger>
-              ) : item.source ? (
-                <SnapShotContentsButton source={item.source} side="top" />
-              ) : null}
-              {item.edit && !isVideo ? (
-                <SharedTooltipTrigger
-                  render={
-                    <Button
-                      ref={editButtonRef}
-                      aria-label={gt`Draw on image`}
-                      aria-pressed={editing}
-                      disabled={
-                        showingAccessibilityDetails || imageUnavailable || editStatus.saving
-                      }
-                      onClick={() => (editing ? cancelEdit() : setEditing(true))}
-                      size="icon-micro"
-                      variant={editing ? "default" : "overlay"}
-                    />
-                  }
-                  label={gt`Draw on image`}
-                >
-                  <PencilIcon className="size-3" aria-hidden="true" />
-                </SharedTooltipTrigger>
-              ) : null}
-              {onAttachFile ? (
-                <AttachPreviewFileButton
-                  source={actionsSource}
-                  disabled={
-                    (item.src === null && actionsSource.asset === undefined) ||
-                    (!isVideo && failedImageSrc === item.src) ||
-                    editing
-                  }
-                  onAttach={onAttachFile}
-                />
-              ) : null}
-              {item.onCopySnapshot && (
-                <div className="-my-1.5">
-                  <SnapShotCopyButton onCopy={item.onCopySnapshot} />
-                </div>
-              )}
-            </div>
           </div>
         </MediaActions>
         {preview.images.length > 1 && (
