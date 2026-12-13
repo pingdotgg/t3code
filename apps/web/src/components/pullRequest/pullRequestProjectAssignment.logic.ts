@@ -12,6 +12,7 @@ import {
 export interface AssignableProject {
   readonly id: ProjectId;
   readonly environmentId: EnvironmentId;
+  readonly archivedAt?: string | null | undefined;
   readonly repositoryIdentity?:
     | Partial<Pick<RepositoryIdentity, "canonicalKey" | "provider" | "locator">>
     | null
@@ -177,7 +178,7 @@ export function assignProjectsToEnvironments(
 }
 
 export function pullRequestProjectQueries(
-  projects: ReadonlyArray<AssignableProject>,
+  allProjects: ReadonlyArray<AssignableProject>,
   environmentIds: ReadonlyArray<EnvironmentId>,
   hostAvailability?: PullRequestHostAvailability,
   unreachableEnvironmentIds?: ReadonlySet<EnvironmentId>,
@@ -185,6 +186,8 @@ export function pullRequestProjectQueries(
   readonly environmentId: EnvironmentId;
   readonly projectIds?: ReadonlyArray<ProjectId>;
 }> {
+  // Servers leave archived projects out of unfiltered reads, so they must not own a repository here.
+  const projects = allProjects.filter((project) => project.archivedAt == null);
   const assignment = assignProjectsToEnvironments(
     projects,
     environmentIds,
