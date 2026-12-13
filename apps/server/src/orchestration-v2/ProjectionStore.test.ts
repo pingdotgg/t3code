@@ -57,6 +57,7 @@ import {
   encodeThreadHistoryCursor,
   OLDER_THREAD_HISTORY_PAGE_POLICY,
   selectHistoryPageFromCursor,
+  THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT,
   THREAD_HISTORY_PAGE_POLICY,
   THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
   THREAD_HISTORY_TURN_SNAPSHOT_ROW_LIMIT,
@@ -3912,6 +3913,229 @@ it.effect("a fork's bounded snapshot pages into an inherited turn longer than a 
       older.items.at(-1)?.item.ordinal,
       recent.projection.visibleTurnItems[0]!.item.ordinal - 1,
     );
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("a fork reads older local history without indexing its parent", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const at = DateTime.makeUnsafe(Date.UTC(2026, 11, 11, 12));
+    const instanceId = ProviderInstanceId.make("codex");
+    const modelSelection = { instanceId, model: "gpt-5.5" };
+    const parentId = ThreadId.make("thread:fork-local-older:parent");
+    const forkId = ThreadId.make("thread:fork-local-older:fork");
+    const parentRunId = RunId.make("run:fork-local-older:parent");
+    const created = (threadId: ThreadId, isFork: boolean) =>
+      store.apply({
+        id: EventId.make(`event:${threadId}:created`),
+        type: "thread.created",
+        threadId,
+        occurredAt: at,
+        payload: {
+          createdBy: "user",
+          creationSource: "web",
+          id: threadId,
+          projectId: ProjectId.make("project:fork-local-older"),
+          title: threadId,
+          providerInstanceId: instanceId,
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          activeProviderThreadId: null,
+          lineage: isFork
+            ? { parentThreadId: parentId, relationshipToParent: "fork", rootThreadId: parentId }
+            : { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+          forkedFrom: isFork ? { type: "run", threadId: parentId, runId: parentRunId } : null,
+          createdAt: at,
+          updatedAt: at,
+          archivedAt: null,
+          settledOverride: null,
+          settledAt: null,
+          lastVisitedAt: null,
+          deletedAt: null,
+        },
+      });
+    const completedTurn = Effect.fn(function* (
+      threadId: ThreadId,
+      runId: RunId,
+      turn: number,
+      commands = 0,
+    ) {
+      const nodeId = NodeId.make(`node:${runId}`);
+      const userMessageId = MessageId.make(`message:${runId}:user`);
+      yield* store.apply({
+        id: EventId.make(`event:${runId}`),
+        type: "run.updated",
+        threadId,
+        runId,
+        occurredAt: at,
+        payload: {
+          id: runId,
+          threadId,
+          ordinal: turn + 1,
+          providerInstanceId: instanceId,
+          modelSelection,
+          providerThreadId: null,
+          userMessageId,
+          rootNodeId: nodeId,
+          activeAttemptId: null,
+          status: "completed",
+          requestedAt: at,
+          startedAt: at,
+          completedAt: at,
+          checkpointId: null,
+          contextHandoffId: null,
+        },
+      });
+      const item = (index: number) =>
+        ({
+          id: TurnItemId.make(`turn-item:${runId}:${index}`),
+          threadId,
+          runId,
+          nodeId,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: turn * 1000 + index,
+          status: "completed",
+          title: null,
+          startedAt: at,
+          completedAt: at,
+          updatedAt: at,
+        }) as const;
+      yield* store.apply({
+        id: EventId.make(`event:${runId}:user`),
+        type: "turn-item.updated",
+        threadId,
+        runId,
+        occurredAt: at,
+        payload: {
+          ...item(0),
+          type: "user_message",
+          createdBy: "user",
+          creationSource: "web",
+          messageId: userMessageId,
+          inputIntent: "turn_start",
+          text: "Start",
+          attachments: [],
+        },
+      });
+      for (let index = 1; index <= commands; index++)
+        yield* store.apply({
+          id: EventId.make(`event:${runId}:command:${index}`),
+          type: "turn-item.updated",
+          threadId,
+          runId,
+          occurredAt: at,
+          payload:
+            index === commands / 2
+              ? {
+                  ...item(index),
+                  type: "assistant_message",
+                  messageId: MessageId.make(`message:${runId}:progress`),
+                  text: "Checking",
+                  streaming: false,
+                }
+              : { ...item(index), type: "command_execution", input: `check ${index}` },
+        });
+      yield* store.apply({
+        id: EventId.make(`event:${runId}:reply`),
+        type: "turn-item.updated",
+        threadId,
+        runId,
+        occurredAt: at,
+        payload: {
+          ...item(commands + 1),
+          type: "assistant_message",
+          messageId: MessageId.make(`message:${runId}:reply`),
+          text: "Done",
+          streaming: false,
+        },
+      });
+    });
+
+    yield* created(parentId, false);
+    yield* completedTurn(parentId, parentRunId, 0);
+    yield* created(forkId, true);
+    for (let turn = 0; turn < 60; turn++)
+      yield* completedTurn(
+        forkId,
+        RunId.make(`run:fork-local-older:${turn}`),
+        turn,
+        // The first turn holds more work than stays inline, so it folds into a group.
+        turn === 0 ? THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT + 10 : 0,
+      );
+
+    const window = yield* store.getThreadSnapshotWindow(forkId, {
+      rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
+      userTurnLimit: THREAD_HISTORY_PAGE_POLICY.maxUserTurns,
+    });
+    const recent = buildBoundedThreadProjection(window);
+    assert.isTrue(recent.projection.visibleTurnItems.every((row) => row.visibility === "local"));
+    // Any event on the fork, such as a recorded visit, drops a cached index.
+    const { thread } = yield* store.getThreadProjection(forkId);
+    yield* store.apply({
+      id: EventId.make("event:fork-local-older:visited"),
+      type: "thread.visited",
+      threadId: forkId,
+      occurredAt: at,
+      payload: { ...thread, lastVisitedAt: at },
+    });
+
+    const spans: Array<string> = [];
+    const tracer = Tracer.make({
+      span(options) {
+        spans.push(options.name);
+        return new Tracer.NativeSpan(options);
+      },
+    });
+    const older = yield* store
+      .getThreadHistoryPage(forkId, recent.historyCursor!)
+      .pipe(Effect.withTracer(tracer));
+    assert.isAbove(older.items.length, 0);
+    assert.isTrue(older.items.every((row) => row.visibility === "local"));
+    assert.notInclude(spans, "ProjectionStore.readTimelineIndex");
+
+    // Expanding the first turn's folded group reads only the fork's own rows too.
+    let cursor: string | null = recent.historyCursor!;
+    let group: (typeof older.items)[number] | undefined;
+    while (cursor !== null && group === undefined) {
+      const page: OrchestrationV2ThreadHistoryPage = yield* store.getThreadHistoryPage(
+        forkId,
+        cursor,
+        undefined,
+        false,
+        "deferred-turns",
+      );
+      group = page.items.find((row) => row.item.deferredWork?.deferredTurn === true);
+      cursor = page.nextCursor;
+    }
+    assert.isDefined(group);
+    assert.equal(group!.visibility, "local");
+    const { thread: visited } = yield* store.getThreadProjection(forkId);
+    yield* store.apply({
+      id: EventId.make("event:fork-local-older:visited-again"),
+      type: "thread.visited",
+      threadId: forkId,
+      occurredAt: at,
+      payload: { ...visited, lastVisitedAt: at },
+    });
+    spans.length = 0;
+    const expanded = yield* store
+      .getThreadHistoryPage(
+        forkId,
+        group!.item.deferredWork!.cursor,
+        String(group!.sourceItemId),
+        false,
+        "work",
+      )
+      .pipe(Effect.withTracer(tracer));
+    assert.isTrue(expanded.items.some((row) => row.item.type === "command_execution"));
+    assert.isTrue(expanded.items.every((row) => row.visibility === "local"));
+    assert.notInclude(spans, "ProjectionStore.readTimelineIndex");
   }).pipe(Effect.provide(layerTest)),
 );
 
