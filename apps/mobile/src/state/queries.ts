@@ -1,12 +1,6 @@
-import {
-  legacyThreadPullRequestKey,
-  threadPullRequestKeyOf,
-} from "@t3tools/client-runtime/thread-pull-requests";
-import {
-  composerPullRequestsFromLinks,
-  filterComposerPullRequestMatches,
-  withLinkedComposerPullRequestsFirst,
-} from "@t3tools/shared/composerPullRequestMatches";
+import { threadPullRequestKeyOf } from "@t3tools/client-runtime/thread-pull-requests";
+import { matchComposerLinkedPullRequests } from "@t3tools/shared/composerPullRequestMatches";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { resolveFilesystemReadAccess } from "@t3tools/client-runtime/state/filesystem";
 import { environmentSession } from "./session";
 import { useEnvironmentPresentation } from "./presentation";
@@ -42,12 +36,11 @@ import { useEffect, useMemo, useState } from "react";
 
 import { appAtomRegistry } from "./atom-registry";
 import { orchestrationEnvironment } from "./orchestration";
-import { olderSettledThreads, threadFamilies } from "./threads";
+import { environmentThreadShells, olderSettledThreads, threadFamilies } from "./threads";
 import { projectEnvironment } from "./projects";
 import { useEnvironmentQuery } from "./query";
 import { msg, useMessages } from "gt-react-native";
 import { vcsEnvironment } from "./vcs";
-import { composerPullRequests } from "./pull-requests";
 import {
   buildCheckpointDiffTargets,
   type CheckpointDiffTarget,
@@ -113,69 +106,33 @@ export function useDebouncedValue<A>(value: A, delayMs: number): A {
   return debounced;
 }
 
+const NO_THREAD_SHELLS = Atom.make<ReadonlyArray<EnvironmentThreadShell>>([]);
+
 export function useComposerPullRequestSearch(input: {
   environmentId: EnvironmentId | null;
   projectId: ProjectId | null;
-  repository: string | null;
   threadPullRequests?: ReadonlyArray<ThreadPullRequestLink> | undefined;
   query: string | null;
 }) {
-  const query = useDebouncedValue(input.query, 180);
-  const linked =
-    input.projectId === null
-      ? []
-      : composerPullRequestsFromLinks(input.threadPullRequests ?? [], input.projectId);
-  // Only an exact number reaches the forge: listing the project fans out across every repository.
-  const number = query !== null && /^\d+$/.test(query) ? Number(query) : null;
-  const exact = useEnvironmentQuery(
-    query === input.query &&
-      input.environmentId !== null &&
-      input.projectId !== null &&
-      input.repository !== null &&
-      number !== null &&
-      Number.isSafeInteger(number) &&
-      number > 0 &&
-      !linked.some(
-        (entry) =>
-          entry.number === number &&
-          entry.repository.toLowerCase() === input.repository?.toLowerCase(),
-      )
-      ? composerPullRequests.detail({
-          environmentId: input.environmentId,
-          input: { projectId: input.projectId, repository: input.repository, number },
-        })
-      : null,
+  const projectThreads = useAtomValue(
+    input.query !== null && input.environmentId !== null && input.projectId !== null
+      ? environmentThreadShells.threadShellsForProjectRefsAtom([
+          { environmentId: input.environmentId, projectId: input.projectId },
+        ])
+      : NO_THREAD_SHELLS,
   );
-  // Only the host: the URL's full repository path would not match the project's selector.
-  const exactEntry =
-    exact.data && query === input.query
-      ? { ...exact.data, host: legacyThreadPullRequestKey(exact.data).host }
-      : null;
-  const entries = (() => {
-    if (input.query === null || input.projectId === null || input.repository === null) return [];
-    if (/^\d*$/.test(input.query)) {
-      return filterComposerPullRequestMatches({
-        keyOf: threadPullRequestKeyOf,
-        entries: exactEntry ? [exactEntry] : [],
-        linked,
-        projectId: input.projectId,
-        repository: input.repository,
-        query: input.query,
-        limit: 20,
-      });
-    }
-    return withLinkedComposerPullRequestsFirst({
-      keyOf: threadPullRequestKeyOf,
-      matches: [],
-      linked,
-      query: input.query,
-      limit: 20,
-    });
-  })();
   return {
-    entries,
-    isPending: input.query !== null && (query !== input.query || exact.isPending),
-    error: exact.error,
+    entries:
+      input.query === null || input.projectId === null
+        ? []
+        : matchComposerLinkedPullRequests({
+            keyOf: threadPullRequestKeyOf,
+            projectId: input.projectId,
+            threadLinks: input.threadPullRequests ?? [],
+            projectThreadLinks: projectThreads.map((thread) => thread.pullRequests),
+            query: input.query,
+            limit: 20,
+          }),
   };
 }
 

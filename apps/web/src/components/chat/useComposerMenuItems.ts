@@ -1,8 +1,5 @@
 import { useGT, useMessages } from "gt-react";
-import {
-  legacyThreadPullRequestKey,
-  threadPullRequestKeyOf,
-} from "@t3tools/client-runtime/thread-pull-requests";
+import { threadPullRequestKeyOf } from "@t3tools/client-runtime/thread-pull-requests";
 import {
   matchComposerEnvironmentItems,
   matchComposerProjectItems,
@@ -15,15 +12,12 @@ import type {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ScopedProjectRef,
   ServerProvider,
   ThreadId,
   ThreadPullRequestLink,
 } from "@t3tools/contracts";
-import {
-  composerPullRequestsFromLinks,
-  filterComposerPullRequestMatches,
-  withLinkedComposerPullRequestsFirst,
-} from "@t3tools/shared/composerPullRequestMatches";
+import { matchComposerLinkedPullRequests } from "@t3tools/shared/composerPullRequestMatches";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
 
 import type { ComposerTrigger } from "../../composer-logic";
@@ -35,12 +29,14 @@ import {
   getProviderSlashCommandsForSlashMenu,
 } from "@t3tools/client-runtime/providerSkills";
 import { searchProviderSkills } from "../../providerSkillSearch";
-import { useProjects, useVisibleThreadShells } from "~/state/entities";
+import {
+  useProjects,
+  useThreadShellsForProjectRefs,
+  useVisibleThreadShells,
+} from "~/state/entities";
 import { useEnvironmentIdentities, useEnvironmentMachines } from "~/state/environments";
 import { offersLinkedEnvironmentsAtom } from "~/state/peerLinks";
-import { pullRequestEnvironment } from "~/state/pullRequests";
-import { useEnvironmentQuery } from "~/state/query";
-import { useComposerPathSearch, useDebouncedValue, useThreadSearch } from "~/state/queries";
+import { useComposerPathSearch, useThreadSearch } from "~/state/queries";
 import type { ComposerCommandItem } from "./ComposerCommandMenu";
 import { matchComposerModelItems } from "./composerModelMentions";
 import type { ModelEsque } from "./providerIconUtils";
@@ -51,6 +47,7 @@ import {
 } from "./composerSlashCommandSearch";
 
 const COMPOSER_PULL_REQUEST_RESULT_LIMIT = 12;
+const NO_PROJECT_REFS: ReadonlyArray<ScopedProjectRef> = [];
 
 /** Builds the @, /, $ and # suggestion lists, running the searches each trigger needs. */
 export function useComposerMenuItems({
@@ -132,40 +129,10 @@ export function useComposerMenuItems({
     messages,
   );
 
-  // Only an exact number reaches the forge: listing the project fans out across every repository.
-  const pullRequestTriggerNumber = (() => {
-    if (composerTrigger?.kind !== "pull-request" || composerTrigger.query.length === 0) {
-      return null;
-    }
-    const number = Number(composerTrigger.query);
-    return Number.isSafeInteger(number) && number > 0 ? number : null;
-  })();
-  const debouncedPullRequestNumber = useDebouncedValue(pullRequestTriggerNumber, 180);
-  const settledPullRequestNumber =
-    pullRequestTriggerNumber === debouncedPullRequestNumber ? pullRequestTriggerNumber : null;
-  const linkedPullRequests =
-    pullRequestProjectId === null
-      ? []
-      : composerPullRequestsFromLinks(threadPullRequests ?? [], pullRequestProjectId);
-  const linkedHasExactPullRequest = linkedPullRequests.some(
-    (entry) =>
-      entry.repository.trim().toLowerCase() === pullRequestRepository?.trim().toLowerCase() &&
-      entry.number === settledPullRequestNumber,
-  );
-  const exactPullRequestLookup = useEnvironmentQuery(
-    settledPullRequestNumber === null ||
-      pullRequestProjectId === null ||
-      pullRequestRepository === null ||
-      linkedHasExactPullRequest
-      ? null
-      : pullRequestEnvironment.detail({
-          environmentId,
-          input: {
-            projectId: pullRequestProjectId,
-            repository: pullRequestRepository,
-            number: settledPullRequestNumber,
-          },
-        }),
+  const pullRequestProjectThreads = useThreadShellsForProjectRefs(
+    composerTriggerKind === "pull-request" && pullRequestProjectId !== null
+      ? [{ environmentId, projectId: pullRequestProjectId }]
+      : NO_PROJECT_REFS,
   );
 
   const items = ((): ComposerCommandItem[] => {
@@ -315,38 +282,15 @@ export function useComposerMenuItems({
           (skill.scope ? gt`${{ scope: skill.scope }} skill` : gt`Run provider skill`),
       }));
     }
-    if (
-      composerTrigger.kind === "pull-request" &&
-      pullRequestProjectId !== null &&
-      pullRequestRepository !== null
-    ) {
-      const exactPullRequest =
-        exactPullRequestLookup.data?.number === pullRequestTriggerNumber
-          ? [
-              {
-                ...exactPullRequestLookup.data,
-                // Only the host: the URL's full repository path would not match the project's selector.
-                host: legacyThreadPullRequestKey(exactPullRequestLookup.data).host,
-              },
-            ]
-          : [];
-      const matches = /^\d*$/u.test(composerTrigger.query)
-        ? filterComposerPullRequestMatches({
-            keyOf: threadPullRequestKeyOf,
-            entries: exactPullRequest,
-            linked: linkedPullRequests,
-            projectId: pullRequestProjectId,
-            repository: pullRequestRepository,
-            query: composerTrigger.query,
-            limit: COMPOSER_PULL_REQUEST_RESULT_LIMIT,
-          })
-        : withLinkedComposerPullRequestsFirst({
-            keyOf: threadPullRequestKeyOf,
-            matches: [],
-            linked: linkedPullRequests,
-            query: composerTrigger.query,
-            limit: COMPOSER_PULL_REQUEST_RESULT_LIMIT,
-          });
+    if (composerTrigger.kind === "pull-request" && pullRequestProjectId !== null) {
+      const matches = matchComposerLinkedPullRequests({
+        keyOf: threadPullRequestKeyOf,
+        projectId: pullRequestProjectId,
+        threadLinks: threadPullRequests ?? [],
+        projectThreadLinks: pullRequestProjectThreads.map((thread) => thread.pullRequests),
+        query: composerTrigger.query,
+        limit: COMPOSER_PULL_REQUEST_RESULT_LIMIT,
+      });
       return matches.map((pullRequest) => ({
         id: `pull-request:${pullRequest.projectId}:${threadPullRequestKeyOf(pullRequest)}`,
         type: "pull-request",
@@ -361,7 +305,8 @@ export function useComposerMenuItems({
         },
         label: `#${pullRequest.number}`,
         description:
-          pullRequest.repository.trim().toLowerCase() === pullRequestRepository.trim().toLowerCase()
+          pullRequest.repository.trim().toLowerCase() ===
+          pullRequestRepository?.trim().toLowerCase()
             ? pullRequest.title
             : `${pullRequest.repository} · ${pullRequest.title}`,
       }));
@@ -371,23 +316,18 @@ export function useComposerMenuItems({
   const isLoading =
     (composerTriggerKind === "path" && workspaceEntries.isPending) ||
     ((composerTriggerKind === "skill" || composerTriggerKind === "slash-command") &&
-      workspaceSkillsScanning) ||
-    (composerTriggerKind === "pull-request" &&
-      pullRequestProjectId !== null &&
-      pullRequestRepository !== null &&
-      (pullRequestTriggerNumber !== debouncedPullRequestNumber ||
-        exactPullRequestLookup.isPending));
+      workspaceSkillsScanning);
   const emptyState = (() => {
     if (composerTriggerKind === "skill") {
       return gt`No skills found. Try / to browse provider commands.`;
     }
     if (composerTriggerKind === "pull-request") {
-      if (pullRequestProjectId === null || pullRequestRepository === null) {
+      if (pullRequestProjectId === null) {
         return gt`Pull requests are not available for this project.`;
       }
       return composerTrigger?.query
         ? gt`No pull request matches ${{ query: composerTrigger.query }}.`
-        : gt`No pull requests found in this repository.`;
+        : gt`No linked pull requests`;
     }
     return composerTriggerKind === "path"
       ? gt`No matching files or folders.`

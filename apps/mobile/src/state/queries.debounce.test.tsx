@@ -47,6 +47,7 @@ vi.mock("./orchestration", () => ({
 }));
 vi.mock("./vcs", () => ({ vcsEnvironment: { listRefs: mocks.listRefs } }));
 vi.mock("./threads", () => ({
+  environmentThreadShells: { threadShellsForProjectRefsAtom: () => Atom.make([]) },
   olderSettledThreads: { olderSettledAtom: () => Atom.make(null) },
   threadFamilies: { mountRows: () => () => {} },
 }));
@@ -409,7 +410,6 @@ it("offers the thread's linked pull requests for # without listing every reposit
     latest = useComposerPullRequestSearch({
       environmentId: EnvironmentId.make("test-environment"),
       projectId: ProjectId.make("project-1"),
-      repository: "owner/repo",
       threadPullRequests: [link],
       query: "",
     });

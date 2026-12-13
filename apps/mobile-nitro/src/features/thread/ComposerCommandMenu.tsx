@@ -37,13 +37,8 @@ import {
   type ServerProvider,
   type ServerProviderSkill,
   type ServerProviderSlashCommand,
-  type ThreadPullRequestLink,
 } from "@t3tools/contracts";
-import {
-  composerPullRequestsFromLinks,
-  filterComposerPullRequestMatches,
-  withLinkedComposerPullRequestsFirst,
-} from "@t3tools/shared/composerPullRequestMatches";
+import { matchComposerLinkedPullRequests } from "@t3tools/shared/composerPullRequestMatches";
 import {
   formatComposerContextReference,
   threadContextRecord,
@@ -481,37 +476,6 @@ function usePathSearch(environmentId: EnvironmentId, cwd: string | null, query: 
   return sameCheckout ? (AsyncResult.getOrElse(result, () => null)?.entries ?? []) : [];
 }
 
-/**
- * apps/mobile's useComposerPullRequestSearch for `#`: the thread's linked pull requests, by number
- * or by words of their title and branch. Listing the project's would fan out across every repository.
- */
-function pullRequestSearch(input: {
-  readonly projectId: ProjectId | null;
-  readonly repository: string | null;
-  readonly links: ReadonlyArray<ThreadPullRequestLink>;
-  readonly query: string | null;
-}) {
-  if (input.query === null || input.projectId === null || input.repository === null) return [];
-  const linked = composerPullRequestsFromLinks(input.links, input.projectId);
-  return /^\d*$/.test(input.query)
-    ? filterComposerPullRequestMatches({
-        keyOf: threadPullRequestKeyOf,
-        entries: [],
-        linked,
-        projectId: input.projectId,
-        repository: input.repository,
-        query: input.query,
-        limit: 20,
-      })
-    : withLinkedComposerPullRequestsFirst({
-        keyOf: threadPullRequestKeyOf,
-        matches: [],
-        linked,
-        query: input.query,
-        limit: 20,
-      });
-}
-
 const SKILL_SOURCE_SYMBOL: Record<ProviderSkillSourceKind, string> = {
   app: "square.grid.2x2",
   repo: "folder",
@@ -662,12 +626,25 @@ function MenuPopover(props: {
       ? environmentThreadShells.threadShellAtom(props.threadRef)
       : NO_SHELL,
   );
-  const pullRequestEntries = pullRequestSearch({
-    projectId: props.projectId,
-    repository: props.repository,
-    links: threadShell?.pullRequests ?? [],
-    query: trigger.kind === "pull-request" ? trigger.query : null,
-  });
+  const projectThreads = useAtomValue(
+    trigger.kind === "pull-request" && props.projectId !== null
+      ? environmentThreadShells.threadShellsForProjectRefsAtom([
+          { environmentId, projectId: props.projectId },
+        ])
+      : NO_SHELLS,
+  );
+  // Only links the client already has: listing the project fans out across every repository.
+  const pullRequestEntries =
+    trigger.kind === "pull-request" && props.projectId !== null
+      ? matchComposerLinkedPullRequests({
+          keyOf: threadPullRequestKeyOf,
+          projectId: props.projectId,
+          threadLinks: threadShell?.pullRequests ?? [],
+          projectThreadLinks: projectThreads.map((thread) => thread.pullRequests),
+          query: trigger.query,
+          limit: 20,
+        })
+      : [];
   // Thread mentions rank by recency as of when the menu opened.
   const [now] = useState(() => Date.now());
   const shells = useAtomValue(
@@ -778,7 +755,7 @@ function MenuPopover(props: {
   const pullRequestNotice =
     trigger.kind !== "pull-request" || items.length > 0
       ? null
-      : props.projectId === null || props.repository === null
+      : props.projectId === null
         ? m(msg("Pull requests are unavailable for this project."))
         : m(msg("No matching pull requests."));
   if (items.length === 0 && pullRequestNotice === null) return null;
