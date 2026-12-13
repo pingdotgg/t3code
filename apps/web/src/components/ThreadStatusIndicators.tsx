@@ -1486,7 +1486,12 @@ export function ThreadSearchPullRequestNumber({
         : pr.state;
   return (
     <span
-      aria-label={presentation.label}
+      aria-label={
+        // Aggregate labels describe the current link or only a count; name the shown number too.
+        number !== undefined && presentation.more > 0
+          ? `#${number}, ${presentation.label}`
+          : presentation.label
+      }
       className={cn(
         "inline-flex shrink-0 items-center gap-0.5 text-xs tabular-nums",
         settled
