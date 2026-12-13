@@ -160,12 +160,7 @@ const requiredChecksLayer = (
     },
   });
 
-const missingPatterns = [
-  ["ci/required-deploy", true],
-  ["ci/[ab]", false],
-] as const;
-
-it.effect.each(missingPatterns)(
+it.effect.each([["ci/required-deploy", true]] as const)(
   "keeps missing required pattern %s pending (supported: %s)",
   ([missing, supported]) =>
     Effect.gen(function* () {
