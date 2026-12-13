@@ -1,6 +1,8 @@
-import { assert, it } from "@effect/vitest";
+import { assert, it, vi } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 
 import { decodeTurnItemPayload, decodeTurnItemPayloadSync } from "./TurnItemPayload.ts";
 
@@ -129,3 +131,53 @@ it("reads unknown turn item types as notices on the synchronous path too", () =>
   );
   assert.throws(() => decodeTurnItemPayloadSync("{not json"));
 });
+
+it.effect("parses each turn item JSON payload at most once across effect and sync paths", () =>
+  Effect.gen(function* () {
+    const knownPayload = JSON.stringify(elevationRequest);
+    const unknownPayload = JSON.stringify(futureItem);
+    const invalidKnownPayload = JSON.stringify({ ...elevationRequest, type: "system_notice" });
+    const parseSpy = vi.spyOn(JSON, "parse");
+
+    try {
+      const known = yield* decodeTurnItemPayload(knownPayload);
+      assert.strictEqual(known.type, "elevation_request");
+      assert.strictEqual(parseSpy.mock.calls.length, 1);
+
+      parseSpy.mockClear();
+      const knownSync = decodeTurnItemPayloadSync(knownPayload);
+      assert.strictEqual(knownSync.type, "elevation_request");
+      assert.strictEqual(parseSpy.mock.calls.length, 1);
+
+      parseSpy.mockClear();
+      const unknown = yield* decodeTurnItemPayload(unknownPayload);
+      assert.strictEqual(unknown.type, "system_notice");
+      assert.strictEqual(parseSpy.mock.calls.length, 1);
+
+      parseSpy.mockClear();
+      const unknownSync = decodeTurnItemPayloadSync(unknownPayload);
+      assert.strictEqual(unknownSync.type, "system_notice");
+      assert.strictEqual(parseSpy.mock.calls.length, 1);
+
+      parseSpy.mockClear();
+      const invalidKnown = yield* Effect.result(decodeTurnItemPayload(invalidKnownPayload));
+      assert.isTrue(Result.isFailure(invalidKnown) && Schema.isSchemaError(invalidKnown.failure));
+      assert.strictEqual(parseSpy.mock.calls.length, 1);
+
+      parseSpy.mockClear();
+      assert.throws(() => decodeTurnItemPayloadSync(invalidKnownPayload));
+      assert.strictEqual(parseSpy.mock.calls.length, 1);
+
+      parseSpy.mockClear();
+      const malformed = yield* Effect.result(decodeTurnItemPayload("{not json"));
+      assert.isTrue(Result.isFailure(malformed) && Schema.isSchemaError(malformed.failure));
+      assert.strictEqual(parseSpy.mock.calls.length, 1);
+
+      parseSpy.mockClear();
+      assert.throws(() => decodeTurnItemPayloadSync("{not json"));
+      assert.strictEqual(parseSpy.mock.calls.length, 1);
+    } finally {
+      parseSpy.mockRestore();
+    }
+  }),
+);

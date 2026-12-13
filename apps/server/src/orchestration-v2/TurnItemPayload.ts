@@ -1,26 +1,13 @@
 import { OrchestrationV2TurnItemJson, hasUnknownUnionTag } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-const decodeKnownTurnItemPayload = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(OrchestrationV2TurnItemJson),
-);
-const decodeKnownTurnItemPayloadSync = Schema.decodeUnknownSync(
-  Schema.fromJsonString(OrchestrationV2TurnItemJson),
-);
-const parseJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
+const parseJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
+const parseJsonSync = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 const decodeTurnItemJson = Schema.decodeUnknownEffect(OrchestrationV2TurnItemJson);
 const decodeTurnItemJsonSync = Schema.decodeUnknownSync(OrchestrationV2TurnItemJson);
 const isUnknownTurnItemJson = hasUnknownUnionTag(OrchestrationV2TurnItemJson.members, "type");
 const warnedUnknownTurnItemTypes = new Set<string>();
-
-const unknownTurnItem = (payload: string) => {
-  const parsed = parseJson(payload);
-  return Option.isSome(parsed) && isUnknownTurnItemJson(parsed.value)
-    ? (parsed.value as Record<string, unknown>)
-    : undefined;
-};
 
 const asNotice = (raw: Record<string, unknown>) => {
   const inProgress =
@@ -42,8 +29,9 @@ const asNotice = (raw: Record<string, unknown>) => {
  * is left as is. Malformed rows of known types still fail.
  */
 export const decodeTurnItemPayload = Effect.fnUntraced(function* (payload: string) {
-  const raw = unknownTurnItem(payload);
-  if (raw === undefined) return yield* decodeKnownTurnItemPayload(payload);
+  const parsed = yield* parseJson(payload);
+  if (!isUnknownTurnItemJson(parsed)) return yield* decodeTurnItemJson(parsed);
+  const raw = parsed as Record<string, unknown>;
   const unknownType = String(raw.type);
   if (!warnedUnknownTurnItemTypes.has(unknownType)) {
     warnedUnknownTurnItemTypes.add(unknownType);
@@ -57,8 +45,8 @@ export const decodeTurnItemPayload = Effect.fnUntraced(function* (payload: strin
 
 /** `decodeTurnItemPayload` for synchronous loops: it throws instead of failing and does not log. */
 export const decodeTurnItemPayloadSync = (payload: string) => {
-  const raw = unknownTurnItem(payload);
-  return raw === undefined
-    ? decodeKnownTurnItemPayloadSync(payload)
-    : decodeTurnItemJsonSync(asNotice(raw));
+  const parsed = parseJsonSync(payload);
+  return decodeTurnItemJsonSync(
+    isUnknownTurnItemJson(parsed) ? asNotice(parsed as Record<string, unknown>) : parsed,
+  );
 };
