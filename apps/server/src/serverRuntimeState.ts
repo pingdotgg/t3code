@@ -1,13 +1,20 @@
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { formatHostForUrl, isWildcardHost } from "@t3tools/shared/hostClassification";
 import packageJson from "../package.json" with { type: "json" };
 import type * as ServerConfig from "./config.ts";
+import {
+  legacyOwnerStartedBeforeRecord,
+  legacyOwnerStartTimeCommand,
+} from "./legacyServerOwner.ts";
+import type * as ProcessRunner from "./processRunner.ts";
 
 export const PersistedServerRuntimeState = Schema.Struct({
   version: Schema.Literal(1),
@@ -138,6 +145,30 @@ export const isProcessAlive = (pid: number): boolean => {
     return error instanceof Error && "code" in error && error.code === "EPERM";
   }
 };
+
+// A live PID is safe to reclaim only if its current process started after the record.
+export const processOwnerIsLive = Effect.fn("processOwnerIsLive")(function* (
+  runner: ProcessRunner.ProcessRunner["Service"],
+  state: { readonly pid: number; readonly startedAt: number | string },
+) {
+  if (!isProcessAlive(state.pid)) return false;
+  const recordedAt =
+    typeof state.startedAt === "number" ? state.startedAt : Date.parse(state.startedAt);
+  if (!Number.isFinite(recordedAt)) return true;
+  const platform = yield* HostProcess.Platform;
+  const result = yield* runner
+    .run({
+      ...legacyOwnerStartTimeCommand(state.pid, platform, yield* HostProcess.Environment),
+      timeout: Duration.seconds(2),
+      maxOutputBytes: 16_384,
+    })
+    .pipe(Effect.option);
+  return legacyOwnerStartedBeforeRecord(
+    Option.isSome(result) && result.value.code === 0 ? result.value.stdout : undefined,
+    recordedAt,
+    platform,
+  );
+});
 
 export const readPersistedServerRuntimeState = Effect.fn(
   "serverRuntimeState.readPersistedServerRuntimeState",
