@@ -154,7 +154,10 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
   private val slotWidthPx get() = 64f * density
   private val actionsWidthPx get() = slotWidthPx * resolvedActions.size
   private val fullSwipeThresholdPx get() = max(actionsWidthPx + 44f * density, width * 0.58f)
-  private val swipeEnabled get() = hasActions || resolvedActions.isNotEmpty() || actionProvider != null
+  // A lazy provider only swipes while the row says it has actions: a row that cannot swipe keeps
+  // its provider mounted, and asking it on every drag would call into JavaScript for nothing.
+  private val swipeEnabled get() =
+    if (actionProvider != null) hasActions else hasActions || resolvedActions.isNotEmpty()
 
   fun setStaticActions(next: Array<SwipeAction>) {
     resolvedActions = next

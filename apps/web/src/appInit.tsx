@@ -7,7 +7,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import type { ClientSettings } from "@t3tools/contracts/settings";
 import { createBrowserHistory, createHashHistory } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
-import { onCurrentMessagesChange } from "gt-react";
+import { msg, onCurrentMessagesChange } from "gt-react";
 
 import { applyAppearanceContrast } from "./appearanceContrast";
 import { applyAppearanceFontVariables, TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "./appearanceFonts";
@@ -15,7 +15,10 @@ import { startElectronBrowserHost } from "./browser/ElectronBrowserHost";
 import { startBrowserProfileReporting } from "./browser/BrowserProfileReporter";
 import { startPreviewTitleRecording } from "./browserHistoryStore";
 import { setServerRelayTelemetry } from "./cloud/publicConfig";
-import { retainThreadOverlaysForThread } from "./components/chat/threadOverlayRetention";
+import {
+  dismissChatOverlays,
+  retainThreadOverlaysForThread,
+} from "./components/chat/threadOverlayRetention";
 import { resolveWindowTitleThreadStatus } from "./components/Sidebar.logic";
 import { startBackgroundThreadAnnouncements } from "./components/BackgroundThreadAnnouncer";
 import { startSshPasswordPromptQueue } from "./components/desktop/SshPasswordPromptDialog";
@@ -51,12 +54,14 @@ import {
 import { syncBrowserChromeTheme } from "./hooks/useTheme";
 import { startThreadVisitedMigration } from "./hooks/useThreadVisitedMigration";
 import { installDesktopPasteAsText } from "./lib/desktopPasteAsText";
+import { syncDocumentPinchZoomAttribute } from "./lib/pinchZoom";
 import {
   syncDocumentElectronPlatformClasses,
   syncDocumentWindowControlsOverlayClass,
 } from "./lib/windowControlsOverlay";
 import { startProviderAuthDelivery } from "./providerAuthDelivery";
 import { getRouter, type AppRouter } from "./router";
+import { useThreadPopoutStore } from "./threadPopoutStore";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 import { environmentProjects } from "./state/projects";
 import { primaryRelayTracingAllowedAtom, primaryServerConfigAtom } from "./state/server";
@@ -180,7 +185,7 @@ function startDocumentTitle(router: AppRouter): void {
         primaryServerVersion:
           appAtomRegistry.get(primaryServerConfigAtom)?.environment.serverVersion ?? null,
       }),
-      projectTitle: project?.title ?? null,
+      projectTitle: project?.isScratch ? m(msg("No project")) : (project?.title ?? null),
       threadTitle: thread?.title ?? null,
       ...(getClientSettings().screenReaderWindowTitle && {
         screenReader: {
@@ -239,9 +244,12 @@ function startBrowserChromeThemeSync(router: AppRouter): void {
   router.subscribe("onResolved", resync);
 }
 
-/** Chat overlays belong to the thread they were opened in, so leaving its route drops them. */
+/**
+ * Chat overlays belong to the thread they were opened in, so they drop when its view goes: the
+ * route leaves the thread, or its pop-out closes.
+ */
 function startThreadOverlayRetention(router: AppRouter): void {
-  router.subscribe("onResolved", () => {
+  const retain = () => {
     const target = resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {});
     const draftSession =
       target?.kind === "draft"
@@ -254,6 +262,14 @@ function startThreadOverlayRetention(router: AppRouter): void {
           ? scopeThreadRef(draftSession.environmentId, draftSession.threadId)
           : null;
     retainThreadOverlaysForThread(threadRef ? scopedThreadKey(threadRef) : null);
+  };
+  router.subscribe("onResolved", retain);
+  useThreadPopoutStore.subscribe((next, previous) => {
+    if (next.popouts.length >= previous.popouts.length) return;
+    for (const popout of previous.popouts) {
+      if (!next.popouts.includes(popout)) dismissChatOverlays(popout.key);
+    }
+    retain();
   });
 }
 
@@ -273,6 +289,7 @@ export function startAppServices(): AppRouter {
     syncDocumentWindowControlsOverlayClass();
   }
 
+  syncDocumentPinchZoomAttribute();
   installDesktopPasteAsText(window.desktopBridge, window);
   guardDomAgainstPageTranslation();
 

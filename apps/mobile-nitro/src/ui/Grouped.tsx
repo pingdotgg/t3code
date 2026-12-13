@@ -16,7 +16,7 @@ export function GroupedSection(props: {
   return (
     <View layout={{ gap: 8 }}>
       {props.title === undefined ? null : (
-        <Text fontSize={15} color={theme.secondary} layout={{ paddingLeft: 20 }}>
+        <Text fontSize={15} color={theme.muted} layout={{ paddingLeft: 20 }}>
           {props.title}
         </Text>
       )}
@@ -40,7 +40,7 @@ export function GroupedSection(props: {
       {props.footer === undefined ? null : (
         <Text
           fontSize={14}
-          color={theme.secondary}
+          color={theme.muted}
           numberOfLines={0}
           layout={{ paddingLeft: 20, paddingRight: 20 }}
         >
@@ -87,27 +87,32 @@ export function GroupedRow(props: {
         <Icon
           name={props.icon}
           size={22}
-          color={disabled ? theme.tertiary : (props.iconColor ?? tint ?? theme.foreground)}
+          color={disabled ? theme.tertiary : (props.iconColor ?? tint ?? theme.icon)}
         />
       )}
       <View layout={{ flex: 1, gap: 2 }}>
-        <Text fontSize={17} color={tint ?? theme.foreground} numberOfLines={1}>
+        <Text
+          fontSize={17}
+          color={tint ?? theme.foreground}
+          numberOfLines={1}
+          iosRenderer="core-text"
+        >
           {props.title}
         </Text>
         {props.subtitle === undefined ? null : (
-          <Text fontSize={14} color={theme.secondary} numberOfLines={2}>
+          <Text fontSize={14} color={theme.muted} numberOfLines={2}>
             {props.subtitle}
           </Text>
         )}
       </View>
       {props.detail === undefined ? null : (
-        <Text fontSize={16} color={theme.secondary}>
+        <Text fontSize={16} color={theme.muted}>
           {props.detail}
         </Text>
       )}
       {props.accessory}
       {props.chevron === true ? (
-        <Icon name="chevron.right" size={14} color={theme.tertiary} />
+        <Icon name="chevron.right" size={14} color={theme.chevron} />
       ) : null}
     </View>
   );
