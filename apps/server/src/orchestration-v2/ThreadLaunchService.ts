@@ -785,7 +785,7 @@ const make = Effect.gen(function* () {
     let createdTaskFolder: string | null = null;
     let setupTerminalId: string | null = null;
     let workspaceRecorded = false;
-    let workspaceReleased = false;
+    let setupFinished = false;
     // Stop background renames before forgetting worktrees; completed renames record them again.
     let branchRename: Fiber.Fiber<unknown> | null = null;
     let stopBranchName: Effect.Effect<void> = Effect.void;
@@ -1349,8 +1349,13 @@ const make = Effect.gen(function* () {
       }
       // The agent must start on the branch name the thread will show.
       if (branchRename !== null) yield* Fiber.join(branchRename);
-      yield* setupTracker.markUncancellable(threadId);
-      yield* setupTracker.stageStatus(threadId, "agent", "running");
+      setupFinished = true;
+      const startAgent = setupTracker
+        .markUncancellable(threadId)
+        .pipe(Effect.andThen(setupTracker.stageStatus(threadId, "agent", "running")));
+      // A started run has its own Stop command. An empty launch can only be
+      // cancelled through the tracker until the receipt commits.
+      if (runId !== null) yield* startAgent;
       // A failed commit must not turn a successful script into a failed setup.
       // Keep ownership while retrying the write. Only the commit itself masks cancellation.
       const completeSetup = Effect.gen(function* () {
@@ -1367,7 +1372,7 @@ const make = Effect.gen(function* () {
           // cannot see this process's workspace hold.
           yield* receipts.changeWorkspaceSetup(input.emptyLaunchId, setupOwner, "empty");
         }
-        workspaceReleased = true;
+        if (runId === null) yield* startAgent;
         yield* releaseWorkspace;
       }).pipe(Effect.uninterruptible);
       yield* retryPreparationWrite(
@@ -1394,13 +1399,13 @@ const make = Effect.gen(function* () {
             yield* terminals
               .close({ threadId, terminalId: setupTerminalId, deleteHistory: true })
               .pipe(Effect.ignore);
-          // Shutdown can leave a resumable run with a committed workspace
-          // command. Keep its checkout. An explicit cancellation still removes it.
+          // Shutdown can leave a resumable run. Cancellation while persisting
+          // completion must also keep the checkout the script finished setting up.
           const stopped = cancelled && preparationScope.state._tag !== "Closed";
           if (
             tracked &&
             createdWorktreePath &&
-            ((stopped && !workspaceReleased) || !workspaceRecorded)
+            ((stopped && !setupFinished) || !workspaceRecorded)
           ) {
             if (branchRename !== null) yield* Fiber.interrupt(branchRename);
             yield* stopBranchName;
