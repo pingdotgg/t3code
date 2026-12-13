@@ -84,12 +84,11 @@ it("the plugin stands in for the server's stamp file alone", () => {
 });
 
 it("git archive fills in fork/build-commit.txt", () => {
-  // A repository of the two files as they are here, so this holds wherever the test runs, a tree with no .git included.
+  // The tree this runs from may itself be git archive's (the Ultra gate's), whose file already names a commit.
+  const own = NodeFS.readFileSync(NodePath.join(ROOT, "fork/build-commit.txt"), "utf8");
+  NodeAssert.match(own, /^(?:\$Format:%H\$|[0-9a-f]{40})\n$/);
   const repo = tree({
-    "fork/build-commit.txt": NodeFS.readFileSync(
-      NodePath.join(ROOT, "fork/build-commit.txt"),
-      "utf8",
-    ),
+    "fork/build-commit.txt": "$Format:%H$\n",
     "fork/.gitattributes": NodeFS.readFileSync(NodePath.join(ROOT, "fork/.gitattributes"), "utf8"),
   });
   const git = (...args: Array<string>) =>

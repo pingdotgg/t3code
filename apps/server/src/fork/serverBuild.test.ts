@@ -129,8 +129,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("the descriptor",
       );
       expect(descriptor.build).toEqual(serverBuild());
       expect(descriptor.build?.kind).toBe("dev");
-      // This test runs from a checkout, so its HEAD is known.
-      expect(descriptor.build?.commit).toMatch(/^[0-9a-f]{40}$/);
+      // From source: the HEAD of the checkout it runs in, none in a tree git archive made (the Ultra gate's).
+      expect(descriptor.build?.commit).toBe(checkoutHead(import.meta.dirname));
     }),
   );
 });
