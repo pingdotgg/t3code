@@ -3896,13 +3896,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         WHERE counts.thread_id = ${threadId} AND counts.run_key = ${runId}
           AND counts.item_count <= ${THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT}
       )`;
-      const eligible = sql`
-                WITH eligible AS NOT MATERIALIZED (
+      const eligibleItems = (index = sql``) => sql`
                   SELECT item.rowid AS item_rowid, item.payload_json, item.ordinal, item.turn_item_id,
                     item.run_id, item.node_id, item.type, item.status, item.inline_work_output,
                     run.status AS run_status,
                     attempt.attempt_id, attempt.status AS attempt_status
-                  FROM orchestration_v2_projection_turn_items AS item
+                  FROM orchestration_v2_projection_turn_items AS item ${index}
                   LEFT JOIN orchestration_v2_projection_runs AS run
                     ON run.run_id = item.run_id
                   LEFT JOIN orchestration_v2_projection_nodes AS node
@@ -3985,15 +3984,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                           AND request.run_id = item.run_id
                           AND request.type = 'run_interrupt_request' AND request.status <> 'cancelled'
                       )
-                    )
-                )`;
+                    )`;
+      const eligible = sql`WITH eligible AS NOT MATERIALIZED (${eligibleItems()})`;
       // Resolve anchors separately: repeated CTE expansion exceeds SQLite's subquery limit.
       const anchors = yield* sql<{
         readonly ordinal: number;
         readonly latest: number | null;
         readonly run_count: number;
         readonly can_fold: number;
-        readonly has_superseded_attempt: number;
         readonly item_count: number;
       }>`
                 ${eligible}, run_starts AS (
@@ -4068,10 +4066,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   SELECT COUNT(*) AS run_count, COALESCE(SUM(item_count), 0) AS item_count FROM run_sizes
                 )
                 SELECT ordinal, (SELECT MAX(ordinal) FROM user_anchors) AS latest, run_count, item_count,
-                  EXISTS (
-                    SELECT 1 FROM orchestration_v2_projection_run_attempts
-                    WHERE thread_id = ${threadId} AND status = 'superseded'
-                  ) AS has_superseded_attempt,
                   -- Each fold fits in one run. If we hit the count limit, a large run may be unseen.
                   CASE WHEN run_count > ${THREAD_HISTORY_PAGE_POLICY.maxTurnItems} THEN 1 ELSE EXISTS (
                     SELECT 1 FROM run_sizes WHERE run_key <> ''
@@ -4085,22 +4079,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       // Probe each run only when run_sizes saw them all. Otherwise seek by ordinal
       // so the cost of a small page stays independent of the number of old runs.
       const boundedRuns = canFold && boundary.run_count <= THREAD_HISTORY_PAGE_POLICY.maxTurnItems;
-      const runsSince = (start: Statement.Fragment) =>
-        boundedRuns
-          ? sql`
-              SELECT counts.run_key AS run_id
-              FROM orchestration_v2_projection_turn_item_counts AS counts
-              WHERE counts.thread_id = ${threadId} AND counts.run_key <> ''
-                AND EXISTS (
-                  SELECT 1 FROM eligible AS item
-                  WHERE item.run_id = counts.run_key AND item.ordinal >= ${start}
-                )
-            `
-          : sql`
-              -- Unary plus keeps DISTINCT off the (thread_id, run_id) index.
-              SELECT DISTINCT +run_id AS run_id FROM eligible
-              WHERE ordinal >= ${start} AND +run_id IS NOT NULL
-            `;
+      // Without the hint, SQLite can scan the entire thread tail once per run.
+      const itemsByRun = eligibleItems(
+        sql`INDEXED BY orchestration_v2_projection_turn_items_run_ordinal_idx`,
+      );
+      const runHasItemsSince = (start: Statement.Fragment) => sql`EXISTS (
+        SELECT 1 FROM (${itemsByRun}) AS item
+        WHERE item.run_id = counts.run_key AND item.ordinal >= ${start}
+      )`;
+      const runsSince = (start: Statement.Fragment) => sql`
+        -- Unary plus keeps DISTINCT off the (thread_id, run_id) index.
+        SELECT DISTINCT +run_id AS run_id FROM eligible
+        WHERE ordinal >= ${start} AND +run_id IS NOT NULL
+      `;
       // Once enough rows are guaranteed to survive folding, only the segments reaching
       // that tail need to be read. Keep each such segment whole, including its start.
       const tailRows = Math.max(window.rowLimit, THREAD_HISTORY_TURN_SNAPSHOT_ROW_LIMIT);
@@ -4208,7 +4199,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     SELECT ordinal FROM nonfolding_tail
                   )
                 ), tail_runs AS (
-                  ${runsSince(sql`(SELECT ordinal FROM tail)`)}
+                  ${
+                    boundedRuns
+                      ? sql`SELECT counts.run_key AS run_id
+                          FROM orchestration_v2_projection_turn_item_counts AS counts
+                          WHERE counts.thread_id = ${threadId} AND counts.run_key <> ''
+                            AND ${runHasItemsSince(sql`(SELECT ordinal FROM tail)`)}`
+                      : runsSince(sql`(SELECT ordinal FROM tail)`)
+                  }
                 )
                 SELECT MIN(MIN(CASE
                   -- A late reply in a short run cannot extend a page already filled by nonfolding rows.
@@ -4247,20 +4245,27 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         NonNullable<OrchestrationV2TurnItem["deferredWork"]>
       >();
       const planTurns = deferTurnEnabled && canFold && !longTurn && window.rowLimit !== 0;
+      let needsWorkFold = canFold;
       if (planTurns) {
-        const candidateRuns = yield* sql<{ readonly run_id: string }>`
+        const candidateRuns = yield* sql<{ readonly run_id: string; readonly completed: number }>`
           ${eligible}, candidate_runs AS (
-            ${runsSince(sql`${workStart}`)}
+            SELECT counts.run_key AS run_id
+            FROM orchestration_v2_projection_turn_item_counts AS counts
+            WHERE counts.thread_id = ${threadId} AND counts.run_key <> ''
+              AND counts.item_count > ${THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT}
+              AND ${
+                boundedRuns
+                  ? runHasItemsSince(sql`${workStart}`)
+                  : sql`counts.run_key IN (${runsSince(sql`${workStart}`)})`
+              }
           )
-          SELECT candidate.run_id
+          SELECT candidate.run_id, run.status IS 'completed' AS completed
           FROM candidate_runs AS candidate
-          CROSS JOIN orchestration_v2_projection_turn_item_counts AS counts
-            ON counts.thread_id = ${threadId} AND counts.run_key = candidate.run_id
-          WHERE counts.item_count > ${THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT}
-            AND EXISTS (
-              SELECT 1 FROM orchestration_v2_projection_runs
-              WHERE run_id = candidate.run_id AND status = 'completed'
-            )
+          LEFT JOIN orchestration_v2_projection_runs AS run ON run.run_id = candidate.run_id
+          WHERE (run.status = 'completed' OR EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_run_attempts
+              WHERE run_id = candidate.run_id AND status = 'superseded'
+            ))
             AND EXISTS (
               SELECT 1 FROM orchestration_v2_projection_turn_items AS anchor
                 -- The type index scans other runs again for each candidate.
@@ -4272,7 +4277,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 AND anchor.type IN ${sql.in(DEFERRED_WORK_ITEM_TYPES)}
             )
         `;
-        const completedRunIds = candidateRuns.map((row) => row.run_id);
+        // Only superseded attempts in unfinished runs still need SQL grouping.
+        const completedRunIds = candidateRuns
+          .filter((row) => row.completed === 1)
+          .map((row) => row.run_id);
+        needsWorkFold = completedRunIds.length !== candidateRuns.length;
         if (completedRunIds.length > 0) {
           const [latestStartedRunId, anchorCutoffRows, runMetaRows] = yield* Effect.all([
             readLatestStartedRunId(threadId),
@@ -4447,9 +4456,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           }
         }
       }
-      // The turn planner already grouped completed runs. Only superseded attempts
-      // can still fold work in a run that has not completed.
-      const needsWorkFold = canFold && (!planTurns || boundary.has_superseded_attempt === 1);
       const foldableWork = planTurns
         ? sql`(run_status IS NOT 'completed' AND attempt_status = 'superseded')`
         : sql`(run_status = 'completed' OR attempt_status = 'superseded')`;
