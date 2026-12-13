@@ -18823,12 +18823,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     // A read after a push releases the wakes held for it, as does a stopped or unlinked watch. The
     // command has committed, so a failed start must not fail it: the reactor would resend the wake.
+    // Like a send, it can beat the run-end reaction, so the ended run's unread steers go first.
     if (
       command.type === "thread.pull-request-watch.sync" ||
       command.type === "thread.pull-request.watch" ||
       command.type === "thread.pull-request.unlink"
     ) {
-      yield* startNextQueuedRun(command.threadId, { latestRunEnded: true }).pipe(
+      yield* requeueUnreadSteers(command.threadId).pipe(
+        Effect.andThen(startNextQueuedRun(command.threadId, { latestRunEnded: true })),
         Effect.catch((cause) =>
           Effect.logWarning("Failed to start the queue after a pull request watch change", {
             threadId: command.threadId,
