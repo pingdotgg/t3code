@@ -169,6 +169,8 @@ function Summary(props: { readonly text: string }) {
  */
 export interface PullRequestFilesInspector {
   readonly params: DetailRoutes["PullRequest"];
+  /** The diff's loaded pages, so a file the list shows is one the diff can scroll to. */
+  readonly diff?: ReturnType<typeof usePullRequestDiff>;
   readonly selectedPath?: string | null;
   readonly onSelectPath?: (path: string) => void;
   readonly hideTests?: boolean;
@@ -188,7 +190,8 @@ export function PullRequestFilesScreen(props?: { readonly inspector?: PullReques
     useAtomValue(pullRequests.detail(pullRequestTarget(params))),
     () => null,
   );
-  const diff = usePullRequestDiff(params);
+  const ownDiff = usePullRequestDiff(params);
+  const diff = inspector?.diff ?? ownDiff;
   const viewed = usePullRequestFilesViewed(params, detail);
   const [ownHideTests, setOwnHideTests] = useState(false);
   const hideTests = inspector?.hideTests ?? ownHideTests;

@@ -198,7 +198,7 @@ export function PullRequestDiffScreen() {
     : {
         active: "files",
         ...(data.files.length > 0 ? { revealKey: scopeKey } : {}),
-        revision: `${scopeKey}:${hideTests}:${data.files.length}:${viewedIds.length}:${selectedFileId ?? target?.id ?? ""}`,
+        revision: `${scopeKey}:${hideTests}:${diff.pending}:${diff.nextCursor}:${data.files.map((file) => file.id).join(",")}:${viewedIds.join(",")}:${selectedFileId ?? target?.id ?? ""}`,
         panes: [
           {
             key: "files",
@@ -207,6 +207,7 @@ export function PullRequestDiffScreen() {
               <PullRequestFilesScreen
                 inspector={{
                   params,
+                  diff,
                   selectedPath:
                     data.files.find((file) => file.id === selectedFileId)?.path ??
                     target?.path ??
@@ -292,7 +293,10 @@ export function PullRequestDiffScreen() {
           initialFileId={target?.id ?? ""}
           wordWrap={wordWrap}
           handle={handle}
-          onVisibleFileChange={loadMoreNearEnd}
+          onVisibleFileChange={(fileId) => {
+            if (fileId !== null) setSelectedFileId(fileId);
+            loadMoreNearEnd(fileId);
+          }}
           onToggleFile={(fileId) =>
             setFolds((current) => new Map(current).set(fileId, !collapsedIds.includes(fileId)))
           }
