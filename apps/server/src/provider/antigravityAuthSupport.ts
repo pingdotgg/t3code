@@ -398,6 +398,22 @@ const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(functio
 const RuleCopiesJson = Schema.fromJsonString(Schema.Record(Schema.String, Schema.String));
 const decodeRuleCopies = Schema.decodeUnknownOption(RuleCopiesJson);
 const encodeRuleCopies = Schema.encodeSync(RuleCopiesJson);
+const ruleCopiesFile = ".t3-rule-copies.json";
+
+/**
+ * Windows copies of ~/.gemini files, keyed by profile-relative path ("config/hooks.json"). A profile
+ * file whose text still equals its entry is replaced or removed by the next profile preparation.
+ */
+export const readAntigravityRuleCopies = Effect.fn("readAntigravityRuleCopies")(function* (
+  profileDirectory: string,
+): Effect.fn.Return<Record<string, string>, never, FileSystem.FileSystem | Path.Path> {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const text = yield* fs
+    .readFileString(path.join(profileDirectory, ruleCopiesFile))
+    .pipe(Effect.orElseSucceed((): string | undefined => undefined));
+  return { ...Option.getOrElse(decodeRuleCopies(text), () => ({})) };
+});
 
 /** Copies refresh each launch; the recorded copy keeps a file the profile owns or edited untouched. */
 const copyAntigravityUserConfigFiles = Effect.fn("copyAntigravityUserConfigFiles")(
@@ -407,13 +423,10 @@ const copyAntigravityUserConfigFiles = Effect.fn("copyAntigravityUserConfigFiles
   }): Effect.fn.Return<void, never, FileSystem.FileSystem | Path.Path> {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const manifestPath = path.join(input.profileDirectory, ".t3-rule-copies.json");
+    const manifestPath = path.join(input.profileDirectory, ruleCopiesFile);
     const readOptional = (file: string) =>
       fs.readFileString(file).pipe(Effect.orElseSucceed((): string | undefined => undefined));
-    const manifestText = yield* readOptional(manifestPath);
-    const copies: Record<string, string> = {
-      ...Option.getOrElse(decodeRuleCopies(manifestText), () => ({})),
-    };
+    const copies = yield* readAntigravityRuleCopies(input.profileDirectory);
     for (const segments of antigravityUserConfigFiles) {
       const key = segments.join("/");
       const link = path.join(input.profileDirectory, ...segments);

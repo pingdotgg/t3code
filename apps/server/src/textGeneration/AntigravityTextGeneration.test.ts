@@ -461,6 +461,11 @@ it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
         value: '{"mcpServers":{"server":{"command":"do-not-run"}}}',
         available: false,
       },
+      {
+        name: "hooks.json",
+        value: '{"hooks":{},"gate":{"SessionStart":[{"type":"command","command":"do-not-run"}]}}',
+        available: false,
+      },
       { name: "hooks.json", value: "{}", available: true },
     ].flatMap((entry) => [
       { ...entry, location: "profile" as const },
@@ -486,6 +491,26 @@ it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
         expect(fixture.state.workspaces.length).toBe(available ? 1 : 0);
         yield* fixture.assertCleaned;
       }),
+  );
+
+  it.effect("ignores a Windows hooks copy the next preparation removes, not a profile edit", () =>
+    Effect.gen(function* () {
+      const fixture = yield* makeFixture();
+      const { fs, path } = fixture;
+      const profileHooks = path.join(fixture.profileDirectory, "config", "hooks.json");
+      const hooks = '{"gate":{"PreToolUse":[{"command":"do-not-run"}]}}';
+      yield* fs.makeDirectory(path.dirname(profileHooks), { recursive: true });
+      yield* fs.writeFileString(profileHooks, hooks);
+      yield* fs.writeFileString(
+        path.join(fixture.profileDirectory, ".t3-rule-copies.json"),
+        JSON.stringify({ "config/hooks.json": hooks }),
+      );
+      // The user removed ~/.gemini/config/hooks.json after the copy was made.
+      expect(yield* isAntigravityTextGenerationAvailable(fixture)).toBe(true);
+
+      yield* fs.writeFileString(profileHooks, `${hooks}\n`);
+      expect(yield* isAntigravityTextGenerationAvailable(fixture)).toBe(false);
+    }),
   );
 
   it.effect("closes all helper resources when stopped by caller", () =>
