@@ -4,8 +4,9 @@ import {
   managedCapabilityDenial,
 } from "@t3tools/client-runtime/contract-labels";
 import { useAuth } from "@clerk/react";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import { FlaskConicalIcon } from "lucide-react";
+import { useState } from "react";
 import {
   AgentFeedbackMode,
   DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT,
@@ -17,7 +18,7 @@ import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import {
   persistClientSettingsUpdate,
   useClientSettings,
-  useClientSettingsHydrated,
+  useClientSettingsHydrationStatus,
 } from "~/hooks/useSettings";
 import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
 import { Button } from "../ui/button";
@@ -44,22 +45,30 @@ import { threadPopoutsSupported } from "~/threadPopoutStore";
 
 /** Features still settling in. */
 export function LabsSettingsPanel() {
-  const hydrated = useClientSettingsHydrated();
+  const hydrationStatus = useClientSettingsHydrationStatus();
   const accepted = useClientSettings((settings) => settings.labsWarningAccepted);
-  if (!hydrated || accepted) return <LabsSettings />;
+  // The settings behind the warning consume a link's #setting target, so it is replayed on accept.
+  const hash = useLocation({ select: (location) => location.hash });
+  const [initialHash] = useState(hash);
+  if (hydrationStatus === "pending") return null;
+  if (accepted || hydrationStatus !== "ready") return <LabsSettings />;
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
       <div inert aria-hidden className="flex min-h-0 flex-1 flex-col opacity-40 blur-xs">
         <LabsSettings />
       </div>
-      <LabsWarning />
+      <LabsWarning targetHash={initialHash} />
     </div>
   );
 }
 
 /** Shown once per device so nobody turns on a Labs feature without knowing it is unfinished. */
-function LabsWarning() {
+function LabsWarning({ targetHash }: { readonly targetHash: string }) {
   const navigate = useNavigate();
+  const accept = async () => {
+    await persistClientSettingsUpdate((current) => ({ ...current, labsWarningAccepted: true }));
+    if (targetHash !== "") void navigate({ to: ".", hash: targetHash, replace: true });
+  };
   return (
     <div className="absolute inset-0 flex items-center-safe justify-center overflow-y-auto scrollbar-gutter-both bg-background/40 px-4 py-10">
       <section
@@ -87,15 +96,7 @@ function LabsWarning() {
           <Button variant="outline" onClick={() => void navigate({ to: "/settings/general" })}>
             <T>Go back</T>
           </Button>
-          <Button
-            autoFocus
-            onClick={() =>
-              void persistClientSettingsUpdate((current) => ({
-                ...current,
-                labsWarningAccepted: true,
-              }))
-            }
-          >
+          <Button autoFocus onClick={() => void accept()}>
             <T>I understand</T>
           </Button>
         </div>
