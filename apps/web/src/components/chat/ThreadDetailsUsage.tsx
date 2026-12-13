@@ -69,7 +69,12 @@ export function ThreadDetailsUsage({
   model,
   providers,
   sources,
-}: Omit<ThreadDetailsUsageInput, "contextWindow"> & { readonly environmentId: EnvironmentId }) {
+  instanceLabel,
+}: Omit<ThreadDetailsUsageInput, "contextWindow"> & {
+  readonly environmentId: EnvironmentId;
+  readonly instanceLabel?: string;
+}) {
+  const headingId = useId();
   const gt = useGT();
   const nowMinute = useNowMinute();
   const now = Date.parse(`${nowMinute}:00Z`);
@@ -79,9 +84,9 @@ export function ThreadDetailsUsage({
 
   return (
     <ThreadDetailsSection
-      headingId="thread-details-usage-heading"
-      title={gt`Usage limits`}
-      showHeading={false}
+      headingId={headingId}
+      title={instanceLabel ?? gt`Usage limits`}
+      showHeading={instanceLabel !== undefined}
       data-thread-details-compact-rows
     >
       <div className="grid grid-cols-[auto_minmax(3rem,1fr)_auto] gap-x-3 text-xs">

@@ -8,7 +8,11 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { poolSources, resolveThreadDetailsLimits } from "./ThreadDetailsUsage.logic";
+import {
+  poolSources,
+  resolveThreadDetailsLimits,
+  usageLimitInstances,
+} from "./ThreadDetailsUsage.logic";
 
 const now = Date.parse("2026-10-30T12:00:00.000Z");
 const checkedAt = "2026-10-30T11:59:00.000Z";
@@ -124,4 +128,56 @@ describe("resolveThreadDetailsLimits", () => {
       rows: [{ label: "Session", left: 70, accounts: 1, from: { hubs: ["Hub"], signedIn: false } }],
     });
   });
+});
+
+it("lists coordinator and worker quotas first without merging instances of one driver", () => {
+  const provider = (id: string, used: number) => ({
+    ...claudeInstance(limitsAt(used)),
+    driver: ProviderDriverKind.make("antigravity"),
+    instanceId: ProviderInstanceId.make(id),
+  });
+  const coordinator = provider("antigravity_anticoordinator", 10);
+  const worker = { ...provider("codex", 30), driver: codex };
+  const other = provider("antigravity", 60);
+  const providers = [
+    other,
+    claudeInstance(unsupported),
+    worker,
+    coordinator,
+    { ...provider("disabled", 80), enabled: false },
+  ];
+  const instances = usageLimitInstances(
+    providers,
+    [],
+    coordinator.instanceId,
+    new Map([["codex", null]]),
+  );
+  expect(instances).toEqual([coordinator, worker, other]);
+  expect(
+    instances.map(({ instanceId }) => {
+      const result = resolveThreadDetailsLimits(instanceId, null, providers, [], now);
+      return result?.kind === "instance" && result.limits.windows[0]?.usedPercent;
+    }),
+  ).toEqual([10, 30, 60]);
+});
+
+it("keeps an HTTP-only quota on its linked instance and hides empty instances", () => {
+  const linked = claudeInstance(unsupported);
+  const other = { ...linked, instanceId: ProviderInstanceId.make("other") };
+  const source: UsageLimitSourceSnapshot = {
+    ...hub("Gateway", []),
+    kind: "http",
+    quotaAccounts: [
+      {
+        id: "quota",
+        label: "Gateway",
+        providerInstanceId: linked.instanceId,
+        windows: limitsAt(25).windows,
+      },
+    ],
+  };
+  expect(usageLimitInstances([other, linked], [source], other.instanceId, new Map())).toEqual([
+    linked,
+  ]);
+  expect(usageLimitInstances([other, linked], [], other.instanceId, new Map())).toEqual([]);
 });

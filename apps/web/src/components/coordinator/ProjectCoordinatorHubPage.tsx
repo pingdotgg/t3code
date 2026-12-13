@@ -15,6 +15,7 @@ import {
   ArrowRightIcon,
   ArrowUpRightIcon,
   BotIcon,
+  ChartNoAxesColumnIcon,
   CheckIcon,
   ChevronDownIcon,
   CopyIcon,
@@ -76,6 +77,7 @@ import {
   MenuSeparator,
   MenuTrigger,
 } from "../ui/menu";
+import { PopoverCreateHandle, PopoverTrigger } from "../ui/popover";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { SidebarInset } from "../ui/sidebar";
@@ -133,6 +135,7 @@ function ProviderBadgeIcon(props: {
 
 export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }) {
   const gt = useGT();
+  const [usageHandle] = useState(PopoverCreateHandle);
   const navigate = useNavigate();
   const decodedProjectKey = decodeProjectKeyParam(props.projectKey);
   const projectGroups = useSidebarProjectGroups();
@@ -256,6 +259,16 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
     projectThreads,
     allThreadShellByKey,
   });
+  const workerModels = new Map<string, string | null>();
+  for (const card of dispatchedCards) {
+    if (
+      card.providerInstanceId &&
+      (!card.threadRef || card.threadRef.environmentId === targetEnvironmentId) &&
+      (!workerModels.has(card.providerInstanceId) || card.active)
+    ) {
+      workerModels.set(card.providerInstanceId, card.modelSlug);
+    }
+  }
   const allProjectCards = deriveProjectWorkerCards({
     scope: "project",
     coordinatorThread,
@@ -595,6 +608,17 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
 
           <div className="flex shrink-0 items-center gap-1.5 [-webkit-app-region:no-drag]">
             {coordinatorThread !== null ? (
+              <PopoverTrigger
+                handle={usageHandle}
+                openOnHover
+                render={
+                  <Button size="icon-xs" variant="ghost-muted" aria-label={gt`Usage limits`} />
+                }
+              >
+                <ChartNoAxesColumnIcon aria-hidden />
+              </PopoverTrigger>
+            ) : null}
+            {coordinatorThread !== null ? (
               activeCoordinatorIsHardReadOnly ? (
                 <SharedTooltipTrigger
                   render={
@@ -748,7 +772,7 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
                 routeKind="server"
                 embedded={hubParentPanel}
                 workerBoardVisible={boardOpen && boardFits}
-                showEmbeddedUsage
+                embeddedUsage={{ handle: usageHandle, workers: workerModels }}
               />
             </div>
           </>

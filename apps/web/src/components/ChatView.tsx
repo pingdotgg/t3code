@@ -213,7 +213,7 @@ import { subscribeSnapShotComposerFocus } from "../lib/desktopSnapShot";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { FileMetadataThreadProvider } from "../hooks/FileMetadataThreadProvider";
 import { useRightPanelSheetLayout } from "../hooks/useRightPanelSheetLayout";
-import { PopoverCreateHandle } from "./ui/popover";
+import { Popover, PopoverCreateHandle, PopoverPopup } from "./ui/popover";
 import {
   selectThreadPanelOpen,
   selectThreadRightPanelState,
@@ -385,6 +385,7 @@ import {
   ThreadDetailsUsage,
   type ThreadDetailsUsageInput,
 } from "./chat/ThreadDetailsUsage";
+import { usageLimitInstances } from "./chat/ThreadDetailsUsage.logic";
 import { resolveThreadDetailsVisibility } from "./chat/threadDetailsItems";
 import { NoActiveThreadState } from "./NoActiveThreadState";
 import {
@@ -510,7 +511,10 @@ type ChatViewProps =
       /** A side chat in its parent's right panel; the parent keeps the keyboard and workspace UI. */
       embedded?: SideChatParentPanel;
       workerBoardVisible?: boolean;
-      showEmbeddedUsage?: boolean;
+      embeddedUsage?: {
+        readonly handle: ReturnType<typeof PopoverCreateHandle>;
+        readonly workers: ReadonlyMap<string, string | null>;
+      };
       routeKind: "server";
       draftId?: never;
     }
@@ -528,18 +532,49 @@ type ChatViewProps =
 function EmbeddedUsage({
   environmentId,
   usage,
+  workers,
 }: {
   environmentId: EnvironmentId;
   usage: ThreadDetailsUsageInput;
+  workers: ReadonlyMap<string, string | null>;
 }) {
+  const gt = useGT();
   const visible = useClientSettings(resolveThreadDetailsVisibility);
+  // The Hub has its own explicit trigger, independent of the optional thread details block.
+  const instances = usageLimitInstances(
+    usage.providers,
+    usage.sources,
+    usage.providerInstanceId,
+    workers,
+  );
   return (
-    <div className="max-h-40 shrink-0 overflow-y-auto border-b border-border/65 empty:hidden">
-      {visible.usage ? <ThreadDetailsUsage {...usage} environmentId={environmentId} /> : null}
+    <>
+      {instances.length === 0 ? (
+        <div className="px-4 py-3 text-xs text-muted-foreground">{gt`Unavailable`}</div>
+      ) : null}
+      {instances.map(({ instanceId, displayName }) => (
+        <ThreadDetailsUsage
+          key={instanceId}
+          environmentId={environmentId}
+          providers={usage.providers}
+          sources={usage.sources}
+          providerInstanceId={instanceId}
+          model={
+            instanceId === usage.providerInstanceId
+              ? usage.model
+              : (workers.get(instanceId) ?? null)
+          }
+          instanceLabel={
+            displayName && displayName !== instanceId
+              ? displayName + " (" + instanceId + ")"
+              : instanceId
+          }
+        />
+      ))}
       {visible.context && usage.contextWindow ? (
         <ThreadDetailsContext usage={usage.contextWindow} />
       ) : null}
-    </div>
+    </>
   );
 }
 
@@ -4047,8 +4082,16 @@ export default function ChatView(props: ChatViewProps) {
         inert={rightPanelMaximized}
         onMouseUp={preventMiddleClickPasteOutsideEditable}
       >
-        {props.embedded && props.showEmbeddedUsage ? (
-          <EmbeddedUsage environmentId={environmentId} usage={threadUsage} />
+        {props.embedded && props.embeddedUsage ? (
+          <Popover handle={props.embeddedUsage.handle}>
+            <PopoverPopup align="end" width="md" padding="none" aria-label={gt`Usage limits`}>
+              <EmbeddedUsage
+                environmentId={environmentId}
+                usage={threadUsage}
+                workers={props.embeddedUsage.workers}
+              />
+            </PopoverPopup>
+          </Popover>
         ) : null}
         {embedded ? null : (
           <header
