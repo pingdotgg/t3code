@@ -806,7 +806,7 @@ export function UsageLimitsPooled({
   now,
 }: {
   readonly presentations: Parameters<typeof collectLimitAccounts>[0];
-  readonly identityContext: Parameters<typeof collectLimitAccounts>[1];
+  readonly identityContext: Parameters<typeof collectLimitAccounts>[0];
   readonly now: number;
 }) {
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
@@ -817,7 +817,7 @@ export function UsageLimitsPooled({
   const pools = collectLimitPools(collectLimitAccounts(presentations, identityContext), now);
   const quotaSources = collectHttpQuotaSources(presentations);
   const notices = collectLimitNotices(presentations, m, identityContext);
-  const externalLinks = collectExternalUsageLinks(presentations, m);
+  const externalLinks = collectExternalUsageLinks(identityContext, m);
   const unplacedLinks = externalLinks.filter(
     (link) => !pools.some((pool) => pool.driver === link.driver),
   );

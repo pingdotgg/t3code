@@ -565,7 +565,7 @@ export function UsageLimitsSection({
   const quotaSources = collectHttpQuotaSources(live);
   const m = useMessages();
   const notices = collectLimitNotices(live, m, selected);
-  const externalLinks = collectExternalUsageLinks(live, m);
+  const externalLinks = collectExternalUsageLinks(selected, m);
   const colors = useProviderColors();
   const gt = useGT();
   return (
