@@ -7,6 +7,7 @@ actor WorkspaceData {
     private let rpc: RPCClient
     private let environmentID: String
     private let cacheOwner: WorkspaceCache.Owner
+    private var previewCatalog: ProviderCatalog?
     private var shellState: ShellProjection?
     private var previewRead: Task<ShellSnapshot?, Never>?
     private let shellFeed = Feed<ShellSnapshot>()
@@ -31,10 +32,24 @@ actor WorkspaceData {
         try await WorkspaceCache.shared.purge(environmentID)
     }
 
+    func updatePreviewCatalog(_ catalog: ProviderCatalog) {
+        previewCatalog = catalog
+        // The first thread snapshot can arrive before its model name.
+        for id in feeds.keys {
+            if let detail = threads[id]?.detail { savePreview(detail) }
+        }
+    }
+
+    private func savePreview(_ detail: ThreadDetail) {
+        Task { await WorkspaceCache.shared.save(.thread(detail, catalog: previewCatalog), owner: cacheOwner) }
+    }
+
     func flushCache() async {
         if let shellState { await WorkspaceCache.shared.save(.shell(shellState.snapshot), owner: cacheOwner) }
         for id in feeds.keys {
-            if let detail = threads[id]?.detail { await WorkspaceCache.shared.save(.thread(detail), owner: cacheOwner) }
+            if let detail = threads[id]?.detail {
+                await WorkspaceCache.shared.save(.thread(detail, catalog: previewCatalog), owner: cacheOwner)
+            }
         }
         await WorkspaceCache.shared.flushPending(cacheOwner)
     }
@@ -241,7 +256,7 @@ actor WorkspaceData {
             Task { await self?.stopThread(id, token: token) }
         }
         if let detail = threads[id]?.detail {
-            Task { await WorkspaceCache.shared.save(.thread(detail), owner: cacheOwner) }
+            savePreview(detail)
         } else if includePreview {
             Task {
                 guard let saved = await WorkspaceCache.shared.thread(id, owner: cacheOwner), threads[id] == nil else { return }
@@ -346,7 +361,7 @@ actor WorkspaceData {
     private func publishThread(_ state: ThreadProjection, to feed: Feed<ThreadDetail>) {
         let value = state.detail
         feed.publish(value)
-        Task { await WorkspaceCache.shared.save(.thread(value), owner: cacheOwner) }
+        savePreview(value)
     }
 
     private func itemAddress(threadID: String, itemID: String) -> JSON {

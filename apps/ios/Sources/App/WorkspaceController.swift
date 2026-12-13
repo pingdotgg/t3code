@@ -1235,6 +1235,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
                     linkReview?.update(projects: projects, threads: snapshot.threads, catalog: value)
                     sharedItems?.workspaceChanged()
                     chat?.refreshComposer()
+                    await data.updatePreviewCatalog(value)
                 }
             } catch {
                 guard !Task.isCancelled else { return }

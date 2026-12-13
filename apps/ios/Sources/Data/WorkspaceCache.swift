@@ -16,7 +16,7 @@ actor WorkspaceCache {
 
     enum Record: Sendable {
         case shell(ShellSnapshot)
-        case thread(ThreadDetail)
+        case thread(ThreadDetail, catalog: ProviderCatalog? = nil)
     }
 
     private let root: URL
@@ -160,7 +160,7 @@ actor WorkspaceCache {
         let name: String
         switch record {
         case .shell: name = "shell"
-        case .thread(let detail): name = digest(detail.thread.id)
+        case .thread(let detail, _): name = digest(detail.thread.id)
         }
         let path = folder.appendingPathComponent(name)
         pending[path] = record
@@ -179,7 +179,7 @@ actor WorkspaceCache {
             let bytes: Data
             switch record {
             case .shell(let shell): bytes = try SavedShell(shell).encoded(limit: Self.byteLimit)
-            case .thread(let thread): bytes = try JSONEncoder().encode(SavedThread(thread))
+            case .thread(let thread, let catalog): bytes = try JSONEncoder().encode(SavedThread(thread, catalog: catalog))
             }
             guard bytes.count <= Self.byteLimit else { try? files.removeItem(at: path); return }
             try files.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -365,8 +365,9 @@ private struct SavedSummary: Codable {
 struct OfflineModel: Codable, Equatable, Sendable {
     let choice: ChatSelection
     let fingerprint: Data
+    let displayName: String?
 
-    init?(_ detail: ThreadDetail) {
+    init?(_ detail: ThreadDetail, catalog: ProviderCatalog? = nil) {
         let row = detail.thread
         guard !detail.isCached, !row.needsAttention, detail.pendingRequests.isEmpty, !row.isProviderAgent,
               !["departing", "departed"].contains(row.raw["handoff"]["state"].string ?? ""),
@@ -380,6 +381,9 @@ struct OfflineModel: Codable, Equatable, Sendable {
         fingerprint = digest
         selection.options.removeAll()
         choice = selection
+        let provider = catalog?.forProject(row.projectId).providers.first { $0.id == selection.instanceId }
+        let name = provider?.models.first { $0.id == selection.model }?.name
+        displayName = name.flatMap { !$0.isEmpty && preview($0, limit: 256) == $0 ? $0 : nil }
     }
 
     static func digest(_ choice: ChatSelection) -> Data? {
@@ -414,9 +418,9 @@ private struct SavedThread: Codable {
     let offlineModel: OfflineModel?
     let messages: [Message]
 
-    init(_ detail: ThreadDetail) {
+    init(_ detail: ThreadDetail, catalog: ProviderCatalog?) {
         thread = SavedSummary(detail.thread)
-        offlineModel = OfflineModel(detail)
+        offlineModel = OfflineModel(detail, catalog: catalog)
         var recent: [Message] = []
         var remaining = 192 * 1024
         // Disk previews have no gap controls. Only save the newest continuous window.

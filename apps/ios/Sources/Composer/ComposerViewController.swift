@@ -1456,7 +1456,9 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
     private var displayedModel: ModelPickerController.Display {
         if let choice = selection {
             let checking = threadID == nil && catalogReady && provider?.checkingModels == true && !confirmedDuringDiscovery
-            let name = modelHint?.name ?? model?.name ?? choice.model
+            let cached = (parent as? ChatController)?.detail?.offlineModel
+            let savedName = cached?.choice == choice ? cached?.displayName : nil
+            let name = modelHint?.name ?? model?.name ?? savedName ?? choice.model
             return .init(key: ComposerModelKey(choice.instanceId, choice.model),
                          name: name == "default" ? String(localized: "Default") : name, checking: checking)
         }
