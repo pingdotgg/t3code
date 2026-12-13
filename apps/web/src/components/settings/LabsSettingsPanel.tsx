@@ -48,17 +48,19 @@ import { threadPopoutsSupported } from "~/threadPopoutStore";
 export function LabsSettingsPanel() {
   const hydrationStatus = useClientSettingsHydrationStatus();
   const accepted = useClientSettings((settings) => settings.labsWarningAccepted);
-  // The settings behind the warning consume a link's #setting target, so it is replayed on accept.
+  // The settings behind the warning consume a link's #setting target, so the latest one is
+  // kept and replayed on accept.
   const hash = useLocation({ select: (location) => location.hash });
-  const [initialHash] = useState(hash);
+  const [targetHash, setTargetHash] = useState(hash);
+  if (hash !== "" && hash !== targetHash) setTargetHash(hash);
   if (hydrationStatus === "pending") return null;
-  if (accepted || hydrationStatus !== "ready") return <LabsSettings />;
+  if (accepted) return <LabsSettings />;
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
       <div inert aria-hidden className="flex min-h-0 flex-1 flex-col opacity-40 blur-xs">
         <LabsSettings />
       </div>
-      <LabsWarning targetHash={initialHash} />
+      <LabsWarning targetHash={targetHash} />
     </div>
   );
 }
