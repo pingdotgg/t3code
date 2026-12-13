@@ -9,6 +9,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import { HttpServer } from "effect/http";
+import { TestClock } from "effect/testing";
 import * as NetAddress from "effect/net/NetAddress";
 
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
@@ -188,6 +189,10 @@ it.effect("parks automatic pull until activation without delaying command readin
 
       yield* Deferred.succeed(commitTrial, undefined);
       yield* Deferred.await(activation);
+      // The startup check waits a minute after activation.
+      yield* TestClock.adjust("59 seconds");
+      expect(yield* Deferred.isDone(statusCalled)).toBe(false);
+      yield* TestClock.adjust("1 second");
       expect(yield* Deferred.await(statusCalled)).toBe(cwd);
       yield* startup.awaitCommandReady;
     }).pipe(

@@ -400,6 +400,32 @@ it.effect("automatic pull keeps checking a checkout on every pass while it pulls
   }),
 );
 
+it.effect("automatic pull checks at most two checkouts at a time", () =>
+  Effect.gen(function* () {
+    let active = 0;
+    let peak = 0;
+    const git = Layer.mock(GitVcsDriver.GitVcsDriver)({
+      statusDetailsRemote: () =>
+        Effect.gen(function* () {
+          peak = Math.max(peak, ++active);
+          yield* Effect.sleep("1 second");
+          active--;
+          return { isRepo: false } as never;
+        }),
+    });
+    const workflow = Layer.mock(GitWorkflowService.GitWorkflowService)({});
+    const pass = yield* ServerRuntimeStartup.autoPullProjects(
+      ["/a", "/b", "/c", "/d"].map(
+        (workspaceRoot) => ({ id: ProjectId.make(workspaceRoot), workspaceRoot }) as never,
+      ),
+      { ...DEFAULT_SERVER_SETTINGS, defaultAutoPull: true },
+    ).pipe(Effect.provide([git, workflow]), Effect.forkChild);
+    yield* TestClock.adjust("2 seconds");
+    yield* Fiber.join(pass);
+    assert.strictEqual(peak, 2);
+  }),
+);
+
 it.effect("automatic pull runs its Git commands in the background lane", () =>
   Effect.gen(function* () {
     const lanes: boolean[] = [];

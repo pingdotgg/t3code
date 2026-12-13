@@ -201,6 +201,10 @@ const AUTO_PULL_DURATION_PACING_FACTOR = 4;
 const AUTO_PULL_MAX_PACING_DELAY = Duration.minutes(15);
 // Like VcsStatusBroadcaster's idle polls: each pass that pulls nothing doubles the wait, up to this.
 const AUTO_PULL_IDLE_MAX_DELAY = Duration.minutes(5);
+// The startup check waits out the reconnect burst, when clients need Git most.
+const AUTO_PULL_STARTUP_DELAY = Duration.minutes(1);
+// Each root's status fetch bypasses the Git permit lanes, so this caps background fetches too.
+const AUTO_PULL_CONCURRENCY = 2;
 
 export interface AutoPullPacing {
   readonly interval: Duration.Duration;
@@ -304,7 +308,7 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
           });
         }
       }),
-    { concurrency: 4, discard: true },
+    { concurrency: AUTO_PULL_CONCURRENCY, discard: true },
   ).pipe(Effect.provideService(GitVcsDriver.BackgroundGitWork, true));
 });
 
@@ -669,6 +673,7 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
       }
     }).pipe(Effect.forever);
     yield* runStartupPhase("projects.auto-pull", autoPullEnabledProjects).pipe(
+      Effect.delay(AUTO_PULL_STARTUP_DELAY),
       Effect.andThen(autoPullOnFetchInterval),
       forkParked,
     );
