@@ -92,4 +92,6 @@ export const PopupRpcs = RpcGroup.make(
   }),
   Rpc.make("FocusAgentTab", { payload: Schema.Struct(tabTarget) }),
   Rpc.make("CloseAgentTab", { payload: Schema.Struct(tabTarget) }),
+  /** Ends the agent's control of a tab, which stays open as the user's own. */
+  Rpc.make("TakeBackAgentTab", { payload: Schema.Struct(tabTarget) }),
 );

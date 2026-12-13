@@ -28,6 +28,12 @@ A paired browser appears under **Connect your browser** with its name, browser, 
 
 Turn on **Prefer your own browser** to have agents use a connected browser whenever there is one. Otherwise an agent uses it when you ask it to.
 
+## See what the agent is doing, and take a tab back
+
+Every agent tab shows a small **T3 Code agent** badge in the bottom corner of the page, with the environment's name and what the agent is doing there, and a coloured frame round the page while an agent drives it. The agent never sees either: it is left out of its screenshots and of what it reads of the page.
+
+**Take back** on the badge, or next to the tab in the extension's popup, ends the agent's control of that tab. The tab stays open as your own, and the agent is told you took it and has to open a new one if it still needs a page. Taking a tab back cannot be undone.
+
 ## Approve sites
 
 On a supervised thread, the first time an agent wants to open a site in your browser, T3 Code asks. **Allow** lets the thread use that site; **Deny** refuses it. You can answer above the composer in the thread, in the extension's popup, or in the mobile app, so an agent is not left waiting while you are away from your desk.

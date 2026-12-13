@@ -27,7 +27,8 @@ import * as Background from "./Background.ts";
 import * as DpopKeyStore from "./DpopKeyStore.ts";
 import { networkResourceTypes, privateNetworkRules } from "./PagePolicy.ts";
 import * as Storage from "./Storage.ts";
-import { WebExtension } from "./WebExtension.ts";
+import type { HudCommand } from "./pageHud.ts";
+import { type MessageSender, PageMessages, WebExtension } from "./WebExtension.ts";
 
 const SERVER = "http://127.0.0.1:3773";
 const PAIRING_LINK = `${SERVER}/pair#token=pair-secret`;
@@ -121,6 +122,8 @@ const notFaked = (api: string) => () => Promise.reject(new Error(`${api} is not 
 
 const makeFakeBrowser = () => {
   const tabs = new Map<number, FakeTab>();
+  /** What the worker drew of its badge, by the browser's tab id. */
+  const hud: Array<{ readonly tabId: number; readonly command: HudCommand }> = [];
   let nextTabId = 100;
   const onUpdated = makeEvent<[number, { status?: string; url?: string }, FakeTab]>();
   const onRemoved = makeEvent<[number, { windowId: number; isWindowClosing: boolean }]>();
@@ -187,11 +190,19 @@ const makeFakeBrowser = () => {
       getManifest: () => ({ name: "T3 Code", version: "0.1.0", manifest_version: 3 }),
       getPlatformInfo: () => Promise.resolve({ os: "linux", arch: "x86-64" }),
       onConnect: makeEvent<[unknown]>(),
-      onMessage: makeEvent<[unknown, unknown, (response?: unknown) => void]>(),
+      onMessage: makeEvent<[unknown, MessageSender]>(),
       onInstalled: makeEvent<[unknown]>(),
       onStartup: makeEvent<[]>(),
     },
-    scripting: { executeScript: notFaked("scripting.executeScript") },
+    scripting: {
+      executeScript: (injection: {
+        readonly target: { readonly tabId: number };
+        readonly args: ReadonlyArray<unknown>;
+      }) => {
+        hud.push({ tabId: injection.target.tabId, command: injection.args[0] as HudCommand });
+        return Promise.resolve([]);
+      },
+    },
     debugger: {
       attach: notFaked("debugger.attach"),
       detach: notFaked("debugger.detach"),
@@ -205,7 +216,7 @@ const makeFakeBrowser = () => {
     },
   };
 
-  return { api, tabs: () => [...tabs.values()].map((tab) => ({ ...tab })) };
+  return { api, hud, tabs: () => [...tabs.values()].map((tab) => ({ ...tab })) };
 };
 
 interface RecordedRequest {
@@ -275,6 +286,7 @@ const startWorker = Effect.gen(function* () {
       Layer.provide(
         Layer.mergeAll(
           Layer.succeed(WebExtension)(browser.api),
+          Layer.succeed(PageMessages)(browser.api.runtime.onMessage),
           KeyValueStore.layerMemory,
           Storage.layerSessionMemory,
           DpopKeyStore.layerMemory,
@@ -441,6 +453,45 @@ it.effect("refuses another thread's tab and pages no agent may open", () =>
       worker.browser.tabs().map((tab) => tab.url),
       ["https://example.com/"],
     );
+  }),
+);
+
+it.effect("only the tab's own badge takes it back, and the agent is told why it is gone", () =>
+  Effect.gen(function* () {
+    const worker = yield* startWorker;
+    const { socket } = yield* pairAndConnect(worker);
+    const tabId = yield* openTab(socket, "thread-a", "https://example.com/");
+    const [tab] = worker.browser.tabs();
+    const shown = worker.browser.hud.findLast((drawn) => drawn.command.kind === "show");
+    assert.strictEqual(shown?.tabId, tab?.id);
+    const nonce = shown?.command.kind === "show" ? shown.command.nonce : "";
+    const takeBack = (sender: MessageSender, sent = nonce) =>
+      worker.browser.api.runtime.onMessage.fire(
+        { type: "t3-agent-hud:take-back", nonce: sent },
+        sender,
+      );
+    const navigate = (url: string) =>
+      responseTo(
+        socket,
+        request(socket, { threadId: "thread-a", tabId, operation: "navigate", input: { url } }),
+      );
+
+    // Another tab's script, another extension, and a guess at the nonce.
+    takeBack({ id: EXTENSION_ID, tab: { id: 7 } });
+    takeBack({ id: "another-extension", ...(tab === undefined ? {} : { tab }) });
+    takeBack({ id: EXTENSION_ID, ...(tab === undefined ? {} : { tab }) }, "guess");
+    assert.isTrue((yield* navigate("https://example.com/pricing")).ok);
+
+    takeBack({ id: EXTENSION_ID, ...(tab === undefined ? {} : { tab }) });
+    yield* snapshotWhere(worker, (snapshot) => snapshot.environments[0]?.tabs.length === 0);
+    const refused = yield* navigate("https://example.com/");
+    assert.include(refused.error?.message, "The user took this tab back.");
+    // The tab stays open as the user's own, where it was, without the badge.
+    assert.deepStrictEqual(
+      worker.browser.tabs().map((open) => open.url),
+      ["https://example.com/pricing"],
+    );
+    assert.strictEqual(worker.browser.hud.at(-1)?.command.kind, "remove");
   }),
 );
 

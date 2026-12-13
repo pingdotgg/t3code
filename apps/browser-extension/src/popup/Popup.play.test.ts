@@ -60,6 +60,7 @@ const makeWorker = (
       DecideOrigin: command("DecideOrigin"),
       FocusAgentTab: command("FocusAgentTab"),
       CloseAgentTab: command("CloseAgentTab"),
+      TakeBackAgentTab: command("TakeBackAgentTab"),
     });
     // The host goes beneath the client so the worker's fibers settle with each Play step.
     const layer = Layer.effect(PopupClient, RpcTest.makeClient(PopupRpcs)).pipe(

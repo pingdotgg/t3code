@@ -8,7 +8,13 @@ import * as Socket from "effect/socket/Socket";
 import * as Background from "./background/Background.ts";
 import * as DpopKeyStore from "./background/DpopKeyStore.ts";
 import * as Storage from "./background/Storage.ts";
-import { WebExtension, type WebExtensionApi } from "./background/WebExtension.ts";
+import {
+  buffered,
+  type PageMessageEvent,
+  PageMessages,
+  WebExtension,
+  type WebExtensionApi,
+} from "./background/WebExtension.ts";
 import { POPUP_PORT_NAME, PopupRpcs } from "./shared/PopupRpc.ts";
 import * as PortSocket from "./shared/PortSocket.ts";
 
@@ -32,6 +38,7 @@ interface WorkerGlobal extends WebExtensionApi {
         ) => void,
       ): void;
     };
+    readonly onMessage: PageMessageEvent;
     readonly onStartup: WakeEvent;
     readonly onInstalled: WakeEvent;
   };
@@ -57,6 +64,7 @@ api.runtime.onConnect.addListener((port) => {
   if (port.name === POPUP_PORT_NAME && fromOwnPage) popupPorts.accept(port);
   else port.disconnect();
 });
+const pageMessages = buffered(api.runtime.onMessage);
 // Being started is all these are for: the layers reconnect whenever the worker runs.
 const wake = () => undefined;
 api.runtime.onStartup.addListener(wake);
@@ -71,6 +79,7 @@ const Main = RpcServer.layer(PopupRpcs).pipe(
   Layer.provide(
     Layer.mergeAll(
       Layer.succeed(WebExtension)(api),
+      Layer.succeed(PageMessages)(pageMessages),
       Storage.layer(api.storage.local),
       // Without it, agent tabs are forgotten each time the worker stops, which only costs
       // the agent its tabs.

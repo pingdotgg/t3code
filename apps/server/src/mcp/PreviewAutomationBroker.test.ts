@@ -52,6 +52,13 @@ const makeHost = (overrides: Partial<PreviewAutomationHost> = {}): PreviewAutoma
   ...overrides,
 });
 
+const EXTERNAL_HOST = {
+  label: "Chrome on Linux",
+  browserName: "Chrome",
+  os: "Linux",
+  loopbackShared: false,
+};
+
 type RoutedRequest = PreviewAutomationRequest & {
   readonly connectionId: PreviewAutomationStreamEvent["connectionId"];
 };
@@ -151,6 +158,12 @@ it.effect.each([
     message: "page.goto: net::ERR_CONNECTION_REFUSED at http://localhost:4719/",
   },
   {
+    clientId: "ext-browser",
+    external: true,
+    shown: true,
+    message: "The user took this tab back. Open a new tab if you still need one.",
+  },
+  {
     clientId: SERVER_BROWSER_AUTOMATION_CLIENT_ID,
     shown: true,
     message: new PreviewBrowserRootError().message,
@@ -163,10 +176,15 @@ it.effect.each([
   },
 ])(
   "preserves server browser failure guidance ($clientId)",
-  ({ clientId, shown, message, displayedReason }) =>
+  ({ clientId, external, shown, message, displayedReason }) =>
     Effect.gen(function* () {
       const broker = yield* makeBroker;
-      const requests = requestsFrom(yield* broker.connect(makeHost({ clientId })));
+      const requests = requestsFrom(
+        yield* broker.connect(
+          makeHost({ clientId }),
+          external === true ? { external: EXTERNAL_HOST } : {},
+        ),
+      );
       yield* Stream.runForEach(requests, (request) =>
         broker.respond({
           clientId,
@@ -181,7 +199,12 @@ it.effect.each([
       ).pipe(Effect.forkScoped);
       yield* Effect.yieldNow;
       const error = yield* broker
-        .invoke<void>({ scope, operation: "open", input: {} })
+        .invoke<void>({
+          scope,
+          operation: "open",
+          input: {},
+          ...(external === true ? { browserHostId: clientId } : {}),
+        })
         .pipe(Effect.flip);
       expect(error._tag).toBe("PreviewAutomationExecutionError");
       expect(error.message.isWellFormed()).toBe(true);

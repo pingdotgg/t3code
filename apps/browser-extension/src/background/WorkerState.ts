@@ -53,6 +53,8 @@ export const AgentTab = Schema.Struct({
   favicon: Schema.optionalKey(Schema.String),
   active: Schema.Boolean,
   usedAtMs: Schema.Number,
+  /** Known to the badge drawn in this tab, so only it can ask to take the tab back. */
+  hudNonce: Schema.String,
   /** Why the tab was stopped for good. Its thread closes it and opens another. */
   stopped: Schema.optionalKey(Schema.String),
 });
