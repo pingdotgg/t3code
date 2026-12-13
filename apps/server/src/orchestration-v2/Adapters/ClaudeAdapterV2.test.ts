@@ -4614,6 +4614,29 @@ describe("ClaudeAdapterV2 MCP apps, startup status & elicitations", () => {
         assert.equal((yield* h.awaitTerminal(1)).status, "interrupted");
       }).pipe(Effect.provide(layerAdapterTest)),
     );
+
+    // A `setsid`, `nohup` or `( … &)` job from a foreground Bash call is in no roster.
+    it.effect("closes the CLI when a job the stopped turn detached still runs", () =>
+      Effect.gen(function* () {
+        const asked: Array<DateTime.Utc> = [];
+        const h = yield* makeClaudeHarness({
+          query: {
+            ...answersStops,
+            onJobsRunSince: (since) => Effect.sync(() => asked.push(since) > 0),
+          },
+        });
+        const turnStart = yield* DateTime.now;
+        yield* startEchoedTurn(h, "Start the server with nohup.");
+        yield* interrupt(h);
+        assert.equal(h.claude.closeCount(), 1);
+        assert.deepEqual(asked, [turnStart]);
+        assert.equal((yield* h.awaitTerminal(1)).status, "interrupted");
+
+        yield* h.startTurn("Do this instead.");
+        assert.equal((yield* h.finishTurn()).status, "completed");
+        assert.equal(h.claude.openedInputs().length, 2);
+      }).pipe(Effect.provide(layerAdapterTest)),
+    );
   });
 
   describe("MCP elicitations", () => {
