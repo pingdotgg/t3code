@@ -84,6 +84,7 @@ export interface SelectableMarkdownTextProps {
   readonly onCiteText?: (text: string) => void;
   /** Parses `==text==` as highlighted, for a cited passage the reader just jumped to. */
   readonly highlight?: boolean;
+  readonly onCopyThought?: () => void;
   /** Adds Read from here to the selection menu; `start` is where it starts in its block. */
   readonly onReadFromSelection?: (selection: {
     readonly text: string;

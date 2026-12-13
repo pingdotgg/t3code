@@ -6,7 +6,10 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.text.SpannableString
+import android.text.Spanned
 import android.text.TextUtils
+import android.text.style.ImageSpan
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.Menu
@@ -746,6 +749,22 @@ private constructor(
           val popup = PopupMenu(toolbar.context, anchor, Gravity.END)
           filters.forEachIndexed { idx, filter ->
             val menuItem = popup.menu.add(Menu.NONE, idx, idx, filter.title)
+            val iconName = when (filter.systemImage) {
+              "server.rack", "macmini" -> "ic_t3_server"
+              "cloud" -> "ic_t3_cloud"
+              "terminal" -> "ic_t3_terminal"
+              "desktopcomputer", "macstudio" -> "ic_t3_desktop"
+              "laptopcomputer" -> "ic_t3_laptop"
+              else -> null
+            }
+            // PopupMenu cannot force icons on Android 8 and 9. Keep the native check column.
+            iconName?.let { tintedIcon(toolbar.context, it, iconTint) }?.let { icon ->
+              icon.setBounds(0, 0, icon.intrinsicWidth, icon.intrinsicHeight)
+              menuItem.title = SpannableString("\uFFFC  ${filter.title}").apply {
+                setSpan(ImageSpan(icon), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+              }
+              menuItem.contentDescription = filter.title
+            }
             menuItem.isCheckable = true
             menuItem.isChecked = filter.on
             menuItem.isEnabled = filter.disabled != true
