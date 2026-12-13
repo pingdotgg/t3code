@@ -46,7 +46,6 @@ import {
 } from "~/state/pullRequests";
 import { usePullRequestIntentPrefetch } from "./usePullRequestIntentPrefetch";
 import { cn } from "~/lib/utils";
-import { useShortcutModifierState } from "~/shortcutModifierState";
 import { useProjects, useServerConfigs, useQuietThreadShell } from "~/state/entities";
 import { PullRequestChangeBreakdownStat } from "./PullRequestChangeBreakdownStat";
 import { PullRequestsUnavailableState } from "./PullRequestsUnavailableState";
@@ -72,8 +71,8 @@ import {
   pullRequestChecksStatePresentation,
 } from "./pullRequestPresentation";
 import { PullRequestGlyph } from "./pullRequestIcons";
-import { linkedPullRequestRowDetails, pullRequestQuickActions } from "./pullRequestList.logic";
-import { PullRequestSpeedActions, PullRequestSpeedModeContext } from "./PullRequestSpeedActions";
+import { linkedPullRequestRowDetails } from "./pullRequestList.logic";
+import { PullRequestSpeedActions, PullRequestSpeedModeProvider } from "./PullRequestSpeedActions";
 
 import { changeRequestTermKind } from "./changeRequestTerm";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -111,7 +110,6 @@ function LinkRowImpl({
   line,
   threadRef,
   reference,
-  speedMode,
   onUnlink,
   onSetWatching,
   onIntent,
@@ -121,7 +119,6 @@ function LinkRowImpl({
   line: PullRequestListLine;
   threadRef: ScopedThreadRef;
   reference: PullRequestRef | null;
-  speedMode: boolean;
   onUnlink: (link: ThreadPullRequestLink) => void;
   onSetWatching: ((link: ThreadPullRequestLink, watching: boolean) => void) | null;
   onIntent: (link: ThreadPullRequestLink | null) => void;
@@ -162,8 +159,6 @@ function LinkRowImpl({
           ...(link.stack === null ? {} : { stack: link.stack }),
         }
       : null;
-  const hasQuickActions =
-    actionEntry !== null && pullRequestQuickActions(actionEntry, linkHostActions).length > 0;
   return (
     <div
       className={cn(PULL_REQUEST_ROW_CLASS, "relative hover:bg-accent/60")}
@@ -373,7 +368,7 @@ function LinkRowImpl({
           "has-[[data-popup-open]]:pointer-events-auto has-[[data-popup-open]]:opacity-100",
           "has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100",
           "group-has-[[data-pull-request-action-pending=true]]/pr-row:hidden",
-          speedMode && hasQuickActions && "hidden",
+          "group-has-[[data-pull-request-speed-mode=true]]/pr-row:hidden",
         )}
       >
         <span aria-hidden className="absolute inset-0 bg-accent/60" />
@@ -498,9 +493,6 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
         <MiddleTruncate value={sharedRepository} />
       </span>
     );
-  const modifiers = useShortcutModifierState(true);
-  const speedMode =
-    modifiers.shiftKey && !modifiers.metaKey && !modifiers.ctrlKey && !modifiers.altKey;
   const openLinkDialog = () => openLinkPullRequestDialog(threadRef);
   const unlink = useAtomCommand(threadEnvironment.unlinkPullRequest, { reportFailure: true });
   const watch = useAtomCommand(threadEnvironment.watchPullRequest, { reportFailure: true });
@@ -586,7 +578,6 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
 
   // Legend rows update only for data/extraData changes; include all external inputs.
   const rowInputs = {
-    speedMode,
     references,
     supportsWatch,
     thread,
@@ -616,7 +607,7 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
   }
 
   return (
-    <PullRequestSpeedModeContext value={speedMode}>
+    <PullRequestSpeedModeProvider>
       <div className="flex h-full min-h-0 flex-col">
         {/* Threads that run a stack or a sweep link hundreds of pull requests; only the rows in
           view are mounted. */}
@@ -658,7 +649,6 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
               line={line}
               threadRef={threadRef}
               reference={references.get(line.link) ?? null}
-              speedMode={speedMode}
               onUnlink={handleUnlink}
               onSetWatching={supportsWatch ? handleSetWatching : null}
               onIntent={intendLink}
@@ -711,6 +701,6 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
           </Button>
         </footer>
       </div>
-    </PullRequestSpeedModeContext>
+    </PullRequestSpeedModeProvider>
   );
 }
