@@ -573,13 +573,9 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     showWarningIndicator || showDestructiveRowStyle
       ? undefined
       : (workEntry.toolIcon ?? workEntry.toolSource?.icon ?? serverIcon);
+  const q = userInputRequestQuestions(workEntry.structuredPayload);
   const answerPreview =
-    workEntry.questionAnswer &&
-    getQuestionAnswerHistory(
-      workEntry.questionAnswer,
-      userInputRequestQuestions(workEntry.structuredPayload),
-      m,
-    ).preview;
+    workEntry.questionAnswer && getQuestionAnswerHistory(workEntry.questionAnswer, q, m).preview;
   const viewedImagePath = workEntryViewedImagePath(workEntry);
   const payload = workEntry.structuredPayload;
   const mcpSignIn =
@@ -774,7 +770,9 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
               <span
                 className={cn(
                   "min-w-0 truncate",
-                  !expanded ? "text-foreground" : "text-muted-foreground",
+                  !expanded && workEntry.questionAnswer
+                    ? "text-foreground"
+                    : "text-muted-foreground",
                 )}
               >
                 {answerPreview}
