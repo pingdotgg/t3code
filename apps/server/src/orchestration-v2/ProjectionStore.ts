@@ -4212,6 +4212,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               SELECT 1 FROM orchestration_v2_projection_runs
               WHERE run_id = ${runId} AND status = 'completed'
             )`;
+      const shortRun = (runId: Statement.Fragment) => sql`EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_turn_item_counts AS counts
+        WHERE counts.thread_id = ${threadId} AND counts.run_key = ${runId}
+          AND counts.item_count <= ${THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT}
+      )`;
+      const useFoldingRunsCte =
+        canFold && boundary.run_count <= THREAD_HISTORY_PAGE_POLICY.maxTurnItems;
       const eligible = eligibleCte({
         anchorOrdinalFilter: resolvedAnchorOrdinalFilter,
         filterSupersededInterrupts: hasSupersededAttempts,
@@ -4239,18 +4246,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       ),`
                     : sql``
                 }
-                folding_runs AS MATERIALIZED (
-                  ${
-                    canFold
-                      ? sql`SELECT counts.run_key AS run_id
-                          FROM orchestration_v2_projection_turn_item_counts AS counts
-                          WHERE counts.thread_id = ${threadId}
-                            AND counts.run_key <> ''
-                            AND counts.item_count > ${THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT}
-                            AND ${runCanFold(sql`counts.run_key`, true)}`
-                      : sql`SELECT NULL AS run_id WHERE 0`
-                  }
-                ), live_run AS (
+                ${
+                  useFoldingRunsCte
+                    ? sql`folding_runs AS MATERIALIZED (
+                        SELECT counts.run_key AS run_id
+                        FROM orchestration_v2_projection_turn_item_counts AS counts
+                        WHERE counts.thread_id = ${threadId}
+                          AND counts.run_key <> ''
+                          AND counts.item_count > ${THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT}
+                          AND ${runCanFold(sql`counts.run_key`, true)}
+                      ),`
+                    : sql``
+                } live_run AS (
                   -- The oldest live run is the one at work; queued runs follow it.
                   SELECT live.run_id FROM orchestration_v2_projection_runs AS live
                   WHERE live.thread_id = ${threadId}
@@ -4344,7 +4351,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   -- items. Stop at the first full page or the bound we already have.
                   SELECT ordinal FROM eligible
                   WHERE ordinal >= COALESCE((SELECT ordinal FROM conversation_tail), ${boundary.ordinal})
-                    AND (run_id IS NULL OR run_id NOT IN (SELECT run_id FROM folding_runs))
+                    AND ${
+                      useFoldingRunsCte
+                        ? sql`(run_id IS NULL OR run_id NOT IN (SELECT run_id FROM folding_runs))`
+                        : sql`(run_id IS NULL
+                            OR ${shortRun(sql`eligible.run_id`)}
+                            OR NOT ${runCanFold(sql`eligible.run_id`, true)})`
+                    }
                   ORDER BY ordinal DESC
                   LIMIT CASE WHEN (SELECT long_turn FROM turn) THEN 0 ELSE ${canFold && boundary.run_count > 1 ? 1 : 0} END
                   OFFSET ${tailRows - 1}
@@ -4355,25 +4368,38 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     SELECT ordinal FROM nonfolding_tail
                   )
                 ), tail_runs AS (
-                  -- A page filled by nonfolding rows only extends for runs large enough to fold.
-                  SELECT f.run_id
-                  FROM tail
-                  CROSS JOIN folding_runs AS f
-                  WHERE tail.ordinal = (SELECT ordinal FROM nonfolding_tail)
-                    AND EXISTS (
-                      SELECT 1 FROM eligible AS item
-                      WHERE item.run_id = f.run_id AND item.ordinal >= tail.ordinal
-                    )
-                  UNION
-                  SELECT DISTINCT item.run_id
-                  FROM tail CROSS JOIN eligible AS item
-                  WHERE tail.ordinal IS NOT NULL
-                    AND tail.ordinal IS NOT (SELECT ordinal FROM nonfolding_tail)
-                    AND item.ordinal >= tail.ordinal AND item.run_id IS NOT NULL
+                  ${
+                    useFoldingRunsCte
+                      ? sql`-- A page filled by nonfolding rows only extends for runs large enough to fold.
+                          SELECT f.run_id
+                          FROM tail
+                          CROSS JOIN folding_runs AS f
+                          WHERE tail.ordinal = (SELECT ordinal FROM nonfolding_tail)
+                            AND EXISTS (
+                              SELECT 1 FROM eligible AS item
+                              WHERE item.run_id = f.run_id AND item.ordinal >= tail.ordinal
+                            )
+                          UNION
+                          SELECT DISTINCT item.run_id
+                          FROM tail CROSS JOIN eligible AS item
+                          WHERE tail.ordinal IS NOT NULL
+                            AND tail.ordinal IS NOT (SELECT ordinal FROM nonfolding_tail)
+                            AND item.ordinal >= tail.ordinal AND item.run_id IS NOT NULL`
+                      : sql`SELECT DISTINCT item.run_id
+                          FROM tail CROSS JOIN eligible AS item
+                          WHERE tail.ordinal IS NOT NULL
+                            AND item.ordinal >= tail.ordinal AND item.run_id IS NOT NULL`
+                  }
                 )
                 SELECT MIN(MIN(CASE
-                  WHEN tail.ordinal IS NOT (SELECT ordinal FROM nonfolding_tail)
-                    AND NOT ${runCanFold(sql`tail_runs.run_id`, true)} THEN tail.ordinal
+                  ${
+                    useFoldingRunsCte
+                      ? sql`WHEN tail.ordinal IS NOT (SELECT ordinal FROM nonfolding_tail)
+                          AND NOT ${runCanFold(sql`tail_runs.run_id`, true)} THEN tail.ordinal`
+                      : sql`WHEN tail.ordinal = (SELECT ordinal FROM nonfolding_tail)
+                          AND ${shortRun(sql`tail_runs.run_id`)} THEN tail.ordinal
+                        WHEN NOT ${runCanFold(sql`tail_runs.run_id`, true)} THEN tail.ordinal`
+                  }
                   ELSE COALESCE(
                     (
                       SELECT start.ordinal FROM eligible AS start
@@ -5209,6 +5235,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ), selected AS (
                   SELECT item_rowid, ordinal, turn_item_id, run_id, type
                   FROM selected_candidates
+                  ORDER BY ordinal DESC, turn_item_id DESC
                   LIMIT CASE
                     WHEN (SELECT row_count FROM latest_user_turn)
                       BETWEEN 1 AND ${THREAD_HISTORY_PAGE_POLICY.maxTurnItems}
