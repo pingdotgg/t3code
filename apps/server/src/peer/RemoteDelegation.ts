@@ -1356,10 +1356,8 @@ const make = Effect.gen(function* () {
   };
 
   /**
-   * Stops the task there. A follow-up whose run there is still queued shares the thread with
-   * other runs, so only that run is cancelled, as is one too old to be listed that is not the
-   * thread's active run; anything else is stopped as `stopThere` does.
-   * A run whose status cannot be read fails the stop rather than stopping the whole thread.
+   * A queued or displaced run shares the thread. A delayed task cancel can also find
+   * its run finished and new work in progress. Parent Stop still covers follow-up work.
    */
   const stopTaskThere = (
     scope: ThreadScope,
@@ -1367,6 +1365,7 @@ const make = Effect.gen(function* () {
     key: string,
     reason: string | undefined,
     runOnly: ReturnType<typeof stopReceipt>,
+    source: "cancel" | "parent",
   ) => {
     const runId = remote.runId;
     if (runId === undefined) return stopThere(scope, remote, key, reason);
@@ -1385,12 +1384,11 @@ const make = Effect.gen(function* () {
         runLimit: 50,
       })
       .pipe(
-        Effect.map(
-          (read) =>
-            read.recentRuns.find((run) => run.runId === runId)?.status === "queued" ||
-            (read.thread.activeRunId !== runId &&
-              !read.recentRuns.some((run) => run.runId === runId)),
-        ),
+        Effect.map((read) => {
+          const run = read.recentRuns.find((candidate) => candidate.runId === runId);
+          if (run === undefined) return read.thread.activeRunId !== runId;
+          return run.status === "queued" || (source === "cancel" && isTerminal(run.status));
+        }),
         Effect.flatMap((runScoped) =>
           runScoped ? Effect.andThen(runOnly.keep, stopRun) : stopThere(scope, remote, key, reason),
         ),
@@ -1637,12 +1635,18 @@ const make = Effect.gen(function* () {
         const count = remote.stopCount === undefined ? "stop" : `stop-${remote.stopCount}`;
         // Named for its run too: a follow-up task shares the thread there and counts its own stops.
         const key = remote.runId === undefined ? count : `${count}:${remote.runId}`;
+        // A cancel that lost the race to the result sets stoppedThere to false without
+        // advancing stopCount. A later parent Stop always gets its own count.
+        const cancelled =
+          remote.stopCount === undefined &&
+          (task.status === "cancelled" || remote.stoppedThere === false);
         yield* stopTaskThere(
           scope,
           remote,
           key,
           undefined,
           stopReceipt(parentThreadId, taskId, "stop-run", count),
+          cancelled ? "cancel" : "parent",
         ).pipe(
           answeredInTime,
           // Its thread there now runs above what this side may touch, say
@@ -1922,7 +1926,7 @@ const make = Effect.gen(function* () {
       const handoff = stopReceipt(task.threadId, task.id, "stop-run", "stop");
       // A link that is gone or a machine that is down still cancels the task
       // here; its follower keeps trying to stop it there, across restarts.
-      const unstopped = yield* stopTaskThere(there, remote, key, reason, handoff).pipe(
+      const unstopped = yield* stopTaskThere(there, remote, key, reason, handoff, "cancel").pipe(
         answeredInTime,
         Effect.as(undefined),
         Effect.catch((error) =>

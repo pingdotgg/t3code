@@ -3604,7 +3604,7 @@ it.effect("a parent stopped while the box is unreachable still stops its task th
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
-it.effect("a task cancelled while the box is unreachable is stopped there after a restart", () =>
+it.effect.each(["running", "completed"] as const)("retries offline cancel (%s)", (status) =>
   Effect.scoped(
     Effect.gen(function* () {
       const thread = yield* makeBoxThread;
@@ -3630,6 +3630,10 @@ it.effect("a task cancelled while the box is unreachable is stopped there after 
       );
       expect(yield* Ref.get(thread.interrupted)).toBe(0);
 
+      if (status === "completed") {
+        yield* Ref.set(thread.status, status);
+        yield* Ref.set(thread.sent, ["New work from the user"]);
+      }
       yield* Ref.set(b.descriptor, box);
       const after = yield* makeLaptop(database, offers, linking);
       yield* after.remote.start();
@@ -3637,7 +3641,9 @@ it.effect("a task cancelled while the box is unreachable is stopped there after 
       // Once the stop is recorded, nothing is owed there any more.
       yield* stoppedThere(after, delegated.taskId, null);
       expect(yield* after.projections.getOpenRemoteDelegatedTasks).toEqual([]);
-      expect(yield* Ref.get(thread.stops)).toEqual(["thread.stop", "delegated-tasks"]);
+      expect(yield* Ref.get(thread.stops)).toEqual(
+        status === "completed" ? ["interrupt"] : ["thread.stop", "delegated-tasks"],
+      );
       // The result here is still the cancel's.
       expect(yield* taskResult(after, delegated.taskId)).toMatchObject({ status: "cancelled" });
     }),
