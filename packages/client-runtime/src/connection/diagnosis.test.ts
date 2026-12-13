@@ -17,6 +17,7 @@ import {
   type SupervisorConnectionState,
 } from "./model.ts";
 import { ManagedRelayRequestFailedError } from "../relay/managedRelay.ts";
+import { RemoteEnvironmentStartingError } from "../rpc/http.ts";
 
 const backoff = (lastFailure: ConnectionAttemptError): SupervisorConnectionState => ({
   ...AVAILABLE_CONNECTION_STATE,
@@ -55,6 +56,18 @@ const results = (state: SupervisorConnectionState, via?: "relay" | "direct") =>
   diagnose(state, via)?.hops.map((hop) => `${hop.hop}:${hop.result}`);
 
 describe("presentConnectionDiagnosis", () => {
+  it("names the startup step a starting host reports", () => {
+    const starting = mapRemoteEnvironmentError(
+      new RemoteEnvironmentStartingError({
+        requestUrl: "https://mac-mini.test/api/auth/ws-ticket",
+        startup: { status: "starting", migration: { current: 3, total: 5 } },
+      }),
+    );
+    expect(diagnose(backoff(starting))?.headline).toBe(
+      "The environment is upgrading its database (3 of 5).",
+    );
+  });
+
   it("tells a working tunnel apart from T3 Code not answering", () => {
     expect(diagnose(backoff(unavailable("origin_unreachable")))?.headline).toBe(
       "Tunnel works, but T3 Code on Mac mini did not answer",

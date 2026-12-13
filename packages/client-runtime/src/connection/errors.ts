@@ -367,6 +367,13 @@ export function mapRemoteEnvironmentError(
         via,
       });
     case "RemoteEnvironmentStartingError":
+      return new ConnectionTransientError({
+        reason: "remote-unavailable",
+        ...detailFromError(error),
+        hop: "server",
+        via,
+        failureCause: "server_starting",
+      });
     case "RemoteEnvironmentAuthInvalidJsonError":
     case "RemoteEnvironmentAuthUndeclaredStatusError":
       return new ConnectionTransientError({

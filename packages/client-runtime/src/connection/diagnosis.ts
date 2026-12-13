@@ -11,6 +11,7 @@ import type {
   ConnectionHop,
   SupervisorConnectionState,
 } from "./model.ts";
+import { resolveMarkedText } from "../errors/translatable.ts";
 import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -147,6 +148,12 @@ function headline(
       return resolve(msg`${{ host }}'s tunnel refused the connection`);
     case "timeout":
       return resolve(msg`${{ host }} did not answer in time`);
+    case "server_starting":
+      // Names the startup step the host reported, such as its database migration.
+      if (failure?.i18nMessage !== undefined)
+        return resolveMarkedText(failure.i18nMessage, resolve);
+      if (failure !== null) return failure.detail;
+      break;
     case "unknown":
     case null:
       break;
@@ -283,6 +290,8 @@ function steps(
     case "origin_unreachable":
     case "invalid_response":
       return [resolve(msg`Open or restart T3 Code on ${{ host }}.`), checkHost];
+    case "server_starting":
+      return [resolve(msg("Wait a moment. T3 Code retries on its own."))];
     // The relay saw these on its way to the host, so the fix is on the host.
     case "dns":
     case "tls":
@@ -372,6 +381,7 @@ function helpSection(
       return "the-hosts-tunnel-is-offline";
     case "origin_unreachable":
     case "invalid_response":
+    case "server_starting":
       return "the-tunnel-works-but-t3-code-does-not-answer";
     case "dns":
     case "tls":

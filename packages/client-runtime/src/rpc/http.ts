@@ -276,6 +276,8 @@ export const executeEnvironmentHttpRequest = <A, E, R>(
   request: Effect.Effect<A, E, R>,
 ): Effect.Effect<A, RemoteEnvironmentRequestError, R> =>
   request.pipe(
+    // Inside the deadline: reading a startup 503's body must not outlast the request's budget.
+    Effect.catch((cause) => failRemoteRequest(requestUrl, cause)),
     Effect.timeoutOption(Duration.millis(timeoutMs)),
     Effect.flatMap(
       Option.match({
@@ -283,5 +285,4 @@ export const executeEnvironmentHttpRequest = <A, E, R>(
         onSome: Effect.succeed,
       }),
     ),
-    Effect.catch((cause) => failRemoteRequest(requestUrl, cause)),
   );

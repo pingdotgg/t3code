@@ -75,4 +75,25 @@ describe("environment HTTP API clients", () => {
       expect(plain._tag).toBe("RemoteEnvironmentAuthUndeclaredStatusError");
     }),
   );
+
+  it.live("bounds reading a 503 body by the request deadline", () =>
+    Effect.gen(function* () {
+      const stalled = HttpClient.make((request) =>
+        Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            // A body that never finishes: only the request deadline ends the read.
+            new Response(new ReadableStream({ start: () => {} }), { status: 503 }),
+          ),
+        ),
+      );
+      const client = yield* metadataClient(stalled, "https://d.test/");
+      const error = yield* executeEnvironmentHttpRequest(
+        "https://d.test/.well-known/t3/environment",
+        50,
+        client.descriptor(),
+      ).pipe(Effect.flip);
+      expect(error._tag).toBe("RemoteEnvironmentAuthTimeoutError");
+    }),
+  );
 });
