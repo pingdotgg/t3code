@@ -4,11 +4,13 @@ import type {
   ProviderThreadId,
   ProviderTurnId,
   RunAttemptId,
+  RunId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2AppThread,
+  OrchestrationV2ProviderTurn,
   OrchestrationV2Run,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
@@ -37,6 +39,12 @@ export interface RunLoopAbortDecision {
   readonly errorSignature?: string;
 }
 
+interface RunLoopGuardSettledSample {
+  readonly position: number;
+  readonly inputKey: string | null;
+  readonly failed: boolean;
+}
+
 export interface RunLoopGuardState {
   readonly role: RunLoopRole;
   readonly settings: RunLoopGuardSettings;
@@ -44,7 +52,9 @@ export interface RunLoopGuardState {
   readonly seenRootTurnIds: Set<ProviderTurnId>;
   readonly completedRootTurnIds: Set<ProviderTurnId>;
   readonly toolCallPositions: Map<TurnItemId, number | "settled">;
-  readonly successfulInputs: Set<string>;
+  windowStart: number;
+  settledInWindow: number;
+  readonly recentSettled: Array<RunLoopGuardSettledSample>;
   nextToolCheck: number;
   readonly failuresBySignature: Map<string, { count: number; stepIds: Set<string> }>;
   abortedDecision: RunLoopAbortDecision | null;
@@ -137,7 +147,9 @@ export function makeRunLoopGuardState(input: {
     seenRootTurnIds: new Set(),
     completedRootTurnIds: new Set(),
     toolCallPositions: new Map(),
-    successfulInputs: new Set(),
+    windowStart: 0,
+    settledInWindow: 0,
+    recentSettled: [],
     nextToolCheck:
       input.role === "interactive"
         ? Math.min(INTERACTIVE_CHECK_INTERVAL, resolved.limits.maxToolCalls)
@@ -357,12 +369,152 @@ function recordAbort(
   return decision;
 }
 
+function toolInputKey(item: OrchestrationV2TurnItem): string | null {
+  const digest = digestToolInput(toolInput(item));
+  if (digest === undefined) return null;
+  const tool = item.type === "dynamic_tool" ? `dynamic_tool:${item.toolName}` : item.type;
+  return `${tool}:${digest}`;
+}
+
+function recordSettledSample(
+  state: RunLoopGuardState,
+  position: number,
+  inputKey: string | null,
+  failed: boolean,
+): void {
+  // Sample by launch order within the active check window so late results from an earlier
+  // window or early positions cannot spoof a newer polling loop, while in-flight parallel
+  // calls at check time do not count against recently settled progress.
+  if (state.nextToolCheck >= state.limits.maxToolCalls || position <= state.windowStart) {
+    return;
+  }
+  state.settledInWindow += 1;
+  const recent = state.recentSettled;
+  const oldest = recent[0];
+  if (
+    recent.length >= PROGRESS_SAMPLE_SIZE &&
+    oldest !== undefined &&
+    position <= oldest.position
+  ) {
+    return;
+  }
+  const entry: RunLoopGuardSettledSample = { position, inputKey, failed };
+  const newest = recent.at(-1);
+  if (newest === undefined || position > newest.position) {
+    recent.push(entry);
+  } else {
+    let insertAt = recent.length;
+    while (insertAt > 0 && recent[insertAt - 1]!.position > position) {
+      insertAt -= 1;
+    }
+    recent.splice(insertAt, 0, entry);
+  }
+  if (recent.length > PROGRESS_SAMPLE_SIZE) {
+    recent.shift();
+  }
+}
+
+function recordFailure(
+  state: RunLoopGuardState,
+  item: OrchestrationV2TurnItem,
+  errorSignature: string,
+): number | null {
+  const failures = state.failuresBySignature;
+  const entry = failures.get(errorSignature) ?? { count: 0, stepIds: new Set<string>() };
+  // Parallel siblings are one attempt even when their replies arrive after a later step.
+  if (item.providerStepId !== undefined) {
+    if (entry.stepIds.has(item.providerStepId)) return null;
+    entry.stepIds.add(item.providerStepId);
+  }
+  entry.count += 1;
+  failures.delete(errorSignature);
+  failures.set(errorSignature, entry);
+  if (failures.size > MAX_TRACKED_ERROR_SIGNATURES) {
+    const oldest = failures.keys().next();
+    if (!oldest.done) failures.delete(oldest.value);
+  }
+  return entry.count;
+}
+
+export function seedRunLoopGuardState(
+  state: RunLoopGuardState,
+  input: {
+    readonly attemptId: RunAttemptId;
+    readonly rootThreadId: ThreadId;
+    readonly rootRunId: RunId;
+    readonly providerTurns: ReadonlyArray<OrchestrationV2ProviderTurn>;
+    readonly turnItems: ReadonlyArray<OrchestrationV2TurnItem>;
+  },
+): void {
+  if (!state.settings.enabled) return;
+  for (const turn of input.providerTurns) {
+    if (turn.runAttemptId !== input.attemptId) continue;
+    state.seenRootTurnIds.add(turn.id);
+    if (turn.status === "completed") {
+      state.completedRootTurnIds.add(turn.id);
+    }
+  }
+  const countedItems = input.turnItems
+    .filter(
+      (item) =>
+        item.threadId === input.rootThreadId &&
+        item.runId === input.rootRunId &&
+        COUNTED_TOOL_CALL_TYPES.has(item.type),
+    )
+    .toSorted((left, right) => left.ordinal - right.ordinal);
+  const positioned: Array<{ readonly item: OrchestrationV2TurnItem; readonly position: number }> =
+    [];
+  for (const item of countedItems) {
+    if (state.toolCallPositions.has(item.id)) continue;
+    const position = state.toolCallPositions.size + 1;
+    const settled = item.status === "completed" || item.status === "failed";
+    state.toolCallPositions.set(item.id, settled ? "settled" : position);
+    positioned.push({ item, position });
+  }
+  if (state.role === "interactive") {
+    const completedIntervals =
+      positioned.length === 0
+        ? 0
+        : Math.floor((positioned.length - 1) / INTERACTIVE_CHECK_INTERVAL);
+    const windowStart = completedIntervals * INTERACTIVE_CHECK_INTERVAL;
+    if (windowStart >= state.limits.maxToolCalls) {
+      state.windowStart = state.limits.maxToolCalls;
+      state.nextToolCheck = state.limits.maxToolCalls;
+    } else {
+      state.windowStart = windowStart;
+      state.nextToolCheck = Math.min(
+        windowStart + INTERACTIVE_CHECK_INTERVAL,
+        state.limits.maxToolCalls,
+      );
+    }
+  }
+  for (const { item, position } of positioned) {
+    if (item.status !== "completed" && item.status !== "failed") continue;
+    const errorSignature = extractToolItemErrorSignature(item);
+    recordSettledSample(
+      state,
+      position,
+      errorSignature === undefined ? toolInputKey(item) : null,
+      errorSignature !== undefined,
+    );
+    if (item.providerTurnId !== null && state.completedRootTurnIds.has(item.providerTurnId)) {
+      continue;
+    }
+    if (errorSignature === undefined) {
+      state.failuresBySignature.clear();
+    } else if (state.settings.thrashBreakerEnabled) {
+      recordFailure(state, item, errorSignature);
+    }
+  }
+}
+
 export function stepRunLoopGuard(
   state: RunLoopGuardState,
   input: {
     readonly event: ProviderAdapter.ProviderAdapterV2Event;
     readonly attemptId: RunAttemptId;
     readonly rootThreadId: ThreadId;
+    readonly rootRunId: RunId;
     readonly rootProviderThreadId: ProviderThreadId;
   },
 ): RunLoopAbortDecision | null {
@@ -408,7 +560,7 @@ export function stepRunLoopGuard(
   }
 
   const item = event.turnItem;
-  if (item.threadId !== input.rootThreadId) {
+  if (item.threadId !== input.rootThreadId || item.runId !== input.rootRunId) {
     return null;
   }
   if (!COUNTED_TOOL_CALL_TYPES.has(item.type)) {
@@ -423,7 +575,19 @@ export function stepRunLoopGuard(
     if (position > state.nextToolCheck) {
       const limit = state.nextToolCheck;
       const atHardLimit = limit === state.limits.maxToolCalls;
-      if (atHardLimit || state.successfulInputs.size <= PROGRESS_SAMPLE_SIZE / 2) {
+      const distinctInputs = new Set<string>();
+      let failedCount = 0;
+      for (const entry of state.recentSettled) {
+        if (entry.inputKey !== null) distinctInputs.add(entry.inputKey);
+        if (entry.failed) failedCount += 1;
+      }
+      const windowSize = Math.max(1, limit - state.windowStart);
+      const lowDistinctSuccesses = distinctInputs.size <= PROGRESS_SAMPLE_SIZE / 2;
+      const tooFewSettled = state.settledInWindow <= windowSize / 2;
+      if (atHardLimit || lowDistinctSuccesses || tooFewSettled) {
+        const useUnsettledReason =
+          tooFewSettled &&
+          (!lowDistinctSuccesses || state.recentSettled.length < PROGRESS_SAMPLE_SIZE);
         return recordAbort(state, {
           code: "tool_call_cap_exceeded",
           role: state.role,
@@ -431,10 +595,14 @@ export function stepRunLoopGuard(
           limit,
           reason: atHardLimit
             ? `Run aborted by loop guard (${state.role} tool-call cap: ${position}/${limit} tool calls).`
-            : `Run paused after ${limit} tool calls. Only ${state.successfulInputs.size} of the last ${PROGRESS_SAMPLE_SIZE} calls succeeded with distinct inputs.`,
+            : useUnsettledReason
+              ? `Run paused after ${limit} tool calls. Only ${state.settledInWindow} of the last ${windowSize} calls settled (${distinctInputs.size} succeeded with distinct inputs).`
+              : `Run paused after ${limit} tool calls. Only ${distinctInputs.size} of the last ${state.recentSettled.length} settled calls succeeded with distinct inputs${failedCount > 0 ? ` (${failedCount} failed)` : ""}.`,
         });
       }
-      state.successfulInputs.clear();
+      state.windowStart = limit;
+      state.settledInWindow = 0;
+      state.recentSettled.length = 0;
       state.nextToolCheck = Math.min(limit + INTERACTIVE_CHECK_INTERVAL, state.limits.maxToolCalls);
     }
   }
@@ -445,39 +613,20 @@ export function stepRunLoopGuard(
   state.toolCallPositions.set(item.id, "settled");
 
   const errorSignature = extractToolItemErrorSignature(item);
-  const failures = state.failuresBySignature;
+  recordSettledSample(
+    state,
+    position,
+    errorSignature === undefined ? toolInputKey(item) : null,
+    errorSignature !== undefined,
+  );
   if (errorSignature === undefined) {
-    failures.clear();
-    // Sample by launch order so late results from a previous window cannot renew a polling loop.
-    if (
-      state.nextToolCheck < state.limits.maxToolCalls &&
-      position > state.nextToolCheck - PROGRESS_SAMPLE_SIZE
-    ) {
-      const digest = digestToolInput(toolInput(item));
-      if (digest !== undefined) {
-        const tool = item.type === "dynamic_tool" ? `dynamic_tool:${item.toolName}` : item.type;
-        state.successfulInputs.add(`${tool}:${digest}`);
-      }
-    }
+    state.failuresBySignature.clear();
     return null;
   }
   if (!state.settings.thrashBreakerEnabled) return null;
 
-  const entry = failures.get(errorSignature) ?? { count: 0, stepIds: new Set<string>() };
-  // Parallel siblings are one attempt even when their replies arrive after a later step.
-  if (item.providerStepId !== undefined) {
-    if (entry.stepIds.has(item.providerStepId)) return null;
-    entry.stepIds.add(item.providerStepId);
-  }
-  entry.count += 1;
-  failures.delete(errorSignature);
-  failures.set(errorSignature, entry);
-  if (failures.size > MAX_TRACKED_ERROR_SIGNATURES) {
-    const oldest = failures.keys().next();
-    if (!oldest.done) failures.delete(oldest.value);
-  }
-
-  if (entry.count < state.settings.identicalErrorThreshold) {
+  const failureCount = recordFailure(state, item, errorSignature);
+  if (failureCount === null || failureCount < state.settings.identicalErrorThreshold) {
     return null;
   }
   const summary = errorSignature.replace(
@@ -487,9 +636,9 @@ export function stepRunLoopGuard(
   return recordAbort(state, {
     code: "thrash_circuit_breaker",
     role: state.role,
-    observedCount: entry.count,
+    observedCount: failureCount,
     limit: state.settings.identicalErrorThreshold,
     errorSignature,
-    reason: `Run aborted by thrash circuit breaker (${state.role} hit ${entry.count} matching tool failures without progress: ${summary}).`,
+    reason: `Run aborted by thrash circuit breaker (${state.role} hit ${failureCount} matching tool failures without progress: ${summary}).`,
   });
 }

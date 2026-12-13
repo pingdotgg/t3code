@@ -5352,6 +5352,11 @@ export const layer: Layer.Layer<
                 (item) => item.providerTurnId === providerTurn.id,
               ),
               runtimeRequests: pendingRequests,
+              runProviderTurns: projection.providerTurns.filter(
+                (turn) =>
+                  turn.runAttemptId === attempt.id && turn.providerThreadId === providerThread.id,
+              ),
+              runTurnItems: projection.turnItems,
             },
           })
           .pipe(Effect.mapError((cause) => new ProviderTurnStartError({ runId: run.id, cause })));

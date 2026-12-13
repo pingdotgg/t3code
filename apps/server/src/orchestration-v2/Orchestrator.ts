@@ -11218,7 +11218,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       continuationSourceRunId === undefined &&
       !sentByUserFromClient &&
       !isBufferedProviderNotification({ ...command, delegatedCompletion });
-    const queueForToolLimit = unattendedStart && interruptedAtToolLimit(latestRun);
+    const queueForToolLimit =
+      unattendedStart &&
+      interruptedAtToolLimit(latestRun) &&
+      !projection.runs.some((run) => run.status === "queued" && releasedForFailure(run, latestRun));
     const queueForProviderRecovery =
       unattendedStart &&
       latestRun?.status === "failed" &&

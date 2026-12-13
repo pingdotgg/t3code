@@ -20,6 +20,7 @@ import {
   extractToolItemErrorSignature,
   makeRunLoopGuardState,
   resolveRunLoopRole,
+  seedRunLoopGuardState,
   stepRunLoopGuard,
 } from "./RunLoopGuard.ts";
 
@@ -135,7 +136,7 @@ function makeTurnEvent(input: {
   readonly status: "running" | "completed" | "failed" | "interrupted";
   readonly providerThreadId?: ProviderThreadId;
   readonly runAttemptId?: RunAttemptId | null;
-}): ProviderAdapter.ProviderAdapterV2Event {
+}): Extract<ProviderAdapter.ProviderAdapterV2Event, { readonly type: "provider_turn.updated" }> {
   return {
     type: "provider_turn.updated",
     driver,
@@ -285,6 +286,7 @@ describe("RunLoopGuard", () => {
         }),
         attemptId,
         rootThreadId: threadId,
+        rootRunId: runId,
         rootProviderThreadId,
       }),
     );
@@ -299,6 +301,7 @@ describe("RunLoopGuard", () => {
         }),
         attemptId,
         rootThreadId: threadId,
+        rootRunId: runId,
         rootProviderThreadId,
       }),
     );
@@ -312,6 +315,7 @@ describe("RunLoopGuard", () => {
         }),
         attemptId,
         rootThreadId: threadId,
+        rootRunId: runId,
         rootProviderThreadId,
       }),
     );
@@ -324,6 +328,7 @@ describe("RunLoopGuard", () => {
       }),
       attemptId,
       rootThreadId: threadId,
+      rootRunId: runId,
       rootProviderThreadId,
     });
 
@@ -353,6 +358,7 @@ describe("RunLoopGuard", () => {
         }),
         attemptId,
         rootThreadId: threadId,
+        rootRunId: runId,
         rootProviderThreadId,
       });
 
@@ -383,6 +389,7 @@ describe("RunLoopGuard", () => {
         }),
         attemptId,
         rootThreadId: threadId,
+        rootRunId: runId,
         rootProviderThreadId,
       });
 
@@ -495,6 +502,7 @@ describe("RunLoopGuard", () => {
         },
         attemptId,
         rootThreadId: threadId,
+        rootRunId: runId,
         rootProviderThreadId,
       }),
     );
@@ -644,6 +652,7 @@ describe("RunLoopGuard", () => {
           }),
           attemptId,
           rootThreadId: threadId,
+          rootRunId: runId,
           rootProviderThreadId,
         }),
       );
@@ -659,6 +668,7 @@ describe("RunLoopGuard", () => {
         event: makeCommandItem({ id: "ok:1", status: "completed", exitCode: 0, output: "ok" }),
         attemptId,
         rootThreadId: threadId,
+        rootRunId: runId,
         rootProviderThreadId,
       }),
     );
@@ -675,6 +685,7 @@ describe("RunLoopGuard", () => {
         }),
         attemptId,
         rootThreadId: threadId,
+        rootRunId: runId,
         rootProviderThreadId,
       }),
     );
@@ -688,6 +699,7 @@ describe("RunLoopGuard", () => {
         }),
         attemptId,
         rootThreadId: threadId,
+        rootRunId: runId,
         rootProviderThreadId,
       }),
     );
@@ -696,6 +708,7 @@ describe("RunLoopGuard", () => {
         event: makeTurnEvent({ turnId: "turn:done", status: "completed" }),
         attemptId,
         rootThreadId: threadId,
+        rootRunId: runId,
         rootProviderThreadId,
       }),
     );
@@ -710,6 +723,7 @@ describe("RunLoopGuard", () => {
         }),
         attemptId,
         rootThreadId: threadId,
+        rootRunId: runId,
         rootProviderThreadId,
       }),
     );
@@ -738,6 +752,7 @@ describe("RunLoopGuard", () => {
           event: makeCommandItem({ id: `cmd:${index}`, status: "running" }),
           attemptId,
           rootThreadId: threadId,
+          rootRunId: runId,
           rootProviderThreadId,
         }),
       );
@@ -746,6 +761,7 @@ describe("RunLoopGuard", () => {
           event: makeCommandItem({ id: `cmd:${index}`, status: "completed", exitCode: 0 }),
           attemptId,
           rootThreadId: threadId,
+          rootRunId: runId,
           rootProviderThreadId,
         }),
       );
@@ -754,6 +770,7 @@ describe("RunLoopGuard", () => {
           event: makeCommandItem({ id: `cmd:${index}`, status: "completed", exitCode: 0 }),
           attemptId,
           rootThreadId: threadId,
+          rootRunId: runId,
           rootProviderThreadId,
         }),
       );
@@ -763,6 +780,7 @@ describe("RunLoopGuard", () => {
       event: makeCommandItem({ id: "cmd:4", status: "running" }),
       attemptId,
       rootThreadId: threadId,
+      rootRunId: runId,
       rootProviderThreadId,
     });
     assert.isNotNull(fourthScheduled);
@@ -776,6 +794,7 @@ describe("RunLoopGuard", () => {
         event: makeCommandItem({ id: "cmd:4", status: "completed", exitCode: 0 }),
         attemptId,
         rootThreadId: threadId,
+        rootRunId: runId,
         rootProviderThreadId,
       }),
     );
@@ -787,6 +806,7 @@ describe("RunLoopGuard", () => {
         event: makeTurnEvent({ turnId: "t1", status: "completed" }),
         attemptId,
         rootThreadId: threadId,
+        rootRunId: runId,
         rootProviderThreadId,
       }),
     );
@@ -800,6 +820,7 @@ describe("RunLoopGuard", () => {
         }),
         attemptId,
         rootThreadId: threadId,
+        rootRunId: runId,
         rootProviderThreadId,
       }),
     );
@@ -808,6 +829,7 @@ describe("RunLoopGuard", () => {
         event: makeTurnEvent({ turnId: "t2", status: "running" }),
         attemptId,
         rootThreadId: threadId,
+        rootRunId: runId,
         rootProviderThreadId,
       }),
     );
@@ -815,6 +837,7 @@ describe("RunLoopGuard", () => {
       event: makeTurnEvent({ turnId: "t3", status: "running" }),
       attemptId,
       rootThreadId: threadId,
+      rootRunId: runId,
       rootProviderThreadId,
     });
     assert.isNotNull(turnTripped);
@@ -861,6 +884,7 @@ describe("RunLoopGuard", () => {
           }),
           attemptId,
           rootThreadId: threadId,
+          rootRunId: runId,
           rootProviderThreadId,
         });
       for (let index = 1; index <= limit; index++) assert.isNull(step(index));
@@ -877,7 +901,13 @@ describe("RunLoopGuard", () => {
   it("counts only distinct successful inputs in the last 100 launched calls", () => {
     const state = makeRunLoopGuardState({ role: "interactive" });
     const step = (event: ProviderAdapter.ProviderAdapterV2Event) =>
-      stepRunLoopGuard(state, { event, attemptId, rootThreadId: threadId, rootProviderThreadId });
+      stepRunLoopGuard(state, {
+        event,
+        attemptId,
+        rootThreadId: threadId,
+        rootRunId: runId,
+        rootProviderThreadId,
+      });
     for (let index = 1; index <= 1_000; index++) {
       const id = `cmd:${index}`;
       assert.isNull(step(makeCommandItem({ id, status: "running" })));
@@ -895,6 +925,232 @@ describe("RunLoopGuard", () => {
     const stop = step(makeCommandItem({ id: "cmd:1001", status: "running" }));
     assert.equal(stop?.code, "tool_call_cap_exceeded");
     assert.include(stop?.reason, "50 of the last 100");
+    assert.include(stop?.reason, "50 failed");
+  });
+
+  it("renews interactive progress across in-flight parallel calls and still pauses stalled hanging batches", () => {
+    const parallel = makeRunLoopGuardState({ role: "interactive" });
+    const stepParallel = (event: ProviderAdapter.ProviderAdapterV2Event) =>
+      stepRunLoopGuard(parallel, {
+        event,
+        attemptId,
+        rootThreadId: threadId,
+        rootRunId: runId,
+        rootProviderThreadId,
+      });
+    // 940 settled distinct calls followed by 60 still-running calls should renew at 1,001.
+    for (let index = 1; index <= 940; index++) {
+      assert.isNull(
+        stepParallel(makeCommandItem({ id: `par:${index}`, command: `echo ${index}` })),
+      );
+    }
+    for (let index = 941; index <= 1_000; index++) {
+      assert.isNull(
+        stepParallel(
+          makeCommandItem({ id: `par:${index}`, status: "running", command: `echo ${index}` }),
+        ),
+      );
+    }
+    assert.isNull(stepParallel(makeCommandItem({ id: "par:1001", status: "running" })));
+    assert.equal(parallel.nextToolCheck, 2_000);
+    // Late settlements from the prior window must not pollute the renewed window.
+    for (let index = 941; index <= 1_000; index++) {
+      assert.isNull(
+        stepParallel(makeCommandItem({ id: `par:${index}`, command: `echo ${index}` })),
+      );
+    }
+    assert.equal(parallel.settledInWindow, 0);
+    assert.lengthOf(parallel.recentSettled, 0);
+
+    // 60 settled calls followed by 940 hanging calls must pause instead of renewing forever.
+    const hanging = makeRunLoopGuardState({ role: "interactive" });
+    const stepHanging = (event: ProviderAdapter.ProviderAdapterV2Event) =>
+      stepRunLoopGuard(hanging, {
+        event,
+        attemptId,
+        rootThreadId: threadId,
+        rootRunId: runId,
+        rootProviderThreadId,
+      });
+    for (let index = 1; index <= 60; index++) {
+      assert.isNull(
+        stepHanging(makeCommandItem({ id: `hang:${index}`, command: `echo ${index}` })),
+      );
+    }
+    for (let index = 61; index <= 1_000; index++) {
+      assert.isNull(stepHanging(makeCommandItem({ id: `hang:${index}`, status: "running" })));
+    }
+    const paused = stepHanging(makeCommandItem({ id: "hang:1001", status: "running" }));
+    assert.equal(paused?.code, "tool_call_cap_exceeded");
+    assert.include(paused?.reason, "Only 60 of the last 1000 calls settled");
+  });
+
+  it("excludes inherited background tool items from another run on the same thread", () => {
+    const priorRunId = RunId.make("run:prior");
+    const capped = makeRunLoopGuardState({
+      role: "interactive",
+      settings: {
+        ...DEFAULT_RUN_LOOP_GUARD_SETTINGS,
+        limits: {
+          ...DEFAULT_RUN_LOOP_GUARD_SETTINGS.limits,
+          interactive: { maxTurns: 100, maxToolCalls: 1 },
+        },
+      },
+    });
+    const priorCompleted = makeCommandItem({ id: "bg:prior", command: "sleep 1", exitCode: 0 });
+    const priorEvent: ProviderAdapter.ProviderAdapterV2Event = {
+      ...priorCompleted,
+      turnItem: { ...priorCompleted.turnItem, runId: priorRunId },
+    };
+    assert.isNull(
+      stepRunLoopGuard(capped, {
+        event: priorEvent,
+        attemptId,
+        rootThreadId: threadId,
+        rootRunId: runId,
+        rootProviderThreadId,
+      }),
+    );
+    assert.equal(capped.toolCallPositions.size, 0);
+    assert.isNull(
+      stepRunLoopGuard(capped, {
+        event: makeCommandItem({ id: "cur:1", command: "echo own", exitCode: 0 }),
+        attemptId,
+        rootThreadId: threadId,
+        rootRunId: runId,
+        rootProviderThreadId,
+      }),
+    );
+    assert.equal(capped.toolCallPositions.size, 1);
+
+    // An inherited success from run A between run B's 2nd and 3rd identical failure must not reset thrash.
+    const thrash = makeRunLoopGuardState({ role: "interactive" });
+    const stepThrash = (event: ProviderAdapter.ProviderAdapterV2Event) =>
+      stepRunLoopGuard(thrash, {
+        event,
+        attemptId,
+        rootThreadId: threadId,
+        rootRunId: runId,
+        rootProviderThreadId,
+      });
+    assert.isNull(
+      stepThrash(makeCommandItem({ id: "b:1", status: "failed", exitCode: 1, output: "EACCES" })),
+    );
+    assert.isNull(
+      stepThrash(makeCommandItem({ id: "b:2", status: "failed", exitCode: 1, output: "EACCES" })),
+    );
+    assert.isNull(stepThrash(priorEvent));
+    const tripped = stepThrash(
+      makeCommandItem({ id: "b:3", status: "failed", exitCode: 1, output: "EACCES" }),
+    );
+    assert.equal(tripped?.code, "thrash_circuit_breaker");
+    assert.equal(tripped?.observedCount, 3);
+  });
+
+  it("preserves counts, hard ceiling, open items, and failure streaks when seeded on turn adoption", () => {
+    const state = makeRunLoopGuardState({ role: "interactive" });
+    const adoptedItems = Array.from({ length: 9_990 }, (_, index) => {
+      const event = makeCommandItem({
+        id: `adopted:${index + 1}`,
+        command: `echo ${index + 1}`,
+        exitCode: 0,
+      });
+      return { ...event.turnItem, ordinal: index + 1 };
+    });
+    seedRunLoopGuardState(state, {
+      attemptId,
+      rootThreadId: threadId,
+      rootRunId: runId,
+      providerTurns: [makeTurnEvent({ turnId: "adopted:turn", status: "running" }).providerTurn],
+      turnItems: adoptedItems,
+    });
+    assert.equal(state.toolCallPositions.size, 9_990);
+    assert.equal(state.nextToolCheck, 10_000);
+    for (let index = 9_991; index <= 10_000; index++) {
+      assert.isNull(
+        stepRunLoopGuard(state, {
+          event: makeCommandItem({ id: `adopted:${index}`, command: `echo ${index}` }),
+          attemptId,
+          rootThreadId: threadId,
+          rootRunId: runId,
+          rootProviderThreadId,
+        }),
+      );
+    }
+    const hardStop = stepRunLoopGuard(state, {
+      event: makeCommandItem({ id: "adopted:10001", command: "echo 10001" }),
+      attemptId,
+      rootThreadId: threadId,
+      rootRunId: runId,
+      rootProviderThreadId,
+    });
+    assert.deepInclude(hardStop, {
+      code: "tool_call_cap_exceeded",
+      limit: 10_000,
+      observedCount: 10_001,
+    });
+
+    // Open adopted calls settle without double-counting, and active turn failures carry across adoption.
+    const adoptedThrash = makeRunLoopGuardState({
+      role: "interactive",
+      settings: {
+        ...DEFAULT_RUN_LOOP_GUARD_SETTINGS,
+        limits: {
+          ...DEFAULT_RUN_LOOP_GUARD_SETTINGS.limits,
+          interactive: { maxTurns: 100, maxToolCalls: 3 },
+        },
+      },
+    });
+    const completedTurn = makeTurnEvent({
+      turnId: "turn:completed",
+      status: "completed",
+    }).providerTurn;
+    const runningTurn = makeTurnEvent({ turnId: "turn:running", status: "running" }).providerTurn;
+    const priorTurnFailure = {
+      ...makeCommandItem({ id: "old:err", status: "failed", exitCode: 1, output: "EACCES" })
+        .turnItem,
+      providerTurnId: completedTurn.id,
+      ordinal: 1,
+    };
+    const activeFail1 = {
+      ...makeCommandItem({ id: "live:err1", status: "failed", exitCode: 1, output: "EACCES" })
+        .turnItem,
+      providerTurnId: runningTurn.id,
+      ordinal: 2,
+    };
+    const activeOpen = {
+      ...makeCommandItem({ id: "live:err2", status: "running", command: "npm test" }).turnItem,
+      providerTurnId: runningTurn.id,
+      ordinal: 3,
+    };
+    seedRunLoopGuardState(adoptedThrash, {
+      attemptId,
+      rootThreadId: threadId,
+      rootRunId: runId,
+      providerTurns: [completedTurn, runningTurn],
+      turnItems: [priorTurnFailure, activeFail1, activeOpen],
+    });
+    assert.equal(adoptedThrash.toolCallPositions.size, 3);
+    // Settling the already-adopted open item must not trip the 3-call cap and increments thrash to 2.
+    assert.isNull(
+      stepRunLoopGuard(adoptedThrash, {
+        event: makeCommandItem({
+          id: "live:err2",
+          status: "failed",
+          exitCode: 1,
+          output: "EACCES",
+        }),
+        attemptId,
+        rootThreadId: threadId,
+        rootRunId: runId,
+        rootProviderThreadId,
+      }),
+    );
+    assert.equal(adoptedThrash.toolCallPositions.size, 3);
+    assert.deepEqual(
+      [...adoptedThrash.failuresBySignature.values()].map(({ count }) => count),
+      [2],
+    );
   });
 
   it("respects enabled and thrashBreakerEnabled toggles", () => {
@@ -920,6 +1176,7 @@ describe("RunLoopGuard", () => {
           }),
           attemptId,
           rootThreadId: threadId,
+          rootRunId: runId,
           rootProviderThreadId,
         }),
       );
@@ -948,6 +1205,7 @@ describe("RunLoopGuard", () => {
           }),
           attemptId,
           rootThreadId: threadId,
+          rootRunId: runId,
           rootProviderThreadId,
         }),
       );
@@ -956,6 +1214,7 @@ describe("RunLoopGuard", () => {
       event: makeCommandItem({ id: "to:4", status: "failed", exitCode: 1, output: "same error" }),
       attemptId,
       rootThreadId: threadId,
+      rootRunId: runId,
       rootProviderThreadId,
     });
     assert.equal(fourthHitsCap?.code, "tool_call_cap_exceeded");
@@ -998,6 +1257,7 @@ describe("RunLoopGuard", () => {
           event: childEvent,
           attemptId,
           rootThreadId: threadId,
+          rootRunId: runId,
           rootProviderThreadId,
         }),
       );
@@ -1042,6 +1302,7 @@ describe("RunLoopGuard", () => {
           event,
           attemptId,
           rootThreadId: threadId,
+          rootRunId: runId,
           rootProviderThreadId,
         }),
       );

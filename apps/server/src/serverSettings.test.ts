@@ -4032,3 +4032,35 @@ it.effect(
       }).pipe(Effect.provide(depsLayer));
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
+
+it.effect(
+  "preserves an explicit interactive 1,000 tool-call cap across reloads and unrelated saves",
+  () =>
+    Effect.gen(function* () {
+      const configLayer = Layer.fresh(
+        ServerConfig.layerTest(process.cwd(), { prefix: "t3code-loop-guard-cap-" }),
+      );
+      const depsLayer = Layer.mergeAll(
+        ServerSecretStore.layer.pipe(Layer.provide(configLayer)),
+        ManagedPolicy.layerTest(),
+        Layer.fresh(SqlitePersistence.layerMemory),
+        configLayer,
+      );
+      yield* Effect.gen(function* () {
+        const first = yield* ServerSettingsModule.ServerSettingsService.pipe(
+          Effect.provide(ServerSettingsModule.layer),
+        );
+        yield* first.updateSettings({
+          runLoopGuard: { limits: { interactive: { maxToolCalls: 1_000 } } },
+        });
+        yield* first.updateSettings({ responseStreamingMode: "turn" });
+
+        const reloaded = yield* ServerSettingsModule.ServerSettingsService.pipe(
+          Effect.provide(ServerSettingsModule.layer),
+        );
+        const settings = yield* reloaded.getSettings;
+        assert.equal(settings.runLoopGuard.limits.interactive.maxToolCalls, 1_000);
+        assert.equal(settings.responseStreamingMode, "turn");
+      }).pipe(Effect.provide(depsLayer));
+    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);

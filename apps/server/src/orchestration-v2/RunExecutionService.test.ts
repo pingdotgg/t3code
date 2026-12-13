@@ -6230,6 +6230,18 @@ function runLoopGuardIntegrationScenario(input: {
   readonly runLoopGuardSettings?: NonNullable<
     Parameters<typeof ServerSettings.layerTest>[0]
   >["runLoopGuard"];
+  readonly inheritedBackgroundTurnItems?: ReadonlyArray<{
+    readonly id: TurnItemId;
+    readonly runId: RunId;
+  }>;
+  readonly adoptRunningTurn?: (ids: {
+    readonly threadId: ThreadId;
+    readonly runId: RunId;
+    readonly nodeId: NodeId;
+    readonly providerThreadId: ProviderThreadId;
+    readonly providerTurnId: ProviderTurnId;
+    readonly attemptId: RunAttemptId;
+  }) => NonNullable<RunExecutionService.RunExecutionServiceV2StartRootRunInput["adoptRunningTurn"]>;
   readonly events: (ids: {
     readonly threadId: ThreadId;
     readonly runId: RunId;
@@ -6284,6 +6296,15 @@ function runLoopGuardIntegrationScenario(input: {
       ),
     );
 
+    const inherited = input.inheritedBackgroundTurnItems ?? [];
+    const adopted = input.adoptRunningTurn?.({
+      threadId,
+      runId,
+      nodeId,
+      providerThreadId,
+      providerTurnId,
+      attemptId,
+    });
     const baseEvents = input.events({
       threadId,
       runId,
@@ -6313,6 +6334,7 @@ function runLoopGuardIntegrationScenario(input: {
             close: Deferred.succeed(ingestionDone, undefined),
           }),
           startTurn: () => Effect.void,
+          ...(adopted === undefined ? {} : { adoptTurn: () => Effect.void }),
           interruptTurn: (args: { readonly providerTurnId: ProviderTurnId }) =>
             Ref.update(interruptCalls, (current) => [...current, args.providerTurnId]).pipe(
               Effect.andThen(Deferred.succeed(streamClosedOnInterrupt, undefined)),
@@ -6338,6 +6360,10 @@ function runLoopGuardIntegrationScenario(input: {
         } as OrchestrationV2RunAttempt,
         attemptId,
         providerTurnOrdinal: 1,
+        ...(inherited.length === 0
+          ? {}
+          : { loadInheritedBackgroundTurnItems: () => Effect.succeed(inherited) }),
+        ...(adopted === undefined ? {} : { adoptRunningTurn: adopted }),
         startFailure: recordStartFailure,
         message: {
           messageId: MessageId.make(`message:${input.key}:user`),
@@ -6648,4 +6674,209 @@ it.effect("resets thrash counter on intervening success so retries do not false-
     assert.isDefined(runEvent);
     assert.equal(runEvent.payload.status, "completed");
   }),
+);
+
+it.effect(
+  "does not count inherited background commands from an earlier run against the active run",
+  () =>
+    Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const priorRunId = RunId.make("run:prior-background");
+      const priorCmdId = TurnItemId.make("cmd:prior-background");
+      const { events, interruptCalls } = yield* runLoopGuardIntegrationScenario({
+        key: "loop-guard-inherited-bg",
+        runLoopGuardSettings: {
+          limits: { interactive: { maxTurns: 10, maxToolCalls: 1 } },
+        },
+        inheritedBackgroundTurnItems: [{ id: priorCmdId, runId: priorRunId }],
+        events: ({ threadId, runId, nodeId, providerThreadId, providerTurnId }) => [
+          {
+            type: "provider_turn.updated",
+            driver,
+            threadId,
+            providerTurn: {
+              id: providerTurnId,
+              providerThreadId,
+              nodeId,
+              runAttemptId: RunAttemptId.make("attempt:loop-guard-inherited-bg"),
+              nativeTurnRef: null,
+              ordinal: 1,
+              status: "running",
+              startedAt: now,
+              completedAt: null,
+            },
+          },
+          {
+            type: "turn_item.updated",
+            driver,
+            turnItem: {
+              id: priorCmdId,
+              threadId,
+              runId: priorRunId,
+              nodeId,
+              providerThreadId,
+              providerTurnId,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 1,
+              status: "completed",
+              title: "Prior background task",
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              type: "command_execution",
+              input: "sleep 1",
+              exitCode: 0,
+              output: "done",
+            },
+          },
+          {
+            type: "turn_item.updated",
+            driver,
+            turnItem: {
+              id: TurnItemId.make("cmd:current-first"),
+              threadId,
+              runId,
+              nodeId,
+              providerThreadId,
+              providerTurnId,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 2,
+              status: "completed",
+              title: "Current run command",
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              type: "command_execution",
+              input: "echo current",
+              exitCode: 0,
+              output: "ok",
+            },
+          },
+          {
+            type: "turn.terminal",
+            driver,
+            providerThreadId,
+            providerTurnId,
+            runOrdinal: 1,
+            status: "completed",
+            failure: null,
+            threadDisposition: "reusable",
+          },
+        ],
+      });
+
+      assert.lengthOf(interruptCalls, 0);
+      const runEvent = events.find((event) => event.type === "run.updated");
+      assert.isDefined(runEvent);
+      assert.equal(runEvent.payload.status, "completed");
+    }),
+);
+
+it.effect(
+  "seeds loop guard counts from adopted turn items so restart adoption keeps the hard cap",
+  () =>
+    Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const key = "loop-guard-adopted-cap";
+      const { events, interruptCalls } = yield* runLoopGuardIntegrationScenario({
+        key,
+        runLoopGuardSettings: {
+          limits: { interactive: { maxTurns: 10, maxToolCalls: 2 } },
+        },
+        adoptRunningTurn: ({
+          threadId,
+          runId,
+          nodeId,
+          providerThreadId,
+          providerTurnId,
+          attemptId,
+        }) => ({
+          providerTurn: {
+            id: providerTurnId,
+            providerThreadId,
+            nodeId,
+            runAttemptId: attemptId,
+            nativeTurnRef: null,
+            ordinal: 1,
+            status: "running",
+            startedAt: now,
+            completedAt: null,
+          },
+          turnItems: [1, 2].map((index) => ({
+            id: TurnItemId.make(`adopted:${index}`),
+            threadId,
+            runId,
+            nodeId,
+            providerThreadId,
+            providerTurnId,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: index,
+            status: "completed" as const,
+            title: "Run check",
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+            type: "command_execution" as const,
+            input: `echo ${index}`,
+            exitCode: 0,
+            output: "ok",
+          })),
+          runtimeRequests: [],
+        }),
+        events: ({ threadId, runId, nodeId, providerThreadId, providerTurnId }) => [
+          {
+            type: "turn_item.updated",
+            driver,
+            turnItem: {
+              id: TurnItemId.make("adopted:3"),
+              threadId,
+              runId,
+              nodeId,
+              providerThreadId,
+              providerTurnId,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 3,
+              status: "running",
+              title: "Run check",
+              startedAt: now,
+              completedAt: null,
+              updatedAt: now,
+              type: "command_execution",
+              input: "echo 3",
+            },
+          },
+          {
+            type: "turn.terminal",
+            driver,
+            providerThreadId,
+            providerTurnId,
+            runOrdinal: 1,
+            status: "completed",
+            failure: null,
+            threadDisposition: "reusable",
+          },
+        ],
+      });
+
+      assert.lengthOf(interruptCalls, 1);
+      const runEvent = events.find((event) => event.type === "run.updated");
+      assert.isDefined(runEvent);
+      assert.equal(runEvent.payload.status, "interrupted");
+      assert.isTrue(runEvent.payload.interruptedAtToolLimit);
+      const interruptResult = events.find(
+        (event) =>
+          event.type === "turn-item.updated" && event.payload.type === "run_interrupt_result",
+      );
+      assert.isDefined(interruptResult);
+      if (
+        interruptResult.type === "turn-item.updated" &&
+        interruptResult.payload.type === "run_interrupt_result"
+      ) {
+        assert.include(interruptResult.payload.message, "interactive tool-call cap: 3/2");
+      }
+    }),
 );

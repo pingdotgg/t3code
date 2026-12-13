@@ -78,6 +78,7 @@ import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -87,6 +88,7 @@ import * as GitWorkflow from "../git/GitWorkflowService.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ManagedEndpointRuntime from "../cloud/ManagedEndpointRuntime.ts";
+import { UpdateDrain } from "../cloud/updateDrain.ts";
 import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
 import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
@@ -18202,6 +18204,127 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           (yield* orchestrator.getThreadProjection(threadId)).runs,
           after.runs.length,
         );
+      }),
+  );
+
+  it.effect(
+    "does not re-hold a late unattended wake after the user releases a tool-limit queue hold",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const events = yield* EventSink.EventSinkV2;
+        const threadId = ThreadId.make("tool-limit-release");
+        const projectId = ProjectId.make("tool-limit-release:project");
+        const now = yield* DateTime.now;
+        yield* seedProject({
+          projectId,
+          title: "Tool limit release project",
+          workspaceRoot: process.cwd(),
+          defaultModelSelection: modelSelection,
+          createdAt: DateTime.formatIso(now),
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("tool-limit-release:create"),
+          threadId,
+          projectId,
+          title: "Tool limit release thread",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("tool-limit-release:first"),
+          threadId,
+          messageId: MessageId.make("tool-limit-release:first"),
+          text: "Do a long task.",
+          attachments: [],
+          dispatchMode: { type: "defer_start" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("tool-limit-release:queued"),
+          threadId,
+          messageId: MessageId.make("tool-limit-release:queued"),
+          text: "Queued follow-up.",
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "agent",
+          creationSource: "server",
+        });
+        const [source, queued] = (yield* orchestrator.getThreadProjection(threadId)).runs as [
+          OrchestrationV2Run,
+          OrchestrationV2Run,
+        ];
+        yield* events.write({
+          events: [
+            {
+              id: EventId.make("tool-limit-release:stop"),
+              type: "run.updated",
+              threadId,
+              occurredAt: now,
+              payload: {
+                ...source,
+                status: "interrupted",
+                interruptedAtToolLimit: true as const,
+                completedAt: now,
+              },
+            },
+          ],
+        });
+        const drain = yield* UpdateDrain;
+        yield* orchestrator.resumeQueuedRuns;
+        const held = (yield* orchestrator.getThreadProjection(threadId)).runs[1];
+        assert.isDefined(held);
+        assert.isTrue(held.queueHeld);
+
+        // Release during update drain so the released run stays queued when a late wake arrives.
+        yield* Effect.gen(function* () {
+          yield* SubscriptionRef.set(drain, { holders: 1, peopleHolders: 1, admitting: 0 });
+          yield* orchestrator.dispatch({
+            type: "queue.resume",
+            commandId: CommandId.make("tool-limit-release:user-release"),
+            threadId,
+          });
+          const released = (yield* orchestrator.getThreadProjection(threadId)).runs[1];
+          assert.equal(released?.id, queued.id);
+          assert.equal(released?.status, "queued");
+          assert.isFalse(released?.queueHeld);
+          assert.isTrue(released?.queueHeldByUpdateDrain);
+          assert.equal(released?.queueReleasedForFailure?.runId, source.id);
+
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("tool-limit-release:late"),
+            threadId,
+            messageId: MessageId.make("tool-limit-release:late"),
+            text: "Late background wake.",
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+            createdBy: "agent",
+            creationSource: "server",
+          });
+          const late = (yield* orchestrator.getThreadProjection(threadId)).runs.at(-1);
+          assert.equal(late?.status, "queued");
+          assert.notEqual(late?.queueHeld, true);
+          assert.isTrue(late?.queueHeldByUpdateDrain);
+        }).pipe(
+          Effect.ensuring(
+            SubscriptionRef.set(drain, { holders: 0, peopleHolders: 0, admitting: 0 }),
+          ),
+        );
+
+        yield* orchestrator.resumeQueuedRuns;
+        const afterDrain = yield* orchestrator.getThreadProjection(threadId);
+        assert.equal(afterDrain.runs[1]?.status, "starting");
+        assert.notEqual(afterDrain.runs.at(-1)?.queueHeld, true);
       }),
   );
 

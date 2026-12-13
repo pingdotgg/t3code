@@ -73,6 +73,7 @@ import * as RunFinalizationService from "./RunFinalizationService.ts";
 import {
   makeRunLoopGuardState,
   resolveRunLoopRole,
+  seedRunLoopGuardState,
   stepRunLoopGuard,
   type RunLoopAbortDecision,
 } from "./RunLoopGuard.ts";
@@ -769,6 +770,8 @@ export interface RunExecutionServiceV2StartRootRunInput {
     readonly providerTurn: OrchestrationV2ProviderTurn;
     readonly turnItems: ReadonlyArray<OrchestrationV2TurnItem>;
     readonly runtimeRequests: ReadonlyArray<OrchestrationV2RuntimeRequest>;
+    readonly runProviderTurns?: ReadonlyArray<OrchestrationV2ProviderTurn>;
+    readonly runTurnItems?: ReadonlyArray<OrchestrationV2TurnItem>;
   };
 }
 
@@ -1361,6 +1364,15 @@ export const layer: Layer.Layer<
         const guardInterruptSentRef = yield* Ref.make(false);
         const terminalEvent = yield* Ref.make<ProviderTerminalEvent | null>(null);
         const adopted = input.adoptRunningTurn;
+        if (adopted !== undefined) {
+          seedRunLoopGuardState(runLoopGuardState, {
+            attemptId: input.attempt.id,
+            rootThreadId: input.run.threadId,
+            rootRunId: input.run.id,
+            providerTurns: adopted.runProviderTurns ?? [adopted.providerTurn],
+            turnItems: adopted.runTurnItems ?? adopted.turnItems,
+          });
+        }
         const latestTurnItemOrdinal = yield* Ref.make(
           Math.max(
             input.providerTurnOrdinal * 100,
@@ -2363,6 +2375,7 @@ export const layer: Layer.Layer<
             event,
             attemptId: input.attempt.id,
             rootThreadId: input.run.threadId,
+            rootRunId: input.run.id,
             rootProviderThreadId: input.providerThread.id,
           });
           if (guardDecision !== null) {
