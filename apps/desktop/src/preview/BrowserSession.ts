@@ -92,6 +92,19 @@ export const chromeUserAgent = (nativeUserAgent: string, chromeVersion: string):
     `(KHTML, like Gecko) Chrome/${Number.parseInt(chromeVersion, 10)}.0.0.0 Safari/537.36`,
   );
 
+/**
+ * Sites refuse the app and Electron tokens. Workers read only the app-wide fallback, and a page whose
+ * workers disagree with it fails Turnstile (600010), so a session override can't do this. The app
+ * window's session follows the fallback too, so it is pinned first. Idempotent.
+ */
+export const pinPreviewUserAgent = (): void => {
+  const nativeUserAgent = app.userAgentFallback;
+  const previewUserAgent = chromeUserAgent(nativeUserAgent, process.versions.chrome);
+  if (previewUserAgent === nativeUserAgent) return;
+  session.defaultSession.setUserAgent(nativeUserAgent);
+  app.userAgentFallback = previewUserAgent;
+};
+
 const isPotentiallyTrustworthy = (rawUrl: string): boolean => {
   try {
     const { protocol, hostname } = new URL(rawUrl);
@@ -710,15 +723,7 @@ ${{ url: truncateForPrompt(url) }}`),
       if (existing) return Effect.succeed([existing, sessions] as const);
       return Effect.try({
         try: () => {
-          // Sites refuse the app and Electron tokens. Workers read only the app-wide fallback, and a
-          // page whose workers disagree with it fails Turnstile (600010), so a session override can't
-          // do this. The app window's session follows the fallback too, so it is pinned first.
-          const nativeUserAgent = app.userAgentFallback;
-          const previewUserAgent = chromeUserAgent(nativeUserAgent, process.versions.chrome);
-          if (previewUserAgent !== nativeUserAgent) {
-            session.defaultSession.setUserAgent(nativeUserAgent);
-            app.userAgentFallback = previewUserAgent;
-          }
+          pinPreviewUserAgent();
           const browserSession = session.fromPartition(partition);
           // Each session has its own dictionaries; the app window's follow the OS the same way.
           if (platform !== "darwin") {

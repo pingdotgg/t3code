@@ -4149,6 +4149,8 @@ export class PreviewManager extends Context.Service<
       namespace?: BrowserSession.BrowserSessionPartitionNamespace,
     ) => Effect.Effect<Session, PreviewManagerError>;
     readonly isBrowserPartition: (partition: string) => boolean;
+    /** Sets the preview User-Agent without creating a preview session. */
+    readonly pinUserAgent: Effect.Effect<void>;
     readonly createTab: (
       tabId: string,
       defaults?: DesktopPreviewTabDefaults,
@@ -4333,6 +4335,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
       },
     ),
     isBrowserPartition: browserSession.isPartition,
+    pinUserAgent: Effect.sync(BrowserSession.pinPreviewUserAgent),
     createTab: operations.createTab,
     closeTab: operations.closeTab,
     registerWebview: operations.registerWebview,
