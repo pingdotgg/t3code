@@ -260,6 +260,11 @@ export interface EventSinkV2Shape {
     expected: RunSetup | null,
     next: RunSetup,
   ) => Effect.Effect<boolean, EventSinkV2Error>;
+  readonly recoverUnboundLaunch: (
+    commandId: CommandId,
+    threadId: ThreadId,
+    projectId: ProjectId,
+  ) => Effect.Effect<boolean, EventSinkV2Error>;
   readonly commitCommand: (input: {
     readonly preparedRunId?: RunId;
     readonly workspaceSetup?: RunSetup | undefined;
@@ -1633,6 +1638,31 @@ const layerBase: Layer.Layer<
         `.pipe(
           Effect.map((rows) => rows.length === 1),
           Effect.mapError((cause) => new EventSinkWriteError({ eventCount: 0, cause })),
+        ),
+      // Older launches recorded even a root binding as a metadata command.
+      // Recover only a proven empty create with no subsequent workspace decision.
+      recoverUnboundLaunch: (commandId, threadId, projectId) =>
+        sql`
+          UPDATE orchestration_command_receipts SET launch_result = ${JSON.stringify({ setupOwner: null })}
+          WHERE command_id = ${commandId} AND launch_result = '' AND command_type = 'thread.create'
+            AND aggregate_kind = 'thread' AND aggregate_id = ${threadId} AND status = 'accepted'
+            AND EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_threads
+              WHERE thread_id = ${threadId} AND project_id = ${projectId}
+                AND archived_at IS NULL AND deleted_at IS NULL
+                AND json_extract(payload_json, '$.worktreePath') IS NULL
+            )
+            AND NOT EXISTS (
+              SELECT 1 FROM orchestration_command_receipts
+              WHERE aggregate_kind = 'thread' AND aggregate_id = ${threadId} AND status = 'accepted'
+                AND command_type IN ('thread.metadata.update', 'thread.workspace.move', 'thread.project.adopt-folder')
+            )
+            AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs WHERE thread_id = ${threadId})
+            AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_messages WHERE thread_id = ${threadId})
+          RETURNING command_id
+        `.pipe(
+          Effect.map((rows) => rows.length === 1),
+          Effect.mapError((cause) => new EventSinkWriteError({ commandId, eventCount: 0, cause })),
         ),
       consumeProviderEvents: coordinator.consume,
       withProviderBatch,

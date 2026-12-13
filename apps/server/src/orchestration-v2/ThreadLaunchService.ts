@@ -1816,10 +1816,26 @@ const make = Effect.gen(function* () {
       if (committedThread?.projectId !== input.projectId) {
         return yield* mapError(input, "resolve-project", threadId)("Project identity changed.");
       }
-      const setup =
+      let setup =
         typeof claimed.launchResult === "object" && "setupOwner" in claimed.launchResult
           ? claimed.launchResult
           : undefined;
+      // A legacy empty create could stop before binding its worktree.
+      // Resume through the ordinary setup claim before accepting a prompt.
+      const unboundLegacyWorktree =
+        claimed.launchResult === "empty" &&
+        Option.isSome(launchReceipt) &&
+        launchReceipt.value.launchResult === undefined &&
+        workspaceStrategy.type === "worktree" &&
+        committedThread.worktreePath === null;
+      if (
+        unboundLegacyWorktree &&
+        (yield* eventSink
+          .recoverUnboundLaunch(input.commandId, threadId, input.projectId)
+          .pipe(Effect.mapError(mapError(input, "update-thread", threadId))))
+      ) {
+        setup = { setupOwner: null };
+      }
       let runId: RunId | null = null;
       let accepted = claimed;
       if (initialMessage !== undefined) {
@@ -1830,9 +1846,9 @@ const make = Effect.gen(function* () {
         }
         if (input.reuseExistingThread === true || claimed.launchResult === "empty") {
           const messageCommandId = initialMessageCommandId(input.commandId);
-          // A pre-upgrade metadata claim alone cannot prove the workspace is ready.
+          // A pre-upgrade claim alone cannot prove the workspace is ready.
           if (
-            claimed.launchResult === undefined &&
+            (claimed.launchResult === undefined || unboundLegacyWorktree) &&
             Option.isNone(yield* readReceipt(input, messageCommandId))
           ) {
             return yield* new ThreadLaunchRefusedError({ threadId, reason: "unknown-result" });
