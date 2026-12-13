@@ -131,6 +131,16 @@ describe("claudeUsageResponseToLimits", () => {
       monthlyWindow,
     ]);
   });
+
+  it("treats a plan account without readable limits as a failed probe, not an API key", () => {
+    const reasonFor = (subscription_type: string | null) =>
+      claudeUsageResponseToLimits({
+        checkedAt,
+        response: { rate_limits_available: false, rate_limits: null, subscription_type },
+      }).limits.unavailable?.reason;
+    expect(reasonFor("max")).toBe("probeFailed");
+    expect(reasonFor(null)).toBe("unsupported");
+  });
 });
 
 describe("claudeRateLimitEventToUpdate", () => {

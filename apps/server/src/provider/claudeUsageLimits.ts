@@ -218,7 +218,8 @@ export function claudeRateLimitEventToUpdate(
 
 /** get_usage percentages are already 0-100. */
 export function claudeUsageResponseToLimits(input: {
-  readonly response: Pick<SDKControlGetUsageResponse, "rate_limits_available" | "rate_limits">;
+  readonly response: Pick<SDKControlGetUsageResponse, "rate_limits_available" | "rate_limits"> &
+    Partial<Pick<SDKControlGetUsageResponse, "subscription_type">>;
   readonly checkedAt: string;
 }): { readonly limits: ServerProviderUsageLimits; readonly names: ClaudeScopedLimitNames } {
   const { response, checkedAt } = input;
@@ -226,7 +227,11 @@ export function claudeUsageResponseToLimits(input: {
     return {
       limits: makeUnavailableUsageLimits({
         checkedAt,
-        reason: response.rate_limits_available ? "probeFailed" : "unsupported",
+        // A plan token without the profile scope (setup-token) cannot read limits it still streams.
+        reason:
+          response.rate_limits_available || response.subscription_type
+            ? "probeFailed"
+            : "unsupported",
       }),
       names: { overageIncluded: undefined },
     };
