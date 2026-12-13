@@ -409,30 +409,14 @@ export function pictureSizes(page: DisplayPage, density: number) {
   const record = (source: string, drawnWidth: number, drawnHeight: number, crop?: CropRect) => {
     if (!source || (sizes.has(source) && !sizes.get(source))) return;
 
-    const left = finite(crop?.left);
-    const right = finite(crop?.right);
-    const top = finite(crop?.top);
-    const bottom = finite(crop?.bottom);
-    const visibleX = 1 - left - right;
-    const visibleY = 1 - top - bottom;
-
-    if (
-      !(drawnWidth > 0) ||
-      !(drawnHeight > 0) ||
-      visibleX <= 0 ||
-      visibleY <= 0 ||
-      left >= 1 ||
-      right >= 1 ||
-      top >= 1 ||
-      bottom >= 1
-    )
-      return;
-
+    const visibleX = 1 - finite(crop?.left) - finite(crop?.right);
+    const visibleY = 1 - finite(crop?.top) - finite(crop?.bottom);
     const width = (drawnWidth * density) / visibleX;
     const height = (drawnHeight * density) / visibleY;
     const longest = Math.max(width, height);
 
-    if (!Number.isFinite(longest) || longest <= 0) return;
+    if (!(visibleX > 0 && visibleY > 0 && width > 0 && height > 0 && Number.isFinite(longest)))
+      return;
 
     const shrink = Math.min(1, maxImageSide / longest);
     const previous = sizes.get(source);
