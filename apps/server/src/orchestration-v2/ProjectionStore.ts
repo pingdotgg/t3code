@@ -265,6 +265,7 @@ export type ProjectionSettlementCandidate = Pick<
   | "autoSettleDisabledAt"
   | "snoozedUntil"
   | "snoozedAt"
+  | "opens"
   | "latestRunId"
   | "latestRunRequestedAt"
   | "latestRunStartedAt"
