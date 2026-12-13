@@ -1,5 +1,5 @@
 {
-  "eb8939d7f18bd058": "Échec du démarrage de T3 Code",
+  "90e2281d6afcc43f": "T4 failed to start",
   "eb7a98801da6a8d7": "Ce home T3 n’est pas disponible",
   "0d4569fb5cff90e0": "Recherche d’une version plus récente…",
   "be924a534cb8ecc5": [
@@ -8,17 +8,13 @@
     " est disponible. Elle peut contenir un correctif."
   ],
   "72dea87608e4858d": ["Mettre à jour vers ", ["version"]],
-  "f5d6ce2d99bfd656": [
-    "Téléchargement de ",
-    ["version"],
-    ". T3 Code redémarrera une fois le téléchargement terminé."
-  ],
-  "0bd4046617777107": [
-    "Téléchargement de ",
+  "0daf71419fe8928c": ["Downloading ", ["version"], ". T4 restarts when the download is done."],
+  "5c578ec6fad0d6c3": [
+    "Downloading ",
     ["version"],
     " (",
     ["percent"],
-    " %). T3 Code redémarrera une fois le téléchargement terminé."
+    "%). T4 restarts when the download is done."
   ],
   "bf2b26aeee1552f1": [
     "La version ",
@@ -28,15 +24,15 @@
   "518893f91e445430": ["Télécharger ", ["version"]],
   "60372d4553a730fd": "Obtenez une autre version depuis la page des versions.",
   "c53bda742e62e95f": "Ouvrir les versions",
-  "d9798df2bfdb7606": "La politique gérée de votre organisation a empêché T3 Code de démarrer. Envoyez les détails ci-dessous à votre administrateur informatique.",
-  "c92718b6fe31d19d": "T3 Code n’a pas pu démarrer",
+  "7118de03041526ab": "Your organization's managed policy stopped T4 from starting. Send the details below to your IT administrator.",
+  "f80e4834c750b106": "T4 could not start",
   "2a1bb6d6e945a5e9": "Copier les détails",
   "36376190a4b2e0fa": "Quitter",
   "8ac85f6f6b935f15": "Le serveur n’a écrit aucune sortie.",
-  "c7854618856ecd2f": [
+  "5479970ba90eb40c": [
     "Version ",
     ["version"],
-    ". T3 Code réessaie en arrière-plan. Journaux : ",
+    ". T4 tries again in the background. Logs: ",
     ["logDir"]
   ],
   "4f12f349194f1c68": "Le backend WSL est toujours indisponible",
@@ -120,20 +116,20 @@
   "936b24e87270b744": "Nightly",
   "e0b83984bb26f730": "Stable",
   "401d077e95c45668": "Vous êtes à jour !",
-  "8fad8b3d58041567": ["T3 Code ", ["version"], " est actuellement la version la plus récente."],
+  "d29f54ad0dc209df": ["T4 ", ["version"], " is currently the newest version available."],
   "bc180ba81f137d59": "Mise à jour disponible",
-  "a26766a65f6111e3": "Une nouvelle version de T3 Code est disponible.",
-  "e63b9fa18a099b0c": ["T3 Code ", ["version"], " est disponible."],
-  "ea99dc48faea2f7d": ["Vous utilisez T3 Code ", ["version"], "."],
+  "3a1101181c3c6654": "A new version of T4 is available.",
+  "77ee0ad12a190b2a": ["T4 ", ["version"], " is available."],
+  "9e0541fae13f6a6b": ["You're running T4 ", ["version"], "."],
   "716c7a6c7bba40ad": "Télécharger",
   "e821adbeb7085e2f": "Plus tard",
   "6b1b0f96f8c91702": "Téléchargement de la mise à jour",
-  "c9d7dc5db1cde9e3": "Une nouvelle version de T3 Code est déjà en cours de téléchargement.",
-  "5145d26d268fab9c": ["T3 Code ", ["version"], " est déjà en cours de téléchargement."],
+  "44c98acf32504234": "A new version of T4 is already downloading.",
+  "be4ba60a56c1f70a": ["T4 ", ["version"], " is already downloading."],
   "e53efea34895f488": "Mise à jour prête",
-  "5565c71b971fc3dd": "Une nouvelle version de T3 Code est prête à être installée.",
-  "302750b9666e25e9": ["T3 Code ", ["version"], " est prêt à être installé."],
-  "20e91b9d22c2f46f": "T3 Code va redémarrer pour l’installer. Les tâches en cours seront interrompues.",
+  "fc0fb72f68bd5784": "A new version of T4 is ready to install.",
+  "e7287e2196749773": ["T4 ", ["version"], " is ready to install."],
+  "c9ca4ec7db28c7bb": "T4 will restart to install it. Any running tasks will be interrupted.",
   "2a756fa33474e953": "Redémarrer",
   "ff98238d55935e08": "Échec de la recherche de mises à jour",
   "fd5639b545281ae6": "Impossible de rechercher des mises à jour.",

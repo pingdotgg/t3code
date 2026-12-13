@@ -6,7 +6,7 @@ import { T, useGT, useMessages } from "gt-react";
 import { use, useState } from "react";
 import { type ChatMessage } from "../../types";
 import ChatMarkdown from "../ChatMarkdown";
-import { GitForkIcon, ReplyIcon } from "lucide-react";
+import { BookmarkPlusIcon, CheckIcon, GitForkIcon, ReplyIcon } from "lucide-react";
 import { captureAssistantMessageOpening } from "~/lib/assistantTextSelection";
 import { responseContextRecord } from "~/lib/composerContextRecords";
 import { Button } from "../ui/button";
@@ -239,6 +239,7 @@ function AssistantMessageMeta({
       {!message.streaming && projectedItem ? (
         <AssistantReplyButton message={message} itemId={projectedItem.sourceItemId} />
       ) : null}
+      {!message.streaming ? <AssistantSaveToBrainButton message={message} /> : null}
       {!message.streaming && (
         <SharedTooltipTrigger
           render={<p className="text-muted-foreground text-xs tabular-nums" />}
@@ -296,6 +297,48 @@ function AssistantReplyButton({ message, itemId }: { message: ChatMessage; itemI
       }
     >
       <ReplyIcon className="size-3" />
+    </SharedTooltipTrigger>
+  );
+}
+
+function AssistantSaveToBrainButton({ message }: { message: ChatMessage }) {
+  const ctx = use(TimelineRowCtx);
+  const gt = useGT();
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const onSave = ctx.onSaveToCompanyBrain;
+  const text = message.text.trim();
+  if (!onSave || text.length === 0) return null;
+
+  const handleSave = () => {
+    if (saving) return;
+    setSaving(true);
+    void onSave(text)
+      .then((ok) => {
+        if (ok) setSaved(true);
+      })
+      .finally(() => setSaving(false));
+  };
+
+  return (
+    <SharedTooltipTrigger
+      render={
+        <Button
+          type="button"
+          size="xs"
+          variant="ghost-muted"
+          disabled={saving}
+          onClick={handleSave}
+          aria-label={saved ? gt`Saved to Company Brain` : gt`Save to Company Brain`}
+        />
+      }
+      label={saved ? <T>Saved to Company Brain</T> : <T>Save to Company Brain</T>}
+    >
+      {saved ? (
+        <CheckIcon className="size-3 text-success" />
+      ) : (
+        <BookmarkPlusIcon className="size-3" />
+      )}
     </SharedTooltipTrigger>
   );
 }

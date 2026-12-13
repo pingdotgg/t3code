@@ -56,6 +56,8 @@ export interface TimelineRowSharedState {
   citationRequest: AssistantCitationTarget | null;
   /** Absent hides "Reply", as in the guest view. */
   onReplyToResponse: ((response: ResponseContextRecord) => boolean) | undefined;
+  /** Absent hides "Save to Company Brain", e.g. on standalone projects or guest view. */
+  onSaveToCompanyBrain?: ((text: string) => Promise<boolean>) | undefined;
   listRef: React.RefObject<LegendListRef | null>;
   timestampFormat: TimestampFormat;
   routeThreadKey: string;

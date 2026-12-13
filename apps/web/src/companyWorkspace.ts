@@ -31,6 +31,40 @@ export function isCompanyGroup(group: SidebarProjectSnapshot): boolean {
   );
 }
 
+export interface ProjectCompanyContext<TProject> {
+  readonly company: TProject;
+  readonly role: "general" | "codebase" | "project";
+}
+
+export function resolveProjectCompanyContext<
+  TProject extends {
+    readonly environmentId: string;
+    readonly id: string;
+    readonly isCompany?: boolean | undefined;
+    readonly companyProjectId?: string | null | undefined;
+    readonly codebaseProjectId?: string | null | undefined;
+  },
+>(
+  project: TProject | null | undefined,
+  projects: ReadonlyArray<TProject>,
+): ProjectCompanyContext<TProject> | null {
+  if (!project) return null;
+  if (project.isCompany === true) {
+    return { company: project, role: "general" };
+  }
+  const company = projects.find(
+    (candidate) =>
+      candidate.environmentId === project.environmentId &&
+      candidate.isCompany === true &&
+      (candidate.id === project.companyProjectId || candidate.codebaseProjectId === project.id),
+  );
+  if (!company) return null;
+  return {
+    company,
+    role: company.codebaseProjectId === project.id ? "codebase" : "project",
+  };
+}
+
 function memberKeyOf(environmentId: string, projectId: string): string {
   return `${environmentId}:${projectId}`;
 }

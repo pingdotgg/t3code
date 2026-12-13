@@ -34,15 +34,19 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import * as CompanyBrain from "../companyBrain/CompanyBrain.ts";
+import { buildCompanyBrainAppContextFromServices } from "../companyBrain/companyBrainContext.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as PreviewAgentActivity from "../preview/PreviewAgentActivity.ts";
+import * as ProjectService from "../project/ProjectService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import * as EventSink from "./EventSink.ts";
@@ -740,6 +744,8 @@ export const layer: Layer.Layer<
     const finalizationObserver = yield* RunFinalizationService.RunFinalizationObserver;
     const turnAnalytics = yield* ProviderUsageAnalytics.ProviderTurnAnalytics;
     const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+    const optionalProjects = yield* Effect.serviceOption(ProjectService.ProjectService);
+    const optionalCompanyBrain = yield* Effect.serviceOption(CompanyBrain.CompanyBrain);
 
     const writeFinalRunEvents = Effect.fn("RunExecutionService.writeFinalRunEvents")(
       function* (input: {
@@ -2298,10 +2304,21 @@ export const layer: Layer.Layer<
           }),
         );
         yield* touchMcpCredential;
-        const appContext = yield* McpAppModelContext.forProvider(
+        const mcpAppContext = yield* McpAppModelContext.forProvider(
           mcpAppModelContext,
           input.run.threadId,
         );
+        const companyBrainContext =
+          Option.isSome(optionalProjects) && Option.isSome(optionalCompanyBrain)
+            ? yield* buildCompanyBrainAppContextFromServices(
+                input.appThread.projectId,
+                optionalProjects.value,
+                optionalCompanyBrain.value,
+              )
+            : null;
+        const appContext = companyBrainContext
+          ? [...mcpAppContext, companyBrainContext]
+          : mcpAppContext;
         const turnInput = {
           appThread: input.appThread,
           threadId: input.run.threadId,

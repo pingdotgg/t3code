@@ -3289,6 +3289,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             <div className="flex flex-col gap-1.5">
               <CompanyWorkspaceSwitcher
                 projectGroups={projectGroups}
+                selectedProjectScopeKeys={chosenProjectScopeKeys}
+                onSelectProjectScope={setProjectScopeKeys}
                 onWorkspaceChanged={() => setProjectScopeKeys([])}
               />
               <SidebarThreadHeader

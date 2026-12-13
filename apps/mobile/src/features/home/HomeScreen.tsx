@@ -103,6 +103,7 @@ import { useThreadListV2ShelfPreferences } from "../threads/use-thread-list-v2-s
 import type { HomeListFilterMenuEnvironment } from "./home-list-filter-menu";
 import {
   buildHomeProjectScopes,
+  formatHomeProjectScopeFilterLabel,
   homeProjectIconFallbacksByKey,
   findHomeProjectScope,
   type HomeProjectSortOrder,
@@ -380,7 +381,7 @@ export function HomeScreen(props: HomeScreenProps) {
     props.searchQuery,
     v2ScopedProjectGroup === null
       ? {}
-      : { projectIds: v2ScopedProjectGroup.projectRefs.map((ref) => ref.projectId) },
+      : { projectIds: v2ScopedProjectGroup.filterProjectRefs.map((ref) => ref.projectId) },
   );
   const threadSearchMatchByKey = useThreadListSearchMatches(props.threads, threadSearch);
   const v2ProjectTitleByProjectKey = new Map(
@@ -451,7 +452,7 @@ export function HomeScreen(props: HomeScreenProps) {
     threads: props.threads,
     pendingTasks: props.pendingTasks,
     environmentId: props.selectedEnvironmentId,
-    projectRefs: v2ScopedProjectGroup === null ? null : v2ScopedProjectGroup.projectRefs,
+    projectRefs: v2ScopedProjectGroup === null ? null : v2ScopedProjectGroup.filterProjectRefs,
     searchQuery: props.searchQuery,
     searchMatches: threadSearchMatchByKey,
     settlementEnvironmentIds,
@@ -778,7 +779,7 @@ export function HomeScreen(props: HomeScreenProps) {
             }),
           ).map((scope) => ({
             key: scope.key,
-            label: scope.title,
+            label: formatHomeProjectScopeFilterLabel(scope),
           }))}
           selectedEnvironmentId={props.selectedEnvironmentId}
           selectedProjectKey={props.selectedProjectKey}

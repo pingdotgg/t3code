@@ -6,6 +6,7 @@ import { m, type MessageResolver } from "../../i18n/messages";
 
 export {
   findHomeProjectScope,
+  formatHomeProjectScopeFilterLabel,
   homeProjectIconFallbacksByKey,
   resolveHomeProjectFilterScope,
   sortHomeProjectScopes,

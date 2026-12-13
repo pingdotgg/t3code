@@ -27,8 +27,18 @@ export interface HomeProjectScope {
   readonly representative: EnvironmentProject;
   readonly projects: ReadonlyArray<EnvironmentProject>;
   readonly projectRefs: ReadonlyArray<ScopedProjectRef>;
+  /** For company scopes, includes the company plus its linked codebase and child projects. */
+  readonly filterProjectRefs: ReadonlyArray<ScopedProjectRef>;
+  readonly isCompany: boolean;
+  readonly companyTitle: string | null;
   readonly pinned: boolean;
   readonly archived: boolean;
+}
+
+export function formatHomeProjectScopeFilterLabel(
+  scope: Pick<HomeProjectScope, "title" | "companyTitle">,
+): string {
+  return scope.companyTitle ? `${scope.companyTitle} / ${scope.title}` : scope.title;
 }
 
 const projectKey = (environmentId: EnvironmentId, projectId: ProjectId) =>
@@ -56,7 +66,7 @@ export function buildHomeProjectScopes(
   const projects = input.projects.filter(
     (project) => input.environmentId === null || project.environmentId === input.environmentId,
   );
-  return buildProjectGroups(
+  const groups = buildProjectGroups(
     {
       projects,
       groupScratchProjects: true,
@@ -66,13 +76,60 @@ export function buildHomeProjectScopes(
       },
     },
     resolve,
-  ).map((group) => {
+  );
+  const companyGroupByMemberKey = new Map<string, (typeof groups)[number]>();
+  const companyGroupByCodebaseKey = new Map<string, (typeof groups)[number]>();
+  for (const group of groups) {
+    const groupProjects = group.members.map((member) => member.project);
+    if (!groupProjects.some((project) => project.isCompany === true)) continue;
+    for (const project of groupProjects) {
+      companyGroupByMemberKey.set(projectKey(project.environmentId, project.id), group);
+      if (project.codebaseProjectId != null) {
+        companyGroupByCodebaseKey.set(
+          projectKey(project.environmentId, project.codebaseProjectId),
+          group,
+        );
+      }
+    }
+  }
+  const ownerCompanyByGroupKey = new Map<string, (typeof groups)[number]>();
+  for (const group of groups) {
+    const groupProjects = group.members.map((member) => member.project);
+    if (groupProjects.some((project) => project.isCompany === true)) continue;
+    for (const project of groupProjects) {
+      const owner =
+        (project.companyProjectId != null
+          ? companyGroupByMemberKey.get(projectKey(project.environmentId, project.companyProjectId))
+          : undefined) ??
+        companyGroupByCodebaseKey.get(projectKey(project.environmentId, project.id));
+      if (owner && owner.key !== group.key) {
+        ownerCompanyByGroupKey.set(group.key, owner);
+        break;
+      }
+    }
+  }
+
+  return groups.map((group) => {
+    const groupProjects = group.members.map((member) => member.project);
+    const isCompany = groupProjects.some((project) => project.isCompany === true);
+    const ownerCompany = ownerCompanyByGroupKey.get(group.key) ?? null;
+    const filterProjectRefs = isCompany
+      ? [
+          ...group.memberProjectRefs,
+          ...groups
+            .filter((candidate) => ownerCompanyByGroupKey.get(candidate.key)?.key === group.key)
+            .flatMap((candidate) => candidate.memberProjectRefs),
+        ]
+      : group.memberProjectRefs;
     return {
       key: group.key,
       title: group.label,
       representative: group.representative,
-      projects: group.members.map((member) => member.project),
+      projects: groupProjects,
       projectRefs: group.memberProjectRefs,
+      filterProjectRefs,
+      isCompany,
+      companyTitle: ownerCompany?.label ?? null,
       pinned: group.pinned,
       archived: group.archived,
     };

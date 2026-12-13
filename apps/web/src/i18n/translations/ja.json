@@ -6147,6 +6147,9 @@
   "8199deb7ae65312b": "親スレッド",
   "0e6e50ef4a7327bf": "ワークフロー実行のステップ",
   "dbd3febb5f3e109a": "実行を開く",
+  "24dca78c626c01a7": "Saved note",
+  "e24d7c5c32eef268": ["Saved to ", ["company"], " Brain"],
+  "5e5d5e109823b6bb": "Could not save to Company Brain",
   "687716a9a272fdbc": [["name"], " をダウンロードできませんでした"],
   "42c2b330d1501e1d": "添付ファイルを利用できません。",
   "b7d8eba97ff4287a": "Failed to update thread codebase",
@@ -8901,8 +8904,16 @@
   "bb5a5ea74c0d66a4": "この ChatGPT 接続では高速と超高速を利用できません。アカウントで利用できる速度オプションを使うには、既存の Codex CLI ログインを使用してください。",
   "5c0eb4217bb673bd": "ChatGPT プランを使用中",
   "5ccdfad88d67abce": "スレッドのパンくずリスト",
+  "9433c8f0891d6edb": ["Company settings for ", ["company"]],
   "e250dd3ecc9f364a": ["親スレッドを開く: ", ["title"]],
   "8db02b98d4297404": [["title"], " のスレッド操作"],
+  "9dd4b445ba1eae7e": [
+    "Company settings for ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "6776c8c65bce6d94": [
     {
       "i": 1,
@@ -8910,6 +8921,7 @@
     },
     " で新しいスレッド"
   ],
+  "237ee24b10552041": "General",
   "306b4608353a74cc": [
     "Hybrid thread with ",
     {
@@ -9207,6 +9219,29 @@
   "afdcf9a76edcdcff": [["additions"], " 行追加、", ["deletions"], " 行削除"],
   "4c363d865e9f082e": "プロジェクトを選択",
   "348af08b0abfeedd": "プロジェクトを追加",
+  "5560af1c9c8e4c46": "Explain codebase",
+  "29b24a161745ea0e": "Give me a concise overview of how this codebase is organized and where the main entry points live.",
+  "3daf4e0a2da5e55d": "Plan a feature",
+  "3a575dc00851ab72": "Help me plan a new feature before writing code. Ask any clarifying questions first.",
+  "a3201fedd4ba37c7": "Fix a bug",
+  "3fcaa9d5c66fbecb": "Help me investigate and fix a bug. I'll describe the symptoms next: ",
+  "5f8f32d077b65524": "Review recent changes",
+  "b7c77efed6a54723": "Review the latest commits and uncommitted changes in this repository and flag any risks.",
+  "619bf385b72d293d": "Draft an update",
+  "aa4463ef79236792": ["Help me draft a crisp update for ", ["_gt_1"], ". Key points: "],
+  "d9b6b9c279bdd8ca": "the company",
+  "13f7727ccfbf7983": "Plan next priorities",
+  "bed5329a239c59c6": [
+    "Let's map out the top priorities for ",
+    ["_gt_1"],
+    " this week and turn them into concrete next steps."
+  ],
+  "969749543f0ff830": "Write a spec",
+  "6d227e3ab8c7d8fa": "Help me write a clear one-page brief with goals, constraints, and open questions for: ",
+  "10be634f2ffbd689": "Prep a customer note",
+  "fb0decf53a1a4dae": "Help me write a thoughtful, concise message to a customer about: ",
+  "236a3358c0e50ed0": "一般",
+  "b6af1a8e88f1c34f": "Codebase",
   "1bbfd30a652f7e0f": "またはプロジェクトなしで開始",
   "f003a9f95602d5f5": [
     {
@@ -10302,8 +10337,12 @@
   "2eb5dc55455e0d27": "(空のレスポンス)",
   "afe99176d9110617": "この応答からフォーク",
   "11fc20f20336b19a": "この応答に返信",
+  "661d1bca537bbc02": "Saved to Company Brain",
+  "a8b3ab94c76dc9bf": "Save to Company Brain",
   "f6958f38dc87c712": "この応答からフォーク",
   "72f8e14b1246d224": "この応答に返信",
+  "32e1cbca954c8a5d": "Saved to Company Brain",
+  "bfae1b0b04b9bbc1": "Save to Company Brain",
   "b4d65967585aebbc": ["メッセージに移動: ", ["text"]],
   "2e428efbedf8ca48": "前のターン",
   "97997b64983b4f64": "次のターン",
@@ -16333,7 +16372,6 @@
   "5c93dd4398dafdb7": "Create a company to organize its codebase, projects, brain, and team in one workspace.",
   "e8580e46ec6de5be": "Promote an existing project",
   "2787416a802eb6d0": "Company settings sections",
-  "236a3358c0e50ed0": "一般",
   "3e7d9dfa3b996200": "Team & ops",
   "04e089ce24112062": "Brain",
   "74930871557c3f4e": "Codebase & projects",
@@ -16343,6 +16381,14 @@
   "3d14647a8ccd4b8f": "Standalone project",
   "c2f456d996c54873": "Convert back to a regular project without deleting any files or threads.",
   "b793331d3cbd309a": "Promote this project to a company so it can own a codebase and child projects.",
+  "603e2039a09fc2bf": "Dismiss setup checklist",
+  "46854bd48fdb56a6": "Default models",
+  "1587f1d554472eed": "Company & projects",
+  "08a104a86759859f": "Default model for general company threads and child projects unless overridden.",
+  "c6017284b652ed56": "Primary codebase",
+  "7fa70ca21ea3e742": ["Default model for coding threads in ", ["_gt_1"], "."],
+  "6c4b038cf6506776": "Could not save default model",
+  "ec3d8cf804047856": "Reset default model to global default",
   "9f90d63bcad3e2a7": "Manage",
   "63918e8f544c8689": "Set as company",
   "9f2d1990f898aa7a": "All companies",
@@ -16352,6 +16398,15 @@
   "111a44209dc6e701": "削除",
   "ed0f2cbb99464d79": "Convert to project",
   "49ab874677c82728": "Company brain",
+  "e3dc9def52a8009b": "Finish setting up your company",
+  "f8290dcde274a166": "Connect your codebase, preferred models, and shared company brain.",
+  "fb82c0a6e0afe31c": "Link primary codebase",
+  "23a899df3d776ed6": "Link",
+  "c91c54d6e1d57f7f": "Pick default models for general and coding threads",
+  "d4e64b8f4e193c39": "Set up Team, Muse, and shared Company Brain",
+  "257de3bed5ebd4af": "Team & ops",
+  "6dd604f9e1101570": "Brain",
+  "4bbec8f91edf98e0": "No models available",
   "a7c971fa72a5be93": "T3 Connect のデバイス",
   "9cadf972da80c2d7": [["name"], " を取り消しますか？"],
   "495adccdce09ec07": "デバイスを取り消せませんでした",
@@ -21257,11 +21312,15 @@
   "9648647691fbd9e4": "ショートカットを変更",
   "5d79960ab601b701": "ショートカットを選択",
   "d225839f5b4840ae": "Switch company workspace",
-  "86a0a9fd44de8ce8": ["Add project to ", ["company"]],
+  "66061ced945c3b56": ["New general thread in ", ["company"]],
   "67939deb3299b324": ["New coding thread in ", ["codebase"]],
+  "86a0a9fd44de8ce8": ["Add project to ", ["company"]],
   "0214adced4b0a19b": "All workspaces",
   "75399a6b69f154d4": "Manage companies",
+  "d06dd52366df1067": "New general thread",
+  "40aa397cbf1aac55": "Codebase",
   "5716e7ff2cb82df8": "New coding thread",
+  "3a16e63273d7d383": "Projects",
   "f401263313450c8f": ["New thread with ", ["name"]],
   "cb7da5b3f74799e5": "Bots",
   "105682e782028eaf": "Start a thread",
@@ -21275,7 +21334,7 @@
   ],
   "2fbd421139ce3c29": "戻る",
   "c4828c33d09ed09c": "進む",
-  "18600b36873c0a35": "T3 Code ホーム",
+  "60adb75cb12087d7": "T4 home",
   "aba2fe3ecdb4e1ed": [
     [
       "count",
@@ -21292,7 +21351,7 @@
   "559c03ba240f117f": "このコンピューターのサーバーはまだ接続されていません",
   "4f9941ad8ed5c541": "接続されたらもう一度お試しください。",
   "9a31dcf7a4717ebd": ["「", ["name"], "」を追加できませんでした"],
-  "b77bc7ec08065beb": "T3 Code はフォルダーのパスを読み取れませんでした。",
+  "1b53a5f900b0278a": "T4 could not read the folder's path.",
   "975137f883225ea8": "プロジェクトとして追加できるのはフォルダーのみです",
   "b1334089f58d4000": "スレッドにファイルをドロップすると添付できます。",
   "ba96aa0a018ba351": "フォルダーをドロップしてプロジェクトを追加",
@@ -21310,10 +21369,9 @@
   "20de429f218cecde": [["name"], " が過負荷です"],
   "cc68f10e6c5a1150": "システムがメモリを解放する間、エージェントが待たされ続けるため、応答しなくなる可能性があります。最も大きいエージェントを停止すると、他のエージェントが楽になります。",
   "86bfd4007360f1b2": "ディスクがいっぱいになるとエージェントは失敗します。不要になったワークツリーを削除してください。",
-  "54088d2b7b56b87b": [
-    "T3 Code がデータとワークツリーを保存している場所の残りは ",
+  "94366887ca853d6c": [
     ["free"],
-    " です。いっぱいになるとエージェントは失敗します。不要になったワークツリーを削除してください。"
+    " left where T4 keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need."
   ],
   "79c1175191d93fb9": "ほとんどの時間、処理が空き CPU を待っているため、エージェントとビルドの動作が遅くなっています。",
   "a6932d527b6e3772": "ほとんどの時間、処理がディスクの読み書きを待っているため、エージェントの動作が遅くなっています。",
@@ -21827,12 +21885,12 @@
   "ef55990f7990c126": [["machine"], ": ", ["failure"]],
   "a7be9c004ebea0fa": [["minutes"], " 分経っても復帰しません"],
   "2d7f09fb99b5c4a9": "更新は適用されませんでした",
-  "03deefc7f37055c1": [
-    "T3 Code はまだ ",
+  "27f236c810d3e054": [
+    "T4 is still on ",
     ["current"],
-    " です。更新ボタンからもう一度 ",
+    ". Install ",
     ["version"],
-    " をインストールしてください。"
+    " again from the update button."
   ],
   "9e415f0ae5ad30e1": "プロバイダーの更新が中断されました",
   "3e779632c324eddb": "Company",

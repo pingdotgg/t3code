@@ -59,6 +59,7 @@ import {
 } from "../home/home-list-filter-menu";
 import {
   buildHomeProjectScopes,
+  formatHomeProjectScopeFilterLabel,
   homeProjectIconFallbacksByKey,
   resolveHomeProjectFilterScope,
   sortHomeProjectScopes,
@@ -226,7 +227,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     }),
   ).map((scope) => ({
     key: scope.key,
-    label: scope.title,
+    label: formatHomeProjectScopeFilterLabel(scope),
   }));
   const projectIconFallbacksByKey = useMemo(
     () => homeProjectIconFallbacksByKey(projectScopes),
@@ -253,7 +254,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     props.searchQuery,
     selectedProjectScope === null
       ? {}
-      : { projectIds: selectedProjectScope.projectRefs.map((ref) => ref.projectId) },
+      : { projectIds: selectedProjectScope.filterProjectRefs.map((ref) => ref.projectId) },
   );
   // This map reaches LegendList's extraData, which re-renders every row whenever it changes
   // identity; the hook keeps it stable.
@@ -317,7 +318,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     threads: launchingThreads,
     pendingTasks,
     environmentId: options.selectedEnvironmentId,
-    projectRefs: selectedProjectScope === null ? null : selectedProjectScope.projectRefs,
+    projectRefs: selectedProjectScope === null ? null : selectedProjectScope.filterProjectRefs,
     searchQuery: props.searchQuery,
     searchMatches: threadSearchMatchByKey,
     settlementEnvironmentIds,

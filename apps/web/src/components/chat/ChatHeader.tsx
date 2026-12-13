@@ -5,6 +5,7 @@ import {
   type ThreadId,
   type ThreadWorkKind,
 } from "@t3tools/contracts";
+import { resolveProjectCompanyContext } from "~/companyWorkspace";
 import { contextMenuSourceOf } from "~/contextMenuSource";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
@@ -67,6 +68,7 @@ interface ChatHeaderProps {
   onOpenThread: (threadId: ThreadId) => void;
   rightPanelOpen: boolean;
   onNewThreadInProject: () => void;
+  onOpenCompanySettings?: ((company: EnvironmentProject) => void) | undefined;
   onOpenProjectSettings?: (() => void) | undefined;
   onFindInThread?: ((threadRef: ScopedThreadRef) => void) | undefined;
 }
@@ -95,12 +97,17 @@ export const ChatHeader = memo(function ChatHeader({
   onOpenThread,
   rightPanelOpen,
   onNewThreadInProject,
+  onOpenCompanySettings,
   onOpenProjectSettings,
   onFindInThread,
 }: ChatHeaderProps) {
   const gt = useGT();
   const projects = useProjects();
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
+  const companyContext = resolveProjectCompanyContext(activeProject, projects);
+  const companyName = companyContext
+    ? resolveProjectDisplayTitle(companyContext.company, projects, projectGroupingSettings)
+    : undefined;
   const activeProjectName = activeProject
     ? activeProject.isScratch
       ? gt`No project`
@@ -286,6 +293,50 @@ export const ChatHeader = memo(function ChatHeader({
       >
         {activeProject ? (
           <>
+            {companyContext && companyContext.role !== "general" ? (
+              <>
+                <WorkspaceBreadcrumbItem className="shrink">
+                  {onOpenCompanySettings ? (
+                    <SharedTooltipTrigger
+                      render={
+                        <button
+                          type="button"
+                          aria-label={gt`Company settings for ${{ company: companyName }}`}
+                          onClick={() => onOpenCompanySettings(companyContext.company)}
+                          className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                        />
+                      }
+                      label={
+                        <T>
+                          Company settings for <Var>{companyName}</Var>
+                        </T>
+                      }
+                    >
+                      <ProjectFavicon project={companyContext.company} className="size-3.5" />
+                      <MiddleTruncate
+                        data-slot="workspace-breadcrumb-text"
+                        value={companyName ?? ""}
+                        showTitle={false}
+                        variant="cap-aligned"
+                      />
+                    </SharedTooltipTrigger>
+                  ) : (
+                    <span className="inline-flex min-w-0 max-w-full items-center gap-1.5 text-muted-foreground">
+                      <ProjectFavicon project={companyContext.company} className="size-3.5" />
+                      <MiddleTruncate
+                        data-slot="workspace-breadcrumb-text"
+                        value={companyName ?? ""}
+                        showTitle={false}
+                        variant="cap-aligned"
+                      />
+                    </span>
+                  )}
+                </WorkspaceBreadcrumbItem>
+                <WorkspaceBreadcrumbSeparator>
+                  <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
+                </WorkspaceBreadcrumbSeparator>
+              </>
+            ) : null}
             <WorkspaceBreadcrumbItem className="shrink">
               <SharedTooltipTrigger
                 render={
@@ -311,6 +362,11 @@ export const ChatHeader = memo(function ChatHeader({
                   showTitle={false}
                   variant="cap-aligned"
                 />
+                {companyContext?.role === "general" ? (
+                  <Badge variant="outline" size="sm">
+                    <T>General</T>
+                  </Badge>
+                ) : null}
               </SharedTooltipTrigger>
             </WorkspaceBreadcrumbItem>
             <WorkspaceBreadcrumbSeparator>

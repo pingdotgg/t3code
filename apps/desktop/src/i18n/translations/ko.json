@@ -1,5 +1,5 @@
 {
-  "eb8939d7f18bd058": "T3 Code를 시작하지 못했습니다",
+  "90e2281d6afcc43f": "T4 failed to start",
   "eb7a98801da6a8d7": "이 T3 홈을 사용할 수 없습니다",
   "0d4569fb5cff90e0": "새 버전을 확인하는 중…",
   "be924a534cb8ecc5": [
@@ -8,15 +8,13 @@
     "을(를) 사용할 수 있습니다. 문제가 수정되었을 수 있습니다."
   ],
   "72dea87608e4858d": [["version"], "(으)로 업데이트"],
-  "f5d6ce2d99bfd656": [
+  "0daf71419fe8928c": ["Downloading ", ["version"], ". T4 restarts when the download is done."],
+  "5c578ec6fad0d6c3": [
+    "Downloading ",
     ["version"],
-    "을(를) 다운로드하는 중입니다. 다운로드가 끝나면 T3 Code가 다시 시작됩니다."
-  ],
-  "0bd4046617777107": [
-    ["version"],
-    "을(를) 다운로드하는 중입니다(",
+    " (",
     ["percent"],
-    "%). 다운로드가 끝나면 T3 Code가 다시 시작됩니다."
+    "%). T4 restarts when the download is done."
   ],
   "bf2b26aeee1552f1": [
     "버전 ",
@@ -26,15 +24,15 @@
   "518893f91e445430": [["version"], " 다운로드"],
   "60372d4553a730fd": "릴리스 페이지에서 다른 버전을 받으세요.",
   "c53bda742e62e95f": "릴리스 열기",
-  "d9798df2bfdb7606": "조직의 관리 정책 때문에 T3 Code를 시작하지 못했습니다. 아래 세부 정보를 IT 관리자에게 보내세요.",
-  "c92718b6fe31d19d": "T3 Code를 시작할 수 없습니다",
+  "7118de03041526ab": "Your organization's managed policy stopped T4 from starting. Send the details below to your IT administrator.",
+  "f80e4834c750b106": "T4 could not start",
   "2a1bb6d6e945a5e9": "세부 정보 복사",
   "36376190a4b2e0fa": "종료",
   "8ac85f6f6b935f15": "서버가 출력을 남기지 않았습니다.",
-  "c7854618856ecd2f": [
-    "버전 ",
+  "5479970ba90eb40c": [
+    "Version ",
     ["version"],
-    ". T3 Code가 백그라운드에서 다시 시도합니다. 로그: ",
+    ". T4 tries again in the background. Logs: ",
     ["logDir"]
   ],
   "4f12f349194f1c68": "WSL 백엔드를 여전히 사용할 수 없습니다",
@@ -115,20 +113,20 @@
   "936b24e87270b744": "Nightly",
   "e0b83984bb26f730": "Stable",
   "401d077e95c45668": "최신 버전입니다!",
-  "8fad8b3d58041567": ["T3 Code ", ["version"], "이(가) 현재 사용 가능한 최신 버전입니다."],
+  "d29f54ad0dc209df": ["T4 ", ["version"], " is currently the newest version available."],
   "bc180ba81f137d59": "업데이트 사용 가능",
-  "a26766a65f6111e3": "새 버전의 T3 Code를 사용할 수 있습니다.",
-  "e63b9fa18a099b0c": ["T3 Code ", ["version"], "을(를) 사용할 수 있습니다."],
-  "ea99dc48faea2f7d": ["T3 Code ", ["version"], "을(를) 실행 중입니다."],
+  "3a1101181c3c6654": "A new version of T4 is available.",
+  "77ee0ad12a190b2a": ["T4 ", ["version"], " is available."],
+  "9e0541fae13f6a6b": ["You're running T4 ", ["version"], "."],
   "716c7a6c7bba40ad": "다운로드",
   "e821adbeb7085e2f": "나중에",
   "6b1b0f96f8c91702": "업데이트 다운로드 중",
-  "c9d7dc5db1cde9e3": "새 버전의 T3 Code를 이미 다운로드하고 있습니다.",
-  "5145d26d268fab9c": ["T3 Code ", ["version"], "을(를) 이미 다운로드하고 있습니다."],
+  "44c98acf32504234": "A new version of T4 is already downloading.",
+  "be4ba60a56c1f70a": ["T4 ", ["version"], " is already downloading."],
   "e53efea34895f488": "업데이트 준비됨",
-  "5565c71b971fc3dd": "새 버전의 T3 Code를 설치할 준비가 되었습니다.",
-  "302750b9666e25e9": ["T3 Code ", ["version"], "을(를) 설치할 준비가 되었습니다."],
-  "20e91b9d22c2f46f": "설치하려면 T3 Code가 다시 시작됩니다. 실행 중인 작업은 중단됩니다.",
+  "fc0fb72f68bd5784": "A new version of T4 is ready to install.",
+  "e7287e2196749773": ["T4 ", ["version"], " is ready to install."],
+  "c9ca4ec7db28c7bb": "T4 will restart to install it. Any running tasks will be interrupted.",
   "2a756fa33474e953": "다시 시작",
   "ff98238d55935e08": "업데이트 확인 실패",
   "fd5639b545281ae6": "업데이트를 확인할 수 없습니다.",

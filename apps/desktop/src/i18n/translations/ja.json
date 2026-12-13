@@ -1,5 +1,5 @@
 {
-  "eb8939d7f18bd058": "T3 Code の起動に失敗しました",
+  "90e2281d6afcc43f": "T4 failed to start",
   "eb7a98801da6a8d7": "この T3 ホームは利用できません",
   "0d4569fb5cff90e0": "新しいバージョンを確認しています…",
   "be924a534cb8ecc5": [
@@ -8,15 +8,13 @@
     " を利用できます。修正が含まれている可能性があります。"
   ],
   "72dea87608e4858d": [["version"], " に更新"],
-  "f5d6ce2d99bfd656": [
+  "0daf71419fe8928c": ["Downloading ", ["version"], ". T4 restarts when the download is done."],
+  "5c578ec6fad0d6c3": [
+    "Downloading ",
     ["version"],
-    " をダウンロードしています。ダウンロードが完了すると T3 Code が再起動します。"
-  ],
-  "0bd4046617777107": [
-    ["version"],
-    " をダウンロードしています (",
+    " (",
     ["percent"],
-    "%)。ダウンロードが完了すると T3 Code が再起動します。"
+    "%). T4 restarts when the download is done."
   ],
   "bf2b26aeee1552f1": [
     "バージョン ",
@@ -26,15 +24,15 @@
   "518893f91e445430": [["version"], " をダウンロード"],
   "60372d4553a730fd": "リリースページから別のバージョンを入手してください。",
   "c53bda742e62e95f": "リリースを開く",
-  "d9798df2bfdb7606": "組織の管理ポリシーにより T3 Code の起動が停止されました。以下の詳細を IT 管理者に送ってください。",
-  "c92718b6fe31d19d": "T3 Code を起動できませんでした",
+  "7118de03041526ab": "Your organization's managed policy stopped T4 from starting. Send the details below to your IT administrator.",
+  "f80e4834c750b106": "T4 could not start",
   "2a1bb6d6e945a5e9": "詳細をコピー",
   "36376190a4b2e0fa": "終了",
   "8ac85f6f6b935f15": "サーバーは何も出力しませんでした。",
-  "c7854618856ecd2f": [
-    "バージョン ",
+  "5479970ba90eb40c": [
+    "Version ",
     ["version"],
-    "。T3 Code はバックグラウンドで再試行します。ログ: ",
+    ". T4 tries again in the background. Logs: ",
     ["logDir"]
   ],
   "4f12f349194f1c68": "WSL バックエンドはまだ利用できません",
@@ -121,20 +119,20 @@
   "936b24e87270b744": "Nightly",
   "e0b83984bb26f730": "安定版",
   "401d077e95c45668": "最新の状態です",
-  "8fad8b3d58041567": ["T3 Code ", ["version"], " が現在利用できる最新バージョンです。"],
+  "d29f54ad0dc209df": ["T4 ", ["version"], " is currently the newest version available."],
   "bc180ba81f137d59": "更新があります",
-  "a26766a65f6111e3": "T3 Code の新しいバージョンを利用できます。",
-  "e63b9fa18a099b0c": ["T3 Code ", ["version"], " を利用できます。"],
-  "ea99dc48faea2f7d": ["T3 Code ", ["version"], " を実行しています。"],
+  "3a1101181c3c6654": "A new version of T4 is available.",
+  "77ee0ad12a190b2a": ["T4 ", ["version"], " is available."],
+  "9e0541fae13f6a6b": ["You're running T4 ", ["version"], "."],
   "716c7a6c7bba40ad": "ダウンロード",
   "e821adbeb7085e2f": "後で",
   "6b1b0f96f8c91702": "更新をダウンロード中",
-  "c9d7dc5db1cde9e3": "T3 Code の新しいバージョンはすでにダウンロード中です。",
-  "5145d26d268fab9c": ["T3 Code ", ["version"], " はすでにダウンロード中です。"],
+  "44c98acf32504234": "A new version of T4 is already downloading.",
+  "be4ba60a56c1f70a": ["T4 ", ["version"], " is already downloading."],
   "e53efea34895f488": "更新の準備ができました",
-  "5565c71b971fc3dd": "T3 Code の新しいバージョンをインストールする準備ができました。",
-  "302750b9666e25e9": ["T3 Code ", ["version"], " をインストールする準備ができました。"],
-  "20e91b9d22c2f46f": "インストールするために T3 Code が再起動します。実行中のタスクは中断されます。",
+  "fc0fb72f68bd5784": "A new version of T4 is ready to install.",
+  "e7287e2196749773": ["T4 ", ["version"], " is ready to install."],
+  "c9ca4ec7db28c7bb": "T4 will restart to install it. Any running tasks will be interrupted.",
   "2a756fa33474e953": "再起動",
   "ff98238d55935e08": "更新の確認に失敗しました",
   "fd5639b545281ae6": "更新を確認できませんでした。",
