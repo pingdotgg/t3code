@@ -67,6 +67,7 @@ export type Step =
       readonly expected: boolean;
     }
   | { readonly _tag: "ResumeQueuedRuns" }
+  | { readonly _tag: "UpdateProvider"; readonly instanceId: string }
   | { readonly _tag: "Advance"; readonly by: Duration.Input }
   | {
       readonly _tag: "Reconcile";
@@ -162,6 +163,12 @@ export const browserFocus = (threadId: ThreadId, expected: boolean): Step => ({
 });
 
 export const resumeQueuedRuns = (): Step => ({ _tag: "ResumeQueuedRuns" });
+
+/** The in-app Update: runs through the installation gate, as a real install replacement does. */
+export const updateProvider = (instanceId: string): Step => ({
+  _tag: "UpdateProvider",
+  instanceId,
+});
 
 export const advance = (by: Duration.Input): Step => ({ _tag: "Advance", by });
 

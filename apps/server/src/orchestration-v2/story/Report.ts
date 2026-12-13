@@ -58,6 +58,8 @@ export const describeStep = (step: Step): string => {
       return `${step.threadId} focus=${String(step.expected)}`;
     case "ResumeQueuedRuns":
       return "resumeQueuedRuns";
+    case "UpdateProvider":
+      return `update ${step.instanceId}`;
     case "Advance":
       return `+${typeof step.by === "string" ? step.by : String(step.by)}`;
     case "Reconcile":

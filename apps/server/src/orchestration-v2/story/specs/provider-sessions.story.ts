@@ -108,4 +108,56 @@ describe("Spec: Provider Sessions", () => {
       }),
     );
   });
+
+  it.effect(
+    "[#52327] a thread started while an outdated shared session runs a turn opens a fresh session",
+    () => {
+      const story = Story.make({
+        name: "session-update-while-busy",
+        providers: { codex: { driver: "codex", scriptOpenSession: true } },
+      });
+      const busy = Thread.ref("update-while-busy-a");
+      const started = Thread.ref("update-while-busy-b");
+      return story(
+        Story.when(Thread.create(busy)),
+        Story.when(Thread.send(busy, "long turn")),
+        Story.call(Provider.openSession, { threadId: busy }),
+        Story.succeed(Provider.openSession),
+        Story.turnStarts(busy, "long turn"),
+
+        // The update replaces the install under the running turn.
+        Story.updateProvider("codex"),
+
+        // A new thread must not join the runtime that still runs from the replaced files.
+        Story.when(Thread.create(started)),
+        Story.when(Thread.send(started, "tool call")),
+        Story.call(Provider.openSession, { threadId: started }),
+        Story.succeed(Provider.openSession),
+        Story.turnStarts(started, "tool call"),
+        Story.emit(Provider.turnCompleted(started)),
+
+        // The old runtime keeps the running turn until it ends.
+        Story.emit(Provider.turnCompleted(busy)),
+        Story.runs(busy, ["completed"]),
+        Story.runs(started, ["completed"]),
+        Story.projection(started, (projection) => {
+          // The pre-update shared session id; the new thread's session carries the update count.
+          assert.isFalse(
+            projection.providerThreads.some(
+              (thread) =>
+                thread.providerSessionId === "provider-session:provider-instance:codex:shared",
+            ),
+          );
+        }),
+
+        // The busy thread's next turn reopens its own session on the new install.
+        Story.when(Thread.send(busy, "next turn")),
+        Story.call(Provider.openSession, { threadId: busy }),
+        Story.succeed(Provider.openSession),
+        Story.turnStarts(busy, "next turn"),
+        Story.emit(Provider.turnCompleted(busy)),
+        Story.runs(busy, ["completed", "completed"]),
+      );
+    },
+  );
 });

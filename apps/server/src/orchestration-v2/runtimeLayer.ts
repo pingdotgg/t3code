@@ -238,6 +238,7 @@ const layerOrchestratorProvided = Orchestrator.layer.pipe(
       TaskFolderStore.layer,
       layerProviderEventIngestorProvided,
       layerProviderSessionManagerProvided,
+      ProviderInstallationGate.layer,
       ProviderSwitchService.layer,
       layerRunExecutionServiceProvided,
       ThreadForkService.layer,
