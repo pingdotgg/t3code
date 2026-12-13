@@ -3,7 +3,7 @@ import UIKit
 class AccessibleTextView: UITextView {
     var readingScroll: UIScrollView? { self }
     var accessibilityOpenURL: ((URL) -> Void)?
-    var replyDate: Date? { didSet { if oldValue != replyDate { invalidateReadingWindow() } } }
+    var accessibilityFileContext: ((WorkspaceLink) -> String?)?
     var accessibilityBeginReading: (() -> Void)?
     private let reading = ReadingWindow()
 
@@ -123,10 +123,9 @@ private final class ReadingWindow: NSObject {
             stop.accessibilityFrameInContainerSpace = frame
             stop.accessibilityTraits = link == nil ? .staticText : .link
             let spoken: String
-            if let link, link.scheme == "t3-file" || link.scheme == "file", let date = view.replyDate {
-                let target = WorkspaceLink(link)
-                let line = target.line.map { String(localized: "Line \($0)") }
-                spoken = [label, line, date.formatted(date: .omitted, time: .standard)].compactMap { $0 }.joined(separator: ", ")
+            if let link, link.scheme == "t3-file" || link.scheme == "file" {
+                let line = WorkspaceLink(link).line.map { String(localized: "Line \($0)") }
+                spoken = [label, line].compactMap { $0 }.joined(separator: ", ")
             } else { spoken = label }
             if let level = attributes[.accessibilityTextHeadingLevel] {
                 stop.accessibilityTraits.insert(.header)
@@ -211,6 +210,15 @@ private final class ReadingStop: UIAccessibilityElement {
               view.textStorage.mutableString.substring(with: range).trimmingCharacters(in: .newlines) == text
         else { return nil }
         return view
+    }
+
+    // Other replies can scroll in and out while this element keeps focus.
+    override var accessibilityValue: String? {
+        get {
+            guard let link, link.scheme == "t3-file" || link.scheme == "file" else { return nil }
+            return view?.accessibilityFileContext?(WorkspaceLink(link))
+        }
+        set { super.accessibilityValue = newValue }
     }
 
     override func accessibilityElementDidBecomeFocused() {

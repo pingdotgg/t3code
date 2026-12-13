@@ -107,6 +107,15 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
     private func configureBody() {
         body.delegate = self
         body.accessibilityOpenURL = { [weak self] in self?.follow($0) }
+        body.accessibilityFileContext = { [weak self] target in
+            guard let self, let date = item?.createdAt, let list = superview as? UICollectionView else { return nil }
+            for case let other as TimelineCell in list.visibleCells where other !== self {
+                if other.visibleFileLinks(in: list).contains(where: { WorkspaceLink($0) == target }) {
+                    return date.formatted(date: .omitted, time: .standard)
+                }
+            }
+            return nil
+        }
         body.accessibilityBeginReading = onRead
         body.backgroundColor = .clear
         body.isEditable = false
@@ -299,7 +308,6 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
         if self.text?.hasAccessories == true, text?.hasAccessories != true { body.updateAccessories([:]) }
         accessoryWindow = -.infinity ..< .infinity
         self.item = item
-        body.replyDate = item?.createdAt
         self.text = text
         body.isHidden = item?.text.isEmpty != false
         bubble.isHidden = item?.kind != .user
