@@ -120,6 +120,7 @@ import {
 import {
   canCommitPendingModel,
   favoriteCatalogModels,
+  isCatalogModelVisible,
   modelFavoriteKey,
   pendingModelAfterPress,
   searchCatalogModels,
@@ -780,12 +781,7 @@ function buildThreadSettingsCatalogItems(
       ? searchCatalogModels(groups, session.searchQuery, session.favoriteKeys)
       : favoriteCatalogModels(groups, session.favoriteKeys);
     if (!searching) items.push({ kind: "header", key: FAVORITES_SECTION_KEY });
-    items.push(
-      ...modelItems(
-        models.filter((option) => !option.isRetired || option.isUnavailable),
-        true,
-      ),
-    );
+    items.push(...modelItems(models, true));
   }
   for (const group of groups) {
     if (!searching && group.providerKey !== session.rail) continue;
@@ -793,7 +789,7 @@ function buildThreadSettingsCatalogItems(
       items.push({ kind: "header", key: `header:${group.providerKey}`, group });
       const key = `legacy:${group.providerKey}`;
       const expanded = session.providerExpansionOverrides.has(key);
-      const models = group.models.filter((model) => !model.isRetired || model.isUnavailable);
+      const models = group.models.filter(isCatalogModelVisible);
       const isOlder = (model: ModelOption) =>
         model.isLegacy && !session.favoriteKeys.has(model.key);
       const older = models.filter(isOlder);

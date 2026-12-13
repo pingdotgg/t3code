@@ -13,7 +13,7 @@ import {
 } from "../../state/use-model-option-memory";
 import {
   canCommitPendingModel,
-  searchCatalogModels,
+  favoriteCatalogModels,
   pendingModelAfterPress,
 } from "./thread-settings-sheet-state";
 
@@ -74,15 +74,14 @@ afterEach(() => {
 });
 
 describe("thread settings sheet state", () => {
-  it("finds a model whose name and query encode the same accent differently", () => {
-    const model = { ...modelOption("cafe-pro"), label: "Caf\u00e9 Pro" };
+  it("excludes a retired selection from the visible favorites", () => {
+    const retired = { ...modelOption("old"), isRetired: true };
     expect(
-      searchCatalogModels(
-        [{ providerKey: "codex", providerLabel: "Codex", models: [model] }],
-        "Cafe\u0301 Pro",
-        new Set(),
+      favoriteCatalogModels(
+        [{ providerKey: "codex", providerLabel: "Codex", models: [retired, modelOption("new")] }],
+        new Set([retired.key]),
       ),
-    ).toEqual([model]);
+    ).toEqual([]);
   });
 
   it("restores remembered options when switching models", () => {

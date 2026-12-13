@@ -6,6 +6,10 @@ export function modelFavoriteKey(provider: ProviderInstanceId, model: string): s
   return `${provider}:${model}`;
 }
 
+export function isCatalogModelVisible(model: ModelOption): boolean {
+  return !model.isRetired || model.isUnavailable === true;
+}
+
 export function searchCatalogModels(
   groups: ReadonlyArray<ProviderGroup>,
   query: string,
@@ -23,7 +27,7 @@ export function searchCatalogModels(
       subProvider: option.subtitle,
       isFavorite: favoriteKeys.has(option.key),
     }),
-  );
+  ).filter(isCatalogModelVisible);
 }
 
 export function favoriteCatalogModels(
@@ -37,6 +41,7 @@ export function favoriteCatalogModels(
     group.models.filter(
       (model) =>
         favoriteKeys.has(model.key) &&
+        isCatalogModelVisible(model) &&
         !group.subProviders?.some(
           (subProvider) =>
             subProvider.name === model.subtitle && subProvider.unavailableReason !== undefined,
