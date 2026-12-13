@@ -316,6 +316,11 @@ it("substitutes whole code points across rich text boundaries", async () => {
   );
   await userEvent.keyboard("{Enter}");
   expect(screen.editor.state.doc.textContent).toBe("🚀🚀");
+
+  // The identity escape forces legacy regex matching, which can capture half an emoji.
+  await using legacy = await mountVimComposer({ value: "a#🚀b#🚀c#z", vimrc: "set pcre" });
+  await userEvent.keyboard("{Escape}:%s/\\#(.)/$1/g{Enter}");
+  expect(legacy.value()).toBe("a🚀b🚀cz");
 });
 
 it("protects built-ins from unmap, canonicalizes vimrc keys, and cancels jk on caret move", async () => {

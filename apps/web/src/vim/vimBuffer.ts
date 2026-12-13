@@ -1,3 +1,5 @@
+import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+
 export interface VimReplacement {
   readonly from: number;
   readonly to: number;
@@ -10,7 +12,26 @@ export function vimSearchPattern(query: RegExp) {
     return new RegExp(query.source, query.unicode || flags.includes("v") ? flags : `${flags}u`);
   } catch {
     // The core also constructs legacy expressions with identity escapes, such as \#.
-    return new RegExp(query.source, flags);
+    return new RegExp(query.source, query.hasIndices ? flags : `${flags}d`);
+  }
+}
+
+// An insertion moves past a split character, a range widens over it.
+export function snapVimRange(text: string, from: number, to: number) {
+  const start = splitsSurrogatePair(text, from) ? (from === to ? from + 1 : from - 1) : from;
+  const end = splitsSurrogatePair(text, to) ? to + 1 : to;
+  return [start, end] as const;
+}
+
+// Snap legacy matches before the core expands & and captures, so edits and cursor math agree.
+export function normalizeVimMatch(match: RegExpExecArray): void {
+  if (!match.indices) return;
+  const text = match.input;
+  for (const [index, range] of match.indices.entries()) {
+    if (!range) continue;
+    const [start, end] = snapVimRange(text, range[0], range[1]);
+    if (index === 0) match.index = start;
+    match[index] = text.slice(start, end);
   }
 }
 

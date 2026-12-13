@@ -11,7 +11,7 @@ import {
 } from "@tiptap/pm/history";
 import { Fragment, type Node as ProseMirrorNode, type ResolvedPos, Slice } from "@tiptap/pm/model";
 import { NodeSelection, Selection, TextSelection, type Transaction } from "@tiptap/pm/state";
-import { Mapping } from "@tiptap/pm/transform";
+import { Mapping, StepMap } from "@tiptap/pm/transform";
 import type { EditorView } from "@tiptap/pm/view";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { decodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
@@ -47,7 +47,7 @@ import {
 } from "./composer-vim-projection";
 import { collectInlineContextIds } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { m } from "./i18n/messages";
-import type { VimBuffer, VimMode, VimReplacement } from "./vim/vimBuffer";
+import { snapVimRange, type VimBuffer, type VimMode, type VimReplacement } from "./vim/vimBuffer";
 import {
   applyVimrc,
   attachVimHost,
@@ -192,6 +192,9 @@ class ComposerVimHost extends VimHost {
   }
 }
 
+// A single ProseMirror replacement would mark every bookmark in the gaps as deleted.
+const substitutionMaps = new WeakMap<StepMap, StepMap>();
+
 class ComposerVimBuffer implements VimBuffer {
   readonly host = new ComposerVimHost(this);
   readonly input: HTMLElement;
@@ -294,10 +297,13 @@ class ComposerVimBuffer implements VimBuffer {
         continue;
       }
       const parts = [text];
+      const last = i;
+      let hasGaps = false;
       let left = from;
       while (i > 0) {
         const prev = edits[i - 1]!;
         if (prev.from < start || prev.text.includes("\n")) break;
+        if (prev.to < left) hasGaps = true;
         parts.push(projection.text.slice(prev.to, left), prev.text);
         left = prev.from;
         i--;
@@ -310,14 +316,23 @@ class ComposerVimBuffer implements VimBuffer {
         composerVimPosition(projection, to),
         composerVimInlineContent(replacement, doc.type.schema, node.marks),
       );
+      if (hasGaps) {
+        const ranges: number[] = [];
+        for (let j = i; j <= last; j++) {
+          const edit = edits[j]!;
+          ranges.push(
+            composerVimPosition(projection, edit.from),
+            edit.to - edit.from,
+            edit.text.length,
+          );
+        }
+        substitutionMaps.set(tr.mapping.maps.at(-1)!, new StepMap(ranges));
+      }
     }
   }
 
   private replaceRange(projection: ComposerVimProjection, from: number, to: number, text: string) {
-    // Never split a surrogate pair: an insert moves past it, a range widens over it.
-    const inPair = (offset: number) => splitsSurrogatePair(projection.text, offset);
-    const snappedFrom = inPair(from) ? (from === to ? from + 1 : from - 1) : from;
-    const snappedTo = from === to ? snappedFrom : inPair(to) ? to + 1 : to;
+    const [snappedFrom, snappedTo] = snapVimRange(projection.text, from, to);
     const tr = (this.pendingTr ??= this.view.state.tr);
     if (!replaceInlinePreservingMarks(tr, projection, snappedFrom, snappedTo, text)) {
       // Deleted lines take their blocks along, so the next line keeps its own kind. Replaced lines
@@ -1025,6 +1040,7 @@ export function createComposerVimController(
     startDraft();
   };
 
+  host.on("vim-input-change", publish);
   host.on("vim-command-done", () => {
     if (host.state.vim) host.state.vim.status = "";
     // An insert is one change however many keys it took; the mode change closes it.
@@ -1085,7 +1101,11 @@ export function createComposerVimController(
       const after = buffer.projection;
       // Map marks through every rewrite, but record only the user's edit for macros and dot.
       const edit = originalComposerEdit(transaction);
-      const mapping = new Mapping(transactions.flatMap((tr) => tr.mapping.maps));
+      const mapping = new Mapping(
+        transactions.flatMap((tr) =>
+          tr.mapping.maps.map((map) => substitutionMaps.get(map) ?? map),
+        ),
+      );
       host.onChange(
         (offset, assoc) => {
           const result = mapping.mapResult(composerVimPosition(before, offset), assoc);
