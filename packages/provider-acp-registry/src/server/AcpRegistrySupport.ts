@@ -361,6 +361,27 @@ function withPreferredPath(
   };
 }
 
+// Shells started with managed directories on PATH, by pid. An idle shell names no version on its
+// command line, and Windows cannot read another process's environment.
+const managedDirectoriesByShellPid = new Map<number, ReadonlyArray<string>>();
+
+function isProcessRunning(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return !(error instanceof Error && "code" in error && error.code === "ESRCH");
+  }
+}
+
+/** Keeps `directories` installed for as long as process `pid` runs. */
+export const retainAcpRegistryManagedBinaryDirectories = (
+  pid: number,
+  directories: ReadonlyArray<string>,
+) => {
+  if (directories.length > 0) managedDirectoriesByShellPid.set(pid, directories);
+};
+
 export const acpRegistryManagedBinaryDirectories = Effect.fn("acpRegistryManagedBinaryDirectories")(
   function* (input: {
     readonly cacheDir: string;
@@ -1609,7 +1630,8 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
             ],
             options,
           )
-        : yield* runCommand("ps", ["-ax", "-o", "command="], options);
+        : // With each process's environment: a shell keeps a version only through its PATH.
+          yield* runCommand("ps", ["axeww", "-o", "command="], options);
     if (output.trim().length === 0) {
       return yield* new AcpRegistryError({
         reason: "install_failed",
@@ -1630,7 +1652,13 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
       if (superseded.length === 0) return;
       const fold = (value: string) => (platform === "win32" ? value.toLowerCase() : value);
       const agentRealRoot = yield* fileSystem.realPath(agentRoot);
-      const executables = (yield* configuredExecutables()).map(fold);
+      for (const pid of managedDirectoriesByShellPid.keys()) {
+        if (!isProcessRunning(pid)) managedDirectoriesByShellPid.delete(pid);
+      }
+      const executables = [
+        ...(yield* configuredExecutables()),
+        ...[...managedDirectoriesByShellPid.values()].flat(),
+      ].map((value) => fold(`${value}${path.sep}`));
       const commandLines = fold(yield* runningCommandLines());
       for (const version of superseded) {
         const versionRoot = path.join(agentRoot, version);

@@ -790,6 +790,105 @@ describe("AcpRegistrySupport", () => {
     );
   });
 
+  it.effect("an open shell still runs the agent command after an update", () => {
+    const makeBinaryAgent = (version: string) => ({
+      ...makeAgent({
+        binary: {
+          "linux-x86_64": {
+            archive: `https://registry.test/example-agent-${version}.bin`,
+            cmd: "./bin/example-agent",
+          },
+        },
+      }),
+      version,
+    });
+    let agent = makeBinaryAgent("1.2.3");
+    return Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const cacheDir = yield* fileSystem.realPath(
+        yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-acp-registry-shell-" }),
+      );
+      const agentRoot = `${cacheDir}/tools/example-agent`;
+      const resolver = yield* AcpRegistrySupport.makeAcpRegistryCatalog({
+        cacheDir,
+        toolsDir: `${cacheDir}/tools`,
+        registryUrl,
+      });
+      const update = (version: string) => {
+        agent = makeBinaryAgent(version);
+        return resolver.prepare({ agentId: agent.id });
+      };
+      const managedDirectories = AcpRegistrySupport.acpRegistryManagedBinaryDirectories({
+        cacheDir,
+        toolsDir: `${cacheDir}/tools`,
+        platform: "linux",
+        architecture: "x64",
+      });
+      // Runs the command, idles until its gate is opened, then runs the command again.
+      const openShell = Effect.fn("test.openShell")(function* (name: string, searchPath: string) {
+        const gate = `${cacheDir}/${name}.gate`;
+        yield* spawner.exitCode(ChildProcess.make("mkfifo", [gate]));
+        const shell = yield* spawner.spawn(
+          ChildProcess.make(
+            "/bin/sh",
+            [
+              "-c",
+              `example-agent > ${name}.before; read _ < ${name}.gate; example-agent > ${name}.after`,
+            ],
+            { cwd: cacheDir, env: { PATH: searchPath }, extendEnv: false },
+          ),
+        );
+        return {
+          pid: Number(shell.pid),
+          finish: Effect.gen(function* () {
+            yield* fileSystem.writeFileString(gate, "\n");
+            return {
+              exitCode: Number(yield* shell.exitCode),
+              before: (yield* fileSystem.readFileString(`${cacheDir}/${name}.before`)).trim(),
+              after: (yield* fileSystem.readFileString(`${cacheDir}/${name}.after`)).trim(),
+            };
+          }),
+        };
+      });
+
+      yield* update("1.2.3");
+      const inherited = yield* openShell(
+        "inherited",
+        [...(yield* managedDirectories), "/usr/bin", "/bin"].join(":"),
+      );
+      yield* update("1.2.4");
+      expect(yield* inherited.finish).toEqual({ exitCode: 0, before: "1.2.3", after: "1.2.3" });
+
+      // What the terminal manager records, for hosts that cannot read a process's environment.
+      const [current] = yield* managedDirectories;
+      const recorded = yield* openShell("recorded", "/usr/bin:/bin");
+      AcpRegistrySupport.retainAcpRegistryManagedBinaryDirectories(recorded.pid, [current!]);
+      yield* update("1.2.5");
+      expect((yield* fileSystem.readDirectory(agentRoot)).toSorted()).toEqual(["1.2.4", "1.2.5"]);
+
+      yield* recorded.finish;
+      yield* update("1.2.6");
+      expect(yield* fileSystem.readDirectory(agentRoot)).toEqual(["1.2.6"]);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        layerResolver((request) =>
+          Effect.succeed(
+            HttpClientResponse.fromWeb(
+              request,
+              new Response(
+                request.url === registryUrl
+                  ? makeRegistry(agent)
+                  : `#!/bin/sh\necho ${agent.version}\n`,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  });
+
   it.effect(
     "prepares the registry version despite an older PATH binary and permits explicit overrides",
     () => {
