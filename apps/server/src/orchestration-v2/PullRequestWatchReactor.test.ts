@@ -17,6 +17,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { PullRequestProviderError } from "@t3tools/source-control-core/server/PullRequestProvider";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -447,7 +448,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
     }),
   );
 
-  it.effect("wakes once when a watched pull request merges, naming the merge commit", () =>
+  it.effect("warns once during a host outage and still reports the merge after recovery", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const threadId = ThreadId.make("runtime-pull-request-watch-merged");
@@ -483,14 +484,26 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         watching: true,
         link: { url: "https://github.com/pingdotgg/t3code/pull/15", source: "agent" },
       });
+      const outage = new PullRequestOperationError({
+        operation: "detail",
+        detail: "Host unavailable",
+        cause: new PullRequestProviderError({
+          provider: SourceControlProviderKind.make("github"),
+          operation: "getChangeRequest",
+          reason: "failed",
+          detail: "Host unavailable",
+        }),
+      });
+      let offline = true;
       const reactor = yield* PullRequestWatchReactor.makeFromSource.pipe(
         Effect.provide(
           Layer.mergeAll(
             NodeServices.layer,
             NodeCrypto.layer,
             layerWatchSource({
-              detail: () =>
-                Effect.succeed({
+              detail: () => {
+                if (offline) return Effect.fail(outage);
+                return Effect.succeed({
                   ...watchedPullRequestDetail({
                     projectId,
                     number: 15,
@@ -500,19 +513,20 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
                   mergedAt: "2026-10-02T12:00:00.000Z",
                   mergeCommitSha: "3b2f958603a51d8c42c4ede02eee7b8cb310b2d9",
                   mergedBy: { login: "juliusmarminge", name: null, avatarUrl: null },
-                }),
-              activity: () =>
-                Effect.succeed({
-                  comments: [],
-                  commentCount: 0,
-                  commentsTruncated: false,
-                  reviewThreads: [],
-                  commits: [],
-                }),
+                });
+              },
             }),
           ),
         ),
       );
+      for (let i = 0; i < 7; i++) yield* reactor.sweep;
+      assert.isEmpty((yield* orchestrator.getThreadRecords(threadId, ["messages"])).messages);
+      yield* reactor.sweep;
+      assert.lengthOf((yield* orchestrator.getThreadRecords(threadId, ["messages"])).messages, 1);
+      yield* reactor.sweep;
+      assert.isDefined((yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch);
+      yield* TestClock.adjust("2 minutes");
+      offline = false;
       yield* reactor.sweep;
       yield* TestClock.adjust("10 minutes");
       yield* reactor.sweep;
@@ -523,9 +537,9 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       );
       assert.deepEqual(
         wakes.map((message) => message.notification?.summary),
-        ["#15: merged, stopped watching"],
+        ["#15: cannot read pull request, still watching", "#15: merged, stopped watching"],
       );
-      assert.include(wakes[0]!.text, "merged into main by juliusmarminge as 3b2f958");
+      assert.include(wakes[1]!.text, "merged into main by juliusmarminge as 3b2f958");
     }),
   );
 

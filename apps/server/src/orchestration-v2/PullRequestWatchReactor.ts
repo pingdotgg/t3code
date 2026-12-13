@@ -169,6 +169,7 @@ interface WatchLife {
   readonly longestQuietMs: number;
   readonly wakes: number;
   readonly reads: number;
+  readonly hostFailures: number;
 }
 
 const lifeKeyOf = (threadId: string, link: ThreadPullRequestLink, watch: ThreadPullRequestWatch) =>
@@ -297,6 +298,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       longestQuietMs: 0,
       wakes: 0,
       reads: 0,
+      hostFailures: 0,
     };
     lives.set(lifeKey(target), life);
     return life;
@@ -711,6 +713,27 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       // Transport and host failures can outlast the failure limit; keep the watch for recovery.
       if (reason === "failed") {
         readFailures.delete(group.key);
+        // Threads can start watching the same PR at different times during an outage.
+        // Warn each once, and leave the watch and its last known checks intact.
+        for (const target of unended.targets) {
+          const life = lifeOf(target);
+          const hostFailures = life.hostFailures + 1;
+          lives.set(lifeKey(target), { ...life, hostFailures });
+          if (hostFailures !== READ_FAILURE_LIMIT) continue;
+          yield* hold({
+            groupKey: group.key,
+            target,
+            next: target.watch,
+            wake: {
+              text: `T3 Code could not read pull request #${target.link.number} (${target.link.url}) from the host on ${hostFailures} attempts. Its status may be stale. Check the server's access to the host. The watch is still active and will keep retrying.`,
+              notification: {
+                source: { kind: "monitor" },
+                outcome: "failed",
+                summary: `#${target.link.number}: cannot read pull request, still watching`,
+              },
+            },
+          });
+        }
         return yield* Effect.failCause(detailRead.cause);
       }
       const failures = (readFailures.get(group.key) ?? 0) + 1;
@@ -733,6 +756,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
         ...life,
         headSha,
         reads: life.reads + 1,
+        hostFailures: 0,
         ...(pushed
           ? { pushedAt: now, longestQuietMs: Math.max(life.longestQuietMs, now - life.pushedAt) }
           : {}),
