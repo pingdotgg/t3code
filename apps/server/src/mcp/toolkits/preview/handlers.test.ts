@@ -4,6 +4,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   EnvironmentId,
   MessageId,
+  PREVIEW_AUTOMATION_V1_OPERATIONS,
   PreviewTabId,
   ProviderInstanceId,
   RunId,
@@ -170,7 +171,14 @@ const connectRecordingHost = Effect.fn(function* (
   const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
   const connected = yield* Deferred.make<PreviewAutomationStreamEvent["connectionId"]>();
   const requests: PreviewAutomationRequest[] = [];
-  const events = yield* broker.connect({ clientId, environmentId: scope.environmentId }, options);
+  const events = yield* broker.connect(
+    {
+      clientId,
+      environmentId: scope.environmentId,
+      supportedOperations: [...PREVIEW_AUTOMATION_V1_OPERATIONS, "handoff"],
+    },
+    options,
+  );
   yield* Stream.runForEach(events, (event) => {
     if (event.type === "connected") return Deferred.succeed(connected, event.connectionId);
     requests.push(event.request);
@@ -217,7 +225,7 @@ const operations = (requests: ReadonlyArray<PreviewAutomationRequest>) =>
   requests.map((request) => request.operation);
 
 const callTool = Effect.fn(function* (
-  name: "preview_open" | "preview_navigate" | "preview_status",
+  name: "preview_open" | "preview_navigate" | "preview_status" | "preview_act",
   input: object,
 ) {
   const toolkit = yield* PreviewStandardToolkit.pipe(
@@ -260,12 +268,22 @@ it.effect(
       expect(chrome[1]?.input).toEqual({ url: `${url}/next` });
       expect(yield* broker.getThreadBinding(threadId)).toBe("chrome-mac");
 
+      // Only a browser with a person at it is handed a tab, and it gets time to wait for them.
+      yield* callTool("preview_act", { action: "handoff", reason: "Sign in." });
+      expect(chrome[2]).toMatchObject({ operation: "handoff", input: { reason: "Sign in." } });
+      expect(chrome[2]?.timeoutMs).toBeGreaterThan(60_000);
+
       // "builtin" overrides both the binding and the preference, and the thread stays there:
       // the preferred browser is for a thread that has not chosen.
       yield* callTool("preview_open", { url, browserHostId: "builtin" });
       yield* callTool("preview_open", { url });
+      const noOneThere = yield* callTool("preview_act", {
+        action: "handoff",
+        reason: "Sign in.",
+      }).pipe(Effect.flip);
+      expect(noOneThere.message).toContain("built-in preview has no one there");
       expect(operations(builtIn)).toEqual(["open", "open", "open"]);
-      expect(operations(chrome)).toEqual(["open", "navigate"]);
+      expect(operations(chrome)).toEqual(["open", "navigate", "handoff"]);
       expect(yield* broker.listThreadBindings).toEqual([]);
 
       // A thread bound to a browser that went away names it instead of quietly using built-in.

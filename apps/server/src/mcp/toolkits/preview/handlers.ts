@@ -13,6 +13,7 @@ import {
   OrchestratorMcpFailure,
   type ToolActivityIcon,
   type ThreadId,
+  type PreviewAutomationHandoffInput,
   type PreviewAutomationOperation,
   type PreviewAutomationOpenInput,
   type PreviewAutomationRecordingStatus,
@@ -154,6 +155,23 @@ const invokeTargeted = <A extends object>(
 const decodeActInput = Record.map(PreviewAutomationActInputs, (schema) =>
   Schema.decodeUnknownEffect(schema),
 );
+
+// How long one call waits for the user. An agent whose call ends first calls again.
+const HANDOFF_WAIT_MS = 120_000;
+
+// Only a browser of the user's own has a person to hand the tab to.
+const handoff = Effect.fnUntraced(function* (input: PreviewAutomationHandoffInput) {
+  const scope = yield* McpInvocationContext.requireThreadMcpCapability("preview");
+  const host = yield* resolvePreviewHost(scope, { tabId: input.tabId });
+  if (host.kind !== "external") {
+    return yield* new OrchestratorMcpFailure({
+      code: "invalid_request",
+      message:
+        "handoff hands a tab to the person at the user's own browser. T3's built-in preview has no one there: ask the user in chat instead.",
+    });
+  }
+  return yield* invokeTargeted<object>("handoff", input, HANDOFF_WAIT_MS, host);
+});
 
 const UploadedRecordingArtifact = Schema.Struct({
   ...PreviewAutomationRecordingArtifact.fields,
@@ -343,11 +361,13 @@ const handlers = {
         )
     ).pipe(
       Effect.flatMap((decoded) =>
-        invokeTargeted<object>(
-          action,
-          decoded,
-          "timeoutMs" in decoded ? decoded.timeoutMs : undefined,
-        ),
+        "reason" in decoded
+          ? handoff(decoded)
+          : invokeTargeted<object>(
+              action,
+              decoded,
+              "timeoutMs" in decoded ? decoded.timeoutMs : undefined,
+            ),
       ),
     ),
   ),

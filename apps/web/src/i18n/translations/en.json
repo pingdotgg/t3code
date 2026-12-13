@@ -23174,6 +23174,7 @@
     },
     "."
   ],
+  "990bf87c57dceaf0": ["Waiting for you in ", ["browser"], ": ", ["reason"]],
   "682120668092bfe6": "Browser extension",
   "63c413a1d389645f": "Clipboard API is unavailable while copying the pairing link.",
   "1aa131cb2d227297": "Failed to copy the pairing link to the clipboard.",

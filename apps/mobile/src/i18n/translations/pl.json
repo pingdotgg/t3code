@@ -280,6 +280,7 @@
   "fd54c0a96a65b06e": "Nie udało się zamknąć tej karty przeglądarki",
   "bb53479ab88146fa": "Nie udało się zmienić viewportu",
   "3b7695a8c8d2065b": "Opcje karty przeglądarki",
+  "990bf87c57dceaf0": ["Czeka na Ciebie w ", ["browser"], ": ", ["reason"]],
   "3551bb2834c95a71": "środowisko",
   "b55a46e7bc8068f6": [["environment"], " nie udostępnia swojego localhostu"],
   "82bcca755b3375da": "Tunel podglądu jest tam wyłączony, więc jego lokalne serwery otwierają się tylko w przesyłanej przeglądarce.",

@@ -218,4 +218,5 @@ export const SCRIPTED_OPERATIONS = [
   "evaluate",
   "waitFor",
   "close",
+  "handoff",
 ] as const satisfies ReadonlyArray<PreviewAutomationOperation>;

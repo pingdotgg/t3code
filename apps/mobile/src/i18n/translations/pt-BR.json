@@ -268,6 +268,7 @@
   "fd54c0a96a65b06e": "Não foi possível fechar esta aba do navegador",
   "bb53479ab88146fa": "Não foi possível alterar o viewport",
   "3b7695a8c8d2065b": "Opções da aba do navegador",
+  "990bf87c57dceaf0": ["Aguardando você em ", ["browser"], ": ", ["reason"]],
   "3551bb2834c95a71": "o ambiente",
   "b55a46e7bc8068f6": [["environment"], " não compartilha seu localhost"],
   "82bcca755b3375da": "O túnel de pré-visualização está desativado lá, então seus servidores locais só abrem no navegador transmitido.",

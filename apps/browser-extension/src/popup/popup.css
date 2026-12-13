@@ -298,11 +298,22 @@ ul {
   margin-left: auto;
 }
 
+.tab-state-you {
+  color: var(--warning-text);
+}
+
 .tab-title {
   overflow: hidden;
   font-size: 13.5px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.tab-reason {
+  margin-top: 2px;
+  padding-left: 8px;
+  border-left: 2px solid var(--warning);
+  color: var(--muted);
 }
 
 .tab-actions {

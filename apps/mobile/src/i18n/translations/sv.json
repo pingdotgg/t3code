@@ -268,6 +268,7 @@
   "fd54c0a96a65b06e": "Kunde inte stänga webbläsarfliken",
   "bb53479ab88146fa": "Kunde inte ändra visningsytan",
   "3b7695a8c8d2065b": "Alternativ för webbläsarflik",
+  "990bf87c57dceaf0": ["Väntar på dig i ", ["browser"], ": ", ["reason"]],
   "3551bb2834c95a71": "miljön",
   "b55a46e7bc8068f6": [["environment"], " delar inte sin localhost"],
   "82bcca755b3375da": "Förhandsgranskningstunneln är avstängd där, så dess lokala servrar öppnas bara i den strömmade webbläsaren.",
