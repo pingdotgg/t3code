@@ -1,3 +1,49 @@
+diff --git a/dist/components/web-components.js b/dist/components/web-components.js
+index 6e7b486a02a0f9f9d2c57ea3d9e95b706925e72a..ddb71ccb45915f5011ca0eed5aa2d09ede3fdad2 100644
+--- a/dist/components/web-components.js
++++ b/dist/components/web-components.js
+@@ -3,22 +3,34 @@ import style_default from "../style.js";
+ import { getMeasuredScrollbarGutter } from "../utils/scrollbarGutter.js";
+ //#region src/components/web-components.ts
+ if (typeof HTMLElement !== "undefined" && customElements.get("diffs-container") == null) {
+-	let sheet;
++	// A constructed sheet works only in the document that made it, so each document has its own.
++	const sheets = /* @__PURE__ */ new WeakMap();
++	const adoptStyles = (shadowRoot) => {
++		const ownerDocument = shadowRoot.ownerDocument;
++		const view = ownerDocument.defaultView;
++		if (view == null) return;
++		let sheet = sheets.get(ownerDocument);
++		if (sheet == null) {
++			sheet = new view.CSSStyleSheet();
++			sheet.replaceSync(style_default);
++			sheets.set(ownerDocument, sheet);
++		}
++		shadowRoot.adoptedStyleSheets = [sheet];
++	};
+ 	class FileDiffContainer extends HTMLElement {
+ 		constructor() {
+ 			super();
+ 			if (this.shadowRoot != null) return;
+-			const shadowRoot = this.attachShadow({ mode: "open" });
+-			if (sheet == null) {
+-				sheet = new CSSStyleSheet();
+-				sheet.replaceSync(style_default);
+-			}
+-			shadowRoot.adoptedStyleSheets = [sheet];
++			adoptStyles(this.attachShadow({ mode: "open" }));
+ 		}
+ 		connectedCallback() {
+ 			const shadowRoot = this.shadowRoot ?? this.attachShadow({ mode: "open" });
+ 			getMeasuredScrollbarGutter(shadowRoot);
+ 		}
++		// A shadow root drops its sheets when its host moves to another document.
++		adoptedCallback() {
++			if (this.shadowRoot != null) adoptStyles(this.shadowRoot);
++		}
+ 	}
+ 	customElements.define(DIFFS_TAG_NAME, FileDiffContainer);
+ }
 diff --git a/dist/editor/editor.js b/dist/editor/editor.js
 index b4c280390b52434f63fbe7916d81b150d9006fb4..db87ba385f927d793a80d908cd575216d22a09a7 100644
 --- a/dist/editor/editor.js

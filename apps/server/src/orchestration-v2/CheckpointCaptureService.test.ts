@@ -1899,4 +1899,209 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
       }),
     ),
   );
+
+  // regression: #54037 a failed first turn kept no checkpoint, so it lost Edit from here.
+  it.effect("records the checkpoint and thread baseline for a failed run, keeping it failed", () =>
+    Effect.gen(function* () {
+      const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+      const now = yield* DateTime.now;
+      const failedThreadId = ThreadId.make("thread:checkpoint-capture-failed");
+      const failedRunId = RunId.make("run:checkpoint-capture-failed");
+      const failedScopeId = CheckpointScopeId.make("scope:checkpoint-capture-failed");
+      const failedRootNodeId = NodeId.make("node:checkpoint-capture-failed-root");
+      const failedProviderThreadId = ProviderThreadId.make(
+        "provider-thread:checkpoint-capture-failed",
+      );
+      const events: ReadonlyArray<OrchestrationV2DomainEvent> = [
+        {
+          id: EventId.make("event:checkpoint-capture-failed:thread"),
+          type: "thread.created",
+          threadId: failedThreadId,
+          occurredAt: now,
+          payload: {
+            createdBy: "user",
+            creationSource: "web",
+            id: failedThreadId,
+            projectId,
+            title: "Failed run capture",
+            providerInstanceId,
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            activeProviderThreadId: null,
+            lineage: {
+              parentThreadId: null,
+              relationshipToParent: null,
+              rootThreadId: failedThreadId,
+            },
+            forkedFrom: null,
+            createdAt: now,
+            updatedAt: now,
+            archivedAt: null,
+            settledOverride: null,
+            settledAt: null,
+            lastVisitedAt: null,
+            deletedAt: null,
+          },
+        },
+        {
+          id: EventId.make("event:checkpoint-capture-failed:run"),
+          type: "run.updated",
+          threadId: failedThreadId,
+          runId: failedRunId,
+          nodeId: failedRootNodeId,
+          providerInstanceId,
+          occurredAt: now,
+          payload: {
+            id: failedRunId,
+            threadId: failedThreadId,
+            ordinal: 1,
+            providerInstanceId,
+            modelSelection,
+            providerThreadId: failedProviderThreadId,
+            userMessageId: MessageId.make("message:checkpoint-capture-failed"),
+            rootNodeId: failedRootNodeId,
+            activeAttemptId: null,
+            status: "failed",
+            requestedAt: now,
+            startedAt: now,
+            completedAt: now,
+            checkpointId: null,
+            contextHandoffId: null,
+          },
+        },
+        {
+          id: EventId.make("event:checkpoint-capture-failed:node"),
+          type: "node.updated",
+          threadId: failedThreadId,
+          runId: failedRunId,
+          nodeId: failedRootNodeId,
+          providerInstanceId,
+          occurredAt: now,
+          payload: {
+            id: failedRootNodeId,
+            threadId: failedThreadId,
+            runId: failedRunId,
+            parentNodeId: null,
+            rootNodeId: failedRootNodeId,
+            kind: "root_turn",
+            status: "failed",
+            countsForRun: true,
+            providerThreadId: failedProviderThreadId,
+            providerTurnId: null,
+            nativeItemRef: null,
+            runtimeRequestId: null,
+            checkpointScopeId: failedScopeId,
+            startedAt: now,
+            completedAt: now,
+          },
+        },
+        {
+          id: EventId.make("event:checkpoint-capture-failed:provider-thread"),
+          type: "provider-thread.updated",
+          threadId: failedThreadId,
+          nodeId: failedRootNodeId,
+          driver,
+          providerInstanceId,
+          occurredAt: now,
+          payload: {
+            id: failedProviderThreadId,
+            driver,
+            providerInstanceId,
+            providerSessionId: null,
+            appThreadId: failedThreadId,
+            ownerNodeId: failedRootNodeId,
+            nativeThreadRef: null,
+            nativeConversationHeadRef: null,
+            status: "idle",
+            firstRunOrdinal: 1,
+            lastRunOrdinal: 1,
+            handoffIds: [],
+            forkedFrom: null,
+            createdAt: now,
+            updatedAt: now,
+          },
+        },
+        {
+          id: EventId.make("event:checkpoint-capture-failed:scope"),
+          type: "checkpoint-scope.created",
+          threadId: failedThreadId,
+          runId: failedRunId,
+          nodeId: failedRootNodeId,
+          occurredAt: now,
+          payload: {
+            id: failedScopeId,
+            threadId: failedThreadId,
+            runId: failedRunId,
+            nodeId: failedRootNodeId,
+            parentScopeId: null,
+            providerThreadId: failedProviderThreadId,
+            kind: "root_run",
+            ordinalWithinParent: 0,
+            advancesAppRunCount: true,
+            cwd: "/repo",
+            createdAt: now,
+          },
+        },
+      ];
+      yield* Effect.forEach(events, (event) => projectionStore.apply(event));
+
+      const checkpoint = (ordinalWithinScope: number) => ({
+        id: CheckpointId.make(`checkpoint:failed-${ordinalWithinScope}`),
+        threadId: failedThreadId,
+        scopeId: failedScopeId,
+        runId: ordinalWithinScope === 0 ? null : failedRunId,
+        nodeId: failedRootNodeId,
+        parentCheckpointId: null,
+        ordinalWithinScope,
+        appRunOrdinal: ordinalWithinScope === 0 ? null : ordinalWithinScope,
+        ref: CheckpointRef.make(`checkpoint-ref:failed-${ordinalWithinScope}`),
+        status: "ready" as const,
+        files: [],
+        capturedAt: now,
+      });
+      const layerCapture = CheckpointCaptureService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            Layer.mock(CheckpointService.CheckpointServiceV2)({
+              capturesSoFar: () => Effect.succeed(0),
+              repositoryScopes: () => Effect.succeed([]),
+              materializeBaselineCheckpoint: (input) =>
+                Effect.succeed(checkpoint(input.ordinalWithinScope)),
+              capture: () => Effect.succeed(checkpoint(1)),
+            }),
+            Layer.mock(EventSink.EventSinkV2)({
+              commitCommand: (input) =>
+                Effect.forEach(input.events, (event) => projectionStore.apply(event)).pipe(
+                  Effect.as({ committed: true } as never),
+                  Effect.orDie,
+                ),
+            }),
+          ),
+        ),
+      );
+
+      yield* CheckpointCaptureService.CheckpointCaptureServiceV2.pipe(
+        Effect.flatMap((service) =>
+          service.execute({
+            threadId: failedThreadId,
+            runId: failedRunId,
+            scopeId: failedScopeId,
+          }),
+        ),
+        Effect.provide(layerCapture),
+      );
+
+      const projected = yield* projectionStore.getCheckpointCaptureContext(failedThreadId, {
+        runId: failedRunId,
+        scopeId: failedScopeId,
+      });
+      assert.equal(projected.run?.status, "failed");
+      assert.equal(projected.run?.checkpointId, checkpoint(1).id);
+      assert.deepEqual([...projected.preservedCheckpointOrdinals].toSorted(), [0, 1]);
+    }),
+  );
 });
