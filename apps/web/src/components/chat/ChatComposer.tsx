@@ -3270,7 +3270,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     : [];
   const bannerItems: readonly ComposerBannerStackItem[] =
     runtimeModeCeilingDenial === undefined || activePendingProgress
-      ? [...props.bannerItems, ...replyBannerItems]
+      ? // Kept as given when nothing is added, so a keystroke leaves the banners alone.
+        replyBannerItems.length === 0
+        ? props.bannerItems
+        : [...props.bannerItems, ...replyBannerItems]
       : [
           ...props.bannerItems,
           ...replyBannerItems,
