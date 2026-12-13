@@ -5573,9 +5573,21 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       // The first run has a late item at 999. A short run like this must not pull the
       // whole history back in when there are too few prompts to bound the read.
       yield* moveFirstItemToRun("run:bounded-sql-history:999");
+      // Put more than a window of folded work after the short runs. Two windows of raw
+      // rows now contain less than one page of visible history.
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_turn_items (
+          turn_item_id, thread_id, run_id, ordinal, type, status, updated_at, payload_json
+        )
+        SELECT turn_item_id || ':work', thread_id, 'run:bounded-sql-history:1000', ordinal + 1000,
+          type, status, updated_at, json_set(payload_json, '$.id', turn_item_id || ':work',
+            '$.ordinal', ordinal + 1000, '$.runId', 'run:bounded-sql-history:1000')
+        FROM orchestration_v2_projection_turn_items
+        WHERE thread_id = ${threadId} AND ordinal BETWEEN 2 AND 601
+      `;
       for (const [userTurnLimit, discardThrough] of [
         [1, 799],
-        [10, 1_000 - THREAD_HISTORY_TURN_SNAPSHOT_ROW_LIMIT],
+        [10, 999 - THREAD_HISTORY_TURN_SNAPSHOT_ROW_LIMIT],
       ] as const) {
         const turnFoldStatements: Array<readonly [string, ReadonlyArray<unknown>]> = [];
         yield* projectionStore
@@ -5623,6 +5635,8 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           .run(discardThrough);
         assert.isAtMost(fullSteps, candidateSteps() * 1.1);
       }
+      yield* sql`DELETE FROM orchestration_v2_projection_turn_items
+        WHERE thread_id = ${threadId} AND ordinal > 1000`;
       yield* moveFirstItemToRun(sharedRunId);
       yield* sql`
         UPDATE orchestration_v2_projection_turn_items
