@@ -103,6 +103,12 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.botsDelete]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsOpenRoom]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsSend]: AuthOrchestrationOperateScope,
+  // The owner's memory holds what bots saw, mail and calendar included: reading it is as guarded as changing it.
+  [WS_METHODS.botsMemoryList]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsMemoryUpdate]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsMemoryDelete]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsMemoryDeleteAll]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsMemorySetRecording]: AuthOrchestrationOperateScope,
   // Force stop kills agent processes, as Stop on a terminal does.
   [ORCHESTRATION_V2_WS_METHODS.forceStopThread]: AuthOrchestrationOperateScope,
   // A guest link hands thread access to someone outside, like a pairing link.

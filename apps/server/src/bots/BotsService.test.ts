@@ -66,6 +66,7 @@ import * as WorkflowRuntime from "../workflows/WorkflowRuntime.ts";
 import * as Workflows from "../workflows/Workflows.ts";
 import * as WorkflowThreads from "../workflows/WorkflowThreads.ts";
 import * as BotsService from "./BotsService.ts";
+import * as BotMemory from "../fork/botMemory.ts";
 import * as KeeperlessRoomGuard from "./keeperlessRoomGuard.ts";
 
 const PROJECT_A = "/tmp/bots-service-project-a";
@@ -2321,3 +2322,51 @@ describe("BotsService", () => {
       }).pipe(Effect.scoped),
   );
 });
+
+it.effect(
+  "the owner's memory through Bots: listed with the cap and the switch, edited, deleted, all deleted",
+  () =>
+    Effect.gen(function* () {
+      const { fullLayer } = yield* setup();
+      yield* Effect.gen(function* () {
+        const bots = yield* BotsService.BotsService;
+        const { keys } = yield* BotMemory.record([
+          {
+            kind: "seen",
+            bot: "docs",
+            project: PROJECT_A,
+            run: "run-1",
+            sources: ["gmail"],
+            text: "Standup moved to 9:30.",
+          },
+          {
+            kind: "fact",
+            bot: "docs",
+            project: PROJECT_A,
+            run: "run-1",
+            sources: [],
+            text: "Ana runs ops.",
+          },
+        ]);
+        const listed = yield* bots.memoryList({});
+        assert.deepInclude(listed, { total: 2, cap: BotMemory.CAP, recording: true });
+        assert.strictEqual(listed.items.length, 2);
+        const edited = yield* bots.memoryUpdate({ key: keys[0]!, text: "Standup moved to 10." });
+        assert.strictEqual(edited.item.text, "Standup moved to 10.");
+        const secret = yield* Effect.flip(
+          bots.memoryUpdate({ key: keys[0]!, text: "ghp_abcdefghijklmnopqrstuvwxyz0123456789" }),
+        );
+        assert.strictEqual(secret._tag, "BotsRequestError");
+        assert.include(secret.message, "secret");
+        assert.include(yield* bots.memoryDelete({ key: keys[1]! }), { removed: true });
+        assert.deepInclude(yield* bots.memorySetRecording({ enabled: false }), {
+          recording: false,
+        });
+        assert.isFalse((yield* bots.memoryList({})).recording);
+        assert.deepInclude(yield* bots.memoryDeleteAll({ confirm: "delete all memory" }), {
+          items: 1,
+        });
+        assert.strictEqual((yield* bots.memoryList({})).total, 0);
+      }).pipe(Effect.provide(fullLayer));
+    }),
+);

@@ -7,6 +7,16 @@ import {
   type BotSpentDay,
   type BotsDeleteInput,
   type BotsDeleteResult,
+  type BotsMemoryDeleteAllInput,
+  type BotsMemoryDeleteAllResult,
+  type BotsMemoryDeleteInput,
+  type BotsMemoryDeleteResult,
+  type BotsMemoryListInput,
+  type BotsMemoryListResult,
+  type BotsMemorySetRecordingInput,
+  type BotsMemorySetRecordingResult,
+  type BotsMemoryUpdateInput,
+  type BotsMemoryUpdateResult,
   type BotsListInput,
   type BotsListResult,
   type BotsOpenRoomInput,
@@ -60,6 +70,7 @@ import { prefixUpperBound } from "../workflows/WorkflowStore.ts";
 import * as Workflows from "../workflows/Workflows.ts";
 import * as WorkflowThreads from "../workflows/WorkflowThreads.ts";
 import { ClaudeManagedMcpConfig } from "../fork/claudeMcpWall.ts";
+import * as BotMemory from "../fork/botMemory.ts";
 
 const BOTS_PREFIX = "bots/";
 const BOTS_END = prefixUpperBound(BOTS_PREFIX);
@@ -194,6 +205,22 @@ export class BotsService extends Context.Service<
       input: BotsOpenRoomInput,
     ) => Effect.Effect<BotsOpenRoomResult, BotsRequestError>;
     readonly send: (input: BotsSendInput) => Effect.Effect<BotsSendResult, BotsRequestError>;
+    /** The owner's memory (`apps/server/src/fork/botMemory.ts`). */
+    readonly memoryList: (
+      input: BotsMemoryListInput,
+    ) => Effect.Effect<BotsMemoryListResult, BotsRequestError>;
+    readonly memoryUpdate: (
+      input: BotsMemoryUpdateInput,
+    ) => Effect.Effect<BotsMemoryUpdateResult, BotsRequestError>;
+    readonly memoryDelete: (
+      input: BotsMemoryDeleteInput,
+    ) => Effect.Effect<BotsMemoryDeleteResult, BotsRequestError>;
+    readonly memoryDeleteAll: (
+      input: BotsMemoryDeleteAllInput,
+    ) => Effect.Effect<BotsMemoryDeleteAllResult, BotsRequestError>;
+    readonly memorySetRecording: (
+      input: BotsMemorySetRecordingInput,
+    ) => Effect.Effect<BotsMemorySetRecordingResult, BotsRequestError>;
   }
 >()("t3/bots/BotsService") {}
 
@@ -958,12 +985,46 @@ const make = Effect.gen(function* () {
     };
   });
 
+  // The owner's memory, on this server's database: its own refusals said as they are, the rest as unreadable.
+  const inMemory = <A, E>(use: Effect.Effect<A, E, SqlClient.SqlClient>) =>
+    use.pipe(
+      Effect.provideService(SqlClient.SqlClient, sql),
+      Effect.mapError(
+        (error) =>
+          new BotsRequestError({
+            message:
+              (error as { readonly _tag?: unknown })._tag === "BotMemoryError"
+                ? (error as unknown as { readonly message: string }).message
+                : "The owner's memory can't be read or changed on this server right now.",
+          }),
+      ),
+    );
   return BotsService.of({
     list,
     set,
     delete: remove,
     openRoom,
     send,
+    memoryList: Effect.fn("BotsService.memoryList")(function* (input) {
+      return yield* inMemory(
+        Effect.gen(function* () {
+          return { ...(yield* BotMemory.list(input)), recording: yield* BotMemory.recording };
+        }),
+      );
+    }),
+    memoryUpdate: Effect.fn("BotsService.memoryUpdate")(function* (input) {
+      return yield* inMemory(BotMemory.update(input.key, input.text));
+    }),
+    memoryDelete: Effect.fn("BotsService.memoryDelete")(function* (input) {
+      return yield* inMemory(BotMemory.remove(input.key));
+    }),
+    memoryDeleteAll: Effect.fn("BotsService.memoryDeleteAll")(function* () {
+      return yield* inMemory(BotMemory.removeAll());
+    }),
+    memorySetRecording: Effect.fn("BotsService.memorySetRecording")(function* (input) {
+      yield* inMemory(BotMemory.setRecording(input.enabled));
+      return { recording: input.enabled };
+    }),
   });
 });
 
@@ -981,4 +1042,9 @@ export const disabled = BotsService.of({
   delete: refuseUnavailable,
   openRoom: refuseUnavailable,
   send: refuseUnavailable,
+  memoryList: refuseUnavailable,
+  memoryUpdate: refuseUnavailable,
+  memoryDelete: refuseUnavailable,
+  memoryDeleteAll: refuseUnavailable,
+  memorySetRecording: refuseUnavailable,
 });

@@ -3191,6 +3191,12 @@ export const layerWsRpc = (
         [WS_METHODS.botsDelete]: (input) => bots.delete(input),
         [WS_METHODS.botsOpenRoom]: (input) => bots.openRoom(input),
         [WS_METHODS.botsSend]: (input) => bots.send(input),
+        // Fork: the owner's memory (apps/server/src/fork/botMemory.ts).
+        [WS_METHODS.botsMemoryList]: (input) => bots.memoryList(input),
+        [WS_METHODS.botsMemoryUpdate]: (input) => bots.memoryUpdate(input),
+        [WS_METHODS.botsMemoryDelete]: (input) => bots.memoryDelete(input),
+        [WS_METHODS.botsMemoryDeleteAll]: (input) => bots.memoryDeleteAll(input),
+        [WS_METHODS.botsMemorySetRecording]: (input) => bots.memorySetRecording(input),
         [WS_METHODS.scheduledTasksSubscribe]: (_input) =>
           scheduledTasks.subscribeList().pipe(Stream.map(withVisibleWebhookUrls)),
         [WS_METHODS.scheduledTasksUpsert]: (input) => scheduledTasks.upsert(input),

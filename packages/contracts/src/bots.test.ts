@@ -4,6 +4,11 @@ import * as Schema from "effect/Schema";
 
 import {
   BotRecord,
+  BotsMemoryDeleteAllInput,
+  BotsMemoryDeleteInput,
+  BotsMemoryListInput,
+  BotsMemorySetRecordingInput,
+  BotsMemoryUpdateInput,
   BotsDeleteInput,
   BotsListInput,
   BotsOpenRoomInput,
@@ -258,6 +263,44 @@ describe("Bots RPC contracts", () => {
         }),
       ),
     ).toBe(true);
+  });
+
+  it("registers the owner's memory RPCs, all at operate scope, as memory holds mail and calendar", () => {
+    const memory = [
+      WS_METHODS.botsMemoryList,
+      WS_METHODS.botsMemoryUpdate,
+      WS_METHODS.botsMemoryDelete,
+      WS_METHODS.botsMemoryDeleteAll,
+      WS_METHODS.botsMemorySetRecording,
+    ];
+    expect(memory).toEqual([
+      "bots.memory.list",
+      "bots.memory.update",
+      "bots.memory.delete",
+      "bots.memory.deleteAll",
+      "bots.memory.setRecording",
+    ]);
+    for (const method of memory) {
+      expect(WsRpcGroup.requests.has(method), method).toBe(true);
+      expect(clientRpcRequiredScopes(method, {}), method).toEqual([AuthOrchestrationOperateScope]);
+    }
+  });
+
+  it("decodes the memory RPCs' inputs: an edit with text, a delete-all only when confirmed", () => {
+    const ok = (schema: Schema.Decoder<unknown>, input: unknown) =>
+      Exit.isSuccess(Schema.decodeUnknownExit(schema)(input));
+    expect(ok(BotsMemoryListInput, {})).toBe(true);
+    expect(ok(BotsMemoryListInput, { bot: "docs", text: "standup", limit: 20 })).toBe(true);
+    expect(ok(BotsMemoryListInput, { limit: 0 })).toBe(false);
+    expect(ok(BotsMemoryUpdateInput, { key: "memory/items/x", text: "Standup at 9:30." })).toBe(
+      true,
+    );
+    expect(ok(BotsMemoryUpdateInput, { key: "memory/items/x", text: "" })).toBe(false);
+    expect(ok(BotsMemoryDeleteInput, { key: "memory/items/x" })).toBe(true);
+    expect(ok(BotsMemoryDeleteAllInput, {})).toBe(false);
+    expect(ok(BotsMemoryDeleteAllInput, { confirm: "yes" })).toBe(false);
+    expect(ok(BotsMemoryDeleteAllInput, { confirm: "delete all memory" })).toBe(true);
+    expect(ok(BotsMemorySetRecordingInput, { enabled: false })).toBe(true);
   });
 
   it("registers all five bots RPCs in WsRpcGroup and guards write methods", () => {

@@ -279,6 +279,84 @@ export const BotsSendResult = Schema.Struct({
 });
 export type BotsSendResult = typeof BotsSendResult.Type;
 
+/** An item of the owner's memory: what a bot saw (`seen`), a task (`task`), or a line it kept (`fact`). */
+export const BotMemoryItem = Schema.Struct({
+  key: Schema.String,
+  kind: Schema.Literals(["task", "seen", "fact"]),
+  bot: Schema.String,
+  project: Schema.String,
+  run: Schema.String,
+  at: Schema.String,
+  /** The MCP servers it came from. */
+  sources: Schema.Array(Schema.String),
+  text: Schema.String,
+  /** A secret was taken out of it. */
+  redacted: Schema.Boolean,
+});
+export type BotMemoryItem = typeof BotMemoryItem.Type;
+
+export const BotsMemoryListInput = Schema.Struct({
+  bot: Schema.optional(BotName),
+  project: Schema.optional(BotProjectPath),
+  text: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(200))),
+  /** The last key of the page before. */
+  before: Schema.optional(TrimmedNonEmptyString),
+  limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 200 }))),
+});
+export type BotsMemoryListInput = typeof BotsMemoryListInput.Type;
+
+export const BotsMemoryListResult = Schema.Struct({
+  items: Schema.Array(BotMemoryItem),
+  next: Schema.NullOr(Schema.String),
+  /** How many items there are, and how many are kept before the oldest go. */
+  total: Schema.Number,
+  cap: Schema.Number,
+  recording: Schema.Boolean,
+});
+export type BotsMemoryListResult = typeof BotsMemoryListResult.Type;
+
+export const BotsMemoryUpdateInput = Schema.Struct({
+  key: TrimmedNonEmptyString,
+  text: Schema.String.check(Schema.isNonEmpty()).check(Schema.isMaxLength(4000)),
+});
+export type BotsMemoryUpdateInput = typeof BotsMemoryUpdateInput.Type;
+
+export const BotsMemoryUpdateResult = Schema.Struct({
+  item: BotMemoryItem,
+  /** False when a reader still held the database's log, so the old text waits there for the next checkpoint. */
+  walCleared: Schema.Boolean,
+});
+export type BotsMemoryUpdateResult = typeof BotsMemoryUpdateResult.Type;
+
+export const BotsMemoryDeleteInput = Schema.Struct({ key: TrimmedNonEmptyString });
+export type BotsMemoryDeleteInput = typeof BotsMemoryDeleteInput.Type;
+
+export const BotsMemoryDeleteResult = Schema.Struct({
+  removed: Schema.Boolean,
+  walCleared: Schema.Boolean,
+});
+export type BotsMemoryDeleteResult = typeof BotsMemoryDeleteResult.Type;
+
+/** Deleting all of it is said in words, so it's never one stray call. */
+export const BotsMemoryDeleteAllInput = Schema.Struct({
+  confirm: Schema.Literal("delete all memory"),
+});
+export type BotsMemoryDeleteAllInput = typeof BotsMemoryDeleteAllInput.Type;
+
+export const BotsMemoryDeleteAllResult = Schema.Struct({
+  items: Schema.Number,
+  /** Bots whose own lines (`bots/<name>/memory`) went too. */
+  botMemories: Schema.Number,
+  walCleared: Schema.Boolean,
+});
+export type BotsMemoryDeleteAllResult = typeof BotsMemoryDeleteAllResult.Type;
+
+export const BotsMemorySetRecordingInput = Schema.Struct({ enabled: Schema.Boolean });
+export type BotsMemorySetRecordingInput = typeof BotsMemorySetRecordingInput.Type;
+
+export const BotsMemorySetRecordingResult = Schema.Struct({ recording: Schema.Boolean });
+export type BotsMemorySetRecordingResult = typeof BotsMemorySetRecordingResult.Type;
+
 export class BotsRequestError extends Schema.TaggedError<BotsRequestError>()("BotsRequestError", {
   message: Schema.String,
   /** The bot changed since the edit was opened: the client reloads it rather than retry the same draft. */

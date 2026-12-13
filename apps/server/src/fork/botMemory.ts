@@ -146,12 +146,12 @@ const itemOf = (row: { readonly key: string; readonly value_json: string }): Ite
 
 /** Items newest first, filtered by bot, project or a word in their text; with how many there are and the cap. */
 export const list = Effect.fn("botMemory.list")(function* (query: {
-  readonly bot?: string;
-  readonly project?: string;
-  readonly text?: string;
+  readonly bot?: string | undefined;
+  readonly project?: string | undefined;
+  readonly text?: string | undefined;
   /** The last key of the page before. */
-  readonly before?: string;
-  readonly limit?: number;
+  readonly before?: string | undefined;
+  readonly limit?: number | undefined;
 }) {
   const sql = yield* SqlClient.SqlClient;
   const limit = Math.min(Math.max(query.limit ?? 50, 1), 200);

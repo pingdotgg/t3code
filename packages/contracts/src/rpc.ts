@@ -455,6 +455,16 @@ import {
 import {
   BotsDeleteInput,
   BotsDeleteResult,
+  BotsMemoryDeleteAllInput,
+  BotsMemoryDeleteAllResult,
+  BotsMemoryDeleteInput,
+  BotsMemoryDeleteResult,
+  BotsMemoryListInput,
+  BotsMemoryListResult,
+  BotsMemorySetRecordingInput,
+  BotsMemorySetRecordingResult,
+  BotsMemoryUpdateInput,
+  BotsMemoryUpdateResult,
   BotsListInput,
   BotsListResult,
   BotsOpenRoomInput,
@@ -715,6 +725,11 @@ export const WS_METHODS = {
   botsDelete: "bots.delete",
   botsOpenRoom: "bots.openRoom",
   botsSend: "bots.send",
+  botsMemoryList: "bots.memory.list",
+  botsMemoryUpdate: "bots.memory.update",
+  botsMemoryDelete: "bots.memory.delete",
+  botsMemoryDeleteAll: "bots.memory.deleteAll",
+  botsMemorySetRecording: "bots.memory.setRecording",
 
   scheduledTasksSubscribe: "scheduledTasks.subscribe",
   scheduledTasksUpsert: "scheduledTasks.upsert",
@@ -2651,6 +2666,36 @@ const WsBotsSetRpc = Rpc.make(WS_METHODS.botsSet, {
   error: Schema.Union([BotsRequestError, EnvironmentAuthorizationError]),
 });
 
+const WsBotsMemoryListRpc = Rpc.make(WS_METHODS.botsMemoryList, {
+  payload: BotsMemoryListInput,
+  success: BotsMemoryListResult,
+  error: Schema.Union([BotsRequestError, EnvironmentAuthorizationError]),
+});
+
+const WsBotsMemoryUpdateRpc = Rpc.make(WS_METHODS.botsMemoryUpdate, {
+  payload: BotsMemoryUpdateInput,
+  success: BotsMemoryUpdateResult,
+  error: Schema.Union([BotsRequestError, EnvironmentAuthorizationError]),
+});
+
+const WsBotsMemoryDeleteRpc = Rpc.make(WS_METHODS.botsMemoryDelete, {
+  payload: BotsMemoryDeleteInput,
+  success: BotsMemoryDeleteResult,
+  error: Schema.Union([BotsRequestError, EnvironmentAuthorizationError]),
+});
+
+const WsBotsMemoryDeleteAllRpc = Rpc.make(WS_METHODS.botsMemoryDeleteAll, {
+  payload: BotsMemoryDeleteAllInput,
+  success: BotsMemoryDeleteAllResult,
+  error: Schema.Union([BotsRequestError, EnvironmentAuthorizationError]),
+});
+
+const WsBotsMemorySetRecordingRpc = Rpc.make(WS_METHODS.botsMemorySetRecording, {
+  payload: BotsMemorySetRecordingInput,
+  success: BotsMemorySetRecordingResult,
+  error: Schema.Union([BotsRequestError, EnvironmentAuthorizationError]),
+});
+
 const WsBotsDeleteRpc = Rpc.make(WS_METHODS.botsDelete, {
   payload: BotsDeleteInput,
   success: BotsDeleteResult,
@@ -2868,6 +2913,11 @@ export const WsRpcGroup = RpcGroup.make(
   WsBotsDeleteRpc,
   WsBotsOpenRoomRpc,
   WsBotsSendRpc,
+  WsBotsMemoryListRpc,
+  WsBotsMemoryUpdateRpc,
+  WsBotsMemoryDeleteRpc,
+  WsBotsMemoryDeleteAllRpc,
+  WsBotsMemorySetRecordingRpc,
   WsScheduledTasksSubscribeRpc,
   WsScheduledTasksUpsertRpc,
   WsScheduledTasksSetEnabledRpc,
