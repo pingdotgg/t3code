@@ -36,6 +36,7 @@ import {
 import {
   Animated as NativeAnimated,
   type ColorValue,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -918,6 +919,9 @@ function CommandCodeText({
   return <HighlightedCodeText code={code} lines={lines} />;
 }
 
+// Android can spend seconds laying out thousands of nested Text spans.
+const MAX_ANDROID_HIGHLIGHT_TOKENS = 256;
+
 function HighlightedCodeText({
   code,
   lines,
@@ -925,7 +929,11 @@ function HighlightedCodeText({
   readonly code: string;
   readonly lines: HighlightedLines | null;
 }) {
-  const highlighted = (lines ? withTokenStarts(lines) : undefined)?.flatMap((line, lineIndex) => {
+  const styled =
+    lines &&
+    (Platform.OS !== "android" ||
+      lines.reduce((count, line) => count + line.length, 0) <= MAX_ANDROID_HIGHLIGHT_TOKENS);
+  const highlighted = (styled ? withTokenStarts(lines) : undefined)?.flatMap((line, lineIndex) => {
     const separator = lineIndex > 0 ? "\n" : "";
     return [
       separator,
