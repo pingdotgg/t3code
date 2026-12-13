@@ -35,9 +35,13 @@ import {
   hasEnvironmentVoiceCapture,
 } from "../voice-input/voiceDestination";
 import { EnvironmentVoiceStatus, LocalModelChoice, VoiceStatusRow } from "./VoiceModelSection";
-import { CloudVoiceChoice, CloudVoiceSheet, CloudVoiceStatus } from "./CloudVoiceSection";
+import { CloudVoiceChoice, CloudVoiceSheet } from "./CloudVoiceSection";
 import type { VoiceGrant } from "../voice-input/voiceGrantStorage";
-import type { EnvironmentId } from "@t3tools/contracts";
+import {
+  CLOUD_SPEECH_LABELS,
+  type EnvironmentId,
+  type VoiceTranscriptionDestination,
+} from "@t3tools/contracts";
 import { ThreadSwipeable } from "../home/thread-swipe-actions";
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
 import { SettingsDragHandle } from "./components/SettingsDragHandle";
@@ -230,6 +234,30 @@ function useGrantEnvironment() {
       )
     : undefined;
   return { grant, environments, isReady, grantEnvironment };
+}
+
+/** The status line for a cloud destination: which provider transcribes, and through what. */
+function CloudVoiceStatus({
+  environment,
+  active,
+}: {
+  environment: EnvironmentPresentation;
+  active: Extract<VoiceTranscriptionDestination, { kind: "cloud" }>;
+}) {
+  const t = useUiTranslation();
+  const usable = useAtomValue(cloudVoiceConnectionAtom(environment.environmentId)) !== null;
+  return (
+    <VoiceStatusRow
+      label={`${CLOUD_SPEECH_LABELS[active.provider]}${active.provider === "openrouter" ? ` · ${active.model}` : ""}`}
+      description={
+        usable
+          ? t("Audio is sent through {environment} using its API key.", {
+              environment: environment.label,
+            })
+          : t("Not connected")
+      }
+    />
+  );
 }
 
 export function SettingsVoiceRouteScreen() {

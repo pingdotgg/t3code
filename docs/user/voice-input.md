@@ -25,7 +25,7 @@ The **Model** line downloads the selected model. To pick another, open **Advance
 
 ## Dictate and shortcuts
 
-- Press the microphone button or `mod+shift+d` to start (`Esc` discards). While you record, a live level waveform appears in place of the microphone button; press **Stop** or the shortcut again to put the transcript in your draft without sending.
+- Press the microphone button or `mod+shift+d` to start (`Esc` discards). While you record, the microphone button becomes **Stop** and a live level waveform appears in the composer (or in a floating pill above it when your draft already has text); press **Stop** or the shortcut again to put the transcript in your draft without sending.
 - Configure tap vs. hold behavior in **Settings → Voice → Advanced → Dictation shortcut** (**Auto**, **Hold**, or **Toggle**), or remap the chord in [Keybindings](./keybindings.md).
 - Pressing **Send** (or Save/Comment/Submit) while recording finishes transcription and submits automatically.
 

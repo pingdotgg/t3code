@@ -7,9 +7,10 @@ import type {
   ScopedThreadRef,
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
+import { useMessages } from "gt-react";
 import { useEffect, useRef } from "react";
 
-import { resolveSpeechPresentation } from "~/components/chat/ComposerSpeechButton.logic";
+import { resolveSpeechPresentation } from "~/components/chat/ComposerSpeechButton";
 import { useUiTranslation } from "~/hooks/useUiTranslation";
 import { VoiceInputSetup } from "~/components/chat/VoiceInputSetup";
 import { toastManager } from "~/components/ui/toast";
@@ -37,6 +38,7 @@ export function PreviewAnnotationSpeech({
 }) {
   const navigate = useNavigate();
   const t = useUiTranslation();
+  const resolveMessage = useMessages();
   const thread = useThreadShell(threadRef);
   const draftThread = useComposerDraftStore((store) => store.getDraftThreadByRef(threadRef));
   const projectId = thread?.projectId ?? draftThread?.projectId ?? null;
@@ -96,7 +98,7 @@ export function PreviewAnnotationSpeech({
     available,
     phase: state.phase,
     errorAction: state.errorAction,
-    status: resolveSpeechPresentation(state, null, t).status,
+    status: resolveSpeechPresentation(state, null, resolveMessage).status,
     preview: preview ? preview.committed + preview.tentative : null,
     level,
     shortcutLabel,

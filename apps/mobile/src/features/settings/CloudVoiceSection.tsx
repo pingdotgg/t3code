@@ -86,30 +86,6 @@ export function CloudVoiceChoice({
   );
 }
 
-/** The status line for a cloud destination: which provider transcribes, and through what. */
-export function CloudVoiceStatus({ environment, active }: Props & { active: CloudDestination }) {
-  const t = useUiTranslation();
-  const usable = useAtomValue(cloudVoiceConnectionAtom(environment.environmentId)) !== null;
-  return (
-    <View accessible className="bg-grouped-card">
-      <View className="min-h-18 flex-row items-center gap-3 px-4 py-3">
-        <View className="min-w-0 flex-1 gap-1">
-          <Text textRole="body" className="text-foreground">
-            {`${CLOUD_SPEECH_LABELS[active.provider]}${active.provider === "openrouter" ? ` · ${active.model}` : ""}`}
-          </Text>
-          <Text textRole="footnote" className="text-foreground-muted">
-            {usable
-              ? t("Audio is sent through {environment} using its API key.", {
-                  environment: environment.label,
-                })
-              : t("Not connected")}
-          </Text>
-        </View>
-      </View>
-    </View>
-  );
-}
-
 const MODEL_ROWS = 8;
 
 function ModelPicker({
