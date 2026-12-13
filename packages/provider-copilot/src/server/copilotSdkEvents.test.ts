@@ -16,8 +16,6 @@ import {
   copilotSdkMcpAppDocument,
   copilotSdkMcpServers,
   copilotSdkProposedPlan,
-  copilotSkillMentionCommand,
-  copilotSkillSessionRoots,
   copilotSlashCommand,
   makeCopilotSdkEventTranslator,
 } from "./copilotSdkEvents.ts";
@@ -391,87 +389,4 @@ it("clears MCP tool identity on abort and ignores prototype-key tool names", () 
       content: [{ type: "content", content: { type: "text", text: "late" } }],
     },
   ]);
-});
-
-it("parses colon-namespaced slash commands and $skill mentions after T3 instructions", () => {
-  const skills = [{ name: "grill-me" }, { name: "winui:winui-code-review" }];
-  assert.deepEqual(copilotSlashCommand("/winui:winui-code-review MainPage.xaml"), {
-    name: "winui:winui-code-review",
-    input: "MainPage.xaml",
-  });
-  assert.deepEqual(
-    copilotSkillMentionCommand(
-      "<t3_code_instructions>\nrules\n</t3_code_instructions>\n\n<user_request>\n$grill-me about my plan\n</user_request>\n\n<runtime_info>env</runtime_info>",
-      skills,
-    ),
-    { kind: "leading", name: "grill-me", input: "about my plan" },
-  );
-  assert.deepEqual(
-    copilotSkillMentionCommand(
-      "$grill-me about my plan\n\n<runtime_info>env</runtime_info>",
-      skills,
-    ),
-    { kind: "leading", name: "grill-me", input: "about my plan" },
-  );
-  assert.deepEqual(copilotSkillMentionCommand("$grill-me repeat $grill-me", skills), {
-    kind: "leading",
-    name: "grill-me",
-    input: "repeat $grill-me",
-  });
-  assert.deepEqual(copilotSkillMentionCommand("€winui:winui-code-review", skills), {
-    kind: "leading",
-    name: "winui:winui-code-review",
-    input: undefined,
-  });
-  assert.deepEqual(
-    copilotSkillMentionCommand(
-      "Review with $winui:winui-code-review and $grill-me for $100",
-      skills,
-    ),
-    { kind: "inline", names: ["winui:winui-code-review", "grill-me"] },
-  );
-  assert.isUndefined(copilotSkillMentionCommand("Costs $100 for $unknown", skills));
-});
-
-it("extracts explicit skill and plugin roots without builtins", () => {
-  assert.deepEqual(
-    copilotSkillSessionRoots([
-      {
-        name: "review",
-        description: "",
-        source: "project",
-        userInvocable: true,
-        enabled: true,
-        path: "/repo/.agents/skills/review/SKILL.md",
-      },
-      {
-        name: "grill-me",
-        description: "",
-        source: "personal-copilot",
-        userInvocable: true,
-        enabled: true,
-        path: "C:\\Users\\dev\\.copilot\\skills\\grill-me\\SKILL.md",
-      },
-      {
-        name: "winui-code-review",
-        commandName: "winui:winui-code-review",
-        description: "",
-        source: "plugin",
-        userInvocable: true,
-        enabled: true,
-        path: "C:\\Users\\dev\\.copilot\\installed-plugins\\_direct\\winui\\skills\\winui-code-review\\SKILL.md",
-      },
-      {
-        name: "pr-stack",
-        description: "",
-        source: "builtin",
-        userInvocable: true,
-        enabled: true,
-      },
-    ]),
-    {
-      skillDirectories: ["/repo/.agents/skills", "C:\\Users\\dev\\.copilot\\skills"],
-      pluginDirectories: ["C:\\Users\\dev\\.copilot\\installed-plugins\\_direct\\winui"],
-    },
-  );
 });

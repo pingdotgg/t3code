@@ -4,7 +4,6 @@ import {
   type ServerProvider,
   type ServerProviderAuth,
   type ServerProviderModel,
-  type ServerProviderSkill,
   type ServerProviderSlashCommand,
   type ServerProviderUsageLimits,
   type ServerProviderUsageWindow,
@@ -60,7 +59,6 @@ import {
   type CopilotSdkCommand,
   type CopilotSdkModelCatalog,
   type CopilotSdkQuotaResult,
-  type CopilotSdkSkill,
 } from "./copilotSdkClient.ts";
 import {
   copilotContextTiers,
@@ -212,7 +210,7 @@ export function gitHubCopilotSlashCommands(
   return [
     COMPACT_SLASH_COMMAND,
     ...commands
-      .filter((command) => command.kind !== "skill" && command.name !== COMPACT_SLASH_COMMAND.name)
+      .filter((command) => command.name !== COMPACT_SLASH_COMMAND.name)
       .map((command) => ({
         name: command.name,
         description: command.description,
@@ -221,54 +219,12 @@ export function gitHubCopilotSlashCommands(
   ];
 }
 
-function copilotSkillScope(source: string): string | undefined {
-  switch (source) {
-    case "project":
-    case "inherited":
-      return "project";
-    case "personal-copilot":
-    case "personal-agents":
-      return "personal";
-    case "builtin":
-      return "system";
-    default: {
-      const trimmed = source.trim();
-      return trimmed.length > 0 ? trimmed : undefined;
-    }
-  }
-}
-
-export function gitHubCopilotSkills(
-  skills: ReadonlyArray<CopilotSdkSkill>,
-): ReadonlyArray<ServerProviderSkill> {
-  const seen = new Set<string>();
-  const resolved: Array<ServerProviderSkill> = [];
-  for (const skill of skills) {
-    const name = (skill.commandName ?? skill.name).trim();
-    if (name.length === 0 || seen.has(name)) continue;
-    seen.add(name);
-    const description = skill.description.trim();
-    const scope = copilotSkillScope(skill.source);
-    const path = skill.path?.trim() || `copilot:${name}`;
-    resolved.push({
-      name,
-      ...(description.length > 0 ? { description } : {}),
-      path,
-      ...(scope !== undefined ? { scope } : {}),
-      enabled: skill.enabled,
-      userInvocable: skill.userInvocable,
-    });
-  }
-  return resolved;
-}
-
 const snapshot = (
   settings: GitHubCopilotSettings,
   checkedAt: string,
   probe: ProviderProbeResult,
   listed: ReadonlyArray<ServerProviderModel> = BUILT_IN_MODELS,
   slashCommands: ReadonlyArray<ServerProviderSlashCommand> = [COMPACT_SLASH_COMMAND],
-  skills?: ReadonlyArray<ServerProviderSkill>,
 ) =>
   buildServerProvider({
     driver: DRIVER_KIND,
@@ -277,7 +233,6 @@ const snapshot = (
     checkedAt,
     models: providerModelsFromSettings(listed, settings.customModels, EMPTY_CAPABILITIES),
     slashCommands,
-    ...(skills === undefined ? {} : { skills }),
     probe,
   });
 
@@ -351,28 +306,15 @@ export const readGitHubCopilotAccount = (client: CopilotSdkClient) =>
         auth,
         models: { models: [] } as CopilotSdkModelCatalog,
         commands: [],
-        skills: [] as ReadonlyArray<CopilotSdkSkill>,
         quota: undefined,
       };
     }
-    const [models, commands, skills, quota] = await Promise.all([
+    const [models, commands, quota] = await Promise.all([
       sdk.listModels(),
       sdk.serverCommands(),
-      sdk
-        .discoverSkills()
-        .then((listed) =>
-          listed.filter((skill) => skill.source !== "project" && skill.source !== "inherited"),
-        )
-        .catch(() => [] as ReadonlyArray<CopilotSdkSkill>),
       sdk.getQuota().catch(() => undefined),
     ]);
-    return { auth, models, commands, skills, quota };
-  });
-
-export const readGitHubCopilotSkills = (client: CopilotSdkClient, cwd: string) =>
-  withCopilotSdkProbe(client, async (sdk) => {
-    await sdk.start();
-    return sdk.discoverSkills([cwd]);
+    return { auth, models, commands, quota };
   });
 
 export const readGitHubCopilotQuota = (client: CopilotSdkClient) =>
@@ -488,7 +430,7 @@ export const checkGitHubCopilotProviderStatus = Effect.fn("checkGitHubCopilotPro
             : "Could not read your GitHub Copilot account from the CLI."),
       });
     }
-    const { auth, models, commands, skills, quota } = account.success.value;
+    const { auth, models, commands, quota } = account.success.value;
     if (!auth.isAuthenticated) {
       return snapshot(settings, checkedAt, {
         installed: true,
@@ -515,33 +457,9 @@ export const checkGitHubCopilotProviderStatus = Effect.fn("checkGitHubCopilotPro
       },
       listed.length === 0 ? BUILT_IN_MODELS : listed,
       gitHubCopilotSlashCommands(commands),
-      gitHubCopilotSkills(skills),
     );
   },
 );
-
-export const probeGitHubCopilotSkills = Effect.fn("probeGitHubCopilotSkills")(function* (
-  settings: GitHubCopilotSettings,
-  cwd: string,
-  environment: NodeJS.ProcessEnv,
-  makeClient: typeof makeCopilotSdkClient = makeCopilotSdkClient,
-): Effect.fn.Return<
-  ReadonlyArray<ServerProviderSkill>,
-  GitHubCopilotProbeError,
-  FileSystem.FileSystem | Path.Path
-> {
-  const launch = yield* resolveCopilotLaunch(settings, environment);
-  const discovered = yield* readGitHubCopilotSkills(
-    makeClient({ command: launch, args: [], env: environment }),
-    cwd,
-  );
-  if (Option.isNone(discovered)) {
-    return yield* new GitHubCopilotProbeError({
-      cause: new Error(`Timed out discovering GitHub Copilot skills for '${cwd}'.`),
-    });
-  }
-  return gitHubCopilotSkills(discovered.value);
-});
 
 export const checkGitHubCopilotUsageLimits = Effect.fn("checkGitHubCopilotUsageLimits")(function* (
   settings: GitHubCopilotSettings,

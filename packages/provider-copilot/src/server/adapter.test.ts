@@ -167,7 +167,6 @@ function makeFakeSdkClient() {
     authStatus: async () => ({ isAuthenticated: true }),
     getQuota: async () => ({ quotaSnapshots: {} }),
     serverCommands: async () => [],
-    discoverSkills: async () => [],
     listModels: async () => ({ models: [{ id: "model-a", name: "Model A" } as Model] }),
     createSession: async (config) => {
       sessionConfig = config;

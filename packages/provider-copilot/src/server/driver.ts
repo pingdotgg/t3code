@@ -36,7 +36,6 @@ import {
   checkGitHubCopilotProviderStatus,
   checkGitHubCopilotUsageLimits,
   enrichGitHubCopilotSnapshot,
-  probeGitHubCopilotSkills,
 } from "./status.ts";
 import { makeGitHubCopilotTextGeneration } from "./textGeneration.ts";
 import { gitHubCopilotUsageReader } from "./usage.ts";
@@ -194,30 +193,6 @@ export const GitHubCopilotDriver: ProviderDriver<
       accentColor,
       enabled,
       snapshot,
-      snapshotForCwd: (cwd) =>
-        !effectiveConfig.enabled
-          ? snapshot.getSnapshot
-          : snapshot.getSnapshot.pipe(
-              Effect.filterOrElse(
-                (machineSnapshot) =>
-                  !machineSnapshot.installed || machineSnapshot.auth.status !== "authenticated",
-                (machineSnapshot) =>
-                  probeGitHubCopilotSkills(effectiveConfig, cwd, processEnv).pipe(
-                    Effect.provideService(FileSystem.FileSystem, fileSystem),
-                    Effect.provideService(Path.Path, path),
-                    Effect.map((skills) => ({ ...machineSnapshot, skills })),
-                  ),
-              ),
-              Effect.mapError(
-                (cause) =>
-                  new ProviderDriverError({
-                    driver: DRIVER_KIND,
-                    instanceId,
-                    detail: `Failed to discover GitHub Copilot skills for '${cwd}'`,
-                    cause,
-                  }),
-              ),
-            ),
       orchestrationAdapter,
       textGeneration: makeGitHubCopilotTextGeneration({
         settings: effectiveConfig,

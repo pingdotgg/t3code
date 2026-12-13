@@ -24,7 +24,6 @@ import {
   type CopilotSdkCommandResult,
   type CopilotSdkModelCatalog,
   type CopilotSdkSession,
-  type CopilotSdkSkill,
   type SdkMode,
 } from "./copilotSdkClient.ts";
 import { copilotSdkCarriesSystemInstructions, copilotSdkForkFromTurn } from "./copilotSdkEvents.ts";
@@ -50,14 +49,7 @@ function makeFakes() {
   let compactSucceeds = true;
   let history: ReadonlyArray<SessionEvent> = [];
   let sessionConfig: Parameters<CopilotSdkClient["createSession"]>[0] | undefined;
-  let discoveredSkills: ReadonlyArray<CopilotSdkSkill> = [];
-  let onReloadSkills: (() => void) | undefined;
   let commandResult: CopilotSdkCommandResult = { kind: "text", text: "Session Usage" };
-  let sessionCommands: ReadonlyArray<{
-    readonly name: string;
-    readonly description: string;
-    readonly kind?: string;
-  }> = [{ name: "usage", description: "Show usage", kind: "builtin" }];
   let models: ReadonlyArray<Model> = [];
   let auto: CopilotSdkModelCatalog["auto"];
   let currentModelId = "model-a";
@@ -133,11 +125,7 @@ function makeFakes() {
       calls.push("compact");
       return { success: compactSucceeds };
     },
-    commands: async () => sessionCommands,
-    reloadSkills: async () => {
-      calls.push("reloadSkills");
-      onReloadSkills?.();
-    },
+    commands: async () => [{ name: "usage", description: "Show usage" }],
     invokeCommand: async (name, input) => {
       calls.push(`invoke:${name}:${input ?? ""}`);
       return commandResult;
@@ -162,7 +150,6 @@ function makeFakes() {
     authStatus: async () => ({ isAuthenticated: true }),
     getQuota: async () => ({ quotaSnapshots: {} }),
     serverCommands: async () => [],
-    discoverSkills: async () => discoveredSkills,
     listModels: async () => {
       listModelsCalls += 1;
       return { models: [...models], ...(auto === undefined ? {} : { auto }) };
@@ -227,15 +214,6 @@ function makeFakes() {
     },
     setCommandResult: (result: CopilotSdkCommandResult) => {
       commandResult = result;
-    },
-    setDiscoveredSkills: (next: ReadonlyArray<CopilotSdkSkill>) => {
-      discoveredSkills = next;
-    },
-    onReloadSkills: (handler: () => void) => {
-      onReloadSkills = handler;
-    },
-    setCommands: (next: typeof sessionCommands) => {
-      sessionCommands = next;
     },
     setModels: (
       next: ReadonlyArray<Model>,
@@ -855,170 +833,6 @@ it.effect("refuses to fork from a turn its session does not have", () =>
     assert.include(failure.message, "gone");
     assert.deepEqual(fakes.calls, ["sessionHistory:source"]);
   }).pipe(Effect.scoped),
-);
-
-it.effect(
-  "loads explicit skill/plugin roots, hides skill commands from slash updates, and invokes $skill mentions",
-  () =>
-    Effect.gen(function* () {
-      const fakes = makeFakes();
-      fakes.setDiscoveredSkills([
-        {
-          name: "grill-me",
-          description: "Grill me",
-          source: "personal-copilot",
-          userInvocable: true,
-          enabled: true,
-          path: "/home/.copilot/skills/grill-me/SKILL.md",
-        },
-        {
-          name: "winui-code-review",
-          commandName: "winui:winui-code-review",
-          description: "Review WinUI",
-          source: "plugin",
-          userInvocable: true,
-          enabled: true,
-          path: "/home/.copilot/plugins/winui/skills/winui-code-review/SKILL.md",
-        },
-      ]);
-      fakes.setCommands([
-        { name: "usage", description: "Show usage", kind: "builtin" },
-        { name: "winui:winui-code-review", description: "Review WinUI", kind: "skill" },
-      ]);
-      fakes.setCommandResult({
-        kind: "agent-prompt",
-        prompt: '<skill-context name="winui-code-review">check xaml</skill-context>',
-        displayPrompt: "/winui:winui-code-review",
-      });
-      const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
-      const availableCommands: Array<ReadonlyArray<string>> = [];
-      yield* runtime.handleSessionUpdate((notification) =>
-        Effect.sync(() => {
-          if (notification.update.sessionUpdate === "available_commands_update") {
-            availableCommands.push(
-              notification.update.availableCommands.map((command) => command.name),
-            );
-          }
-        }),
-      );
-      yield* runtime.start();
-      assert.deepEqual(fakes.sessionConfig().skills, {
-        enabled: true,
-        directories: ["/home/.copilot/skills"],
-      });
-      assert.deepEqual(fakes.sessionConfig().plugins, {
-        directories: ["/home/.copilot/plugins/winui"],
-      });
-      assert.deepEqual(availableCommands, [["usage"]]);
-
-      const leading = yield* runtime
-        .prompt({
-          prompt: [
-            {
-              type: "text",
-              text: "<t3_code_instructions>\nrules\n</t3_code_instructions>\n\n<user_request>\n$winui:winui-code-review MainPage.xaml\n</user_request>\n\n<runtime_info>env</runtime_info>",
-            },
-          ],
-        })
-        .pipe(Effect.forkChild);
-      yield* Effect.yieldNow;
-      fakes.emit(event("session.idle"));
-      yield* Fiber.join(leading);
-
-      const inlineDispatched = yield* Deferred.make<void>();
-      const inline = yield* runtime
-        .prompt(
-          {
-            prompt: [{ type: "text", text: "Please run $winui:winui-code-review here" }],
-          },
-          { dispatched: inlineDispatched },
-        )
-        .pipe(Effect.forkChild);
-      yield* Deferred.await(inlineDispatched);
-      fakes.emit(event("assistant.turn_start"));
-      yield* runtime.copilotSdk.steer({ text: "$winui:winui-code-review Settings.xaml" });
-      fakes.emit(event("session.idle"));
-      yield* Fiber.join(inline);
-
-      assert.deepEqual(fakes.calls, [
-        "invoke:winui:winui-code-review:MainPage.xaml",
-        'send:<t3_code_instructions>\nrules\n</t3_code_instructions>\n\n<user_request>\n<skill-context name="winui-code-review">check xaml</skill-context>\n</user_request>\n\n<runtime_info>env</runtime_info>',
-        "invoke:winui:winui-code-review:",
-        'send:Please run $winui:winui-code-review here\n\n<skill-context name="winui-code-review">check xaml</skill-context>',
-        "invoke:winui:winui-code-review:Settings.xaml",
-        'send:<skill-context name="winui-code-review">check xaml</skill-context>',
-        "interrupt:true",
-      ]);
-    }).pipe(Effect.scoped),
-);
-
-it.effect(
-  "reloads session skills on mixed miss, caches unknown tokens, and surfaces reload errors",
-  () =>
-    Effect.gen(function* () {
-      const fakes = makeFakes();
-      fakes.setCommands([
-        { name: "usage", description: "Show usage", kind: "builtin" },
-        { name: "known-skill", description: "Already loaded", kind: "skill" },
-      ]);
-      let failReload = false;
-      fakes.onReloadSkills(() => {
-        if (failReload) throw new Error("disk error");
-        fakes.setCommands([
-          { name: "usage", description: "Show usage", kind: "builtin" },
-          { name: "known-skill", description: "Already loaded", kind: "skill" },
-          { name: "fresh-skill", description: "Added later", kind: "skill" },
-        ]);
-      });
-      fakes.setCommandResult({
-        kind: "agent-prompt",
-        prompt: '<skill-context name="skill">expanded</skill-context>',
-        displayPrompt: "/skill",
-      });
-      const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
-      const chunks: Array<string> = [];
-      yield* runtime.handleSessionUpdate((notification) =>
-        Effect.sync(() => {
-          if (
-            notification.update.sessionUpdate === "agent_message_chunk" &&
-            notification.update.content.type === "text"
-          ) {
-            chunks.push(notification.update.content.text);
-          }
-        }),
-      );
-      yield* runtime.start();
-
-      const mixed = yield* runtime
-        .prompt({
-          prompt: [{ type: "text", text: "Use $known-skill then $fresh-skill and $HOME" }],
-        })
-        .pipe(Effect.forkChild);
-      yield* Effect.yieldNow;
-      fakes.emit(event("session.idle"));
-      yield* Fiber.join(mixed);
-
-      // Repeating an unknown token ($HOME) does not trigger another reload.
-      const cachedMiss = yield* runtime
-        .prompt({
-          prompt: [{ type: "text", text: "Check $HOME again" }],
-        })
-        .pipe(Effect.forkChild);
-      yield* Effect.yieldNow;
-      fakes.emit(event("session.idle"));
-      yield* Fiber.join(cachedMiss);
-
-      failReload = true;
-      const failedReload = yield* runtime.prompt({
-        prompt: [{ type: "text", text: "/skills reload" }],
-      });
-      assert.strictEqual(failedReload.stopReason, "end_turn");
-      assert.include(chunks.at(-1) ?? "", "Failed to reload skills");
-
-      assert.strictEqual(fakes.calls.filter((call) => call === "reloadSkills").length, 2);
-      assert.include(fakes.calls, "invoke:known-skill:");
-      assert.include(fakes.calls, "invoke:fresh-skill:");
-    }).pipe(Effect.scoped),
 );
 
 it("limits only an investigation to read-only tools behind the hook", async () => {

@@ -73,13 +73,8 @@ export const ACP_MODES = [
 export interface CopilotSdkCommand {
   readonly name: string;
   readonly description: string;
-  readonly kind?: string;
   readonly input?: { readonly hint: string };
 }
-
-export type CopilotSdkSkill = Awaited<
-  ReturnType<CopilotClient["rpc"]["skills"]["discover"]>
->["skills"][number];
 
 export type CopilotSdkCommandResult = Awaited<
   ReturnType<CopilotSession["rpc"]["commands"]["invoke"]>
@@ -96,8 +91,6 @@ export type CopilotSdkSessionConfig = Pick<
   SessionOptionsBase,
   | "clientName"
   | "workingDirectory"
-  | "skills"
-  | "plugins"
   | "systemMessage"
   | "events"
   | "mcp"
@@ -144,10 +137,6 @@ export interface CopilotSdkSession {
   /** Removes this event and everything after it. */
   readonly truncate: (eventId: string) => Promise<void>;
   readonly commands: () => Promise<ReadonlyArray<CopilotSdkCommand>>;
-  readonly reloadSkills?: () => Promise<{
-    readonly warnings?: ReadonlyArray<string>;
-    readonly errors?: ReadonlyArray<string>;
-  } | void>;
   readonly invokeCommand: (
     name: string,
     input: string | undefined,
@@ -177,9 +166,6 @@ export interface CopilotSdkClient {
   }>;
   readonly getQuota: () => Promise<CopilotSdkQuotaResult>;
   readonly serverCommands: () => Promise<ReadonlyArray<CopilotSdkCommand>>;
-  readonly discoverSkills: (
-    projectPaths?: ReadonlyArray<string>,
-  ) => Promise<ReadonlyArray<CopilotSdkSkill>>;
   readonly listModels: () => Promise<CopilotSdkModelCatalog>;
   readonly createSession: (config: CopilotSdkSessionConfig) => Promise<CopilotSdkSession>;
   readonly resumeSession: (
@@ -270,7 +256,6 @@ function wrapSession(session: Awaited<ReturnType<CopilotClient["createSession"]>
       await session.rpc.history.truncate({ eventId });
     },
     commands: async () => (await session.rpc.commands.list()).commands,
-    reloadSkills: () => session.rpc.skills.reload(),
     invokeCommand: (name, input) =>
       session.rpc.commands.invoke({ name, ...(input === undefined ? {} : { input }) }),
     mcpAppTools: async (serverName) =>
@@ -498,14 +483,6 @@ export function makeCopilotSdkClient(input: {
       return { ...quota, quotaSnapshots };
     },
     serverCommands: async () => (await client.rpc.commands.list()).commands,
-    discoverSkills: async (projectPaths) =>
-      (
-        await client.rpc.skills.discover(
-          projectPaths === undefined || projectPaths.length === 0
-            ? {}
-            : { projectPaths: [...projectPaths] },
-        )
-      ).skills,
     listModels: () => client.rpc.models.list({}),
     createSession: async (config) => wrapSession(await client.createSession(config)),
     resumeSession: async (sessionId, config) =>
