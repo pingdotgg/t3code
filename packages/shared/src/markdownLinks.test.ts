@@ -201,6 +201,10 @@ describe("parseMarkdownFileLink", () => {
     expect(resolveMarkdownFileLinkTarget(href, "/Users/me/repo")).toBe(
       "/Users/me/agent-output/example/brief #final.txt:3:2",
     );
+    // Copied and rendered citations percent-encode Windows backslashes.
+    expect(resolveMarkdownFileLinkTarget("sandbox:C:%5CUsers%5Creport.md#L7", "C:\\work")).toBe(
+      "C:\\Users\\report.md:7",
+    );
   });
 
   it("recognizes a relative folder that ends in a slash", () => {
