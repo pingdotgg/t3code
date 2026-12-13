@@ -3698,7 +3698,7 @@ export const make = Effect.gen(function* () {
         query,
         cursorEntries,
       ] = JSON.parse(key) as [
-        number,
+        unknown,
         string,
         string | null,
         ReadonlyArray<string | ReadonlyArray<string> | null> | null,
@@ -3732,9 +3732,21 @@ export const make = Effect.gen(function* () {
           : Duration.zero,
     },
   );
-  const list: PullRequestService["Service"]["list"] = (input) => {
+  const list: PullRequestService["Service"]["list"] = (input) =>
+    Effect.flatMap(
+      input.projectId === undefined && input.projectIds === undefined
+        ? projects.topologyRevision
+        : Effect.succeed(null),
+      (topologyRevision) => listWithTopology(input, topologyRevision),
+    );
+
+  // Unfiltered lists skip archived projects, so archiving or restoring one changes their contents.
+  const listWithTopology = (
+    input: Parameters<PullRequestService["Service"]["list"]>[0],
+    topologyRevision: number | null,
+  ) => {
     const key = JSON.stringify([
-      listingsEpoch,
+      [listingsEpoch, topologyRevision],
       input.state,
       input.involvement ?? null,
       input.filters === undefined

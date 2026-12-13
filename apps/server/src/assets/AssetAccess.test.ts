@@ -1484,6 +1484,11 @@ describe("AssetAccess", () => {
           resource: { _tag: "project-favicon", cwd: root },
         }),
       ).toEqual(faviconResult);
+      const undiscovered = yield* issueAssetUrl({
+        resource: { _tag: "project-favicon", cwd: root },
+        discoveredFaviconPath: null,
+      });
+      expect(undiscovered.relativeUrl.endsWith(`/${PROJECT_FAVICON_FALLBACK_MARKER}`)).toBe(true);
       const faviconSuffix = faviconResult.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
       const faviconSeparatorIndex = faviconSuffix.indexOf("/");
       expect(

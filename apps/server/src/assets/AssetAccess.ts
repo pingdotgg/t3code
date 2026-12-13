@@ -647,6 +647,8 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
   readonly resource: AssetResource;
   readonly workspaceRoot?: string;
   readonly projectFaviconPath?: string;
+  /** Skips icon discovery: the icon already found for the project, or null for the fallback. */
+  readonly discoveredFaviconPath?: string | null;
   /** Where a cloned project's checkout stands, while the clone tracker still knows it. */
   readonly projectCheckout?: "pending" | "cloned";
 }) {
@@ -826,17 +828,19 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
       const faviconPath =
         input.projectCheckout === "pending"
           ? null
-          : yield* faviconResolver
-              .resolvePath(workspaceRoot, input.projectFaviconPath ?? undefined)
-              .pipe(
-                Effect.mapError(
-                  (cause) =>
-                    new AssetProjectFaviconResolutionError({
-                      resource: input.resource,
-                      cause,
-                    }),
-                ),
-              );
+          : input.discoveredFaviconPath !== undefined
+            ? input.discoveredFaviconPath
+            : yield* faviconResolver
+                .resolvePath(workspaceRoot, input.projectFaviconPath ?? undefined)
+                .pipe(
+                  Effect.mapError(
+                    (cause) =>
+                      new AssetProjectFaviconResolutionError({
+                        resource: input.resource,
+                        cause,
+                      }),
+                  ),
+                );
       const isExternalOverride =
         faviconPath !== null &&
         input.projectFaviconPath !== undefined &&

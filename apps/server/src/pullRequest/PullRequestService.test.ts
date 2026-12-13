@@ -386,6 +386,31 @@ it.effect("skips archived roots and folders during background PR discovery", () 
   }).pipe(Effect.scoped),
 );
 
+it.effect("reads unfiltered lists again after a project is restored", () =>
+  Effect.gen(function* () {
+    const projects: Array<OrchestrationProjectShell> = [
+      project({ id: "a", title: "a", workspaceRoot: "/a", repository: "acme/a" }),
+      {
+        ...project({ id: "b", title: "b", workspaceRoot: "/b", repository: "acme/b" }),
+        archivedAt: "2026-10-02T00:00:00.000Z",
+      },
+    ];
+    let topologyRevision = 0;
+    let reads = 0;
+    const service = yield* makeService({
+      projects,
+      topologyRevision: () => topologyRevision,
+      onListShells: () => reads++,
+      providers: [fakePullRequestProvider(SourceControlProviderKind.make("github"), {})],
+    });
+    yield* service.list({ state: "open" });
+    projects[1] = { ...projects[1]!, archivedAt: null };
+    topologyRevision += 1;
+    yield* service.list({ state: "open" });
+    assert.equal(reads, 2);
+  }).pipe(Effect.scoped),
+);
+
 it.effect("refreshes archived projects that share a repository with an active turn", () =>
   Effect.gen(function* () {
     const service = yield* makeService({
