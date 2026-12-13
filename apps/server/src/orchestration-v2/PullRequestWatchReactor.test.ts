@@ -18,6 +18,7 @@ import {
 } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -34,6 +35,8 @@ import * as ProjectStore from "./ProjectStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as PullRequestWatchReactor from "./PullRequestWatchReactor.ts";
+import * as PullRequestService from "../pullRequest/PullRequestService.ts";
+import * as PullRequestWatchService from "../pullRequest/PullRequestWatchService.ts";
 import * as RuntimeLayer from "./runtimeLayer.ts";
 import * as ProjectionReplay from "./testkit/ProjectionReplay.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
@@ -1188,5 +1191,145 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
           deliverable ? [wakeMessageId] : [],
         );
       }),
+  );
+
+  // A rollup is failing as soon as one check fails, even while others still run.
+  it.effect.each([
+    { label: "before registration", atStart: "failure", told: [] },
+    { label: "between registration and the first read", atStart: "pending", told: ["test"] },
+  ] as const)("reports a check that fails $label once", ({ label, atStart, told }) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const threadId = ThreadId.make(`runtime-pull-request-watch-second-failure-${atStart}`);
+      const projectId = ProjectId.make(`pr-watch-second-failure-${atStart}`);
+      yield* seedProject({
+        projectId,
+        title: "Second failure",
+        workspaceRoot: "/workspace/second-failure",
+        defaultModelSelection: null,
+        createdAt: "2026-10-01T00:00:00.000Z",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make(`pr-watch-second-failure-create-${atStart}`),
+        threadId,
+        projectId,
+        title: label,
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+
+      let testStatus: "pending" | "failure" = atStart;
+      const checks = () =>
+        [
+          { name: "lint", status: "failure" as const },
+          { name: "test", status: testStatus },
+        ].map((check) => ({ ...check, description: null, url: null }));
+      const detail = () =>
+        Effect.sync(() => ({
+          ...watchedPullRequestDetail({ projectId, number: 14, at: "2026-10-02T12:00:00.000Z" }),
+          checks: checks(),
+        }));
+      // Registration reads the rollup; the reactor reads the details. Both come from one forge.
+      const forge = Layer.succeed(PullRequestService.PullRequestService, {
+        addressedProject: () =>
+          Effect.succeed({
+            id: projectId,
+            title: "Second failure",
+            workspaceRoot: "/workspace/second-failure",
+            defaultModelSelection: null,
+            scripts: [],
+            repositoryIdentity: {
+              canonicalKey: "github.com/pingdotgg/t3code",
+              locator: {
+                source: "git-remote",
+                remoteName: "origin",
+                remoteUrl: "git@github.com:pingdotgg/t3code.git",
+              },
+              provider: SourceControlProviderKind.make("github"),
+              displayName: "pingdotgg/t3code",
+              owner: "pingdotgg",
+              name: "t3code",
+            },
+            createdAt: "2026-10-01T00:00:00.000Z",
+            updatedAt: "2026-10-01T00:00:00.000Z",
+          }),
+        // The rollup GitHub reports while lint has failed, whether or not test still runs.
+        summary: (input) =>
+          Effect.succeed({
+            ...input,
+            provider: SourceControlProviderKind.make("github"),
+            title: "Watched pull request",
+            url: `https://github.com/${input.repository}/pull/${input.number}`,
+            state: "open" as const,
+            checksState: "failing" as const,
+            headBranch: "feature",
+            baseBranch: "main",
+            updatedAt: "2026-10-02T12:00:00.000Z",
+          }),
+        detail,
+        activity: () =>
+          Effect.succeed({
+            comments: [],
+            commentCount: 0,
+            commentsTruncated: false,
+            reviewThreads: [],
+            commits: [],
+          }),
+        threadComments: () => Effect.succeed({ comments: [], nextCursor: null, hasMore: false }),
+        watchFingerprint: () => Effect.succeed(null),
+        invalidate: () => Effect.void,
+        changes: () => Stream.never,
+      } as Partial<
+        PullRequestService.PullRequestService["Service"]
+      > as PullRequestService.PullRequestService["Service"]);
+      const registration = yield* PullRequestWatchService.PullRequestWatchService.pipe(
+        Effect.provide(
+          PullRequestWatchService.layer.pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                forge,
+                Layer.succeed(Orchestrator.OrchestratorV2, orchestrator),
+                Layer.succeed(
+                  SecureRandom.SecureRandom,
+                  SecureRandom.make((size) => new Uint8Array(size).fill(7)),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      yield* registration.setWatching({
+        threadId,
+        target: { url: "https://github.com/pingdotgg/t3code/pull/14" },
+        watching: true,
+      });
+      testStatus = "failure";
+
+      const reactor = yield* PullRequestWatchReactor.make.pipe(
+        Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, forge)),
+      );
+      const failureWakes = Effect.map(
+        orchestrator.getThreadRecords(threadId, ["messages"]),
+        ({ messages }) =>
+          messages.flatMap((message) =>
+            message.notification?.summary?.includes("checks failed") ? [message.text] : [],
+          ),
+      );
+      for (const minutes of [0, 10]) {
+        yield* TestClock.adjust(`${minutes} minutes`);
+        yield* reactor.sweep;
+        yield* worker.drain();
+      }
+      const wakes = yield* failureWakes;
+      assert.equal(wakes.length, told.length);
+      for (const name of told) assert.include(wakes[0], `  - ${name}`);
+    }),
   );
 });
