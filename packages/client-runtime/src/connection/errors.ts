@@ -2,6 +2,7 @@ import type {
   ClientConnectionMethod,
   EnvironmentAuthInvalidError,
   EnvironmentId,
+  ServerStartupStatus,
 } from "@t3tools/contracts";
 import type { RelayProtectedError } from "@t3tools/contracts/relay";
 import type { ManagedRelayClientError } from "../relay/managedRelay.ts";
@@ -56,6 +57,25 @@ export function environmentMismatchError(input: {
     ...translatableDetail(
       msg`This address now runs a different T3 Code install (${{ actual: input.actual }}, not ${{ expected: input.expected }}). Remove this connection and add it again.`,
     ),
+  });
+}
+
+/** The host answered that it is still starting, so it is reachable and needs no action. */
+function serverStartingError(
+  startup: ServerStartupStatus,
+  via: "relay" | "direct",
+  detail: ReturnType<typeof detailFromError>,
+  traceId?: string,
+): ConnectionTransientError {
+  return new ConnectionTransientError({
+    reason: "remote-unavailable",
+    ...detail,
+    ...(traceId === undefined ? {} : { traceId }),
+    hop: "server",
+    via,
+    failureCause: "server_starting",
+    httpStatus: 503,
+    ...(startup.migration === null ? {} : { migration: startup.migration }),
   });
 }
 
@@ -151,6 +171,14 @@ function relayProtectedError(error: RelayProtectedError): ConnectionAttemptError
         failureCause: "timeout",
       });
     case "RelayEnvironmentEndpointUnavailableError": {
+      if (error.endpointStartup !== undefined) {
+        return serverStartingError(
+          error.endpointStartup,
+          "relay",
+          { detail, i18nMessage },
+          traceId,
+        );
+      }
       const endpointFailure =
         error.endpointFailure ??
         (error.reason === "endpoint_response_invalid" ? "invalid_response" : undefined);
@@ -366,8 +394,12 @@ export function mapRemoteEnvironmentError(
         hop: "server",
         via,
       });
-    case "RemoteEnvironmentAuthInvalidJsonError":
     case "RemoteEnvironmentAuthUndeclaredStatusError":
+      if (error.startup !== undefined) {
+        return serverStartingError(error.startup, via, detailFromError(error));
+      }
+    // falls through
+    case "RemoteEnvironmentAuthInvalidJsonError":
       return new ConnectionTransientError({
         reason: "remote-unavailable",
         ...detailFromError(error),

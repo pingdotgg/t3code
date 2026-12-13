@@ -2691,6 +2691,16 @@
   "9cb566bb725d2984": [["host"], "'s tunnel is still being set up"],
   "57dea97fc7fb406f": ["T3 Connect is not turned on for ", ["host"]],
   "ec84381209552a7a": [["host"], "'s tunnel is offline"],
+  "511267a0928415cf": ["T3 Code on ", ["host"], " is starting"],
+  "7517c358b2204866": [
+    "T3 Code on ",
+    ["host"],
+    " is upgrading its database (",
+    ["current"],
+    " of ",
+    ["total"],
+    ")"
+  ],
   "ff7dd3aab2eb7853": ["Tunnel works, but T3 Code on ", ["host"], " did not answer"],
   "d5e292bd317ce0f5": ["T3 Code on ", ["host"], " sent an unexpected answer"],
   "1eaee247ae41504e": [["host"], "'s tunnel address did not resolve"],

@@ -4,7 +4,10 @@ import {
   ORCHESTRATION_PROTOCOL_VERSION,
   type ExecutionEnvironmentDescriptor,
 } from "@t3tools/contracts";
-import { type RelayEnvironmentConnectResponse } from "@t3tools/contracts/relay";
+import {
+  RelayEnvironmentEndpointUnavailableError,
+  type RelayEnvironmentConnectResponse,
+} from "@t3tools/contracts/relay";
 import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -1080,6 +1083,77 @@ describe("RemoteEnvironmentAuthorization", () => {
       );
       expect(requestsTo(harness, "/api/auth/websocket-ticket/rpc")).toBe(2);
       expect(requestsTo(harness, "/oauth/token")).toBe(1);
+    }),
+  );
+
+  it.effect(
+    "reports a starting host through the relay after the cached request found no tunnel",
+    () =>
+      Effect.gen(function* () {
+        const relayError = new RelayEnvironmentEndpointUnavailableError({
+          code: "environment_endpoint_unavailable",
+          reason: "endpoint_request_failed",
+          endpointFailure: "origin_unreachable",
+          endpointStatus: 503,
+          endpointStartup: { status: "starting", migration: { current: 3, total: 5 } },
+          traceId: "trace-starting",
+        });
+        const harness = yield* makeHarness({
+          initialToken: persistedToken(),
+          descriptor: DESCRIPTOR,
+          // The old server is gone and the new connector has not registered: Cloudflare's 530.
+          responses: [new Response("error code: 1033", { status: 530 })],
+          beforeBootstrap: Effect.fail(
+            new ManagedRelay.ManagedRelayRequestFailedError({
+              action: "connect relay environment",
+              cause: relayError,
+              relayError,
+            }),
+          ),
+        });
+
+        const attempt = Effect.gen(function* () {
+          const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
+          return yield* remote.authorizeDpop({ expectedEnvironmentId: ENVIRONMENT_ID });
+        }).pipe(Effect.flip);
+        const [first, second] = yield* Effect.all([attempt, attempt]).pipe(
+          Effect.provide(harness.layer),
+        );
+
+        for (const failure of [first, second]) {
+          expect(failure).toMatchObject({
+            _tag: "ConnectionTransientError",
+            hop: "server",
+            failureCause: "server_starting",
+            migration: { current: 3, total: 5 },
+          });
+        }
+        expect(yield* Ref.get(harness.bootstrapCalls)).toBe(2);
+      }),
+  );
+
+  it.effect("keeps the cached token while the host itself answers that it is starting", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        initialToken: persistedToken(),
+        descriptor: DESCRIPTOR,
+        responses: [
+          Response.json({ status: "starting", migration: null }, { status: 503 }),
+          websocketTicket("cached-ticket"),
+        ],
+      });
+
+      yield* Effect.gen(function* () {
+        const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
+        const authorize = remote.authorizeDpop({ expectedEnvironmentId: ENVIRONMENT_ID });
+        expect(yield* Effect.flip(authorize)).toMatchObject({
+          _tag: "ConnectionTransientError",
+          failureCause: "server_starting",
+        });
+        expect((yield* authorize).socketUrl).toContain("wsTicket=cached-ticket");
+      }).pipe(Effect.provide(harness.layer));
+
+      expect(yield* Ref.get(harness.bootstrapCalls)).toBe(0);
     }),
   );
 

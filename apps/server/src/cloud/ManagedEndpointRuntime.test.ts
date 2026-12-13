@@ -32,6 +32,7 @@ import * as ServerConfig from "../config.ts";
 import * as ManagedEndpointRuntime from "./ManagedEndpointRuntime.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as RelayClientLedger from "./RelayClientLedger.ts";
+import { ServerActivation } from "../serverActivation.ts";
 
 const layerRelayClientAvailable = Layer.succeed(
   RelayClient.RelayClient,
@@ -978,6 +979,46 @@ describe("CloudManagedEndpointRuntime", () => {
       expect(started).toMatchObject({ status: "running", pid: 400 });
       expect(spawned).toEqual([400, 401]);
       expect(killed).toEqual([400]);
+    }),
+  );
+
+  it.effect("leaves a connector that exits during a trial alone until activation", () =>
+    Effect.gen(function* () {
+      const spawned: Array<number> = [];
+      const firstExit = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
+      const secondSpawned = yield* Deferred.make<void>();
+      const activation = yield* Deferred.make<void>();
+      const spawner = ChildProcessSpawner.make(() =>
+        Effect.gen(function* () {
+          const pid = 400 + spawned.length;
+          spawned.push(pid);
+          if (pid === 401) yield* Deferred.succeed(secondSpawned, undefined);
+          return makeHandle({
+            pid,
+            exitCode:
+              pid === 400
+                ? Deferred.await(firstExit)
+                : (Effect.never as Effect.Effect<ChildProcessSpawner.ExitCode>),
+            onKill: () => {},
+          });
+        }),
+      );
+      const runtime = yield* buildCloudManagedEndpointRuntime(spawner).pipe(
+        Effect.provideService(ServerActivation, Deferred.await(activation)),
+      );
+
+      yield* runtime.applyConfig({
+        providerKind: "cloudflare_tunnel",
+        connectorToken: "token",
+        tunnelId: "tunnel-1",
+      });
+      yield* Deferred.succeed(firstExit, ChildProcessSpawner.ExitCode(1));
+      yield* TestClock.adjust(Duration.minutes(5));
+      expect(spawned).toEqual([400]);
+
+      yield* Deferred.succeed(activation, undefined);
+      yield* Deferred.await(secondSpawned);
+      expect(spawned).toEqual([400, 401]);
     }),
   );
 

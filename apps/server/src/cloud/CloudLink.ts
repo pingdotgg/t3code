@@ -529,6 +529,52 @@ export class CloudLink extends Context.Service<
   }
 >()("t3/cloud/CloudLink") {}
 
+/**
+ * Needs only the secret store and the connector runtime, so the server can start the tunnel
+ * as soon as its listener is bound, before the database opens.
+ */
+export const startManagedTunnelIfOriginConfirmed = Effect.fn(
+  "environment.cloud.startManagedCloudTunnelIfOriginConfirmed",
+)(function* (localOrigin: string) {
+  const secrets = yield* ServerSecretStore.ServerSecretStore;
+  const endpointRuntime = yield* ManagedEndpointRuntime.CloudManagedEndpointRuntime;
+  const parsedOrigin = yield* Effect.try({
+    try: () => parseManagedEndpointLocalOrigin(localOrigin),
+    catch: () => new CloudLinkOriginInvalidError({ origin: "local" }),
+  });
+  return yield* endpointRuntime.withLinkStateLock(
+    Effect.gen(function* () {
+      const [runtimeBytes, markerBytes] = yield* Effect.all([
+        secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG),
+        secrets.get(CLOUD_ENDPOINT_CONFIRMED_ORIGIN),
+      ]);
+      if (Option.isNone(runtimeBytes)) return false;
+      const config = Option.getOrNull(decodeRuntimeConfig(bytesToString(runtimeBytes.value)));
+      if (config === null || config.providerKind !== "cloudflare_tunnel") return false;
+      // The tunnel's ingress targets the origin the relay confirmed, and another process can
+      // hold any other port, so only a confirmed match for this config and listener starts it.
+      if (Option.isNone(markerBytes)) return false;
+      const marker = Option.getOrNull(decodeConfirmedOrigin(bytesToString(markerBytes.value)));
+      if (
+        marker === null ||
+        !managedEndpointRuntimeConfigsMatch(marker.config, config) ||
+        marker.origin.localHttpHost !== parsedOrigin.origin.localHttpHost ||
+        marker.origin.localHttpPort !== parsedOrigin.origin.localHttpPort
+      ) {
+        return false;
+      }
+      const status = yield* endpointRuntime.applyConfig(config);
+      if (status.status !== "running") {
+        return yield* new CloudLinkEndpointUnavailableError({
+          reason: "runtime-not-started",
+          endpointRuntimeStatus: status,
+        });
+      }
+      return true;
+    }),
+  );
+});
+
 const make = Effect.gen(function* () {
   const secrets = yield* ServerSecretStore.ServerSecretStore;
   const environment = yield* ServerEnvironment.ServerEnvironment;
@@ -732,46 +778,6 @@ const make = Effect.gen(function* () {
         )
       : activate;
   };
-
-  const startManagedTunnelIfOriginConfirmed = Effect.fn(
-    "environment.cloud.startManagedCloudTunnelIfOriginConfirmed",
-  )(function* (localOrigin: string) {
-    const parsedOrigin = yield* Effect.try({
-      try: () => parseManagedEndpointLocalOrigin(localOrigin),
-      catch: () => new CloudLinkOriginInvalidError({ origin: "local" }),
-    });
-    return yield* endpointRuntime.withLinkStateLock(
-      Effect.gen(function* () {
-        const [runtimeBytes, markerBytes] = yield* Effect.all([
-          secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG),
-          secrets.get(CLOUD_ENDPOINT_CONFIRMED_ORIGIN),
-        ]);
-        if (Option.isNone(runtimeBytes)) return false;
-        const config = Option.getOrNull(decodeRuntimeConfig(bytesToString(runtimeBytes.value)));
-        if (config === null || config.providerKind !== "cloudflare_tunnel") return false;
-        // The tunnel's ingress targets the origin the relay confirmed, and another process can
-        // hold any other port, so only a confirmed match for this config and listener starts it.
-        if (Option.isNone(markerBytes)) return false;
-        const marker = Option.getOrNull(decodeConfirmedOrigin(bytesToString(markerBytes.value)));
-        if (
-          marker === null ||
-          !managedEndpointRuntimeConfigsMatch(marker.config, config) ||
-          marker.origin.localHttpHost !== parsedOrigin.origin.localHttpHost ||
-          marker.origin.localHttpPort !== parsedOrigin.origin.localHttpPort
-        ) {
-          return false;
-        }
-        const status = yield* endpointRuntime.applyConfig(config);
-        if (status.status !== "running") {
-          return yield* new CloudLinkEndpointUnavailableError({
-            reason: "runtime-not-started",
-            endpointRuntimeStatus: status,
-          });
-        }
-        return true;
-      }),
-    );
-  });
 
   const applyCloudRelayConfig = Effect.fn("environment.cloud.applyRelayConfig")(function* (
     payload: RelayEnvironmentConfigRequest,
@@ -1841,7 +1847,13 @@ const make = Effect.gen(function* () {
     linkFromHostRequest,
     registerManagedTunnelRecovery,
     recoverManagedTunnel,
-    startManagedTunnelIfOriginConfirmed,
+    // Untraced: the shared function opens the span.
+    startManagedTunnelIfOriginConfirmed: Effect.fnUntraced(function* (localOrigin) {
+      return yield* startManagedTunnelIfOriginConfirmed(localOrigin).pipe(
+        withSecrets,
+        Effect.provideService(ManagedEndpointRuntime.CloudManagedEndpointRuntime, endpointRuntime),
+      );
+    }),
     releaseManagedTunnelOnShutdown,
   });
 });

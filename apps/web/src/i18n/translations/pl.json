@@ -3375,6 +3375,16 @@
   "9cb566bb725d2984": ["Tunel hosta ", ["host"], " jest jeszcze konfigurowany"],
   "57dea97fc7fb406f": ["T3 Connect nie jest włączone na ", ["host"]],
   "ec84381209552a7a": ["Tunel hosta ", ["host"], " jest offline"],
+  "511267a0928415cf": ["T3 Code na ", ["host"], " uruchamia się"],
+  "7517c358b2204866": [
+    "T3 Code na ",
+    ["host"],
+    " aktualizuje bazę danych (",
+    ["current"],
+    " z ",
+    ["total"],
+    ")"
+  ],
   "ff7dd3aab2eb7853": ["Tunel działa, ale T3 Code na ", ["host"], " nie odpowiedział"],
   "d5e292bd317ce0f5": ["T3 Code na ", ["host"], " wysłał nieoczekiwaną odpowiedź"],
   "1eaee247ae41504e": ["Adres tunelu hosta ", ["host"], " nie mógł zostać rozpoznany"],

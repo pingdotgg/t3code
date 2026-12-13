@@ -4,6 +4,7 @@ import {
   EnvironmentHttpForbiddenError,
   EnvironmentHttpInternalServerError,
   EnvironmentHttpUnauthorizedError,
+  ServerStartupStatus,
 } from "@t3tools/contracts";
 import { makeEnvironmentHttpApiClient } from "@t3tools/client-runtime/rpc";
 import {
@@ -42,7 +43,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
 
-import { diagnoseEndpointFailure } from "./endpointFailure.ts";
+import { diagnoseEndpointFailure, type EndpointFailureDiagnosis } from "./endpointFailure.ts";
 import * as EnvironmentLinks from "./EnvironmentLinks.ts";
 import * as ManagedEndpointAllocations from "./ManagedEndpointAllocations.ts";
 import * as RelayConfiguration from "../Config.ts";
@@ -93,6 +94,7 @@ export class EnvironmentMintRequestFailed extends Schema.TaggedError<Environment
     cause: Schema.Defect(),
     endpointFailure: Schema.optionalKey(RelayEnvironmentEndpointFailure),
     endpointStatus: Schema.optionalKey(Schema.Number),
+    endpointStartup: Schema.optionalKey(ServerStartupStatus),
   },
 ) {
   override get message(): string {
@@ -512,7 +514,9 @@ const make = Effect.gen(function* () {
       }
       if (responseOption.value._tag === "Failure") {
         const failureReason = environmentHealthRequestFailureReason(responseOption.value.cause);
-        const diagnosis = yield* diagnoseEndpointFailure(responseOption.value.cause);
+        const diagnosis: EndpointFailureDiagnosis = yield* diagnoseEndpointFailure(
+          responseOption.value.cause,
+        );
         yield* Effect.annotateCurrentSpan({
           "relay.environment_health.outcome": "failure",
           "relay.environment_health.failure_reason": failureReason,
@@ -532,7 +536,10 @@ const make = Effect.gen(function* () {
           status: "offline" as const,
           checkedAt,
           error: environmentHealthRequestFailureMessage(responseOption.value.cause),
-          ...diagnosis,
+          endpointFailure: diagnosis.endpointFailure,
+          ...(diagnosis.endpointStatus === undefined
+            ? {}
+            : { endpointStatus: diagnosis.endpointStatus }),
           ...offlineReasonFor(allocation),
           traceId,
         };

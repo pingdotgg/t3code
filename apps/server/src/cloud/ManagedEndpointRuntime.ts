@@ -28,6 +28,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import { ServerActivation } from "../serverActivation.ts";
 import * as RelayClientLedger from "./RelayClientLedger.ts";
 
 export type CloudManagedEndpointRuntimeStatus =
@@ -266,6 +267,12 @@ export const make = Effect.gen(function* () {
   const restartDelayRef = yield* Ref.make(0);
   const linkStateSemaphore = yield* Semaphore.make(1);
   const runtimeScope = yield* Effect.scope;
+  // A connector started while the server is still a trial carries its startup answers and
+  // nothing more: restarts, transport switches and installs wait for activation like every
+  // other long-running root.
+  const activation = yield* ServerActivation;
+  const afterActivation = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    activation === undefined ? effect : Effect.andThen(activation, effect);
   const installInFlightRef = yield* Ref.make(false);
   const lastInstallFailureAtRef = yield* Ref.make<number | null>(null);
   const prunedRef = yield* Ref.make(false);
@@ -557,7 +564,7 @@ export const make = Effect.gen(function* () {
       return;
     }
     yield* installPinnedRelayClient;
-  }).pipe(Effect.forkIn(runtimeScope), Effect.asVoid);
+  }).pipe(afterActivation, Effect.forkIn(runtimeScope), Effect.asVoid);
 
   // Retry installs skipped by applyConfig without the failure gate.
   const retryPinnedRelayClientInstall = Effect.gen(function* () {
@@ -574,7 +581,7 @@ export const make = Effect.gen(function* () {
 
   const startPinnedRelayClientRetries = Effect.gen(function* () {
     if (yield* Ref.getAndSet(retryLoopRunningRef, true)) return;
-    yield* Effect.forkIn(retryPinnedRelayClientInstall, runtimeScope);
+    yield* Effect.forkIn(afterActivation(retryPinnedRelayClientInstall), runtimeScope);
   });
 
   // Registration retries can last for the connector lifetime; keep this loop untraced.
@@ -778,7 +785,7 @@ export const make = Effect.gen(function* () {
         tunnelName: connector.config.tunnelName,
       });
       // Stopping the connector interrupts the output observer that called this.
-      yield* Effect.forkIn(switchToHttp2(connector, !registered), runtimeScope);
+      yield* Effect.forkIn(afterActivation(switchToHttp2(connector, !registered)), runtimeScope);
     });
 
     return connector.child.all.pipe(
@@ -1031,12 +1038,18 @@ export const make = Effect.gen(function* () {
                 } satisfies ActiveConnector;
                 yield* Ref.set(activeRef, connector);
                 yield* Effect.forkIn(restore(observeConnectorOutput(connector)), connectorScope);
-                yield* Effect.forkIn(restore(superviseConnector(connector)), connectorScope);
                 yield* Effect.forkIn(
-                  restore(watchConnectorRegistration(connector)),
+                  restore(afterActivation(superviseConnector(connector))),
                   connectorScope,
                 );
-                yield* Effect.forkIn(restore(watchConnectorReadiness(connector)), connectorScope);
+                yield* Effect.forkIn(
+                  restore(afterActivation(watchConnectorRegistration(connector))),
+                  connectorScope,
+                );
+                yield* Effect.forkIn(
+                  restore(afterActivation(watchConnectorReadiness(connector))),
+                  connectorScope,
+                );
               }),
         ),
       ),

@@ -1151,6 +1151,33 @@ const layerMakeServer = Layer.unwrap(
           );
       }),
     );
+    // Remote clients reach this server only through the tunnel, so the connector starts with
+    // the listener: a long migration then answers them with its progress, not Cloudflare's 530.
+    const layerStartupManagedTunnel = Layer.effectDiscard(
+      Effect.gen(function* () {
+        if (!ManagedLimits.allowsConnect(yield* ManagedPolicy.ManagedPolicy)) return;
+        const address = (yield* HttpServer.HttpServer).address;
+        if (typeof address === "string" || !("port" in address)) return;
+        // Publish-only links must not expose the host through old managed configs.
+        if ((yield* CloudCliState.readCliDesiredLinkMode) === "publish_only") return;
+        yield* CloudLink.startManagedTunnelIfOriginConfirmed(
+          `http://${loopbackUrlHostForAddress(address)}:${address.port}`,
+        );
+      }).pipe(
+        Effect.catchCause((cause) =>
+          Cause.hasInterrupts(cause)
+            ? Effect.interrupt
+            : Effect.logWarning("Failed to start the confirmed T3 Connect tunnel at startup", {
+                cause,
+              }),
+        ),
+        Effect.forkScoped,
+      ),
+    ).pipe(
+      Layer.provide(layerCloudManagedEndpointRuntime),
+      Layer.provide(ServerSecretStore.layer),
+      Layer.provide(ManagedPolicy.layer),
+    );
     const layerTailscaleServe = config.tailscaleServeEnabled
       ? Layer.effectDiscard(
           Effect.gen(function* () {
@@ -1441,6 +1468,8 @@ const layerMakeServer = Layer.unwrap(
       Layer.provideMerge(AgentMcpServers.layer),
       Layer.provideMerge(McpServerIcons.layer),
       Layer.provideMerge(McpSessionRegistry.layer.pipe(Layer.provide(layerServerEnvironment))),
+      // Above the activation layer, so the connector runtime it builds first is gated by it.
+      Layer.provideMerge(layerStartupManagedTunnel),
       Layer.provide(layerActivation),
       Layer.provideMerge(
         RelayTracing.layerServerRelayBroker.pipe(Layer.provide(ManagedPolicy.layer)),

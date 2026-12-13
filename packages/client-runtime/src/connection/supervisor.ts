@@ -58,6 +58,10 @@ const SESSION_LOSS_RETRY_DELAY_MS = 250;
 const APPROVAL_PENDING_RETRY_DELAY_MS = 4_000;
 // A request lives 10 minutes; past that nobody is approving, so a forgotten device backs off.
 const APPROVAL_PENDING_FAST_RETRIES = 150;
+// A starting host answers again within seconds of finishing, so the ladder must not carry a
+// client past that moment. The cap ends it for a host that never finishes starting.
+const SERVER_STARTING_RETRY_DELAY_MS = 2_000;
+const SERVER_STARTING_FAST_RETRIES = 900;
 // A cold server with a large database can take longer than 15 seconds to
 // answer, and that is not a reason to drop a working connection.
 const CONNECTION_ESTABLISHMENT_TIMEOUT = "15 seconds";
@@ -1677,6 +1681,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     let backoffFailures = 0;
     let retryAfterWake = false;
     let approvalWaits = 0;
+    let startingWaits = 0;
     let latestFailure: ConnectionAttemptError | null = null;
     let pendingRetry = Option.none<PendingRetryTrace>();
     const resetRetryLadder = () => {
@@ -1684,6 +1689,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       backoffFailures = 0;
       retryAfterWake = false;
       approvalWaits = 0;
+      startingWaits = 0;
       pendingRetry = Option.none();
     };
     let replacing = false;
@@ -1799,7 +1805,10 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       if (error.reason === "approval-pending") approvalWaits += 1;
       const awaitingApproval =
         error.reason === "approval-pending" && approvalWaits <= APPROVAL_PENDING_FAST_RETRIES;
-      if (!awaitingApproval) backoffFailures += 1;
+      if (error.failureCause === "server_starting") startingWaits += 1;
+      const hostStarting =
+        error.failureCause === "server_starting" && startingWaits <= SERVER_STARTING_FAST_RETRIES;
+      if (!awaitingApproval && !hostStarting) backoffFailures += 1;
       // Use the first jittered delay once without resetting the ladder. Even a wake during
       // every failed attempt must leave a full backoff between accelerated retries.
       retryAfterWake =
@@ -1811,14 +1820,16 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         (error.reason === "network" || error.reason === "transport" || error.reason === "timeout");
       const delayMs = awaitingApproval
         ? APPROVAL_PENDING_RETRY_DELAY_MS
-        : firstLoss
-          ? Math.round(SESSION_LOSS_RETRY_DELAY_MS * (0.5 + (yield* Random.next) / 2))
-          : error.reason === "approval-pending"
-            ? Math.max(
-                APPROVAL_PENDING_RETRY_DELAY_MS,
-                retryDelayMs(backoffFailures - 1, yield* Random.next),
-              )
-            : retryDelayMs(retryAfterWake ? 0 : backoffFailures - 1, yield* Random.next);
+        : hostStarting
+          ? Math.round(SERVER_STARTING_RETRY_DELAY_MS * (0.5 + (yield* Random.next) / 2))
+          : firstLoss
+            ? Math.round(SESSION_LOSS_RETRY_DELAY_MS * (0.5 + (yield* Random.next) / 2))
+            : error.reason === "approval-pending"
+              ? Math.max(
+                  APPROVAL_PENDING_RETRY_DELAY_MS,
+                  retryDelayMs(backoffFailures - 1, yield* Random.next),
+                )
+              : retryDelayMs(retryAfterWake ? 0 : backoffFailures - 1, yield* Random.next);
       pendingRetry = Option.map(attemptSpan, (previousAttempt) => ({
         previousAttempt,
         failureCount,

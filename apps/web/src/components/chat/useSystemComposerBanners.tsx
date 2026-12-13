@@ -15,7 +15,10 @@ import {
 import { WifiOffIcon } from "lucide-react";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { environmentCatalog } from "../../connection/catalog";
-import { ConnectionDiagnosisHeadline } from "../settings/ConnectionDiagnosisDetails";
+import {
+  ConnectionDiagnosisHeadline,
+  HostStartupProgress,
+} from "../settings/ConnectionDiagnosisDetails";
 import { isDesktopLocalConnectionTarget } from "../../connection/desktopLocal";
 import {
   useEnvironmentDisconnectDelay,
@@ -262,9 +265,16 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
               ? gt`Could not update server`
               : gt`Updating server`,
         description:
-          serverUpdateState.status === "failed"
-            ? serverUpdateState.message
-            : serverUpdateStageLabel(serverUpdateState.stage, messages),
+          serverUpdateState.status === "failed" ? (
+            serverUpdateState.message
+          ) : serverUpdateState.stage === "resuming" && activeEnvironment ? (
+            <HostStartupProgress
+              environment={activeEnvironment}
+              fallback={serverUpdateStageLabel(serverUpdateState.stage, messages)}
+            />
+          ) : (
+            serverUpdateStageLabel(serverUpdateState.stage, messages)
+          ),
         actions: !updateFailed ? (
           disconnectAction
         ) : !versionMismatch ||

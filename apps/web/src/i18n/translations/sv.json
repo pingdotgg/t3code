@@ -2728,6 +2728,16 @@
   "9cb566bb725d2984": ["Tunneln för ", ["host"], " håller fortfarande på att konfigureras"],
   "57dea97fc7fb406f": ["T3 Connect är inte aktiverat för ", ["host"]],
   "ec84381209552a7a": ["Tunneln för ", ["host"], " är offline"],
+  "511267a0928415cf": ["T3 Code på ", ["host"], " startar"],
+  "7517c358b2204866": [
+    "T3 Code på ",
+    ["host"],
+    " uppgraderar sin databas (",
+    ["current"],
+    " av ",
+    ["total"],
+    ")"
+  ],
   "ff7dd3aab2eb7853": ["Tunneln fungerar, men T3 Code på ", ["host"], " svarade inte"],
   "d5e292bd317ce0f5": ["T3 Code på ", ["host"], " skickade ett oväntat svar"],
   "1eaee247ae41504e": ["Tunneladressen för ", ["host"], " kunde inte slås upp"],

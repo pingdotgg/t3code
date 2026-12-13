@@ -67,6 +67,24 @@ describe("presentConnectionDiagnosis", () => {
     ]);
   });
 
+  it("names the database step of a host the relay found starting", () => {
+    const starting = (migration: { current: number; total: number } | null) =>
+      fromRelay(
+        new RelayEnvironmentEndpointUnavailableError({
+          code: "environment_endpoint_unavailable",
+          reason: "endpoint_request_failed",
+          endpointFailure: "origin_unreachable",
+          endpointStatus: 503,
+          endpointStartup: { status: "starting", migration },
+          traceId: "trace-1",
+        }),
+      );
+    const upgrading = diagnose(backoff(starting({ current: 3, total: 5 })));
+    expect(upgrading?.headline).toBe("T3 Code on Mac mini is upgrading its database (3 of 5)");
+    expect(upgrading?.steps).toEqual(["Wait a moment. T3 Code retries on its own."]);
+    expect(diagnose(backoff(starting(null)))?.headline).toBe("T3 Code on Mac mini is starting");
+  });
+
   it("stops at T3 Connect when this device cannot reach the relay", () => {
     const failure = mapManagedRelayError(
       new ManagedRelayRequestFailedError({

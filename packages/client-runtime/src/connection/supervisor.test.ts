@@ -521,6 +521,41 @@ describe("EnvironmentSupervisor", () => {
     }).pipe(Effect.provide(TestClock.layer())),
   );
 
+  it.effect("keeps checking a starting host every couple of seconds instead of backing off", () =>
+    Effect.gen(function* () {
+      const starting = new ConnectionTransientError({
+        reason: "remote-unavailable",
+        detail: "Starting.",
+        hop: "server",
+        failureCause: "server_starting",
+        migration: { current: 3, total: 5 },
+      });
+      const harness = yield* makeHarness({
+        // The tunnel is down first, as it is between the old server and the new one.
+        prepare: (attempt) =>
+          attempt <= 4
+            ? Effect.fail(transient("Tunnel offline."))
+            : attempt <= 40
+              ? Effect.fail(starting)
+              : Effect.succeed(PREPARED_CONNECTION),
+      });
+      const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
+        initiallyDesired: true,
+      }).pipe(Effect.provide(harness.dependencies));
+
+      for (let attempt = 1; attempt <= 40; attempt++) {
+        const waiting = yield* awaitState(
+          supervisor.state,
+          (state) => state.phase === "backoff" && state.attempt === attempt,
+        );
+        const delay = (waiting.retryAt ?? 0) - (yield* Clock.currentTimeMillis);
+        if (attempt > 4) expect(delay).toBeLessThanOrEqual(2_000);
+        yield* TestClock.adjust(delay);
+      }
+      yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
   it.effect("converts unexpected driver defects into retryable failures", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({

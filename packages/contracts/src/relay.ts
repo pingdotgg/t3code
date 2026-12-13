@@ -12,6 +12,7 @@ import {
   DpopFailureReason,
   EnvironmentId,
   PositiveInt,
+  ServerStartupStatus,
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
@@ -516,6 +517,8 @@ export class RelayEnvironmentEndpointUnavailableError extends Schema.TaggedError
     reason: RelayEnvironmentEndpointUnavailableReason,
     endpointFailure: Schema.optionalKey(RelayEnvironmentEndpointFailure),
     endpointStatus: Schema.optionalKey(Schema.Number),
+    /** The host's own 503 while it starts. An optional key, so earlier clients ignore it. */
+    endpointStartup: Schema.optionalKey(ServerStartupStatus),
     traceId: TrimmedNonEmptyString,
   },
   { httpApiStatus: 502 },

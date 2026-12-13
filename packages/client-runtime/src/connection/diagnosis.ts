@@ -135,6 +135,15 @@ function headline(
     case "released":
     case "tunnel_down":
       return resolve(msg`${{ host }}'s tunnel is offline`);
+    case "server_starting": {
+      const migration =
+        failure?._tag === "ConnectionTransientError" ? failure.migration : undefined;
+      return migration === undefined
+        ? resolve(msg`T3 Code on ${{ host }} is starting`)
+        : resolve(
+            msg`T3 Code on ${{ host }} is upgrading its database (${{ current: String(migration.current) }} of ${{ total: String(migration.total) }})`,
+          );
+    }
     case "origin_unreachable":
       return resolve(msg`Tunnel works, but T3 Code on ${{ host }} did not answer`);
     case "invalid_response":
@@ -193,6 +202,8 @@ function steps(
         resolve(msg("Wait a moment. T3 Code retries on its own.")),
         resolve(msg("If it keeps waiting, reload or restart T3 Code on this device.")),
       ];
+    case "server_starting":
+      return [resolve(msg("Wait a moment. T3 Code retries on its own."))];
     case "approval_pending": {
       const code =
         failure?._tag === "ConnectionTransientError" ? failure.verificationCode : undefined;
@@ -372,6 +383,7 @@ function helpSection(
       return "the-hosts-tunnel-is-offline";
     case "origin_unreachable":
     case "invalid_response":
+    case "server_starting":
       return "the-tunnel-works-but-t3-code-does-not-answer";
     case "dns":
     case "tls":

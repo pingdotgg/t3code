@@ -780,6 +780,14 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       if (endpoint !== undefined && cachedSocket.failure._tag !== "EnvironmentAuthInvalidError") {
         return yield* mapDpopSocketError(cachedSocket.failure, connectionMethod);
       }
+      // A host that says it is starting is the right host with a good route: a fresh
+      // token would cost the relay a request per retry and change nothing.
+      if (
+        cachedSocket.failure._tag === "RemoteEnvironmentAuthUndeclaredStatusError" &&
+        cachedSocket.failure.startup !== undefined
+      ) {
+        return yield* mapDpopSocketError(cachedSocket.failure, connectionMethod);
+      }
       yield* assertSession(selected.identity);
       selected = yield* getDpopToken({
         ...input,

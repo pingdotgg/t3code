@@ -2736,6 +2736,16 @@
   "9cb566bb725d2984": ["Le tunnel de ", ["host"], " est encore en cours de configuration"],
   "57dea97fc7fb406f": ["T3 Connect n’est pas activé sur ", ["host"]],
   "ec84381209552a7a": ["Le tunnel de ", ["host"], " est hors ligne"],
+  "511267a0928415cf": ["T3 Code sur ", ["host"], " démarre"],
+  "7517c358b2204866": [
+    "T3 Code sur ",
+    ["host"],
+    " met à jour sa base de données (",
+    ["current"],
+    " sur ",
+    ["total"],
+    ")"
+  ],
   "ff7dd3aab2eb7853": ["Le tunnel fonctionne, mais T3 Code sur ", ["host"], " n’a pas répondu"],
   "d5e292bd317ce0f5": ["T3 Code sur ", ["host"], " a envoyé une réponse inattendue"],
   "1eaee247ae41504e": ["L’adresse du tunnel de ", ["host"], " n’a pas pu être résolue"],

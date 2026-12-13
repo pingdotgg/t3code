@@ -1364,6 +1364,7 @@ export const layerDpopClientApi = HttpApiBuilder.group(
                 reason: "endpoint_request_failed",
                 ...(error.endpointFailure ? { endpointFailure: error.endpointFailure } : {}),
                 ...(error.endpointStatus ? { endpointStatus: error.endpointStatus } : {}),
+                ...(error.endpointStartup ? { endpointStartup: error.endpointStartup } : {}),
                 traceId,
               }),
             EnvironmentMintRequestTimedOut: (_error, traceId) =>
@@ -1409,6 +1410,7 @@ export const layerDpopClientApi = HttpApiBuilder.group(
                 reason: "endpoint_request_failed",
                 ...(error.endpointFailure ? { endpointFailure: error.endpointFailure } : {}),
                 ...(error.endpointStatus ? { endpointStatus: error.endpointStatus } : {}),
+                ...(error.endpointStartup ? { endpointStartup: error.endpointStartup } : {}),
                 traceId,
               }),
             EnvironmentMintRequestTimedOut: (_error, traceId) =>

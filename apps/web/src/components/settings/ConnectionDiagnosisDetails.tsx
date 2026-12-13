@@ -65,6 +65,20 @@ export function ConnectionDiagnosisHeadline({
   return useConnectionDiagnosis(environment).diagnosis?.headline ?? null;
 }
 
+/** What a restarting host says it is doing, once it answers; `fallback` until then. */
+export function HostStartupProgress({
+  environment,
+  fallback,
+}: {
+  readonly environment: EnvironmentPresentation;
+  readonly fallback: string;
+}) {
+  const { diagnosis, state } = useConnectionDiagnosis(environment);
+  return state.lastFailure?.failureCause === "server_starting"
+    ? (diagnosis?.headline ?? fallback)
+    : fallback;
+}
+
 const HOP_MARK = { ok: "✓", failed: "✕", unchecked: "–" } as const;
 const HOP_NOTE = {
   ok: "",

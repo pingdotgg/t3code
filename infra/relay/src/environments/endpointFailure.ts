@@ -1,13 +1,18 @@
+import { ServerStartupStatus } from "@t3tools/contracts";
 import type { RelayEnvironmentEndpointFailure } from "@t3tools/contracts/relay";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as HttpClientError from "effect/http/HttpClientError";
 
 export interface EndpointFailureDiagnosis {
   readonly endpointFailure: RelayEnvironmentEndpointFailure;
   readonly endpointStatus?: number;
+  readonly endpointStartup?: ServerStartupStatus;
 }
+
+const decodeStartupStatus = Schema.decodeUnknownOption(Schema.fromJsonString(ServerStartupStatus));
 
 /**
  * Cloudflare answers a Worker subrequest it cannot route with a plain-text body
@@ -75,9 +80,10 @@ export const diagnoseEndpointFailure = Effect.fnUntraced(function* (cause: unkno
           : "unknown",
     } satisfies EndpointFailureDiagnosis;
   }
-  // Only Cloudflare's 530 needs the body to tell a dead tunnel from a DNS error.
+  // Cloudflare's 530 needs the body to tell a dead tunnel from a DNS error, and a starting
+  // T3 Code says so, with its migration step, in the body of its 503.
   const body =
-    response.status === 530
+    response.status === 530 || response.status === 503
       ? Option.getOrElse(
           yield* response.text.pipe(
             Effect.timeoutOption(ERROR_BODY_READ_TIMEOUT),
@@ -86,8 +92,10 @@ export const diagnoseEndpointFailure = Effect.fnUntraced(function* (cause: unkno
           () => "",
         )
       : "";
+  const startup = response.status === 503 ? decodeStartupStatus(body) : Option.none();
   return {
     endpointFailure: classifyEndpointResponse(response.status, body),
     endpointStatus: response.status,
+    ...(Option.isSome(startup) ? { endpointStartup: startup.value } : {}),
   } satisfies EndpointFailureDiagnosis;
 });

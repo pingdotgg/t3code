@@ -10,6 +10,7 @@ import {
   type EnvironmentRequestInvalidError,
   type EnvironmentResourceNotFoundError,
   type EnvironmentScopeRequiredError,
+  ServerStartupStatus,
 } from "@t3tools/contracts";
 import * as HttpObservability from "@t3tools/shared/httpObservability";
 import * as Duration from "effect/Duration";
@@ -46,6 +47,8 @@ export class RemoteEnvironmentAuthUndeclaredStatusError extends Schema.TaggedErr
   {
     status: Schema.Number,
     requestUrl: Schema.String,
+    /** Set when a 503 is the host saying it is still starting. */
+    startup: Schema.optionalKey(ServerStartupStatus),
   },
 ) {
   override get message(): string {
@@ -161,6 +164,9 @@ export const makeEnvironmentHttpApiUrlBuilder = (httpBaseUrl: string) => {
   return builder;
 };
 
+const decodeStartupStatus = Schema.decodeUnknownOption(ServerStartupStatus);
+const STARTUP_STATUS_READ_TIMEOUT = Duration.seconds(2);
+
 const failRemoteRequest = (
   requestUrl: string,
   cause: unknown,
@@ -183,6 +189,22 @@ const failRemoteRequest = (
   }
   if (HttpClientError.isHttpClientError(cause) && cause.response !== undefined) {
     const response = cause.response;
+    if (response.status === 503) {
+      return response.json.pipe(
+        Effect.timeoutOption(STARTUP_STATUS_READ_TIMEOUT),
+        Effect.map(Option.flatMap(decodeStartupStatus)),
+        Effect.orElseSucceed(() => Option.none<ServerStartupStatus>()),
+        Effect.flatMap((startup) =>
+          Effect.fail(
+            new RemoteEnvironmentAuthUndeclaredStatusError({
+              requestUrl,
+              status: response.status,
+              ...(Option.isSome(startup) ? { startup: startup.value } : {}),
+            }),
+          ),
+        ),
+      );
+    }
     if (response.status < 200 || response.status >= 300) {
       return Effect.fail(
         new RemoteEnvironmentAuthUndeclaredStatusError({ requestUrl, status: response.status }),
