@@ -13,6 +13,7 @@ import { AppRoot } from "~/AppRoot";
 // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
 // takes 6-11s; importing it here keeps that out of the test's timeout.
 import "~/components/ChatView";
+import { abortSandboxDispatch } from "~/components/chat/sandboxDispatchStore";
 import { DraftId, readComposerDraftPrompt, useComposerDraftStore } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { useRightPanelStore } from "~/rightPanelStore";
@@ -139,6 +140,70 @@ it("a new draft does not load its reserved thread before the server lists it", a
     .filter((url) => url.includes(`/api/orchestration/threads/${threadId}/`));
   // A 404 here marks the thread deleted, and the view never loads it once the send creates it.
   expect(threadRequests).toEqual([]);
+});
+
+it("sends the draft to a new sandbox in the background before setup finishes", async () => {
+  using _environment = installFakeEnvironment([]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const draftId = DraftId.make("draft-sandbox-background");
+  const store = useComposerDraftStore.getState();
+  store.setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
+    threadId: ThreadId.make("thread-sandbox-background"),
+  });
+  store.setDraftSandboxTarget(draftId, {
+    mode: "new",
+    profile: "dev",
+    nameSeed: "1234abcd",
+    waitSetup: true,
+    skipStart: true,
+  });
+  const setup = Promise.withResolvers<void>();
+  using _dispatch = {
+    [Symbol.dispose]: () => {
+      abortSandboxDispatch(draftId);
+      setup.resolve();
+    },
+  };
+  const ensure = vi.fn((_input: unknown) =>
+    Stream.fromEffect(
+      Effect.promise(() => setup.promise).pipe(
+        Effect.as({ stage: "error", message: "Sandbox setup failed" }),
+      ),
+    ),
+  );
+  using _ensure = answerRpc(WS_METHODS.sandboxEnsure, ensure);
+  const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  const editor = page.getByTestId("composer-editor");
+  await expect.element(editor).toBeVisible();
+  await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
+  await userEvent.click(editor);
+  await insertText("Check the sandbox");
+  await userEvent.keyboard("{ControlOrMeta>}{Alt>}{Enter}{/Alt}{/ControlOrMeta}");
+  await vi.waitFor(() =>
+    expect(ensure).toHaveBeenCalledWith(
+      expect.objectContaining({
+        mode: "new",
+        profile: "dev",
+        nameSeed: "1234abcd",
+        nameStyle: "adjective-animal",
+        waitSetup: true,
+        skipStart: true,
+      }),
+    ),
+  );
+  await vi.waitFor(() => expect(router.state.location.pathname).not.toBe(`/draft/${draftId}`));
+  expect(router.state.location.pathname).toMatch(/^\/draft\//);
+  await expect.element(editor).toBeVisible();
+  await insertText("Next task");
+  await expect.element(editor).toHaveTextContent("Next task");
+  setup.resolve();
+  await vi.waitFor(() => expect(readComposerDraftPrompt(draftId)).toBe("Check the sandbox"));
+  await expect.element(editor).toHaveTextContent("Next task");
 });
 
 it.each(["image only", "text with an image"] as const)(

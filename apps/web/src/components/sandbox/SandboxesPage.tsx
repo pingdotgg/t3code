@@ -82,6 +82,7 @@ import {
   type SandboxConnectedChatDraftLike,
   type SandboxOwnerIdentity,
 } from "~/state/sandbox.logic";
+import { SandboxProviderLabel } from "./SandboxMark";
 import { SandboxUsageSummary } from "./SandboxUsageSummary";
 import { serverEnvironment } from "~/state/server";
 import { environmentShell } from "~/state/shell";
@@ -110,6 +111,8 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "../ui/empty";
+import { SandboxNameInput } from "./SandboxNameInput";
+import { randomUUID } from "~/lib/utils";
 import { Input } from "../ui/input";
 import { RefreshIcon } from "../ui/refresh-icon";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -541,6 +544,7 @@ async function executeOpenSandboxFlow(input: {
   readonly displayLabel: string;
   readonly mode: "new" | "existing";
   readonly name?: string;
+  readonly nameSeed?: string;
   readonly profile?: string;
   readonly provider?: string;
   readonly repo?: string;
@@ -569,7 +573,7 @@ async function executeOpenSandboxFlow(input: {
       environmentId: hostEnvironmentId,
       rpcInput: {
         mode: input.mode,
-        ...(input.name ? { name: input.name } : {}),
+        ...(input.name ? { name: input.name } : input.nameSeed ? { nameSeed: input.nameSeed } : {}),
         ...(input.profile ? { profile: input.profile } : {}),
         ...(input.mode === "new" && input.provider ? { provider: input.provider } : {}),
         ...(input.repo ? { repo: input.repo } : {}),
@@ -847,6 +851,7 @@ export function SandboxesPage({
 
   const [createProfile, setCreateProfile] = useState<string | undefined>(undefined);
   const [createProvider, setCreateProvider] = useState<string | undefined>(undefined);
+  const [createNameSeed, setCreateNameSeed] = useState(randomUUID);
   const [createName, setCreateName] = useState("");
   const [createRepo, setCreateRepo] = useState("");
   const [createBranch, setCreateBranch] = useState("");
@@ -1023,6 +1028,7 @@ export function SandboxesPage({
     readonly targetLabel: string;
     readonly mode: "new" | "existing";
     readonly name?: string;
+    readonly nameSeed?: string;
     readonly profile?: string;
     readonly provider?: string;
     readonly repo?: string;
@@ -1037,7 +1043,7 @@ export function SandboxesPage({
       targetLabel: input.targetLabel,
       displayLabel,
       mode: input.mode,
-      ...(input.name ? { name: input.name } : {}),
+      ...(input.name ? { name: input.name } : input.nameSeed ? { nameSeed: input.nameSeed } : {}),
       ...(input.profile ? { profile: input.profile } : {}),
       ...(input.provider ? { provider: input.provider } : {}),
       ...(input.repo ? { repo: input.repo } : {}),
@@ -1051,6 +1057,7 @@ export function SandboxesPage({
       onCreated: () => {
         setCreatePanelOpen(false);
         setCreateName("");
+        setCreateNameSeed(randomUUID());
         setCreateBranch("");
       },
     });
@@ -1232,7 +1239,7 @@ export function SandboxesPage({
     await runOpenFlow({
       targetLabel: trimmedName || effectiveCreateProfile,
       mode: "new",
-      ...(trimmedName ? { name: trimmedName } : {}),
+      ...(trimmedName ? { name: trimmedName } : { nameSeed: createNameSeed }),
       profile: effectiveCreateProfile,
       // Only when it is not the profile's own: that one is what `sbx up` picks anyway.
       ...(effectiveCreateProvider && effectiveCreateProvider !== createProviders[0]?.name
@@ -1444,16 +1451,29 @@ export function SandboxesPage({
                 >
                   <SelectTrigger size="xs" aria-label={gt`Runs on`}>
                     <SelectValue>
-                      {createProviders.find((provider) => provider.name === effectiveCreateProvider)
-                        ?.description ?? effectiveCreateProvider}
+                      <SandboxProviderLabel
+                        name={effectiveCreateProvider ?? ""}
+                        description={
+                          createProviders.find(
+                            (provider) => provider.name === effectiveCreateProvider,
+                          )?.description ??
+                          effectiveCreateProvider ??
+                          ""
+                        }
+                      />
                     </SelectValue>
                   </SelectTrigger>
                   <SelectPopup matchTriggerWidth>
                     {createProviders.map((provider, index) => (
                       <SelectItem key={provider.name} value={provider.name}>
-                        {index === 0
-                          ? gt`${{ provider: provider.description }} (default)`
-                          : provider.description}
+                        <SandboxProviderLabel
+                          name={provider.name}
+                          description={
+                            index === 0
+                              ? gt`${{ provider: provider.description }} (default)`
+                              : provider.description
+                          }
+                        />
                       </SelectItem>
                     ))}
                   </SelectPopup>
@@ -1468,13 +1488,17 @@ export function SandboxesPage({
               >
                 <T>Name (optional)</T>
               </label>
-              <Input
+              <SandboxNameInput
                 id="sandboxes-create-name"
-                size="compact"
                 value={createName}
-                aria-invalid={createNameError ? true : undefined}
-                placeholder={gt`Auto-generated`}
-                onChange={(event) => setCreateName(event.target.value)}
+                seed={createNameSeed}
+                sandboxes={sandboxes}
+                disabled={isBusyOpening}
+                invalid={!!createNameError}
+                onChange={(name, seed) => {
+                  setCreateName(name);
+                  setCreateNameSeed(seed);
+                }}
               />
               {createNameError ? (
                 <span className="text-2xs text-destructive-foreground">{createNameError}</span>

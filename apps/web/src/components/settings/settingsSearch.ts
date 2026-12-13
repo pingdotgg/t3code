@@ -452,6 +452,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("reasoning effort thinking bars graph word label level composer")],
   },
   {
+    id: "sandbox-name-style",
+    title: msg("Sandbox name style"),
+    to: "/settings/appearance",
+    searchTerms: [msg("Adjective + animal"), msg("Color + noun"), msg("Norse")],
+  },
+  {
     id: "sandbox-names",
     title: msg("Sandbox names"),
     to: "/settings/appearance",

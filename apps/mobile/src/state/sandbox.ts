@@ -655,7 +655,11 @@ export async function streamSandboxEnsure(input: {
   readonly signal?: AbortSignal;
 }): Promise<SandboxEnsureEvent & { readonly connection: SandboxConnectionInfo }> {
   throwIfAborted(input.signal);
-  if (isControlPlaneSandboxHost(input.environmentId)) return ensureDirectly(input);
+  const rpcInput =
+    input.rpcInput.mode === "new"
+      ? { nameStyle: savedPreferences().sandboxNameStyle, ...input.rpcInput }
+      : input.rpcInput;
+  if (isControlPlaneSandboxHost(input.environmentId)) return ensureDirectly({ ...input, rpcInput });
   let ready: SandboxEnsureEvent | null = null;
   let last: SandboxEnsureEvent | null = null;
   const controlPlane = await controlPlaneForRequest();
@@ -665,7 +669,7 @@ export async function streamSandboxEnsure(input: {
     {
       environmentId: input.environmentId,
       input: {
-        ...input.rpcInput,
+        ...rpcInput,
         ...(!controlPlane && input.rpcInput.preferServerSshBridge === undefined
           ? { preferServerSshBridge: true }
           : {}),

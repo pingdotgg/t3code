@@ -18,7 +18,7 @@ import type { ConnectionCatalogEntry } from "../connection/catalog.ts";
 import type { EnvironmentConnectionPresentation } from "../connection/presentation.ts";
 
 const SANDBOX_NAME_PATTERN = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
-const MAX_SANDBOX_NAME_LENGTH = 63;
+const MAX_SANDBOX_NAME_LENGTH = 31;
 
 /** What is wrong with a sandbox name a person typed, or null when it is empty or fine. */
 export function sandboxNameProblem(name: string): "too-long" | "invalid" | null {

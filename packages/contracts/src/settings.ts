@@ -1,3 +1,4 @@
+import { SandboxNameStyle } from "./sandbox.ts";
 import { ReadAloudPreference, ReadAloudSettings } from "./readAloud.ts";
 import { EasDeviceHostConfigs, SimlockDeviceHostConfigs, SshDeviceHostConfigs } from "./device.ts";
 import {
@@ -453,8 +454,11 @@ export const ClientSettingsSchema = Schema.Struct({
   ),
   usageLimitsShowUsed: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   effortDisplay: EffortDisplay.pipe(Schema.withDecodingDefault(Effect.succeed("label" as const))),
+  sandboxNameStyle: SandboxNameStyle.pipe(
+    Schema.withDecodingDefault(Effect.succeed("adjective-animal" as const)),
+  ),
   sandboxNameScript: SandboxNameScript.pipe(
-    Schema.withDecodingDefault(Effect.succeed("runes" as const)),
+    Schema.withDecodingDefault(Effect.succeed("latin" as const)),
   ),
   loadBalancingEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   loadBalancingWeights: LoadBalancingWeights.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
@@ -2540,6 +2544,7 @@ export const ClientSettingsPatch = Schema.Struct({
   htmlPreviewWidth: Schema.optionalKey(HtmlPreviewWidth),
   usageLimitsShowUsed: Schema.optionalKey(Schema.Boolean),
   effortDisplay: Schema.optionalKey(EffortDisplay),
+  sandboxNameStyle: Schema.optionalKey(SandboxNameStyle),
   sandboxNameScript: Schema.optionalKey(SandboxNameScript),
   loadBalancingEnabled: Schema.optionalKey(Schema.Boolean),
   loadBalancingWeights: Schema.optionalKey(LoadBalancingWeights),

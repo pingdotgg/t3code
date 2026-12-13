@@ -1,35 +1,25 @@
 import { useNavigation } from "@react-navigation/native";
-import {
-  resolveEffectiveDefaultProfile,
-  resolveEffectiveProfile,
-} from "@t3tools/client-runtime/state/sandbox-logic";
-import { useGT, useMessages } from "gt-react-native";
-import { useState } from "react";
+import { resolveEffectiveDefaultProfile } from "@t3tools/client-runtime/state/sandbox-logic";
+import { useGT } from "gt-react-native";
+import type { SandboxEnsureInput } from "@t3tools/contracts";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
-import { Button } from "../../components/ui/Button";
+import { SandboxLaunchForm } from "./SandboxLaunchForm";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { openSandbox } from "../../state/sandbox";
 import { workspaceHasColumns } from "../layout/workspace/workspace-selection-store";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
-import { SettingsSection } from "../settings/components/SettingsSection";
+
 import { leaveSettingsPage } from "../settings/settings-navigation";
 import { SandboxOperationCard } from "./SandboxOperationCard";
-import { MenuSelectRow, TextFieldRow } from "./SandboxFormRows";
-import {
-  EMPTY_NEW_SANDBOX_DRAFT,
-  newSandboxEnsureInput,
-  sandboxNameError,
-  type NewSandboxDraft,
-} from "./sandbox-presentation";
 import { useSandboxActions } from "./useSandboxActions";
 import { useSandboxHost, useSandboxPreferences } from "./useSandboxHost";
 import { useSandboxStatus } from "./useSandboxStatus";
 
 export function SandboxNewRouteScreen() {
   const gt = useGT();
-  const m = useMessages();
+
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const { host } = useSandboxHost();
@@ -37,44 +27,24 @@ export function SandboxNewRouteScreen() {
   const hostId = host?.environmentId ?? null;
   const status = useSandboxStatus(hostId);
   const actions = useSandboxActions(hostId);
-  const [draft, setDraft] = useState(EMPTY_NEW_SANDBOX_DRAFT);
-  const edit = (change: Partial<NewSandboxDraft>) =>
-    setDraft((current) => ({ ...current, ...change }));
-
   const profiles = status.data?.profiles ?? [];
   const effectiveDefaultProfile = resolveEffectiveDefaultProfile(
     profiles,
     status.data?.defaultProfile ?? null,
     defaultProfileOverride,
   );
-  const profile = resolveEffectiveProfile(
-    profiles,
-    effectiveDefaultProfile,
-    draft.profile ?? undefined,
-  );
-  // Where a sandbox of that profile can be made, its own provider first; empty without a choice.
-  const providers = profiles.find((candidate) => candidate.name === profile)?.providers ?? [];
-  const provider =
-    providers.find((candidate) => candidate.name === draft.provider) ?? providers[0] ?? null;
-  const nameError = sandboxNameError(draft.name, m);
-  const canCreate = hostId !== null && profile !== null && nameError === null && actions.canOperate;
-
-  const create = async () => {
-    if (!canCreate || hostId === null || actions.busy) return;
-    const workspace = await openSandbox({
-      hostEnvironmentId: hostId,
-      rpcInput: newSandboxEnsureInput(draft, profile, providers),
-    });
-    if (workspace === null) return;
-    if (navigation.isFocused()) {
-      leaveSettingsPage(navigation, workspaceHasColumns(), "SettingsSandboxes");
-    }
+  const create = async (rpcInput: SandboxEnsureInput) => {
+    if (hostId === null || actions.busy || !actions.canOperate) return;
+    const workspace = await openSandbox({ hostEnvironmentId: hostId, rpcInput });
+    if (!workspace || !navigation.isFocused()) return;
+    leaveSettingsPage(navigation, workspaceHasColumns(), "SettingsSandboxes");
     actions.openDraft(workspace);
   };
 
   return (
     <SettingsScreen title={gt`New sandbox`}>
       <ScrollView
+        automaticallyAdjustKeyboardInsets
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
         contentInsetAdjustmentBehavior="automatic"
@@ -87,71 +57,21 @@ export function SandboxNewRouteScreen() {
         {status.error ? (
           <Text className="px-2 text-base text-danger-foreground">{status.error}</Text>
         ) : null}
-        <SettingsSection
-          footer={
-            host
-              ? gt`Created through ${{ host: host.displayLabel }}. Leave the name blank to have one made up.`
-              : gt`Connect an environment to create sandboxes.`
-          }
-        >
-          <MenuSelectRow
-            label={gt`Profile`}
-            value={profile ?? (status.data ? gt`None configured` : gt`Loading…`)}
-            actions={profiles.map((candidate) => ({
-              id: candidate.name,
-              title: candidate.name,
-              ...(candidate.provider ? { subtitle: candidate.provider } : {}),
-              state: candidate.name === profile ? ("on" as const) : ("off" as const),
-            }))}
-            onSelect={(name) => edit({ profile: name, provider: null })}
+        {host ? (
+          <SandboxLaunchForm
+            hostId={hostId}
+            profiles={profiles}
+            sandboxes={status.data?.sandboxes ?? []}
+            defaultProfile={effectiveDefaultProfile}
+            canCreate={actions.canOperate}
+            busy={actions.busy}
+            pending={status.isPending}
+            allowCodeInput
+            onCreate={create}
           />
-          {providers.length > 1 && provider ? (
-            <MenuSelectRow
-              borderTop
-              label={gt`Runs on`}
-              value={provider.description}
-              actions={providers.map((candidate, index) => ({
-                id: candidate.name,
-                title: candidate.description,
-                ...(index === 0 ? { subtitle: gt`The profile's default` } : {}),
-                state: candidate.name === provider.name ? ("on" as const) : ("off" as const),
-              }))}
-              onSelect={(name) => edit({ provider: name })}
-            />
-          ) : null}
-          <TextFieldRow
-            borderTop
-            label={gt`Name`}
-            value={draft.name}
-            onChange={(name) => edit({ name })}
-            placeholder={gt`Optional`}
-            error={nameError}
-          />
-        </SettingsSection>
-        <SettingsSection title={gt`Code`}>
-          <TextFieldRow
-            label={gt`Repository to clone`}
-            value={draft.repo}
-            onChange={(repo) => edit({ repo })}
-            placeholder={gt`Optional, such as owner/repo or a Git URL`}
-            keyboardType="url"
-          />
-          <TextFieldRow
-            borderTop
-            label={gt`Branch`}
-            value={draft.branch}
-            onChange={(branch) => edit({ branch })}
-            placeholder={gt`Optional, the default branch otherwise`}
-          />
-        </SettingsSection>
-        <Button
-          label={gt`Create & open`}
-          tone="primary"
-          fullWidth
-          disabled={!canCreate}
-          loading={actions.busy}
-          onPress={() => void create()}
-        />
+        ) : (
+          <Text className="px-2 text-foreground-muted">{gt`Connect an environment to create sandboxes.`}</Text>
+        )}
       </ScrollView>
     </SettingsScreen>
   );

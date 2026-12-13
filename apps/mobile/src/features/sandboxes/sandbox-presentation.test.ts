@@ -222,7 +222,7 @@ describe("sandbox labels", () => {
   it("explains a name that cannot be used", () => {
     expect(sandboxNameError("api-fix", m)).toBeNull();
     expect(sandboxNameError("Api Fix", m)).toContain("lowercase");
-    expect(sandboxNameError("a".repeat(64), m)).toContain("63");
+    expect(sandboxNameError("a".repeat(32), m)).toContain("31");
   });
 });
 

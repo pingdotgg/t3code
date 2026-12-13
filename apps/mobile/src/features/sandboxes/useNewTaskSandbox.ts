@@ -43,7 +43,7 @@ export function useNewTaskSandbox(options: { readonly skipInsideSandbox?: boolea
   );
   const host = direct ? preferred.host : (draftMachine ?? preferred.host);
   const hostId = host?.environmentId ?? null;
-  const sourceProject = draftMachine ? flow.selectedProject : null;
+  const sourceProject = draftMachine && !flow.isScratchDraft ? flow.selectedProject : null;
   const localProjectCwd =
     !direct && sourceProject?.workspaceRoot ? sourceProject.workspaceRoot : undefined;
   // The workspace chip offers nothing from inside a sandbox, so it need not ask the host.
@@ -115,18 +115,13 @@ export function useNewTaskSandbox(options: { readonly skipInsideSandbox?: boolea
     return true;
   };
 
-  const createSandbox = async (profileName: string): Promise<boolean> => {
-    if (!canCreate || busy) return false;
+  const createSandbox = async (input: SandboxEnsureInput): Promise<boolean> => {
+    if (!canCreate || busy || draftInSandbox || !input.profile) return false;
     const opened = await open(
-      {
-        mode: "new",
-        profile: profileName,
-        ...(repo ? { repo } : {}),
-        ...(localProjectCwd ? { projectCwd: localProjectCwd } : {}),
-      },
+      { ...input, ...(localProjectCwd ? { projectCwd: localProjectCwd } : {}) },
       null,
     );
-    if (opened && projectKey) void rememberSandboxProfile(projectKey, profileName);
+    if (opened && projectKey) void rememberSandboxProfile(projectKey, input.profile);
     return opened;
   };
 
@@ -154,6 +149,8 @@ export function useNewTaskSandbox(options: { readonly skipInsideSandbox?: boolea
     canOperate: actions.canOperate,
     canCreate,
     busy,
+    isPending: status.isPending,
+    error: status.error ?? status.data?.error,
     createSandbox,
     openExisting,
   };

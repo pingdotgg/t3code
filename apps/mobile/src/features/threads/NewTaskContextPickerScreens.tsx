@@ -18,7 +18,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import * as Haptics from "expo-haptics";
-import { useNavigation } from "@react-navigation/native";
+import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { T, useGT, useMessages, Var } from "gt-react-native";
 import { m } from "../../i18n/messages";
 import { useRef, useState, type ReactNode } from "react";
@@ -40,6 +40,10 @@ import { useRefreshBranchesOnFocus } from "./use-refresh-branches-on-focus";
 import { useSearchToolbarInset } from "../../components/ui/useBarInset";
 import type { AppBarSearch } from "../../components/ui/AppBar";
 import { branchBadgeLabel, useNewTaskFlow } from "./new-task-flow-provider";
+import { SandboxLaunchForm } from "../sandboxes/SandboxLaunchForm";
+import { SandboxOperationCard } from "../sandboxes/SandboxOperationCard";
+import { SegmentedControl } from "../../components/ui/SegmentedControl";
+import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { NewTaskSandboxSection } from "../sandboxes/NewTaskSandboxSection";
 import { useNewTaskSandbox } from "../sandboxes/useNewTaskSandbox";
 import { useSandboxPreferences } from "../sandboxes/useSandboxHost";
@@ -209,14 +213,26 @@ function PickerSurface(props: { readonly children: ReactNode }) {
   );
 }
 
-export function NewTaskEnvironmentPickerRouteScreen() {
+type RunTab = "new" | "connections";
+
+export function NewTaskEnvironmentPickerRouteScreen({
+  route,
+}: StaticScreenProps<{ readonly initialTab?: RunTab } | undefined>) {
   const gt = useGT();
   const flow = useNewTaskFlow();
   const { onSetEnvironmentPinned } = useRemoteConnections();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const { sandboxEnvironments } = useSandboxPreferences();
-  const sandboxesListed = useNewTaskSandbox().available;
+  const sandbox = useNewTaskSandbox();
+  const [tab, setTab] = useState<RunTab>(route.params?.initialTab ?? "connections");
+  const [reviewed, setReviewed] = useState(tab === "new");
+  const offersNew = !sandbox.draftInSandbox && (sandbox.available || tab === "new");
+  const showNew = offersNew && tab === "new";
+  const onPicked = () => {
+    if (navigation.isFocused()) navigation.goBack();
+  };
+  const sandboxesListed = sandbox.available;
   // A connected sandbox is listed (and checked) under Sandboxes, so not again as a machine.
   const machines = sandboxesListed
     ? flow.environments.filter((environment) => !(environment.environmentId in sandboxEnvironments))
@@ -231,11 +247,11 @@ export function NewTaskEnvironmentPickerRouteScreen() {
           environmentId={environment.environmentId}
           pinned={environment.isPinned}
           isLast={index === environments.length - 1}
-          disabled={flow.switchingToEnvironmentId !== null}
+          disabled={sandbox.busy}
           onPress={() => {
             void Haptics.selectionAsync();
             void flow.switchEnvironment(environment.environmentId).then((switched) => {
-              if (switched) navigation.goBack();
+              if (switched) onPicked();
             });
           }}
           onTogglePinned={() => {
@@ -250,9 +266,16 @@ export function NewTaskEnvironmentPickerRouteScreen() {
   );
   return (
     <View className="flex-1 bg-sheet" collapsable={false}>
-      <AppBar title={gt`Environment`} hideBottomBorder onBack={() => navigation.goBack()} />
+      <AppBar
+        title={offersNew ? gt`Run on` : gt`Environment`}
+        hideBottomBorder
+        onBack={() => navigation.goBack()}
+      />
       <ScreenContent>
-        <ScrollView
+        <ScreenScrollView
+          automaticallyAdjustKeyboardInsets
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
           contentInsetAdjustmentBehavior="automatic"
           contentContainerStyle={{
             paddingBottom: Math.max(insets.bottom, 16) + 16,
@@ -262,28 +285,70 @@ export function NewTaskEnvironmentPickerRouteScreen() {
           }}
           showsVerticalScrollIndicator={false}
         >
-          {pinnedEnvironments.length > 0 ? (
+          {offersNew ? (
+            <SegmentedControl<RunTab>
+              role="tab"
+              options={[
+                { value: "new", label: gt`New sandbox` },
+                { value: "connections", label: gt`Connections` },
+              ]}
+              selected={tab}
+              onSelect={(value) => {
+                if (value === "new") setReviewed(true);
+                setTab(value);
+              }}
+            />
+          ) : null}
+          <SandboxOperationCard />
+          {showNew && sandbox.error ? (
+            <Text className="px-2 text-danger-foreground">{sandbox.error}</Text>
+          ) : null}
+          {reviewed && offersNew ? (
+            <View style={{ display: showNew ? "flex" : "none" }}>
+              <SandboxLaunchForm
+                hostId={sandbox.hostId}
+                profiles={sandbox.profiles}
+                defaultProfile={sandbox.profile}
+                profileReason={sandbox.profileReason}
+                sandboxes={sandbox.sandboxes}
+                projectRepo={sandbox.repo}
+                canCreate={sandbox.canCreate}
+                busy={sandbox.busy}
+                pending={sandbox.isPending}
+                onCreate={async (input) => {
+                  if (await sandbox.createSandbox(input)) onPicked();
+                }}
+              />
+            </View>
+          ) : null}
+          {!showNew ? (
             <>
-              <View className="gap-2">
-                <Text className="px-1 text-xs font-t3-bold uppercase text-foreground-muted">
-                  <T context="section heading for pinned environments">Pinned</T>
-                </Text>
-                {renderRows(pinnedEnvironments)}
-              </View>
-              {otherEnvironments.length > 0 ? (
-                <View className="gap-2">
-                  <Text className="px-1 text-xs font-t3-bold uppercase text-foreground-muted">
-                    <T context="section heading for unpinned environments">Other environments</T>
-                  </Text>
-                  {renderRows(otherEnvironments)}
-                </View>
-              ) : null}
+              {pinnedEnvironments.length > 0 ? (
+                <>
+                  <View className="gap-2">
+                    <Text className="px-1 text-xs font-t3-bold uppercase text-foreground-muted">
+                      <T context="section heading for pinned environments">Pinned</T>
+                    </Text>
+                    {renderRows(pinnedEnvironments)}
+                  </View>
+                  {otherEnvironments.length > 0 ? (
+                    <View className="gap-2">
+                      <Text className="px-1 text-xs font-t3-bold uppercase text-foreground-muted">
+                        <T context="section heading for unpinned environments">
+                          Other environments
+                        </T>
+                      </Text>
+                      {renderRows(otherEnvironments)}
+                    </View>
+                  ) : null}
+                </>
+              ) : (
+                renderRows(machines)
+              )}
+              <NewTaskSandboxSection sandbox={sandbox} onPicked={onPicked} />
             </>
-          ) : (
-            renderRows(machines)
-          )}
-          <NewTaskSandboxSection onPicked={() => navigation.goBack()} />
-        </ScrollView>
+          ) : null}
+        </ScreenScrollView>
       </ScreenContent>
     </View>
   );

@@ -39,7 +39,7 @@ export function validateDraftSandboxName(
 ): string | null {
   const problem = sandboxNameProblem(name);
   if (problem === "too-long") {
-    return resolve(msg("Sandbox name must be 63 characters or fewer."));
+    return resolve(msg("Sandbox name must be 31 characters or fewer."));
   }
   if (problem === "invalid") {
     return resolve(
@@ -121,8 +121,23 @@ export function summarizeSandboxTarget(
   };
 }
 
+export function githubSlug(repo: string): string | null {
+  const slug = repo
+    .trim()
+    .replace(/^(?:git@github\.com:|https?:\/\/github\.com\/|ssh:\/\/git@github\.com\/)/i, "")
+    .replace(/\/$/, "")
+    .replace(/\.git$/i, "");
+  return /^[\w.-]+\/[\w.-]+$/.test(slug) && !slug.split("/").some((part) => /^\.+$/.test(part))
+    ? slug
+    : null;
+}
+
 export function partitionConsolidatedTargets<
-  TEnv extends { readonly environmentId: EnvironmentId; readonly isPrimary: boolean },
+  TEnv extends {
+    readonly environmentId: EnvironmentId;
+    readonly isPrimary: boolean;
+    readonly label: string;
+  },
 >(input: {
   readonly availableEnvironments: readonly TEnv[];
   readonly sandboxes: ReadonlyArray<SandboxEntry>;
@@ -141,14 +156,21 @@ export function partitionConsolidatedTargets<
     connectedEnvBySandboxName.set(sandbox.name, connectedEnvId);
     sandboxConnectedEnvironmentIds.add(connectedEnvId);
   }
-  const machineEnvironments = input.availableEnvironments.filter(
-    (env) =>
-      env.isPrimary ||
-      (!sandboxConnectedEnvironmentIds.has(env.environmentId) &&
-        input.isSandboxEnvironment?.(env) !== true),
-  );
+  const machines: TEnv[] = [];
+  const sandboxMachines: TEnv[] = [];
+  for (const env of input.availableEnvironments) {
+    const sandbox = input.isSandboxEnvironment?.(env);
+    if (!env.isPrimary && (sandboxConnectedEnvironmentIds.has(env.environmentId) || sandbox)) {
+      continue;
+    }
+    if (sandbox || /^sbx(?:-|\s)/i.test(env.label.trim())) {
+      sandboxMachines.push(env);
+    } else {
+      machines.push(env);
+    }
+  }
   return {
-    machineEnvironments,
+    machineEnvironments: [...machines, ...sandboxMachines],
     sandboxConnectedEnvironmentIds,
     connectedEnvBySandboxName,
   };

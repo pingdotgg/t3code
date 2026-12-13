@@ -148,7 +148,7 @@ export function sandboxStatusLabel(
 
 export function sandboxNameError(name: string, resolve: MessageResolver): string | null {
   const problem = sandboxNameProblem(name);
-  if (problem === "too-long") return resolve(msg("Sandbox name must be 63 characters or fewer."));
+  if (problem === "too-long") return resolve(msg("Sandbox name must be 31 characters or fewer."));
   if (problem === "invalid") {
     return resolve(
       msg("Use lowercase letters, numbers, and hyphens (start and end with a letter or number)."),

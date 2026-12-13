@@ -1,4 +1,9 @@
-import { sandboxNameInRunes, type SandboxNameScript } from "@t3tools/shared/sandbox/sandboxNames";
+import type { SandboxNameStyle } from "@t3tools/contracts";
+import {
+  generateSandboxName,
+  sandboxNameInRunes,
+  type SandboxNameScript,
+} from "@t3tools/shared/sandbox/sandboxNames";
 import { msg, useGT, useMessages, type Msg } from "gt-react-native";
 import type { ComponentProps } from "react";
 import { Platform } from "react-native";
@@ -52,7 +57,16 @@ const MONO_FONT_CHOICES: ReadonlyArray<MenuChoice<MobileMonoFontId>> = [
   },
 ];
 
-const SAMPLE_SANDBOX_NAME = "grim-wulf";
+const SANDBOX_NAME_STYLES: ReadonlyArray<MenuChoice<SandboxNameStyle>> = [
+  { id: "adjective-animal", label: msg("Adjective + animal"), detail: generateSandboxName("0") },
+  {
+    id: "color-noun",
+    label: msg("Color + noun"),
+    detail: generateSandboxName("0", undefined, "color-noun"),
+  },
+  { id: "norse", label: msg("Norse"), detail: generateSandboxName("0", undefined, "norse") },
+];
+const SAMPLE_SANDBOX_NAME = generateSandboxName("0");
 
 const SANDBOX_NAME_SCRIPT_CHOICES: ReadonlyArray<MenuChoice<SandboxNameScript>> = [
   {
@@ -114,6 +128,8 @@ export function TextAppearanceSection() {
     setMonoFontId,
     mathRenderingEnabled,
     setMathRenderingEnabled,
+    sandboxNameStyle,
+    setSandboxNameStyle,
     sandboxNameScript,
     setSandboxNameScript,
   } = useAppearancePreferences();
@@ -157,6 +173,14 @@ export function TextAppearanceSection() {
         label={gt`Render math`}
         value={mathRenderingEnabled}
         onValueChange={setMathRenderingEnabled}
+      />
+      <MenuChoiceRow
+        disabled={!isReady}
+        icon="cube"
+        label={gt`Sandbox name style`}
+        choices={SANDBOX_NAME_STYLES}
+        selected={sandboxNameStyle}
+        onSelect={setSandboxNameStyle}
       />
       <MenuChoiceRow
         disabled={!isReady}

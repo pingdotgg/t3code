@@ -96,12 +96,19 @@ export type SandboxStatusResult = typeof SandboxStatusResult.Type;
 export const SandboxEnsureMode = Schema.Literals(["new", "existing"]);
 export type SandboxEnsureMode = typeof SandboxEnsureMode.Type;
 
+export const SandboxNameStyle = Schema.Literals(["adjective-animal", "color-noun", "norse"]);
+export type SandboxNameStyle = typeof SandboxNameStyle.Type;
+
 export const SandboxEnsureInput = Schema.Struct({
   mode: SandboxEnsureMode,
+  nameStyle: Schema.optional(SandboxNameStyle),
+  nameSeed: Schema.optional(Schema.String),
   name: Schema.optional(Schema.String),
   profile: Schema.optional(Schema.String),
   /** For a new sandbox: the provider to make it on, when not the profile's own (`--provider`). */
   provider: Schema.optional(Schema.String),
+  waitSetup: Schema.optional(Schema.Boolean),
+  skipStart: Schema.optional(Schema.Boolean),
   repo: Schema.optional(Schema.String),
   branch: Schema.optional(Schema.String),
   projectCwd: Schema.optional(Schema.String),

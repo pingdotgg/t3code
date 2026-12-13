@@ -25,6 +25,7 @@ import {
   BoxIcon,
   CheckIcon,
   ChevronDownIcon,
+  EllipsisIcon,
   LoaderCircleIcon,
   MoonIcon,
   PlayIcon,
@@ -62,9 +63,17 @@ import {
 import { readEnvironment, useEnvironmentDisplayLabels } from "../state/environments";
 import { primaryServerKeybindingsAtom, serverEnvironment } from "../state/server";
 import { useAtomCommand } from "../state/use-atom-command";
+import { useEnvironmentQueryData } from "../state/query";
+import { selectSandboxControlPlaneUrl } from "../state/sandboxControlPlane";
+import { ControlPlaneSignInButton } from "./settings/SandboxControlPlaneSettings";
+import { SandboxProviderLabel } from "./sandbox/SandboxMark";
+import { SandboxProfileSummary } from "./sandbox/SandboxProfileSummary";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "./ui/menu";
+import { Skeleton } from "./ui/skeleton";
 import { cn } from "~/lib/utils";
 import type { EnvironmentOption } from "./BranchToolbar.logic";
 import {
+  githubSlug,
   normalizeDraftSandboxTarget,
   partitionConsolidatedTargets,
   rankSandboxesForProject,
@@ -87,6 +96,7 @@ import { THREAD_DETAILS_PANEL_ICON_CLASS } from "./chat/threadDetailsPanelStyles
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { Checkbox } from "./ui/checkbox";
+import { SandboxNameInput } from "./sandbox/SandboxNameInput";
 import { Input } from "./ui/input";
 import { Popover, PopoverPopup, PopoverTrigger } from "./ui/popover";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "./ui/select";
@@ -99,6 +109,7 @@ type RunTargetPanelView = "targets" | "new";
 const EMPTY_SANDBOX_STATUS_INPUT: SandboxStatusInput = {};
 
 export interface BranchToolbarRunTargetSelectorProps {
+  readonly nameSeed: string;
   readonly environmentId: EnvironmentId;
   readonly isSandboxEnvironment?: boolean | undefined;
   readonly sandboxHostEnvironmentId: EnvironmentId;
@@ -125,6 +136,7 @@ export interface BranchToolbarRunTargetSelectorProps {
 
 export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTargetSelector({
   environmentId,
+  nameSeed,
   isSandboxEnvironment = false,
   sandboxHostEnvironmentId,
   sandboxHostProjectId,
@@ -175,9 +187,8 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
     },
   );
 
-  const hasControlPlane = useClientSettings(
-    (settings) => settings.sandboxControlPlaneUrl.trim().length > 0,
-  );
+  const controlPlaneUrl = useClientSettings(selectSandboxControlPlaneUrl);
+  const hasControlPlane = Boolean(controlPlaneUrl);
   const localProjectCwd = !hasControlPlane && projectCwd ? projectCwd : undefined;
   const statusInput: SandboxStatusInput = localProjectCwd
     ? { projectCwd: localProjectCwd }
@@ -194,6 +205,14 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
   const statusError = AsyncResult.isFailure(statusResult)
     ? thrownErrorMessage(Cause.squash(statusResult.cause), messages)
     : (statusData?.error ?? null);
+  const signIn = useEnvironmentQueryData(
+    open && controlPlaneUrl && statusError
+      ? sandboxEnvironment.controlPlaneSignInState({
+          environmentId: sandboxHostEnvironmentId,
+          input: { url: controlPlaneUrl },
+        })
+      : null,
+  );
   const catalogEntries = useAtomValue(environmentCatalog.catalogValueAtom).entries;
 
   const sleepSandbox = useAtomCommand(sandboxEnvironment.sleep, { reportFailure: false });
@@ -210,7 +229,10 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
   const hostServerConfig = useAtomValue(
     serverEnvironment.configValueAtom(sandboxHostEnvironmentId),
   );
-  const effectiveSettingsProjectId = sandboxHostProjectId ?? projectId;
+  const effectiveSettingsProjectId =
+    projectCwd && projectCwd === hostServerConfig?.scratchWorkspaceRoot
+      ? undefined
+      : (sandboxHostProjectId ?? projectId);
   const resolvedProjectSettings = hostServerConfig
     ? effectiveSettingsProjectId
       ? resolveProjectSettings(hostServerConfig.settings, effectiveSettingsProjectId).settings
@@ -247,6 +269,13 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
     target.provider && createProviders.some((candidate) => candidate.name === target.provider)
       ? target.provider
       : (createProviders[0]?.name ?? "");
+  const providerDescription =
+    createProviders.find((p) => p.name === effectiveCreateProvider)?.description ??
+    selectedProfileInfo?.provider;
+  const showBranch =
+    currentBranch &&
+    (!selectedProfileInfo?.defaultRepo ||
+      repoMatchesSandbox(selectedProfileInfo.defaultRepo, repoUrl));
   const defaultSandboxProfileForShortcut = defaultProfile ?? profiles[0]?.name ?? null;
   const isProjectDefaultProfile =
     defaultSandboxProfileForShortcut !== null &&
@@ -328,7 +357,7 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
           null);
   const rankedSandboxes = rankSandboxesForProject({
     sandboxes,
-    projectRepoUrl: target.repoUrl ?? repoUrl,
+    projectRepoUrl: repoUrl ?? selectedProfileInfo?.defaultRepo,
     preferredProfile: effectiveProfile,
     preferredSandboxName: activeSandboxName ?? lastCreatedSandboxName,
     preferredOwner: statusData?.currentOwner,
@@ -374,17 +403,12 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
         : {
             mode: "new",
             ...(effectiveProfile ? { profile: effectiveProfile } : {}),
-            ...(repoUrl ? { repoUrl } : {}),
           };
-    const merged: DraftSandboxTarget = { ...base, ...overrides, mode: "new" };
+    const merged: DraftSandboxTarget = { nameSeed, ...base, ...overrides, mode: "new" };
     let next = merged;
     if (overrides.sandboxName === "") {
       const { sandboxName: _prevName, ...withoutName } = next;
       next = withoutName;
-    }
-    if (overrides.repoUrl === "") {
-      const { repoUrl: _prevRepo, ...withoutRepo } = next;
-      next = withoutRepo;
     }
     if (overrides.provider === "") {
       const { provider: _prevProvider, ...withoutProvider } = next;
@@ -414,9 +438,6 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
 
   const activateNewSandboxView = () => {
     setPanelView("new");
-    if (target.mode !== "new") {
-      onChange(buildNewSandboxTarget());
-    }
   };
 
   const handleSelectAuto = () => {
@@ -593,6 +614,7 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
     panelView === "new" &&
     Boolean(statusData?.available) &&
     Boolean(effectiveProfile) &&
+    !selectedProfileInfo?.error &&
     !nameValidationMessage &&
     !launchBusy;
 
@@ -642,7 +664,18 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
     );
 
   const noticeBanner =
-    statusData && !statusData.available ? (
+    signIn?.signedIn === false ? (
+      <div className="flex flex-col items-start gap-2 py-1 text-xs">
+        <div className="flex items-center gap-2 font-medium">
+          <BoxIcon className="size-4 text-primary" aria-hidden />
+          {controlPlaneUrl.replace(/^https?:\/\//, "")}
+        </div>
+        <p className="text-muted-foreground">
+          <T>Sign in at the control plane&apos;s sign-in page to use its profiles.</T>
+        </p>
+        <ControlPlaneSignInButton environmentId={sandboxHostEnvironmentId} url={controlPlaneUrl} />
+      </div>
+    ) : statusData && !statusData.available ? (
       <div className="rounded-lg border border-border/70 bg-muted/35 p-2.5 text-xs text-muted-foreground leading-relaxed">
         {statusData.error ??
           gt`Install sbxctl (sbx) on this machine or set a control plane in Settings → Connections to run prompts in sandboxes.`}
@@ -752,7 +785,7 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
           className="w-[min(25rem,calc(100vw-1.5rem))]"
           {...(isPanel ? {} : composerFloatingLayerProps)}
         >
-          <div className="flex flex-col gap-3 px-3 py-1">
+          <div className="flex flex-col gap-3 px-1 py-1">
             <div className="flex items-center justify-between gap-2">
               <div className="font-medium text-foreground text-xs">
                 <T>Run on</T>
@@ -790,10 +823,10 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
                           type="button"
                           onClick={handleSelectAuto}
                           className={cn(
-                            "flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                            "flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                             target.mode === "local" && autoEnvironmentLabel
-                              ? "border-primary/40 bg-primary/[0.08] text-foreground"
-                              : "border-border/50 bg-background/40 text-foreground hover:border-border hover:bg-accent/60",
+                              ? "bg-accent text-foreground"
+                              : "text-foreground hover:bg-accent/60",
                           )}
                         >
                           <span className="flex min-w-0 flex-1 items-center gap-2">
@@ -828,10 +861,10 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
                             disabled={isRowDisabled}
                             onClick={() => handleSelectMachine(env)}
                             className={cn(
-                              "flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50",
+                              "flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50",
                               isSelected
-                                ? "border-primary/40 bg-primary/[0.08] text-foreground"
-                                : "border-border/50 bg-background/40 text-foreground hover:border-border hover:bg-accent/60",
+                                ? "bg-accent text-foreground"
+                                : "text-foreground hover:bg-accent/60",
                             )}
                           >
                             <span className="flex min-w-0 flex-1 items-center gap-2">
@@ -899,7 +932,7 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
 
                   {noticeBanner}
 
-                  {statusData === null || statusData.available ? (
+                  {!noticeBanner || sandboxes.length > 0 ? (
                     <>
                       {rankedSandboxes.length > 4 ? (
                         <Input
@@ -929,7 +962,7 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
                           ) : null}
                         </div>
                       ) : (
-                        <div className="flex max-h-52 flex-col gap-1 overflow-y-auto pr-0.5">
+                        <div className="flex max-h-48 flex-col gap-1 overflow-y-auto pr-0.5">
                           {filteredSandboxes.map((sandbox) => {
                             const connectedEnvId =
                               connectedEnvBySandboxName.get(sandbox.name) ?? null;
@@ -959,12 +992,12 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
                                   }
                                 }}
                                 className={cn(
-                                  "group flex cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                                  "group flex cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                                   isSelected
-                                    ? "border-primary/50 bg-primary/[0.10] ring-1 ring-primary/30"
+                                    ? "bg-accent"
                                     : isRecentlyCreated
-                                      ? "border-primary/45 bg-primary/[0.06] ring-1 ring-primary/25 hover:border-primary/65 hover:bg-primary/[0.10]"
-                                      : "border-border/50 bg-background/40 hover:border-border hover:bg-accent/60",
+                                      ? "bg-primary/[0.06] hover:bg-accent"
+                                      : "hover:bg-accent/60",
                                 )}
                               >
                                 <div className="min-w-0 flex-1">
@@ -1000,7 +1033,14 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
                                   </div>
                                   {sandbox.repo || sandbox.branch ? (
                                     <div className="mt-0.5 truncate pl-3 font-mono text-2xs text-muted-foreground">
-                                      {[sandbox.repo, sandbox.branch].filter(Boolean).join(" · ")}
+                                      {[
+                                        sandbox.repo
+                                          ? (githubSlug(sandbox.repo) ?? sandbox.repo)
+                                          : null,
+                                        sandbox.branch,
+                                      ]
+                                        .filter(Boolean)
+                                        .join(" · ")}
                                     </div>
                                   ) : null}
                                 </div>
@@ -1068,226 +1108,210 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
                   ) : null}
                 </div>
               </div>
+            ) : profiles.length === 0 ? (
+              (noticeBanner ??
+              (statusResult.waiting ? (
+                <div className="grid gap-2" role="status" aria-label={gt`Loading profiles…`}>
+                  <Skeleton className="h-7 w-full" />
+                  <Skeleton shape="card" className="h-20 w-full" />
+                </div>
+              ) : (
+                <p className="py-3 text-center text-xs text-muted-foreground">{gt`No sandbox profiles found`}</p>
+              )))
             ) : (
               <div className="flex flex-col gap-2.5">
                 {noticeBanner}
-
-                <div className="flex flex-col gap-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <label className="font-medium text-2xs text-muted-foreground">
-                      <T>Profile</T>
-                    </label>
-                    {selectedProfileInfo ? (
-                      <div className="flex flex-wrap items-center gap-1">
-                        {selectedProfileInfo.provider ? (
-                          <Badge size="sm" variant="outline">
-                            {selectedProfileInfo.provider}
-                          </Badge>
-                        ) : null}
-                        {selectedProfileInfo.hasS3Plugin ? (
-                          <Badge size="sm" variant="info">
-                            s3
-                          </Badge>
-                        ) : null}
-                        {selectedProfileInfo.hasT3Plugin ? (
-                          <Badge size="sm" variant="info">
-                            t3
-                          </Badge>
-                        ) : null}
-                        {selectedProfileInfo.hasSshPlugin ? (
-                          <Badge size="sm" variant="secondary">
-                            ssh
-                          </Badge>
-                        ) : null}
-                        {selectedProfileInfo.hasTailscalePlugin ? (
-                          <Badge size="sm" variant="secondary">
-                            tailscale
-                          </Badge>
-                        ) : null}
-                      </div>
-                    ) : null}
-                  </div>
-                  {profiles.length > 0 ? (
+                <div className="flex min-w-0 items-center gap-1">
+                  <div className="min-w-0 flex-1">
                     <Select
                       value={effectiveProfile ?? ""}
                       onValueChange={(nextProfile) => {
-                        if (typeof nextProfile !== "string" || nextProfile.length === 0) return;
-                        onChange(buildNewSandboxTarget({ profile: nextProfile, provider: "" }));
+                        if (typeof nextProfile !== "string" || !nextProfile) return;
+                        const {
+                          branch: _branch,
+                          useCurrentBranch: _useCurrentBranch,
+                          waitSetup: _waitSetup,
+                          skipStart: _skipStart,
+                          ...next
+                        } = buildNewSandboxTarget({ profile: nextProfile, provider: "" });
+                        onChange(next);
                       }}
                     >
-                      <SelectTrigger size="xs">
-                        <SelectValue>{effectiveProfile ?? gt`Select profile`}</SelectValue>
+                      <SelectTrigger size="compact" aria-label={gt`Profile`}>
+                        <SelectValue>
+                          <span className="flex items-center gap-2">
+                            <BoxIcon className="size-4 text-primary" aria-hidden />
+                            <span className="truncate font-medium">
+                              {effectiveProfile ?? gt`Select profile`}
+                            </span>
+                            {effectiveProfile === defaultProfile ? (
+                              <span className="ml-auto text-2xs text-muted-foreground">
+                                {effectiveProfile === projectDefaultProfile
+                                  ? gt`project default`
+                                  : effectiveProfile === lastUsedProfile
+                                    ? gt`last used`
+                                    : gt`default`}
+                              </span>
+                            ) : null}
+                          </span>
+                        </SelectValue>
                       </SelectTrigger>
                       <SelectPopup matchTriggerWidth>
                         {profiles.map((profile) => (
                           <SelectItem key={profile.name} value={profile.name}>
-                            <span className="flex items-center justify-between gap-2">
+                            <span className="flex min-w-0 items-center gap-2">
                               <span className="truncate font-medium">{profile.name}</span>
-                              {profile.provider ||
-                              profile.name === projectDefaultProfile ||
-                              profile.name === defaultProfile ? (
-                                <span className="text-2xs text-muted-foreground">
-                                  {profile.name === projectDefaultProfile
-                                    ? profile.provider
-                                      ? gt`${{ provider: profile.provider }} · project default`
-                                      : gt`project default`
-                                    : profile.name === lastUsedProfile
-                                      ? profile.provider
-                                        ? gt`${{ provider: profile.provider }} · last used`
-                                        : gt`last used`
-                                      : profile.name === defaultProfile
-                                        ? profile.provider
-                                          ? gt`${{ provider: profile.provider }} · default`
-                                          : gt`default`
-                                        : profile.provider}
-                                </span>
-                              ) : null}
-                            </span>
-                          </SelectItem>
-                        ))}
-                      </SelectPopup>
-                    </Select>
-                  ) : (
-                    <div className="rounded-md border border-border/60 bg-muted/25 px-2.5 py-1.5 text-xs text-muted-foreground">
-                      {statusResult.waiting ? gt`Loading profiles…` : gt`No sandbox profiles found`}
-                    </div>
-                  )}
-                  {selectedProfileInfo &&
-                  !selectedProfileInfo.error &&
-                  effectiveProfile &&
-                  ((canWriteProjectSettings &&
-                    (effectiveProfile !== projectDefaultProfile ||
-                      (hasProjectProfileOverride && effectiveProfile === projectDefaultProfile))) ||
-                    effectiveProfile !== inheritedDefaultProfile ||
-                    (defaultProfileOverride !== null &&
-                      effectiveProfile === defaultProfileOverride)) ? (
-                    <div className="flex flex-wrap items-center gap-1 pt-0.5">
-                      {canWriteProjectSettings && effectiveProfile !== projectDefaultProfile ? (
-                        <Button
-                          size="xs"
-                          variant="ghost-muted"
-                          disabled={savingDefaultProfile}
-                          onClick={() => void handleSetProjectDefaultProfile(effectiveProfile)}
-                        >
-                          <T>Default for project</T>
-                        </Button>
-                      ) : canWriteProjectSettings &&
-                        hasProjectProfileOverride &&
-                        effectiveProfile === projectDefaultProfile ? (
-                        <Button
-                          size="xs"
-                          variant="ghost-muted"
-                          disabled={savingDefaultProfile}
-                          onClick={() => void handleSetProjectDefaultProfile(null)}
-                        >
-                          <T>Reset project default</T>
-                        </Button>
-                      ) : null}
-                      {effectiveProfile !== inheritedDefaultProfile ? (
-                        <Button
-                          size="xs"
-                          variant="ghost-muted"
-                          disabled={savingDefaultProfile}
-                          onClick={() => void handleSetDefaultProfile(effectiveProfile)}
-                        >
-                          <T>Set as default</T>
-                        </Button>
-                      ) : defaultProfileOverride !== null &&
-                        effectiveProfile === defaultProfileOverride ? (
-                        <Button
-                          size="xs"
-                          variant="ghost-muted"
-                          disabled={savingDefaultProfile}
-                          onClick={() => void updateClientSettings({ sandboxDefaultProfile: "" })}
-                        >
-                          <T>Reset default</T>
-                        </Button>
-                      ) : null}
-                    </div>
-                  ) : null}
-                </div>
-
-                {createProviders.length > 1 ? (
-                  <div className="flex flex-col gap-1">
-                    <label className="font-medium text-2xs text-muted-foreground">
-                      <T>Runs on</T>
-                    </label>
-                    <Select
-                      value={effectiveCreateProvider}
-                      onValueChange={(nextProvider) => {
-                        if (typeof nextProvider !== "string" || nextProvider.length === 0) return;
-                        onChange(
-                          buildNewSandboxTarget({
-                            provider: nextProvider === createProviders[0]?.name ? "" : nextProvider,
-                          }),
-                        );
-                      }}
-                    >
-                      <SelectTrigger size="xs">
-                        <SelectValue>
-                          {createProviders.find((p) => p.name === effectiveCreateProvider)
-                            ?.description ?? effectiveCreateProvider}
-                        </SelectValue>
-                      </SelectTrigger>
-                      <SelectPopup matchTriggerWidth>
-                        {createProviders.map((provider, index) => (
-                          <SelectItem key={provider.name} value={provider.name}>
-                            <span className="flex items-center justify-between gap-2">
-                              <span className="truncate font-medium">{provider.description}</span>
-                              {index === 0 ? (
-                                <span className="text-2xs text-muted-foreground">
-                                  <T>default</T>
-                                </span>
-                              ) : null}
+                              <span className="ml-auto truncate text-2xs text-muted-foreground">
+                                {profile.name === projectDefaultProfile
+                                  ? gt`project default`
+                                  : profile.name === lastUsedProfile
+                                    ? gt`last used`
+                                    : profile.name === defaultProfile
+                                      ? gt`default`
+                                      : profile.defaultRepo}
+                              </span>
                             </span>
                           </SelectItem>
                         ))}
                       </SelectPopup>
                     </Select>
                   </div>
-                ) : null}
-
-                <div className="flex flex-col gap-1">
-                  <label
-                    htmlFor="sandbox-new-name"
-                    className="font-medium text-2xs text-muted-foreground"
-                  >
-                    <T>Sandbox name (optional)</T>
-                  </label>
-                  <Input
-                    id="sandbox-new-name"
-                    size="compact"
-                    value={target.mode === "new" ? (target.sandboxName ?? "") : ""}
-                    aria-invalid={nameValidationMessage ? true : undefined}
-                    placeholder={gt`Auto-generated if left blank`}
-                    onChange={(event) => {
-                      onChange(buildNewSandboxTarget({ sandboxName: event.target.value }));
-                    }}
-                  />
-                  {nameValidationMessage ? (
-                    <p className="text-2xs text-destructive-foreground">{nameValidationMessage}</p>
+                  {selectedProfileInfo &&
+                  !selectedProfileInfo.error &&
+                  effectiveProfile &&
+                  ((canWriteProjectSettings &&
+                    (effectiveProfile !== projectDefaultProfile || hasProjectProfileOverride)) ||
+                    effectiveProfile !== inheritedDefaultProfile ||
+                    effectiveProfile === defaultProfileOverride) ? (
+                    <Menu>
+                      <MenuTrigger
+                        render={
+                          <Button
+                            size="icon-sm"
+                            variant="ghost-muted"
+                            aria-label={gt`More actions for ${{ name: effectiveProfile }}`}
+                            disabled={savingDefaultProfile}
+                          />
+                        }
+                      >
+                        <EllipsisIcon aria-hidden />
+                      </MenuTrigger>
+                      <MenuPopup align="end">
+                        {canWriteProjectSettings && effectiveProfile !== projectDefaultProfile ? (
+                          <MenuItem
+                            onClick={() => void handleSetProjectDefaultProfile(effectiveProfile)}
+                          >
+                            <T>Default for project</T>
+                          </MenuItem>
+                        ) : canWriteProjectSettings && hasProjectProfileOverride ? (
+                          <MenuItem onClick={() => void handleSetProjectDefaultProfile(null)}>
+                            <T>Reset project default</T>
+                          </MenuItem>
+                        ) : null}
+                        {effectiveProfile !== inheritedDefaultProfile ? (
+                          <MenuItem onClick={() => void handleSetDefaultProfile(effectiveProfile)}>
+                            <T>Set as default</T>
+                          </MenuItem>
+                        ) : effectiveProfile === defaultProfileOverride ? (
+                          <MenuItem
+                            onClick={() => void updateClientSettings({ sandboxDefaultProfile: "" })}
+                          >
+                            <T>Reset default</T>
+                          </MenuItem>
+                        ) : null}
+                      </MenuPopup>
+                    </Menu>
                   ) : null}
                 </div>
-
-                <div className="flex flex-col gap-1">
-                  <label
-                    htmlFor="sandbox-new-repo"
-                    className="font-medium text-2xs text-muted-foreground"
-                  >
-                    <T>Repository to clone (optional)</T>
+                {selectedProfileInfo?.error ? (
+                  <p className="text-xs text-destructive-foreground">{selectedProfileInfo.error}</p>
+                ) : selectedProfileInfo && open ? (
+                  <SandboxProfileSummary
+                    environmentId={sandboxHostEnvironmentId}
+                    profile={selectedProfileInfo}
+                    projectRepo={repoUrl}
+                    hasControlPlane={hasControlPlane}
+                    waitSetup={target.mode === "new" && !!target.waitSetup}
+                    skipStart={target.mode === "new" && !!target.skipStart}
+                    launchBusy={launchBusy}
+                    onLaunchOptionsChange={(options) =>
+                      onChange(
+                        buildNewSandboxTarget({ profile: selectedProfileInfo.name, ...options }),
+                      )
+                    }
+                  />
+                ) : null}
+                <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4 gap-y-2 text-xs">
+                  {providerDescription ? (
+                    <>
+                      <span className="text-muted-foreground">
+                        <T>Runs on</T>
+                      </span>
+                      {createProviders.length > 1 ? (
+                        <Select
+                          value={effectiveCreateProvider}
+                          onValueChange={(value) => {
+                            if (typeof value === "string" && value)
+                              onChange(
+                                buildNewSandboxTarget({
+                                  provider: value === createProviders[0]?.name ? "" : value,
+                                }),
+                              );
+                          }}
+                        >
+                          <SelectTrigger size="compact" aria-label={gt`Runs on`}>
+                            <SelectValue>
+                              <SandboxProviderLabel
+                                name={effectiveCreateProvider}
+                                description={providerDescription}
+                              />
+                            </SelectValue>
+                          </SelectTrigger>
+                          <SelectPopup matchTriggerWidth={false}>
+                            {createProviders.map((provider, index) => (
+                              <SelectItem key={provider.name} value={provider.name}>
+                                <span className="flex items-center gap-2">
+                                  <SandboxProviderLabel
+                                    name={provider.name}
+                                    description={provider.description}
+                                  />
+                                  {index === 0 ? (
+                                    <span className="text-2xs text-muted-foreground">
+                                      <T>default</T>
+                                    </span>
+                                  ) : null}
+                                </span>
+                              </SelectItem>
+                            ))}
+                          </SelectPopup>
+                        </Select>
+                      ) : (
+                        <SandboxProviderLabel
+                          name={effectiveCreateProvider}
+                          description={providerDescription}
+                        />
+                      )}
+                    </>
+                  ) : null}
+                  <label htmlFor="sandbox-new-name" className="text-muted-foreground">
+                    <T>Name</T>
                   </label>
-                  <Input
-                    id="sandbox-new-repo"
-                    size="compact"
-                    value={target.mode === "new" ? (target.repoUrl ?? "") : (repoUrl ?? "")}
-                    placeholder="https://github.com/owner/repo"
-                    onChange={(event) => {
-                      onChange(buildNewSandboxTarget({ repoUrl: event.target.value }));
-                    }}
+                  <SandboxNameInput
+                    id="sandbox-new-name"
+                    seed={target.nameSeed ?? nameSeed}
+                    sandboxes={sandboxes}
+                    value={target.mode === "new" ? (target.sandboxName ?? "") : ""}
+                    invalid={!!nameValidationMessage}
+                    disabled={launchBusy}
+                    onChange={(sandboxName, nameSeed) =>
+                      onChange(buildNewSandboxTarget({ sandboxName, nameSeed }))
+                    }
                   />
                 </div>
-
-                {currentBranch ? (
+                {nameValidationMessage ? (
+                  <p className="text-2xs text-destructive-foreground">{nameValidationMessage}</p>
+                ) : null}
+                {showBranch ? (
                   <label className="flex cursor-pointer items-center gap-2 rounded-md border border-border/50 bg-muted/20 px-2.5 py-1.5 text-xs">
                     <Checkbox
                       checked={Boolean(
@@ -1320,43 +1344,34 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
                 ) : null}
 
                 {onLaunchNow ? (
-                  <div className="flex items-center justify-between gap-2 pt-0.5">
-                    <span className="text-2xs text-muted-foreground">
-                      <T>Starts on send, or pre-warm now.</T>
-                    </span>
-                    <div className="flex shrink-0 items-center gap-1.5">
-                      {target.mode !== "new" ? (
-                        <Button
-                          size="xs"
-                          variant="ghost"
-                          disabled={
-                            !effectiveProfile || Boolean(nameValidationMessage) || launchBusy
-                          }
-                          onClick={() => {
-                            onChange(buildNewSandboxTarget());
-                            setOpen(false);
-                            onComposerFocusRequest?.();
-                          }}
-                        >
-                          <T>Use on send</T>
-                        </Button>
-                      ) : null}
-                      <Button
-                        size="xs"
-                        variant="outline"
-                        disabled={!canLaunchNew}
-                        onClick={() => {
-                          const nextTarget = buildNewSandboxTarget();
-                          onChange(nextTarget);
-                          setOpen(false);
-                          onLaunchNow(nextTarget);
-                          onComposerFocusRequest?.();
-                        }}
-                      >
-                        <PlayIcon className="size-3" aria-hidden="true" />
-                        {launchBusy ? gt`Launching…` : gt`Launch now`}
-                      </Button>
-                    </div>
+                  <div className="grid grid-cols-2 gap-2 pt-0.5">
+                    <Button
+                      size="compact"
+                      variant="outline"
+                      disabled={!canLaunchNew}
+                      onClick={() => {
+                        onChange(buildNewSandboxTarget());
+                        setOpen(false);
+                        onComposerFocusRequest?.();
+                      }}
+                    >
+                      {target.mode === "new" ? <CheckIcon aria-hidden /> : null}
+                      <T>Use on send</T>
+                    </Button>
+                    <Button
+                      size="compact"
+                      disabled={!canLaunchNew}
+                      onClick={() => {
+                        const nextTarget = buildNewSandboxTarget();
+                        onChange(nextTarget);
+                        setOpen(false);
+                        onLaunchNow(nextTarget);
+                        onComposerFocusRequest?.();
+                      }}
+                    >
+                      <PlayIcon className="size-3" aria-hidden="true" />
+                      {launchBusy ? gt`Launching…` : gt`Launch now`}
+                    </Button>
                   </div>
                 ) : null}
               </div>

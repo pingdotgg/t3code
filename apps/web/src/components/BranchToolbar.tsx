@@ -1029,6 +1029,7 @@ export const BranchToolbar = memo(function BranchToolbar({
           showSandboxSelector ? (
             <>
               <BranchToolbarRunTargetSelector
+                nameSeed={draftId ?? threadId}
                 displayMode="panel"
                 environmentId={environmentId}
                 isSandboxEnvironment={isSandboxEnvironment}
@@ -1139,6 +1140,7 @@ export const BranchToolbar = memo(function BranchToolbar({
       {showSandboxSelector ? (
         <div className="flex min-h-7 min-w-10 flex-1 items-center gap-1 sm:min-h-6">
           <BranchToolbarRunTargetSelector
+            nameSeed={draftId ?? threadId}
             environmentId={environmentId}
             isSandboxEnvironment={isSandboxEnvironment}
             sandboxHostEnvironmentId={effectiveSandboxHostEnvironmentId}

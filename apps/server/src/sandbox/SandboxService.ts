@@ -463,8 +463,9 @@ const make = Effect.gen(function* () {
             sandboxName = validated;
           } else {
             sandboxName = generateSandboxName(
-              yield* random.uuidV4(),
+              input.nameSeed ?? (yield* random.uuidV4()),
               new Set(initialStatus.sandboxes.map((entry) => entry.name)),
+              input.nameStyle,
             );
           }
           targetProfile = requestedProfile ?? (initialStatus.defaultProfile || undefined);
@@ -534,6 +535,8 @@ const make = Effect.gen(function* () {
             if (provider) {
               upArgs.push("--provider", provider);
             }
+            if (input.waitSetup) upArgs.push("--wait-setup");
+            if (input.skipStart) upArgs.push("--no-start");
             upArgs.push("--tag", `${SANDBOX_CREATED_BY_TAG_KEY}=${SANDBOX_CREATED_BY_TAG_VALUE}`);
           }
           if (initialProfileInfo?.hasT3Plugin && !initialProfileInfo.hasS3Plugin) {

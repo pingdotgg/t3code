@@ -1,3 +1,5 @@
+import type { SandboxNameStyle } from "@t3tools/contracts";
+
 export const SANDBOX_NAME_ADJECTIVES = [
   "grim",
   "stark",
@@ -74,22 +76,182 @@ export const SANDBOX_NAME_ANIMALS = [
   "bukk",
 ] as const;
 
-const PAIRS = SANDBOX_NAME_ADJECTIVES.flatMap((adjective) =>
-  SANDBOX_NAME_ANIMALS.map((animal) => `${adjective}-${animal}`),
-);
+const words = {
+  norse: [SANDBOX_NAME_ADJECTIVES, SANDBOX_NAME_ANIMALS],
+  "adjective-animal": [
+    [
+      "quiet",
+      "brave",
+      "bright",
+      "calm",
+      "clever",
+      "curious",
+      "daring",
+      "eager",
+      "fast",
+      "gentle",
+      "happy",
+      "jolly",
+      "kind",
+      "lively",
+      "lucky",
+      "merry",
+      "nimble",
+      "playful",
+      "proud",
+      "quick",
+      "shy",
+      "sleepy",
+      "smart",
+      "soft",
+      "steady",
+      "sunny",
+      "swift",
+      "tiny",
+      "warm",
+      "wise",
+      "witty",
+      "bold",
+      "cozy",
+      "fuzzy",
+      "neat",
+      "patient",
+      "peaceful",
+      "silly",
+      "smooth",
+      "wild",
+    ],
+    [
+      "otter",
+      "badger",
+      "bear",
+      "bee",
+      "bison",
+      "cat",
+      "crane",
+      "crow",
+      "deer",
+      "dolphin",
+      "duck",
+      "eagle",
+      "falcon",
+      "finch",
+      "fox",
+      "gecko",
+      "goat",
+      "hawk",
+      "koala",
+      "lion",
+      "lynx",
+      "moose",
+      "owl",
+      "panda",
+      "penguin",
+      "puffin",
+      "rabbit",
+      "raven",
+      "seal",
+      "shark",
+      "sparrow",
+      "tiger",
+      "turtle",
+      "whale",
+      "wolf",
+      "zebra",
+    ],
+  ],
+  "color-noun": [
+    [
+      "amber",
+      "aqua",
+      "azure",
+      "blue",
+      "bronze",
+      "cobalt",
+      "copper",
+      "coral",
+      "crimson",
+      "cyan",
+      "emerald",
+      "gold",
+      "green",
+      "indigo",
+      "jade",
+      "lilac",
+      "lime",
+      "mint",
+      "navy",
+      "olive",
+      "orange",
+      "peach",
+      "pink",
+      "plum",
+      "purple",
+      "red",
+      "rose",
+      "ruby",
+      "silver",
+      "teal",
+      "violet",
+      "yellow",
+    ],
+    [
+      "comet",
+      "bay",
+      "brook",
+      "canyon",
+      "cedar",
+      "cliff",
+      "cloud",
+      "cove",
+      "dawn",
+      "delta",
+      "dune",
+      "field",
+      "flame",
+      "forest",
+      "glade",
+      "hill",
+      "island",
+      "lake",
+      "leaf",
+      "maple",
+      "meadow",
+      "mist",
+      "moon",
+      "ocean",
+      "orchid",
+      "peak",
+      "pine",
+      "reef",
+      "ridge",
+      "river",
+      "sky",
+      "star",
+      "stone",
+      "storm",
+      "sun",
+      "tide",
+      "valley",
+      "wave",
+      "willow",
+      "wind",
+    ],
+  ],
+} as const satisfies Record<SandboxNameStyle, readonly [readonly string[], readonly string[]]>;
 
-/**
- * An adjective and an animal of old Scandinavia, such as `grim-wulf`. `seedHex` picks the pair;
- * a pair in `taken` is passed over, and when every pair is taken the name gets a number.
- */
 export function generateSandboxName(
   seedHex: string,
   taken: ReadonlySet<string> = new Set(),
+  style: SandboxNameStyle = "adjective-animal",
 ): string {
+  const [prefixes, suffixes] = words[style];
+  const count = prefixes.length * suffixes.length;
   const seed = Number.parseInt(seedHex.replace(/[^0-9a-f]/gi, "").slice(0, 8) || "0", 16);
   for (let round = 1; ; round++) {
-    for (let step = 0; step < PAIRS.length; step++) {
-      const pair = PAIRS[(seed + step) % PAIRS.length]!;
+    for (let step = 0; step < count; step++) {
+      const index = (seed + step) % count;
+      const pair = `${prefixes[Math.floor(index / suffixes.length)]}-${suffixes[index % suffixes.length]}`;
       const name = round === 1 ? pair : `${pair}-${round}`;
       if (!taken.has(name)) return name;
     }
@@ -135,7 +297,6 @@ export function sandboxNameInRunes(name: string): string {
   return name.toLowerCase().replace(/th|ng|[a-z-]/g, (letters) => RUNES[letters] ?? letters);
 }
 
-/** How a sandbox's name is shown: in runes unless the person chose Latin letters. */
 export function displaySandboxName(name: string, script: SandboxNameScript): string {
   return script === "runes" ? sandboxNameInRunes(name) : name;
 }

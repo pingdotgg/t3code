@@ -538,6 +538,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.effortDisplay !== DEFAULT_UNIFIED_SETTINGS.effortDisplay
       ? [gt`Effort display`]
       : []),
+    ...(settings.sandboxNameStyle !== DEFAULT_UNIFIED_SETTINGS.sandboxNameStyle
+      ? [gt`Sandbox name style`]
+      : []),
     ...(settings.sandboxNameScript !== DEFAULT_UNIFIED_SETTINGS.sandboxNameScript
       ? [gt`Sandbox names`]
       : []),
@@ -752,6 +755,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       chatWidth: DEFAULT_UNIFIED_SETTINGS.chatWidth,
       htmlPreviewWidth: DEFAULT_UNIFIED_SETTINGS.htmlPreviewWidth,
       effortDisplay: DEFAULT_UNIFIED_SETTINGS.effortDisplay,
+      sandboxNameStyle: DEFAULT_UNIFIED_SETTINGS.sandboxNameStyle,
       sandboxNameScript: DEFAULT_UNIFIED_SETTINGS.sandboxNameScript,
       mathRenderingEnabled: DEFAULT_UNIFIED_SETTINGS.mathRenderingEnabled,
       language: DEFAULT_UNIFIED_SETTINGS.language,

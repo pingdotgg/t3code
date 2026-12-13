@@ -32,14 +32,51 @@ const { Children, mocks } = vi.hoisted(() => ({
 
 vi.mock("react-native", () => ({
   View: Children,
-  Pressable: ({ children, onPress }: { children?: ReactNode; onPress?: () => void }) => (
-    <button onClick={onPress}>{children}</button>
-  ),
+  TextInput: ({ value }: { value: string }) => <input value={value} readOnly />,
+
+  Pressable: ({
+    children,
+    onPress,
+    accessibilityLabel,
+  }: {
+    children?: ReactNode;
+    onPress?: () => void;
+    accessibilityLabel?: string;
+  }) => <button onClick={onPress}>{accessibilityLabel ?? children}</button>,
 }));
 vi.mock("@react-navigation/native", () => ({
   useNavigation: () => ({ navigate: mocks.navigate }),
 }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
+vi.mock("expo-image", () => ({ Image: () => null }));
+vi.mock("../../components/ui/useControlTheme", () => ({ useControlTheme: () => ({ colors: {} }) }));
+vi.mock("../../components/ui/ListSection", () => ({ ListSection: Children }));
+vi.mock("../../components/ui/ListToggleRow", () => ({
+  ListToggleRow: ({
+    label,
+    onValueChange,
+    value,
+  }: {
+    label: string;
+    value: boolean;
+    onValueChange: (v: boolean) => void;
+  }) => <button onClick={() => onValueChange(!value)}>{label}</button>,
+}));
+vi.mock("../../components/ui/Button", () => ({
+  Button: ({
+    label,
+    onPress,
+    disabled,
+  }: {
+    label: string;
+    onPress: () => void;
+    disabled: boolean;
+  }) => (
+    <button onClick={onPress} disabled={disabled}>
+      {label}
+    </button>
+  ),
+}));
 vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
 vi.mock("../../components/ui/AppText", () => ({ AppText: Children }));
 vi.mock("../../components/ui/Dialog", () => ({ alert: mocks.alert }));
@@ -207,6 +244,7 @@ vi.mock("./useSandboxHost", () => ({
 }));
 
 import { CONTROL_PLANE_SANDBOX_HOST } from "../../state/sandbox-host";
+import { SandboxLaunchForm } from "./SandboxLaunchForm";
 import { SandboxesRouteScreen } from "./SandboxesRouteScreen";
 
 const hostId = EnvironmentId.make("mac");
@@ -298,6 +336,57 @@ describe("SandboxesRouteScreen", () => {
       );
       buttons[index]!.click();
     });
+
+  it("reviews a profile before launching and keeps overrides scoped to that profile", async () => {
+    const create = vi.fn().mockResolvedValue(undefined);
+    const base = status().profiles[0]!;
+    const profiles = [
+      { ...base, defaultRepo: "https://github.com/team/api.git", plugins: ["codex", "start"] },
+      { ...base, name: "empty", plugins: ["claude"] },
+    ];
+    await act(async () =>
+      root.render(
+        <RegistryContext value={registry}>
+          <SandboxLaunchForm
+            hostId={hostId}
+            profiles={profiles}
+            defaultProfile="team"
+            projectRepo="team/fallback"
+            sandboxes={[]}
+            canCreate
+            busy={false}
+            pending={false}
+            onCreate={create}
+          />
+        </RegistryContext>,
+      ),
+    );
+    expect(container.textContent).toContain("team/api");
+    expect(container.textContent).not.toContain("Repository to clone");
+    expect(container.querySelector("input")?.value).toMatch(/^[a-z]+-[a-z]+$/);
+    await press("Plugins");
+    expect(container.textContent).toContain("Codex");
+    await press("Wait for setup scripts");
+    await press("Skip start command");
+    expect(create).not.toHaveBeenCalled();
+    await press("Create & open");
+    expect(create).toHaveBeenCalledWith({
+      mode: "new",
+      profile: "team",
+      nameSeed: "request",
+      waitSetup: true,
+      skipStart: true,
+    });
+    await press("empty");
+    expect(container.textContent).not.toContain("Skip start command");
+    await press("Create & open");
+    expect(create).toHaveBeenLastCalledWith({
+      mode: "new",
+      profile: "empty",
+      repo: "team/fallback",
+      nameSeed: "request",
+    });
+  });
 
   it("asks for a host or control plane before anything else", async () => {
     mocks.host = null;

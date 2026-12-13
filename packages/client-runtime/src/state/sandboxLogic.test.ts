@@ -105,8 +105,8 @@ describe("sandboxNameProblem", () => {
     expect(sandboxNameProblem("api-")).toBe("invalid");
   });
 
-  it("rejects a name longer than 63 characters before looking at its characters", () => {
-    expect(sandboxNameProblem("A".repeat(64))).toBe("too-long");
+  it("rejects a name longer than 31 characters before looking at its characters", () => {
+    expect(sandboxNameProblem("A".repeat(32))).toBe("too-long");
   });
 });
 

@@ -21,8 +21,15 @@ describe("sandbox names", () => {
     expect(everyPair.every((name) => validateSandboxName(name) === name)).toBe(true);
   });
 
+  it("uses adjective-animal by default and keeps Norse seeds stable", () => {
+    expect(generateSandboxName("0")).toBe("quiet-otter");
+    expect(generateSandboxName("0", new Set(), "norse")).toBe("grim-wulf");
+    expect(generateSandboxName("0", new Set(), "color-noun")).toBe("amber-comet");
+    expect(generateSandboxName("0", new Set(["amber-comet"]), "color-noun")).toBe("amber-bay");
+  });
+
   it("numbers a name once every pair is taken", () => {
-    const name = generateSandboxName("00000000", new Set(everyPair));
+    const name = generateSandboxName("00000000", new Set(everyPair), "norse");
     expect(name).toBe(`${everyPair[0]}-2`);
   });
 
