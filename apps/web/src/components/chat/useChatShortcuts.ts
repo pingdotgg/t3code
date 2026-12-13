@@ -1,5 +1,5 @@
 import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t3tools/contracts";
-import { useEffect, useEffectEvent } from "react";
+import { useEffect, useEffectEvent, useRef } from "react";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import {
   resolveChatShortcutCommand,
@@ -131,6 +131,7 @@ interface ChatShortcutsInput {
  * act on the current render without re-registering on every change.
  */
 export function useChatShortcuts(input: ChatShortcutsInput) {
+  const deferredSelectionKeys = useRef(new WeakSet<KeyboardEvent>());
   const embedded = input.embedded === true;
   const composerElement = embedded ? (input.composerElement ?? null) : null;
   const handleShortcut = useEffectEvent((event: KeyboardEvent) => {
@@ -160,6 +161,15 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     };
 
     if (!inSideChatPane && shouldTypeToFocusComposer(event)) {
+      // Give the document selection toolbar first use of a typed letter, even
+      // before it paints. Unclaimed keys reach the composer on bubble.
+      if (
+        event.eventPhase === Event.CAPTURING_PHASE &&
+        event.view?.getSelection()?.isCollapsed === false
+      ) {
+        deferredSelectionKeys.current.add(event);
+        return;
+      }
       const shortcutContext = getShortcutContext();
       const claimsCiteSelection =
         (event.view?.document ?? document).querySelector(
@@ -296,6 +306,11 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       embeddedPanes.add(pane);
       trackPopupOwner(paneWindow.document.activeElement);
     }
+    const onUnclaimedKey = (event: KeyboardEvent) => {
+      if (deferredSelectionKeys.current.delete(event) && !event.defaultPrevented)
+        handleShortcut(event);
+    };
+    if (!pane) paneWindow.addEventListener("keydown", onUnclaimedKey);
     const onKeyDownCapture = (event: KeyboardEvent) =>
       pane ? handleSideChatShortcut(event, pane) : handleShortcut(event);
     const onKeyDown = (event: KeyboardEvent) => dismissFind(event, pane);
@@ -313,6 +328,8 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
           paneWindow.removeEventListener("focusin", onPopupOwnerEvent, true);
           paneWindow.removeEventListener("pointerdown", onPopupOwnerEvent, true);
         }
+      } else {
+        paneWindow.removeEventListener("keydown", onUnclaimedKey);
       }
     };
   }, [composerElement, embedded]);

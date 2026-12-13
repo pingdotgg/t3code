@@ -114,6 +114,20 @@ function Chat(props: {
 // router: false because the chat shortcuts and the launcher stand-in never navigate.
 const options = { router: false } as const;
 
+it("types into the composer once when a selection has no citation action", async () => {
+  const composerKeys: string[] = [];
+  await using screen = await render(
+    <>
+      <Chat composerKeys={composerKeys} />
+      <p>Unrelated selection</p>
+    </>,
+    options,
+  );
+  window.getSelection()!.selectAllChildren(screen.getByText("Unrelated selection").element());
+  await userEvent.keyboard("x");
+  expect(composerKeys).toEqual(["x"]);
+});
+
 it("leaves the launcher's letters to the launcher, in either case", async () => {
   const composerKeys: string[] = [];
   const received: string[] = [];

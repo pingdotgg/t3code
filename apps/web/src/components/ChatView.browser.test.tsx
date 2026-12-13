@@ -866,3 +866,46 @@ it("a delegated thread names its source by the environment's current name in bot
     .element(page.getByText(/^From /), { timeout: 5_000 })
     .toHaveTextContent("From Render scenarios");
 });
+
+it.each(["immediate", "toolbar"])(
+  "typing after selecting an assistant response starts a citation comment (%s)",
+  async (timing) => {
+    const thread = threadWithHistory("layout", 1);
+    using _environment = installFakeEnvironment([thread]);
+    await page.viewport(1152, 768);
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    });
+    const router = getRouter(
+      createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+    );
+    await router.load();
+    await using _app = await render(<AppRoot router={router} />, { router: false });
+    const passage = page.getByText("ran the tests", { exact: true });
+    await expect.element(passage).toBeVisible();
+    if (timing === "immediate") {
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+      window.getSelection()!.selectAllChildren(passage.element());
+      document.body.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          view: window,
+          key: "W",
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      await expect.element(page.getByLabelText("Comment on selected text")).toHaveFocus();
+      await userEvent.keyboard("hich tests?");
+    } else {
+      await passage.dblClick({ position: { x: 10, y: 10 } });
+      expect(window.getSelection()?.toString()).toBe("ran");
+      await expect.element(page.getByRole("button", { name: "Cite selection" })).toBeVisible();
+      await userEvent.keyboard("Which tests?");
+    }
+    const comment = page.getByLabelText("Comment on selected text");
+    await expect.element(comment).toHaveValue("Which tests?");
+    await expect.element(comment).toHaveFocus();
+  },
+);
