@@ -2058,15 +2058,21 @@ it.effect(
             },
           ],
         });
-        const afterRestart = runs.map((run) =>
-          run.id === deliveryId ? { ...run, restartContinuationOfRunId: runId } : run,
-        );
         const waiting = thread.pullRequests?.filter((pr) => pr.watch) ?? [];
-        assert.equal(
-          yield* pullRequestWaitRunId(afterRestart, thread, waiting, store),
-          deliveryId,
-          "restart inherits the PR wait",
-        );
+        for (const lineage of [
+          "restartContinuationOfRunId",
+          "usageLimitContinuationOfRunId",
+          "manualContinuationOfRunId",
+        ] as const) {
+          const continued = runs.map((run) =>
+            run.id === deliveryId ? { ...run, [lineage]: runId } : run,
+          );
+          assert.equal(
+            yield* pullRequestWaitRunId(continued, thread, waiting, store),
+            deliveryId,
+            lineage,
+          );
+        }
         yield* eventSink.write({
           events: [
             {

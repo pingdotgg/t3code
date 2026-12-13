@@ -2746,8 +2746,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           message.id.startsWith(quietReleaseMessagePrefix)
         ) {
           const release = quietReleaseWatch(projection.thread, message);
-          return (
-            !release || !(yield* releasesGoalWait(projectionStore, projection.thread, release))
+          if (!release) return true;
+          return yield* releasesGoalWait(projectionStore, projection.thread, release).pipe(
+            Effect.map((owner) => !owner),
+            Effect.catch((cause) =>
+              Effect.logWarning("Retrying queued PR release eligibility", {
+                threadId,
+                runId: run.id,
+                cause,
+              }).pipe(Effect.as("retry-release" as const)),
+            ),
           );
         }
         const stamps = monitorPullRequestStamps(message.notification?.source);
@@ -2756,7 +2764,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           stamps.every((stamp) => currentLinkForWatchStamp(projection, stamp) === undefined)
         );
       });
-      while (storedQueuedRun !== undefined && (yield* staleWatchWake(storedQueuedRun))) {
+      while (storedQueuedRun !== undefined) {
+        const stale = yield* staleWatchWake(storedQueuedRun);
+        if (stale === "retry-release") return stale;
+        if (!stale) break;
         yield* writeSystemEvents(
           queuedRunCancellationEvents(projection, storedQueuedRun, yield* DateTime.now),
         );
@@ -3649,12 +3660,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   );
 
   // A provider failure hold leaves buffered wakes unheld, so a second pass starts the first one.
-  const startNextQueuedRun = (...args: Parameters<typeof startNextQueuedRunOnce>) =>
+  const advanceQueue = (...args: Parameters<typeof startNextQueuedRunOnce>) =>
     startNextQueuedRunOnce(...args).pipe(
-      Effect.flatMap((wakeLeftUnheld) =>
-        wakeLeftUnheld === true ? startNextQueuedRunOnce(args[0]) : Effect.void,
+      Effect.filterOrElse(
+        (result) => result !== true,
+        () => startNextQueuedRunOnce(args[0]),
       ),
     );
+  const releaseRetries = yield* FiberMap.make<ThreadId>();
+  const startNextQueuedRun = Effect.fnUntraced(function* (
+    ...args: Parameters<typeof startNextQueuedRunOnce>
+  ) {
+    if ((yield* advanceQueue(...args)) !== "retry-release") return;
+    const [threadId] = args;
+    // Leave the run queued and release the dispatch lock between attempts.
+    yield* Effect.gen(function* () {
+      for (let delay = 1; ; delay = Math.min(delay * 2, 30)) {
+        yield* Effect.sleep(Duration.seconds(delay));
+        if ((yield* threadDispatch.withLock(threadId, advanceQueue(...args))) !== "retry-release")
+          return;
+      }
+    }).pipe(FiberMap.run(releaseRetries, threadId, { onlyIfMissing: true }));
+  });
 
   const readContinuationStartRetry = Effect.fnUntraced(function* (
     threadId: ThreadId,
@@ -4704,9 +4731,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // An idle thread dispatches immediately, bypassing queued-wake validation.
       const outdated = entries.map(
         ({ entry, link }) =>
-          wake?.notification.source.kind === "monitor" &&
+          (quietOwner !== undefined || wake?.notification.source.kind === "monitor") &&
           entry.watch !== null &&
-          pullRequestSnapshotEndsWatch(link?.snapshot ?? null, entry.startedAt),
+          pullRequestSnapshotEndsWatch(
+            link?.snapshot ?? null,
+            entry.startedAt,
+            quietOwner === undefined ? undefined : entry.watch.openObservedAt,
+          ),
       );
       if (
         entries.some(
@@ -4714,6 +4745,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             (retryEnded ? link?.endedWatch : link?.watch)?.startedAt !== entry.startedAt,
         ) ||
         (wake && inactive) ||
+        // Retry the host read without consuming the last wait when a later close wins.
+        (quietOwner !== undefined && outdated[0]) ||
         // One wake cannot drop the news of just some of its pull requests; the sender splits it.
         (entries.length > 1 && outdated.some(Boolean))
       ) {
@@ -4758,6 +4791,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...key,
         ...(entries.length > 1 && owners[index] !== undefined && { sourceRunId: owners[index] }),
         watchStartedAt: entry.startedAt,
+        ...(quietOwner &&
+          entry.watch?.openObservedAt && { openObservedAt: entry.watch.openObservedAt }),
         headSha: entry.includesRemarks === true ? null : (entry.watch?.headSha ?? null),
         ...(entry.watch === null ? { watchEnded: true } : {}),
         ...(entries.length > 1 && sections?.[index] !== undefined
@@ -15236,8 +15271,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 (cause) => new OrchestratorProjectionError({ threadId: thread.id, cause }),
               ),
             )).messages;
-    const bufferedMessageIds = new Set(
-      queuedMessages.filter(isBufferedProviderNotification).map((message) => message.id),
+    const cancelledMessageIds = new Set(
+      queuedMessages
+        .filter(
+          (message) =>
+            isBufferedProviderNotification(message) ||
+            (message.creationSource === "server" &&
+              message.createdBy === "agent" &&
+              message.id.startsWith(quietReleaseMessagePrefix)),
+        )
+        .map((message) => message.id),
     );
     for (const run of runs) {
       // A resumed queue can have a lower ordinal than a pending continuation source.
@@ -15250,7 +15293,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* markStoppedRun({ ...input, thread, run });
       }
       if (run.status !== "queued") continue;
-      if (bufferedMessageIds.has(run.userMessageId)) {
+      if (cancelledMessageIds.has(run.userMessageId)) {
         yield* dispatchQueuedRunCancel(
           {
             type: "queued-run.cancel",

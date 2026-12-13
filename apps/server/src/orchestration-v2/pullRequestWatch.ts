@@ -34,6 +34,7 @@ export function monitorPullRequestStamps(
 export function pullRequestSnapshotEndsWatch(
   snapshot: ThreadPullRequestLink["snapshot"],
   watchStartedAt: ThreadPullRequestWatch["startedAt"],
+  openObservedAt?: ThreadPullRequestWatch["openObservedAt"],
 ): boolean {
   return (
     snapshot?.state === "merged" ||
@@ -42,7 +43,12 @@ export function pullRequestSnapshotEndsWatch(
       DateTime.isGreaterThanOrEqualTo(
         DateTime.makeUnsafe(snapshot.syncedAt),
         DateTime.makeUnsafe(watchStartedAt),
-      ))
+      ) &&
+      (openObservedAt === undefined ||
+        DateTime.isGreaterThanOrEqualTo(
+          DateTime.makeUnsafe(snapshot.syncedAt),
+          DateTime.makeUnsafe(openObservedAt),
+        )))
   );
 }
 
@@ -72,6 +78,7 @@ export function currentLinkForWatchStamp(
     );
     return endedWithNotice &&
       link.endedWatch?.startedAt === stamp.watchStartedAt &&
+      (stamp.headSha === null || link.endedWatch.headSha === stamp.headSha) &&
       !pullRequestSnapshotEndsWatch(link.snapshot, stamp.watchStartedAt)
       ? link
       : undefined;

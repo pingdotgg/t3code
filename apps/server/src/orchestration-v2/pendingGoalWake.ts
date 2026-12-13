@@ -148,6 +148,14 @@ function watchStart(link: ThreadPullRequestLink, history: RunHistory): RunStart 
     : { time: Date.parse(watch.startedAt), ordinal: Number.MAX_SAFE_INTEGER };
 }
 
+function continuationSource(run: OrchestrationV2Run) {
+  return (
+    run.restartContinuationOfRunId ??
+    run.usageLimitContinuationOfRunId ??
+    run.manualContinuationOfRunId
+  );
+}
+
 /** Runs can start out of queue order. At delivery, find any newer task that took ownership
  * while the wake was queued. Inspecting, pausing, or resuming a goal keeps its task. */
 const interveningTask = Effect.fnUntraced(function* (
@@ -168,7 +176,7 @@ const interveningTask = Effect.fnUntraced(function* (
       latestKnown = run;
       break;
     }
-    if (run.restartContinuationOfRunId) continue;
+    if (continuationSource(run)) continue;
     if (run.goalWaitInputKind === "task") {
       latestKnown = run;
       break;
@@ -255,7 +263,7 @@ export const pullRequestWaitRunId = Effect.fn("PendingGoalWake.pullRequestWaitRu
             : undefined
         : undefined;
     const parentId =
-      run.restartContinuationOfRunId ?? message?.delegatedCompletion?.parentRunId ?? wakeParent;
+      continuationSource(run) ?? message?.delegatedCompletion?.parentRunId ?? wakeParent;
     if (!parentId) return undefined;
     const sourceRun = history().byId.get(parentId);
     if (
@@ -302,7 +310,10 @@ export function quietReleaseWatch(
     (stamp.watchEnded ? link.watch !== undefined : pullRequestWatchHoldsCompletion(link))
   )
     return undefined;
-  if (!stamp.watchEnded && pullRequestSnapshotEndsWatch(link.snapshot, stamp.watchStartedAt))
+  if (
+    !stamp.watchEnded &&
+    pullRequestSnapshotEndsWatch(link.snapshot, stamp.watchStartedAt, stamp.openObservedAt)
+  )
     return undefined;
   const watch = stamp.watchEnded ? link.endedWatch : link.watch;
   if (

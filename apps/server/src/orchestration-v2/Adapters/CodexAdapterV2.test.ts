@@ -856,7 +856,7 @@ describe("CodexAdapterV2 session lifecycle & initialize", () => {
   );
 
   // regression: #24300 a stopped shared app-server left a loaded thread's next turn pending forever
-  it.effect.each(["config/read", "turn/start"] as const)(
+  it.effect.each(["config/read", "turn/start", "thread/goal/set"] as const)(
     "fails a turn whose %s the shared app-server never answers",
     (hungMethod) =>
       Effect.gen(function* () {
@@ -865,7 +865,24 @@ describe("CodexAdapterV2 session lifecycle & initialize", () => {
         const { thread } = yield* openCodexHarness({
           scenario: `turn-start-unanswered-${hungMethod}`,
           client: {
-            onRequest: (method, _params, _ctrl, fallback) => {
+            onRequest: (method, params, _ctrl, fallback) => {
+              if (method === "thread/goal/set" && hungMethod === method) {
+                const { status, threadId } = params as { status: string; threadId: string };
+                if (status === "active")
+                  return Deferred.succeed(sent, undefined).pipe(Effect.andThen(Effect.never));
+                return Effect.succeed({
+                  goal: {
+                    threadId,
+                    objective: "Wait for a PR",
+                    status,
+                    tokenBudget: null,
+                    tokensUsed: 0,
+                    timeUsedSeconds: 0,
+                    createdAt: 1,
+                    updatedAt: 1,
+                  },
+                });
+              }
               if (method === "config/read") {
                 configReadCount += 1;
                 if (hungMethod === "config/read" && configReadCount >= 2) {
@@ -880,7 +897,7 @@ describe("CodexAdapterV2 session lifecycle & initialize", () => {
           },
         });
         const outcome = yield* thread
-          .startTurn("Hello")
+          .startTurn(hungMethod === "thread/goal/set" ? "/goal Wait for a PR" : "Hello")
           .pipe(
             Effect.exit,
             Effect.timeoutOption("5 minutes"),

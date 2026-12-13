@@ -90,6 +90,8 @@ export const ThreadPullRequestWatch = Schema.Struct({
   startedAt: IsoDateTime,
   /** The run that explicitly requested this watch. Its start time still identifies the registration. */
   adoptedByRunId: Schema.optional(RunId),
+  /** Start of the host read that observed this registration open. */
+  openObservedAt: Schema.optional(IsoDateTime),
   /** Quiet release owed once runtime policy permits its turn. */
   pendingGoalReleaseId: Schema.optional(MessageId),
   headSha: Schema.NullOr(TrimmedNonEmptyString),

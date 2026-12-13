@@ -1,3 +1,4 @@
+import * as DateTime from "effect/DateTime";
 import {
   CommandId,
   isOrchestrationV2WorkActive,
@@ -52,6 +53,7 @@ import { isTerminalRunStatus } from "./ThreadManagementService.ts";
 import {
   combinePullRequestWatchWakes,
   evaluatePullRequestWatch,
+  pullRequestSnapshotEndsWatch,
   PULL_REQUEST_WATCH_NO_CHECKS_MS,
   pullRequestWatchEndMessage,
   pullRequestWatchMessage,
@@ -818,6 +820,10 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     });
     yield* eachTarget(group, (target) => {
       const report = evaluatePullRequestWatch(target.watch, detail, remarks, now);
+      const next = {
+        ...report.next,
+        openObservedAt: DateTime.formatIso(DateTime.makeUnsafe(detail.observedAt ?? now)),
+      };
       if (report.changes.length > 0) {
         const wake = {
           ...pullRequestWatchMessage({
@@ -836,14 +842,24 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
                 groupKey: group.key,
                 target,
                 next: null,
-                endedWatch: report.next,
+                endedWatch: next,
                 wake,
                 reason: "comment-limit",
               }
-            : { groupKey: group.key, target, next: report.next, wake },
+            : { groupKey: group.key, target, next, wake },
         );
       }
-      return watchesEqual(report.next, target.watch) ? Effect.void : record(target, report.next);
+      // An unchanged open read can settle a deferred release whose previous read predates a close.
+      const recheckRelease =
+        target.watch.pendingGoalReleaseId &&
+        pullRequestSnapshotEndsWatch(
+          target.link.snapshot,
+          target.watch.startedAt,
+          target.watch.openObservedAt,
+        );
+      return watchesEqual(next, target.watch) && !recheckRelease
+        ? Effect.void
+        : record(target, next);
     });
   });
 

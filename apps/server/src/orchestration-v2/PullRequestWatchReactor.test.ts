@@ -517,6 +517,26 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         });
       }
 
+      if (!alwaysReports) {
+        // The link saw a close after registration. The host now reports the PR reopened.
+        yield* TestClock.adjust("1 second");
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request-link.sync",
+          commandId: CommandId.make("no-checks-old-close"),
+          threadId,
+          ...key,
+          snapshot: {
+            state: "closed",
+            title: "Reopened PR",
+            headBranch: "feature",
+            baseBranch: "main",
+            isDraft: false,
+            updatedAt: null,
+            syncedAt: DateTime.formatIso(yield* DateTime.now),
+          },
+          stack: null,
+        });
+      }
       // A docs-only push that path filters keep every workflow off.
       const headSha = "6074dd48ff";
       const checks: PullRequestDetail["checks"] = [];

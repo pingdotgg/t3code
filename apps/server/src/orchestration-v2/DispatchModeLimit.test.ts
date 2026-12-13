@@ -10,6 +10,7 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import { TestClock } from "effect/testing";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -144,6 +145,7 @@ it.layer(layerTest)("DispatchModeLimit", (it) => {
 });
 
 const layerPolicyDatabase = SqlitePersistence.layerMemory;
+const unavailableGoalReads = new Set<ThreadId>();
 const layerWithCeiling = Layer.mergeAll(
   layerPolicyDatabase,
   ProjectionStore.layer.pipe(
@@ -155,6 +157,20 @@ const layerWithCeiling = Layer.mergeAll(
     ProviderAdapterRegistry.layerFromAdapters([adapter]),
     {
       databaseLayer: layerPolicyDatabase,
+      wrapProjectionStore: (store) => ({
+        ...store,
+        getThreadRecords: (threadId, fields, filter) =>
+          unavailableGoalReads.has(threadId) &&
+          fields.length === 1 &&
+          fields[0] === "providerThreads"
+            ? Effect.fail(
+                new ProjectionStore.ProjectionStoreReadError({
+                  threadId,
+                  cause: "transient goal read",
+                }),
+              )
+            : store.getThreadRecords(threadId, fields, filter),
+      }),
       runEffectWorker: false,
       managedPolicy: {
         schemaVersion: 1,
@@ -281,6 +297,9 @@ it.layer(layerWithCeiling)("runtime mode ceiling", (it) => {
     "cleared",
     "own-merge",
     "queued-unwatch",
+    "queued-stop",
+    "retry-read",
+    "reopened-pr",
     "merged-notice",
     "policy-ended",
     "unwatch",
@@ -302,6 +321,7 @@ it.layer(layerWithCeiling)("runtime mode ceiling", (it) => {
           scenario === "policy-ended" ||
           scenario === "stop-ended" ||
           scenario === "queued-unwatch" ||
+          scenario === "queued-stop" ||
           scenario === "merged-notice";
         const key = { threadId, host: "github.com", repository: "test/repo", number: 1 };
         yield* engine.dispatch({
@@ -372,7 +392,37 @@ it.layer(layerWithCeiling)("runtime mode ceiling", (it) => {
             startedAt: watch.startedAt,
             watch: { ...watch, headSha: "same-head", checksPending },
           });
-        if (ended) {
+        if (scenario === "reopened-pr") {
+          const close = DateTime.add(now, { seconds: 1 });
+          yield* engine.dispatch({
+            type: "thread.pull-request-link.sync",
+            commandId: CommandId.make(`${threadId}:close`),
+            ...key,
+            snapshot: {
+              state: "closed",
+              title: "PR",
+              headBranch: "feature",
+              baseBranch: "main",
+              isDraft: false,
+              updatedAt: null,
+              syncedAt: DateTime.formatIso(close),
+            },
+            stack: null,
+          });
+          const answer = (id: string, openObservedAt: string) =>
+            engine.dispatch({
+              type: "thread.pull-request-watch.sync",
+              commandId: CommandId.make(`${threadId}:${id}`),
+              ...key,
+              startedAt: watch.startedAt,
+              watch: { ...watch, headSha: "same-head", checksPending: false, openObservedAt },
+            });
+          yield* answer("older-open", DateTime.formatIso(now)).pipe(Effect.flip);
+          assert.isTrue(
+            (yield* engine.getThreadShell(threadId))?.pullRequests?.[0]?.watch?.checksPending,
+          );
+          yield* answer("newer-open", DateTime.formatIso(DateTime.add(close, { seconds: 1 })));
+        } else if (ended) {
           yield* engine.dispatch({
             type: "thread.pull-request-watch.sync",
             commandId: CommandId.make(`${threadId}:own-end`),
@@ -457,6 +507,23 @@ it.layer(layerWithCeiling)("runtime mode ceiling", (it) => {
             (yield* releaseRuns).map((r) => r.status),
             ["queued"],
           );
+          if (scenario === "queued-stop") {
+            yield* engine.dispatch({
+              type: "thread.stop",
+              threadId,
+              commandId: CommandId.make(`${threadId}:stop`),
+            });
+            assert.deepEqual(
+              (yield* releaseRuns).map((r) => r.status),
+              ["cancelled"],
+            );
+            assert.equal(
+              (yield* engine.getThreadShell(threadId))?.pullRequests?.[0]?.endedWatch?.startedAt,
+              watch.startedAt,
+            );
+            assert.isFalse(yield* pending);
+            return;
+          }
           if (scenario === "queued-unwatch") {
             yield* engine.dispatch({
               type: "thread.pull-request.watch",
@@ -479,11 +546,24 @@ it.layer(layerWithCeiling)("runtime mode ceiling", (it) => {
                 },
               ],
             });
+          if (scenario === "retry-read") unavailableGoalReads.add(threadId);
           yield* updateRun("completed");
           yield* engine.resumeQueuedRuns;
+          if (scenario === "retry-read") {
+            assert.deepEqual(
+              (yield* releaseRuns).map((r) => r.status),
+              ["queued"],
+            );
+            unavailableGoalReads.delete(threadId);
+            yield* TestClock.adjust("1 second");
+          }
           assert.deepEqual(
             (yield* releaseRuns).map((r) => r.status),
-            [scenario === "own-merge" || scenario === "merged-notice" ? "starting" : "cancelled"],
+            [
+              ["own-merge", "merged-notice", "retry-read", "reopened-pr"].includes(scenario)
+                ? "starting"
+                : "cancelled",
+            ],
           );
           assert.equal(yield* pending, scenario === "reopened");
         }
