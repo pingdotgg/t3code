@@ -13,6 +13,7 @@ import { userEvent } from "vite-plus/test/browser";
 import {
   compileResolvedKeybindingsConfig,
   DEFAULT_RESOLVED_KEYBINDINGS,
+  isMacPlatform,
 } from "@t3tools/shared/keybindings";
 import { isEditableFocused } from "~/lib/editableFocus";
 import { isElementOfAnyWindow, OwnerWindowContext } from "~/lib/ownerWindow";
@@ -20,8 +21,10 @@ import { isPreviewFocused } from "~/lib/previewFocus";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { render } from "../../../test/render";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import type { BranchToolbarHandle } from "../BranchToolbar";
 import type { ChatComposerHandle } from "./ChatComposer";
 import { ComposerStashMenu } from "./ComposerStashMenu";
+import { ThreadFindBar } from "./ThreadFindBar";
 import { useAssistantCitationTarget } from "./useAssistantCitationTarget";
 import { useChatShortcuts } from "./useChatShortcuts";
 
@@ -41,6 +44,14 @@ const ctrl = (key: string, command: KeybindingCommand, shiftKey = false) => ({
   command,
   shortcut: { key, metaKey: false, ctrlKey: true, shiftKey, altKey: false, modKey: false },
 });
+
+const modShortcut = (key: string, command: KeybindingCommand, shiftKey = false) => {
+  const mac = isMacPlatform(navigator.platform);
+  return {
+    command,
+    shortcut: { key, metaKey: mac, ctrlKey: !mac, shiftKey, altKey: false, modKey: false },
+  };
+};
 
 // Stands in for the right panel's launcher, which needs the whole app around it. Like the
 // real one it takes focus, advertises its letters in `data-surface-launcher-keys`, and
@@ -555,4 +566,97 @@ it("consumes bare Escape when dismissing a live citation before stopping the run
   expect(stops).toEqual([]);
   await userEvent.keyboard("{Escape}");
   expect(stops).toEqual(["main"]);
+});
+
+it("steps find matches with Mod+G and Mod+Shift+G from the find input", async () => {
+  const steps: number[] = [];
+  await using screen = await render(
+    <ThreadFindBar
+      open
+      query="clamp"
+      matchCount={4}
+      status={null}
+      onRetry={() => {}}
+      activeIndex={0}
+      navigationId={1}
+      settled
+      focusRequestId={0}
+      onQueryChange={() => {}}
+      onNext={() => steps.push(1)}
+      onPrevious={() => steps.push(-1)}
+      onClose={() => {}}
+    />,
+    options,
+  );
+  await userEvent.click(screen.getByRole("searchbox", { name: "Find in thread" }));
+
+  const mod = isMacPlatform(navigator.platform) ? "Meta" : "Control";
+  await userEvent.keyboard(`{${mod}>}g{/${mod}}`);
+  await userEvent.keyboard(`{${mod}>}{Shift>}G{/Shift}{/${mod}}`);
+
+  expect(steps).toEqual([1, -1]);
+});
+
+function ChatWithFindBar(props: { branchOpens: string[]; steps: number[] }) {
+  useChatShortcuts({
+    enabled: true,
+    keybindings: [modShortcut("g", "composer.branch", true)],
+    scriptKeybindings: [],
+    getShortcutContext: () => shortcutContext,
+    threadFindActive: true,
+    composerRef: { current: null },
+    branchToolbarRef: {
+      // The stand-in branch toolbar implements only the method this test invokes.
+      current: {
+        openBranchPicker: () => void props.branchOpens.push("open"),
+      } as Partial<BranchToolbarHandle> as BranchToolbarHandle,
+    },
+    closeThreadFind: () => {},
+    commands: {},
+    fallback: () => undefined,
+  });
+  return (
+    <>
+      <textarea aria-label="Composer" />
+      <ThreadFindBar
+        open
+        query="clamp"
+        matchCount={4}
+        status={null}
+        onRetry={() => {}}
+        activeIndex={0}
+        navigationId={1}
+        settled
+        focusRequestId={0}
+        onQueryChange={() => {}}
+        onNext={() => props.steps.push(1)}
+        onPrevious={() => props.steps.push(-1)}
+        onClose={() => {}}
+      />
+    </>
+  );
+}
+
+it("lets the find input take Mod+Shift+G before the branch picker binding", async () => {
+  const branchOpens: string[] = [];
+  const steps: number[] = [];
+  await using screen = await render(
+    <ChatWithFindBar branchOpens={branchOpens} steps={steps} />,
+    options,
+  );
+  await userEvent.click(screen.getByRole("searchbox", { name: "Find in thread" }));
+  const mod = isMacPlatform(navigator.platform) ? "Meta" : "Control";
+  await userEvent.keyboard(`{${mod}>}{Shift>}G{/Shift}{/${mod}}`);
+  expect(steps).toEqual([-1]);
+  expect(branchOpens).toEqual([]);
+
+  await userEvent.click(screen.getByRole("button", { name: "Previous match" }));
+  steps.length = 0;
+  await userEvent.keyboard(`{${mod}>}{Shift>}G{/Shift}{/${mod}}`);
+  expect(branchOpens).toEqual(["open"]);
+
+  await userEvent.click(screen.getByRole("textbox", { name: "Composer" }));
+  await userEvent.keyboard(`{${mod}>}{Shift>}G{/Shift}{/${mod}}`);
+  expect(steps).toEqual([]);
+  expect(branchOpens).toEqual(["open", "open"]);
 });

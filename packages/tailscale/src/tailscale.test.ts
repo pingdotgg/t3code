@@ -601,6 +601,41 @@ describe("tailscale", () => {
     }),
   );
 
+  // regression: #55136 - setting the route again can fail (no Tailscale operator, Tailscale
+  // still connecting) although the route a previous run left already reaches this server.
+  it.effect("manageTailscaleServe counts a route already reaching this server as published", () =>
+    Effect.gen(function* () {
+      const layer = Layer.mergeAll(
+        layerMockSpawner((_command, args) => {
+          if (args[0] === "status") return { stdout: tailscaleStatusJson };
+          if (args[1] === "status") {
+            return {
+              stdout: JSON.stringify({
+                TCP: { "8443": { HTTPS: true } },
+                Web: {
+                  "desktop.tail.ts.net:8443": {
+                    Handlers: { "/": { Proxy: "http://127.0.0.1:3773" } },
+                  },
+                },
+              }),
+            };
+          }
+          return { code: 1, stderr: "Access denied: serve config denied" };
+        }),
+        Layer.mock(NetService.NetService, {
+          hasListenerOnHost: (port) => Effect.succeed(port === 3773),
+        }),
+      );
+      const scope = yield* Scope.make("sequential");
+      const published = yield* manageTailscaleServe({ localPort: 3773, servePort: 8443 }).pipe(
+        Scope.provide(scope),
+        Effect.provide(layer),
+      );
+      assert.isTrue(published);
+      yield* Scope.close(scope, Exit.void);
+    }),
+  );
+
   it.effect("manageTailscaleServe waits out a slow startup Serve status read", () =>
     Effect.gen(function* () {
       const { state, layer } = layerEmptyServePort({ serveStatusDelay: Duration.seconds(5) });

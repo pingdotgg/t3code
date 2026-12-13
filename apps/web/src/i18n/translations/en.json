@@ -3,6 +3,7 @@
   "ee478f4526b4ca8f": "Thread",
   "e059497cb4d3306a": ["Thread on ", ["machine"]],
   "921d084f1108785b": "Machine",
+  "d168aa43f84324d6": "Check project and base branch",
   "246f4ced8ab2303e": "Fetch base branch",
   "3086508951da85a5": "Check out files",
   "fcf990eb937638a9": "Init submodules",
@@ -6509,9 +6510,9 @@
   "f438670e424867a6": "Failed to copy path",
   "715bb3406a22f84d": "Each repository starts from its own default branch",
   "5b971ee9c0fee782": ["Repositories start from ", ["branch"], " where they have it"],
-  "094778b30d68d027": "Each model starts in its own worktree.",
   "a1ebe663f55465b5": "Run on",
   "3ee53199085cd423": ["Run context: ", ["context"]],
+  "094778b30d68d027": "Each model starts in its own worktree.",
   "e7fa4b36cd271dda": "Auto balance",
   "0835c108d19201de": "Run on",
   "b969a1b480d68ad4": "Workspace",
@@ -6775,6 +6776,8 @@
   "61baf378ec5ec79b": "Unpin project",
   "518bcedca1107e81": "Pin project",
   "48ac658eee08010e": "Project settings",
+  "7bb1f03cc97c271a": "Failed to add project",
+  "49bebc42afdc9546": "This folder's name ends in whitespace, which project paths cannot keep. Rename the folder, then choose it again.",
   "fcd156036dc2d6e9": "Could not change the workspace.",
   "a4c53bf5d0a7ed47": "Project folder updated",
   "89b07083f1587c13": "Thread workspace updated",
@@ -8013,29 +8016,6 @@
   "6392f9e0f61ae70c": "No projects yet",
   "19df05d390e2c3ae": "Show all projects",
   "84fa7d3765db7e84": "No threads yet",
-  "57f6a7a84e965183": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " request"],
-        "other": [["count"], " requests"]
-      }
-    ],
-    " waiting longer than ",
-    ["thresholdSeconds"],
-    "s."
-  ],
-  "f9bc0acb1ca61d7a": "Hide requests",
-  "6e31427d97fded16": "Show requests",
-  "c53fad41bd81565b": "Some requests are slow",
-  "66a2c5194e53910c": [
-    "Started ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "5a1318ba39deca58": [
     {
       "i": 1,
@@ -8696,7 +8676,6 @@
   "f5abe37d221769d7": "New group…",
   "78b96e6088c4cb45": "Remove from group",
   "53f81ff92ff07943": "Thread ID",
-  "5d17cc8341b19ee1": "Thread link",
   "f9849d33b5718e2e": "Unpin",
   "1d0c0c1419decff5": "Pin",
   "7e902de2e09b5afc": "Wake",
@@ -8715,6 +8694,8 @@
   "4e4aef4304d3d46b": "Return to main window",
   "fdce7a834dd0dc4e": "Pop out into window",
   "4412f47232ce48f8": "Hand off",
+  "3e8600bbd366d3b6": "Copy link",
+  "dbffeb94bb6f66bb": "Copy other",
   "232e5d23fb153493": "Archive",
   "3929694003d683ca": "Delete…",
   "22cdd22bba830acc": "Delete",
@@ -8936,7 +8917,6 @@
   "5c08b15651d839e7": [["shortcut"], " to undo"],
   "c9d86f68f5e2e61f": "Undo",
   "5516c7d05e9e9565": [["summary"], ", ", ["label"]],
-  "7bb1f03cc97c271a": "Failed to add project",
   "d147f1131d17866e": "Failed to unarchive project",
   "2ec3448d40aa5a90": "Cannot add project",
   "1cb8a5dbdef2d085": ["Clipboard API is unavailable while copying ", ["target"], "."],
@@ -10245,6 +10225,9 @@
   "a8175464e9a87042": "More approval options",
   "6c11f1262e9345cf": "Show the question and its options",
   "8d81f55316b149aa": "Hide the question and its options",
+  "4664bc74668eba7f": "Question",
+  "495fcf43280549d1": [["provider"], " needs an answer"],
+  "f2491d1cd8ba6272": "The agent needs an answer",
   "2b5e43938bc6c7cf": "Dismiss question without answering",
   "22fd06b218d9da8a": "Submitting...",
   "90fb00d7799dd2a1": "Submit",
@@ -10402,12 +10385,12 @@
   "51e0f242bd644054": "Expanded video preview",
   "3ec8b826fe5d5456": "Expanded image preview",
   "d9a3a57899d29e65": "Cancel drawing",
+  "5e042a9c692125e7": "Previous media",
+  "99a118d99dd0626c": "Draw on image",
   "10f12314e3757c24": "Close video preview",
   "1b151e9e571d226f": "Close image preview",
-  "5e042a9c692125e7": "Previous media",
   "ee904ce2d9eb12e8": "This image could not be loaded.",
   "66641d0669ac2b37": "Image unavailable. The file may have been moved or deleted.",
-  "99a118d99dd0626c": "Draw on image",
   "2b36dc7c5be8ad4e": "Next media",
   "49e543f73bb88d18": "Reconnect to this environment and open the media again.",
   "d6b607cda6d4b09c": "The environment returned an invalid media URL.",
@@ -10473,9 +10456,9 @@
   "f857fb59247dda45": "Move this thread to another machine?",
   "1ad453f8658db1fe": "It moves with its conversation and its code, uncommitted changes included. This copy becomes read-only.",
   "6b2743e5e1d65c18": "Only someone who can run agents on this machine can move it or decline.",
-  "21d0ab2cb7685f9c": "Not now",
   "599ad83173ef7607": "Move",
   "8d565e4ae2a09706": "Link and move",
+  "21d0ab2cb7685f9c": "Not now",
   "7a8be2a02eeeb420": ["Expanded ", ["title"], " preview"],
   "d14a69aabac45068": "Zoom out",
   "f4dee37d2c7da429": "Reset zoom",
@@ -11346,6 +11329,8 @@
   "552e139c0166cffe": "On pace",
   "e9a32d3bc6c4b17d": "Under pace",
   "0424f7ef1bbd30f8": "Limits",
+  "1d28859f957f9a4b": "Used",
+  "b542cf2e60ab1a0a": "Left",
   "4dd4656ecbf1e048": "Set up",
   "f70dcd91536eb023": "Context window",
   "000eb0d8ff801e9b": "Context",
@@ -11359,16 +11344,16 @@
   "a9de1f058a7e1f55": ["Output: ", ["tokens"]],
   "19b58960375d4ed7": "Last request",
   "9636d74f8cdb8222": "Measured by T3's gateway",
-  "95937b8d260b6a03": [["timeLeft"], "% of the window left"],
-  "faee49a94a7f52f7": ["Resets in ", ["duration"], " · ", ["time"]],
-  "97e259062514b692": [["left"], "% left"],
-  "ce5c14971ba74aae": [["label"], ": ", ["used"], "% used"],
-  "b2623d5adf5b4887": [["label"], ": ", ["left"], "% left"],
   "8e3bdf76bd97ef90": "Signed-in accounts",
+  "95937b8d260b6a03": [["timeLeft"], "% of the window left"],
   "f6729ad1815600e9": ["+", ["percent"], "% in ", ["duration"], " · ", ["time"]],
+  "faee49a94a7f52f7": ["Resets in ", ["duration"], " · ", ["time"]],
   "cc79e9adf707d227": ["From ", ["sources"]],
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], "% used across ", ["accounts"], " accounts"],
+  "ce5c14971ba74aae": [["label"], ": ", ["used"], "% used"],
   "bdcef6cf8a531442": [["label"], ": ", ["left"], "% left across ", ["accounts"], " accounts"],
+  "b2623d5adf5b4887": [["label"], ": ", ["left"], "% left"],
+  "97e259062514b692": [["left"], "% left"],
   "fb9a968239b0bfc2": [["label"], ": ", ["value"]],
   "3484ce88f43275a5": "Clipboard API is unavailable while copying admin request.",
   "2009fe299751c846": "Failed to copy admin request to the clipboard.",
@@ -15190,6 +15175,12 @@
   "4b06ecc433d44388": "Nobody with access matches that.",
   "5b111d965d62ac52": "The people with access could not be read.",
   "6f3a7b3922cc79e5": "Already asked",
+  "f123603fdca4349c": "Checks failing",
+  "f73f0112ae73e143": "Your review",
+  "a96d64f451f486ff": "Checks running",
+  "c4da46c1c7f9360f": "Review required",
+  "8bab2d861adc005b": "Ready to merge",
+  "6b283ade3bc91978": "Checks passing",
   "3625557b4fc8ba68": "Matched in the description",
   "ad822604a0059e71": "matched in the description",
   "e11c623ba869d152": "No merge method is available for this repository.",
@@ -15798,24 +15789,33 @@
   "4b45e056cfaefaf6": "Dismiss from thread",
   "5f029a6440de2840": "Linked items unavailable",
   "f4c3f09d10b451b3": "The thread's environment is not available.",
-  "7079fde621bea037": [
+  "d2645d42c8609ac7": [
     [
-      "openCount",
+      "count",
       "plural",
       {
-        "one": [["openCount"], " open"],
-        "other": [["openCount"], " open"]
-      }
-    ],
-    " · ",
-    [
-      "linkCount",
-      "plural",
-      {
-        "one": [["linkCount"], " linked"],
-        "other": [["linkCount"], " linked"]
+        "one": [["count"], " linked"],
+        "other": [["count"], " linked"]
       }
     ]
+  ],
+  "5b244ccb8a5d771e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " open"],
+        "other": [["count"], " open"]
+      }
+    ]
+  ],
+  "a3d03da7c8b9912e": [
+    "linked",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
   ],
   "106c1bf3308a8c33": "Watching: the agent wakes when checks finish, someone comments, or the branch conflicts",
   "15a560968264b0ed": "Open",
@@ -15901,7 +15901,6 @@
   "a47b852425d1385a": "Merged",
   "1b604ba15b1939c0": "Open on host",
   "90affb45e8855742": ["Open on ", ["host"]],
-  "3e8600bbd366d3b6": "Copy link",
   "6a3ad942ccef649c": "Could not copy the link",
   "aa33f1bf18961089": "Review requested",
   "01ae2533bad86ff9": "Authored",
@@ -18093,9 +18092,9 @@
   ],
   "d37a8a2b0d0d7e10": "Use this address",
   "a6b134a328f33649": "Change address",
+  "6a328224de0502b9": "default",
   "66900542779613c5": ["\"", ["font"], "\" isn't monospace"],
   "dda62607690bac8e": "Code and terminal need a fixed-width font, so the current font was kept.",
-  "6a328224de0502b9": "default",
   "3a6db4ed8fb7bb53": "Search fonts…",
   "ea08337bcadd35b4": "No fonts found.",
   "8407a5dd7144a553": "Add an inference server",
@@ -18465,6 +18464,7 @@
   "632c010a508f3ff9": "Agents send no feedback to the mncode team.",
   "7c98241737e80b2d": "When you ask, agents show you a short report about mncode and send it to the mncode team if you approve.",
   "7cf61c9d75689657": "Agents also report mncode problems they hit on their own, such as a mncode tool that failed.",
+  "7fb7ec3e37bcad13": "Couldn't save. Try again.",
   "9d32746c0e493ffb": "Beta",
   "305873990baf4738": "Group sidebar threads into project folders. Pinned threads stay on top, and Snoozed and Settled stay below the folders.",
   "ccc1e5c173b087a2": "Boring sidebar (group by project)",
@@ -18490,6 +18490,11 @@
   "eaa192350a5a77de": "Fast worktree checkout",
   "c883c4e2a030429c": "The selected machines use different agent feedback modes.",
   "81db114dcfa23e26": "Agent feedback",
+  "6a1d62b29c4562f0": "Labs features are not stable",
+  "d35a2f7b216acf35": "Everything in Labs is still being built. Features here can change, break, or go away in any update, and some act on your threads and machines.",
+  "66825eec862c9c1c": "Turn on only what you want to try. You can turn any of them off here later.",
+  "454bb336dd9f898e": "Go back",
+  "0cba1f5dd57f69fe": "I understand",
   "2610150222f6de88": [
     "Share a thread with a guest who watches it live in a browser and sends messages you approve. Needs OpenConnect: sign in and link this machine in",
     " ",
@@ -23190,7 +23195,6 @@
   "975137f883225ea8": "Only folders can be added as projects",
   "b1334089f58d4000": "Drop files on a thread to attach them.",
   "ba96aa0a018ba351": "Drop folders to add projects",
-  "48fd5559566d388a": "Dismiss notice",
   "8331636ba4228be0": [["agent"], " (shared)"],
   "c153f5c952ec25fd": [["count"], " machines need attention"],
   "dbf65348c52b51c2": [["count"], " machines are low on memory"],
@@ -23862,8 +23866,6 @@
   "41f3328940bf1211": ["Account ", ["initials"]],
   "21fbd82ecb2862c7": "Plan",
   "542b6cc324265cb6": "Via",
-  "1d28859f957f9a4b": "Used",
-  "b542cf2e60ab1a0a": "Left",
   "d842db45f35ec58e": "Resets",
   "e686e0ac1986b577": "Even pace",
   "4817dcff4ca87b3a": [["elapsed"], "% used by now"],

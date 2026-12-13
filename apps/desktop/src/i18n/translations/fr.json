@@ -24,25 +24,21 @@
     ["percent"],
     " %). mncode redémarrera une fois le téléchargement terminé."
   ],
-  "bf2b26aeee1552f1": [
-    "La version ",
-    ["version"],
-    " a démarré correctement sur cet ordinateur. Téléchargez-la et installez-la pour y revenir."
-  ],
-  "518893f91e445430": ["Télécharger ", ["version"]],
-  "60372d4553a730fd": "Obtenez une autre version depuis la page des versions.",
+  "542df728e6d87def": "Consultez la page des versions pour trouver une mise à jour.",
   "c53bda742e62e95f": "Ouvrir les versions",
   "087006d908600c03": "La politique gérée de votre organisation a empêché mncode de démarrer. Envoyez les détails ci-dessous à votre administrateur informatique.",
-  "e80dbf940e008233": "mncode n’a pas pu démarrer",
-  "2a1bb6d6e945a5e9": "Copier les détails",
-  "36376190a4b2e0fa": "Quitter",
-  "8ac85f6f6b935f15": "Le serveur n’a écrit aucune sortie.",
+  "4b99117c06a10209": ["Version ", ["version"], ". Journaux : ", ["logDir"]],
   "1661a94e85a2f9f2": [
     "Version ",
     ["version"],
     ". mncode réessaie en arrière-plan. Journaux : ",
     ["logDir"]
   ],
+  "e80dbf940e008233": "mncode n’a pas pu démarrer",
+  "2a1bb6d6e945a5e9": "Copier les détails",
+  "36376190a4b2e0fa": "Quitter",
+  "8ac85f6f6b935f15": "Le serveur n’a écrit aucune sortie.",
+  "f826a2c19560c07f": "Cette version de mncode ne prend pas en charge l’historique des migrations de la base de données. Utilisez la version qui a écrit en dernier dans la base ou installez une mise à jour compatible.",
   "4f12f349194f1c68": "Le backend WSL est toujours indisponible",
   "d53a7074ae423b9b": "mncode utilisera le backend Windows pour ce lancement et réessaiera WSL au prochain démarrage de l’app.",
   "1d2cdba7f33a334f": "Le backend WSL n’a pas pu démarrer",

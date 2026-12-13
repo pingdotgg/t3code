@@ -82,7 +82,7 @@ export function withCodexReplayAgentSafety(
   return { ...transcript, entries };
 }
 
-export function withCodexReplayChildMetadata(
+function withCodexReplayChildMetadata(
   client: CodexClient.CodexAppServerClient["Service"],
   transcript: CodexReplay.CodexAppServerReplayTranscript,
   readMetadata: (

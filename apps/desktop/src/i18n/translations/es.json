@@ -24,25 +24,21 @@
     ["percent"],
     " %). mncode se reiniciará cuando termine la descarga."
   ],
-  "bf2b26aeee1552f1": [
-    "La versión ",
-    ["version"],
-    " se inició correctamente en este ordenador. Descárgala e instálala para volver a ella."
-  ],
-  "518893f91e445430": ["Descargar ", ["version"]],
-  "60372d4553a730fd": "Consigue otra versión en la página de versiones.",
+  "542df728e6d87def": "Busca actualizaciones en la página de versiones.",
   "c53bda742e62e95f": "Abrir versiones",
   "087006d908600c03": "La política gestionada de tu organización impidió que mncode se iniciara. Envía los detalles de abajo a tu administrador de TI.",
-  "e80dbf940e008233": "mncode no pudo iniciarse",
-  "2a1bb6d6e945a5e9": "Copiar detalles",
-  "36376190a4b2e0fa": "Salir",
-  "8ac85f6f6b935f15": "El servidor no escribió ninguna salida.",
+  "4b99117c06a10209": ["Versión ", ["version"], ". Registros: ", ["logDir"]],
   "1661a94e85a2f9f2": [
     "Versión ",
     ["version"],
     ". mncode lo vuelve a intentar en segundo plano. Registros: ",
     ["logDir"]
   ],
+  "e80dbf940e008233": "mncode no pudo iniciarse",
+  "2a1bb6d6e945a5e9": "Copiar detalles",
+  "36376190a4b2e0fa": "Salir",
+  "8ac85f6f6b935f15": "El servidor no escribió ninguna salida.",
+  "f826a2c19560c07f": "Esta versión de mncode no admite el historial de migraciones de la base de datos. Usa la compilación que escribió por última vez en la base de datos o instala una actualización compatible.",
   "4f12f349194f1c68": "El backend de WSL sigue sin estar disponible",
   "d53a7074ae423b9b": "mncode usará el backend de Windows en este inicio y volverá a intentar WSL la próxima vez que se abra la app.",
   "1d2cdba7f33a334f": "No se pudo iniciar el backend de WSL",

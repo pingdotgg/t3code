@@ -3,6 +3,7 @@
   "ee478f4526b4ca8f": "Thread",
   "e059497cb4d3306a": ["Thread auf ", ["machine"]],
   "921d084f1108785b": "Rechner",
+  "d168aa43f84324d6": "Projekt und Basisbranch prüfen",
   "246f4ced8ab2303e": "Basis-Branch fetchen",
   "3086508951da85a5": "Dateien auschecken",
   "fcf990eb937638a9": "Submodule initialisieren",
@@ -6704,9 +6705,9 @@
   "f438670e424867a6": "Pfad konnte nicht kopiert werden",
   "715bb3406a22f84d": "Jedes Repository startet von seinem eigenen Standard-Branch",
   "5b971ee9c0fee782": ["Repositorys starten von ", ["branch"], ", sofern sie ihn haben"],
-  "094778b30d68d027": "Jedes Modell startet in einem eigenen Worktree.",
   "a1ebe663f55465b5": "Ausführen auf",
   "3ee53199085cd423": ["Ausführungskontext: ", ["context"]],
+  "094778b30d68d027": "Jedes Modell startet in einem eigenen Worktree.",
   "e7fa4b36cd271dda": "Automatisch verteilen",
   "0835c108d19201de": "Ausführen auf",
   "b969a1b480d68ad4": "Arbeitsbereich",
@@ -6975,6 +6976,8 @@
   "61baf378ec5ec79b": "Projekt loslösen",
   "518bcedca1107e81": "Projekt anheften",
   "48ac658eee08010e": "Projekteinstellungen",
+  "7bb1f03cc97c271a": "Projekt konnte nicht hinzugefügt werden",
+  "49bebc42afdc9546": "Der Ordnername endet mit einem Leerzeichen oder einem anderen Leerraumzeichen. Projektpfade können diese Zeichen am Ende nicht beibehalten. Benenne den Ordner um und wähle ihn erneut aus.",
   "fcd156036dc2d6e9": "Der Arbeitsordner konnte nicht geändert werden.",
   "a4c53bf5d0a7ed47": "Projektordner aktualisiert",
   "89b07083f1587c13": "Arbeitsordner des Threads aktualisiert",
@@ -8127,7 +8130,7 @@
   "1afc6188772d29dd": "Thread konnte nicht zurückgestellt werden",
   "feb74aaaa671c005": "Dieser Zeitpunkt ist bereits vorbei. Wähle einen anderen.",
   "9fc9c45ad6a9bd17": "Thread-Aktion nicht verfügbar",
-  "c09ae2eda0c0bdb5": "Diese Verbindung kann einen oder mehrere der ausgewählten Threads nicht ändern.",
+  "c09ae2eda0c0bdb5": "This connection cannot change one or more selected threads.",
   "7f1ecb85ce32596b": "Branch konnte nicht kopiert werden",
   "373e4ba119612e4e": "Thread-ID konnte nicht kopiert werden",
   "98fc8937fe327596": "Der Thread-Titel darf nicht leer sein",
@@ -8137,38 +8140,38 @@
   "99b72aeecee88e20": "Thread konnte nicht geweckt werden",
   "aaaf9d1c347e7d96": "Thread konnte nicht angeheftet werden",
   "00659cc1f70ba570": "Thread konnte nicht losgelöst werden",
-  "b06495be9eda6e6c": "Aktive Threads konnten nicht neu sortiert werden",
-  "dff11c9fb579760b": "Angeheftete Threads konnten nicht neu sortiert werden",
-  "44ef83b3044fe629": "Thread-Gruppe konnte nicht aktualisiert werden",
+  "b06495be9eda6e6c": "Failed to reorder active threads",
+  "dff11c9fb579760b": "Failed to reorder pinned threads",
+  "44ef83b3044fe629": "Failed to update the thread group",
   "28aac5ae57d05f80": "Thread konnte nicht zurückgestellt werden",
   "0deb66c028bd202e": [
     [
       "count",
       "plural",
       {
-        "one": [["count"], " Thread konnte nicht zurückgestellt werden"],
-        "other": [["count"], " Threads konnten nicht zurückgestellt werden"]
+        "one": ["Failed to snooze ", ["count"], " thread"],
+        "other": ["Failed to snooze ", ["count"], " threads"]
       }
     ]
   ],
-  "a775ec2c21165f4b": "Threads konnten nicht zurückgestellt werden",
-  "09c559484f1464e3": ["Zurückstellen (", ["count"], ")"],
+  "a775ec2c21165f4b": "Failed to snooze threads",
+  "09c559484f1464e3": ["Snooze (", ["count"], ")"],
   "bc5ec5a92e253965": "Benutzerdefiniert…",
-  "4155b76a259950e4": ["Erledigen (", ["count"], ")"],
-  "0dd9c50df357f591": ["Als ungelesen markieren (", ["count"], ")"],
-  "fc5b2a4b55f5fcc0": ["Löschen (", ["count"], ")"],
+  "4155b76a259950e4": ["Settle (", ["count"], ")"],
+  "0dd9c50df357f591": ["Mark unread (", ["count"], ")"],
+  "fc5b2a4b55f5fcc0": ["Delete (", ["count"], ")"],
   "67b15904fced4288": [
     [
       "count",
       "plural",
       {
-        "one": [["count"], " Thread löschen?"],
-        "other": [["count"], " Threads löschen?"]
+        "one": ["Delete ", ["count"], " thread?"],
+        "other": ["Delete ", ["count"], " threads?"]
       }
     ]
   ],
-  "fda0450ccea561e4": "Dadurch wird der Gesprächsverlauf dieser Threads dauerhaft gelöscht.",
-  "2f1902bea5d4da3c": "Threads konnten nicht gelöscht werden",
+  "fda0450ccea561e4": "This permanently clears conversation history for these threads.",
+  "2f1902bea5d4da3c": "Failed to delete threads",
   "100a8733de6943c3": "Added to training dataset",
   "db7416ab1ef97da7": "Removed from training dataset",
   "9f1921c2debe2408": "Failed to add thread to training dataset",
@@ -8183,13 +8186,13 @@
   "5e26a7ec14a66804": ["Thread „", ["title"], "“ löschen?"],
   "58be89b53188dea6": "Dadurch wird der Gesprächsverlauf dieses Threads dauerhaft gelöscht.",
   "2713f967f437f01d": "Thread konnte nicht gelöscht werden",
-  "67869bdb794465ef": "Suchergebnisse für Threads",
-  "234faf7d865dd9e7": "Thread-Nachrichten konnten nicht durchsucht werden",
-  "783b07af89f80cc1": "Keine Threads gefunden",
-  "ca631f58b4dc43da": "Keine aktiven Threads in diesen Projekten",
-  "90ed733a01d81862": ["Keine aktiven Threads in ", ["project"]],
-  "88ebc386a522f422": "Noch keine Threads in diesen Projekten",
-  "cbe7b2d6bc34a814": ["Noch keine Threads in ", ["project"]],
+  "67869bdb794465ef": "Thread search results",
+  "234faf7d865dd9e7": "Couldn't search thread messages",
+  "783b07af89f80cc1": "No threads found",
+  "ca631f58b4dc43da": "No active threads in these projects",
+  "90ed733a01d81862": ["No active threads in ", ["project"]],
+  "88ebc386a522f422": "No threads in these projects yet",
+  "cbe7b2d6bc34a814": ["No threads in ", ["project"], " yet"],
   "9d9449dceadb1b2c": [
     [
       "count",
@@ -8201,39 +8204,16 @@
     ]
   ],
   "a23adc330fb9a3a3": "Weniger anzeigen",
-  "1c8202dc72ed807c": "Angeheftet",
-  "3b9253caa570fffe": "Aktiv",
-  "abfca5724188e907": "In Arbeit",
-  "738ac7479292dfc6": "Zurückgestellt",
-  "663f4b255cfd45d7": "Erledigt",
+  "1c8202dc72ed807c": "Pinned",
+  "3b9253caa570fffe": "Active",
+  "abfca5724188e907": "Working",
+  "738ac7479292dfc6": "Snoozed",
+  "663f4b255cfd45d7": "Settled",
   "3fa8f2db539948b2": "Wird geladen",
-  "b655b62eded46c1a": "Ältere Threads konnten nicht geladen werden. Erneut versuchen",
-  "6392f9e0f61ae70c": "Noch keine Projekte",
+  "b655b62eded46c1a": "Could not load older threads. Retry",
+  "6392f9e0f61ae70c": "No projects yet",
   "19df05d390e2c3ae": "Alle Projekte anzeigen",
-  "84fa7d3765db7e84": "Noch keine Threads",
-  "57f6a7a84e965183": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Anfrage wartet"],
-        "other": [["count"], " Anfragen warten"]
-      }
-    ],
-    " länger als ",
-    ["thresholdSeconds"],
-    " s."
-  ],
-  "f9bc0acb1ca61d7a": "Anfragen ausblenden",
-  "6e31427d97fded16": "Anfragen anzeigen",
-  "c53fad41bd81565b": "Einige Anfragen sind langsam",
-  "66a2c5194e53910c": [
-    "Gestartet ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
+  "84fa7d3765db7e84": "No threads yet",
   "5a1318ba39deca58": [
     {
       "i": 1,
@@ -8898,7 +8878,6 @@
   "f5abe37d221769d7": "Neue Gruppe…",
   "78b96e6088c4cb45": "Aus Gruppe entfernen",
   "53f81ff92ff07943": "Thread-ID",
-  "5d17cc8341b19ee1": "Thread-Link",
   "f9849d33b5718e2e": "Loslösen",
   "1d0c0c1419decff5": "Anheften",
   "7e902de2e09b5afc": "Wecken",
@@ -8917,6 +8896,8 @@
   "4e4aef4304d3d46b": "Zurück zum Hauptfenster",
   "fdce7a834dd0dc4e": "In eigenem Fenster öffnen",
   "4412f47232ce48f8": "Übergeben",
+  "3e8600bbd366d3b6": "Link kopieren",
+  "dbffeb94bb6f66bb": "Anderes kopieren",
   "232e5d23fb153493": "Archivieren",
   "3929694003d683ca": "Löschen…",
   "22cdd22bba830acc": "Löschen",
@@ -9157,7 +9138,6 @@
   "5c08b15651d839e7": [["shortcut"], " zum Rückgängigmachen"],
   "c9d86f68f5e2e61f": "Rückgängig",
   "5516c7d05e9e9565": [["summary"], ", ", ["label"]],
-  "7bb1f03cc97c271a": "Projekt konnte nicht hinzugefügt werden",
   "d147f1131d17866e": "Projekt konnte nicht aus dem Archiv geholt werden",
   "2ec3448d40aa5a90": "Projekt kann nicht hinzugefügt werden",
   "1cb8a5dbdef2d085": [
@@ -10467,6 +10447,9 @@
   "a8175464e9a87042": "Weitere Genehmigungsoptionen",
   "6c11f1262e9345cf": "Frage und Optionen anzeigen",
   "8d81f55316b149aa": "Frage und Optionen ausblenden",
+  "4664bc74668eba7f": "Frage",
+  "495fcf43280549d1": [["provider"], " braucht eine Antwort"],
+  "f2491d1cd8ba6272": "Der Agent braucht eine Antwort",
   "2b5e43938bc6c7cf": "Frage ohne Antwort schließen",
   "22fd06b218d9da8a": "Wird gesendet...",
   "90fb00d7799dd2a1": "Senden",
@@ -10641,12 +10624,12 @@
   "51e0f242bd644054": "Vergrößerte Videovorschau",
   "3ec8b826fe5d5456": "Vergrößerte Bildvorschau",
   "d9a3a57899d29e65": "Zeichnen abbrechen",
+  "5e042a9c692125e7": "Vorheriges Medium",
+  "99a118d99dd0626c": "Auf Bild zeichnen",
   "10f12314e3757c24": "Videovorschau schließen",
   "1b151e9e571d226f": "Bildvorschau schließen",
-  "5e042a9c692125e7": "Vorheriges Medium",
   "ee904ce2d9eb12e8": "Dieses Bild konnte nicht geladen werden.",
   "66641d0669ac2b37": "Bild nicht verfügbar. Die Datei wurde möglicherweise verschoben oder gelöscht.",
-  "99a118d99dd0626c": "Auf Bild zeichnen",
   "2b36dc7c5be8ad4e": "Nächstes Medium",
   "49e543f73bb88d18": "Verbinde dich erneut mit dieser Umgebung und öffne das Medium noch einmal.",
   "d6b607cda6d4b09c": "Die Umgebung hat eine ungültige Medien-URL zurückgegeben.",
@@ -10712,9 +10695,9 @@
   "f857fb59247dda45": "Diesen Thread auf einen anderen Rechner verschieben?",
   "1ad453f8658db1fe": "Er zieht mit seiner Unterhaltung und seinem Code um, einschließlich nicht committeter Änderungen. Diese Kopie wird schreibgeschützt.",
   "6b2743e5e1d65c18": "Nur wer auf diesem Rechner Agenten ausführen kann, kann den Thread verschieben oder ablehnen.",
-  "21d0ab2cb7685f9c": "Nicht jetzt",
   "599ad83173ef7607": "Verschieben",
   "8d565e4ae2a09706": "Verknüpfen und verschieben",
+  "21d0ab2cb7685f9c": "Nicht jetzt",
   "7a8be2a02eeeb420": ["Vergrößerte Vorschau von ", ["title"]],
   "d14a69aabac45068": "Verkleinern",
   "f4dee37d2c7da429": "Zoom zurücksetzen",
@@ -11627,6 +11610,8 @@
   "552e139c0166cffe": "Im Tempo",
   "e9a32d3bc6c4b17d": "Unter dem Tempo",
   "0424f7ef1bbd30f8": "Limits",
+  "1d28859f957f9a4b": "Verbraucht",
+  "b542cf2e60ab1a0a": "Übrig",
   "4dd4656ecbf1e048": "Einrichten",
   "f70dcd91536eb023": "Kontextfenster",
   "000eb0d8ff801e9b": "Kontext",
@@ -11640,16 +11625,16 @@
   "a9de1f058a7e1f55": ["Ausgabe: ", ["tokens"]],
   "19b58960375d4ed7": "Last request",
   "9636d74f8cdb8222": "Measured by T3's gateway",
-  "95937b8d260b6a03": [["timeLeft"], " % des Zeitfensters übrig"],
-  "faee49a94a7f52f7": ["Wird in ", ["duration"], " zurückgesetzt · ", ["time"]],
-  "97e259062514b692": [["left"], " % übrig"],
-  "ce5c14971ba74aae": [["label"], ": ", ["used"], " % verbraucht"],
-  "b2623d5adf5b4887": [["label"], ": ", ["left"], " % übrig"],
   "8e3bdf76bd97ef90": "Angemeldete Konten",
+  "95937b8d260b6a03": [["timeLeft"], " % des Zeitfensters übrig"],
   "f6729ad1815600e9": ["+", ["percent"], " % in ", ["duration"], " · ", ["time"]],
+  "faee49a94a7f52f7": ["Wird in ", ["duration"], " zurückgesetzt · ", ["time"]],
   "cc79e9adf707d227": ["Von ", ["sources"]],
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], " % verbraucht über ", ["accounts"], " Konten"],
+  "ce5c14971ba74aae": [["label"], ": ", ["used"], " % verbraucht"],
   "bdcef6cf8a531442": [["label"], ": ", ["left"], " % übrig über ", ["accounts"], " Konten"],
+  "b2623d5adf5b4887": [["label"], ": ", ["left"], " % übrig"],
+  "97e259062514b692": [["left"], " % übrig"],
   "fb9a968239b0bfc2": [["label"], ": ", ["value"]],
   "3484ce88f43275a5": "Die Zwischenablage-API ist beim Kopieren der Admin-Anfrage nicht verfügbar.",
   "2009fe299751c846": "Die Admin-Anfrage konnte nicht in die Zwischenablage kopiert werden.",
@@ -15456,6 +15441,12 @@
   "4b06ecc433d44388": "Niemand mit Zugriff passt dazu.",
   "5b111d965d62ac52": "Die Personen mit Zugriff konnten nicht gelesen werden.",
   "6f3a7b3922cc79e5": "Bereits angefragt",
+  "f123603fdca4349c": "Checks fehlgeschlagen",
+  "f73f0112ae73e143": "Dein Review",
+  "a96d64f451f486ff": "Checks laufen",
+  "c4da46c1c7f9360f": "Review erforderlich",
+  "8bab2d861adc005b": "Bereit zum Mergen",
+  "6b283ade3bc91978": "Checks erfolgreich",
   "3625557b4fc8ba68": "In der Beschreibung gefunden",
   "ad822604a0059e71": "in der Beschreibung gefunden",
   "e11c623ba869d152": "Für dieses Repository ist keine Merge-Methode verfügbar.",
@@ -16045,24 +16036,33 @@
   "4b45e056cfaefaf6": "Aus dem Thread entfernen",
   "5f029a6440de2840": "Verknüpfte Elemente nicht verfügbar",
   "f4c3f09d10b451b3": "Die Umgebung des Threads ist nicht verfügbar.",
-  "7079fde621bea037": [
+  "d2645d42c8609ac7": [
     [
-      "openCount",
+      "count",
       "plural",
       {
-        "one": [["openCount"], " offen"],
-        "other": [["openCount"], " offen"]
-      }
-    ],
-    " · ",
-    [
-      "linkCount",
-      "plural",
-      {
-        "one": [["linkCount"], " verknüpft"],
-        "other": [["linkCount"], " verknüpft"]
+        "one": [["count"], " verknüpft"],
+        "other": [["count"], " verknüpft"]
       }
     ]
+  ],
+  "5b244ccb8a5d771e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " offen"],
+        "other": [["count"], " offen"]
+      }
+    ]
+  ],
+  "a3d03da7c8b9912e": [
+    "verknüpft",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
   ],
   "106c1bf3308a8c33": "Beobachtet: Der Agent wird geweckt, wenn Checks fertig sind, jemand kommentiert oder der Branch Konflikte hat",
   "15a560968264b0ed": "Öffnen",
@@ -16153,7 +16153,6 @@
   "a47b852425d1385a": "Gemergt",
   "1b604ba15b1939c0": "Auf dem Host öffnen",
   "90affb45e8855742": ["Auf ", ["host"], " öffnen"],
-  "3e8600bbd366d3b6": "Link kopieren",
   "6a3ad942ccef649c": "Der Link konnte nicht kopiert werden",
   "aa33f1bf18961089": "Review angefordert",
   "01ae2533bad86ff9": "Verfasst",
@@ -18375,9 +18374,9 @@
   ],
   "d37a8a2b0d0d7e10": "Use this address",
   "a6b134a328f33649": "Change address",
+  "6a328224de0502b9": "Standard",
   "66900542779613c5": ["„", ["font"], "“ ist keine Monospace-Schrift"],
   "dda62607690bac8e": "Code und Terminal brauchen eine Schrift mit fester Breite, daher wurde die aktuelle Schrift beibehalten.",
-  "6a328224de0502b9": "Standard",
   "3a6db4ed8fb7bb53": "Schriften suchen…",
   "ea08337bcadd35b4": "Keine Schriften gefunden.",
   "8407a5dd7144a553": "Add an inference server",
@@ -18746,6 +18745,7 @@
   "632c010a508f3ff9": "Agenten senden kein Feedback an das mncode-Team.",
   "7c98241737e80b2d": "Wenn du darum bittest, zeigen Agenten dir einen kurzen Bericht über mncode und senden ihn mit deiner Zustimmung an das mncode-Team.",
   "7cf61c9d75689657": "Agenten melden auch selbstständig Probleme mit mncode, auf die sie stoßen, etwa ein fehlgeschlagenes T3-Tool.",
+  "7fb7ec3e37bcad13": "Speichern fehlgeschlagen. Versuch es noch einmal.",
   "9d32746c0e493ffb": "Beta",
   "305873990baf4738": "Threads in der Seitenleiste in Projektordnern gruppieren. Angeheftete Threads bleiben oben, Zurückgestellte und Erledigte bleiben unter den Ordnern.",
   "ccc1e5c173b087a2": "Schlichte Seitenleiste (nach Projekt gruppieren)",
@@ -18771,6 +18771,11 @@
   "eaa192350a5a77de": "Schneller Worktree-Checkout",
   "c883c4e2a030429c": "Die ausgewählten Rechner verwenden unterschiedliche Modi für Agenten-Feedback.",
   "81db114dcfa23e26": "Agenten-Feedback",
+  "6a1d62b29c4562f0": "Labs-Funktionen sind nicht stabil",
+  "d35a2f7b216acf35": "Alles in Labs ist noch in Arbeit. Die Funktionen hier können sich mit jedem Update ändern, kaputtgehen oder verschwinden, und manche wirken sich auf deine Threads und Rechner aus.",
+  "66825eec862c9c1c": "Schalte nur ein, was du ausprobieren möchtest. Du kannst alles hier später wieder ausschalten.",
+  "454bb336dd9f898e": "Zurück",
+  "0cba1f5dd57f69fe": "Verstanden",
   "2610150222f6de88": [
     "Share a thread with a guest who watches it live in a browser and sends messages you approve. Needs OpenConnect: sign in and link this machine in",
     " ",
@@ -23529,7 +23534,6 @@
   "975137f883225ea8": "Nur Ordner können als Projekte hinzugefügt werden",
   "b1334089f58d4000": "Lege Dateien auf einem Thread ab, um sie anzuhängen.",
   "ba96aa0a018ba351": "Ordner ablegen, um Projekte hinzuzufügen",
-  "48fd5559566d388a": "Hinweis ausblenden",
   "8331636ba4228be0": [["agent"], " (geteilt)"],
   "c153f5c952ec25fd": [["count"], " Rechner brauchen Aufmerksamkeit"],
   "dbf65348c52b51c2": [["count"], " Rechner haben wenig Arbeitsspeicher"],
@@ -24221,8 +24225,6 @@
   "41f3328940bf1211": ["Konto ", ["initials"]],
   "21fbd82ecb2862c7": "Tarif",
   "542b6cc324265cb6": "Über",
-  "1d28859f957f9a4b": "Verbraucht",
-  "b542cf2e60ab1a0a": "Übrig",
   "d842db45f35ec58e": "Zurücksetzung",
   "e686e0ac1986b577": "Gleichmäßiges Tempo",
   "4817dcff4ca87b3a": [["elapsed"], " % sollten jetzt verbraucht sein"],

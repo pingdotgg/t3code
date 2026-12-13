@@ -71,6 +71,7 @@ export type DetailRoutes = AddProjectRoutes & {
   PullRequest: {
     readonly environmentId: EnvironmentId;
     readonly projectId: ProjectId;
+    readonly fromLinkedList?: true;
     readonly host?: string;
     readonly repository: string;
     readonly number: number;

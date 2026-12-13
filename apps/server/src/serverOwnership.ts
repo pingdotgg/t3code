@@ -200,9 +200,9 @@ const checkBootService = Effect.fn("checkBootService")(
     const state = yield* fs.readFileString(NodePath.join(runtimeDir, SERVICE_STATE_FILE));
     const version = serviceStateActiveVersion(state);
     if (version === undefined) return;
-    // A remote update replaces only the child. Older protocol-3 launchers can restore a backup
-    // over a competing server between children, even when the active version takes the lock.
-    if (loaded && serviceStateHasPendingUpdate(state, 3)) {
+    // Even a protocol-4 launcher can crash before discarding its backup after exit 78.
+    // A failed retry would restore that backup over writes made between children.
+    if (loaded && serviceStateHasPendingUpdate(state)) {
       return yield* new BootServiceUpdatingError({ baseDir });
     }
     // A deferred update names the staged runtime, so the loaded service may still predate

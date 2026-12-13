@@ -42,6 +42,8 @@ export interface AddProjectAtPathInput {
   readonly rawCwd: string;
   readonly platform: string;
   readonly currentProjectCwd: string | null;
+  /** A native or WSL picker returned this physical folder instead of typed text. */
+  readonly pathSource?: "typed" | "picked";
 }
 
 interface AddProjectNavigation {
