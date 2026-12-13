@@ -68,6 +68,30 @@ describe("stripUnservedToolOutputImageBytes", () => {
     expect(output.length).toBeLessThan(64 * 1024);
   });
 
+  it("replaces wrapped PNG base64 in command stdout and keeps the surrounding text", () => {
+    const png = Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      Buffer.alloc(PNG_BYTES, 7),
+    ]);
+    const wrapped = png
+      .toString("base64")
+      .match(/.{1,76}/g)!
+      .join("\n");
+    const plain = Buffer.alloc(PNG_BYTES, 7).toString("base64");
+    const item: OrchestrationV2TurnItem = {
+      ...itemBase,
+      type: "command_execution",
+      input: "base64 shot.png",
+      output: `before\n${wrapped}\nafter ${plain}\n`,
+    };
+
+    const stored = stripUnservedToolOutputImageBytes(item);
+
+    expect(stored.type === "command_execution" ? stored.output : undefined).toBe(
+      `before\n[image/png base64 omitted: ${png.length} bytes]\nafter ${plain}\n`,
+    );
+  });
+
   it("replaces the base64 of Claude's structured Read result with its measured size", () => {
     const item = toolItem({
       type: "image",
