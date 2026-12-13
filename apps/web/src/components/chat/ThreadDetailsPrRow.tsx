@@ -583,8 +583,8 @@ export function ThreadDetailsPrRow({
   return (
     <>
       {detail !== null && (showChecks || trailingAction !== null || watching) ? (
-        <div className="flex min-h-9 min-w-0 items-center gap-2 pe-1">
-          <div className="flex min-w-0 flex-1 flex-col">
+        <div className="flex min-h-9 min-w-0 flex-wrap items-center justify-end gap-x-2 pe-1">
+          <div className="flex min-w-0 grow basis-36 flex-col">
             {openRow(detail.title, "heading")}
             {showChecks && checksRollup !== null ? (
               <PullRequestChecksPopover
