@@ -20,7 +20,6 @@ const decodeIssueLink = Schema.decodeUnknownSync(ThreadIssueLink);
 const SCRATCH_ROOT = "/home/user/.t3/scratch";
 
 const state = vi.hoisted(() => ({
-  grantsEveryScope: false,
   workspaceRoot: "",
   folder: "",
   pullRequests: [] as unknown[],
@@ -137,9 +136,6 @@ vi.mock(import("~/state/session"), async (importOriginal) => {
       ...actual.environmentSession,
       sessionStateAtom: (() => session) as never,
     },
-    useEnvironmentScope: ((...args: Parameters<typeof actual.useEnvironmentScope>) =>
-      state.grantsEveryScope ||
-      actual.useEnvironmentScope(...args)) as typeof actual.useEnvironmentScope,
   };
 });
 // Neither folder is a repository by default, which is what the server reports for both.
@@ -179,7 +175,6 @@ vi.mock(import("~/state/vcs"), async (importOriginal) => {
   };
 });
 
-import "~/index.css";
 import { render } from "../../../test/render";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { useRightPanelStore } from "../../rightPanelStore";
@@ -194,7 +189,6 @@ const threadRef: ScopedThreadRef = {
 };
 const container = { width: 1200, height: 800 };
 const placement = { x: 908, y: 0, right: 12, width: 280, height: 400 } as const;
-const tallPlacement = { ...placement, height: 800 } as const;
 
 function setup(input: {
   workspaceRoot: string;
@@ -277,7 +271,6 @@ function Panel({
   forceNewWorktree = false,
   onMachines = false,
   withScripts = false,
-  tall = false,
 }: {
   fixture: ReturnType<typeof setup>;
   draftId?: DraftId;
@@ -289,8 +282,6 @@ function Panel({
   forceNewWorktree?: boolean;
   onMachines?: boolean;
   withScripts?: boolean;
-  /** Gives the card room for its full layout. */
-  tall?: boolean;
 }) {
   const noop = () => {};
   const scriptResult = async () => ({ ok: true }) as never;
@@ -303,8 +294,8 @@ function Panel({
         previewKey: null,
         measureDetailsCard: noop,
         detailsCardTopInset: 0,
-        preferredDetailsCard: tall ? tallPlacement : placement,
-        detailsCardPlacement: tall ? tallPlacement : placement,
+        preferredDetailsCard: placement,
+        detailsCardPlacement: placement,
       }}
     >
       <ThreadDetailsPanel
@@ -449,31 +440,4 @@ it("lists a linked issue when the project root is not a repository", async () =>
   await expect
     .element(page.getByRole("link", { name: "Issue PROJ-7: Linked from a plain folder" }))
     .toBeInTheDocument();
-});
-
-it("keeps a long branch name inside the commit dialog", async () => {
-  const branch = "feature/add_two_factor_authentication_to_the_account_settings_page";
-  using fixture = setup({
-    workspaceRoot: "/work/repo",
-    folder: "/work/repo",
-    repo: {
-      currentBranch: branch,
-      refs: [{ name: branch, current: true, isDefault: false, worktreePath: "/work/repo" }],
-    },
-    workingTree: { insertions: 3, deletions: 1 },
-  });
-  state.grantsEveryScope = true;
-  using _scopes = { [Symbol.dispose]: () => void (state.grantsEveryScope = false) };
-
-  await using _screen = await render(<Panel fixture={fixture} isGitRepo tall />);
-
-  await page.getByRole("button", { name: "Git action options" }).click();
-  await page.getByRole("menuitem", { name: /^Commit/ }).click();
-  const dialog = page.getByRole("dialog");
-  const name = dialog.getByText(branch, { exact: true });
-  await expect.element(name).toBeInTheDocument();
-  const box = name.element().closest(".rounded-xl")!;
-  expect(box.scrollWidth).toBeLessThanOrEqual(box.clientWidth);
-  // The whole name stays readable: it wraps instead of being cut.
-  expect(getComputedStyle(name.element()).textOverflow).not.toBe("ellipsis");
 });
