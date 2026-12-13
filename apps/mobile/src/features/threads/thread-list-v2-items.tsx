@@ -903,6 +903,13 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   // Busy rows already fade, and rows that ask for something or wait to send stay clear.
   const syncDimmed = syncing && status === "ready" && !pendingSync;
   const isRegeneratingTitle = thread.titleRegeneration != null;
+  const muteTitle =
+    status === "ready" && recede && !syncing && !pendingSync && !isRegeneratingTitle;
+  const titleColor = selected
+    ? selectedThreadRowColors.foregroundClassName
+    : muteTitle
+      ? rowAppearance.mutedForegroundClassName
+      : rowAppearance.foregroundClassName;
   // List items keep marked text so they stay the same objects across a language switch.
   const timeLabel = pendingSync ? gt("Waiting to sync") : props.timeLabel && m(props.timeLabel);
   const snoozeWakeLabelText =
@@ -1412,9 +1419,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           className={cn(
             "flex-1 text-base",
             !recede && "font-t3-medium",
-            selected
-              ? selectedThreadRowColors.foregroundClassName
-              : rowAppearance.foregroundClassName,
+            titleColor,
             isRegeneratingTitle && "opacity-55",
           )}
           numberOfLines={2}
