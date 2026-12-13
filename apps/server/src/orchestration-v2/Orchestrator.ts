@@ -8244,13 +8244,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
 
     if (command.expectedLatestRunId !== undefined) {
-      const latestRun = projection.runs.reduce<OrchestrationV2Run | undefined>(
-        (latest, run) => (latest === undefined || run.ordinal > latest.ordinal ? run : latest),
-        undefined,
-      );
+      const latestRun = latestExecutedRun(projection.runs);
       const now = yield* DateTime.now;
       if (
-        latestRun === undefined ||
+        latestRun === null ||
         latestRun.id !== command.expectedLatestRunId ||
         projection.runs.some((run) => isActiveRun(run) || run.status === "queued") ||
         projection.thread.archivedAt !== null ||

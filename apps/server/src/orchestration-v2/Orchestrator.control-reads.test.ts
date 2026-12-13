@@ -3173,7 +3173,33 @@ it.effect(
       assert.isTrue(Exit.isFailure(rejectedStaleRun));
       assert.lengthOf((yield* projections.getThreadProjection(threadId)).runs, 2);
 
-      // 3. Matching expectedLatestRunId (run-2) while idle succeeds.
+      // 3. A higher-ordinal run cancelled before starting (e.g. steered into run-2) does not block
+      //    expectedLatestRunId matching run-2.
+      yield* projections.apply({
+        id: EventId.make("expected:run-3-steered-cancelled"),
+        type: "run.created",
+        threadId,
+        occurredAt: now,
+        payload: {
+          id: RunId.make("run:expected-3"),
+          threadId,
+          ordinal: 3,
+          providerInstanceId: instanceId,
+          modelSelection,
+          providerThreadId: null,
+          userMessageId: MessageId.make("msg:expected-3"),
+          rootNodeId: NodeId.make("node:expected-3"),
+          activeAttemptId: null,
+          status: "cancelled",
+          requestedAt: now,
+          startedAt: null,
+          completedAt: now,
+          checkpointId: null,
+          contextHandoffId: null,
+        },
+      });
+
+      // 4. Matching expectedLatestRunId (run-2) while idle succeeds.
       yield* orchestrator.dispatch({
         type: "message.dispatch",
         commandId: CommandId.make("guarded-matching-run"),
@@ -3186,6 +3212,6 @@ it.effect(
         createdBy: "user",
         creationSource: "server",
       });
-      assert.lengthOf((yield* projections.getThreadProjection(threadId)).runs, 3);
+      assert.lengthOf((yield* projections.getThreadProjection(threadId)).runs, 4);
     }).pipe(Effect.provide(layerTest)),
 );
