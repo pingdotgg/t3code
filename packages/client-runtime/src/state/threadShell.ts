@@ -88,7 +88,7 @@ export function isShownUnderParent(
  * Keys of the copies that moved threads left behind, where this client also lists the thread
  * they continue as. The two are one conversation, so lists show only where it continues. A copy
  * whose continuation the client cannot list stays, and opening it follows the move, unless
- * `movedCopyKeysAtom` dropped it because the continuation was archived or deleted.
+ * `movedCopyKeysAtom` dropped it: its continuation is gone or its destination is turned off.
  */
 export function movedThreadCopyKeys(
   threads: Iterable<
@@ -992,19 +992,22 @@ export function createEnvironmentThreadShellAtoms(input: {
   let previousMovedCopyKeys: ReadonlySet<string> = NO_HIDDEN_THREADS;
   const movedCopyKeysAtom = Atom.make((get) => {
     const next = new Set<string>();
-    const enabled = new Set(enabledEnvironmentIds(get(input.catalogValueAtom)));
+    const catalog = get(input.catalogValueAtom);
+    const enabled = new Set(enabledEnvironmentIds(catalog));
     for (const environmentId of enabled) {
       for (const thread of get(environmentThreadsAtom(environmentId))) {
         const handoff = thread.handoff;
+        if (handoff?.state !== "departed") continue;
         if (
-          handoff?.state === "departed" &&
-          enabled.has(handoff.environmentId) &&
-          !get(environmentThreadIndexAtom(handoff.environmentId)).has(handoff.threadId) &&
-          get(
-            continuationGoneAtom(
-              threadKey({ environmentId: handoff.environmentId, threadId: handoff.threadId }),
-            ),
-          )
+          // The conversation lives on the destination, so it leaves the lists with it.
+          catalog.entries.get(handoff.environmentId)?.enabled === false ||
+          (enabled.has(handoff.environmentId) &&
+            !get(environmentThreadIndexAtom(handoff.environmentId)).has(handoff.threadId) &&
+            get(
+              continuationGoneAtom(
+                threadKey({ environmentId: handoff.environmentId, threadId: handoff.threadId }),
+              ),
+            ))
         ) {
           next.add(threadKey({ environmentId, threadId: thread.id }));
         }

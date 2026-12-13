@@ -111,7 +111,7 @@ describe("v2 thread shell lists", () => {
     expect(groups()).toEqual([group, group]);
   });
 
-  it("hides a moved thread's copy only once its continuation is known to be archived or deleted", () => {
+  it("hides a moved thread's copy once its continuation is archived or deleted, or its destination is off", () => {
     const { registry, threads, snapshotAtom, shellStateAtom, threadFamilyAtom, catalogValueAtom } =
       makeHarness([environmentId, remoteEnvironmentId]);
     const continuationId = ThreadId.make("thread-continues");
@@ -186,13 +186,13 @@ describe("v2 thread shell lists", () => {
       family([continuation]);
       expectListed(["thread-left-behind"]);
 
-      // Turned off, the destination lists nothing here, so the copy comes back.
-      family([]);
+      // Turned off, the destination takes the conversation out of the lists, copy included.
       const catalog = registry.get(catalogValueAtom);
       const entries = new Map(catalog.entries);
       entries.set(remoteEnvironmentId, { ...entries.get(remoteEnvironmentId)!, enabled: false });
       registry.set(catalogValueAtom, { ...catalog, entries });
-      expectListed(["thread-left-behind"]);
+      expectListed([]);
+      expect(ids(threads.threadShellsAtom)).toEqual(["thread-left-behind"]);
     } finally {
       dispose();
       registry.dispose();
