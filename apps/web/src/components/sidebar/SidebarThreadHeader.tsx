@@ -74,35 +74,37 @@ export function SidebarThreadHeader({
       )}
       <div
         className={cn(
-          "flex h-7 min-w-0 items-center gap-2 rounded-md text-sm font-medium text-sidebar-muted-foreground",
+          "relative flex h-7 min-w-0 items-center gap-2 rounded-md text-sm font-medium text-sidebar-muted-foreground",
           searchOpen
             ? "flex-1 bg-sidebar-row-hover px-2 text-sidebar-foreground ring-1 ring-inset ring-ring/50"
-            : "w-0 overflow-hidden",
+            : "w-7 shrink-0 justify-center hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
         )}
       >
-        <SearchIcon className="size-3.5 shrink-0 text-(--sidebar-icon-color)" />
-        <SidebarInput
-          onFocus={() => setSearchFocused(true)}
-          onBlur={() => setSearchFocused(false)}
-          ref={searchInputRef}
-          nativeInput
-          type="search"
-          value={searchQuery}
-          onChange={(event) => onSearchQueryChange(event.currentTarget.value)}
-          onKeyDown={onSearchKeyDown}
-          placeholder={gt({ context: "search field placeholder" })`Search`}
-          aria-label={gt`Search threads`}
-          role="combobox"
-          aria-autocomplete="list"
-          aria-expanded={resultsVisible}
-          aria-controls={resultsVisible ? "sidebar-thread-search-results" : undefined}
-          aria-activedescendant={
-            activeResultExists
-              ? `sidebar-thread-search-result-${activeSearchResultIndex}`
-              : undefined
-          }
-          className="min-w-0 flex-1"
-        />
+        <SearchIcon className="pointer-events-none size-3.5 shrink-0 text-(--sidebar-icon-color)" />
+        <span className={searchOpen ? "contents" : "absolute inset-0 cursor-pointer opacity-0"}>
+          <SidebarInput
+            onFocus={() => setSearchFocused(true)}
+            onBlur={() => setSearchFocused(false)}
+            ref={searchInputRef}
+            nativeInput
+            type="search"
+            value={searchQuery}
+            onChange={(event) => onSearchQueryChange(event.currentTarget.value)}
+            onKeyDown={onSearchKeyDown}
+            placeholder={gt({ context: "search field placeholder" })`Search`}
+            aria-label={gt`Search threads`}
+            role="combobox"
+            aria-autocomplete="list"
+            aria-expanded={resultsVisible}
+            aria-controls={resultsVisible ? "sidebar-thread-search-results" : undefined}
+            aria-activedescendant={
+              activeResultExists
+                ? `sidebar-thread-search-result-${activeSearchResultIndex}`
+                : undefined
+            }
+            className={searchOpen ? "min-w-0 flex-1" : "size-full"}
+          />
+        </span>
         {history.queries.length > 0 ? (
           <Menu>
             <MenuTrigger
@@ -147,14 +149,6 @@ export function SidebarThreadHeader({
         ) : null}
       </div>
       <div className="flex shrink-0 items-center">
-        {searchOpen ? null : (
-          <SidebarHeaderIconButton
-            label={gt`Search threads`}
-            onClick={() => searchInputRef.current?.focus()}
-          >
-            <SearchIcon />
-          </SidebarHeaderIconButton>
-        )}
         {hasProjects ? projectScope : null}
         <SidebarHeaderIconButton
           label={gt`New thread`}

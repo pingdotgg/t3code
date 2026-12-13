@@ -71,15 +71,15 @@ describe("sidebar toggle shortcut", () => {
       )!;
       const footerIcon = screen.container.querySelector<SVGElement>('[data-testid="footer-icon"]')!;
 
+      // On desktop the Capy window strip carries the sidebar toggle; the floating one hides.
       for (const fontSize of [16, 18]) {
         document.documentElement.style.fontSize = `${fontSize}px`;
         await vi.waitFor(() => {
-          const triggerRect = triggerIcon.getBoundingClientRect();
-          const footerRect = footerIcon.getBoundingClientRect();
-          expect(triggerRect.left + triggerRect.width / 2).toBeCloseTo(
-            footerRect.left + footerRect.width / 2,
-            1,
+          expect(triggerIcon.getBoundingClientRect().width).toBe(0);
+          const stripToggle = screen.container.querySelector<HTMLElement>(
+            '[data-capy-window-strip] button[aria-label="Toggle sidebar"]',
           );
+          expect(stripToggle?.getBoundingClientRect().width).toBeGreaterThan(0);
         });
       }
 
