@@ -1,4 +1,5 @@
 import { NodeId, ThreadId, TurnItemId, type OrchestrationV2TurnItem } from "@t3tools/contracts";
+import { TERMINAL_OUTPUT_TAIL_CHARS } from "@t3tools/shared/terminalOutput";
 import { toolOutputImages } from "@t3tools/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
@@ -148,5 +149,25 @@ describe("stripUnservedToolOutputImageBytes", () => {
     });
 
     expect(stripUnservedToolOutputImageBytes(item)).toBe(item);
+  });
+
+  it("does not store a WebP that a shell command printed as base64", () => {
+    const webp = Buffer.concat([
+      Buffer.from("RIFF\u0000\u0000\u0000\u0000WEBPVP8 ", "latin1"),
+      Buffer.alloc(750 * 1024, 5),
+    ]).toString("base64");
+    const item: OrchestrationV2TurnItem = {
+      ...itemBase,
+      type: "command_execution",
+      input: "base64 -w0 /tmp/test.webp",
+      output: webp,
+      exitCode: 0,
+    };
+
+    const stored = stripUnservedToolOutputImageBytes(item);
+
+    const output = stored.type === "command_execution" ? (stored.output ?? "") : "";
+    expect(output.startsWith("UklGR")).toBe(false);
+    expect(output.length).toBeLessThanOrEqual(TERMINAL_OUTPUT_TAIL_CHARS);
   });
 });
