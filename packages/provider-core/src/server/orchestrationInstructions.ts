@@ -1,6 +1,4 @@
 import type { ProviderInteractionMode } from "@t3tools/contracts";
-import { HTML_RENDER_MAX_IMAGE_MIB, HTML_RENDER_MAX_PAGE_MIB } from "@t3tools/shared/htmlRender";
-
 import type { McpToolExposureMode } from "./mcpSession.ts";
 
 // In the evals only an OpenAI model (GPT-6 Luna) edited files when asked to restyle T3 Code, so
@@ -36,7 +34,7 @@ Ordinary coding tasks need no T3 tools.
 ${themeRouting ? THEME_ROUTING : ""}- T3 tools may load late. Try the name once before you call it absent.`,
   `### Visuals and preview
 
-- Answer data with a trend or comparison with a chart and show any visual the user asks for here: pass an HTML file path or inline HTML to \`html_preview\`, then \`html_render\`. A screenshot on disk or a text description doesn't show it. Never start a server for it. Name local images by absolute path, unresized: T3 inlines them, up to ${HTML_RENDER_MAX_IMAGE_MIB} MiB each and ${HTML_RENDER_MAX_PAGE_MIB} MiB per page. Page tools write only on user request. Never use them to show results. Asked for an image to post, send or use elsewhere: a \`.png\` file and its path, never \`html_render\`.
+- Answer data with a trend or comparison with a chart and show any visual asked for here: pass an HTML file or inline HTML to \`html_preview\`, then \`html_render\`. A screenshot file or text reply doesn't show it. Never start a server for it. Local images: absolute paths, unresized. Page tools write only on user request. Never use them to show results. An image to post, send or use elsewhere: a \`.png\` file path, never \`html_render\`.
 - Never use \`preview_*\` unasked to verify or show your own edit. Use them when the current request asks for browser work, including recording edits, or names a page or tab. Don't repeat preview calls from an earlier turn. Public pages: web fetch or search unless browser work was asked; then preview tools only, no web fetch. Close a tab you opened before you reply, unless the user asked for it or uses it.`,
 ];
 
