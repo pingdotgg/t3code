@@ -4559,8 +4559,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       AND run_id IN (SELECT value FROM json_each(${encodedUncachedRunIds}))
                   `
                 : Effect.succeed([] as ReadonlyArray<{ readonly run_id: string }>),
-              // Read structural columns for every row and payload_json only for conversation/request
-              // rows; command_execution/dynamic_tool payloads are fetched lazily only at fold boundaries.
+              // Read structural columns for every row and bounded classification fields only for
+              // conversation/request rows; command_execution/dynamic_tool payloads are fetched
+              // lazily only at fold boundaries, and assistant text stays bounded to 400 chars in SQL.
               sql<{
                 readonly turn_item_id: string;
                 readonly run_id: string;
@@ -4570,17 +4571,48 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 readonly ordinal: number;
                 readonly persistent_output: number;
                 readonly root_node_id: string | null;
-                readonly conv_payload_json: string | null;
+                readonly input_intent: NonNullable<TimelineIndexItem["inputIntent"]> | null;
+                readonly created_by: "user" | "agent" | "system" | null;
+                readonly message_id: string | null;
+                readonly assistant_text: string | null;
+                readonly assistant_phase: string | null;
+                readonly assistant_delivery: string | null;
+                readonly assistant_streaming: number | null;
+                readonly inline_has_attachments: number;
+                readonly subagent_id: string | null;
+                readonly has_question_answer: number;
               }>`
-                SELECT item.turn_item_id, item.run_id, item.parent_item_id, item.type, item.status,
-                  item.ordinal, item.inline_work_output AS persistent_output,
-                  COALESCE(node.root_node_id, item.node_id) AS root_node_id,
-                  CASE WHEN item.type IN ('user_message', 'assistant_message', 'subagent', 'user_input_request')
-                    THEN item.payload_json END AS conv_payload_json
-                FROM json_each(${encodedUncachedRunIds}) AS wanted
-                CROSS JOIN orchestration_v2_projection_turn_items AS item
-                  ON item.run_id = wanted.value AND +item.thread_id = ${threadId}
-                LEFT JOIN orchestration_v2_projection_nodes AS node ON node.node_id = item.node_id
+                SELECT
+                  base.turn_item_id, base.run_id, base.parent_item_id, base.type, base.status,
+                  base.ordinal, base.persistent_output, base.root_node_id,
+                  base.input_intent, base.created_by, base.message_id,
+                  ${boundAssistantFoldTextSql(sql`base.assistant_raw_text`)} AS assistant_text,
+                  base.assistant_phase, base.assistant_delivery, base.assistant_streaming,
+                  base.inline_has_attachments, base.subagent_id, base.has_question_answer
+                FROM (
+                  SELECT item.turn_item_id, item.run_id, item.parent_item_id, item.type, item.status,
+                    item.ordinal, item.inline_work_output AS persistent_output,
+                    COALESCE(node.root_node_id, item.node_id) AS root_node_id,
+                    CASE WHEN item.type = 'user_message' THEN json_extract(item.payload_json, '$.inputIntent') END AS input_intent,
+                    CASE WHEN item.type = 'user_message' THEN json_extract(item.payload_json, '$.createdBy') END AS created_by,
+                    CASE WHEN item.type IN ('user_message', 'assistant_message') THEN json_extract(item.payload_json, '$.messageId') END AS message_id,
+                    CASE WHEN item.type = 'assistant_message' THEN json_extract(item.payload_json, '$.text') END AS assistant_raw_text,
+                    CASE WHEN item.type = 'assistant_message' THEN json_extract(item.payload_json, '$.phase') END AS assistant_phase,
+                    CASE WHEN item.type = 'assistant_message' THEN json_extract(item.payload_json, '$.delivery') END AS assistant_delivery,
+                    CASE WHEN item.type = 'assistant_message' THEN json_extract(item.payload_json, '$.streaming') END AS assistant_streaming,
+                    CASE WHEN item.type = 'assistant_message'
+                      AND json_type(item.payload_json, '$.attachments') = 'array'
+                      AND json_array_length(item.payload_json, '$.attachments') > 0
+                      THEN 1 ELSE 0 END AS inline_has_attachments,
+                    CASE WHEN item.type = 'subagent' THEN json_extract(item.payload_json, '$.subagentId') END AS subagent_id,
+                    CASE WHEN item.type = 'user_input_request'
+                      AND json_type(item.payload_json, '$.questionAnswer') IS NOT NULL
+                      THEN 1 ELSE 0 END AS has_question_answer
+                  FROM json_each(${encodedUncachedRunIds}) AS wanted
+                  CROSS JOIN orchestration_v2_projection_turn_items AS item
+                    ON item.run_id = wanted.value AND +item.thread_id = ${threadId}
+                  LEFT JOIN orchestration_v2_projection_nodes AS node ON node.node_id = item.node_id
+                ) AS base
               `,
             ]);
             const latestAttemptByKey = new Map<
@@ -4612,17 +4644,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               if (list) list.push(row);
               else runMetaByRunId.set(row.run_id, [row]);
             }
-            const parseConvPayload = (raw: string | null): Record<string, unknown> | null => {
-              if (raw === null) return null;
-              try {
-                const parsed: unknown = JSON.parse(raw);
-                return typeof parsed === "object" && parsed !== null
-                  ? (parsed as Record<string, unknown>)
-                  : null;
-              } catch {
-                return null;
-              }
-            };
             const assistantMessageIdsToCheck = new Set<string>();
             const subagentIdsToCheck = new Set<string>();
             type MutableTurnFoldRow = {
@@ -4686,58 +4707,23 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   row.root_node_id === null
                     ? undefined
                     : latestAttemptByKey.get(`${runId}\0${row.root_node_id}`);
-                const payload = parseConvPayload(row.conv_payload_json);
-                let inputIntent: NonNullable<TimelineIndexItem["inputIntent"]> | undefined;
-                let createdBy: "user" | "agent" | "system" | undefined;
-                let messageId: string | undefined;
-                let text: string | undefined;
-                let phase: AssistantMessagePhase | undefined;
-                let delivery: "async" | undefined;
-                let streaming: boolean | undefined;
-                let hasAttachments = false;
-                let subagentId: string | undefined;
-                let hasQuestionAnswer = false;
-                if (payload !== null) {
-                  if (row.type === "user_message") {
-                    if (typeof payload.inputIntent === "string") {
-                      inputIntent = payload.inputIntent as NonNullable<
-                        TimelineIndexItem["inputIntent"]
-                      >;
-                    }
-                    if (
-                      payload.createdBy === "user" ||
-                      payload.createdBy === "agent" ||
-                      payload.createdBy === "system"
-                    ) {
-                      createdBy = payload.createdBy;
-                    }
-                    if (typeof payload.messageId === "string") messageId = payload.messageId;
-                  } else if (row.type === "assistant_message") {
-                    if (typeof payload.messageId === "string") messageId = payload.messageId;
-                    if (typeof payload.text === "string") text = payload.text;
-                    if (typeof payload.phase === "string") phase = assistantPhase(payload.phase);
-                    if (payload.delivery === "async") delivery = "async";
-                    if (typeof payload.streaming === "boolean") streaming = payload.streaming;
-                    if (Array.isArray(payload.attachments) && payload.attachments.length > 0) {
-                      hasAttachments = true;
-                    } else if (messageId !== undefined) {
-                      assistantMessageIdsToCheck.add(messageId);
-                    }
-                  } else if (row.type === "subagent") {
-                    if (typeof payload.subagentId === "string") {
-                      subagentId = payload.subagentId;
-                      subagentIdsToCheck.add(subagentId);
-                    }
-                  } else if (row.type === "user_input_request") {
-                    hasQuestionAnswer = Object.hasOwn(payload, "questionAnswer");
-                  }
+                const phase = assistantPhase(row.assistant_phase);
+                if (
+                  row.type === "assistant_message" &&
+                  row.inline_has_attachments === 0 &&
+                  row.message_id !== null
+                ) {
+                  assistantMessageIdsToCheck.add(row.message_id);
+                }
+                if (row.type === "subagent" && row.subagent_id !== null) {
+                  subagentIdsToCheck.add(row.subagent_id);
                 }
                 return {
                   position,
                   visibility: "local",
                   sourceThreadId: threadId,
                   sourceItemId: TurnItemId.make(row.turn_item_id),
-                  ...(subagentId === undefined ? {} : { subagentId }),
+                  ...(row.subagent_id === null ? {} : { subagentId: row.subagent_id }),
                   item: {
                     id: row.turn_item_id,
                     type: row.type,
@@ -4749,15 +4735,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     attemptId: attempt?.attemptId ?? null,
                     attemptStatus: attempt?.attemptStatus ?? null,
                     persistentOutput: row.persistent_output === 1,
-                    ...(inputIntent === undefined ? {} : { inputIntent }),
-                    ...(createdBy === undefined ? {} : { createdBy }),
-                    ...(messageId === undefined ? {} : { messageId }),
-                    ...(text === undefined ? {} : { text }),
+                    ...(row.input_intent === null ? {} : { inputIntent: row.input_intent }),
+                    ...(row.created_by === null ? {} : { createdBy: row.created_by }),
+                    ...(row.message_id === null ? {} : { messageId: row.message_id }),
+                    ...(row.assistant_text === null ? {} : { text: row.assistant_text }),
                     ...(phase === undefined ? {} : { phase }),
-                    ...(delivery === undefined ? {} : { delivery }),
-                    ...(streaming === undefined ? {} : { streaming }),
-                    ...(hasAttachments ? { hasAttachments: true } : {}),
-                    ...(hasQuestionAnswer ? { hasQuestionAnswer: true } : {}),
+                    ...(row.assistant_delivery === "async" ? { delivery: "async" as const } : {}),
+                    ...(row.assistant_streaming === null
+                      ? {}
+                      : { streaming: row.assistant_streaming === 1 }),
+                    ...(row.inline_has_attachments === 1 ? { hasAttachments: true } : {}),
+                    ...(row.has_question_answer === 1 ? { hasQuestionAnswer: true } : {}),
                   },
                 };
               });

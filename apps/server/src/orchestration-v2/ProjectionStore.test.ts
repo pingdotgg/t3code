@@ -5950,7 +5950,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             tailPlan.join("\n"),
           );
           const metaQuery = turnFoldStatements.find(([statement]) =>
-            statement.includes("conv_payload_json"),
+            statement.includes("inline_has_attachments"),
           );
           assert.isDefined(metaQuery);
           const metaPlan = copy
@@ -5974,7 +5974,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         } else {
           // Repeated reads of the same settled run reuse the cached turn-fold plan.
           assert.isUndefined(
-            turnFoldStatements.find(([statement]) => statement.includes("conv_payload_json")),
+            turnFoldStatements.find(([statement]) => statement.includes("inline_has_attachments")),
           );
         }
         const candidateSteps = () => {
