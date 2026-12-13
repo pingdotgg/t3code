@@ -275,17 +275,17 @@ export const make = Effect.gen(function* () {
 
   // A cold list can start GitHub's calculation. Recheck just unresolved IDs once,
   // without fetching reviews, checks and diff stats or forking a fiber per row.
-  const resolveMergeability = <Item extends GitHubPullRequestListItem>(
-    input: { readonly cwd: string; readonly host: string },
-    items: ReadonlyArray<Item>,
-  ) => {
+  const resolveMergeability = Effect.fn("GitHubPullRequestProvider.resolveMergeability")(function* <
+    Item extends GitHubPullRequestListItem,
+  >(input: { readonly cwd: string; readonly host: string }, items: ReadonlyArray<Item>) {
     const pending = (item: Item) => item.state === "open" && item.mergeability === "unknown";
     const ids = new Set<string>();
     for (const item of items) {
       if (pending(item) && item.nodeId) ids.add(item.nodeId);
     }
-    if (ids.size === 0) return Effect.succeed(items);
-    return Effect.forEach(
+    if (ids.size === 0) return items;
+    yield* Effect.sleep("350 millis");
+    const batches = yield* Effect.forEach(
       Arr.chunksOf([...ids], 100),
       (batch) =>
         cli.listMergeability({ cwd: input.cwd, host: input.host, ids: batch }).pipe(
@@ -293,23 +293,19 @@ export const make = Effect.gen(function* () {
           Effect.orElseSucceed(() => []),
         ),
       { concurrency: "unbounded" },
-    ).pipe(
-      Effect.delay("350 millis"),
-      Effect.map((batches) => {
-        const byId = new Map(batches.flat().map((pr) => [pr.id, pr]));
-        return items.map((item) => {
-          const pr = pending(item) && item.nodeId && byId.get(item.nodeId);
-          return pr &&
-            pr.state === "OPEN" &&
-            pr.headRefName === item.headBranch &&
-            pr.baseRefName === item.baseBranch &&
-            pr.updatedAt === item.updatedAt
-            ? { ...item, mergeability: toMergeability(pr.mergeable) }
-            : item;
-        });
-      }),
     );
-  };
+    const byId = new Map(batches.flat().map((pr) => [pr.id, pr]));
+    return items.map((item) => {
+      const pr = pending(item) && item.nodeId && byId.get(item.nodeId);
+      return pr &&
+        pr.state === "OPEN" &&
+        pr.headRefName === item.headBranch &&
+        pr.baseRefName === item.baseBranch &&
+        pr.updatedAt === item.updatedAt
+        ? { ...item, mergeability: toMergeability(pr.mergeable) }
+        : item;
+    });
+  });
 
   // GitHub does not index every repository for search: a renamed one answers for its old name
   // with silence rather than with an error. Where search has any pull request for a repository it
