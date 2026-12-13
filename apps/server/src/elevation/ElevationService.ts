@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- A root-only Unix socket and 0600 key files, which Effect's platform APIs don't cover.
+// oxlint-disable effecttsgo/node-builtin-import -- A root-only Unix socket and 0600 key files, which Effect's platform APIs don't cover.
 /**
  * Device approval for agent `sudo` and latch capabilities (docs/internals/device-approval.md).
  * Owns the approval socket the PAM module and latchd connect to, the request's thread, the

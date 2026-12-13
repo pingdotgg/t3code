@@ -167,7 +167,8 @@ object SudoApprovals {
   @Volatile var onLaunch: ((Launch) -> Unit)? = null
 
   const val EXTRA_LOCK_TOKEN = "expo.modules.t3agentnotifications.SUDO_APPROVAL_LOCK_TOKEN"
-  private const val ACTION_LOCK_SCREEN = "expo.modules.t3agentnotifications.SUDO_APPROVAL_LOCK_SCREEN"
+  private const val ACTION_LOCK_SCREEN =
+    "expo.modules.t3agentnotifications.SUDO_APPROVAL_LOCK_SCREEN"
 
   /** A lock-screen tap handed to the app: only the activity its launch intent reaches takes it. */
   private data class Armed(val token: String, val at: Long)
@@ -281,7 +282,10 @@ object SudoApprovals {
     val shade = View(activity).apply { setBackgroundColor(Color.BLACK) }
     (activity.window.decorView as ViewGroup).addView(
       shade,
-      ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+      ViewGroup.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT,
+        ViewGroup.LayoutParams.MATCH_PARENT
+      )
     )
     shown = Shown(activity, cover, shade)
     activity.setShowWhenLocked(true)
@@ -298,7 +302,11 @@ object SudoApprovals {
   fun end(activity: Activity, leave: Boolean) {
     // Back to the lock screen with the covers still up; the app's own screen would otherwise show
     // while the lock screen returns. Stopping ends the rest.
-    if (leave && isLocked(activity) && shown?.activity === activity && activity.moveTaskToBack(true)) {
+    if (leave &&
+      isLocked(activity) &&
+      shown?.activity === activity &&
+      activity.moveTaskToBack(true)
+    ) {
       return
     }
     if (Build.VERSION.SDK_INT >= 27) activity.setShowWhenLocked(false)

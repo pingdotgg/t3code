@@ -43,6 +43,7 @@ import * as Stream from "effect/Stream";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import { T3_CODE_BROWSER_TOOL_INSTRUCTIONS } from "@t3tools/provider-core/server/orchestrationInstructions";
 import {
   buildRuntimeInstructions,
   DeviceApprovalInstructions,
@@ -362,6 +363,7 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
       let nativeSessionId: string | undefined;
       let thread: OrchestrationV2ProviderThread | undefined;
       let hasT3Mcp = false;
+      let hasBrowserTools = false;
       let active: ActiveTurn | undefined;
       let lastProviderTurn: OrchestrationV2ProviderTurn | undefined;
       let latestSubscriptionUsage: MuseSubscriptionUsage | undefined;
@@ -1799,7 +1801,11 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
         const epoch = ++hostEpoch;
         const mcpSession = yield* mcpSessions.read(input.threadId);
         const environment = McpProviderSession.withAgentDeviceEnvironment(
-          options.environment,
+          {
+            ...options.environment,
+            // PortScanner.AGENT_THREAD_ENV, as a literal because this package cannot reach apps/server.
+            T3CODE_THREAD_ID: input.threadId,
+          },
           mcpSession,
         );
         const launch = yield* agentScope.wrap({
@@ -1814,6 +1820,7 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
         const stopScope =
           scopeUnit === undefined ? Effect.void : yield* Effect.cached(agentScope.stop(scopeUnit));
         yield* Scope.addFinalizer(scope, stopScope);
+        const runSync = Effect.runSyncWith(yield* Effect.context<never>());
         const processExited = yield* Deferred.make<ProcessExit>();
         // Observe raw exit before acquisition: inherited stdout can also block startup cleanup.
         yield* Deferred.await(processExited).pipe(Effect.andThen(stopScope), Effect.forkIn(scope));
@@ -1828,6 +1835,9 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
               onProcessExit: (exit) => {
                 Deferred.doneUnsafe(processExited, Effect.succeed(exit));
               },
+              ...(scopeUnit === undefined
+                ? {}
+                : { onProcessSpawn: (pid) => runSync(agentScope.hold(scopeUnit, pid)) }),
             },
             options.createHost,
           ).pipe(
@@ -2038,6 +2048,7 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
                 updatedAt: createdAt,
               };
           hasT3Mcp = mcpSession !== undefined;
+          hasBrowserTools = mcpSession?.capabilities?.has("preview") === true;
           session = {
             ...session,
             model: result.session.modelId ?? args.modelSelection.model,
@@ -2215,14 +2226,16 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
                 input: [
                   {
                     type: "text",
-                    text: buildRuntimeInstructions({
-                      agentFeedback: hasT3Mcp ? (turnInput.agentFeedback ?? "off") : "off",
-                      harness: "Muse Code",
-                      model: session.model ?? undefined,
-                      reasoningEffort: effort,
-                      deviceApproval: deviceApproval.enabled(),
-                      runtimePolicy: turnInput.runtimePolicy,
-                    }),
+                    text:
+                      buildRuntimeInstructions({
+                        agentFeedback: hasT3Mcp ? (turnInput.agentFeedback ?? "off") : "off",
+                        harness: "Muse Code",
+                        model: session.model ?? undefined,
+                        reasoningEffort: effort,
+                        deviceApproval: deviceApproval.enabled(),
+                        runtimePolicy: turnInput.runtimePolicy,
+                      }) +
+                      (hasBrowserTools ? `\n${T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()}\n` : ""),
                   },
                   ...parts,
                 ],

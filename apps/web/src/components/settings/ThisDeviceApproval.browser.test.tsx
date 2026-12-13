@@ -8,76 +8,25 @@ import {
   ElevationKeyId,
   ElevationRequestId,
   EnvironmentId,
+  isElevationUnattestedDevice,
   type ElevationDevice,
   type ElevationStatus,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
-import { AsyncResult, AtomRegistry, type Atom } from "effect/reactivity";
-import type { ReactNode } from "react";
+import { AtomRegistry } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import vectorsJson from "../../../../../packages/contracts/test-vectors/device-approval.json" with { type: "json" };
-import type { ElevationApprover } from "../../state/elevationApprover";
-
-const testState = vi.hoisted(() => ({
-  commands: {
-    install: vi.fn(),
-    enroll: vi.fn(),
-    revoke: vi.fn(),
-    respond: vi.fn(),
-  } as Record<string, ReturnType<typeof vi.fn>>,
-  pending: null as unknown as Atom.Writable<readonly PendingElevationRequest[]>,
-}));
-
-vi.mock(import("../../state/elevation"), async () => {
-  const { Atom } = await import("effect/reactivity");
-  const allowed = Atom.make(true);
-  testState.pending = Atom.make<readonly PendingElevationRequest[]>([]);
-  const command = (name: string) => ({ name, permissionAtom: () => allowed });
-  return {
-    elevation: {
-      install: command("install"),
-      enroll: command("enroll"),
-      revoke: command("revoke"),
-      respond: command("respond"),
-      pendingAcrossEnvironmentsAtom: testState.pending,
-    },
-  } as never;
-});
-vi.mock(import("../../state/use-atom-command"), async (original) => ({
-  ...(await original()),
-  useAtomCommand: ((command: { name: string }) => testState.commands[command.name]) as never,
-}));
-vi.mock(import("./settingsLayout"), async (original) => ({
-  ...(await original()),
-  // The real row reads settings scope and write permission from live environment state.
-  SettingsRow: (({
-    title,
-    description,
-    control,
-    children,
-  }: {
-    title: ReactNode;
-    description?: ReactNode;
-    control?: ReactNode;
-    children?: ReactNode;
-  }) => (
-    <div>
-      <h3>{title}</h3>
-      <p>{description}</p>
-      {control}
-      {children}
-    </div>
-  )) as never,
-}));
-
+import { deferredReply, fakeElevationAtoms } from "../../../test/fakeElevation";
 import { render } from "../../../test/render";
 import { enrollThisBrowser, virtualAuthenticator } from "../../../test/virtualPasskey";
 import { browserElevationApproverSource } from "../../state/browserElevationApprover";
+import { ElevationAtomsContext } from "../../state/elevation";
+import { useElevationApprover, type ElevationApprover } from "../../state/elevationApprover";
 import { useElevationSidebarStore } from "../elevation/elevationSidebarStore";
-import { useElevationApprover } from "../../state/elevationApprover";
 import { ThisDeviceApproval } from "./ThisDeviceApproval";
 
 const environmentId = EnvironmentId.make("env-settings");
@@ -111,20 +60,21 @@ const off: ElevationStatus = {
   plannedChanges: [{ path: "/etc/pam.d/sudo", summary: "add T3's approval line" }],
 };
 
+let fake = fakeElevationAtoms();
+
 function setup() {
-  for (const command of Object.values(testState.commands)) command.mockReset();
-  testState.commands.respond?.mockResolvedValue(AsyncResult.success(undefined));
+  fake = fakeElevationAtoms();
   useElevationSidebarStore.setState({ setupRequested: null, claimed: null });
   return AtomRegistry.make();
 }
 
-/** A command result the test settles when it is ready. */
-function deferred() {
-  let resolve: (value: unknown) => void = () => {};
-  const promise = new Promise((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
+/** The key the last Add device call sent; a browser's is never attested. */
+function enrolledDevice() {
+  const device = fake.replies.enroll.mock.lastCall?.[0].input.device;
+  if (device === undefined || !isElevationUnattestedDevice(device)) {
+    throw new Error("Expected an unattested Add device call");
+  }
+  return device;
 }
 
 function Harness(props: {
@@ -150,7 +100,9 @@ const harness = (
   approver?: ElevationApprover,
 ) => (
   <RegistryContext.Provider value={registry}>
-    <Harness status={status} {...(approver === undefined ? {} : { approver })} />
+    <ElevationAtomsContext value={fake.atoms}>
+      <Harness status={status} {...(approver === undefined ? {} : { approver })} />
+    </ElevationAtomsContext>
   </RegistryContext.Provider>
 );
 
@@ -193,14 +145,13 @@ describe("ThisDeviceApproval", () => {
   it("starts setup once when a card asked for it", async () => {
     const registry = setup();
     await using _authenticator = await virtualAuthenticator(environmentId);
-    testState.commands.enroll?.mockReturnValue(deferred().promise);
     useElevationSidebarStore.getState().requestSetup(environmentId);
     await using screen = await render(harness(registry, on));
 
     await expect
       .element(screen.getByText("Approve on Galaxy Z Fold if it shows the same code:"))
       .toBeVisible();
-    expect(testState.commands.enroll).toHaveBeenCalledTimes(1);
+    expect(fake.replies.enroll).toHaveBeenCalledTimes(1);
     // A later visit to Settings doesn't start it again.
     expect(useElevationSidebarStore.getState().setupRequested).toBeNull();
   });
@@ -208,8 +159,8 @@ describe("ThisDeviceApproval", () => {
   it("sets this browser up when a phone confirms the same code", async () => {
     const registry = setup();
     await using _authenticator = await virtualAuthenticator(environmentId);
-    const enrolled = deferred();
-    testState.commands.enroll?.mockReturnValue(enrolled.promise);
+    const enrolled = deferredReply<ElevationStatus>();
+    fake.replies.enroll.mockReturnValue(enrolled.reply);
     await using screen = await render(harness(registry, on));
     await expect.element(screen.getByText("Approve here with a passkey.")).toBeVisible();
     await userEvent.click(screen.getByRole("button", { name: "Set up" }));
@@ -217,18 +168,18 @@ describe("ThisDeviceApproval", () => {
     await expect
       .element(screen.getByText("Approve on Galaxy Z Fold if it shows the same code:"))
       .toBeVisible();
-    const device = testState.commands.enroll?.mock.lastCall?.[0].input.device;
+    const device = enrolledDevice();
     expect(device).toMatchObject({
       label: "Chrome on Mac",
       webauthn: { rpId: "localhost", origin: window.location.origin },
     });
-    expect(device.webauthn.authenticatorData).toEqual(expect.any(String));
+    expect(device.webauthn?.authenticatorData).toEqual(expect.any(String));
     const publicKey = decodeElevationBase64Url(device.publicKey) ?? new Uint8Array();
     await expect
       .element(screen.getByText(elevationComparisonCode(sha256(publicKey))))
       .toBeVisible();
 
-    enrolled.resolve(AsyncResult.success(undefined));
+    enrolled.resolve(on);
     const keyId = ElevationKeyId.make(storedKeyId() ?? "");
     await screen.rerender(harness(registry, { ...on, devices: [phone, thisBrowser(keyId)] }));
     await expect
@@ -240,16 +191,14 @@ describe("ThisDeviceApproval", () => {
   it("turns approval on with the machine's password when nothing approves yet", async () => {
     const registry = setup();
     await using _authenticator = await virtualAuthenticator(environmentId);
-    testState.commands.install?.mockResolvedValue(
-      AsyncResult.success({ type: "installed", status: off }),
-    );
+    fake.replies.install.mockReturnValue(Effect.succeed({ type: "installed", status: off }));
     await using screen = await render(harness(registry, off));
     await expect.element(screen.getByText("What changes on oracle")).toBeVisible();
     await userEvent.click(screen.getByRole("button", { name: "Set up" }));
     await userEvent.type(screen.getByPlaceholder("oracle password"), "hunter2");
     await userEvent.click(screen.getByRole("button", { name: "Continue" }));
 
-    expect(testState.commands.install?.mock.lastCall?.[0].input).toMatchObject({
+    expect(fake.replies.install.mock.lastCall?.[0].input).toMatchObject({
       password: "hunter2",
       device: { label: "Chrome on Mac" },
     });
@@ -263,20 +212,19 @@ describe("ThisDeviceApproval", () => {
   it("denies its own Add device request and forgets the key when setup is cancelled", async () => {
     const registry = setup();
     await using _authenticator = await virtualAuthenticator(environmentId);
-    testState.commands.enroll?.mockReturnValue(deferred().promise);
     await using screen = await render(harness(registry, on));
     await userEvent.click(screen.getByRole("button", { name: "Set up" }));
     await expect.element(screen.getByRole("button", { name: "Cancel" })).toBeVisible();
-    const device = testState.commands.enroll?.mock.lastCall?.[0].input.device;
+    const device = enrolledDevice();
     await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
 
-    registry.set(testState.pending, [
+    registry.set(fake.pending, [
       pendingRequest("req-enroll", {
         enrollKey: decodeElevationBase64Url(device.publicKey) ?? new Uint8Array(),
       }),
     ]);
     await vi.waitFor(() =>
-      expect(testState.commands.respond?.mock.lastCall?.[0].input).toEqual({
+      expect(fake.replies.respond.mock.lastCall?.[0].input).toEqual({
         requestId: "req-enroll",
         decision: "deny",
       }),
@@ -288,8 +236,8 @@ describe("ThisDeviceApproval", () => {
     const registry = setup();
     await using _authenticator = await virtualAuthenticator(environmentId);
     const { keyId } = await enrollThisBrowser(environmentId);
-    const revoked = deferred();
-    testState.commands.revoke?.mockReturnValue(revoked.promise);
+    const revoked = deferredReply<ElevationStatus>();
+    fake.replies.revoke.mockReturnValue(revoked.reply);
     await using screen = await render(
       harness(registry, { ...on, devices: [phone, thisBrowser(keyId)] }),
     );
@@ -298,22 +246,22 @@ describe("ThisDeviceApproval", () => {
       .element(screen.getByText("This browser stops approving on oracle. Galaxy Z Fold still can."))
       .toBeVisible();
     await userEvent.click(screen.getByRole("button", { name: "Remove" }));
-    expect(testState.commands.revoke?.mock.lastCall?.[0].input).toEqual({ keyId });
+    expect(fake.replies.revoke.mock.lastCall?.[0].input).toEqual({ keyId });
 
-    registry.set(testState.pending, [
+    registry.set(fake.pending, [
       pendingRequest("req-revoke", {
         argv: ["/usr/local/libexec/t3-elevation", "revoke", "--user", "kgriset", "--key-id", keyId],
       }),
     ]);
     await vi.waitFor(() =>
-      expect(testState.commands.respond?.mock.lastCall?.[0].input).toMatchObject({
+      expect(fake.replies.respond.mock.lastCall?.[0].input).toMatchObject({
         requestId: "req-revoke",
         decision: "approve",
         keyId,
         alg: "webauthn-es256",
       }),
     );
-    revoked.resolve(AsyncResult.success(undefined));
+    revoked.resolve({ ...on, devices: [phone] });
     await vi.waitFor(() => expect(storedKeyId()).toBeNull());
   });
 

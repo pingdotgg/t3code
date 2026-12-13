@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Plays latchd's agent socket over a real Unix socket.
+// oxlint-disable effecttsgo/node-builtin-import -- Plays latchd's agent socket over a real Unix socket.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
@@ -11,7 +11,6 @@ import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
-import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as LatchRevocation from "./LatchRevocation.ts";
 
 /** latchd's agent socket: records each request line and answers with `reply`, raw if a string. */
@@ -272,19 +271,22 @@ describe("LatchRevocation", () => {
             threadId: ThreadId.make(`thread:${index}`),
           }) as unknown as OrchestrationV2DomainEvent,
       );
-      const orchestrator = {
-        streamDomainEvents: Stream.fromIterable(events),
-      } as unknown as Orchestrator.OrchestratorV2["Service"];
-      const service = yield* LatchRevocation.make.pipe(
-        Effect.provideService(Orchestrator.OrchestratorV2, orchestrator),
+      yield* Effect.gen(function* () {
+        const revoke = yield* LatchRevocation.ThreadLeaseRevocation;
+        yield* revoke(ThreadId.make("explicit-stop"));
+        yield* LatchRevocation.start(Stream.fromIterable(events));
+        const revoked = new Set<unknown>();
+        for (let index = 0; index < 4; index++) {
+          revoked.add((yield* Queue.take(latchd.received)).thread_id);
+        }
+        assert.deepStrictEqual(
+          revoked,
+          new Set(["explicit-stop", "thread:1", "thread:3", "thread:4"]),
+        );
+      }).pipe(
+        Effect.provide(LatchRevocation.layer),
         Effect.provideService(HostProcess.Environment, { LATCH_AGENT_SOCKET: latchd.path }),
       );
-      yield* service.start();
-      const revoked = new Set<unknown>();
-      for (let index = 0; index < 3; index++) {
-        revoked.add((yield* Queue.take(latchd.received)).thread_id);
-      }
-      assert.deepStrictEqual(revoked, new Set(["thread:1", "thread:3", "thread:4"]));
     }).pipe(Effect.scoped),
   );
 });

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Reads kernel process facts that Effect does not wrap.
+// oxlint-disable effecttsgo/node-builtin-import -- Reads kernel process facts that Effect does not wrap.
 /**
  * Peer credentials and process start times come from libc through `node:ffi`
  * (Node 26). Electron's Node 24 lacks it; that is safe because the PAM module

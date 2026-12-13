@@ -84,7 +84,10 @@ export function MarkdownDetails({
     <div className="my-2 border-y border-border/60" dir={dir}>
       <Collapsible
         open={expanded}
-        onOpenChange={setIsOpen}
+        onOpenChange={(nextOpen) => {
+          setArmed((current) => current ?? "hover");
+          setIsOpen(nextOpen);
+        }}
         data-markdown-details=""
         data-markdown-details-open={expanded ? "true" : "false"}
       >

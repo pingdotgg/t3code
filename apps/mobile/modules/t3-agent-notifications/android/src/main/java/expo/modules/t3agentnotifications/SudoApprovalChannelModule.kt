@@ -19,13 +19,13 @@ class SudoApprovalChannelModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("T3SudoApprovalChannel")
 
-    /** "app_off" when the app-wide switch blocks it, "missing" before the channel exists. */
+    // "app_off" when the app-wide switch blocks it, "missing" before the channel exists.
     Function("state") {
       val context = appContext.reactContext ?: return@Function "missing"
       channelState(context)
     }
 
-    /** Opens the channel's page, or the app's page when the app-wide switch is the blocker. */
+    // Opens the channel's page, or the app's page when the app-wide switch is the blocker.
     Function("openSettings") {
       val context = appContext.reactContext ?: return@Function false
       val channelPage =

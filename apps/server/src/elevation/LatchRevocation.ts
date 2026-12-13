@@ -1,6 +1,6 @@
-// @effect-diagnostics nodeBuiltinImport:off -- latchd's agent socket is a Unix socket, which Effect's platform APIs don't cover.
+// oxlint-disable effecttsgo/node-builtin-import -- latchd's agent socket is a Unix socket, which Effect's platform APIs don't cover.
 /**
- * Narrows latch when a thread stops: settling, archiving or deleting a thread asks latchd to
+ * Stopping, force-stopping, settling, archiving or deleting a thread asks latchd to
  * revoke every capability lease approved for it (docs/internals/device-approval.md, "Capability
  * approvals"). Only a signed payload can widen access and anyone may narrow it, so the request is
  * unsigned, best effort, and never holds the thread up.
@@ -13,12 +13,13 @@ import * as NodePath from "node:path";
 
 import type { OrchestrationV2DomainEvent, ThreadId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as FiberSet from "effect/FiberSet";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
-import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import { forkParked } from "../serverActivation.ts";
 
 const REVOKE_TIMEOUT = "2 seconds";
@@ -173,27 +174,35 @@ export const revokeThread = Effect.fn("LatchRevocation.revokeThread")(function* 
   return outcome;
 });
 
-export const make = Effect.gen(function* () {
-  const orchestrator = yield* Orchestrator.OrchestratorV2;
+export class ThreadLeaseRevocation extends Context.Reference<
+  (threadId: ThreadId) => Effect.Effect<void>
+>("t3/elevation/ThreadLeaseRevocation", { defaultValue: () => () => Effect.void }) {}
+
+const make = Effect.gen(function* () {
   const sockets = latchRevokeSockets({
     env: yield* HostProcess.Environment,
     platform: yield* HostProcess.Platform,
     home: NodeOS.homedir(),
   });
   const uid = yield* HostProcess.UserId;
+  const revocations = yield* FiberSet.make<RevokeOutcome>();
+  return (threadId: ThreadId) =>
+    sockets.length === 0
+      ? Effect.void
+      : FiberSet.run(revocations, revokeThread(sockets, threadId, uid)).pipe(Effect.asVoid);
+});
 
-  const start = Effect.fn("LatchRevocation.start")(function* () {
-    if (sockets.length === 0) return;
-    const revocations = yield* FiberSet.make<RevokeOutcome>();
-    yield* forkParked(
-      Stream.runForEach(orchestrator.streamDomainEvents, (event) =>
-        revokesLeases(event)
-          ? FiberSet.run(revocations, revokeThread(sockets, event.threadId, uid))
-          : Effect.void,
-      ).pipe(
-        Effect.catchCause((cause) => Effect.logWarning("latch revocation stream failed", cause)),
-      ),
-    );
-  });
-  return { start };
+export const layer = Layer.effect(ThreadLeaseRevocation, make);
+
+export const start = Effect.fn("LatchRevocation.start")(function* <E>(
+  events: Stream.Stream<OrchestrationV2DomainEvent, E>,
+) {
+  const revoke = yield* ThreadLeaseRevocation;
+  yield* forkParked(
+    Stream.runForEach(events, (event) =>
+      revokesLeases(event) ? revoke(event.threadId) : Effect.void,
+    ).pipe(
+      Effect.catchCause((cause) => Effect.logWarning("latch revocation stream failed", cause)),
+    ),
+  );
 });

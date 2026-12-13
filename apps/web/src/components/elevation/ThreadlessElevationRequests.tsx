@@ -15,7 +15,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { cn } from "~/lib/utils";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useEnvironment } from "../../state/environments";
-import { elevation } from "../../state/elevation";
+import { useElevationAtoms } from "../../state/elevation";
 import { useElevationApproverHere } from "../../state/elevationApprover";
 import { useElevationAgent } from "./ElevationAgentMark";
 import {
@@ -83,6 +83,7 @@ function Leaving(props: {
  * While this is in view, their notices stay away.
  */
 export function ThreadlessElevationRequests(props: { readonly onScreen: boolean }) {
+  const elevation = useElevationAtoms();
   const claimed = useElevationSidebarStore((state) => state.claimed);
   const pending = useAtomValue(elevation.pendingAcrossEnvironmentsAtom).filter(
     (entry) => elevationRequestListedApart(entry.request) && claimed?.(entry) !== true,

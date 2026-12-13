@@ -27,7 +27,7 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 
-import { elevation } from "../../state/elevation";
+import { useElevationAtoms } from "../../state/elevation";
 import { useElevationApproverHere } from "../../state/elevationApprover";
 import { useElevationAgent } from "../elevation/ElevationAgentMark";
 import { cn } from "~/lib/utils";
@@ -73,6 +73,7 @@ export function ElevationRequestCard(props: {
   /** The agent's command row this settled request stands in for, whose output it shows. */
   readonly command?: OrchestrationV2ProjectedTurnItem | undefined;
 }) {
+  const elevation = useElevationAtoms();
   const { item } = props;
   const { activeTurnInProgress, latestRunId, elevationFoldRunIds } = use(TimelineRowActivityCtx);
   const { workspaceRoot, turnItemSource } = use(TimelineRowCtx);

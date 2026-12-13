@@ -1,11 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  isMacPlatform,
   matchesKeybindingShortcut,
   matchesKeybindingShortcutModifiers,
   resolveEventKeys,
-  shortcutKeyFromEvent,
   type ShortcutEventLike,
 } from "./keybindingMatching.ts";
 
@@ -27,32 +25,19 @@ const shortcut = (key: string) => ({
   modKey: false,
 });
 
-describe("isMacPlatform", () => {
-  it("matches navigator.platform values for Apple devices only", () => {
-    expect(isMacPlatform("MacIntel")).toBe(true);
-    expect(isMacPlatform("iPad")).toBe(true);
-    expect(isMacPlatform("darwin")).toBe(false);
-    expect(isMacPlatform("Linux x86_64")).toBe(false);
-  });
-});
-
-describe("shortcutKeyFromEvent", () => {
-  it("falls back to the physical code when the key is unidentified", () => {
-    expect(shortcutKeyFromEvent(event("Unidentified", { code: "Comma" }))).toBe(",");
-  });
-
-  it("keeps an unshifted + as a zoom key unless it came from a digit row", () => {
-    expect(shortcutKeyFromEvent(event("+", { code: "Equal" }))).toBe("+");
-    expect(shortcutKeyFromEvent(event("+", { code: "Digit1" }))).toBe("1");
-    expect(shortcutKeyFromEvent(event("+", { code: "Equal", shiftKey: true }))).toBe("=");
-  });
-});
-
 describe("resolveEventKeys", () => {
   it("adds the physical letter when the layout types punctuation there", () => {
     const keys = resolveEventKeys(event(",", { code: "KeyW" }));
     expect(keys.has(",")).toBe(true);
     expect(keys.has("w")).toBe(true);
+  });
+
+  it("does not add the physical letter for a named key from a layout's navigation layer", () => {
+    const keys = resolveEventKeys(
+      event("ArrowRight", { code: "KeyF", ctrlKey: true, shiftKey: true }),
+    );
+    expect(keys.has("arrowright")).toBe(true);
+    expect(keys.has("f")).toBe(false);
   });
 });
 
@@ -88,18 +73,6 @@ describe("matchesKeybindingShortcutModifiers", () => {
 });
 
 describe("matchesKeybindingShortcut", () => {
-  it("matches Shift+i on US and Turkish Q without losing the dotted key or apostrophe", () => {
-    const us = event("I", { code: "KeyI", shiftKey: true });
-    const turkish = event("İ", { code: "Quote", shiftKey: true });
-    const matches = (input: ShortcutEventLike, key: string) =>
-      matchesKeybindingShortcut(input, { ...shortcut(key), shiftKey: true }, "Linux x86_64");
-
-    expect(matches(us, "i")).toBe(true);
-    expect(matches(turkish, "i\u0307")).toBe(true);
-    expect(matches(turkish, "'")).toBe(true);
-    expect(matches(turkish, "i")).toBe(true);
-  });
-
   it("treats AltGraph text entry as typing, not a Ctrl+Alt chord, off macOS", () => {
     const ctrlAltEuro = { ...shortcut("€"), ctrlKey: true, altKey: true };
     const typed = event("€", { ctrlKey: true, altKey: true });

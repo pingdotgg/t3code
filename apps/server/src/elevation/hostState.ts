@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Reads root-owned files by owner and mode, which Effect's FileSystem does not expose.
+// oxlint-disable effecttsgo/node-builtin-import -- Reads root-owned files by owner and mode, which Effect's FileSystem does not expose.
 /**
  * Unprivileged reads of the installed state (docs/internals/device-approval.md,
  * "Root-owned state" and "Installed state"). Whoever installed it, T3 only

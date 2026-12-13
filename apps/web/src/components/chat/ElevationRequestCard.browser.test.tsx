@@ -9,38 +9,13 @@ import {
 import type { ElevationRequestItem } from "@t3tools/client-runtime/elevation";
 import * as DateTime from "effect/DateTime";
 import * as Base64Url from "effect/encoding/Base64Url";
-import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
-const testState = vi.hoisted(() => ({ respond: vi.fn() }));
-
-vi.mock(import("../../state/elevation"), async () => {
-  const { Atom } = await import("effect/reactivity");
-  const allowed = Atom.make(true);
-  const pending = Atom.make([]);
-  return {
-    elevation: {
-      respond: { permissionAtom: () => allowed },
-      pendingAcrossEnvironmentsAtom: pending,
-    },
-  } as never;
-});
-vi.mock(import("../../state/use-atom-command"), async (original) => ({
-  ...(await original()),
-  useAtomCommand: (() => testState.respond) as never,
-}));
-vi.mock(import("../../state/environments"), async (original) => ({
-  ...(await original()),
-  useEnvironment: (() => ({ label: "oracle" })) as never,
-}));
-vi.mock(import("../elevation/ElevationAgentMark"), async (original) => ({
-  ...(await original()),
-  useElevationAgent: () => null,
-}));
-
+import { fakeElevationAtoms } from "../../../test/fakeElevation";
 import { act, fakeTimers, render, type Screen } from "../../../test/render";
 import { enrollThisBrowser, virtualAuthenticator } from "../../../test/virtualPasskey";
+import { ElevationAtomsContext } from "../../state/elevation";
 import { ELEVATION_COLLAPSE_MS, ELEVATION_SETTLE_MS } from "../elevation/ElevationPendingCard";
 import { useElevationHandoverStore } from "../elevation/elevationHandoverStore";
 import { ElevationRequestCard } from "./ElevationRequestCard";
@@ -55,9 +30,10 @@ const runId = RunId.make("run-sudo");
 const PHONE_KEY = ElevationKeyId.make("cGhvbmUta2V5LWlkLTAwMA");
 const now = DateTime.makeUnsafe("2026-11-01T00:00:00.000Z");
 
+let fake = fakeElevationAtoms();
+
 function setup() {
-  testState.respond.mockReset();
-  testState.respond.mockResolvedValue(AsyncResult.success(undefined));
+  fake = fakeElevationAtoms();
 }
 
 function payload(keyIds: readonly string[]) {
@@ -170,31 +146,33 @@ function capabilityRequest(
 /** `foldsAfter`: the turn has ended and folds once the card hands over. */
 function timeline(item: ElevationRequestItem, foldsAfter = false) {
   return (
-    <TimelineRowCtx value={{ workspaceRoot: "/repo" } as TimelineRowSharedState}>
-      <TimelineRowActivityCtx
-        value={{
-          isWorking: true,
-          isCompacting: false,
-          isRevertingCheckpoint: false,
-          activeTurnInProgress: true,
-          liveAnswerPreview: null,
-          awaitingUser: false,
-          isPreparingWorktree: false,
-          providerStartingLabel: null,
-          providerStarting: null,
-          latestRunId: runId,
-          backgroundWorktreeSetup: null,
-          elevationFoldRunIds: new Set(foldsAfter ? [runId] : []),
-        }}
-      >
-        <ElevationRequestCard
-          environmentId={environmentId}
-          item={item}
-          visibility="local"
-          commandKey={null}
-        />
-      </TimelineRowActivityCtx>
-    </TimelineRowCtx>
+    <ElevationAtomsContext value={fake.atoms}>
+      <TimelineRowCtx value={{ workspaceRoot: "/repo" } as TimelineRowSharedState}>
+        <TimelineRowActivityCtx
+          value={{
+            isWorking: true,
+            isCompacting: false,
+            isRevertingCheckpoint: false,
+            activeTurnInProgress: true,
+            liveAnswerPreview: null,
+            awaitingUser: false,
+            isPreparingWorktree: false,
+            providerStartingLabel: null,
+            providerStarting: null,
+            latestRunId: runId,
+            backgroundWorktreeSetup: null,
+            elevationFoldRunIds: new Set(foldsAfter ? [runId] : []),
+          }}
+        >
+          <ElevationRequestCard
+            environmentId={environmentId}
+            item={item}
+            visibility="local"
+            commandKey={null}
+          />
+        </TimelineRowActivityCtx>
+      </TimelineRowCtx>
+    </ElevationAtomsContext>
   );
 }
 

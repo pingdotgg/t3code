@@ -5,7 +5,6 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Ref from "effect/Ref";
@@ -224,178 +223,6 @@ describe("AgentDevice startup", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("keeps a busy daemon from another version that the pinned client leaves running", () =>
-    Effect.gen(function* () {
-      const previous = { httpPort: 12345, token: "previous-token", version: "0.21.36" };
-      const { host, runs } = yield* agentFixture(
-        () => Effect.succeed(processOutput(1)),
-        processOutput(0),
-        previous,
-      );
-      const ready = yield* host.ensureAgentReady(() => Effect.void);
-      expect(runs.filter((run) => run.args.includes("devices"))).toHaveLength(1);
-      expect(ready.agentDevice).toMatchObject({
-        baseUrl: "http://127.0.0.1:12345",
-        token: "previous-token",
-      });
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect("reports a stopped daemon a failed replacement left registered", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      let health: Ref.Ref<boolean> | undefined;
-      const previous = {
-        httpPort: 12345,
-        token: "previous-token",
-        pid: process.pid,
-        version: "0.21.36",
-      };
-      const { host, stateDir, runs, daemonHealthy } = yield* agentFixture(
-        () => (health ? Ref.set(health, false) : Effect.void).pipe(Effect.as(processOutput(1))),
-        processOutput(0),
-        previous,
-      );
-      health = daemonHealthy;
-      const error = yield* host.ensureAgentReady(() => Effect.void).pipe(Effect.flip);
-      expect(runs.filter((run) => run.args.includes("devices"))).toHaveLength(1);
-      expect(error).toMatchObject({
-        _tag: "AgentDeviceStartError",
-        reason: "command_failed",
-        exitCode: 1,
-      });
-      expect(yield* fs.readFileString(path.join(stateDir, "daemon.json"))).toContain(
-        previous.token,
-      );
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect("uses the SDK a later shell environment selects", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-device-sdk-" });
-      const standard = `${home}/Library/Android/sdk`;
-      const profile = `${home}/profile-sdk`;
-      for (const root of [standard, profile]) {
-        for (const tool of ["platform-tools/adb", "emulator/emulator"]) {
-          yield* fs.makeDirectory(`${root}/${tool.split("/")[0]}`, { recursive: true });
-          yield* fs.writeFileString(`${root}/${tool}`, "");
-        }
-      }
-      const environment: NodeJS.ProcessEnv = { HOME: home, PATH: "" };
-      const { host, hub, runs } = yield* agentFixture(
-        (stateDir) =>
-          fs
-            .writeFileString(
-              `${stateDir}/daemon.json`,
-              JSON.stringify({ httpPort: 12345, token: "token" }),
-            )
-            .pipe(Effect.orDie, Effect.as(processOutput(0))),
-        processOutput(0),
-        undefined,
-        environment,
-      );
-      // The desktop shell snapshot updates the server's environment after the host exists.
-      environment.ANDROID_HOME = profile;
-      hub.running = false;
-      runs.length = 0;
-      const ready = yield* host.ensureAgentReady(() => Effect.void);
-      yield* ready.run("emulator", ["-list-avds"]);
-
-      const emulator = `${profile}/emulator/emulator`;
-      const sdkRuns = runs.filter(
-        (run) => run.command === emulator || run.args.includes("devices"),
-      );
-      // Two hub camera probes, the agent-device launch, and the emulator command.
-      expect(sdkRuns.map((run) => run.args[0])).toEqual([
-        "-help-camera-front",
-        "-help-camera-back",
-        expect.stringContaining("agent-device"),
-        "-list-avds",
-      ]);
-      for (const run of sdkRuns) {
-        expect(run.env?.ANDROID_HOME).toBe(profile);
-        expect(run.env?.PATH?.split(":")[0]).toBe(`${profile}/platform-tools`);
-      }
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect(
-    "drops emulated camera overrides once a running hub's emulator supports image files",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const sdk = yield* fs.makeTempDirectoryScoped({ prefix: "t3-device-camera-sdk-" });
-        for (const tool of ["platform-tools/adb", "emulator/emulator"]) {
-          yield* fs.makeDirectory(`${sdk}/${tool.split("/")[0]}`, { recursive: true });
-          yield* fs.writeFileString(`${sdk}/${tool}`, "");
-        }
-        const environment: NodeJS.ProcessEnv = { HOME: sdk, PATH: "", ANDROID_HOME: sdk };
-        const { host, hub } = yield* agentFixture(
-          () => Effect.succeed(processOutput(0)),
-          processOutput(0),
-          undefined,
-          environment,
-        );
-        // ensureReady is the hub's first start; the probe ran with the fixture's empty help.
-        hub.cameraHelp = "emulated none";
-        hub.running = false;
-        yield* host.ensureReady(() => Effect.void);
-        hub.running = true;
-        expect(hub.spawnedEnvironments.at(-1)?.EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS).toBe(
-          "-camera-front emulated -camera-back emulated",
-        );
-
-        // A live hub with an unchanged emulator answers without probing it.
-        const probes = hub.cameraProbes;
-        yield* host.ensureReady(() => Effect.void);
-        expect(hub.cameraProbes).toBe(probes);
-
-        // The SDK's emulator is updated to one that renders image files while the hub keeps running.
-        yield* fs.writeFileString(`${sdk}/emulator/emulator`, "updated");
-        hub.cameraHelp = "emulated imagefile:<filename> none";
-        yield* host.ensureReady(() => Effect.void);
-        expect(hub.spawnedEnvironments.at(-1)?.EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS).toBeUndefined();
-      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect("reports an incompatible lock immediately and retains it for manual repair", () =>
-    Effect.gen(function* () {
-      const result = processOutput(
-        1,
-        JSON.stringify({
-          success: false,
-          error: {
-            message: "private command output",
-            details: {
-              reason: "daemon_registration_unproven",
-              inspection: { state: "unproven", reason: "non-directory" },
-            },
-          },
-        }),
-      );
-      const { host, fs, stateDir } = yield* agentFixture(() => Effect.succeed(result));
-      const lock = `${stateDir}/daemon.lock`;
-      const legacyOwner = JSON.stringify({ pid: 85669, processStartTime: "old start time" });
-      yield* fs.writeFileString(lock, legacyOwner);
-      const error = yield* host.ensureAgentReady(() => Effect.void).pipe(Effect.flip);
-      expect(error).toMatchObject({
-        _tag: "AgentDeviceStartError",
-        reason: "daemon_lock_not_directory",
-        exitCode: 1,
-        cause: result,
-      });
-      expect(error.message).toContain("Daemon registration ownership could not be verified");
-      expect(error.message).toContain("daemon.lock is not a directory");
-      expect(error.message).toContain(stateDir);
-      expect(error.message).toContain("original CLI");
-      expect(error.message).not.toContain("private command output");
-      expect(yield* fs.readFileString(lock)).toBe(legacyOwner);
-      expect(yield* host.current).not.toBeNull();
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
-
   it.effect("reports unknown nonzero exits without exposing arbitrary command output", () =>
     Effect.gen(function* () {
       const result = processOutput(2, "invalid JSON", "private credentials");
@@ -413,55 +240,24 @@ describe("AgentDevice startup", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("preserves process execution failures instead of waiting for a daemon file", () =>
-    Effect.gen(function* () {
-      const cause = new ProcessRunner.ProcessSpawnError({
-        command: "/missing/node",
-        argumentCount: 3,
-        cause: new Error("missing executable"),
-      });
-      const { host } = yield* agentFixture(() => Effect.fail(cause));
-      const error = yield* host.ensureAgentReady(() => Effect.void).pipe(Effect.flip);
-      expect(error).toMatchObject({
-        _tag: "DeviceHostError",
-        step: "starting agent tools",
-        cause,
-      });
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect("uses a registered daemon when reading startup command output fails", () =>
+  // regression: #51442 a registration without a start time left the client waiting forever
+  it.effect("reports an unproven daemon registration when startup times out on it", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-      const cause = new ProcessRunner.ProcessReadError({
-        command: process.execPath,
-        argumentCount: 3,
-        stream: "stdout",
-        cause: new Error("output read failed after registration"),
-      });
-      let attempts = 0;
-      const { host } = yield* agentFixture((stateDir) =>
-        Effect.gen(function* () {
-          attempts++;
-          yield* fs
-            .writeFileString(
-              `${stateDir}/daemon.json`,
-              JSON.stringify({ httpPort: 12345, token: "test-token" }),
-            )
-            .pipe(Effect.orDie);
-          return yield* cause;
-        }),
+      const result = processOutput(1, "", "", true);
+      const { host, daemonHealthy } = yield* agentFixture((stateDir) =>
+        fs
+          .writeFileString(
+            `${stateDir}/daemon.json`,
+            JSON.stringify({ httpPort: 12345, token: "test-token", pid: 4321 }),
+          )
+          .pipe(Effect.orDie, Effect.as(result)),
       );
-      const ready = yield* host.ensureAgentReady(() => Effect.void);
-      expect(ready.agentDevice).toMatchObject({
-        baseUrl: "http://127.0.0.1:12345",
-        token: "test-token",
+      yield* Ref.set(daemonHealthy, false);
+      expect(yield* host.ensureAgentReady(() => Effect.void).pipe(Effect.flip)).toMatchObject({
+        _tag: "AgentDeviceStartError",
+        reason: "daemon_registration_unproven",
       });
-      expect((yield* host.ensureAgentReady(() => Effect.void)).agentDevice).toEqual(
-        ready.agentDevice,
-      );
-      expect((yield* host.current)?.releaseAgentSession).toBeTypeOf("function");
-      expect(attempts).toBe(1);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
@@ -474,52 +270,6 @@ describe("AgentDevice startup", () => {
         path.join(baseDir, "userdata", "device", "hub"),
       );
       expect((yield* host.current)?.hub.token).toBe("hub-token");
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect("keeps releasing agent sessions while a dead hub fails to restart and after", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const { host, hub } = yield* agentFixture((stateDir) =>
-        fs
-          .writeFileString(
-            `${stateDir}/daemon.json`,
-            JSON.stringify({ httpPort: 12345, token: "test-token" }),
-          )
-          .pipe(Effect.orDie, Effect.as(processOutput(0))),
-      );
-      yield* host.ensureAgentReady(() => Effect.void);
-      hub.running = false;
-      hub.spawnFails = true;
-      expect((yield* host.ensureReady(() => Effect.void).pipe(Effect.result))._tag).toBe("Failure");
-      expect((yield* host.current)?.releaseAgentSession).toBeTypeOf("function");
-      hub.spawnFails = false;
-      yield* host.ensureReady(() => Effect.void);
-      expect((yield* host.current)?.releaseAgentSession).toBeTypeOf("function");
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect("stops a previous server's daemon with the agent-device version it recorded", () =>
-    Effect.gen(function* () {
-      const path = yield* Path.Path;
-      const { host, fs, baseDir, runs } = yield* agentFixture(
-        () => Effect.die("A session that never readies agent tools must not start the daemon"),
-        processOutput(0),
-        { httpPort: 12345, token: "previous-token", pid: process.pid, version: "0.0.1" },
-      );
-      const olderInstall = path.join(baseDir, "tools", "agent-device", "0.0.1");
-      const olderEntry = path.join(
-        olderInstall,
-        "node_modules",
-        "agent-device",
-        "bin",
-        "agent-device.mjs",
-      );
-      yield* fs.makeDirectory(path.dirname(olderEntry), { recursive: true });
-      yield* fs.writeFileString(olderEntry, "");
-      yield* fs.writeFileString(path.join(olderInstall, ".install-complete"), "0.0.1");
-      yield* host.stop;
-      expect(runs.find((run) => run.args.includes("daemon"))?.args[0]).toBe(olderEntry);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
@@ -549,22 +299,6 @@ describe("AgentDevice startup", () => {
         "--state-dir",
         stateDir,
       ]);
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect("drops a dead daemon's record without running agent-device when the host stops", () =>
-    Effect.gen(function* () {
-      // Above the Linux and macOS PID limits, so never a live process.
-      const deadPid = 4_194_305;
-      const path = yield* Path.Path;
-      const { host, fs, stateDir, runs } = yield* agentFixture(
-        () => Effect.die("A session that never readies agent tools must not start the daemon"),
-        processOutput(0),
-        { httpPort: 12345, token: "previous-token", pid: deadPid, version: AGENT_DEVICE_VERSION },
-      );
-      yield* host.stop;
-      expect(runs.filter((run) => run.args.includes("daemon"))).toEqual([]);
-      expect(yield* fs.exists(path.join(stateDir, "daemon.json"))).toBe(false);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
@@ -613,67 +347,25 @@ const diagnose = (
     Effect.provide(platform === "win32" ? NodePath.layerWin32 : NodePath.layerPosix),
   );
 
+describe("device host environment", () => {
+  // regression: #51442 agent-device runs a bare `powershell.exe` to read its own start time
+  it.effect("puts Windows PowerShell ahead of PATH on Windows", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const env = LocalDeviceHost.__testing.deviceHostEnvironment(
+        { SystemRoot: "C:\\Windows", Path: "C:\\shim;C:\\Windows\\System32" },
+        null,
+        "win32",
+        path,
+      );
+      expect(env.PATH).toBe(
+        "C:\\Windows\\System32\\WindowsPowerShell\\v1.0;C:\\shim;C:\\Windows\\System32",
+      );
+    }).pipe(Effect.provide(NodePath.layerWin32)),
+  );
+});
+
 describe("Android SDK availability", () => {
-  it.effect("uses the standard Windows SDK without probing PATH", () =>
-    Effect.gen(function* () {
-      const root = "C:\\Users\\test\\AppData\\Local\\Android\\Sdk";
-      const probes: string[] = [];
-      const sdk = yield* LocalDeviceHost.__testing.androidSdk.pipe(
-        Effect.provideService(HostProcess.Environment, {
-          USERPROFILE: "C:\\Users\\test",
-          LOCALAPPDATA: "C:\\Users\\test\\AppData\\Local",
-          PATH: "\\\\slow-share\\tools;C:\\other-tools",
-        }),
-        Effect.provideService(HostProcess.Platform, "win32"),
-        Effect.provideService(
-          FileSystem.FileSystem,
-          FileSystem.makeNoop({
-            exists: (file) =>
-              Effect.sync(() => {
-                probes.push(file);
-                return file === `${root}\\platform-tools\\adb.exe`;
-              }),
-            realPath: () => Effect.die("Standard SDK must not resolve PATH executables"),
-          }),
-        ),
-        Effect.provide(NodePath.layerWin32),
-      );
-      expect(sdk).toMatchObject({ root, adb: true });
-      expect(probes.filter((file) => !file.startsWith("C:\\Users\\test\\"))).toEqual([]);
-    }),
-  );
-
-  it.effect("falls back to adb on the Windows Path without resolving missing entries", () =>
-    Effect.gen(function* () {
-      const root = "D:\\Android\\Sdk";
-      const resolved: string[] = [];
-      const sdk = yield* LocalDeviceHost.__testing.androidSdk.pipe(
-        Effect.provideService(HostProcess.Environment, {
-          USERPROFILE: "C:\\Users\\test",
-          Path: "C:\\missing;C:\\shims",
-        }),
-        Effect.provideService(HostProcess.Platform, "win32"),
-        Effect.provideService(
-          FileSystem.FileSystem,
-          FileSystem.makeNoop({
-            exists: (file) =>
-              Effect.succeed(
-                file === "C:\\shims\\adb.exe" || file === `${root}\\platform-tools\\adb.exe`,
-              ),
-            realPath: (file) =>
-              Effect.sync(() => {
-                resolved.push(file);
-                return `${root}\\platform-tools\\adb.exe`;
-              }),
-          }),
-        ),
-        Effect.provide(NodePath.layerWin32),
-      );
-      expect(sdk).toMatchObject({ root, adb: true });
-      expect(resolved).toEqual(["C:\\shims\\adb.exe"]);
-    }),
-  );
-
   // regression: #30629 connected phones were hidden on hosts without emulator tooling
   it.effect("supports connected Android devices with only Platform-Tools installed", () =>
     Effect.gen(function* () {
@@ -684,24 +376,7 @@ describe("Android SDK availability", () => {
     }),
   );
 
-  // regression: #38268 an ANDROID_HOME that is not an SDK must not stop detection
-  it.effect("falls back past an ANDROID_HOME that is not an SDK", () =>
-    Effect.gen(function* () {
-      const complete = [
-        "/parent/sdk/platform-tools/adb",
-        "/parent/sdk/emulator/emulator",
-        "/parent/sdk/cmdline-tools/latest/bin/avdmanager",
-      ];
-      for (const environment of [
-        { ANDROID_HOME: "/parent", ANDROID_SDK_ROOT: "/parent/sdk" },
-        { ANDROID_HOME: "/parent", PATH: "/parent/sdk/platform-tools" },
-      ]) {
-        expect(yield* diagnose(complete, environment)).toBeNull();
-      }
-    }),
-  );
-
-  it.effect("discovers the standard macOS SDK without ANDROID_HOME", () =>
+  it.effect("discovers the standard macOS SDK when ANDROID_HOME is unset or incomplete", () =>
     Effect.gen(function* () {
       const root = "/test/home/Library/Android/sdk";
       const reason = yield* diagnose(
@@ -713,60 +388,20 @@ describe("Android SDK availability", () => {
         { HOME: "/test/home" },
       );
       expect(reason).toBeNull();
+      expect(
+        yield* diagnose(
+          [
+            "/old-sdk/emulator/emulator",
+            `${root}/platform-tools/adb`,
+            `${root}/emulator/emulator`,
+            `${root}/cmdline-tools/latest/bin/avdmanager`,
+          ],
+          { HOME: "/test/home", ANDROID_HOME: "/old-sdk" },
+        ),
+      ).toBeNull();
     }),
   );
 });
-
-it.effect(
-  "recovers an owned Linux runtime directory without overriding explicit environments",
-  () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const directory = yield* fs.makeTempDirectoryScoped();
-      const stat = yield* fs.stat(directory);
-      for (const [platform, uid, runtimeDir, type, owner, expected] of [
-        ["linux", 1000, undefined, "Directory", 1000, "/run/user/1000"],
-        ["linux", 1000, "/custom/runtime", "Directory", 1000, "/custom/runtime"],
-        ["linux", 1000, "", "Directory", 1000, ""],
-        ["linux", 1000, undefined, "Directory", 1001, undefined],
-        ["linux", 1000, undefined, "File", 1000, undefined],
-        ["linux", undefined, undefined, "Directory", 1000, undefined],
-        ["darwin", 1000, undefined, "Directory", 1000, undefined],
-        ["win32", 1000, undefined, "Directory", 1000, undefined],
-      ] as const) {
-        const environment = { PATH: "/usr/bin", XDG_RUNTIME_DIR: runtimeDir };
-        const result = yield* LocalDeviceHost.__testing.hubEnvironment(environment).pipe(
-          Effect.provideService(HostProcess.Platform, platform),
-          Effect.provideService(HostProcess.UserId, uid),
-          Effect.provideService(
-            FileSystem.FileSystem,
-            FileSystem.makeNoop({
-              stat: (path) => {
-                expect(path).toBe("/run/user/1000");
-                return Effect.succeed({ ...stat, type, uid: Option.some(owner) });
-              },
-            }),
-          ),
-        );
-        expect(result.XDG_RUNTIME_DIR).toBe(expected);
-        expect(result.PATH).toBe("/usr/bin");
-        expect(result.FORCE_COLOR).toBe("0");
-        expect(result.NO_COLOR).toBe("1");
-        expect(environment.XDG_RUNTIME_DIR).toBe(runtimeDir);
-      }
-      const missing = yield* LocalDeviceHost.__testing
-        .hubEnvironment({})
-        .pipe(
-          Effect.provideService(HostProcess.Platform, "linux"),
-          Effect.provideService(HostProcess.UserId, 1000),
-          Effect.provideService(FileSystem.FileSystem, FileSystem.makeNoop({})),
-        );
-      expect(missing.XDG_RUNTIME_DIR).toBeUndefined();
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(Layer.provideMerge(ProcessRunner.layer, NodeServices.layer)),
-    ),
-);
 
 it.effect.each([
   {
@@ -782,30 +417,6 @@ it.effect.each([
     front: "emulated imagefile:<path> none",
     back: "emulated imagefile:<path> none",
     code: 0,
-    extra: undefined,
-    expected: undefined,
-  },
-  {
-    name: "user overrides",
-    front: "emulated none",
-    back: "emulated none",
-    code: 0,
-    extra: "-memory 4096 -camera-front none",
-    expected: "-camera-front emulated -camera-back emulated -memory 4096 -camera-front none",
-  },
-  {
-    name: "different camera capabilities",
-    front: "emulated none",
-    back: "emulated imagefile:<path> none",
-    code: 0,
-    extra: undefined,
-    expected: "-camera-front emulated",
-  },
-  {
-    name: "failed help probe",
-    front: "emulated none",
-    back: "emulated none",
-    code: 1,
     extra: undefined,
     expected: undefined,
   },

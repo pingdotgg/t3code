@@ -29,7 +29,7 @@ import { CheckIcon, GlobeIcon, LaptopIcon } from "lucide-react";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 
 import { useStableCallback } from "../../hooks/useStableCallback";
-import { elevation } from "../../state/elevation";
+import { useElevationAtoms } from "../../state/elevation";
 import type { ElevationApprover } from "../../state/elevationApprover";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useElevationSidebarStore } from "../elevation/elevationSidebarStore";
@@ -115,6 +115,7 @@ export function ThisDeviceApproval(props: {
   readonly status: ElevationStatus;
   readonly approver: ElevationApprover;
 }) {
+  const elevation = useElevationAtoms();
   const { environmentId, machine, words, status, approver } = props;
   const { user } = status;
   const install = useAtomCommand(elevation.install, "set up device approval");

@@ -6,7 +6,7 @@ import {
 import type { ElevationRespondInput, EnvironmentId } from "@t3tools/contracts";
 import { useState } from "react";
 
-import { elevation } from "../../state/elevation";
+import { useElevationAtoms } from "../../state/elevation";
 import { useAtomCommand } from "../../state/use-atom-command";
 
 /** Another device answered first, or the request ended: the card says how, not an error. */
@@ -21,6 +21,7 @@ const isRaceLost = (failure: unknown) =>
  * request had already ended, and "failed" after setting `error`.
  */
 export function useElevationRespond() {
+  const elevation = useElevationAtoms();
   const respond = useAtomCommand(elevation.respond, "answer device approval");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);

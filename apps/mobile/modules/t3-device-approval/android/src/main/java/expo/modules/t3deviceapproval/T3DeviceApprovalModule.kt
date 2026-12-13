@@ -105,9 +105,11 @@ class T3DeviceApprovalModule : Module() {
     promise: Promise
   ) {
     val settled = AtomicBoolean(false)
+
     fun reject(error: ApprovalError, cause: Throwable? = null) {
       if (settled.compareAndSet(false, true)) promise.reject(ApprovalException(error, cause))
     }
+
     fun declined() {
       if (settled.compareAndSet(false, true)) promise.reject(PromptDeclinedException())
     }
@@ -118,7 +120,10 @@ class T3DeviceApprovalModule : Module() {
       // A passive strong face match must not approve a command at a glance.
       .setConfirmationRequired(true)
       .setNegativeButton(
-        DeviceApprovalCodec.negativeLabel(prompt.negative, activity.getString(android.R.string.cancel)),
+        DeviceApprovalCodec.negativeLabel(
+          prompt.negative,
+          activity.getString(android.R.string.cancel)
+        ),
         promptExecutor
       ) { _, _ ->
         declined()

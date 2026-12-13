@@ -9,6 +9,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -254,6 +255,23 @@ export const layer = Layer.effect(
     ),
   ),
 ).pipe(Layer.provide(TaskFolderStore.layer));
+
+/** Standalone MCP toolkits may run without a database. Never ignore a configured lock. */
+export const agentThreadLock = Effect.gen(function* () {
+  const policy = yield* Effect.serviceOption(SensitiveAccountPolicy);
+  if (Option.isSome(policy)) return policy.value.lockForThread;
+  const env = yield* HostProcess.Environment;
+  if (parseSensitiveInstanceIds(env[SENSITIVE_PROVIDER_INSTANCES_ENV]).size === 0) {
+    return () => Effect.succeed(EMPTY_LOCK);
+  }
+  return () =>
+    Effect.fail(
+      new SensitiveAccountPolicyError({
+        operation: "agent thread",
+        cause: "Sensitive account policy unavailable.",
+      }),
+    );
+});
 
 /**
  * Moves a selection onto the lock's account: the same model when the driver matches,

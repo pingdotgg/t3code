@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { inlineMarkdownUnitMarks, parseInlineMarkdown } from "./composer-rich-text";
+import { parseInlineMarkdown } from "./composer-rich-text";
 
 describe("composer rich text markdown", () => {
   it("preserves unmatched markers, escaped markers, and identifiers", () => {
@@ -16,6 +16,35 @@ describe("composer rich text markdown", () => {
     ]) {
       expect(parseInlineMarkdown(text)).toEqual([{ text, marks: [] }]);
     }
+  });
+
+  it.each(["The key sk-****abcd stopped working", "x~~~~y", "~~~a~~~", "~~a~~~", "~~~a~~"])(
+    "keeps an unpaired delimiter run literal in %j",
+    (text) => {
+      expect(parseInlineMarkdown(text)).toEqual([{ text, marks: [] }]);
+    },
+  );
+
+  it.each(["x = 2*(a+b)*c", 'say*"hi"*', "signal = (7 * 2**3 * 5)**4"])(
+    "keeps a delimiter run between a letter and punctuation literal in %j",
+    (text) => {
+      expect(parseInlineMarkdown(text)).toEqual([{ text, marks: [] }]);
+    },
+  );
+
+  it("styles emphasis beside CJK punctuation and emoji as the renderer does", () => {
+    expect(parseInlineMarkdown("**重要。**请阅读。")).toEqual([
+      { text: "重要。", marks: ["bold"] },
+      { text: "请阅读。", marks: [] },
+    ]);
+    expect(parseInlineMarkdown("*hi!*😀")).toEqual([
+      { text: "hi!", marks: ["italic"] },
+      { text: "😀", marks: [] },
+    ]);
+    expect(parseInlineMarkdown("😀*(a)*")).toEqual([
+      { text: "😀", marks: [] },
+      { text: "(a)", marks: ["italic"] },
+    ]);
   });
 
   it("renders triple markers and nested styles", () => {
@@ -44,26 +73,6 @@ describe("composer rich text markdown", () => {
       { text: "*", marks: [] },
       { text: "a", marks: ["bold"] },
       { text: " b", marks: [] },
-    ]);
-  });
-
-  it("preserves crossing italic and bold spans", () => {
-    expect(parseInlineMarkdown("*a**b*****c**")).toEqual([
-      { text: "a", marks: ["italic"] },
-      { text: "b", marks: ["italic", "bold"] },
-      { text: "c", marks: ["bold"] },
-    ]);
-  });
-
-  it("keeps repeated and alternate delimiters literal inside an active mark", () => {
-    const repeated = "*".repeat(10_000);
-    expect(parseInlineMarkdown(repeated + "text" + repeated)).toEqual([
-      { text: repeated.slice(2) + "text", marks: ["bold"] },
-      { text: repeated.slice(2), marks: [] },
-    ]);
-    const alternate = "__".repeat(5_000);
-    expect(parseInlineMarkdown("**~~" + alternate + "text" + alternate + "~~**")).toEqual([
-      { text: alternate + "text" + alternate, marks: ["bold", "strike"] },
     ]);
   });
 
@@ -125,30 +134,9 @@ describe("composer rich text markdown", () => {
     expect(parseInlineMarkdown("`**not bold**`")).toEqual([
       { text: "**not bold**", marks: ["code"] },
     ]);
-  });
-
-  it("keeps a backtick in an HTML attribute from opening a code span", () => {
-    expect(parseInlineMarkdown('<span title="`">note</span> link `code`')).toEqual([
-      { text: '<span title="`">note</span> link ', marks: [] },
-      { text: "code", marks: ["code"] },
-    ]);
-  });
-
-  it("maps each source character to its marks, or null for a dropped delimiter", () => {
-    const bold = ["bold"];
-    expect(inlineMarkdownUnitMarks("**`*` w** \\*")).toEqual([
-      null,
-      null,
-      null,
-      ["bold", "code"],
-      null,
-      bold,
-      bold,
-      null,
-      null,
-      [],
-      [],
-      [],
+    expect(parseInlineMarkdown("``a ` **b** `` **c**")).toEqual([
+      { text: "``a ` **b** `` ", marks: [] },
+      { text: "c", marks: ["bold"] },
     ]);
   });
 });

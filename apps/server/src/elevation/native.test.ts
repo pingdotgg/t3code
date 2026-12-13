@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Lays out a fake /proc for the check used without node:ffi.
+// oxlint-disable effecttsgo/node-builtin-import -- Lays out a fake /proc for the check used without node:ffi.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

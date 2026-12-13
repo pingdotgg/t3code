@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Lays out a fake /etc to check owner and mode rules.
+// oxlint-disable effecttsgo/node-builtin-import -- Lays out a fake /etc to check owner and mode rules.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

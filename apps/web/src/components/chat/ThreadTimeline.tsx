@@ -38,17 +38,22 @@ export function ThreadTimeline({
 }) {
   const visibleTurnItems = useTimelineVisibleTurnItems(threadDetailRef);
   const elevationCommandsBesideCards = useElevationHandoverStore((state) => state.commandKeys);
-  const serverEntries = useIncrementalTimelineEntries(activeThreadKey, {
-    ...entriesInput,
-    visibleTurnItems,
-    elevationCommandsBesideCards,
-  });
+  const remembered = peekRememberedThreadTimeline<ReadonlyArray<TimelineEntry>>(activeThreadKey);
+  const serverEntries = useIncrementalTimelineEntries(
+    activeThreadKey,
+    {
+      ...entriesInput,
+      visibleTurnItems,
+      elevationCommandsBesideCards,
+    },
+    remembered,
+  );
   const entries = draftEntries ?? serverEntries;
   const displayedEntries = resolveThreadSwitchTimeline({
     loading: entries.length === 0 && syncing,
     activeThreadKey,
     nextEntries: entries,
-    rememberedForActive: peekRememberedThreadTimeline<typeof entries>(activeThreadKey),
+    rememberedForActive: remembered,
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- stores the committed ready timeline in the module-level cache used during thread switches
   useLayoutEffect(() => {

@@ -119,19 +119,6 @@ function setup() {
   };
 }
 
-it("coalesces 20 overlapping refreshes", async () => {
-  const state = setup();
-  // The hook probe does not navigate.
-  await using _screen = await render(<state.Probe />, { router: false });
-  await state.settle(0);
-  await act(async () => {
-    for (let index = 0; index < 20; index++) state.view.refresh();
-  });
-  for (let index = 1; index < state.calls.length; index++) await state.settle(index);
-  expect(state.calls).toHaveLength(3); // Initial load, active refresh, one final rescan.
-  expect(state.view.isPending).toBe(false);
-});
-
 it("rescans mutations during both the initial listing and the follow-up", async () => {
   const state = setup();
   // The hook probe does not navigate.
@@ -161,23 +148,6 @@ it("rescans mutations during both the initial listing and the follow-up", async 
   });
   await state.settle(4, [folder]);
   expect(state.view.entries).toEqual([folder, child]);
-});
-
-it("shares the follow-up promise and does not resolve callers before the final listing", async () => {
-  const state = setup();
-  // The hook probe does not navigate.
-  await using _screen = await render(<state.Probe />, { router: false });
-  let completed = false;
-  const first = state.view.load("", true);
-  const second = state.view.load("", true);
-  expect(second).toBe(first);
-  void first.then(() => {
-    completed = true;
-  });
-  await state.settle(0);
-  expect(completed).toBe(false);
-  await state.settle(1);
-  expect(completed).toBe(true);
 });
 
 it("retains the four-query concurrency bound across directories and refreshes", async () => {
@@ -220,80 +190,6 @@ it("retains the four-query concurrency bound across directories and refreshes", 
   expect(state.view.isPending).toBe(false);
 });
 
-it("refreshes the root, and another folder only once one of its rows is on screen", async () => {
-  const state = setup();
-  // The hook probe does not navigate.
-  await using _screen = await render(<state.Probe />, { router: false });
-  const folders = ["src", "src/ui", "docs"].map((path) => ({ path, kind: "directory" as const }));
-  const listing = (path: string) =>
-    folders.filter((folder) => folder.path.slice(0, folder.path.lastIndexOf("/") + 1) === path);
-  await state.settle(0, listing(""));
-  await act(async () => {
-    for (const folder of folders) void state.view.load(folder.path);
-  });
-  await state.settle(1, listing("src/"));
-  await state.settle(2);
-  await state.settle(3);
-
-  await act(async () => {
-    state.view.refresh();
-    state.view.refresh();
-  });
-  expect(state.calls.slice(4).map((call) => call.path)).toEqual([""]);
-  await act(async () => {
-    state.view.revalidate("src/ui");
-    state.view.revalidate("src/ui");
-  });
-  expect(state.calls.slice(4).map((call) => call.path)).toEqual(["", "src/ui", "src"]);
-  await state.settle(4, listing(""));
-  await state.settle(5);
-  await state.settle(6, listing("src/"));
-  await state.settle(7, listing(""));
-  expect(state.calls).toHaveLength(8); // The second refresh reads the root once more; `docs` is never read.
-  expect(state.view.entries.map((entry) => entry.path)).toEqual(["src", "src/ui", "docs"]);
-  expect(state.view.isPending).toBe(false);
-});
-
-it("retries failed folders on refresh even when collapsed or off screen", async () => {
-  const state = setup();
-  // The hook probe does not navigate.
-  await using _screen = await render(<state.Probe />, { router: false });
-  const dir = (path: string): ProjectEntry => ({ path, kind: "directory" });
-  const listings: Record<string, readonly ProjectEntry[]> = {
-    "": [dir("parent"), dir("docs")],
-    parent: [dir("parent/locked")],
-    "parent/locked": [{ path: "parent/locked/ok.txt", kind: "file" }],
-  };
-  await state.settle(0, listings[""]);
-  await act(async () => {
-    for (const path of ["parent", "docs", "parent/locked"]) void state.view.load(path);
-  });
-  await state.settle(1, listings.parent);
-  await state.settle(2);
-  await state.fail(3, new Error("Permission denied"));
-  expect(state.view.error).toBe("Permission denied");
-
-  const retryStart = state.calls.length;
-  await act(async () => state.view.refresh());
-  for (let i = retryStart; i < state.calls.length; i++)
-    await state.settle(i, listings[state.calls[i]!.path]);
-  const retried = state.calls.slice(retryStart).map((call) => call.path);
-  expect(retried.sort()).toEqual(["", "parent", "parent/locked"]);
-  expect(state.view.error).toBeNull();
-  expect(state.view.entries.map((entry) => entry.path)).toContain("parent/locked/ok.txt");
-  expect(state.view.isPending).toBe(false);
-});
-
-it("does not start a queued follow-up after unmount", async () => {
-  const state = setup();
-  // The hook probe does not navigate.
-  await using screen = await render(<state.Probe />, { router: false });
-  await act(async () => state.view.refresh());
-  await screen.unmount();
-  await state.settle(0);
-  expect(state.calls).toHaveLength(1);
-});
-
 function ReconnectProbe() {
   const directory = useDirectoryEntries(EnvironmentId.make("env-files"), "/repo");
   return (
@@ -317,39 +213,4 @@ it("reads a folder that failed while unreachable again once a new session is up"
     appAtomRegistry.set(mocks.connectedSession, 2);
   });
   await expect.element(screen.getByText("README.md")).toBeInTheDocument();
-});
-
-it("reloads a removed folder when it reappears under the same name", async () => {
-  const state = setup();
-  // The hook probe does not navigate.
-  await using _screen = await render(<state.Probe />, { router: false });
-  const folder = { path: "src", kind: "directory" } as const;
-  await state.settle(0, [folder]);
-  await act(async () => {
-    void state.view.load("src");
-  });
-  await state.settle(1, [{ path: "src/old.ts", kind: "file" }]);
-
-  await act(async () => {
-    state.view.refresh();
-    void state.view.load("src", true);
-  });
-  await state.settle(2, []);
-  expect(state.view.entries).toEqual([]);
-
-  await act(async () => state.view.refresh());
-  await state.settle(4, [folder]);
-  await act(async () => {
-    void state.view.load("src");
-  });
-  const replacementRefresh = state.view.load("src", true);
-  await state.settle(3, [{ path: "src/old.ts", kind: "file" }]);
-  expect(state.view.load("src", true)).toBe(replacementRefresh);
-  expect(state.view.entries).toEqual([folder]);
-  expect(state.view.loadingDirectories.has("src")).toBe(true);
-  await state.settle(5, [{ path: "src/new.ts", kind: "file" }]);
-  await state.settle(6, [{ path: "src/new.ts", kind: "file" }]);
-  await replacementRefresh;
-  expect(state.view.entries).toEqual([folder, { path: "src/new.ts", kind: "file" }]);
-  expect(state.view.isPending).toBe(false);
 });

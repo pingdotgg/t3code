@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- shell and PATH probing is synchronous: execFileSync, accessSync and win32/posix path rules
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeChildProcess from "node:child_process";
@@ -667,7 +667,7 @@ const NO_DIRECTORY_NAMES: ReadonlySet<string> = new Set();
 
 // A listing only speaks for names Windows matches by ASCII case folding. It omits 8.3 aliases
 // (`~`), Windows trims a trailing dot or space, and other characters fold differently than in JS.
-const LISTED_NAME_PATTERN = /^[\w.+ -]*[\w+-]$/;
+const LISTED_NAME_PATTERN = /^[\w.+ ()-]*[\w+()-]$/;
 
 function isAbsentFromListing(names: ReadonlySet<string> | undefined, candidate: string): boolean {
   return (
@@ -837,7 +837,7 @@ async function listResolverPathDirectory(
   if (cached?.modified === modified) return cached.listing;
   resolverPathDirectoryListings.delete(directory);
   // This resolver runs outside Effect, so it has no Clock to read.
-  // @effect-diagnostics-next-line globalDate:off
+  // oxlint-disable-next-line effecttsgo/global-date
   const listedAtMs = Date.now();
   let listing: ResolverPathDirectoryListing;
   try {

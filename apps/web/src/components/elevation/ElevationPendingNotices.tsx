@@ -5,15 +5,17 @@ import {
   elevationNoticeText,
   elevationRequestListedApart,
 } from "@t3tools/client-runtime/elevation";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { PendingElevationRequest } from "@t3tools/client-runtime/state/elevation";
+import type { ThreadId } from "@t3tools/contracts";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import * as Result from "effect/Result";
 import { useEffect, useRef } from "react";
 
 import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironment } from "../../state/environments";
-import { elevation } from "../../state/elevation";
+import { revealThreadPopout, useThreadPopoutStore } from "../../threadPopoutStore";
+import { useElevationAtoms } from "../../state/elevation";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { toastManager } from "../ui/toast";
 import { ElevationAgentIcon, useElevationAgent } from "./ElevationAgentMark";
@@ -27,10 +29,12 @@ function requestKey(entry: PendingElevationRequest) {
 
 /**
  * One persistent notice per pending request on any connected environment. It closes when the
- * request resolves anywhere, and stays away while the thread showing its card is open, or, for a
- * request with no card in a thread, while the sidebar that lists those is open.
+ * request resolves anywhere, and stays away while the window the user works in shows the thread
+ * with its card, or, for a request with no card in a thread, while the sidebar that lists those is
+ * open.
  */
 export function ElevationPendingNotices() {
+  const elevation = useElevationAtoms();
   const pending = useAtomValue(elevation.pendingAcrossEnvironmentsAtom);
   const navigate = useNavigate();
   const openEnvironmentId = useParams({ strict: false, select: (params) => params.environmentId });
@@ -39,16 +43,30 @@ export function ElevationPendingNotices() {
   const listOnScreen = useElevationSidebarStore((state) => state.listOnScreen);
   const reveal = useElevationSidebarStore((state) => state.reveal);
   const claimed = useElevationSidebarStore((state) => state.claimed);
+  const popouts = useThreadPopoutStore((state) => state.popouts);
+  const workingPopoutKey = useThreadPopoutStore((state) => state.workingKey);
   // A key maps to null once the user dismissed its notice, so it isn't reopened.
   const shown = useRef(new Map<string, ToastId | null>());
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens and closes imperative toasts to match the pending requests
   useEffect(() => {
+    const poppedOutKeys = new Set(popouts.map((popout) => popout.key));
+    // Toasts draw in the window the user works in. The main window has only a placeholder for a
+    // popped-out thread, and a pop-out shows its thread's card.
+    const cardOnScreen = (entry: PendingElevationRequest, threadId: ThreadId) => {
+      const key = scopedThreadKey(scopeThreadRef(entry.environmentId, threadId));
+      if (workingPopoutKey !== null) return key === workingPopoutKey;
+      return (
+        entry.environmentId === openEnvironmentId &&
+        threadId === openThreadId &&
+        !poppedOutKeys.has(key)
+      );
+    };
     const shownElsewhere = (entry: PendingElevationRequest) =>
       claimed?.(entry) === true ||
       (elevationRequestListedApart(entry.request)
         ? listOnScreen
-        : entry.environmentId === openEnvironmentId && entry.request.threadId === openThreadId);
+        : entry.request.threadId !== null && cardOnScreen(entry, entry.request.threadId));
     const live = new Set(pending.filter((entry) => !shownElsewhere(entry)).map(requestKey));
     const stillPending = new Set(pending.map(requestKey));
     for (const [key, id] of shown.current) {
@@ -85,11 +103,15 @@ export function ElevationPendingNotices() {
           : {
               actionProps: {
                 children: "Open thread",
-                onClick: () =>
+                onClick: () => {
+                  if (revealThreadPopout(scopeThreadRef(entry.environmentId, cardThreadId))) {
+                    return;
+                  }
                   void navigate({
                     to: "/$environmentId/$threadId",
                     params: { environmentId: entry.environmentId, threadId: cardThreadId },
-                  }),
+                  });
+                },
               },
             }),
         data: {
@@ -114,7 +136,18 @@ export function ElevationPendingNotices() {
       });
       shown.current.set(key, id);
     }
-  }, [claimed, listOnScreen, navigate, openEnvironmentId, openThreadId, pending, respond, reveal]);
+  }, [
+    claimed,
+    listOnScreen,
+    navigate,
+    openEnvironmentId,
+    openThreadId,
+    pending,
+    popouts,
+    respond,
+    reveal,
+    workingPopoutKey,
+  ]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes the toasts this component opened when it unmounts
   useEffect(() => {

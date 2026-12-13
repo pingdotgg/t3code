@@ -58,7 +58,8 @@ export async function httpByteSource(
       cache: "no-store",
       signal: signal ?? null,
     });
-    if (!response.ok) throw new PreviewError({ code: "file-load-failed" });
+    if (response.status === 413) throw new PreviewError({ code: "document-too-large" });
+    if (!response.ok) throw new PreviewError({ code: "document-unavailable" });
     return response;
   };
   const probe = await get("bytes=-512");
@@ -88,12 +89,17 @@ export async function httpByteSource(
     };
   }
   // Blob URLs and servers without ranges answer 200 with the whole body.
-  if (Number(probe.headers.get("content-length")) > fullDownloadLimit) {
+  const sizeBytes = Number(probe.headers.get("content-length"));
+  if (sizeBytes > fullDownloadLimit) {
     await probe.body?.cancel();
-    throw new PreviewError({ code: "file-too-large" });
+    throw new PreviewError({ code: "document-too-large", sizeBytes });
   }
   return bytesSource(
-    await readBody(probe, fullDownloadLimit, () => new PreviewError({ code: "file-too-large" })),
+    await readBody(
+      probe,
+      fullDownloadLimit,
+      () => new PreviewError({ code: "document-too-large" }),
+    ),
   );
 }
 
@@ -556,6 +562,7 @@ export async function listDiskImage(source: ByteSource): Promise<DiskImageListin
   let apfs = false;
   let empty = false;
   let failure: unknown;
+  let catalogFailure: unknown;
   for (const partition of partitions) {
     // UDIF names end in "(<type> : <index>)". A name without one is only a volume label, so
     // the partition is probed instead of being skipped by a word in it.
@@ -578,11 +585,19 @@ export async function listDiskImage(source: ByteSource): Promise<DiskImageListin
       continue;
     }
     if (!opened) continue;
-    const listing = await readCatalog(opened.volume, opened.catalog);
+    let listing: DiskImageListing | null;
+    try {
+      listing = await readCatalog(opened.volume, opened.catalog);
+    } catch (error) {
+      // An unreadable catalog must not hide a later volume, nor pass for an empty one.
+      catalogFailure ??= error;
+      continue;
+    }
     // An empty volume, such as a blank scratch partition, must not hide a later one.
     if (listing) return listing;
     empty = true;
   }
+  if (catalogFailure) throw catalogFailure;
   if (empty) throw new PreviewError({ code: "archive-empty" });
   if (apfs) throw new PreviewError({ code: "disk-image-apfs" });
   throw failure ?? new PreviewError({ code: "disk-image-unsupported" });

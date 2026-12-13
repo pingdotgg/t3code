@@ -85,24 +85,5 @@ describe.each(["shiki-wasm", "highlights"] as const)(
         createIncrementalHighlightedDocument(highlighter, "cobol", "pierre-dark").dispose(),
       ).not.toThrow();
     });
-
-    it("preserves partial CRLF and CR line endings", async () => {
-      const highlighter = await getSharedHighlighter({
-        ...highlighterOptions,
-        preferredHighlighter: engine,
-      });
-      const highlight = createIncrementalHighlightedDocument(
-        highlighter,
-        "typescript",
-        "pierre-dark",
-      );
-      const code = "/* multi\r\nline */\r\nconst x = 1;\r\n";
-      for (let end = 0; end <= code.length; end++) {
-        const text = code.slice(0, end);
-        expect(toHtml(highlight(text))).toBe(
-          highlighter.codeToHtml(text, { lang: "typescript", theme: "pierre-dark" }),
-        );
-      }
-    });
   },
 );

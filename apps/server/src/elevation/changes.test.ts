@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Lays out a throwaway git checkout.
+// oxlint-disable effecttsgo/node-builtin-import -- Lays out a throwaway git checkout.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

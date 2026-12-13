@@ -38,7 +38,7 @@ import { cn } from "~/lib/utils";
 import { useDiffPanelStore } from "../../diffPanelStore";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { useEnvironment } from "../../state/environments";
-import { elevation } from "../../state/elevation";
+import { useElevationAtoms } from "../../state/elevation";
 import { useElevationApprover } from "../../state/elevationApprover";
 import { Button } from "../ui/button";
 import { ElevationAgentMark, type ElevationAgentView } from "./ElevationAgentMark";
@@ -219,6 +219,7 @@ function ElevationCardActions(props: {
   readonly enroll: boolean;
   readonly ended: ElevationEndedView | null;
 }) {
+  const elevation = useElevationAtoms();
   const { environmentId, requestId, signable } = props;
   const canRespond = useAtomValue(elevation.respond.permissionAtom(environmentId));
   const respond = useElevationRespond();

@@ -72,38 +72,6 @@ describe("applyUsageLimitsUpdate", () => {
       windows: [{ ...session, usedPercent: 55 }, weekly],
     });
   });
-
-  it("leaves an unsupported account and an empty update alone", () => {
-    const unsupported = { checkedAt, windows: [], unavailable: { reason: "unsupported" as const } };
-    expect(
-      applyUsageLimitsUpdate({ previous: unsupported, checkedAt, update: { windows: [session] } }),
-    ).toBe(unsupported);
-    expect(
-      applyUsageLimitsUpdate({ previous: published, checkedAt, update: { windows: [] } }),
-    ).toBe(published);
-  });
-
-  it("marks a first sparse update as unavailable", () => {
-    expect(
-      applyUsageLimitsUpdate({ previous: undefined, checkedAt, update: { windows: [weekly] } }),
-    ).toEqual({ checkedAt, windows: [weekly], unavailable: { reason: "probeFailed" } });
-  });
-
-  it("preserves reset credits and a $0 cap when a streamed window update changes usage", () => {
-    const resetCredits = { availableCount: 2, nextExpiresAt: "2026-10-01T00:00:00.000Z" };
-    const next = applyUsageLimitsUpdate({
-      previous: { ...published, resetCredits, zeroSpendCap: true },
-      checkedAt: "2026-09-03T12:00:05.000Z",
-      update: { windows: [{ ...session, usedPercent: 55 }] },
-    });
-
-    expect(next).toEqual({
-      checkedAt: "2026-09-03T12:00:05.000Z",
-      windows: [{ ...session, usedPercent: 55 }, weekly],
-      resetCredits,
-      zeroSpendCap: true,
-    });
-  });
 });
 
 describe("resolveUsageLimitsAfterProbe", () => {

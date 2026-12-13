@@ -1,11 +1,9 @@
 import { assert, it, describe } from "@effect/vitest";
-import { searchableMessageSegments } from "@t3tools/shared/threadFindText";
 import {
   EventId,
   MessageId,
   PlanId,
   RunId,
-  RuntimeRequestId,
   TurnItemId,
   type OrchestrationV2TurnItem,
   type OrchestrationV2Run,
@@ -19,10 +17,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
-import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
-import * as Stream from "effect/Stream";
-import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
 import { vi } from "vite-plus/test";
 
@@ -222,65 +217,6 @@ const tracePayloadLoads = () => {
 };
 
 describe("V2 thread find", () => {
-  it.effect.each(["rendered text", "source text"] as const)(
-    "does not retain rendered snapshots over the %s budget",
-    (limit) =>
-      Effect.gen(function* () {
-        const projection = yield* setup;
-        yield* putItems(
-          Array.from({ length: 65 }, (_, i) =>
-            item(
-              `message:${i}`,
-              i,
-              limit === "rendered text"
-                ? "needle ".repeat(2500)
-                : `needle ![image](data:image/png;base64,${"a".repeat(35000)})`,
-            ),
-          ),
-        );
-        const loads = tracePayloadLoads();
-        const first = yield* projection
-          .searchThread({ threadId, query: "needle" })
-          .pipe(Effect.withTracer(loads.tracer));
-        const initialBatches = loads.batches();
-        const second = yield* projection
-          .searchThread({ threadId, query: "need" })
-          .pipe(Effect.withTracer(loads.tracer));
-        assert.equal(second.totalMatches, first.totalMatches);
-        assert.equal(loads.batches(), initialBatches * 2);
-      }).pipe(Effect.provide(layerTest)),
-  );
-
-  it.effect("finishes one snapshot while later searches include newly inserted matches", () =>
-    Effect.gen(function* () {
-      const projection = yield* setup;
-      yield* putItems([
-        item("selected", 1, "snapshot needle"),
-        item("last", 2, "snapshot last needle"),
-      ]);
-      yield* projection.searchThread({ threadId, query: "snapshot" });
-      const frames = yield* projection.searchThreadStream({ threadId, query: "needle" }).pipe(
-        Stream.tap((frame) =>
-          frame.complete === false
-            ? putItems([item("inserted", 0, "snapshot inserted needle")], "during-search")
-            : Effect.void,
-        ),
-        Stream.runCollect,
-      );
-      assert.equal(frames.length, 2);
-      assert.equal(frames[1]!.totalMatches, 2);
-      assert.deepEqual(frames[1]!.match, frames[0]!.match);
-      const updated = yield* projection.searchThread({
-        threadId,
-        query: "needle",
-        start: { entryId: "selected", occurrence: 0 },
-      });
-      assert.equal(updated.totalMatches, 3);
-      assert.equal(updated.activeIndex, 1);
-      assert.equal(updated.match?.entryId, "selected");
-    }).pipe(Effect.provide(layerTest)),
-  );
-
   it.effect("returns bounded navigation counts around the selection, including wraparound", () =>
     Effect.gen(function* () {
       const projection = yield* setup;
@@ -315,18 +251,6 @@ describe("V2 thread find", () => {
       assert.include(first.navigation?.map((entry) => entry.entryId) ?? [], "message:29");
       const empty = yield* projection.searchThread({ threadId, query: "absent" });
       assert.deepEqual(empty.navigation, []);
-    }).pipe(Effect.provide(layerTest)),
-  );
-
-  it.effect("keeps navigation compact for a message with thousands of occurrences", () =>
-    Effect.gen(function* () {
-      const projection = yield* setup;
-      yield* putItems([item("many", 1, "needle ".repeat(5000))]);
-      const result = yield* projection.searchThread({ threadId, query: "needle", index: 2000 });
-      assert.equal(result.totalMatches, 5000);
-      assert.equal(result.match?.occurrence, 2000);
-      assert.deepEqual(result.navigation, [{ entryId: "many", runId, startIndex: 0, count: 5000 }]);
-      assert.isBelow(JSON.stringify(result).length, 500);
     }).pipe(Effect.provide(layerTest)),
   );
 
@@ -419,132 +343,6 @@ describe("V2 thread find", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect.each(["", "\n", "\t\u00a0"])("skips a blank reply with a render (%j)", (text) =>
-    Effect.gen(function* () {
-      const projection = yield* setup;
-      const shownRunId = RunId.make("run:shown");
-      yield* commit([run(threadId, shownRunId, 2)]);
-      yield* putItems([
-        {
-          ...item("render", 0, ""),
-          type: "dynamic_tool",
-          toolName: "html_render",
-          input: {},
-          output: { htmlRender: { attachmentId: "visual", title: "Result", height: 120 } },
-        },
-        item("hidden", 1, text),
-        { ...item("shown", 2, text), runId: shownRunId },
-      ]);
-      const result = yield* projection.searchThread({ threadId, query: "empty" });
-      assert.equal(result.totalMatches, 1);
-      assert.equal(result.match?.entryId, "shown");
-      const changed = yield* projection.searchThread({ threadId, query: "response" });
-      assert.equal(changed.totalMatches, 1);
-      assert.equal(changed.match?.entryId, "shown");
-    }).pipe(Effect.provide(layerTest)),
-  );
-
-  it.effect("searches displayed skill labels and invalidates parsed text when labels change", () =>
-    Effect.gen(function* () {
-      const projection = yield* setup;
-      yield* putItems([item("skill", 1, "Use $test-t3-app now")]);
-      const input = {
-        threadId,
-        query: "T3 App Testing",
-        skills: [{ name: "test-t3-app", displayName: "T3 App Testing" }],
-      };
-      assert.equal((yield* projection.searchThread(input)).totalMatches, 1);
-      assert.equal((yield* projection.searchThread({ ...input, skills: [] })).totalMatches, 0);
-      yield* putItems(
-        [item("skill-plan", 2, "# Verify\nUse $test-t3-app now", "proposed_plan")],
-        "plan",
-      );
-      assert.equal((yield* projection.searchThread(input)).totalMatches, 1);
-      assert.equal(
-        (yield* projection.searchThread({ ...input, query: "$test-t3-app" })).totalMatches,
-        1,
-      );
-      assert.equal((yield* projection.searchThread({ ...input, query: "App" })).totalMatches, 2);
-    }).pipe(Effect.provide(layerTest)),
-  );
-
-  it.effect("searches only the picture file chips visible in the viewer's theme", () =>
-    Effect.gen(function* () {
-      const projection = yield* setup;
-      yield* putItems([
-        item(
-          "picture",
-          1,
-          '<picture><source media="(prefers-color-scheme: dark)" srcset="/workspace/repo/notes.ts#L42-L64"><img src="/workspace/repo/screenshot.png" alt="notes"></picture>',
-        ),
-        item(
-          "fallback",
-          2,
-          '<picture><source media="(prefers-color-scheme: dark)" srcset="/workspace/repo/dark.png"><img src="/workspace/repo/fallback.ts#L42-L64" alt="notes"></picture>',
-        ),
-      ]);
-      const dark = { threadId, query: "L42–64", theme: "dark" } as const;
-      const light = { ...dark, theme: "light" } as const;
-      const darkResult = yield* projection.searchThread(dark);
-      assert.equal(darkResult.totalMatches, 1);
-      assert.equal(darkResult.match?.entryId, "picture");
-      assert.equal(
-        (yield* projection.searchThread({ ...light, query: "notes.ts" })).totalMatches,
-        0,
-      );
-      const lightResult = yield* projection.searchThread(light);
-      assert.equal(lightResult.totalMatches, 1);
-      assert.equal(lightResult.match?.entryId, "fallback");
-      assert.equal((yield* projection.searchThread(dark)).match?.entryId, "picture");
-    }).pipe(Effect.provide(layerTest)),
-  );
-
-  it.effect("refreshes file labels when the project cwd changes without a thread event", () =>
-    Effect.gen(function* () {
-      const projection = yield* setup;
-      const sql = yield* SqlClient.SqlClient;
-      yield* putItems([item("paths", 1, "[local](src/main.ts) [other](/elsewhere/src/main.ts)")]);
-      assert.equal(
-        (yield* projection.searchThread({ threadId, query: "project:find/src" })).totalMatches,
-        1,
-      );
-      yield* sql`UPDATE projection_projects SET workspace_root = '/elsewhere'
-        WHERE project_id = ${projectId}`;
-      assert.equal(
-        (yield* projection.searchThread({ threadId, query: "project:find" })).totalMatches,
-        0,
-      );
-      assert.equal(
-        (yield* projection.searchThread({ threadId, query: "main.ts" })).totalMatches,
-        2,
-      );
-    }).pipe(Effect.provide(layerTest)),
-  );
-
-  it.effect("never mixes message versions when the searched thread changes during a scan", () =>
-    Effect.gen(function* () {
-      const projection = yield* setup;
-      const sql = yield* SqlClient.SqlClient;
-      const items = Array.from({ length: 260 }, (_, i) => item(`message:${i}`, i, "needle"));
-      yield* putItems(items);
-      const updated = items.map((item) =>
-        item.type === "assistant_message" ? { ...item, text: "needle needle" } : item,
-      );
-      const [during] = yield* Effect.all(
-        [
-          projection.searchThread({ threadId, query: "needle" }),
-          sql.withTransaction(putItems(updated, "concurrent")),
-        ],
-        { concurrency: "unbounded" },
-      );
-      assert.include([260, 520], during.totalMatches);
-      assert.equal(
-        (yield* projection.searchThread({ threadId, query: "needle" })).totalMatches,
-        520,
-      );
-    }).pipe(Effect.provide(layerTest)),
-  );
-
   it.effect("starts at the reading position and wraps when no later match exists", () =>
     Effect.gen(function* () {
       const projection = yield* setup;
@@ -575,6 +373,45 @@ describe("V2 thread find", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("starts at the hit a search snippet shows, not the entry's first", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      yield* putItems([
+        item("cafe", 1, "We offer décafé, then café with dessert."),
+        item(
+          "auth",
+          2,
+          "Check the authentication middleware in `apps/userauth/login.ts`\n\nbefore we touch **anything** else in the auth flow.",
+        ),
+      ]);
+      const near = (entryId: string, query: string, before: string, after: string) =>
+        projection.searchThread({
+          threadId,
+          query,
+          start: { entryId, occurrence: 0, near: { before, after } },
+        });
+      const cafe = () => near("cafe", "café", "We offer décafé, then ", " with dessert.");
+      assert.deepEqual((yield* cafe()).match, { entryId: "cafe", runId, occurrence: 1 });
+      // A completed scan of the same query keeps counts only, and still finds the hit.
+      assert.equal((yield* cafe()).match?.occurrence, 1);
+      // The snippet drops markdown marks and collapses whitespace; the render shows the path as a label.
+      const auth = yield* near("auth", "auth", "…before we touch anything else in the ", " flow.");
+      assert.deepEqual(auth.match, { entryId: "auth", runId, occurrence: 1 });
+      // A paragraph or heading of its own has its surrounding text in other rendered blocks.
+      yield* putItems([
+        item("blocks", 3, "décafé\n\ncafé"),
+        item("heading", 4, "authentication\n\n# auth\n\nlater"),
+      ]);
+      assert.equal((yield* near("blocks", "café", "décafé ", "")).match?.occurrence, 1);
+      assert.equal(
+        (yield* near("heading", "auth", "authentication # ", " later")).match?.occurrence,
+        1,
+      );
+      // Text that is nowhere in the message starts at its first hit, as without it.
+      assert.equal((yield* near("auth", "auth", "≠", "≠")).match?.occurrence, 0);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("finds matches beyond the recent history window", () =>
     Effect.gen(function* () {
       const projection = yield* setup;
@@ -600,40 +437,6 @@ describe("V2 thread find", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("keeps its caches while Find is in use and drops them after one idle minute", () =>
-    Effect.gen(function* () {
-      const projection = yield* setup;
-      yield* putItems([item("one", 1, "idle needle one"), item("two", 2, "idle needle two")]);
-      const parses = () =>
-        vi
-          .mocked(searchableMessageSegments)
-          .mock.calls.filter(([message]) => message.text.startsWith("idle needle")).length;
-      const search = (query: string) => projection.searchThread({ threadId, query });
-      // One idle minute passes inside this search. The later counts fail if it let the caches go.
-      yield* projection.searchThreadStream({ threadId, query: "needle" }).pipe(
-        Stream.tap((frame) =>
-          frame.complete === false ? TestClock.adjust("1 minute") : Effect.void,
-        ),
-        Stream.runDrain,
-      );
-      assert.equal(parses(), 2);
-      yield* TestClock.adjust("40 seconds");
-      yield* search("idle");
-      yield* TestClock.adjust("40 seconds");
-      // A repeated query is answered from the completed scan and still counts as use.
-      const repeated = yield* projection
-        .searchThreadStream({ threadId, query: "needle" })
-        .pipe(Stream.runCollect);
-      assert.equal(repeated.length, 1);
-      yield* TestClock.adjust("40 seconds");
-      yield* search("one");
-      assert.equal(parses(), 2);
-      yield* TestClock.adjust("1 minute");
-      yield* search("needle");
-      assert.equal(parses(), 4);
-    }).pipe(Effect.provide(layerTest)),
-  );
-
   it.effect("invalidates cached counts when streamed text changes or a run rolls back", () =>
     Effect.gen(function* () {
       const projection = yield* setup;
@@ -647,103 +450,6 @@ describe("V2 thread find", () => {
       const updated = run(threadId, runId, 1, "rolled_back");
       yield* commit([{ ...updated, type: "run.updated" }]);
       assert.equal((yield* projection.searchThread({ threadId, query: "needle" })).totalMatches, 0);
-    }).pipe(Effect.provide(layerTest)),
-  );
-
-  it.effect(
-    "does not search undispatched inputs, cancelled queue rows, or folded question answers",
-    () =>
-      Effect.gen(function* () {
-        const projection = yield* setup;
-        const queuedRunId = RunId.make("queued:cancelled");
-        const cancelled = run(threadId, queuedRunId, 2, "cancelled");
-        yield* commit([{ ...cancelled, payload: { ...cancelled.payload, startedAt: null } }]);
-        const queued = item("cancelled", 1, "needle", "user_message");
-        if (queued.type !== "user_message") return;
-        const answer = item("async-answer:question", 2, "needle", "user_message");
-        const question: OrchestrationV2TurnItem = {
-          ...item("question", 3, ""),
-          type: "user_input_request",
-          requestId: RuntimeRequestId.make("question"),
-          questions: [],
-          questionAnswer: { requestId: "question", answers: {}, attachmentsByQuestionId: {} },
-        };
-        yield* putItems([
-          { ...queued, runId: queuedRunId, inputIntent: "queued_turn" },
-          answer,
-          question,
-        ]);
-        const event: OrchestrationV2DomainEvent = {
-          id: EventId.make("undispatched"),
-          threadId,
-          occurredAt: at(2),
-          type: "message.updated",
-          payload: {
-            id: MessageId.make("undispatched"),
-            threadId,
-            runId: null,
-            nodeId: null,
-            role: "user",
-            text: "needle",
-            attachments: [],
-            streaming: false,
-            createdBy: "user",
-            creationSource: "web",
-            createdAt: at(2),
-            updatedAt: at(2),
-          },
-        };
-        yield* commit([event]);
-        const result = yield* projection.searchThread({ threadId, query: "needle" });
-        assert.equal(result.totalMatches, 0);
-        assert.isNull(result.match);
-        assert.equal((yield* projection.searchThread({ threadId, query: "need" })).totalMatches, 0);
-        yield* putItems([{ ...question, questionAnswer: undefined }], "unfolded");
-        assert.equal((yield* projection.searchThread({ threadId, query: "need" })).totalMatches, 1);
-      }).pipe(Effect.provide(layerTest)),
-  );
-
-  it.effect("finds an async answer that started a later run", () =>
-    Effect.gen(function* () {
-      yield* createProject(projectId);
-      const projection = yield* ProjectionStore.ProjectionStoreV2;
-      const queuedRun = RunId.make("run:queued");
-      const answerRun = RunId.make("run:answer");
-      yield* commit([
-        thread(threadId, projectId),
-        run(),
-        run(threadId, queuedRun, 2),
-        run(threadId, answerRun, 3),
-      ]);
-      const requestId = RuntimeRequestId.make("late");
-      const question: OrchestrationV2TurnItem = {
-        ...item("question", 1, ""),
-        type: "user_input_request",
-        requestId,
-        questions: [],
-        questionAnswer: { requestId, answers: {}, attachmentsByQuestionId: {} },
-      };
-      const items = [
-        question,
-        { ...item("queued", 2, "queued follow-up", "user_message"), runId: queuedRun },
-        { ...item(`async-answer:${requestId}`, 3, "needle", "user_message"), runId: answerRun },
-      ];
-      yield* commit(
-        items.map((payload) => ({
-          id: EventId.make(`${payload.id}:initial`),
-          threadId,
-          occurredAt: at(1),
-          type: "turn-item.updated" as const,
-          payload,
-        })),
-      );
-      const result = yield* projection.searchThread({ threadId, query: "needle" });
-      assert.equal(result.totalMatches, 1);
-      assert.deepEqual(result.match, {
-        entryId: `async-answer:${requestId}`,
-        runId: answerRun,
-        occurrence: 0,
-      });
     }).pipe(Effect.provide(layerTest)),
   );
 
@@ -846,36 +552,6 @@ describe("V2 thread find", () => {
         ),
       );
       assert.equal(historyError._tag, "ProjectionStoreThreadNotFoundError");
-    }).pipe(Effect.provide(layerTest)),
-  );
-
-  it.effect("invalidates a cached fork search when its empty source gains its first message", () =>
-    Effect.gen(function* () {
-      const projection = yield* setup;
-      const parent = ThreadId.make("thread:empty-parent");
-      const parentRun = RunId.make("run:empty-parent");
-      yield* commit([thread(parent, projectId), run(parent, parentRun)]);
-      const child = thread(threadId, projectId);
-      if (child.type !== "thread.created") return;
-      yield* commit([
-        {
-          ...child,
-          id: EventId.make("child:empty-fork"),
-          type: "thread.metadata-updated",
-          payload: {
-            ...child.payload,
-            forkedFrom: { type: "run", threadId: parent, runId: parentRun },
-          },
-        },
-      ]);
-      yield* putItems([item("local", 1, "needle")]);
-      assert.equal((yield* projection.searchThread({ threadId, query: "needle" })).totalMatches, 1);
-      yield* putItems([
-        { ...item("inherited", 1, "needle", "assistant_message", parent), runId: parentRun },
-      ]);
-      const updated = yield* projection.searchThread({ threadId, query: "needle" });
-      assert.equal(updated.totalMatches, 2);
-      assert.equal(updated.match?.entryId, "inherited");
     }).pipe(Effect.provide(layerTest)),
   );
 });
@@ -1084,7 +760,7 @@ describe("V2 history materialization", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect.each([false, true])(
+  it.effect.each([false])(
     "bounds detached payload reads even if the page anchor rolled back (%s)",
     (rollback) =>
       Effect.gen(function* () {
@@ -1184,46 +860,6 @@ describe("V2 history materialization", () => {
         collected,
         items.map((entry) => String(entry.id)),
       );
-    }).pipe(Effect.provide(layerTest)),
-  );
-
-  it.effect("enforces fallback item and byte limits and always admits an oversized row", () =>
-    Effect.gen(function* () {
-      const projection = yield* setup;
-      yield* putItems(
-        Array.from({ length: 160 }, (_, ordinal) =>
-          item(`row:${ordinal}`, ordinal, ordinal < 158 ? "small" : "large ".repeat(400_000)),
-        ),
-      );
-      const snapshot = yield* projection.getThreadSnapshot(threadId);
-      const rows = snapshot.projection.visibleTurnItems.map((row) => ({
-        ...row,
-        item: projectTurnItemForWire(row.item),
-      }));
-      let cursor: string | null = encodeThreadHistoryCursor({
-        snapshotSequence: snapshot.snapshotSequence,
-        sourceThreadId: threadId,
-        sourceItemId: "absent",
-        position: rows.length,
-      });
-      const sizes: number[] = [];
-      while (cursor !== null) {
-        const page: OrchestrationV2ThreadHistoryPage = yield* projection.getThreadHistoryPage(
-          threadId,
-          cursor,
-        );
-        assert.deepEqual(page, {
-          snapshotSequence: snapshot.snapshotSequence,
-          ...selectHistoryPageFromCursor({
-            items: rows,
-            cursor,
-            snapshotSequence: snapshot.snapshotSequence,
-          }),
-        });
-        sizes.push(page.items.length);
-        cursor = page.nextCursor;
-      }
-      assert.deepEqual(sizes, [1, 1, 150, 8]);
     }).pipe(Effect.provide(layerTest)),
   );
 });

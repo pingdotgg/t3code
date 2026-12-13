@@ -1,8 +1,8 @@
 import { useAndroidFloatingTabs } from "../settings/appearance/AppearancePreferencesProvider";
-import { use, useRef, useState } from "react";
+import { type ReactNode, use, useRef, useState } from "react";
 import { useKeyboardState } from "react-native-keyboard-controller";
 import { Platform, View } from "react-native";
-import { useGT } from "gt-react-native";
+import { part, plural, useGT } from "gt-react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Toast } from "../../components/ui/Toast";
 import {
@@ -33,6 +33,8 @@ export function ThreadUndoNotice(props: {
   readonly visible: boolean;
   readonly onOpenThread: OpenThread;
   readonly onClearanceChange: (clearance: number) => void;
+  /** Shown in place of the load pill and undo toast while selecting threads. */
+  readonly selectionBar?: ReactNode;
 }) {
   const gt = useGT();
   const floatingTabsEnabled = useAndroidFloatingTabs();
@@ -64,6 +66,7 @@ export function ThreadUndoNotice(props: {
   const pillHeight = useRef<number | null>(null);
   if (instance.notice !== notice) setInstance({ notice, key: instance.key + 1 });
   if (!props.visible) return null;
+  const hasSelectionBar = props.selectionBar !== undefined && props.selectionBar !== null;
   const foldedResting =
     rootMetrics?.hasHinge &&
     rootMetrics.horizontalSizeClass === "compact" &&
@@ -93,22 +96,64 @@ export function ThreadUndoNotice(props: {
       : floatingTabsEnabled && keyboardHeight === 0
         ? Math.max(insets.bottom + 12, workspace?.bottomClearance ?? 0)
         : Math.max(insets.bottom, fabTop ?? 0) + 12;
-  const reportClearance = () =>
-    props.onClearanceChange(pillHeight.current === null ? 0 : bottom + pillHeight.current + 8);
+  const reportClearance = (measuredHeight?: number) => {
+    const height = measuredHeight ?? pillHeight.current;
+    props.onClearanceChange(height === null ? 0 : bottom + height + 8);
+  };
+  const noticeCount = notice?.count ?? 1;
+  const undoMessage =
+    notice === null
+      ? ""
+      : noticeCount > 1
+        ? notice.action === "Settled"
+          ? gt`${plural(
+              { count: noticeCount },
+              {
+                one: part`Settled ${{ count: noticeCount }} thread`,
+                other: part`Settled ${{ count: noticeCount }} threads`,
+              },
+            )}`
+          : notice.action === "Snoozed"
+            ? gt`${plural(
+                { count: noticeCount },
+                {
+                  one: part`Snoozed ${{ count: noticeCount }} thread`,
+                  other: part`Snoozed ${{ count: noticeCount }} threads`,
+                },
+              )}`
+            : gt`${plural(
+                { count: noticeCount },
+                {
+                  one: part`Unpinned ${{ count: noticeCount }} thread`,
+                  other: part`Unpinned ${{ count: noticeCount }} threads`,
+                },
+              )}`
+        : notice.action === "Settled"
+          ? gt`Settled thread`
+          : notice.action === "Snoozed"
+            ? gt`Snoozed thread`
+            : gt`Unpinned thread`;
   return (
     <View
-      key={instance.key}
+      key={hasSelectionBar ? "selection-bar" : instance.key}
       collapsable={false}
       className="absolute z-[100]"
       style={{ bottom, ...horizontalInsets }}
       pointerEvents="box-none"
       // Also fires when the slot moves, such as above the keyboard, so the clearance follows it.
       onLayout={(event) => {
-        if (event.nativeEvent.layout.height === 0) pillHeight.current = null;
+        const height = event.nativeEvent.layout.height;
+        if (hasSelectionBar) {
+          reportClearance(height > 0 ? height : undefined);
+          return;
+        }
+        if (height === 0) pillHeight.current = null;
         reportClearance();
       }}
     >
-      {notice === null ? (
+      {hasSelectionBar ? (
+        props.selectionBar
+      ) : notice === null ? (
         <HostPressurePill
           onOpenThread={props.onOpenThread}
           onCollapsedHeightChange={(height) => {
@@ -118,13 +163,7 @@ export function ThreadUndoNotice(props: {
         />
       ) : (
         <Toast
-          message={
-            notice.action === "Settled"
-              ? gt`Settled thread`
-              : notice.action === "Snoozed"
-                ? gt`Snoozed thread`
-                : gt`Unpinned thread`
-          }
+          message={undoMessage}
           action={{
             label: gt`Undo`,
             onPress: () => {

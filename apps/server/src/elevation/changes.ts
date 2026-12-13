@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Stats worktree files and lays out a scratch index and object directory.
+// oxlint-disable effecttsgo/node-builtin-import -- Stats worktree files and lays out a scratch index and object directory.
 /**
  * The "Uncommitted changes" pointer on a sudo request; clients open the diff through
  * `review.getDiffPreview`. The cwd comes from whatever ran sudo, so git here must never start a

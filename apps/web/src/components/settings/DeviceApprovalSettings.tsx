@@ -45,7 +45,7 @@ import {
 import { useId, useState, type FormEvent } from "react";
 
 import { useEnvironments } from "../../state/environments";
-import { elevation } from "../../state/elevation";
+import { useElevationAtoms } from "../../state/elevation";
 import { useElevationApprover } from "../../state/elevationApprover";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -100,6 +100,7 @@ function EnvironmentDeviceApproval(props: {
   readonly machine: string;
   readonly words: ElevationPasswordWords;
 }) {
+  const elevation = useElevationAtoms();
   const status = useEnvironmentQuery(
     elevation.status({ environmentId: props.environmentId, input: {} }),
   );
@@ -337,6 +338,7 @@ function DeviceRow(props: {
   readonly revocable: boolean;
   readonly words: ElevationPasswordWords;
 }) {
+  const elevation = useElevationAtoms();
   const { device } = props;
   const revoke = useAtomCommand(elevation.revoke, "revoke device approval key");
   const canRevoke = useAtomValue(elevation.revoke.permissionAtom(props.environmentId));
@@ -401,6 +403,7 @@ function SyncedPasskeysRow(props: {
   readonly viaAgent: boolean;
   readonly onAgent: (allow: boolean) => void;
 }) {
+  const elevation = useElevationAtoms();
   const setPolicy = useAtomCommand(elevation.setPolicy, "change the synced passkey setting");
   const canSetPolicy = useAtomValue(elevation.setPolicy.permissionAtom(props.environmentId));
   const [confirming, setConfirming] = useState(false);
@@ -454,6 +457,7 @@ function TurnOffRow(props: {
   readonly phoneFirst: boolean;
   readonly passwordRequired: boolean;
 }) {
+  const elevation = useElevationAtoms();
   const uninstall = useAtomCommand(elevation.uninstall, "turn off device approval");
   const canUninstall = useAtomValue(elevation.uninstall.permissionAtom(props.environmentId));
   const [confirming, setConfirming] = useState(false);

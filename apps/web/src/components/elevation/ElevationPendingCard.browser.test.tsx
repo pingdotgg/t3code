@@ -4,48 +4,16 @@ import {
   ElevationKeyId,
   ElevationRequestId,
   EnvironmentId,
-  type ElevationRespondInput,
 } from "@t3tools/contracts";
-import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
-import { describe, expect, it, vi } from "vite-plus/test";
+import * as Effect from "effect/Effect";
+import { describe, expect, it } from "vite-plus/test";
 import { commands, userEvent } from "vite-plus/test/browser";
-
-import type { ElevationApprover } from "../../state/elevationApprover";
-
-const testState = vi.hoisted(() => ({
-  respond: vi.fn(),
-  approver: null as ElevationApprover | null,
-}));
-
-vi.mock(import("../../state/elevation"), async () => {
-  const { Atom } = await import("effect/reactivity");
-  const allowed = Atom.make(true);
-  return { elevation: { respond: { permissionAtom: () => allowed } } } as never;
-});
-vi.mock(import("../../state/use-atom-command"), async (original) => ({
-  ...(await original()),
-  useAtomCommand: (() => testState.respond) as never,
-}));
-vi.mock(import("../../state/environments"), async (original) => ({
-  ...(await original()),
-  useEnvironment: (() => ({ label: "oracle" })) as never,
-}));
-// A Mac approver stands in where a browser can't reach the state under test.
-vi.mock(import("../../state/elevationApprover"), async (original) => {
-  const actual = await original();
-  return {
-    ...actual,
-    useElevationApprover: (environmentId: EnvironmentId) => {
-      const real = actual.useElevationApprover(environmentId);
-      return testState.approver ?? real;
-    },
-  };
-});
 
 import vectorsJson from "../../../../../packages/contracts/test-vectors/device-approval.json" with { type: "json" };
 
-import { render } from "../../../test/render";
+import { fakeElevationAtoms } from "../../../test/fakeElevation";
+import { ElevationAtomsContext } from "../../state/elevation";
+import { render, stubGlobal } from "../../../test/render";
 import { enrollThisBrowser, virtualAuthenticator } from "../../../test/virtualPasskey";
 import { ElevationPendingCard, type ElevationSignable } from "./ElevationPendingCard";
 
@@ -55,43 +23,43 @@ const requestId = ElevationRequestId.make("req-card");
 const bytes = decodeElevationBase64Url(vectorsJson.payloads[0]!.payload)!;
 const PHONE_KEY = ElevationKeyId.make("cGhvbmUta2V5LWlkLTAwMA");
 
+let fake = fakeElevationAtoms();
+
 function setup() {
-  testState.respond.mockReset();
-  testState.respond.mockResolvedValue(AsyncResult.success(undefined));
-  testState.approver = null;
+  fake = fakeElevationAtoms();
 }
 
 function card(
   props: {
+    readonly environmentId?: EnvironmentId;
     readonly signable?: ElevationSignable | null;
     readonly enrollKey?: Uint8Array | null;
     readonly ended?: { kind: "approved"; text: string } | null;
   } = {},
 ) {
   return (
-    <ElevationPendingCard
-      environmentId={environmentId}
-      requestId={requestId}
-      threadId={null}
-      explanation="Restart the deploy service"
-      agent={null}
-      headline="“Restart the deploy service”"
-      enrollKey={props.enrollKey ?? null}
-      command={null}
-      facts={[]}
-      warnings={[]}
-      decodeFailure={null}
-      changes={null}
-      signable={props.signable === undefined ? { bytes, keyIds: [PHONE_KEY] } : props.signable}
-      ended={props.ended ?? null}
-    />
+    <ElevationAtomsContext value={fake.atoms}>
+      <ElevationPendingCard
+        environmentId={props.environmentId ?? environmentId}
+        requestId={requestId}
+        threadId={null}
+        explanation="Restart the deploy service"
+        agent={null}
+        headline="“Restart the deploy service”"
+        enrollKey={props.enrollKey ?? null}
+        command={null}
+        facts={[]}
+        warnings={[]}
+        decodeFailure={null}
+        changes={null}
+        signable={props.signable === undefined ? { bytes, keyIds: [PHONE_KEY] } : props.signable}
+        ended={props.ended ?? null}
+      />
+    </ElevationAtomsContext>
   );
 }
 
-const respondedWith = () =>
-  testState.respond.mock.lastCall?.[0] as
-    | { environmentId: EnvironmentId; input: ElevationRespondInput }
-    | undefined;
+const respondedWith = () => fake.replies.respond.mock.lastCall?.[0];
 
 describe("ElevationPendingCard", () => {
   it("approves with this browser's passkey where the machine accepts its key", async () => {
@@ -133,13 +101,13 @@ describe("ElevationPendingCard", () => {
     );
     await expect.element(screen.getByText("Approved on Galaxy Z Fold")).toBeVisible();
     expect(screen.getByRole("alert").query()).toBeNull();
-    expect(testState.respond).not.toHaveBeenCalled();
+    expect(fake.replies.respond).not.toHaveBeenCalled();
   });
 
   it("shows the card's outcome, not an error, when its approval lost the race", async () => {
     setup();
-    testState.respond.mockResolvedValue(
-      AsyncResult.failure(Cause.fail(new ElevationError({ reason: "already_resolved" }))),
+    fake.replies.respond.mockReturnValue(
+      Effect.fail(new ElevationError({ reason: "already_resolved" })),
     );
     await using screen = await render(card());
     await userEvent.click(screen.getByRole("button", { name: "Deny" }));
@@ -164,17 +132,27 @@ describe("ElevationPendingCard", () => {
   it("goes back to the phone, saying why, when this Mac's key can't sign now", async () => {
     setup();
     const keyId = ElevationKeyId.make("bWFjLWtleS1pZC0wMDAwMA");
-    testState.approver = {
-      kind: "mac",
-      label: "MacBook Pro",
-      computerName: null,
-      keyId,
-      unavailableReason: "Touch ID needs the lid open",
-      sign: vi.fn(),
-      createKey: vi.fn(),
-      forget: vi.fn(),
-    };
-    await using screen = await render(card({ signable: { bytes, keyIds: [keyId] } }));
+    // Its own environment: the desktop's approver remembers each machine's key state.
+    const macEnvironmentId = EnvironmentId.make("env-card-mac");
+    const never = () => new Promise<never>(() => {});
+    using _bridge = stubGlobal("desktopBridge", {
+      deviceApproval: {
+        getState: async () => ({
+          supported: true,
+          keyId,
+          unavailable: "lid_closed",
+          model: "MacBook Pro",
+          computerName: null,
+        }),
+        createKey: never,
+        sign: never,
+        abort: async () => {},
+        forget: async () => {},
+      },
+    });
+    await using screen = await render(
+      card({ environmentId: macEnvironmentId, signable: { bytes, keyIds: [keyId] } }),
+    );
     await expect.element(screen.getByText("Touch ID needs the lid open")).toBeVisible();
     expect(screen.getByRole("button", { name: "Approve" }).query()).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "Deny" }));

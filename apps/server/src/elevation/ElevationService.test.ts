@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Plays the PAM module over a real Unix socket and fakes sudo with scripts.
+// oxlint-disable effecttsgo/node-builtin-import -- Plays the PAM module over a real Unix socket and fakes sudo with scripts.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
