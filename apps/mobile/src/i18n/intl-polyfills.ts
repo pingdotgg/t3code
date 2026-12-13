@@ -9,6 +9,7 @@ import "@formatjs/intl-displaynames/polyfill-force";
 import "@formatjs/intl-displaynames/locale-data/en";
 import "@formatjs/intl-pluralrules/polyfill-force";
 import "@formatjs/intl-pluralrules/locale-data/en";
+import "@formatjs/intl-pluralrules/locale-data/ar";
 import "@formatjs/intl-pluralrules/locale-data/de";
 import "@formatjs/intl-pluralrules/locale-data/es";
 import "@formatjs/intl-pluralrules/locale-data/fr";
