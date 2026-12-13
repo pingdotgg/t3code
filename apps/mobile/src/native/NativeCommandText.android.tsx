@@ -8,13 +8,19 @@ import type { HighlightedLines } from "../lib/highlights";
 
 function commandText(lines: HighlightedLines) {
   let text = "";
+  const palette = new Map<string, ReturnType<typeof processColor>>();
   const colors: number[] = [];
   for (const [i, line] of lines.entries()) {
     if (i > 0) text += "\n";
     for (const token of line) {
       const start = text.length;
       text += token.content;
-      const color = token.color && processColor(token.color);
+      if (!token.color) continue;
+      let color = palette.get(token.color);
+      if (color === undefined) {
+        color = processColor(token.color);
+        palette.set(token.color, color);
+      }
       if (typeof color === "number") colors.push(start, text.length, color);
     }
   }

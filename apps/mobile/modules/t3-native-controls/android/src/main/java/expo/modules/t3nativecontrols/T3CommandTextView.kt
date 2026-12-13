@@ -65,11 +65,13 @@ private class CommandSpannable(
 
   override fun toString() = base.toString()
 
+  // Copying a selection should leave the syntax spans behind.
   override fun subSequence(
     startIndex: Int,
     endIndex: Int
   ) = toString().substring(startIndex, endIndex)
 
+  // GetChars lets Android copy a line in bulk during layout.
   override fun getChars(start: Int, end: Int, dest: CharArray, destoff: Int) {
     base.toString().toCharArray(dest, destoff, start, end)
   }
@@ -183,6 +185,7 @@ class T3CommandTextView(context: Context, appContext: AppContext) : ExpoView(con
     val height = measuredHeight
     val heightDp = height.toDouble() / resources.displayMetrics.density
     if (measuredWidth > 0 && heightDp != reportedHeightDp) {
+      // Expo can drop a size update flushed before Fabric attaches the state wrapper.
       if (stateWrapper != null) reportedHeightDp = heightDp
       shadowNodeProxy.setStyleSize(null, heightDp)
     }
