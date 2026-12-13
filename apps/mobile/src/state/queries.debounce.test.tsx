@@ -4,6 +4,7 @@ import {
   ProjectId,
   ThreadId,
   type OrchestrationSearchThreadsResult,
+  type ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import { RegistryContext } from "@effect/atom-react";
 import { nextShownOrder, type ShownOrder } from "@t3tools/client-runtime/state/thread-search";
@@ -101,6 +102,7 @@ const pullRequestListData = {
 
 import {
   useComposerPathSearch,
+  useComposerPullRequestSearch,
   usePaginatedBranches,
   useThreadSearch,
   type ComposerPathSearchTarget,
@@ -377,4 +379,49 @@ it("keeps ordering unlocked through the final environment response and resets af
   expect(latestSearch!.isSettled).toBe(false);
   act(() => vi.advanceTimersByTime(250));
   expect(latestSearch!.isSettled).toBe(true);
+});
+
+it("offers the thread's linked pull requests for # without listing every repository's", () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  vi.useFakeTimers();
+  mocks.pullRequestList.mockClear();
+  const link: ThreadPullRequestLink = {
+    host: "github.com",
+    repository: "owner/repo",
+    number: 2909,
+    url: "https://github.com/owner/repo/pull/2909",
+    source: "agent",
+    linkedAt: "2026-07-01T00:00:00.000Z",
+    snapshot: {
+      state: "open",
+      title: "Linked change",
+      headBranch: "feature",
+      baseBranch: "main",
+      isDraft: false,
+      updatedAt: "2026-07-01T00:00:00.000Z",
+      syncedAt: "2026-07-01T00:00:00.000Z",
+    },
+    stack: null,
+  };
+  const root = createRoot(document.createElement("div"));
+  let latest: ReturnType<typeof useComposerPullRequestSearch> | null = null;
+  function Probe() {
+    latest = useComposerPullRequestSearch({
+      environmentId: EnvironmentId.make("test-environment"),
+      projectId: ProjectId.make("project-1"),
+      repository: "owner/repo",
+      threadPullRequests: [link],
+      query: "",
+    });
+    return null;
+  }
+  act(() => root.render(<Probe />));
+  act(() => vi.advanceTimersByTime(180));
+  act(() => root.render(<Probe />));
+
+  expect(mocks.pullRequestList).not.toHaveBeenCalled();
+  expect(latest!.entries.map((entry) => entry.number)).toEqual([2909]);
+
+  act(() => root.unmount());
+  vi.useRealTimers();
 });
