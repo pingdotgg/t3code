@@ -6,6 +6,7 @@ import type {
   WorktreeSetupStageStatus,
 } from "@t3tools/contracts";
 import {
+  pendingWorktreeSetupStage,
   WORKTREE_SETUP_DETAIL_MAX_LENGTH,
   WORKTREE_SETUP_ERROR_MAX_LENGTH,
   WORKTREE_SETUP_STAGE_ORDER,
@@ -38,6 +39,7 @@ export class WorktreeSetupTracker extends Context.Service<
       readonly branch: string | null;
       readonly baseRef: string | null;
       readonly stages: ReadonlyArray<WorktreeSetupStageId>;
+      readonly projectCheckStartedAt?: string;
       readonly fiber: Fiber.Fiber<unknown, unknown> | null;
     }) => Effect.Effect<void>;
     readonly update: (
@@ -104,18 +106,6 @@ interface TrackedSetup {
   readonly fiber: Fiber.Fiber<unknown, unknown> | null;
 }
 
-function emptyStage(id: WorktreeSetupStageId): WorktreeSetupStage {
-  return {
-    id,
-    status: "pending",
-    startedAt: null,
-    endedAt: null,
-    percent: null,
-    detail: null,
-    tail: [],
-  };
-}
-
 export const make = Effect.gen(function* () {
   const setups = yield* Ref.make(new Map<ThreadId, TrackedSetup>());
   const workspaceHolds = new Map<
@@ -174,17 +164,27 @@ export const make = Effect.gen(function* () {
     function* (input) {
       yield* clearRetention(input.threadId);
       const startedAt = yield* nowIso;
-      const ordered = WORKTREE_SETUP_STAGE_ORDER.filter((id) => input.stages.includes(id));
+      const stages = WORKTREE_SETUP_STAGE_ORDER.filter((id) => input.stages.includes(id)).map(
+        pendingWorktreeSetupStage,
+      );
+      if (input.projectCheckStartedAt) {
+        stages.unshift({
+          ...pendingWorktreeSetupStage("check-project"),
+          status: "done",
+          startedAt: input.projectCheckStartedAt,
+          endedAt: startedAt,
+        });
+      }
       const snapshot: WorktreeSetupSnapshot = {
         threadId: input.threadId,
         phase: "running",
-        startedAt,
+        startedAt: input.projectCheckStartedAt ?? startedAt,
         endedAt: null,
         branch: input.branch,
         baseRef: input.baseRef,
         worktreePath: null,
         setupScript: null,
-        stages: ordered.map(emptyStage),
+        stages,
         error: null,
         sequence: (lastSequenceByThread.get(input.threadId) ?? -1) + 1,
         attemptId: SecureRandom.uuidV4Unsafe(),

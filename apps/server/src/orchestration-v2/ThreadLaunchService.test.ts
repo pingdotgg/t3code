@@ -3117,6 +3117,32 @@ it.effect("runs a person's worktree request in a plain folder with nothing to ch
         yield* launches.resolveClientWorkspaceStrategy({ projectId, workspaceStrategy: worktree }),
         { type: "root" },
       );
+      const withoutBase = { type: "worktree" } as const;
+      assert.deepEqual(
+        yield* launches.resolveClientWorkspaceStrategy({
+          projectId,
+          workspaceStrategy: withoutBase,
+        }),
+        { type: "root" },
+      );
+      const missingBase = yield* launches
+        .resolveClientWorkspaceStrategy({
+          projectId: otherProjectId,
+          workspaceStrategy: withoutBase,
+        })
+        .pipe(Effect.flip);
+      assert.instanceOf(missingBase, ThreadLaunch.ThreadLaunchBaseRefRequiredError);
+      assert.deepEqual(
+        yield* launches.resolveClientWorkspaceStrategy({
+          projectId,
+          workspaceStrategy: {
+            ...withoutBase,
+            plainProjectBaseRef: "release",
+            repositories: [{ path: "/repo/api" }],
+          },
+        }),
+        { type: "worktree", baseRef: "release", repositories: [{ path: "/repo/api" }] },
+      );
       // A repository keeps its worktree, and naming repositories still goes through the checks.
       assert.deepEqual(
         yield* launches.resolveClientWorkspaceStrategy({
