@@ -674,12 +674,23 @@ const htmlFullscreenState = (window: Electron.BrowserWindow) => {
 
 export const setVimKeysActive = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.SET_VIM_KEYS_ACTIVE_CHANNEL,
-  payload: Schema.Array(Schema.String),
+  payload: Schema.Struct({
+    keys: Schema.Array(Schema.String),
+    threadPopoutName: Schema.optionalKey(Schema.String),
+  }),
   result: Schema.Void,
-  handler: (keys, event) =>
-    Effect.sync(() => {
-      if (event !== undefined) setWindowVimClaimedKeys(event.sender.id, keys);
-    }),
+  handler: Effect.fn("desktop.ipc.window.setVimKeysActive")(function* (
+    { keys, threadPopoutName },
+    event,
+  ) {
+    if (!event) return;
+    if (threadPopoutName === undefined) {
+      setWindowVimClaimedKeys(event.sender.id, keys);
+      return;
+    }
+    const popout = yield* (yield* DesktopWindow.DesktopWindow).threadPopout(threadPopoutName);
+    if (Option.isSome(popout)) setWindowVimClaimedKeys(popout.value.webContents.id, keys);
+  }),
 });
 
 // The main window keeps HTML fullscreen inside itself so preview guests stay in their webview,

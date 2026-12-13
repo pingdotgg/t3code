@@ -10,8 +10,6 @@ export interface VimBuffer {
   readonly editable: boolean;
   /** The element that receives keys and focus. */
   readonly input: HTMLElement;
-  /** The element that scrolls the text. */
-  readonly scroller: HTMLElement;
   setSelection(anchor: number, head: number): void;
   replace(from: number, to: number, text: string): void;
   /** Breaks the line at the cursor the way Enter would, keeping list and code structure. */
@@ -26,10 +24,8 @@ export interface VimBuffer {
   setSearchHighlight(query: RegExp | null): void;
   /** Shows the engine's prompt or message, or clears it with null. */
   showPanel(panel: HTMLElement | null): void;
-  /** Optional operation batching hooks so bulk commands (e.g. `:%s`) commit in one transaction. */
-  beginOperation?(): void;
-  flush?(): void;
-  endOperation?(failed?: boolean): void;
+  /** Commit a bulk command such as `:%s` in one transaction, or discard it on failure. */
+  flush(failed?: boolean): void;
 }
 
 export type VimMode = "insert" | "normal" | "visual" | "visual line" | "visual block" | "replace";
