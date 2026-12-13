@@ -611,11 +611,13 @@ export const make = Effect.gen(function* () {
                 { closeOnInterrupt: true },
               )
               .pipe(
-                Effect.flatMap((snapshot) =>
-                  terminalManager.getShell({ threadId: input.threadId, terminalId }).pipe(
-                    Effect.catchTags({ TerminalNotRunningError: () => Effect.succeed(null) }),
-                    Effect.map((shell) => ({ shell, pid: snapshot.pid })),
-                  ),
+                Effect.zipWith(
+                  terminalManager
+                    .getShell({ threadId: input.threadId, terminalId })
+                    .pipe(
+                      Effect.catchTags({ TerminalNotRunningError: () => Effect.succeed(null) }),
+                    ),
+                  (snapshot, shell) => ({ shell, pid: snapshot.pid }),
                 ),
                 Effect.onError(() =>
                   cleanupListeners.pipe(

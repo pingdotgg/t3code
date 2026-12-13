@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off - Node's cp supports copying release artifacts with relative links unmodified.
+// oxlint-disable effecttsgo/node-builtin-import -- Node's cp supports copying release artifacts with relative links unmodified.
 
 import * as NodeFSP from "node:fs/promises";
 import * as NodeModule from "node:module";

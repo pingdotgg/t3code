@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off - IPC and timer callbacks implement the spawner boundary, as in the native spawner.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- IPC and timer callbacks implement the spawner boundary, as in the native spawner.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeEvents from "node:events";
 import type * as NodeNet from "node:net";

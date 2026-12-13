@@ -25,6 +25,13 @@ const make = Effect.gen(function* () {
     input: PullRequestSendReviewLinkInput,
   ) {
     const detail = yield* pullRequests.detail({ ...input, allowStale: false }).pipe(
+      Effect.tapError((cause) =>
+        Effect.logWarning("Could not read pull request before sending DaXiang review link", {
+          repository: input.repository,
+          number: input.number,
+          errorTag: cause._tag,
+        }),
+      ),
       Effect.mapError(
         () =>
           new DaxiangSendError({

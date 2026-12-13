@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off - fs.watch has no Effect wrapper; this service owns and closes the handles.
-// @effect-diagnostics globalTimers:off globalDate:off - debounce timers and user-facing timestamps run outside the Effect clock.
+// oxlint-disable effecttsgo/node-builtin-import -- fs.watch has no Effect wrapper; this service owns and closes the handles.
+// oxlint-disable effecttsgo/global-timers, effecttsgo/global-date -- debounce timers and user-facing timestamps run outside the Effect clock.
 import type {
   ZenCookieAutoSyncMapping,
   ZenCookieAutoSyncNowResult,

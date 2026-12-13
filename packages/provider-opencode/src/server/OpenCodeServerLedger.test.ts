@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- spawns a real shell process group and reads its stdout lines with readline
 import * as NodeChildProcess from "node:child_process";
 import * as NodeReadline from "node:readline";
 

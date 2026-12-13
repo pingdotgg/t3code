@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - compressed single-file release fixtures.
 import * as NodeZlib from "node:zlib";
 import {
   DEFAULT_SERVER_SETTINGS,

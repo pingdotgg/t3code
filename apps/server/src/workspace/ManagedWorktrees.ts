@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- NodeFSP.rmdir refuses non-empty directories and makeTreeWritable takes NodeFS.promises
 import * as NodeFSP from "node:fs/promises";
 import {
   CommandId,

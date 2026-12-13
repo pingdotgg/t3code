@@ -1,4 +1,3 @@
-// @effect-diagnostics globalTimers:off -- frame throttling is a browser timer, not Effect work.
 import type { BrowserApi } from "../shared/browserApi.ts";
 import type { BridgeFrame, ViewerStateMessage } from "../shared/protocol.ts";
 import { jpegSize } from "../shared/image.ts";

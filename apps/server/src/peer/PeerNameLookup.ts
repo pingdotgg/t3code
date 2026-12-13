@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- the lookup worker process is an external runtime boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- the lookup worker process is an external runtime boundary.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeDns from "node:dns";
 import type * as NodeNet from "node:net";

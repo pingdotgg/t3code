@@ -12,9 +12,7 @@
       "import": "./src/TestSourceControlHost.ts"
     }
   },
-  "scripts": {
-    "typecheck": "effect-tsgo tsrs --noEmit"
-  },
+  "scripts": {},
   "dependencies": {
     "@effect/platform-node": "catalog:",
     "@t3tools/contracts": "workspace:*",

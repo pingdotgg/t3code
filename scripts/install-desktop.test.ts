@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Exercises the shell installer with isolated platform command fixtures.
+// oxlint-disable effecttsgo/node-builtin-import -- Exercises the shell installer with isolated platform command fixtures.
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";

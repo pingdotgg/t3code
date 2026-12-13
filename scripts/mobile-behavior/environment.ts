@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off - the eval owns a server subprocess and a scratch workspace.
+// oxlint-disable effecttsgo/node-builtin-import -- the eval owns a server subprocess and a scratch workspace.
 /**
  * An isolated T3 server for one device run. Its only provider is `evalbot`, an Fx instance
  * backed by `fake-fx.ts`, so every reply is scripted. State lives under the run's `--out`.

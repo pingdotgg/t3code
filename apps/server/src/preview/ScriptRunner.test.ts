@@ -1,4 +1,4 @@
-// @effect-diagnostics globalTimers:off - real abort latency and event-loop liveness are what these tests prove.
+// oxlint-disable effecttsgo/global-timers -- real abort latency and event-loop liveness are what these tests prove.
 import { describe, expect, it } from "vite-plus/test";
 
 import {

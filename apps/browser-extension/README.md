@@ -39,7 +39,7 @@ in-flight ones. The domain denylist adds sites the agent may never open.
 ## Development
 
 ```sh
-vp run typecheck
+vp run check apps/browser-extension
 vp run test
 vp run build
 vp run package:xpi

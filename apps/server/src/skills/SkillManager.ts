@@ -557,104 +557,100 @@ const make = Effect.gen(function* () {
       const staging = path.join(root, "staging", yield* random.uuidV4().pipe(Effect.orDie));
       const stagedDir = path.join(staging, "package");
       return yield* Effect.gen(function* () {
-        const nextPkg = yield* Effect.gen(function* () {
-          // Copy first so symlinks and runtime caches never leak into the edited package.
-          yield* packages.inspect(activeReal, stagedDir);
-          const stagedRoot = yield* fs.realPath(stagedDir);
-          const targetPath = path.join(stagedRoot, ...targetFile.split("/"));
-          const invalid = (diagnostics: string) =>
-            new SkillManagerError({ operation: "edit", reason: "invalid-package", diagnostics });
-          if (input.delete === true) {
-            const info = yield* fs.lstat(targetPath).pipe(Effect.option);
-            if (info._tag === "None")
-              return yield* new SkillManagerError({ operation: "edit", reason: "not-found" });
-            if (info.value.type !== "File")
-              return yield* invalid(`${targetFile} is not a regular file.`);
-            const real = yield* fs.realPath(targetPath);
-            if (!inside(stagedRoot, real))
-              return yield* invalid(`${targetFile} escapes the package.`);
-            yield* fs.remove(targetPath);
-            let parent = path.dirname(targetPath);
-            while (parent !== stagedRoot && inside(stagedRoot, parent)) {
-              if ((yield* fs.readDirectory(parent)).length > 0) break;
-              yield* fs.remove(parent, { recursive: true, force: true });
-              parent = path.dirname(parent);
-            }
-          } else if (input.content !== undefined) {
-            const segments = targetFile.split("/");
-            let ancestor = stagedRoot;
-            for (const segment of segments.slice(0, -1)) {
-              ancestor = path.join(ancestor, segment);
-              const info = yield* fs.lstat(ancestor).pipe(Effect.option);
-              if (info._tag === "Some" && info.value.type !== "Directory")
-                return yield* invalid(
-                  `Cannot create ${targetFile} because ${path.relative(stagedRoot, ancestor)} is not a directory.`,
-                );
-            }
-            const existing = yield* fs.lstat(targetPath).pipe(Effect.option);
-            if (existing._tag === "Some" && existing.value.type !== "File")
-              return yield* invalid(`${targetFile} is not a regular file.`);
-            const parent = path.dirname(targetPath);
-            yield* fs.makeDirectory(parent, { recursive: true });
-            const realParent = yield* fs.realPath(parent);
-            if (!inside(stagedRoot, realParent))
-              return yield* invalid(`${targetFile} escapes the package.`);
-            yield* fs.writeFileString(targetPath, input.content);
-            if (existing._tag === "Some") yield* fs.chmod(targetPath, existing.value.mode & 0o777);
-          } else {
-            const info = yield* fs.lstat(targetPath).pipe(Effect.option);
-            if (info._tag === "None")
-              return yield* new SkillManagerError({ operation: "edit", reason: "not-found" });
-            if (info.value.type !== "File")
-              return yield* invalid(`${targetFile} is not a regular file.`);
-            const real = yield* fs.realPath(targetPath);
-            if (!inside(stagedRoot, real))
-              return yield* invalid(`${targetFile} escapes the package.`);
-            const contents = yield* fs.readFile(targetPath);
-            if (contents.includes(0) || contents.length > SkillPackages.MAX_SKILL_TEXT_FILE_BYTES)
-              return yield* invalid(
-                `Skill text files are limited to ${SkillPackages.MAX_SKILL_TEXT_FILE_BYTES} bytes and cannot contain NUL bytes.`,
-              );
-            const decodedText = yield* Effect.try({
-              try: () => new TextDecoder("utf-8", { fatal: true }).decode(contents),
-              catch: () =>
-                new SkillManagerError({
-                  operation: "edit",
-                  reason: "invalid-package",
-                  diagnostics: "Skill text files must be valid UTF-8.",
-                }),
-            });
-            // `String.replace` would expand `$&`/`$1` in the replacement; split/join is literal.
-            const parts = decodedText.split(input.oldText!);
-            const matches = parts.length - 1;
-            if (matches === 0)
-              return yield* new SkillManagerError({
-                operation: "edit",
-                reason: "conflict",
-                diagnostics: `\`oldText\` was not found in ${targetFile}.`,
-              });
-            if (matches > 1 && input.replaceAll !== true)
-              return yield* new SkillManagerError({
-                operation: "edit",
-                reason: "conflict",
-                diagnostics: `\`oldText\` occurs ${matches} times in ${targetFile}; pass \`replaceAll: true\` to replace every occurrence.`,
-              });
-            const nextText = parts.join(input.newText!);
-            if (new TextEncoder().encode(nextText).length > SkillPackages.MAX_SKILL_TEXT_FILE_BYTES)
-              return yield* invalid(
-                `Skill text files are limited to ${SkillPackages.MAX_SKILL_TEXT_FILE_BYTES} bytes.`,
-              );
-            yield* fs.writeFileString(targetPath, nextText);
-            yield* fs.chmod(targetPath, info.value.mode & 0o777);
-          }
-          const result = yield* packages.inspect(stagedDir);
-          if (result.name !== skill.name)
-            return yield* invalid(
-              `Editing ${targetFile} changed the skill name from ${skill.name} to ${result.name}; keep the SKILL.md name unchanged.`,
-            );
-          return result;
-        });
+        // Copy first so symlinks and runtime caches never leak into the edited package.
+        yield* packages.inspect(activeReal, stagedDir);
         const stagedRoot = yield* fs.realPath(stagedDir);
+        const targetPath = path.join(stagedRoot, ...targetFile.split("/"));
+        const invalid = (diagnostics: string) =>
+          new SkillManagerError({ operation: "edit", reason: "invalid-package", diagnostics });
+        if (input.delete === true) {
+          const info = yield* fs.lstat(targetPath).pipe(Effect.option);
+          if (info._tag === "None")
+            return yield* new SkillManagerError({ operation: "edit", reason: "not-found" });
+          if (info.value.type !== "File")
+            return yield* invalid(`${targetFile} is not a regular file.`);
+          const real = yield* fs.realPath(targetPath);
+          if (!inside(stagedRoot, real))
+            return yield* invalid(`${targetFile} escapes the package.`);
+          yield* fs.remove(targetPath);
+          let parent = path.dirname(targetPath);
+          while (parent !== stagedRoot && inside(stagedRoot, parent)) {
+            if ((yield* fs.readDirectory(parent)).length > 0) break;
+            yield* fs.remove(parent, { recursive: true, force: true });
+            parent = path.dirname(parent);
+          }
+        } else if (input.content !== undefined) {
+          const segments = targetFile.split("/");
+          let ancestor = stagedRoot;
+          for (const segment of segments.slice(0, -1)) {
+            ancestor = path.join(ancestor, segment);
+            const info = yield* fs.lstat(ancestor).pipe(Effect.option);
+            if (info._tag === "Some" && info.value.type !== "Directory")
+              return yield* invalid(
+                `Cannot create ${targetFile} because ${path.relative(stagedRoot, ancestor)} is not a directory.`,
+              );
+          }
+          const existing = yield* fs.lstat(targetPath).pipe(Effect.option);
+          if (existing._tag === "Some" && existing.value.type !== "File")
+            return yield* invalid(`${targetFile} is not a regular file.`);
+          const parent = path.dirname(targetPath);
+          yield* fs.makeDirectory(parent, { recursive: true });
+          const realParent = yield* fs.realPath(parent);
+          if (!inside(stagedRoot, realParent))
+            return yield* invalid(`${targetFile} escapes the package.`);
+          yield* fs.writeFileString(targetPath, input.content);
+          if (existing._tag === "Some") yield* fs.chmod(targetPath, existing.value.mode & 0o777);
+        } else {
+          const info = yield* fs.lstat(targetPath).pipe(Effect.option);
+          if (info._tag === "None")
+            return yield* new SkillManagerError({ operation: "edit", reason: "not-found" });
+          if (info.value.type !== "File")
+            return yield* invalid(`${targetFile} is not a regular file.`);
+          const real = yield* fs.realPath(targetPath);
+          if (!inside(stagedRoot, real))
+            return yield* invalid(`${targetFile} escapes the package.`);
+          const contents = yield* fs.readFile(targetPath);
+          if (contents.includes(0) || contents.length > SkillPackages.MAX_SKILL_TEXT_FILE_BYTES)
+            return yield* invalid(
+              `Skill text files are limited to ${SkillPackages.MAX_SKILL_TEXT_FILE_BYTES} bytes and cannot contain NUL bytes.`,
+            );
+          const decodedText = yield* Effect.try({
+            try: () => new TextDecoder("utf-8", { fatal: true }).decode(contents),
+            catch: () =>
+              new SkillManagerError({
+                operation: "edit",
+                reason: "invalid-package",
+                diagnostics: "Skill text files must be valid UTF-8.",
+              }),
+          });
+          // `String.replace` would expand `$&`/`$1` in the replacement; split/join is literal.
+          const parts = decodedText.split(input.oldText!);
+          const matches = parts.length - 1;
+          if (matches === 0)
+            return yield* new SkillManagerError({
+              operation: "edit",
+              reason: "conflict",
+              diagnostics: `\`oldText\` was not found in ${targetFile}.`,
+            });
+          if (matches > 1 && input.replaceAll !== true)
+            return yield* new SkillManagerError({
+              operation: "edit",
+              reason: "conflict",
+              diagnostics: `\`oldText\` occurs ${matches} times in ${targetFile}; pass \`replaceAll: true\` to replace every occurrence.`,
+            });
+          const nextText = parts.join(input.newText!);
+          if (new TextEncoder().encode(nextText).length > SkillPackages.MAX_SKILL_TEXT_FILE_BYTES)
+            return yield* invalid(
+              `Skill text files are limited to ${SkillPackages.MAX_SKILL_TEXT_FILE_BYTES} bytes.`,
+            );
+          yield* fs.writeFileString(targetPath, nextText);
+          yield* fs.chmod(targetPath, info.value.mode & 0o777);
+        }
+        const nextPkg = yield* packages.inspect(stagedDir);
+        if (nextPkg.name !== skill.name)
+          return yield* invalid(
+            `Editing ${targetFile} changed the skill name from ${skill.name} to ${nextPkg.name}; keep the SKILL.md name unchanged.`,
+          );
         let updatedSkill = skill;
         if (currentPkg.digest !== skill.activeDigest) {
           const preservedBaseline = baselinePath(skill.id, currentPkg.digest);

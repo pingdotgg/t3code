@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - Writes Firefox-shaped SQLite fixtures with the same native bindings Firefox uses.
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";

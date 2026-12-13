@@ -7,7 +7,6 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "package:xpi": "node scripts/package-xpi.mjs",
-    "typecheck": "effect-tsgo tsrs --noEmit",
     "test": "vp test run --config ../../vite.config.ts --dir ."
   },
   "devDependencies": {

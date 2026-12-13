@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Nanosecond ctimes are required to validate cached Git stat data.
+// oxlint-disable effecttsgo/node-builtin-import -- Nanosecond ctimes are required to validate cached Git stat data.
 import type * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as Effect from "effect/Effect";
@@ -69,29 +69,32 @@ export function makeCheckpointIndexCache() {
       timestamp: number,
       options?: { readonly ignoreFileMode?: boolean },
     ) =>
-      Effect.tryPromise({
-        try: async (signal) => {
-          const parsed = parseIndex(await NodeFSP.readFile(target), { allowVersion4: true });
-          if (!parsed) return null;
-          const stats = [];
-          for (let start = 0; start < parsed.entries.length; start += 32) {
-            if (signal.aborted) return null;
-            stats.push(
-              ...(await Promise.all(
-                parsed.entries
-                  .slice(start, start + 32)
-                  .map((entry) =>
-                    NodeFSP.lstat(`${root}/${entry.path}`, { bigint: true }).then(
-                      indexEntryStat,
-                      () => undefined,
-                    ),
-                  ),
-              )),
-            );
-          }
-          return invalidateChangedIndexStats(parsed, stats, timestamp, options);
-        },
-        catch: (cause) => new CheckpointIndexCacheError({ operation: "prepare", cause }),
+      Effect.gen(function* () {
+        const raw = yield* Effect.tryPromise({
+          try: () => NodeFSP.readFile(target),
+          catch: (cause) => new CheckpointIndexCacheError({ operation: "prepare", cause }),
+        });
+        const parsed = yield* Effect.try({
+          try: () => parseIndex(raw, { allowVersion4: true }),
+          catch: (cause) => new CheckpointIndexCacheError({ operation: "prepare", cause }),
+        });
+        if (!parsed) return null;
+        const stats = yield* Effect.forEach(
+          parsed.entries,
+          (entry) =>
+            Effect.tryPromise({
+              try: () => NodeFSP.lstat(`${root}/${entry.path}`, { bigint: true }),
+              catch: (cause) => new CheckpointIndexCacheError({ operation: "prepare", cause }),
+            }).pipe(
+              Effect.map(indexEntryStat),
+              Effect.orElseSucceed(() => undefined),
+            ),
+          { concurrency: 32 },
+        );
+        return yield* Effect.try({
+          try: () => invalidateChangedIndexStats(parsed, stats, timestamp, options),
+          catch: (cause) => new CheckpointIndexCacheError({ operation: "prepare", cause }),
+        });
       }).pipe(
         Effect.flatMap((bytes) =>
           bytes === null

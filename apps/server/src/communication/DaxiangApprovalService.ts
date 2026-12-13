@@ -704,9 +704,7 @@ const make = Effect.gen(function* () {
           const done = yield* Deferred.make<void>();
           const tab = yield* browser.openPrivateTab("https://x.sankuai.com/", sessionId).pipe(
             Scope.provide(child),
-            Effect.onExit((exit) =>
-              Exit.isFailure(exit) ? Scope.close(child, exit) : Effect.void,
-            ),
+            Effect.onError((cause) => Scope.close(child, Exit.failCause(cause))),
             Effect.tapError((error) =>
               Effect.logWarning("Could not start the DaXiang login browser", {
                 cause: error.cause,

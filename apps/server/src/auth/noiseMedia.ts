@@ -18,9 +18,9 @@ import {
   HttpServerResponse,
 } from "effect/http";
 import type * as Socket from "effect/socket/Socket";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Feed encrypted HTTP/1.1 traffic to the same Node parser as a network connection.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Feed encrypted HTTP/1.1 traffic to the same Node parser as a network connection.
 import * as NodeHttp from "node:http";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- The Node parser requires a duplex byte stream.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- The Node parser requires a duplex byte stream.
 import * as NodeStream from "node:stream";
 import { EnvironmentAuth, type AuthenticatedSession } from "./EnvironmentAuth.ts";
 import type { AuthSessionId } from "@t3tools/contracts";
@@ -166,7 +166,7 @@ export const serveNoiseMedia = Effect.fn("connectNoise.serveMedia")(
         if (session.kind !== "guest") return HttpServerResponse.empty({ status: 403 });
         registerNoiseGuest(source, session);
       } else registerNoiseHttpSession(source, session);
-      // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- HttpRouter combines distinct route errors, mapped to their HTTP response below.
+      // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- HttpRouter combines distinct route errors, mapped to their HTTP response below.
       return yield* router.asHttpEffect().pipe(
         Effect.provideService(HttpServerRequest.HttpServerRequest, inner),
         Effect.provideService(NoiseGuestCall, guest !== null),

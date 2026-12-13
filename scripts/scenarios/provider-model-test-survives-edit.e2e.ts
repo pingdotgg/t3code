@@ -1,5 +1,5 @@
 /// <reference lib="dom" />
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- HTTP fixture deliberately holds responses open until cancellation.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- HTTP fixture deliberately holds responses open until cancellation.
 import * as NodeHttp from "node:http";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";

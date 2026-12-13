@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- This adapter test binds a real local socket and verifies its cleanup.
+// oxlint-disable effecttsgo/node-builtin-import -- This adapter test binds a real local socket and verifies its cleanup.
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeEvents from "node:events";
 import * as NodeFSP from "node:fs/promises";

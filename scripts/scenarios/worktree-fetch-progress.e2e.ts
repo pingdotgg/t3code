@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off - the HTTP fixture holds Git fetch until the browser observes its progress.
-// @effect-diagnostics globalFetch:off cryptoRandomUUID:off - browser.evaluate runs in the browser without Effect services.
+// oxlint-disable effecttsgo/node-builtin-import -- the HTTP fixture holds Git fetch until the browser observes its progress.
+// oxlint-disable effecttsgo/global-fetch, effecttsgo/crypto-random-uuid -- browser.evaluate runs in the browser without Effect services.
 import * as NodeHttp from "node:http";
 import { expect } from "e2e";
 

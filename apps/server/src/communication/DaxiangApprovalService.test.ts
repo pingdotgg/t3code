@@ -183,7 +183,7 @@ it.effect.each([
             }),
         }),
         Effect.provideService(ProcessRunner.ProcessRunner, {
-          run: ({ args = [] }) =>
+          run: ({ args }) =>
             Effect.succeed({
               stdout: args.at(-1) === "--version" ? "v22.0.0" : JSON.stringify({ uid: "owner" }),
               stderr: "",
@@ -379,7 +379,7 @@ it.effect.each(["unsupported launcher", "broken patched copy"])(
             launchEditor: () => Effect.die("Unexpected editor launch"),
           }),
           Effect.provideService(ProcessRunner.ProcessRunner, {
-            run: ({ args = [] }) => {
+            run: ({ args }) => {
               const version = args.at(-1) === "--version";
               const patched = version && args.length > 1 && args[0] !== entry;
               const result = Effect.succeed({
@@ -546,7 +546,7 @@ it.effect.each([
           NODE_OPTIONS: "--no-warnings",
         }),
         Effect.provideService(ProcessRunner.ProcessRunner, {
-          run: ({ args = [], env }) =>
+          run: ({ args, env }) =>
             Effect.sync(() => {
               const port = args.at(-1);
               if (args.includes("login") && port !== undefined) ports.push(port);

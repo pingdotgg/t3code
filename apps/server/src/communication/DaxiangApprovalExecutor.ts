@@ -90,6 +90,11 @@ const encodePrCommitState = Schema.encodeEffect(Schema.fromJsonString(PrCommitSt
 
 const decodeJson = <A, I>(schema: Schema.Codec<A, I, never, never>, input: string) =>
   Schema.decodeEffect(Schema.fromJsonString(schema))(input).pipe(
+    Effect.tapError((cause) =>
+      Effect.logWarning("DaXiang approval CLI returned unreadable JSON", {
+        error: errorMessage(cause),
+      }),
+    ),
     Effect.mapError(
       () =>
         new DaxiangApprovalError({
@@ -180,6 +185,12 @@ const make = Effect.gen(function* () {
       outputMode: "truncate" as const,
     };
     const invocation = yield* resolveMCodeCommand(input).pipe(
+      Effect.tapError((cause) =>
+        Effect.logWarning("Could not resolve DaXiang approval CLI command", {
+          command,
+          error: errorMessage(cause),
+        }),
+      ),
       Effect.mapError(
         () =>
           new DaxiangApprovalError({
@@ -284,137 +295,142 @@ const make = Effect.gen(function* () {
     target: Extract<ParsedApprovalTarget, { readonly kind: "pr" }>,
     behavior: ApprovalMonitorBehavior,
   ): Effect.fn.Return<ApprovalExecutionResult, DaxiangApprovalError> {
-    const result = yield* Effect.gen(function* () {
-      const auth = yield* run("code-cli", ["auth", "status"]);
-      const viewer = /Logged in to \S+ as ([^\s(]+)/u.exec(auth)?.[1];
-      if (!viewer) {
-        return yield* new DaxiangApprovalError({
-          reason: "process_failed",
-          detail: "Meituan Code is not authenticated. Run code-cli auth login.",
-        });
-      }
-      const pr = yield* readPullRequest(target);
-      const headCommit = pr.fromRef.commitId?.trim();
-      const key = `${target.key}@${headCommit || "unknown"}`;
-      const cacheKey = `${viewer.toLowerCase()}:${key}`;
-      prResultKeys.set(target, key);
-      if (!headCommit) {
-        return {
-          key,
-          outcome: "skipped" as const,
-          detail: "The pull request head commit is missing; approval was not attempted.",
-        };
-      }
-      if (pr.state !== "OPEN") {
-        return {
-          key,
-          outcome: "skipped" as const,
-          detail:
-            pr.state === "DRAFT"
-              ? "Draft pull requests require manual review."
-              : "The pull request is no longer open.",
-        };
-      }
-      if (pr.author.mis.toLowerCase() === viewer.toLowerCase()) {
-        return {
-          key,
-          outcome: "skipped" as const,
-          detail: "Meituan Code does not allow authors to approve their own pull requests.",
-        };
-      }
-      if (unknownPrCommits.has(cacheKey)) {
-        return {
-          key,
-          outcome: "deliveryUnknown" as const,
-          detail:
-            "A previous approval attempt has an unknown outcome; it is not retried automatically.",
-        };
-      }
-      const mutation = { kind: "pr" as const, key: cacheKey };
-      const currentReviewer = pr.reviewers.find(
-        (reviewer) => reviewer.mis.toLowerCase() === viewer.toLowerCase(),
-      );
-      if (approvedPrCommits.has(cacheKey) && currentReviewer?.approved === true) {
-        return { key, outcome: "skipped" as const, detail: "Already approved at this commit." };
-      }
-      if (approvedPrCommits.delete(cacheKey)) yield* persistPrCommits();
-      if (!pr.reviewers.some((reviewer) => reviewer.mis.toLowerCase() === viewer.toLowerCase())) {
-        yield* run(
-          "code-cli",
-          [
-            "pr",
-            "-R",
-            target.repository,
-            "add-reviewer",
-            String(target.number),
-            "--reviewer",
-            viewer,
-          ],
-          mutation,
-        );
-        unknownPrCommits.delete(cacheKey);
-        yield* persistPrCommits();
-      }
-      const alreadyCommented = commentedPrCommits.has(cacheKey);
-      const comment = behavior.pullRequestComment.trim() || "LGTM";
-      if (!alreadyCommented) {
-        yield* run(
-          "code-cli",
-          ["pr", "-R", target.repository, "comment", String(target.number), "--body", comment],
-          mutation,
-        );
-        boundedAdd(commentedPrCommits, cacheKey, 2000);
-        unknownPrCommits.delete(cacheKey);
-        yield* persistPrCommits();
-      }
-      const latest = yield* readPullRequest(target);
-      if (latest.fromRef.commitId?.trim() !== headCommit || latest.state !== "OPEN") {
-        return {
-          key,
-          outcome: "skipped" as const,
-          detail: "The pull request head changed during approval; the new commit was not approved.",
-        };
-      }
-      yield* run(
-        "code-cli",
-        ["pr", "-R", target.repository, "review", String(target.number), "--approve"],
-        mutation,
-      );
-      const approved = yield* readPullRequest(target).pipe(
-        Effect.mapError(
-          () =>
-            new DaxiangApprovalError({
-              reason: "unknown",
-              detail: `Approval was attempted at ${headCommit}, but the confirmation read failed.`,
-            }),
-        ),
-      );
-      if (approved.fromRef.commitId?.trim() !== headCommit) {
-        return yield* new DaxiangApprovalError({
-          reason: "unknown",
-          detail:
-            "Approval was attempted at the previous head, but the current head changed. Review it manually; no withdrawal was attempted.",
-        });
-      }
-      const confirmedReviewer = approved.reviewers.find(
-        (reviewer) => reviewer.mis.toLowerCase() === viewer.toLowerCase(),
-      );
-      if (confirmedReviewer?.approved !== true) {
-        return yield* new DaxiangApprovalError({
-          reason: "unknown",
-          detail: "The approval was not confirmed for the current viewer at the expected head.",
-        });
-      }
-      boundedAdd(approvedPrCommits, cacheKey, 2000);
-      unknownPrCommits.delete(cacheKey);
-      yield* persistPrCommits();
+    const auth = yield* run("code-cli", ["auth", "status"]);
+    const viewer = /Logged in to \S+ as ([^\s(]+)/u.exec(auth)?.[1];
+    if (!viewer) {
+      return yield* new DaxiangApprovalError({
+        reason: "process_failed",
+        detail: "Meituan Code is not authenticated. Run code-cli auth login.",
+      });
+    }
+    const pr = yield* readPullRequest(target);
+    const headCommit = pr.fromRef.commitId?.trim();
+    const key = `${target.key}@${headCommit || "unknown"}`;
+    const cacheKey = `${viewer.toLowerCase()}:${key}`;
+    prResultKeys.set(target, key);
+    if (!headCommit) {
       return {
         key,
-        outcome: "approved" as const,
-        detail: `Approved after ${alreadyCommented ? "reusing" : "posting"} the "${comment}" comment.`,
+        outcome: "skipped" as const,
+        detail: "The pull request head commit is missing; approval was not attempted.",
       };
-    });
-    return result;
+    }
+    if (pr.state !== "OPEN") {
+      return {
+        key,
+        outcome: "skipped" as const,
+        detail:
+          pr.state === "DRAFT"
+            ? "Draft pull requests require manual review."
+            : "The pull request is no longer open.",
+      };
+    }
+    if (pr.author.mis.toLowerCase() === viewer.toLowerCase()) {
+      return {
+        key,
+        outcome: "skipped" as const,
+        detail: "Meituan Code does not allow authors to approve their own pull requests.",
+      };
+    }
+    if (unknownPrCommits.has(cacheKey)) {
+      return {
+        key,
+        outcome: "deliveryUnknown" as const,
+        detail:
+          "A previous approval attempt has an unknown outcome; it is not retried automatically.",
+      };
+    }
+    const mutation = { kind: "pr" as const, key: cacheKey };
+    const currentReviewer = pr.reviewers.find(
+      (reviewer) => reviewer.mis.toLowerCase() === viewer.toLowerCase(),
+    );
+    if (approvedPrCommits.has(cacheKey) && currentReviewer?.approved === true) {
+      return { key, outcome: "skipped" as const, detail: "Already approved at this commit." };
+    }
+    if (approvedPrCommits.delete(cacheKey)) yield* persistPrCommits();
+    if (!pr.reviewers.some((reviewer) => reviewer.mis.toLowerCase() === viewer.toLowerCase())) {
+      yield* run(
+        "code-cli",
+        [
+          "pr",
+          "-R",
+          target.repository,
+          "add-reviewer",
+          String(target.number),
+          "--reviewer",
+          viewer,
+        ],
+        mutation,
+      );
+      unknownPrCommits.delete(cacheKey);
+      yield* persistPrCommits();
+    }
+    const alreadyCommented = commentedPrCommits.has(cacheKey);
+    const comment = behavior.pullRequestComment.trim() || "LGTM";
+    if (!alreadyCommented) {
+      yield* run(
+        "code-cli",
+        ["pr", "-R", target.repository, "comment", String(target.number), "--body", comment],
+        mutation,
+      );
+      boundedAdd(commentedPrCommits, cacheKey, 2000);
+      unknownPrCommits.delete(cacheKey);
+      yield* persistPrCommits();
+    }
+    const latest = yield* readPullRequest(target);
+    if (latest.fromRef.commitId?.trim() !== headCommit || latest.state !== "OPEN") {
+      return {
+        key,
+        outcome: "skipped" as const,
+        detail: "The pull request head changed during approval; the new commit was not approved.",
+      };
+    }
+    yield* run(
+      "code-cli",
+      ["pr", "-R", target.repository, "review", String(target.number), "--approve"],
+      mutation,
+    );
+    const approved = yield* readPullRequest(target).pipe(
+      Effect.tapError((cause) =>
+        Effect.logWarning("DaXiang approval confirmation read failed", {
+          repository: target.repository,
+          number: target.number,
+          headCommit,
+          error: errorMessage(cause),
+        }),
+      ),
+      Effect.mapError(
+        () =>
+          new DaxiangApprovalError({
+            reason: "unknown",
+            detail: `Approval was attempted at ${headCommit}, but the confirmation read failed.`,
+          }),
+      ),
+    );
+    if (approved.fromRef.commitId?.trim() !== headCommit) {
+      return yield* new DaxiangApprovalError({
+        reason: "unknown",
+        detail:
+          "Approval was attempted at the previous head, but the current head changed. Review it manually; no withdrawal was attempted.",
+      });
+    }
+    const confirmedReviewer = approved.reviewers.find(
+      (reviewer) => reviewer.mis.toLowerCase() === viewer.toLowerCase(),
+    );
+    if (confirmedReviewer?.approved !== true) {
+      return yield* new DaxiangApprovalError({
+        reason: "unknown",
+        detail: "The approval was not confirmed for the current viewer at the expected head.",
+      });
+    }
+    boundedAdd(approvedPrCommits, cacheKey, 2000);
+    unknownPrCommits.delete(cacheKey);
+    yield* persistPrCommits();
+    return {
+      key,
+      outcome: "approved" as const,
+      detail: `Approved after ${alreadyCommented ? "reusing" : "posting"} the "${comment}" comment.`,
+    };
   });
 
   const executeMcmPlan = Effect.fn("DaxiangApprovalExecutor.executeMcmPlan")(function* (

@@ -75,53 +75,58 @@ function toRelease(spec: string, json: string) {
 export const make = Effect.fn("NpmRelease.make")(function* () {
   const runner = yield* ProcessRunner.ProcessRunner;
   const http = yield* HttpClient.HttpClient;
+  const lookupGitHub = Effect.fn("NpmRelease.lookupGitHub")(function* (spec: string) {
+    for (let page = 1; page <= 10; page++) {
+      const releases = yield* http.get(cliReleaseIndexPageUrl(page)).pipe(
+        Effect.flatMap((response) =>
+          spec === "latest" && (response.status === 403 || response.status === 429)
+            ? Effect.succeed(null)
+            : HttpClientResponse.filterStatusOk(response).pipe(
+                Effect.flatMap((response) => response.text),
+                Effect.flatMap(decodeReleases),
+              ),
+        ),
+        Effect.timeout(Duration.seconds(15)),
+      );
+      if (releases === null) {
+        // The public latest-release redirect does not consume GitHub's REST API quota.
+        const latest = yield* http
+          .head(`${CLI_RELEASES_PAGE_URL}/latest`)
+          .pipe(
+            Effect.flatMap(HttpClientResponse.filterStatusOk),
+            Effect.timeout(Duration.seconds(15)),
+          );
+        const prefix = `${CLI_RELEASES_PAGE_URL}/tag/v`;
+        const version = latest.url.startsWith(prefix) ? latest.url.slice(prefix.length) : "";
+        if (!/^\d+\.\d+\.\d+$/.test(version)) {
+          return yield* new ServerNpmReleaseError({ reason: "Invalid latest release URL." });
+        }
+        return { version };
+      }
+      const version =
+        spec === "latest" || spec === "nightly"
+          ? newestCliReleaseVersion(releases, spec === "latest" ? "stable" : "nightly")
+          : releases
+              .find((release) => !release.draft && release.tag_name === `v${spec}`)
+              ?.tag_name.slice(1);
+      if (version !== undefined) return { version };
+      if (releases.length === 0) break;
+    }
+    return null;
+  });
   const githubCache = yield* Cache.make({
     capacity: 32,
     timeToLive: Duration.hours(1),
-    lookup: Effect.fn("NpmRelease.lookupGitHub")(
-      function* (spec: string) {
-        for (let page = 1; page <= 10; page++) {
-          const releases = yield* http.get(cliReleaseIndexPageUrl(page)).pipe(
-            Effect.flatMap((response) =>
-              spec === "latest" && (response.status === 403 || response.status === 429)
-                ? Effect.succeed(null)
-                : HttpClientResponse.filterStatusOk(response).pipe(
-                    Effect.flatMap((response) => response.text),
-                    Effect.flatMap(decodeReleases),
-                  ),
-            ),
-            Effect.timeout(Duration.seconds(15)),
-          );
-          if (releases === null) {
-            // The public latest-release redirect does not consume GitHub's REST API quota.
-            const latest = yield* http
-              .head(`${CLI_RELEASES_PAGE_URL}/latest`)
-              .pipe(
-                Effect.flatMap(HttpClientResponse.filterStatusOk),
-                Effect.timeout(Duration.seconds(15)),
-              );
-            const prefix = `${CLI_RELEASES_PAGE_URL}/tag/v`;
-            const version = latest.url.startsWith(prefix) ? latest.url.slice(prefix.length) : "";
-            if (!/^\d+\.\d+\.\d+$/.test(version)) {
-              return yield* new ServerNpmReleaseError({ reason: "Invalid latest release URL." });
-            }
-            return { version };
-          }
-          const version =
-            spec === "latest" || spec === "nightly"
-              ? newestCliReleaseVersion(releases, spec === "latest" ? "stable" : "nightly")
-              : releases
-                  .find((release) => !release.draft && release.tag_name === `v${spec}`)
-                  ?.tag_name.slice(1);
-          if (version !== undefined) return { version };
-          if (releases.length === 0) break;
-        }
-        return null;
-      },
-      Effect.mapError(
-        () => new ServerNpmReleaseError({ reason: "Could not read this fork's GitHub releases." }),
+    lookup: (spec: string) =>
+      lookupGitHub(spec).pipe(
+        Effect.tapError((error) =>
+          Effect.logInfo("GitHub release lookup failed", { tag: error._tag }),
+        ),
+        Effect.mapError(
+          () =>
+            new ServerNpmReleaseError({ reason: "Could not read this fork's GitHub releases." }),
+        ),
       ),
-    ),
   });
   const lookupPublic = Effect.fn("NpmRelease.lookupPublic")(function* (spec: string) {
     const unreachable = new ServerNpmReleaseError({
@@ -192,6 +197,7 @@ export const make = Effect.fn("NpmRelease.make")(function* () {
     get: Effect.fn("NpmRelease.get")(function* (input) {
       const { spec, source } = yield* decodeInput(input).pipe(
         Effect.mapError(
+          // oxlint-disable-next-line t3code/require-error-cause -- RPC wire error with no cause field; the reason already names the invalid input
           () => new ServerNpmReleaseError({ reason: "Invalid release version or track." }),
         ),
       );

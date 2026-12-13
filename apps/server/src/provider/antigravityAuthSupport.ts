@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off - rmdir must refuse non-empty paths.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- rmdir must refuse non-empty paths.
 import * as NodeFSP from "node:fs/promises";
 
 import type { AntigravityAuthMethod, ProviderInstanceId } from "@t3tools/contracts";

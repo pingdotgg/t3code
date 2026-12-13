@@ -1,4 +1,3 @@
-// @effect-diagnostics extendsNativeError:off -- policy failures are translated into bridge responses, not Effect failures.
 /**
  * The extension is the last authority before a page is touched. It refuses privileged schemes,
  * the user's password managers, containers the user has not checked, and everything at once

@@ -2054,9 +2054,10 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           ) {
             return yield* new CheckpointCaptureIndex.StaleCaptureIndex();
           }
-          yield* fileSystem
-            .utimes(tempIndexPath, timestamp, timestamp)
-            .pipe(Effect.mapError(() => new CheckpointCaptureIndex.StaleCaptureIndex()));
+          yield* fileSystem.utimes(tempIndexPath, timestamp, timestamp).pipe(
+            // oxlint-disable-next-line t3code/require-error-cause -- StaleCaptureIndex is an internal retry sentinel with no cause field; utimes failure signals index capture must rebuild
+            Effect.mapError(() => new CheckpointCaptureIndex.StaleCaptureIndex()),
+          );
         }
         const splitIndexValue = CheckpointCaptureIndex.lastConfigValue(
           config.stdout,
@@ -3428,34 +3429,35 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       attributes: routineSpan,
     })(function* (input) {
       const operation = "GitVcsDriver.checkpoints.listAuthoredPaths";
-      const { turnStart, to, capturedAt, startHead, endHead } =
-        input.range === undefined
-          ? yield* Effect.gen(function* () {
-              const turnStart = yield* resolveTurnStart(input, { routine: true });
-              const heads = yield* execute({
-                operation,
-                cwd: input.cwd,
-                args: [
-                  "log",
-                  "--no-walk=unsorted",
-                  "--format=%ct %P",
-                  `${turnStart}^{commit}`,
-                  `${input.toCheckpointRef}^{commit}`,
-                ],
-                routine: true,
-              });
-              const [fromLine = "", toLine = ""] = heads.stdout.trimEnd().split("\n");
-              const [capturedAt = "", startHead = ""] = fromLine.split(" ");
-              const [, endHead = ""] = toLine.split(" ");
-              return { turnStart, to: input.toCheckpointRef, capturedAt, startHead, endHead };
-            })
-          : {
-              turnStart: input.range.from,
-              to: input.range.to,
-              capturedAt: input.range.fromCapturedAt,
-              startHead: input.range.startHead,
-              endHead: input.range.endHead,
-            };
+      let range;
+      if (input.range === undefined) {
+        const turnStart = yield* resolveTurnStart(input, { routine: true });
+        const heads = yield* execute({
+          operation,
+          cwd: input.cwd,
+          args: [
+            "log",
+            "--no-walk=unsorted",
+            "--format=%ct %P",
+            `${turnStart}^{commit}`,
+            `${input.toCheckpointRef}^{commit}`,
+          ],
+          routine: true,
+        });
+        const [fromLine = "", toLine = ""] = heads.stdout.trimEnd().split("\n");
+        const [capturedAt = "", startHead = ""] = fromLine.split(" ");
+        const [, endHead = ""] = toLine.split(" ");
+        range = { turnStart, to: input.toCheckpointRef, capturedAt, startHead, endHead };
+      } else {
+        range = {
+          turnStart: input.range.from,
+          to: input.range.to,
+          capturedAt: input.range.fromCapturedAt,
+          startHead: input.range.startHead,
+          endHead: input.range.endHead,
+        };
+      }
+      const { turnStart, to, capturedAt, startHead, endHead } = range;
       if (startHead === "" || endHead === "" || startHead === endHead) {
         return null;
       }

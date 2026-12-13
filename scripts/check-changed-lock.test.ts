@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - live subprocess tests inspect the real sidecar file on disk.
+// oxlint-disable effecttsgo/node-builtin-import -- live subprocess tests inspect the real sidecar file on disk.
 import * as NodeFS from "node:fs";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";

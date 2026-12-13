@@ -104,6 +104,7 @@ export function Calendar({
   };
   const mergedClassNames: typeof defaultClassNames = Object.keys(defaultClassNames).reduce(
     (acc, key) => {
+      // oxlint-disable-next-line typescript/no-unsafe-enum-assignment -- key comes from defaultClassNames, whose keys are react-day-picker's class-name enum values as strings
       const userClass = classNames?.[key as keyof typeof classNames];
       const baseClass = defaultClassNames[key as keyof typeof defaultClassNames];
 

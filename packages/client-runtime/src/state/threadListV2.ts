@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off -- list rows read the wall clock for labels and snooze menus.
+// oxlint-disable effecttsgo/global-date -- list rows read the wall clock for labels and snooze menus.
 import {
   threadGroupRows,
   groupRowsEqual,

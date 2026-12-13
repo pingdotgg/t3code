@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- SQLite provides a cross-process lock released by the OS on exit; child_process/fs handle POSIX descendant group cleanup.
+// oxlint-disable effecttsgo/node-builtin-import -- SQLite provides a cross-process lock released by the OS on exit; child_process/fs handle POSIX descendant group cleanup.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";

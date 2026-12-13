@@ -8601,113 +8601,101 @@ describe("Bot delivery blockers and zero-form Todos", () => {
           ),
         );
 
-      yield* Effect.gen(function* () {
-        const created = yield* call({ action: "create", title: "Write docs" });
-        assert.notEqual(created.result.isError, true, created.text);
-        const createdItem = (JSON.parse(created.text) as { item: WorkItem }).item;
-        assert.equal(createdItem.projectId, botProjectId);
+      const created = yield* call({ action: "create", title: "Write docs" });
+      assert.notEqual(created.result.isError, true, created.text);
+      const createdItem = (JSON.parse(created.text) as { item: WorkItem }).item;
+      assert.equal(createdItem.projectId, botProjectId);
 
-        const listed = yield* call({ action: "list" });
-        assert.equal(
-          (JSON.parse(listed.text) as { items: ReadonlyArray<WorkItem> }).items.length,
-          1,
-        );
+      const listed = yield* call({ action: "list" });
+      assert.equal((JSON.parse(listed.text) as { items: ReadonlyArray<WorkItem> }).items.length, 1);
 
-        const started = yield* call({
-          action: "start",
-          id: createdItem.id,
-          projectId: codeProjectId,
-          prompt: "Implement it",
-        });
-        assert.notEqual(started.result.isError, true, started.text);
-        const startedPayload = JSON.parse(started.text) as {
-          item: WorkItem;
-          threadId: string;
-          link: string;
-        };
-        assert.equal(startedPayload.threadId, launchedThreadId);
-        assert.equal(startedPayload.item.projectId, codeProjectId);
-        assert.equal(startedPayload.item.status, "in_progress");
-        assert.match(startedPayload.link, /t3-thread:\/\//u);
-
-        const refused = yield* call({
-          action: "start",
-          id: createdItem.id,
-          projectId: botProjectId,
-        });
-        assert.equal(refused.result.isError, true);
-        assert.match(refused.text, /coordination project/u);
-
-        const archived = yield* call({ action: "archive", id: createdItem.id });
-        assert.notEqual(archived.result.isError, true, archived.text);
-        assert.equal((JSON.parse(archived.text) as { item: WorkItem }).item.archived, true);
-        const empty = yield* call({ action: "list" });
-        assert.equal(
-          (JSON.parse(empty.text) as { items: ReadonlyArray<WorkItem> }).items.length,
-          0,
-        );
-
-        const unarchived = yield* call({ action: "unarchive", id: createdItem.id });
-        assert.equal((JSON.parse(unarchived.text) as { item: WorkItem }).item.archived, false);
-
-        // A normal coding thread may not use the Bot's tools. When the Bot thread is known,
-        // EnabledWhen hides the tools even from a direct tools/call.
-        const codingScope: McpInvocationScope = {
-          ...scope,
-          requestNamespace: "bot-todo-coding",
-          thread: {
-            threadId: codingThreadId,
-            providerSessionId: "sess:coding",
-            providerInstanceId: CODEX_INSTANCE_ID,
-          },
-        };
-        for (const denied of [
-          yield* denial("t3_bot_todo", { action: "list" }, codingScope),
-          yield* denial("t3_bot_todo", { action: "create", title: "Sneak" }, codingScope),
-          yield* denial("t3_bot_todo", { action: "start", id: createdItem.id }, codingScope),
-          yield* denial(
-            "t3_bot_propose_issue",
-            { projectId: codeProjectId, title: "Sneak" },
-            codingScope,
-          ),
-        ]) {
-          assert.isTrue(denied.denied, denied.text);
-        }
-
-        // Without a Bot thread id the tool is offered, so the handler itself must refuse it.
-        // This is the guard the list branch used to miss.
-        const noBotScope: McpInvocationScope = {
-          ...codingScope,
-          requestNamespace: "bot-todo-no-bot",
-          botThreadId: undefined,
-        };
-        for (const denied of [
-          yield* denial("t3_bot_todo", { action: "list" }, noBotScope),
-          yield* denial("t3_bot_todo", { action: "create", title: "Sneak" }, noBotScope),
-          yield* denial("t3_bot_todo", { action: "start", id: createdItem.id }, noBotScope),
-          yield* denial(
-            "t3_bot_propose_issue",
-            { projectId: codeProjectId, title: "Sneak" },
-            noBotScope,
-          ),
-        ]) {
-          assert.isTrue(denied.denied, denied.text);
-          assert.match(denied.text, /Only the Bot or its supervision lanes/u);
-        }
-
-        // With the Bot off, the tools are refused too.
-        const offScope: McpInvocationScope = { ...scope, botThreadId: null };
-        for (const denied of [
-          yield* denial("t3_bot_todo", { action: "list" }, offScope),
-          yield* denial(
-            "t3_bot_propose_issue",
-            { projectId: botProjectId, title: "Off" },
-            offScope,
-          ),
-        ]) {
-          assert.isTrue(denied.denied, denied.text);
-        }
+      const started = yield* call({
+        action: "start",
+        id: createdItem.id,
+        projectId: codeProjectId,
+        prompt: "Implement it",
       });
+      assert.notEqual(started.result.isError, true, started.text);
+      const startedPayload = JSON.parse(started.text) as {
+        item: WorkItem;
+        threadId: string;
+        link: string;
+      };
+      assert.equal(startedPayload.threadId, launchedThreadId);
+      assert.equal(startedPayload.item.projectId, codeProjectId);
+      assert.equal(startedPayload.item.status, "in_progress");
+      assert.match(startedPayload.link, /t3-thread:\/\//u);
+
+      const refused = yield* call({
+        action: "start",
+        id: createdItem.id,
+        projectId: botProjectId,
+      });
+      assert.equal(refused.result.isError, true);
+      assert.match(refused.text, /coordination project/u);
+
+      const archived = yield* call({ action: "archive", id: createdItem.id });
+      assert.notEqual(archived.result.isError, true, archived.text);
+      assert.equal((JSON.parse(archived.text) as { item: WorkItem }).item.archived, true);
+      const empty = yield* call({ action: "list" });
+      assert.equal((JSON.parse(empty.text) as { items: ReadonlyArray<WorkItem> }).items.length, 0);
+
+      const unarchived = yield* call({ action: "unarchive", id: createdItem.id });
+      assert.equal((JSON.parse(unarchived.text) as { item: WorkItem }).item.archived, false);
+
+      // A normal coding thread may not use the Bot's tools. When the Bot thread is known,
+      // EnabledWhen hides the tools even from a direct tools/call.
+      const codingScope: McpInvocationScope = {
+        ...scope,
+        requestNamespace: "bot-todo-coding",
+        thread: {
+          threadId: codingThreadId,
+          providerSessionId: "sess:coding",
+          providerInstanceId: CODEX_INSTANCE_ID,
+        },
+      };
+      for (const denied of [
+        yield* denial("t3_bot_todo", { action: "list" }, codingScope),
+        yield* denial("t3_bot_todo", { action: "create", title: "Sneak" }, codingScope),
+        yield* denial("t3_bot_todo", { action: "start", id: createdItem.id }, codingScope),
+        yield* denial(
+          "t3_bot_propose_issue",
+          { projectId: codeProjectId, title: "Sneak" },
+          codingScope,
+        ),
+      ]) {
+        assert.isTrue(denied.denied, denied.text);
+      }
+
+      // Without a Bot thread id the tool is offered, so the handler itself must refuse it.
+      // This is the guard the list branch used to miss.
+      const noBotScope: McpInvocationScope = {
+        ...codingScope,
+        requestNamespace: "bot-todo-no-bot",
+        botThreadId: undefined,
+      };
+      for (const denied of [
+        yield* denial("t3_bot_todo", { action: "list" }, noBotScope),
+        yield* denial("t3_bot_todo", { action: "create", title: "Sneak" }, noBotScope),
+        yield* denial("t3_bot_todo", { action: "start", id: createdItem.id }, noBotScope),
+        yield* denial(
+          "t3_bot_propose_issue",
+          { projectId: codeProjectId, title: "Sneak" },
+          noBotScope,
+        ),
+      ]) {
+        assert.isTrue(denied.denied, denied.text);
+        assert.match(denied.text, /Only the Bot or its supervision lanes/u);
+      }
+
+      // With the Bot off, the tools are refused too.
+      const offScope: McpInvocationScope = { ...scope, botThreadId: null };
+      for (const denied of [
+        yield* denial("t3_bot_todo", { action: "list" }, offScope),
+        yield* denial("t3_bot_propose_issue", { projectId: botProjectId, title: "Off" }, offScope),
+      ]) {
+        assert.isTrue(denied.denied, denied.text);
+      }
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 

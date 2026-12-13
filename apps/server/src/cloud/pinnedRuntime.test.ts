@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - node:path.posix stands in for a host in one test.
+// oxlint-disable effecttsgo/node-builtin-import -- node:path.posix stands in for a host in one test.
 import * as NodePath from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";

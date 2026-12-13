@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - reads the user guide to check its anchors.
 import * as NodeNet from "node:net";
 
 import { EnvironmentId } from "@t3tools/contracts";

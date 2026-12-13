@@ -32,6 +32,7 @@ class CloudSandboxError extends Schema.TaggedError<
   { readonly brand: unique symbol }
 >()("CloudSandboxError", {
   message: Schema.String,
+  cause: Schema.optional(Schema.Defect()),
 }) {}
 const isCloudSandboxError = Schema.is(CloudSandboxError);
 
@@ -93,7 +94,8 @@ export const make = Effect.fn("desktop.cloudSandbox.make")(function* (
       return "hostname" in stored ? [stored] : stored;
     },
     Effect.mapError(
-      () => new CloudSandboxError({ message: "Could not read the Cloud Sandbox credential." }),
+      (cause) =>
+        new CloudSandboxError({ message: "Could not read the Cloud Sandbox credential.", cause }),
     ),
   );
 
@@ -144,7 +146,10 @@ export const make = Effect.fn("desktop.cloudSandbox.make")(function* (
           Effect.mapError((error) =>
             isCloudSandboxError(error)
               ? error
-              : new CloudSandboxError({ message: "Could not save the Cloud Sandbox credential." }),
+              : new CloudSandboxError({
+                  message: "Could not save the Cloud Sandbox credential.",
+                  cause: error,
+                }),
           ),
         );
         return metadata(updated);
@@ -159,23 +164,25 @@ export const make = Effect.fn("desktop.cloudSandbox.make")(function* (
         return metadata(updated);
       },
       (effect) =>
-        lock
-          .withPermit(effect)
-          .pipe(
-            Effect.mapError(
-              () =>
-                new CloudSandboxError({ message: "Could not clear the Cloud Sandbox credential." }),
-            ),
+        lock.withPermit(effect).pipe(
+          Effect.mapError(
+            (cause) =>
+              new CloudSandboxError({
+                message: "Could not clear the Cloud Sandbox credential.",
+                cause,
+              }),
           ),
-    ),
-    reset: lock
-      .withPermit(fs.remove(file, { force: true }))
-      .pipe(
-        Effect.mapError(
-          () =>
-            new CloudSandboxError({ message: "Could not reset the Cloud Sandbox credentials." }),
         ),
+    ),
+    reset: lock.withPermit(fs.remove(file, { force: true })).pipe(
+      Effect.mapError(
+        (cause) =>
+          new CloudSandboxError({
+            message: "Could not reset the Cloud Sandbox credentials.",
+            cause,
+          }),
       ),
+    ),
     passwordFor: Effect.fn("desktop.cloudSandbox.passwordFor")(function* (target) {
       if (!(yield* enabled)) return undefined;
       const stored = yield* read();

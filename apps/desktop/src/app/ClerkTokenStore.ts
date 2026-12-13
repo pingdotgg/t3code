@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The Clerk bridge must lock the token file down before startup can yield to Electron's ready event.
+// oxlint-disable effecttsgo/node-builtin-import -- The Clerk bridge must lock the token file down before startup can yield to Electron's ready event.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 

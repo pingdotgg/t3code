@@ -38,7 +38,11 @@ export const residualNestedRepositories = Effect.fn("ManagedWorktrees.residualNe
   },
   Effect.timeout("10 seconds"),
   Effect.mapError(
-    () => new ManagedWorktreeError({ detail: "Could not inspect all nested repositories." }),
+    (cause) =>
+      new ManagedWorktreeError({
+        detail: "Could not inspect all nested repositories.",
+        cause,
+      }),
   ),
 );
 

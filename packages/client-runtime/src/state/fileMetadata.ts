@@ -269,7 +269,7 @@ export function createFileMetadataAtoms<R, E>(
     let handle: ReturnType<typeof setTimeout> | undefined;
     const schedule = () => {
       if (disposed) return;
-      // @effect-diagnostics-next-line globalTimers:off - Mirrors `Atom.withRefresh`, outside an Effect runtime.
+      // oxlint-disable-next-line effecttsgo/global-timers -- Mirrors `Atom.withRefresh`, outside an Effect runtime.
       handle = setTimeout(() => {
         get.setSelf({});
         schedule();

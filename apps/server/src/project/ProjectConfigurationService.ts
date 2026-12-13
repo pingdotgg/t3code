@@ -639,11 +639,7 @@ const make = Effect.gen(function* () {
   });
   const worker = yield* makeDrainableWorker((id: string) =>
     process(id).pipe(
-      Effect.onExit((exit) =>
-        exit._tag === "Failure"
-          ? update(id, pauseImport).pipe(Effect.ignoreCause({ log: true }))
-          : Effect.void,
-      ),
+      Effect.onError(() => update(id, pauseImport).pipe(Effect.ignoreCause({ log: true }))),
     ),
   );
 

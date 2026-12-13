@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- spies on NodeFSP.realpath directly in test
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- spies on NodeFSP.realpath directly in test
 import * as NodeFSP from "node:fs/promises";
 import { vi } from "vite-plus/test";
 import { assert, describe, it } from "@effect/vitest";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off globalTimers:off globalTimersInEffect:off effectFnOpportunity:off runEffectInsideEffect:off globalFetch:off extendsNativeError:off - Playwright and Chrome's DevTools endpoint live outside Effect; the endpoint parser throws a plain error before an Effect starts and the one-shot loopback probe needs a hard timeout.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date, effecttsgo/global-timers, effecttsgo/effect-fn-opportunity, effecttsgo/global-fetch, effecttsgo/extends-native-error -- Playwright and Chrome's DevTools endpoint live outside Effect; the endpoint parser throws a plain error before an Effect starts and the one-shot loopback probe needs a hard timeout.
 import {
   EXTERNAL_CDP_SUPPORTED_OPERATIONS,
   type PreviewAutomationProfile,

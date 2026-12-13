@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Exercise extension negotiation on a real WebSocket listener.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Exercise extension negotiation on a real WebSocket listener.
 import * as NodeHttp from "node:http";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";

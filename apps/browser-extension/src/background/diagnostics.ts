@@ -1,4 +1,3 @@
-// @effect-diagnostics globalDate:off -- webRequest timestamps are wall-clock browser events.
 import type { BrowserApi, WebRequestDetails } from "../shared/browserApi.ts";
 import type { BridgeNetworkEntry } from "../shared/protocol.ts";
 import { withoutDataPayload } from "../shared/values.ts";

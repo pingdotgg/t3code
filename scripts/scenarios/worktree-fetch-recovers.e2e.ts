@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - the fixture needs a raw HTTP server to drop the Git connection before sending headers.
+// oxlint-disable effecttsgo/node-builtin-import -- the fixture needs a raw HTTP server to drop the Git connection before sending headers.
 import * as NodeHttp from "node:http";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Exercises the actual CLI subprocess and private local socket.
+// oxlint-disable effecttsgo/node-builtin-import -- Exercises the actual CLI subprocess and private local socket.
 import * as NodePath from "node:path";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeURL from "node:url";

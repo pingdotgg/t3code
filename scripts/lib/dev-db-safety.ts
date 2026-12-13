@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - realpath.native resolves symlinks before `..` as OS open/lstat do; Effect realPath normalizes `..` lexically first.
+// oxlint-disable effecttsgo/node-builtin-import -- realpath.native resolves symlinks before `..` as OS open/lstat do; Effect realPath normalizes `..` lexically first.
 
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -13,7 +13,7 @@ import * as Schema from "effect/Schema";
 export class MigrateDevDbSharedHomeError extends Schema.TaggedError<
   MigrateDevDbSharedHomeError,
   { readonly brand: unique symbol }
->()("MigrateDevDbSharedHomeError", {}) {
+>()("MigrateDevDbSharedHomeError", { cause: Schema.optional(Schema.Defect()) }) {
   override get message(): string {
     return "Refusing to modify a live T3 Code database (such as ~/.t3, T3CODE_HOME, or an installed service home). Use an isolated dev copy.";
   }
@@ -182,7 +182,7 @@ export const inspectPath = Effect.fn("inspectMigrationPath")(function* (file: st
   const info = yield* fs.stat(file).pipe(
     Effect.asSome,
     Effect.catchReason("PlatformError", "NotFound", () => Effect.succeedNone),
-    Effect.mapError(() => new MigrateDevDbSharedHomeError()),
+    Effect.mapError((cause) => new MigrateDevDbSharedHomeError({ cause })),
   );
   const identity = Option.flatMap(info, fileIdentity);
   if (Option.isSome(info) && Option.isNone(identity))
@@ -216,7 +216,7 @@ export const assertUnlinkedDatabaseFiles = Effect.fn("assertUnlinkedDevDatabaseF
     const info = yield* fs.lstat(file).pipe(
       Effect.asSome,
       Effect.catchReason("PlatformError", "NotFound", () => Effect.succeedNone),
-      Effect.mapError(() => new MigrateDevDbSharedHomeError()),
+      Effect.mapError((cause) => new MigrateDevDbSharedHomeError({ cause })),
     );
     if (
       Option.exists(
@@ -293,7 +293,7 @@ export const inspectIsolatedDevDirectory = Effect.fn("inspectIsolatedDevDirector
       const info = yield* fs.lstat(expected).pipe(
         Effect.asSome,
         Effect.catchReason("PlatformError", "NotFound", () => Effect.succeedNone),
-        Effect.mapError(() => new MigrateDevDbSharedHomeError()),
+        Effect.mapError((cause) => new MigrateDevDbSharedHomeError({ cause })),
       );
       if (
         Option.match(info, {
