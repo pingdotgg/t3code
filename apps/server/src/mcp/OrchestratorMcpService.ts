@@ -3396,6 +3396,9 @@ const make = Effect.gen(function* () {
           const result = yield* threadManagement
             .dispatch({
               type: "delegated_task.request",
+              ...(workspaceStrategy
+                ? { workspaceSetup: ThreadLaunchService.runSetup(commandId) }
+                : {}),
               createdBy: "agent",
               creationSource: "mcp",
               commandId,
@@ -3447,6 +3450,7 @@ const make = Effect.gen(function* () {
           ) {
             yield* threadLaunch.prepareRun({
               commandId,
+              workspaceSetup: result.workspaceSetup,
               threadId: childThreadId,
               runId: childRunEvent.event.payload.id,
             });

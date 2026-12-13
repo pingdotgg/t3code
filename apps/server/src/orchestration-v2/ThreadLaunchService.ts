@@ -153,11 +153,13 @@ type PreparationInput = Pick<
 > & {
   readonly reusedWorktree?: { readonly baseRef: string | null };
   readonly emptyLaunchId?: CommandId;
+  readonly workspaceSetup?: EventSink.RunSetup;
   /** Set when an agent asked for this run, with the thread it asked from if it has one. */
   readonly askedByAgent?: { readonly threadId: ThreadId | undefined };
 };
 
 export interface ThreadLaunchPreparationInput {
+  readonly workspaceSetup?: EventSink.RunSetup | undefined;
   readonly commandId: CommandId;
   readonly threadId: ThreadId;
   readonly runId: RunId;
@@ -363,6 +365,14 @@ function failureDetail(error: unknown): string {
   return `Workspace preparation failed: ${error instanceof Error ? error.message : String(error)}`;
 }
 
+// Containers can reuse the same PID on every restart. Services in this
+// process share a time origin, even if they open separate connections.
+const setupOwner = { pid: process.pid, startedAt: performance.timeOrigin };
+export const runSetup = (
+  commandId: CommandId,
+  previousPath: string | null = null,
+): EventSink.RunSetup => ({ commandId, previousPath, owner: setupOwner });
+
 const make = Effect.gen(function* () {
   const processRunner = yield* ProcessRunner.make();
   const projects = yield* ProjectService.ProjectService;
@@ -390,9 +400,6 @@ const make = Effect.gen(function* () {
       ? git.currentBranch(workspaceRoot).pipe(Effect.orElseSucceed(() => null))
       : Effect.succeed(strategy.branch ?? null);
   const preparationScope = yield* Scope.make("sequential");
-  // Containers can reuse the same PID on every restart. All services in
-  // this process share one time origin, even if they open separate connections.
-  const setupOwner = { pid: process.pid, startedAt: performance.timeOrigin };
   const ownerIsLive = (owner: typeof setupOwner) =>
     owner.pid === setupOwner.pid
       ? Effect.succeed(owner.startedAt === setupOwner.startedAt)
@@ -1310,6 +1317,7 @@ const make = Effect.gen(function* () {
           yield* threads
             .dispatch({
               type: "prepared-run.release",
+              ...(input.workspaceSetup ? { workspaceSetup: input.workspaceSetup } : {}),
               commandId: CommandId.make(`${input.commandId}:release`),
               threadId,
               runId,
@@ -1448,11 +1456,10 @@ const make = Effect.gen(function* () {
   };
 
   const failPreparedRun = (
-    input: Pick<PreparationInput, "commandId">,
+    input: Pick<PreparationInput, "commandId" | "workspaceSetup">,
     threadId: ThreadId,
     runId: RunId | null,
     cause: unknown,
-    retryPersistence = true,
   ) => {
     if (runId === null) {
       return Effect.logWarning("Thread workspace preparation failed", {
@@ -1463,6 +1470,7 @@ const make = Effect.gen(function* () {
     }
     const persistFailure = threads.dispatch({
       type: "prepared-run.fail",
+      ...(input.workspaceSetup ? { workspaceSetup: input.workspaceSetup } : {}),
       commandId: CommandId.make(`${input.commandId}:fail`),
       threadId,
       runId,
@@ -1489,12 +1497,7 @@ const make = Effect.gen(function* () {
             cause,
             persistCause,
           });
-          if (
-            !retryPersistence ||
-            Cause.hasInterruptsOnly(persistCause) ||
-            !(yield* runIsPreparing)
-          )
-            return;
+          if (Cause.hasInterruptsOnly(persistCause) || !(yield* runIsPreparing)) return;
           // A full disk rejects this write as well, and nothing else moves the run out of
           // "preparing", so it would hold the thread's queue until a restart. Retry until
           // storage recovers or the run settles another way.
@@ -1721,6 +1724,7 @@ const make = Effect.gen(function* () {
             })
           : threads.dispatch({
               type: "thread.create",
+              ...(initialMessage ? { workspaceSetup: runSetup(input.commandId) } : {}),
               ...emptyLaunch,
               commandId: input.commandId,
               threadId: candidateThreadId,
@@ -1776,9 +1780,15 @@ const make = Effect.gen(function* () {
       const threadId =
         claimed.storedEvents.find((stored) => stored.event.type.startsWith("thread."))?.event
           .threadId ?? candidateThreadId;
-      const committedThread = yield* threads
-        .getThreadShell(threadId)
-        .pipe(Effect.mapError(mapError(input, "resolve-project", threadId)));
+      const committedThread = claimed.workspaceSetup
+        ? {
+            projectId: input.projectId,
+            worktreePath: initialWorktreePath,
+            linkOrigin: input.linkOrigin,
+          }
+        : yield* threads
+            .getThreadShell(threadId)
+            .pipe(Effect.mapError(mapError(input, "resolve-project", threadId)));
       if (committedThread?.projectId !== input.projectId) {
         return yield* mapError(input, "resolve-project", threadId)("Project identity changed.");
       }
@@ -1810,6 +1820,9 @@ const make = Effect.gen(function* () {
               commandId: messageCommandId,
               threadId,
               requireEmptyThreadInProject: input.projectId,
+              ...(claimed.launchResult !== "empty"
+                ? { workspaceSetup: runSetup(input.commandId) }
+                : {}),
               modelSelection: input.modelSelection,
               dispatchMode:
                 claimed.launchResult === "empty"
@@ -1855,7 +1868,7 @@ const make = Effect.gen(function* () {
 
       if (runId !== null) {
         yield* scheduleRunPreparation(
-          { commandId: input.commandId, threadId, runId },
+          { commandId: input.commandId, threadId, runId, workspaceSetup: accepted.workspaceSetup },
           workspaceStrategy,
         ).pipe(Effect.mapError(mapError(input, "update-thread", threadId)));
       } else if (
@@ -1946,30 +1959,31 @@ const make = Effect.gen(function* () {
         ),
       );
     // The interrupted preparation can still be removing its checkout.
-    if (runs[0]?.status === "interrupted") {
+    if (runs[0]?.status === "interrupted")
       yield* Effect.raceFirst(setupTracker.awaitWorkspaceRelease(input.threadId), retry.awaitStop);
-      yield* Effect.gen(function* () {
-        const previous = yield* eventSink.getRunSetup(input.runId);
-        if (previous?.owner && !(yield* ownerIsLive(previous.owner))) {
-          yield* eventSink.changeRunSetup(input.runId, previous, { ...previous, owner: null });
-        }
-      }).pipe(
-        Effect.mapError(
-          (cause) =>
-            new Orchestrator.OrchestratorProjectionError({ threadId: input.threadId, cause }),
-        ),
-      );
-    }
+    const previous = yield* Effect.gen(function* () {
+      const setup = yield* eventSink.getRunSetup(input.runId);
+      if (runs[0]?.status === "interrupted" && setup?.owner && !(yield* ownerIsLive(setup.owner))) {
+        yield* eventSink.changeRunSetup(input.runId, setup, { ...setup, owner: null });
+      }
+      return setup;
+    }).pipe(
+      Effect.mapError(
+        (cause) =>
+          new Orchestrator.OrchestratorProjectionError({ threadId: input.threadId, cause }),
+      ),
+    );
     return yield* Effect.gen(function* () {
       const dispatched = yield* threads
         .dispatch({
           type: "prepared-run.retry",
+          workspaceSetup: runSetup(input.commandId, previous?.previousPath),
           commandId: input.commandId,
           threadId: input.threadId,
           runId: input.runId,
         })
         .pipe(Effect.provideService(WorktreeSetupTracker.WorkspaceRetryStopped, retry.isStopped));
-      yield* prepareRun(input);
+      yield* prepareRun({ ...input, workspaceSetup: dispatched.workspaceSetup });
       return dispatched;
     }).pipe(Effect.uninterruptible);
   }, Effect.scoped);
@@ -1979,18 +1993,17 @@ const make = Effect.gen(function* () {
     fallback?: ThreadLaunchWorkspaceStrategy,
   ) {
     const { threadId, runId } = input;
-    const current = yield* threads.getThreadRecords(threadId, ["runs"], { runIds: [runId] });
-    if (current.runs.find((run) => run.id === runId)?.status !== "preparing") return;
-    const previous = yield* eventSink.getRunSetup(runId);
-    if (previous?.owner && (yield* ownerIsLive(previous.owner))) return;
-    // A manual retry starts a new generation of workspace, progress and release
-    // commands. Even a delayed original launch must use that generation's ids.
-    const claim = {
-      commandId: previous?.commandId ?? input.commandId,
-      previousPath: previous === null ? current.thread.worktreePath : previous.previousPath,
-      owner: setupOwner,
-    };
-    if (!(yield* eventSink.changeRunSetup(runId, previous, claim))) return;
+    let claim = input.workspaceSetup;
+    if (claim === undefined) {
+      const current = yield* threads.getThreadRecords(threadId, ["runs"], { runIds: [runId] });
+      if (current.runs.find((run) => run.id === runId)?.status !== "preparing") return;
+      const previous = yield* eventSink.getRunSetup(runId);
+      if (previous?.owner && (yield* ownerIsLive(previous.owner))) return;
+      // A replay can recover a dead owner, but it must use the current retry's
+      // workspace, progress and release command ids, even after event pruning.
+      claim = runSetup(previous?.commandId ?? input.commandId, previous?.previousPath);
+      if (!(yield* eventSink.changeRunSetup(runId, previous, claim))) return;
+    }
     const release = eventSink
       .changeRunSetup(runId, claim, { ...claim, owner: null })
       .pipe(Effect.asVoid, Effect.ignoreCause({ log: true }));
@@ -2021,6 +2034,7 @@ const make = Effect.gen(function* () {
       return yield* schedulePreparation(
         {
           commandId: claim.commandId,
+          workspaceSetup: claim,
           projectId: thread.projectId,
           workspaceStrategy: reuse?.strategy ?? workspacePreparation,
           ...(thread.linkOrigin === undefined ? {} : { linkOrigin: thread.linkOrigin }),
@@ -2043,9 +2057,12 @@ const make = Effect.gen(function* () {
       );
     }).pipe(
       Effect.onError((cause) =>
-        failPreparedRun(claim, threadId, runId, Cause.squash(cause), false).pipe(
-          Effect.ensuring(release),
-        ),
+        failPreparedRun(
+          { commandId: claim.commandId, workspaceSetup: claim },
+          threadId,
+          runId,
+          Cause.squash(cause),
+        ).pipe(Effect.ensuring(release), Effect.forkIn(preparationScope)),
       ),
     );
   });

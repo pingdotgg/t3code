@@ -183,6 +183,7 @@ import {
 import {
   EventSinkV2,
   type LaunchDraft,
+  type RunSetup,
   LaunchDraftChangedError,
   isLaunchDraftChangedError,
 } from "./EventSink.ts";
@@ -478,7 +479,7 @@ export type OrchestratorV2Error = typeof OrchestratorV2Error.Type;
 type RunInterruptCommand = Extract<OrchestrationV2Command, { readonly type: "run.interrupt" }> & {
   readonly allowAlreadySettled?: true;
 };
-export type ThreadCommand =
+export type ThreadCommand = (
   | Exclude<
       OrchestrationV2ServerCommand,
       { readonly type: "message.dispatch" | "thread.create" | "thread.metadata.update" }
@@ -492,7 +493,8 @@ export type ThreadCommand =
   | (Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }> & {
       /** Only a launch sending its first prompt separately needs an empty thread at commit. */
       readonly requireEmptyThreadInProject?: ProjectId;
-    });
+    })
+) & { readonly workspaceSetup?: RunSetup };
 type DispatchCommand =
   | Exclude<ThreadCommand, { readonly type: "run.interrupt" }>
   | RunInterruptCommand;
@@ -501,6 +503,8 @@ export interface OrchestratorV2DispatchResult {
   readonly sequence: number;
   readonly storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>;
   readonly launchResult?: CommandReceiptV2["launchResult"];
+  /** Only the committing caller owns preparation. */
+  readonly workspaceSetup?: RunSetup;
   /** The command id was already accepted; analytics skip it. */
   readonly replayed?: true;
 }
@@ -18928,8 +18932,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       } satisfies OrchestratorV2DispatchResult;
     }
     const acceptedAt = plan.events.at(-1)?.occurredAt ?? (yield* DateTime.now);
+    const requestedSetup = "workspaceSetup" in command ? command.workspaceSetup : undefined;
+    const workspaceSetup =
+      requestedSetup && plan.expectedDraft
+        ? { ...requestedSetup, previousPath: plan.expectedDraft.worktreePath }
+        : requestedSetup;
     const committed = yield* eventSink
       .commitCommand({
+        workspaceSetup,
         commandId: command.commandId,
         threadId: commandThreadId(command),
         commandType: command.type,
@@ -19080,6 +19090,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       sequence: committed.receipt.resultSequence,
       ...launchDispatchFields(command, committed.receipt, committed.storedEvents),
       storedEvents: committed.storedEvents,
+      ...(committed.committed && workspaceSetup ? { workspaceSetup } : {}),
       ...(committed.committed ? {} : { replayed: true as const }),
     } satisfies OrchestratorV2DispatchResult;
   }, withCommandMetrics);

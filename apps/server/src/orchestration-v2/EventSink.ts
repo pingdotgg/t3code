@@ -53,7 +53,9 @@ const RunSetup = Schema.Struct({
   owner: CommandReceiptStore.SetupOwner,
 });
 export type RunSetup = typeof RunSetup.Type;
-const decodeRunSetup = Schema.decodeUnknownEffect(Schema.fromJsonString(RunSetup));
+const RunSetupJson = Schema.fromJsonString(RunSetup);
+const decodeRunSetup = Schema.decodeUnknownEffect(RunSetupJson);
+const encodeRunSetup = Schema.encodeEffect(RunSetupJson);
 
 export type LaunchDraft = Pick<OrchestrationV2AppThread, "projectId" | "worktreePath" | "branch">;
 
@@ -253,6 +255,7 @@ export interface EventSinkV2Shape {
   ) => Effect.Effect<boolean, EventSinkV2Error>;
   readonly commitCommand: (input: {
     readonly preparedRunId?: RunId;
+    readonly workspaceSetup?: RunSetup | undefined;
     readonly commandId: CommandId;
     readonly threadId: ThreadId;
     readonly commandType: string;
@@ -1127,13 +1130,14 @@ const layerBase: Layer.Layer<
 
           // A retry reuses the run. Commit its new command id before a replay can
           // start preparation, and do not race cleanup of an interrupted checkout.
+          const setup =
+            input.workspaceSetup === undefined ? null : yield* encodeRunSetup(input.workspaceSetup);
           if (input.preparedRunId !== undefined) {
             const changed =
               input.commandType === "prepared-run.retry"
                 ? yield* sql`
                   UPDATE orchestration_v2_projection_runs
-                  SET workspace_setup = json_object('commandId', ${input.commandId},
-                    'previousPath', json_extract(workspace_setup, '$.previousPath'), 'owner', NULL)
+                  SET workspace_setup = ${setup}
                   WHERE run_id = ${input.preparedRunId}
                     AND (status = 'failed' OR (status = 'interrupted'
                       AND json_extract(workspace_setup, '$.owner') IS NULL))
@@ -1144,6 +1148,7 @@ const layerBase: Layer.Layer<
                   SET workspace_setup = CASE WHEN ${input.commandType} = 'prepared-run.fail'
                     THEN json_set(workspace_setup, '$.owner', NULL) END
                   WHERE run_id = ${input.preparedRunId} AND status = 'preparing'
+                    AND workspace_setup IS ${setup}
                   RETURNING run_id
                 `;
             if (changed.length === 0)
@@ -1235,6 +1240,15 @@ const layerBase: Layer.Layer<
             );
           }
           const outcomes = yield* applyStoredEvents(storedEvents);
+          if (setup !== null && input.preparedRunId === undefined) {
+            for (const event of input.events) {
+              if (event.type !== "run.created" || event.payload.status !== "preparing") continue;
+              yield* sql`
+                UPDATE orchestration_v2_projection_runs SET workspace_setup = ${setup}
+                WHERE run_id = ${event.payload.id}
+              `;
+            }
+          }
           const cancelledEffectIds = yield* cancelUnsettledEffects(
             input.threadId,
             input.cancelUnsettledEffects,
