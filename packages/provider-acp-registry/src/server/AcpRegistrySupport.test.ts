@@ -672,7 +672,7 @@ describe("AcpRegistrySupport", () => {
         yield* resolver.search({ query: "example" });
         yield* resolver.resolve(settings(), "/workspace", {});
       }
-      // Every resolve scope above is still open, as a running session's would be.
+      // A running server never prunes: open terminals keep old versions on their PATH.
       expect(yield* fileSystem.exists(`${cacheDir}/tools/example-agent/1.2.3`)).toBe(true);
       // A later server start, with no session running any version.
       const restarted = yield* AcpRegistrySupport.makeAcpRegistryCatalog(options);

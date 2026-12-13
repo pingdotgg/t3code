@@ -1727,41 +1727,44 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     return removed;
   });
 
-  // Version roots that a live resolve scope (and so a running agent process) still uses.
-  const binaryVersionLeases = new Map<string, number>();
-  const leaseBinaryVersion = (versionRoot: string) =>
-    Effect.acquireRelease(
-      Effect.sync(() =>
-        binaryVersionLeases.set(versionRoot, (binaryVersionLeases.get(versionRoot) ?? 0) + 1),
-      ),
-      () =>
-        Effect.sync(() => {
-          const count = (binaryVersionLeases.get(versionRoot) ?? 1) - 1;
-          if (count > 0) binaryVersionLeases.set(versionRoot, count);
-          else binaryVersionLeases.delete(versionRoot);
-        }),
-    );
-
-  // Older versions only: a stale cached index must not delete a newer install.
+  // Runs only while the catalog is built: agent processes and terminals whose PATH names an
+  // install all belong to a running server, so none uses an old version yet.
+  // Keeps the newest finished install and the cached index's version; skips non-registry tools.
   const pruneSupersededBinaryVersions = Effect.fn(
     "AcpRegistryCatalog.pruneSupersededBinaryVersions",
-  )(function* (agent: AcpRegistryAgent) {
-    const agentRoot = path.join(installsDirectory, agent.id);
-    const current = encodeURIComponent(agent.version);
-    const versions = yield* fileSystem
-      .readDirectory(agentRoot)
-      .pipe(Effect.orElseSucceed((): Array<string> => []));
-    for (const version of versions) {
-      const versionRoot = path.join(agentRoot, version);
-      if (version.localeCompare(current, undefined, { numeric: true }) >= 0) continue;
-      if (binaryVersionLeases.has(versionRoot)) continue;
-      yield* removeBinaryVersion(versionRoot).pipe(
-        Effect.catch(() =>
-          Effect.logWarning(
-            `Could not remove superseded ACP Registry agent ${agent.id} ${version}.`,
-          ),
-        ),
+  )(function* () {
+    const cached = yield* readCachedRegistry;
+    if (Option.isNone(cached)) return;
+    for (const agent of cached.value.agents) {
+      const agentRoot = path.join(installsDirectory, agent.id);
+      const versions = (yield* fileSystem
+        .readDirectory(agentRoot)
+        .pipe(Effect.orElseSucceed((): Array<string> => []))).toSorted((left, right) =>
+        right.localeCompare(left, undefined, { numeric: true }),
       );
+      let newestFound = false;
+      for (const version of versions) {
+        const versionRoot = path.join(agentRoot, version);
+        if (!newestFound) {
+          for (const target of resolveAcpRegistryPlatformTargetCandidates(platformTarget)) {
+            if (
+              yield* fileSystem
+                .exists(path.join(versionRoot, target))
+                .pipe(Effect.orElseSucceed(() => false))
+            )
+              newestFound = true;
+          }
+          continue;
+        }
+        if (version === encodeURIComponent(agent.version)) continue;
+        yield* removeBinaryVersion(versionRoot).pipe(
+          Effect.catch(() =>
+            Effect.logWarning(
+              `Could not remove superseded ACP Registry agent ${agent.id} ${version}.`,
+            ),
+          ),
+        );
+      }
     }
   });
 
@@ -2285,8 +2288,6 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
       command = yield* withInstallPermit(agent.id)(
         installBinary(agent, target).pipe(
           Effect.tap(() => consumePreparedBinaryReservation(agent.id)),
-          Effect.tap(() => leaseBinaryVersion(agentInstallRoot(agent))),
-          Effect.tap(() => pruneSupersededBinaryVersions(agent)),
         ),
       );
       args = distribution.args;
@@ -2462,6 +2463,8 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
             }),
         }),
       );
+
+  yield* pruneSupersededBinaryVersions();
 
   return AcpRegistryCatalog.of({
     search,
