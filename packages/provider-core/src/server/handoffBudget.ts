@@ -192,6 +192,7 @@ export function historicalMessage(
     providerThreadId: item.providerThreadId,
     status: item.status,
     kind: item.type,
+    ...(item.type === "user_message" ? { createdBy: item.createdBy } : {}),
   };
 }
 
@@ -254,7 +255,7 @@ export function historyCost(
 }
 
 const MAX_LISTED_OMITTED_ITEMS = 20;
-const CONVERSATION_KINDS = new Set(["user_message", "assistant_message", "proposed_plan", "error"]);
+const CONVERSATION_KINDS = new Set(["user_message", "assistant_message", "proposed_plan"]);
 
 export function selectHistory(input: {
   readonly messages: ReadonlyArray<OrchestrationV2HistoricalMessage>;
@@ -306,18 +307,37 @@ export function selectHistory(input: {
     selected.add(index);
     remaining -= cost;
   };
-  // Tool items also carry role "assistant", so priority goes by kind. Conversation fills before
-  // tool activity, except the latest activity item, which holds the newest outcome.
+  // Tool items also carry role "assistant", so priority goes by kind. Changed files and conversation
+  // fill before other activity (errors included), except the latest activity item, which holds the
+  // newest outcome. Automatic prompts such as a usage-limit continuation must not displace the
+  // latest instruction a person wrote; history stored before `createdBy` counts as theirs.
   const isTurn = (message: OrchestrationV2HistoricalMessage) =>
     CONVERSATION_KINDS.has(message.kind);
+  tryAdd(
+    messages.findLastIndex(
+      (message) => message.kind === "user_message" && (message.createdBy ?? "user") === "user",
+    ),
+  );
   tryAdd(messages.findLastIndex((message) => message.kind === "user_message"));
   tryAdd(messages.findLastIndex((message) => message.kind === "assistant_message"));
   tryAdd(messages.findIndex((message) => message.kind === "user_message"));
   tryAdd(messages.findLastIndex((message) => !isTurn(message)));
   for (let index = messages.length - 1; index >= 0; index--) {
+    if (messages[index]!.kind === "file_change") tryAdd(index);
+  }
+  for (let index = messages.length - 1; index >= 0; index--) {
     if (isTurn(messages[index]!)) tryAdd(index);
   }
-  for (let index = messages.length - 1; index >= 0; index--) tryAdd(index);
+  // A repeated transient error, such as each usage-limit hit, says nothing its newest copy does not.
+  const errorTexts = new Set<string>();
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index]!;
+    if (message.kind === "error") {
+      if (errorTexts.has(message.text)) continue;
+      errorTexts.add(message.text);
+    }
+    tryAdd(index);
+  }
   const omittedItemIds = messages
     .filter((_, index) => !selected.has(index))
     .map((message) => message.itemId);
