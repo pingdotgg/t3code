@@ -355,6 +355,26 @@ it.effect("automatic pull backs off failing checkouts and paces slow ones", () =
   }),
 );
 
+it.effect("automatic pull runs its Git commands in the background lane", () =>
+  Effect.gen(function* () {
+    const lanes: boolean[] = [];
+    const git = Layer.mock(GitVcsDriver.GitVcsDriver)({
+      statusDetailsRemote: () =>
+        Effect.gen(function* () {
+          lanes.push(yield* GitVcsDriver.BackgroundGitWork);
+          return { isRepo: false } as never;
+        }),
+    });
+    const workflow = Layer.mock(GitWorkflowService.GitWorkflowService)({});
+    yield* ServerRuntimeStartup.autoPullProjects(
+      [{ id: ProjectId.make("/repo"), workspaceRoot: "/repo" }] as never,
+      { ...DEFAULT_SERVER_SETTINGS, defaultAutoPull: true },
+    ).pipe(Effect.provide([git, workflow]));
+    // Periodic maintenance must not take the interactive Git permits from status and checkpoints.
+    assert.deepStrictEqual(lanes, [true]);
+  }),
+);
+
 it.effect("automatic pull only updates enabled, behind, clean default-branch checkouts", () =>
   Effect.gen(function* () {
     const pulled: string[] = [];
