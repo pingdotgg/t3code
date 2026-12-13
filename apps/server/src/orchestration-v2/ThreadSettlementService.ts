@@ -82,6 +82,7 @@ function threadActivityAtMs(thread: ProjectionStore.ProjectionSettlementCandidat
       toMillis(thread.latestRunRequestedAt),
       toMillis(thread.latestRunStartedAt),
       toMillis(thread.latestRunCompletedAt),
+      toMillis(thread.lastExecutedRunCompletedAt),
     ]) ?? DateTime.toEpochMillis(thread.createdAt)
   );
 }

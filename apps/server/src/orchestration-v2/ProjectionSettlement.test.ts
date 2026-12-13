@@ -78,6 +78,7 @@ const createRun = Effect.fn(function* (
   threadId: ThreadId,
   status: OrchestrationV2Run["status"] = "completed",
   ordinal = 1,
+  overrides: Partial<OrchestrationV2Run> = {},
 ) {
   const store = yield* ProjectionStore.ProjectionStoreV2;
   const runId = RunId.make(`run:${threadId}:${ordinal}`);
@@ -102,6 +103,7 @@ const createRun = Effect.fn(function* (
       completedAt: ["completed", "rolled_back", "failed"].includes(status) ? old : null,
       checkpointId: null,
       contextHandoffId: null,
+      ...overrides,
     },
   });
   return runId;
@@ -294,6 +296,34 @@ it.effect(
         "ProjectionStoreThreadNotFoundError",
       );
     }).pipe(Effect.provide(layerSql)),
+);
+
+it.effect("sql: a queued run cancelled before it started does not hide a later finish", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = yield* createThread("cancelled-queued-run");
+    yield* createRun(threadId, "completed", 1, {
+      completedAt: DateTime.subtract(now, { minutes: 10 }),
+    });
+    yield* createRun(threadId, "cancelled", 2, {
+      startedAt: null,
+      completedAt: DateTime.subtract(now, { hours: 2 }),
+    });
+    const [candidate] = yield* store.getSettlementCandidates(threadId);
+    assert.equal(candidate?.latestRunId, RunId.make(`run:${threadId}:2`));
+    assert.isNull(
+      resolveAutoSettlementAt({
+        thread: candidate!,
+        pullRequest: {
+          state: "merged",
+          mergedAt: DateTime.formatIso(DateTime.subtract(now, { minutes: 30 })),
+        },
+        nowMs: DateTime.toEpochMillis(now),
+        autoSettleAfterDays: null,
+        autoSettleOnMerge: true,
+      }),
+    );
+  }).pipe(Effect.provide(layerSql)),
 );
 
 const pullRequestLink = (number: number) => ({

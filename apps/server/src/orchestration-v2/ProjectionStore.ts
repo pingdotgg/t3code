@@ -281,6 +281,8 @@ export type ProjectionSettlementCandidate = Pick<
   Pick<OrchestrationV2AppThread, "lastSnoozeWakeAt"> & {
     /** Latest user or MCP agent message; automatic server and provider wakes are excluded. */
     readonly latestResumingMessageAt: DateTime.Utc | null;
+    /** A queued run cancelled before it started outranks a later finish by ordinal. */
+    readonly lastExecutedRunCompletedAt?: DateTime.Utc | null;
   };
 
 const epochMillis = (value: DateTime.Utc | null | undefined) =>
@@ -1596,6 +1598,7 @@ type SettlementThreadRow = Pick<
   | "latest_user_message_at"
 > & {
   readonly latest_resuming_message_at: string | null;
+  readonly last_executed_run_completed_at: string | null;
 };
 
 type ShellItemCountRow = {
@@ -11338,7 +11341,22 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   )
                 ORDER BY message.updated_at DESC, message.message_id DESC
                 LIMIT 1
-              ) AS latest_resuming_message_at
+              ) AS latest_resuming_message_at,
+              (
+                SELECT executed.completed_at
+                FROM orchestration_v2_projection_runs executed
+                  INDEXED BY orchestration_v2_projection_runs_last_executed_idx
+                WHERE executed.thread_id = t.thread_id
+                  AND (executed.completed_at IS NULL) = 0
+                  AND executed.status <> 'queued'
+                  AND NOT (
+                    executed.status = 'cancelled'
+                    AND json_extract(executed.payload_json, '$.startedAt') IS NULL
+                  )
+                  AND NOT ${isSilentShellRun("executed")}
+                ORDER BY executed.completed_at DESC, executed.ordinal DESC, executed.run_id DESC
+                LIMIT 1
+              ) AS last_executed_run_completed_at
             FROM orchestration_v2_projection_threads t
             LEFT JOIN orchestration_v2_projection_runs r ON r.run_id = (
               SELECT latest.run_id FROM orchestration_v2_projection_runs latest
@@ -11464,6 +11482,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     row.latest_resuming_message_at === null
                       ? null
                       : DateTime.makeUnsafe(row.latest_resuming_message_at),
+                  lastExecutedRunCompletedAt:
+                    row.last_executed_run_completed_at === null
+                      ? null
+                      : DateTime.makeUnsafe(row.last_executed_run_completed_at),
                   activityRunStatus: null,
                   activityRunStartedAt: null,
                   pendingRuntimeRequest: null,
