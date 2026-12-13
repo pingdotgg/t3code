@@ -2,6 +2,7 @@
 // later gates), and nothing else; tests.sh runs it at a gate's start and end, and keeps each suite's processes its own.
 import * as NodeAssert from "node:assert/strict";
 import * as NodeChildProcess from "node:child_process";
+import * as NodeEvents from "node:events";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -89,6 +90,23 @@ NodeTest.test(
     NodeAssert.equal(running(other), true);
     // Nothing left: nothing said.
     NodeAssert.equal(end("--in", gate).stdout, "");
+  },
+);
+
+NodeTest.test(
+  "a process gone between its discovery and its start time's read is passed over, not the end of the sweep",
+  linux,
+  () => {
+    // end-left.sh's own started(), under its own shell options, for a PID with no process.
+    const started = /^started\(\) \{.*\}$/mu.exec(NodeFS.readFileSync(SCRIPT, "utf8"))?.[0];
+    NodeAssert.ok(started, "end-left.sh defines started");
+    const said = NodeChildProcess.spawnSync(
+      "bash",
+      ["-c", `set -euo pipefail\n${started}\nstart=$(started 999999999)\necho "read: [$start]"`],
+      { encoding: "utf8" },
+    );
+    NodeAssert.equal(said.status, 0, said.stderr);
+    NodeAssert.equal(said.stdout, "read: []\n");
   },
 );
 
@@ -184,7 +202,7 @@ NodeTest.test(
 NodeTest.test(
   "a process that ignores TERM is ended at KILL, and said so once it's gone",
   linux,
-  (t) => {
+  async (t) => {
     const gate = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "gate-stubborn-"));
     const left: number[] = [];
     t.after(() => {
@@ -193,15 +211,18 @@ NodeTest.test(
     });
     const child = NodeChildProcess.spawn(
       "bash",
-      ["-c", "trap '' TERM; while :; do sleep 1; done"],
+      ["-c", "trap '' TERM; echo ready; while :; do sleep 1; done"],
       {
         cwd: gate,
         detached: true,
-        stdio: "ignore",
+        stdio: ["ignore", "pipe", "ignore"],
       },
     );
     child.unref();
     left.push(child.pid!);
+    // TERM before the trap is set would end it at TERM: wait for the trap.
+    await NodeEvents.once(child.stdout, "data");
+    child.stdout.destroy();
     const said = end("--in", gate);
     NodeAssert.equal(said.status, 0, said.stderr);
     NodeAssert.match(

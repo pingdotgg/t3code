@@ -20,8 +20,8 @@ while [ -n "$pid" ]; do
   pid=$(awk '/^PPid:/ {print $2}' "/proc/$pid/status" 2> /dev/null) || break
 done
 # A process's start time, in clock ticks since boot (stat's 22nd field, counted after its name): the same PID with another
-# start time is another process. Empty for one that's gone.
-started() { sed 's/^.*) //' "/proc/$1/stat" 2> /dev/null | awk '{print $20}'; }
+# start time is another process. Empty, and no failure, for one that's gone: it may end between its discovery and this.
+started() { awk '{sub(/^.*\) /, ""); print $20}' "/proc/$1/stat" 2> /dev/null || true; }
 gone() { # <pid> <start time>: ended, or a zombie, or its PID another process's now
   local now state
   now=$(started "$1")
