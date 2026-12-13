@@ -163,7 +163,7 @@ Queued messages appear at the end of the thread (web/desktop) or above the compo
 
 If the server restarts during a turn, queued messages pause. When T3 Code automatically continues that turn and it finishes successfully, the messages run in order. Messages you paused before the restart stay paused.
 
-If an account reaches its usage limit, messages for that account wait. You can switch accounts or wait for the limit to reset. To continue after the reset, select **Resume thread** or send a new message if the provider requires one.
+If an account reaches its usage limit, you can switch accounts or wait. If the provider gives a reset time, queued messages and scheduled work can run again at that time or when a snooze ends, whichever comes later. Auto-resume controls whether T3 Code also retries the failed turn. To retry it yourself, select **Resume thread** or send a new message if the provider requires one. Messages you paused with **Stop** stay paused.
 
 If you stop the agent or the turn does not resume successfully, click **Resume** in an empty composer or send a new message to continue. When the provider supports native continuation, **Resume** continues without sending a new prompt.
 

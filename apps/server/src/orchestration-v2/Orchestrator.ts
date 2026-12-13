@@ -2917,20 +2917,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       effect.pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause }))),
   );
 
+  type QueueStartOptions = {
+    readonly failedRunId?: RunId;
+    readonly endedRunId?: RunId;
+    readonly queuedRunId?: RunId;
+    /** Treat the latest executed run as the one that just ended, as its run-end handler would. */
+    readonly latestRunEnded?: boolean;
+    readonly limitReset?: boolean;
+    readonly lockedParent?: ThreadId;
+    readonly userStarted?: boolean;
+  };
   const startNextQueuedRunOnce = Effect.fn("Orchestrator.startNextQueuedRun")(
-    function* (
-      threadId: ThreadId,
-      options?: {
-        readonly failedRunId?: RunId;
-        readonly endedRunId?: RunId;
-        readonly queuedRunId?: RunId;
-        /** Treat the latest executed run as the one that just ended, as its run-end handler would. */
-        readonly latestRunEnded?: boolean;
-        readonly limitReset?: boolean;
-        readonly parentLocked?: boolean;
-        readonly userStarted?: boolean;
-      },
-    ) {
+    function* (threadId: ThreadId, options?: QueueStartOptions) {
       if (!(yield* projectionStore.canStartQueuedRun(threadId))) return;
       const recentRuns: ProjectionRecordFilter["recentCommandRuns"] = {
         omitOlderCompletedRuns: true,
@@ -2960,7 +2958,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             DateTime.isGreaterThan(projection.thread.snoozedUntil, checkedAt)) ||
           projection.runtimeRequests.some((request) => request.status === "pending") ||
           !projection.runs.some(
-            (run) => run.status === "queued" && run.queueHoldOwner?.reason === "usage_limit",
+            (run) =>
+              run.status === "queued" &&
+              run.queueHoldOwner?.reason === "usage_limit" &&
+              (latest.status === "completed" || run.queueHoldOwner.runId === latest.id),
           ))
       )
         return;
@@ -3167,8 +3168,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : null;
       // A new task writes both threads. Recheck the queue under the same parent-first
       // locks as follow-up intake, after releasing the current child lock.
-      if (wakeParent !== null && !options?.parentLocked) {
-        yield* threadReactions.run(threadId, startNestedResult(wakeParent, threadId));
+      if (wakeParent !== null && wakeParent !== options?.lockedParent) {
+        yield* threadReactions.run(wakeParent, startNestedResult(wakeParent, threadId, options));
         return;
       }
       // A scheduled delivery starts on the thread's current pick, so /goal must suit that provider.
@@ -3876,16 +3877,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               yield* notificationTasks(threadId, queuedMessage, projection.subagents),
             ),
           },
-          {
-            type: "run.updated",
-            threadId,
-            runId: queuedRun.id,
-            nodeId: rootNodeId,
-            providerInstanceId: queuedRun.providerInstanceId,
-            occurredAt: now,
-            payload: startingRun,
-          },
-          ...followup,
+          ...(followup.length
+            ? followup
+            : [
+                {
+                  type: "run.updated" as const,
+                  threadId,
+                  runId: queuedRun.id,
+                  nodeId: rootNodeId,
+                  providerInstanceId: queuedRun.providerInstanceId,
+                  occurredAt: now,
+                  payload: startingRun,
+                },
+              ]),
         ],
         [
           ...sessionsToDetach.map((session) => ({
@@ -3925,11 +3929,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     );
 
-  const startNestedResult = (parentId: ThreadId, childId: ThreadId): Effect.Effect<void> =>
+  const startNestedResult = (
+    parentId: ThreadId,
+    childId: ThreadId,
+    options?: QueueStartOptions,
+  ): Effect.Effect<void> =>
     threadDispatch
       .withLock(
         parentId,
-        threadDispatch.withLock(childId, startNextQueuedRun(childId, { parentLocked: true })),
+        threadDispatch.withLock(
+          childId,
+          startNextQueuedRun(childId, { ...options, lockedParent: parentId }),
+        ),
       )
       .pipe(
         Effect.catchCause((cause) =>
@@ -11901,6 +11912,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         type: "run.updated",
         threadId: child.id,
         runId: taskRun.id,
+        ...(input.fromQueue && taskRun.rootNodeId !== null
+          ? { nodeId: taskRun.rootNodeId, providerInstanceId: taskRun.providerInstanceId }
+          : {}),
         occurredAt: now,
         payload: { ...taskRun, delegatedTaskId: taskId },
       });

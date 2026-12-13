@@ -5255,6 +5255,22 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
             },
           ],
         });
+        // A linked caller keeps one terminal answer, even when it reads before the worker arms.
+        const threads = yield* ThreadManagementService.ThreadManagementService;
+        const wait = yield* threads
+          .waitForThread({
+            projectId,
+            threadId,
+            runId: run.id,
+            untilDelegatedWorkSettled: true,
+            timeoutMs: 1,
+          })
+          .pipe(Effect.forkChild);
+        yield* TestClock.adjust(1);
+        const first = yield* Fiber.join(wait);
+        assert.equal(first.timedOut, scenario === "auto-settle");
+        assert.equal(first.run?.status, "failed");
+        yield* TestClock.setTime(DateTime.toEpochMillis(now));
         const result = yield* orchestrator
           .dispatch({
             type: "thread.auto-settle",
