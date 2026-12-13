@@ -186,14 +186,15 @@ describe("markdownLinksJson", () => {
   it("turns file links and file path code spans into pills, leaving web links alone", () => {
     const entries = JSON.parse(
       markdownLinksJson(
-        "See [the view](apps/web/src/View.tsx:12), `packages/shared/src/path.ts` and [docs](https://example.com).",
+        "See [the view](apps/web/src/View.tsx:12), `packages/shared/src/path.ts`, [report](sandbox:C:/Users/test/report.md#L7) and [docs](https://example.com).",
         "#0096af",
       ),
     );
     expect(
       entries.map((entry: { url: string; pill: { label: string } }) => entry.pill.label),
-    ).toEqual(["View.tsx · L12", "path.ts"]);
+    ).toEqual(["View.tsx · L12", "report.md · L7", "path.ts"]);
     expect(entries[0].icon).toBe("file-icons/pierre_react.png");
+    expect(entries[1].icon).toBe("file-icons/pierre_markdown.png");
   });
 
   it("uses the default file icon for filenames matching Object.prototype keys", () => {

@@ -4,6 +4,7 @@
   "ee478f4526b4ca8f": "Thread",
   "e059497cb4d3306a": ["Thread em ", ["machine"]],
   "921d084f1108785b": "Máquina",
+  "d168aa43f84324d6": "Verificar o projeto e a branch base",
   "246f4ced8ab2303e": "Buscar o branch base",
   "3086508951da85a5": "Fazer checkout dos arquivos",
   "fcf990eb937638a9": "Inicializar submódulos",
@@ -6699,6 +6700,7 @@
   "518bcedca1107e81": "Fixar projeto",
   "48ac658eee08010e": "Configurações do projeto",
   "7bb1f03cc97c271a": "Falha ao adicionar o projeto",
+  "49bebc42afdc9546": "O nome desta pasta termina com um caractere em branco que os caminhos de projeto não podem manter. Renomeie a pasta e selecione-a novamente.",
   "26e917e1e9996511": "Caminhos no estilo Windows só são compatíveis com o Windows.",
   "2f2d2f8df1924538": "Caminhos relativos exigem um projeto ativo.",
   "d147f1131d17866e": "Falha ao desarquivar o projeto",
@@ -9668,6 +9670,9 @@
   "a8175464e9a87042": "Mais opções de aprovação",
   "6c11f1262e9345cf": "Mostrar a pergunta e as opções",
   "8d81f55316b149aa": "Ocultar a pergunta e as opções",
+  "4664bc74668eba7f": "Pergunta",
+  "495fcf43280549d1": [["provider"], " precisa de uma resposta"],
+  "f2491d1cd8ba6272": "O agente precisa de uma resposta",
   "2b5e43938bc6c7cf": "Dispensar a pergunta sem responder",
   "22fd06b218d9da8a": "Enviando...",
   "90fb00d7799dd2a1": "Enviar",
@@ -11076,6 +11081,16 @@
   "3a02a2fef4bc8115": "Atividade",
   "2e3883e61e916493": "imagem",
   "ba2e438fdf4bed98": "Chamadas de ferramenta",
+  "63765670d612e2c0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " agente ativo"],
+        "other": [["count"], " agentes ativos"]
+      }
+    ]
+  ],
   "f4863adc6ba72b82": "Script de configuração",
   "573cc24c455d486e": [
     "A configuração em segundo plano ainda está em execução: ",
@@ -14618,17 +14633,8 @@
   "0bfeccb3889fefd7": "Comentar",
   "c92c71007261fb79": "Revisão enviada",
   "1549a5d96bbb3b25": "Aprovar",
-  "30f9faf608c0b074": [
-    [
-      "term",
-      "select",
-      {
-        "cr": "Solicitação de alteração aprovada",
-        "mr": "Merge request aprovado",
-        "other": "Pull request aprovado"
-      }
-    ]
-  ],
+  "f398801cdffd7c63": "Você aprovou",
+  "7a05b13179a956f4": "Sem acesso de escrita, sua aprovação fica visível, mas não conta para as revisões obrigatórias.",
   "0521b5748d7f17ca": "Solicitar alterações",
   "3b15f9504d621ef8": "Não foi possível enviar a revisão",
   "796008d45d7ae861": "O host recusou a revisão. Seu rascunho continua aqui para tentar novamente.",
@@ -15392,6 +15398,7 @@
   "1b604ba15b1939c0": "Abrir no host",
   "90affb45e8855742": ["Abrir no ", ["host"]],
   "3e8600bbd366d3b6": "Copiar link",
+  "dbffeb94bb6f66bb": "Copiar outros",
   "6a3ad942ccef649c": "Não foi possível copiar o link",
   "aa33f1bf18961089": "Revisão solicitada",
   "01ae2533bad86ff9": "De sua autoria",
@@ -20658,8 +20665,21 @@
   "e63d54d19bfab6c5": [["server"], " removido"],
   "3945df5ce3096fc9": ["Sair de ", ["server"]],
   "ca1bdac0c5379462": ["Verificar ", ["server"], " de novo"],
-  "4f9386d0bebc066a": ["Mais opções de ", ["server"]],
   "68175de4e6df4d1d": ["Remover ", ["server"], "?"],
+  "88159ef0732ea254": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " servidor MCP precisa de atenção"],
+        "other": [["count"], " servidores MCP precisam de atenção"]
+      }
+    ]
+  ],
+  "7acaee18e3a7470e": ["É preciso entrar em ", ["provider"]],
+  "30a9a76e5bc07697": ["Falha ao iniciar em ", ["provider"]],
+  "961326a902d7b9df": ["Remover ", ["server"], " do T3 Code"],
+  "84f36e855a325b37": "Os agentes no T3 Code deixarão de carregar este servidor. A configuração original será mantida. Você pode reativá-lo em “Encontrados nos seus agentes”.",
   "ed16b7112186fcee": "Encontrados nos seus agentes",
   "ac0e43322ffe0fa7": "Mostrar servidores de",
   "79a8700babd53540": "Já está no T3 Code.",
@@ -20694,7 +20714,7 @@
   "09699211838572a5": "Precisa de login",
   "4cfc9c05b5b568d7": "Outros servidores",
   "ce3e67b64d87bb9c": "Saindo…",
-  "b8754f7527d78d38": "Os agentes deixam de recebê-lo do T3 Code, e o T3 Code sai da conta nele.",
+  "1982fcdabf3508e7": "O T3 Code encerra a sessão, a menos que outra configuração a utilize.",
   "e1c877654d08f0ac": "Os agentes deixam de recebê-lo do T3 Code.",
   "871c4d2ef9412bb1": "Servidores das configurações dos seus agentes. Adicionar um copia para o T3 Code sem alterar os arquivos deles.",
   "7d15dc75ec276b91": "Lendo as configurações dos seus agentes…",
@@ -21398,7 +21418,6 @@
   "975137f883225ea8": "Só pastas podem ser adicionadas como projetos",
   "b1334089f58d4000": "Solte arquivos em uma thread para anexá-los.",
   "ba96aa0a018ba351": "Solte pastas para adicionar projetos",
-  "48fd5559566d388a": "Dispensar aviso",
   "8331636ba4228be0": [["agent"], " (compartilhado)"],
   "c153f5c952ec25fd": [["count"], " máquinas precisam de atenção"],
   "dbf65348c52b51c2": [["count"], " máquinas estão com pouca memória"],
@@ -23315,6 +23334,10 @@
   "39b83a62239554fc": "Redefinir a direção das barras de limite de uso para o padrão",
   "1d28859f957f9a4b": "Usado",
   "4817dcff4ca87b3a": [["elapsed"], "% usado até agora"],
+  "291741e84bb0c0fd": "Redimensionar imagens anexadas",
+  "0385e3e3daecde0e": "Redimensiona imagens anexadas para no máximo 2000px no lado maior. Desative para manter as dimensões originais até 10 MB; alguns provedores rejeitam imagens grandes em threads longas. Salvo neste dispositivo.",
+  "1665f300c7036112": "Redefinir o redimensionamento de imagens anexadas para o padrão",
+  "299583213d216715": "redimensionar reduzir 2000px original resolução total foto captura envio compositor",
   "ade31d8f3cd4a6ba": [
     "Copiar link ",
     [
@@ -23391,7 +23414,6 @@
   "3929694003d683ca": "Excluir…",
   "fcdec2506ba52c87": "Organizar",
   "73d28359cd450c43": "Renomear…",
-  "5d17cc8341b19ee1": "Link da thread",
   "1d0c0c1419decff5": "Fixar",
   "aefb74928bd5de6a": "Concluir",
   "4412f47232ce48f8": "Transferir",
@@ -23429,5 +23451,12 @@
   "020d18c320e5dd3f": "Mover para baixo",
   "f706aecb14cff5d5": ["Entrada: ", ["tokens"], ", ", ["cached"], " em cache"],
   "4dfea773d58f15a8": ["Entrada: ", ["tokens"]],
-  "a9de1f058a7e1f55": ["Saída: ", ["tokens"]]
+  "a9de1f058a7e1f55": ["Saída: ", ["tokens"]],
+  "eaf3beb8101eccd9": "Nenhuma opção selecionada",
+  "6a1d62b29c4562f0": "Os recursos do Labs não são estáveis",
+  "d35a2f7b216acf35": "Tudo no Labs ainda está em desenvolvimento. Estes recursos podem mudar, quebrar ou sumir em qualquer atualização, e alguns agem sobre suas threads e máquinas.",
+  "66825eec862c9c1c": "Ative apenas o que você quiser testar. Você pode desativar qualquer um deles aqui depois.",
+  "454bb336dd9f898e": "Voltar",
+  "0cba1f5dd57f69fe": "Entendi",
+  "7fb7ec3e37bcad13": "Não foi possível salvar. Tente novamente."
 }

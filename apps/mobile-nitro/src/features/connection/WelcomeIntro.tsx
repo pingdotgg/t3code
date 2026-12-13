@@ -6,7 +6,7 @@ import {
   layers,
   maxLoadWait,
   motion,
-} from "../../../../mobile/src/components/ui/welcomeMotion.ts";
+} from "@t3tools/client-runtime/welcome-motion";
 import horizon from "../../../../mobile/assets/welcome-motion/horizon.jpg";
 import orbits from "../../../../mobile/assets/welcome-motion/orbits.png";
 import mark from "../../../../mobile/assets/welcome-motion/mark.png";
