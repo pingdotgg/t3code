@@ -11,6 +11,7 @@ import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as DatabaseMaintenance from "./DatabaseMaintenance.ts";
+import { BUILD_MIGRATION_HEAD } from "./Migrations.ts";
 import * as Sqlite from "./Sqlite.ts";
 
 it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))(
@@ -147,6 +148,18 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
           const sql = yield* SqlClient.SqlClient;
           assert.deepEqual(yield* sql`SELECT value FROM retained_data`, [{ value: "keep" }]);
         }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath, readonly: true })));
+
+        // A failed startup also runs this finalizer, even when it refused the database.
+        yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`INSERT INTO effect_sql_migrations (migration_id, name)
+            VALUES (${BUILD_MIGRATION_HEAD + 1}, 'FutureLayout')`;
+        }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
+        const before = yield* fs.readFile(dbPath);
+        yield* fs.writeFileString(files.request, "");
+        yield* DatabaseMaintenance.runRequestedReclaim(dbPath);
+        assert.include(yield* fs.readFileString(files.failure), "FutureLayout");
+        assert.deepEqual(yield* fs.readFile(dbPath), before);
 
         const brokenPath = path.join(baseDir, "broken", "statev2.sqlite");
         const broken = DatabaseMaintenance.reclaimFiles(path, brokenPath);
