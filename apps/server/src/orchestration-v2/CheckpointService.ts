@@ -1102,10 +1102,8 @@ export const layer: Layer.Layer<
           });
           // Uncommitted work the turn left alone is the baseline's snapshot again, so its ref is
           // copied instead of every file being staged: most repositories of a turn are untouched.
-          if (
-            cleanHead === null &&
-            cleanAtStart === null &&
-            (yield* checkpointStore
+          if (cleanHead === null && cleanAtStart === null) {
+            const copied = yield* checkpointStore
               .copyCheckpointRefIfUnchanged({
                 cwd,
                 fromCheckpointRef: baselineRef,
@@ -1115,9 +1113,9 @@ export const layer: Layer.Layer<
                 }),
                 ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
               })
-              .pipe(Effect.orElseSucceed(() => false)))
-          ) {
-            return unchanged;
+              .pipe(Effect.orElseSucceed(() => false));
+            // Uncommitted work is snapshotted whether or not its baseline exists.
+            return copied ? unchanged : { changed: true as const, cleanHead };
           }
           const baselineExists = yield* checkpointStore
             .hasCheckpointRef({ cwd, checkpointRef: baselineRef })

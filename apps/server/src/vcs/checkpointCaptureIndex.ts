@@ -481,7 +481,7 @@ export const make = (
   const unchanged = Effect.fn("GitVcsDriver.checkpoints.captureIndexUnchanged")(
     function* <E>(input: {
       readonly location: Location;
-      /** Read only once the index is known to be the tree's. */
+      /** Read only once the files match the index: a refused copy leaves it to the capture. */
       readonly fingerprint: Effect.Effect<string, E>;
       readonly topLevel: string;
       readonly prefix: string;
@@ -498,8 +498,7 @@ export const make = (
       if (
         meta.tree !== input.tree ||
         meta.scope !== input.location.scope ||
-        meta.cwd !== input.location.cwd ||
-        meta.fingerprint !== (yield* input.fingerprint)
+        meta.cwd !== input.location.cwd
       ) {
         return false;
       }
@@ -583,10 +582,12 @@ export const make = (
         { concurrency: 64 },
       );
       if (restored.includes(true)) return false;
-      if (added.length === 0) return true;
-      if ((yield* respelled(input.topLevel, added, meta.fingerprint, input.head)).size > 0)
-        return false;
-      return (yield* noLongerStaged(input.topLevel, added))?.size === 0;
+      if (added.length > 0) {
+        if ((yield* respelled(input.topLevel, added, meta.fingerprint, input.head)).size > 0)
+          return false;
+        if ((yield* noLongerStaged(input.topLevel, added))?.size !== 0) return false;
+      }
+      return meta.fingerprint === (yield* input.fingerprint);
     },
     Effect.orElseSucceed(() => false),
   );

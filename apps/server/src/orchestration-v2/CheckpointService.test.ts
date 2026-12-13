@@ -459,7 +459,7 @@ it.effect("copies the baseline of a repository whose uncommitted work a turn lef
           Layer.mock(CheckpointStore.CheckpointStore)({
             isGitRepository: () => Effect.succeed(true),
             resolveCleanHead: () => Effect.succeed(null),
-            hasCheckpointRef: () => Effect.succeed(true),
+            hasCheckpointRef: () => record("exists").pipe(Effect.as(true)),
             copyCheckpointRefIfUnchanged: ({ fromCheckpointRef, toCheckpointRef, excludePaths }) =>
               record(
                 `copy ${ordinal(fromCheckpointRef)} to ${ordinal(toCheckpointRef)} without ${excludePaths?.join()}`,
@@ -488,7 +488,7 @@ it.effect("copies the baseline of a repository whose uncommitted work a turn lef
       assert.isTrue(Option.isNone(yield* captureTurn(1)));
       assert.deepEqual(yield* Ref.get(calls), ["copy /0 to /1 without nested"]);
 
-      // Once a turn changes it, the repository is snapshotted as before.
+      // Once a turn changes it, the repository is snapshotted without asking for the baseline.
       yield* Ref.set(untouched, false);
       yield* captureTurn(2);
       assert.deepEqual((yield* Ref.get(calls)).slice(1), [

@@ -2032,7 +2032,16 @@ it.effect("copies a checkpoint only while a capture would record the same files"
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const driver = yield* GitVcsDriver.makeVcsDriverShape();
+    const liveProcess = yield* VcsProcess.VcsProcess;
+    let configReads = 0;
+    const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
+      Effect.provideService(VcsProcess.VcsProcess, {
+        run: (input) => {
+          if (input.args.includes("--get-regexp")) configReads++;
+          return liveProcess.run(input);
+        },
+      }),
+    );
     const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-checkpoint-unchanged-" });
     const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
     const file = (name: string) => path.join(cwd, name);
@@ -2065,10 +2074,13 @@ it.effect("copies a checkpoint only while a capture would record the same files"
       label: string,
       change: Effect.Effect<unknown, E>,
     ) {
+      configReads = 0;
       assert.isTrue(yield* copy(ordinal, { excludePaths }), `before ${label}`);
       assert.strictEqual(yield* commitOf(ordinal + 1), yield* commitOf(ordinal));
       yield* change;
       assert.isFalse(yield* copy(ordinal + 1, { excludePaths }), label);
+      // The capture after a refused copy reads the config, so the copy leaves it unread.
+      assert.strictEqual(configReads, 1, label);
       assert.isFalse(
         yield* driver.checkpoints.hasCheckpointRef({ cwd, checkpointRef: ref(ordinal + 2) }),
       );
