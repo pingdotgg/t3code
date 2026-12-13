@@ -250,13 +250,13 @@ import { McpServerIconsProvider } from "./McpServerIconsContext";
 
 export interface ThreadDetailScreenProps {
   readonly draftMode?: {
-    /** viewportHeight excludes the composer so draft chrome can resize it without feedback. */
+    /** availableHeight is the room between headerInset and bottomInset above the composer. */
     readonly content: (
       headerInset: number,
       bottomInset: number,
-      viewportHeight: number,
+      availableHeight: number,
     ) => React.ReactNode;
-    readonly controls: (viewportHeight: number) => React.ReactNode;
+    readonly controls: (availableHeight: number) => React.ReactNode;
     readonly editorRef: React.RefObject<ComposerEditorHandle | null>;
     readonly sendBlockedReason: string | null;
     readonly interactionLocked: boolean;
@@ -1188,7 +1188,17 @@ function ThreadDetailBody(
     );
   };
   const screenAreaHeight = screenHeight ?? windowHeight;
-  const draftViewportHeight = screenAreaHeight - navigationHeaderHeight - liveKeyboardHeight;
+  // Matches KeyboardStickyView's lift (keyboard - composerKeyboardOffset); the composer's measured
+  // height already includes composerBottomInset.
+  const draftKeyboardInset =
+    keyboardStickyEnabled && liveKeyboardHeight > 0
+      ? Math.max(0, liveKeyboardHeight - composerKeyboardOffset)
+      : 0;
+  const draftBottomInset = controlInsets.bottom + draftKeyboardInset + estimatedOverlayHeight;
+  const draftHeroSpaceHeight = Math.max(
+    0,
+    screenAreaHeight - navigationHeaderHeight - draftBottomInset,
+  );
   // The question card reads the keyboard frame on the UI thread, in the same frame the sticky
   // view translates, so it gets the full height while the keyboard is closed and never crosses
   // the header while the keyboard moves.
@@ -1647,11 +1657,7 @@ function ThreadDetailBody(
       <ThreadViewEffects threadRef={props.selectedThreadDetailRef} />
       {!usesNativeWorkspaceColumns ? <NativeLayoutObserver onChange={setScreenMetrics} /> : null}
       {props.draftMode ? (
-        props.draftMode.content(
-          navigationHeaderHeight,
-          liveKeyboardHeight + estimatedOverlayHeight + 24,
-          draftViewportHeight,
-        )
+        props.draftMode.content(navigationHeaderHeight, draftBottomInset, draftHeroSpaceHeight)
       ) : showContent ? (
         <View
           style={{ flex: 1 }}
@@ -2130,7 +2136,7 @@ function ThreadDetailBody(
                             : gt`Ask anything`
                         }
                         contentMaxWidth={contentMaxWidth}
-                        draftControls={props.draftMode?.controls(draftViewportHeight)}
+                        draftControls={props.draftMode?.controls(draftHeroSpaceHeight)}
                         connectionState={props.connectionStateLabel}
                         environmentLabel={props.environmentLabel}
                         selectedThread={props.selectedThread}

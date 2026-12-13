@@ -12,6 +12,7 @@ import { useRememberThreadProject } from "./useRememberThreadProject";
 import { scopedProjectKey } from "../../lib/scopedEntities";
 import { connectionTone } from "../connection/connectionTone";
 import { runtimeConnectionErrorText } from "../connection/environmentStatusText";
+import { useScaledTextRole } from "../settings/appearance/useScaledTextRole";
 import { AppBar } from "../../components/ui/AppBar";
 import { ThreadId } from "@t3tools/contracts";
 
@@ -30,7 +31,13 @@ import {
   useRoute,
 } from "@react-navigation/native";
 import { useEffect, useRef, useState } from "react";
-import { Platform, Pressable, View } from "react-native";
+import {
+  Platform,
+  Pressable,
+  useWindowDimensions,
+  View,
+  type LayoutChangeEvent,
+} from "react-native";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { KeyboardController, KeyboardStickyView } from "react-native-keyboard-controller";
 
@@ -107,9 +114,7 @@ import { mobilePreferencesAtom } from "../../state/preferences";
 
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 
-// Below this (keyboard up on iPad, phone landscape) the hero cannot fit above the composer,
-// so the project and environment pickers move into the composer controls instead.
-const SHORT_DRAFT_VIEWPORT_HEIGHT = 380;
+const HERO_VERTICAL_PADDING = 16;
 const HEADING_PROJECT_SLOT = "\uE000";
 
 function NewTaskWorkspaceIcon(props: {
@@ -171,6 +176,13 @@ export function NewTaskDraftScreen(props: {
   const gt = useGT();
   const m = useMessages();
   const [creationMetadata] = useState(makeTurnCommandMetadata);
+  const { fontScale, width: windowWidth } = useWindowDimensions();
+  const headingTypography = useScaledTextRole("largeTitle");
+  const footnoteTypography = useScaledTextRole("footnote");
+  const [measuredHero, setMeasuredHero] = useState<{
+    readonly key: string;
+    readonly height: number;
+  } | null>(null);
   const projects = useProjects();
   const flow = useNewTaskFlow();
   const navigation = useNavigation();
@@ -793,8 +805,39 @@ export function NewTaskDraftScreen(props: {
   const headingBreak = headingBefore.trimEnd().lastIndexOf(" ");
   const headingFirstLine = headingBreak < 0 ? headingBefore : headingBefore.slice(0, headingBreak);
   const headingLead = headingBreak < 0 ? "" : headingBefore.slice(headingBreak + 1);
+  const heroLayoutKey = [
+    flow.isScratchDraft ? "scratch" : "project",
+    isIncomingShareUnavailable ? "share" : "none",
+    headingFirstLine,
+    headingLead,
+    selectedProjectLabel ?? selectedProject.title,
+    headingAfter,
+    Math.round(windowWidth),
+    fontScale,
+    headingTypography.lineHeight,
+  ].join("\0");
+  const measuredHeroHeight = measuredHero?.key === heroLayoutKey ? measuredHero.height : 0;
+  const headingLineHeight = headingTypography.lineHeight * fontScale;
+  const footnoteLineHeight = footnoteTypography.lineHeight * fontScale;
+  const estimatedHeroHeight =
+    (flow.isScratchDraft
+      ? headingLineHeight + 8 + footnoteLineHeight + 16
+      : headingLineHeight * 2 + 7 + 24 + footnoteLineHeight + 16) +
+    (isIncomingShareUnavailable ? footnoteLineHeight * 2 + 24 : 0);
+  // Hiding the hero mounts contextControls in the composer, shrinking availableHeight by their
+  // height so toggling avoids oscillation (and requires that much room back before re-showing).
+  const minDraftHeroHeight =
+    Math.ceil(Math.max(estimatedHeroHeight, measuredHeroHeight)) + HERO_VERTICAL_PADDING * 2;
+  const handleHeroLayout = (event: LayoutChangeEvent) => {
+    const height = Math.ceil(event.nativeEvent.layout.height);
+    setMeasuredHero((current) =>
+      current?.key === heroLayoutKey && current.height === height
+        ? current
+        : { key: heroLayoutKey, height },
+    );
+  };
   const hero = flow.isScratchDraft ? (
-    <View className="items-center gap-2 px-6" testID="new-task-hero">
+    <View className="items-center gap-2 px-6" onLayout={handleHeroLayout} testID="new-task-hero">
       <Text className="text-center text-2xl font-t3-medium tracking-tight text-foreground">
         <T>What should we work on?</T>
       </Text>
@@ -813,7 +856,7 @@ export function NewTaskDraftScreen(props: {
       {shareUnavailableNotice}
     </View>
   ) : (
-    <View className="items-center gap-6 px-6" testID="new-task-hero">
+    <View className="items-center gap-6 px-6" onLayout={handleHeroLayout} testID="new-task-hero">
       <View className="w-full items-center gap-1.5">
         <Text className="text-center text-2xl font-t3-medium tracking-tight text-foreground">
           {headingFirstLine}
@@ -848,8 +891,8 @@ export function NewTaskDraftScreen(props: {
     </View>
   );
   // The nested hero scroll view does not receive UIKit's automatic navigation inset in split columns.
-  const heroViewport = (headerInset: number, bottomInset: number, viewportHeight: number) =>
-    viewportHeight < SHORT_DRAFT_VIEWPORT_HEIGHT ? null : (
+  const heroViewport = (headerInset: number, bottomInset: number, availableHeight: number) =>
+    availableHeight < minDraftHeroHeight ? null : (
       <NativeScrollEdgeEffectsContext
         value={{ top: "hidden", bottom: "hidden", left: "hidden", right: "hidden" }}
       >
@@ -869,7 +912,7 @@ export function NewTaskDraftScreen(props: {
             className="flex-1"
             contentInsetAdjustmentBehavior="never"
             contentContainerClassName="grow items-center"
-            contentContainerStyle={{ paddingVertical: 24 }}
+            contentContainerStyle={{ paddingVertical: HERO_VERTICAL_PADDING }}
             keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
@@ -1000,7 +1043,7 @@ export function NewTaskDraftScreen(props: {
     </View>
   );
 
-  const draftControls = (viewportHeight: number) => (
+  const draftControls = (availableHeight: number) => (
     <View className="pb-1">
       {projectClone && projectClone.phase !== "done" && selectedProject ? (
         <View className="px-1 pb-2">
@@ -1026,7 +1069,7 @@ export function NewTaskDraftScreen(props: {
           />
         </View>
       ) : null}
-      {viewportHeight < SHORT_DRAFT_VIEWPORT_HEIGHT ? contextControls : null}
+      {availableHeight < minDraftHeroHeight ? contextControls : null}
       {flow.canChooseWorkspace ? workspaceControls : null}
     </View>
   );
