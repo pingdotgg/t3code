@@ -73,7 +73,7 @@ function blockTextDirections(tree: HastNode) {
     const authored = block.properties?.dir;
     if (typeof authored === "string" && /^(?:ltr|rtl)$/i.test(authored)) continue;
     const script = scriptOf(block);
-    const dir = textDirection(proseText(block)) ?? script;
+    const dir = script === "rtl" ? (textDirection(proseText(block)) ?? script) : script;
     if (dir) block.properties = { ...block.properties, dir };
   }
 }
