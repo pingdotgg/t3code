@@ -292,6 +292,7 @@ const make = Effect.gen(function* () {
               eq(relayLiveActivities.deviceId, registration.deviceId),
             ),
           );
+        // Foreground token refresh must retain the original arming time or grace can swallow an owed end event.
         const sameActivity = current?.activityPushToken === registration.activityPushToken;
         const armedAt = (sameActivity ? current.remoteStartedAt : null) ?? updatedAt;
 
