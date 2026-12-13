@@ -395,6 +395,32 @@ const resolveCanonicalWorkspaceFile = Effect.fn("AssetAccess.resolveCanonicalWor
   },
 );
 
+// An archived project's folder is not searched: it keeps its own icon, else the one found while
+// it was active.
+const findArchivedFavicon = Effect.fn("AssetAccess.findArchivedFavicon")(function* (
+  workspaceRoot: string,
+  candidates: ReadonlyArray<string | null | undefined>,
+) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const workspacePaths = yield* WorkspacePaths.WorkspacePaths;
+  for (const candidate of candidates) {
+    if (!candidate) continue;
+    const absolutePath = path.isAbsolute(candidate)
+      ? candidate
+      : yield* workspacePaths
+          .resolveRelativePathWithinRoot({ workspaceRoot, relativePath: candidate })
+          .pipe(
+            Effect.map((resolved) => resolved.absolutePath),
+            Effect.catchTags({ WorkspacePathOutsideRootError: () => Effect.succeed(null) }),
+          );
+    if (absolutePath === null) continue;
+    const info = yield* ProjectFaviconResolver.optionOnMissing(fileSystem.stat(absolutePath));
+    if (Option.isSome(info) && info.value.type === "File") return absolutePath;
+  }
+  return null;
+});
+
 const resolveCanonicalWorkspaceFileForRequest = (input: {
   readonly workspaceRoot: string;
   readonly relativePath: string;
@@ -647,8 +673,8 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
   readonly resource: AssetResource;
   readonly workspaceRoot?: string;
   readonly projectFaviconPath?: string;
-  /** Skips icon discovery: the icon already found for the project, or null for the fallback. */
-  readonly discoveredFaviconPath?: string | null;
+  /** An archived project, whose folder may be gone, with the icon found while it was active. */
+  readonly archived?: { readonly discoveredFaviconPath: string | null };
   /** Where a cloned project's checkout stands, while the clone tracker still knows it. */
   readonly projectCheckout?: "pending" | "cloned";
 }) {
@@ -813,6 +839,10 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
     }
     case "project-favicon": {
       const workspaceRoot = yield* workspacePaths.normalizeWorkspaceRoot(input.resource.cwd).pipe(
+        Effect.catchTags({
+          WorkspaceRootNotExistsError: (error) =>
+            input.archived === undefined ? Effect.fail(error) : Effect.succeed(null),
+        }),
         Effect.mapError(
           (cause) =>
             new AssetWorkspaceRootNormalizationError({
@@ -821,6 +851,18 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
             }),
         ),
       );
+      if (workspaceRoot === null) {
+        // The fallback names no file, so the missing folder is never resolved or served.
+        claims = {
+          version: 1,
+          kind: "project-favicon",
+          workspaceRoot: input.resource.cwd,
+          relativePath: null,
+          expiresAt,
+        };
+        fileName = PROJECT_FAVICON_FALLBACK_MARKER;
+        break;
+      }
       const faviconResolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
       // A lookup in a half-cloned checkout would cache a miss that outlives the clone.
       // Once it lands, a miss cached before (by enrichment) is stale too.
@@ -828,8 +870,19 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
       const faviconPath =
         input.projectCheckout === "pending"
           ? null
-          : input.discoveredFaviconPath !== undefined
-            ? input.discoveredFaviconPath
+          : input.archived !== undefined
+            ? yield* findArchivedFavicon(workspaceRoot, [
+                input.projectFaviconPath,
+                input.archived.discoveredFaviconPath,
+              ]).pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new AssetProjectFaviconInspectionError({
+                      resource: input.resource,
+                      cause,
+                    }),
+                ),
+              )
             : yield* faviconResolver
                 .resolvePath(workspaceRoot, input.projectFaviconPath ?? undefined)
                 .pipe(

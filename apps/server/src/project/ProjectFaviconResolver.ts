@@ -411,7 +411,7 @@ export const optionOnNotFound = <A, R>(
   );
 
 // A path through a file (ENOTDIR) or a symlink loop names no file either.
-const optionOnMissing = <A, R>(
+export const optionOnMissing = <A, R>(
   effect: Effect.Effect<A, PlatformError.PlatformError, R>,
 ): Effect.Effect<Option.Option<A>, PlatformError.PlatformError, R> =>
   optionOnNotFound(effect).pipe(
