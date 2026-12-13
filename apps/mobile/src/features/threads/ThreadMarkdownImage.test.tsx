@@ -94,8 +94,10 @@ vi.mock("../../components/ui/NativePresentation", () => ({
 }));
 vi.mock("../../state/mediaActions", () => ({ useMediaActions: () => ({ actions: [] }) }));
 vi.mock("../../state/assets", () => ({ useAssetUrlState: vi.fn() }));
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts";
 
+import { FilePreviewGallery } from "../../components/ui/FilePreviewGallery";
+import { filePreviewSourceIdentifier } from "../../lib/filePreviewGallery";
 import { useAssetUrlState } from "../../state/assets";
 import {
   MarkdownImageAvailableWidthContext,
@@ -342,6 +344,44 @@ it("gives each occurrence of a repeated image its own presentation source", asyn
     await act(async () => harness.pressable.onPress?.({ nativeEvent: {} }));
     expect(onPressPreview).toHaveBeenCalledWith(
       expect.objectContaining({ sourceIdentifier: second }),
+    );
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it("registers a gallery page under the identifier the viewer closes into after a swipe", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  vi.mocked(useAssetUrlState).mockReturnValue({
+    _tag: "Success",
+    url: "https://example.test/output.png",
+  } as ReturnType<typeof useAssetUrlState>);
+  harness.presentationSources = [];
+  const root = createRoot(document.createElement("div"));
+  const resource = {
+    _tag: "tool-output-image",
+    threadId: "thread" as ThreadId,
+    itemId: "item" as TurnItemId,
+    index: 0,
+  } as const;
+  const page = { kind: "image", environmentId: "env" as EnvironmentId, resource } as const;
+  try {
+    await act(async () =>
+      root.render(
+        <MarkdownImageAvailableWidthContext value={345}>
+          <FilePreviewGallery value={[page]}>
+            <ThreadMarkdownImage
+              environmentId={page.environmentId}
+              resource={resource}
+              alt={null}
+              onPressPreview={vi.fn()}
+            />
+          </FilePreviewGallery>
+        </MarkdownImageAvailableWidthContext>,
+      ),
+    );
+    expect(new Set(harness.presentationSources)).toEqual(
+      new Set([filePreviewSourceIdentifier(page)]),
     );
   } finally {
     await act(async () => root.unmount());

@@ -11,7 +11,7 @@ import { parse, SvgAst, type JsxAST } from "react-native-svg";
 import { Pressable, StyleSheet, View, type ViewStyle } from "react-native";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
-import { useFilePreviewGallery } from "../../components/ui/FilePreviewGallery";
+import { FilePreviewGallery, useFilePreviewGallery } from "../../components/ui/FilePreviewGallery";
 import { AppText as Text } from "../../components/ui/AppText";
 import type { FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { MediaActionsMenu } from "../../components/MediaActionsMenu";
@@ -22,7 +22,7 @@ import { useAssetUrlState } from "../../state/assets";
 import { WorkspaceMutationIdContext } from "./workspaceMutationIdContext";
 import { ZoomableImagePressable } from "./ZoomableImagePressable";
 import { assetImageCacheKey } from "../../lib/assetImageSource";
-import { filePreviewSourceIdentifier } from "../../lib/filePreviewGallery";
+import { filePreviewKey, filePreviewSourceIdentifier } from "../../lib/filePreviewGallery";
 import {
   decodeDataUriComponent,
   INLINE_SVG_DATA_URL,
@@ -96,7 +96,7 @@ const noSvgDocumentAtom = Atom.make(AsyncResult.initial<SvgDocument, SvgLoadErro
 export function ThreadMarkdownImageView(props: {
   readonly uri: string | null;
   readonly sourceKey: string;
-  readonly sourceIdentifier?: string;
+  readonly sourceIdentifier?: string | undefined;
   readonly cacheKey?: string | undefined;
   readonly unavailable: boolean;
   readonly unavailableDetail?: string | undefined;
@@ -290,6 +290,16 @@ export function ThreadMarkdownImage(props: {
 }) {
   const gt = useGT();
   const withGallery = useFilePreviewGallery();
+  const galleryGroup = useContext(FilePreviewGallery);
+  const previewItem = {
+    kind: "image",
+    environmentId: props.environmentId,
+    resource: props.resource,
+  } as const;
+  // Gallery pages the user swipes to close into their thumbnail by resource, so those keep the
+  // shared identifier; any other copy gets its own so a repeated image opens from the one tapped.
+  const previewKey = filePreviewKey(previewItem);
+  const galleryPage = galleryGroup.some((item) => filePreviewKey(item) === previewKey);
   const workspaceMutationId = useContext(WorkspaceMutationIdContext);
   const assetUrl = useAssetUrlState(
     props.environmentId,
@@ -318,11 +328,7 @@ export function ThreadMarkdownImage(props: {
           : undefined
       }
       sourceKey={sourceKey}
-      sourceIdentifier={filePreviewSourceIdentifier({
-        kind: "image",
-        environmentId: props.environmentId,
-        resource: props.resource,
-      })}
+      sourceIdentifier={galleryPage ? filePreviewSourceIdentifier(previewItem) : undefined}
       unavailable={assetUrl._tag === "Failure"}
       unavailableDetail={
         assetUrl._tag === "Failure" && assetUrl.reason === "missing-file-access"
