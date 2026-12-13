@@ -158,27 +158,32 @@ export function PullRequestChecksPopover({
   environmentId?: EnvironmentId;
   reference?: PullRequestRef;
   threadRef?: ScopedThreadRef | null;
-  variant?: "icon" | "count";
+  variant?: "icon" | "count" | "summary";
   className?: string;
   render?: React.ReactElement;
 }) {
   const gt = useGT();
   const resolve = useMessages();
   const presentation = pullRequestChecksStatePresentation(checksState, resolve);
-  const countLabel = checks === undefined ? null : pullRequestChecksCountLabel(checks, resolve);
   const summary =
     checks === undefined || stale ? null : summarizePullRequestChecks(checks, resolve);
+  const label =
+    variant === "count" && checks !== undefined
+      ? pullRequestChecksCountLabel(checks, resolve)
+      : variant === "summary"
+        ? summary
+        : null;
   return (
     <Popover>
       <PopoverTrigger
-        nativeButton={variant === "count"}
+        nativeButton={variant !== "icon"}
         aria-label={
-          variant === "count"
+          variant !== "icon"
             ? gt`Open checks: ${{ summary: summary ?? presentation.label }}`
             : gt`Checks: ${{ summary: presentation.label }}`
         }
         render={
-          variant === "count" ? (
+          variant !== "icon" ? (
             (render ?? <Button variant="ghost" size="sm" className={className} />)
           ) : (
             <span
@@ -190,10 +195,16 @@ export function PullRequestChecksPopover({
         }
         onClick={(event) => event.stopPropagation()}
       >
-        <presentation.Icon aria-hidden className={cn("size-3.5", presentation.toneClassName)} />
-        {variant === "count" && countLabel !== null ? (
-          <span className="min-w-0 truncate tabular-nums">{countLabel}</span>
-        ) : null}
+        {variant === "summary" &&
+        checksState === "pending" &&
+        !stale &&
+        checks !== undefined &&
+        !checks.some((check) => check.status === "action-required") ? (
+          <PullRequestCheckStatusIcon status="pending" />
+        ) : (
+          <presentation.Icon aria-hidden className={cn("size-3.5", presentation.toneClassName)} />
+        )}
+        {label !== null ? <span className="min-w-0 truncate tabular-nums">{label}</span> : null}
       </PopoverTrigger>
       <PopoverPopup
         align="start"
