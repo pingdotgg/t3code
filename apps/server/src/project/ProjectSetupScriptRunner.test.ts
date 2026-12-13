@@ -404,6 +404,11 @@ describe.skipIf(!pwshAvailable)("PowerShell setup completion", () => {
     { name: "a throw", command: "Write-Output started\r\nthrow 'boom'", exitCode: 1 },
     { name: "a syntax error", command: "if (", exitCode: 1 },
     { name: "a native exit code", command: "pwsh -NoProfile -Command 'exit 7'", exitCode: 7 },
+    {
+      name: "a failed cmdlet after a native success",
+      command: "pwsh -NoProfile -Command 'exit 0'\r\nGet-Item ./.t3-missing-path",
+      exitCode: 1,
+    },
     { name: "a script of named blocks", command: "end {\r\n  Write-Output ok\r\n}", exitCode: 0 },
   ])("reports $exitCode for $name", ({ command, exitCode }) =>
     Effect.gen(function* () {
