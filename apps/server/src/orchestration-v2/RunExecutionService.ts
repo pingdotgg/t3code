@@ -1954,6 +1954,16 @@ export const layer: Layer.Layer<
           }
           return storedEvents.length;
         });
+        // Routing can mark the turn ended before its final checkpoint commits. Keep the
+        // snapshot available to the failed-run transaction until ingestion succeeds.
+        let flushingUsage: OrchestrationV2ProviderTurn | undefined;
+        const flushUsage = Effect.fnUntraced(function* (
+          update: NonNullable<ReturnType<typeof usage.finish>>,
+        ) {
+          flushingUsage = update.providerTurn;
+          yield* ingestDelivered(update, update);
+          flushingUsage = undefined;
+        });
         // The timer only wakes ingestion. The flush runs as an ingestion step outside any provider
         // batch, so it stays ordered with routing and snapshots, and a write has committed when
         // it returns.
@@ -2022,7 +2032,7 @@ export const layer: Layer.Layer<
             wokeAt === "view" || viewers.isViewed(input.run.threadId)
               ? usage.finish()
               : usage.takeDue(now);
-          if (pending) yield* ingestDelivered(pending, pending);
+          if (pending) yield* flushUsage(pending);
           const rootSettled = yield* Ref.get(rootRunFinalized);
           for (const event of assistantStreaming.takeIdleFlushes(now)) {
             // Settling the root run closed its messages; only children may still stream.
@@ -2046,8 +2056,9 @@ export const layer: Layer.Layer<
           if (!accepted) return;
           const now = DateTime.toEpochMillis(yield* DateTime.now);
           if (event.type === "turn.terminal") {
+            yield* Ref.set(terminalEvent, event);
             const pending = usage.finish();
-            if (pending) yield* ingestDelivered(pending, pending);
+            if (pending) yield* flushUsage(pending);
           }
           if (
             event.type === "provider_turn.updated" &&
@@ -2056,7 +2067,7 @@ export const layer: Layer.Layer<
           ) {
             yield* Ref.set(latestRootProviderTurn, event.providerTurn);
             const { flush, hold } = usage.offer(event, now, viewers.isViewed(input.run.threadId));
-            if (flush) yield* ingestDelivered(flush, flush);
+            if (flush) yield* flushUsage(flush);
             if (hold) return yield* scheduleIdleFlush;
           }
           let storedEventCount = 0;
@@ -2139,7 +2150,6 @@ export const layer: Layer.Layer<
             );
           }
           if (event.type === "turn.terminal") {
-            yield* Ref.set(terminalEvent, event);
             yield* Ref.set(rootTerminalSeen, true);
             yield* finalizeRootRun(event);
           }
@@ -2229,7 +2239,14 @@ export const layer: Layer.Layer<
                 Effect.gen(function* () {
                   const completedAt = yield* DateTime.now;
                   const routing = yield* Ref.get(eventRouting);
-                  const rootProviderTurn = yield* Ref.get(latestRootProviderTurn);
+                  const latestTurn = yield* Ref.get(latestRootProviderTurn);
+                  // A terminal provider update can omit counters and rely on the preceding write.
+                  const rootProviderTurn =
+                    flushingUsage?.tokenUsage &&
+                    latestTurn?.id === flushingUsage.id &&
+                    !latestTurn.tokenUsage
+                      ? { ...latestTurn, tokenUsage: flushingUsage.tokenUsage }
+                      : latestTurn;
                   const squashed = Cause.squash(cause);
                   // An exclusive session closes when its thread detaches, and no terminal
                   // follows. The process is gone, so a handoff settles here with no interrupt.
@@ -2286,6 +2303,8 @@ export const layer: Layer.Layer<
                     return;
                   }
                   const providerThread = yield* Ref.get(latestProviderThread);
+                  const terminal = yield* Ref.get(terminalEvent);
+                  const pendingTurn = flushingUsage ?? usage.finish()?.providerTurn;
                   // Stop background work too; the failed consumer cannot persist terminal events.
                   const abandonedProviderTurn =
                     routing.rootProviderTurnId !== null && !routing.rootTurnEnded
@@ -2308,7 +2327,7 @@ export const layer: Layer.Layer<
                             Effect.map((interrupted) => {
                               // Commit held usage with the failure, but leave the turn running
                               // so the next start retries the failed interrupt.
-                              if (!interrupted) return usage.finish()?.providerTurn ?? null;
+                              if (!interrupted) return pendingTurn ?? null;
                               // A terminal snapshot cached before a failed write still needs replay.
                               if (
                                 rootProviderTurn === null ||
@@ -2323,12 +2342,18 @@ export const layer: Layer.Layer<
                               };
                             }),
                           )
-                      : null;
+                      : terminal && pendingTurn?.id === terminal.providerTurnId
+                        ? {
+                            ...pendingTurn,
+                            status: terminal.status,
+                            completedAt,
+                            ...(terminal.promptDropped ? { promptDropped: true as const } : {}),
+                          }
+                        : null;
                   const latestItemOrdinal = yield* Ref.get(latestTurnItemOrdinal);
                   const openSubagents = yield* Ref.get(openRunOwnedSubagents);
                   const droppedPrompt =
-                    (yield* Ref.get(terminalEvent))?.promptDropped === true ||
-                    rootProviderTurn?.promptDropped === true;
+                    terminal?.promptDropped === true || rootProviderTurn?.promptDropped === true;
                   const recoveredHandoffs =
                     droppedPrompt && input.loadDroppedInlineHandoffs !== undefined
                       ? yield* input.loadDroppedInlineHandoffs()
