@@ -265,8 +265,10 @@ describe("Antigravity model catalog", () => {
 
     expect(thinkingOf("gemini")).toMatchObject({ id: "thinking_level", currentValue: "high" });
     expect(thinkingOf("claude")).toMatchObject({ id: "thinking_level", currentValue: "low" });
-    expect(thinkingOf("plain")).toBeUndefined();
-    expect(thinkingOf("unseen")).toBeUndefined();
+    expect(models.find((model) => model.slug === "plain")?.capabilities).toEqual({
+      optionDescriptors: [],
+    });
+    expect(models.find((model) => model.slug === "unseen")?.capabilities).toBeNull();
   });
 });
 
@@ -469,7 +471,14 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       );
       yield* harness.provider.onConfigOptionsUpdated(configOptions);
       expect((yield* nextSnapshot)[0]).toMatchObject({
-        models: buildAntigravityModelsFromSession({ configOptions }),
+        models: buildAntigravityModelsFromSession(
+          { configOptions },
+          new Map([["gemini-3.8-flash-high", null]]),
+          {
+            defaultModel: "gemini-3.8-flash-high",
+            authoritative: false,
+          },
+        ),
         auth: before.auth,
         workspaceSnapshots: before.workspaceSnapshots,
         slashCommands: expectedCommands,
