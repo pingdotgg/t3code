@@ -20,6 +20,7 @@ import * as Schedule from "effect/Schedule";
 import * as Semaphore from "effect/Semaphore";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
+import { routineSpan } from "@t3tools/shared/routineSpan";
 
 import * as GitHubClient from "../shared/definition.ts";
 
@@ -248,48 +249,45 @@ export const make = Effect.gen(function* () {
   const isFresh = (session: GitHubAppSession, now: number) =>
     session.accessTokenExpiresAt === null || now < session.accessTokenExpiresAt - REFRESH_MARGIN_MS;
 
-  const token: GitHubAppSignIn["Service"]["token"] = Effect.fn("GitHubAppSignIn.token")(
-    function* (rawHost) {
-      const host = rawHost.trim().toLowerCase();
-      if (!isAppHost(host)) return Option.none();
-      const session = yield* readSession(host);
-      if (Option.isNone(session)) return Option.none();
-      const now = yield* Clock.currentTimeMillis;
-      if (
-        isFresh(session.value, now) &&
-        !(yield* Ref.get(refused)).has(session.value.accessToken)
-      ) {
-        return Option.some(session.value.accessToken);
-      }
-      return yield* refreshLock.withPermits(1)(
-        Effect.gen(function* () {
-          // Another request may have refreshed while this one queued.
-          const current = yield* readSession(host);
-          if (Option.isNone(current)) return Option.none<string>();
-          const refusedTokens = yield* Ref.get(refused);
-          const now = yield* Clock.currentTimeMillis;
-          if (isFresh(current.value, now) && !refusedTokens.has(current.value.accessToken)) {
-            return Option.some(current.value.accessToken);
-          }
-          const usable = Option.some(current.value.accessToken).pipe(
-            Option.filter(
-              (accessToken) =>
-                !refusedTokens.has(accessToken) &&
-                (current.value.accessTokenExpiresAt === null ||
-                  now < current.value.accessTokenExpiresAt),
-            ),
-          );
-          // A refresh ahead of expiry that fails leaves the still-valid token in use.
-          return yield* refresh(host, current.value).pipe(
-            Effect.catchTags({
-              GitHubAppSessionError: (error) =>
-                Option.isSome(usable) ? Effect.succeed(usable) : Effect.fail(error),
-            }),
-          );
-        }),
-      );
-    },
-  );
+  const token: GitHubAppSignIn["Service"]["token"] = Effect.fn("GitHubAppSignIn.token", {
+    attributes: routineSpan,
+  })(function* (rawHost) {
+    const host = rawHost.trim().toLowerCase();
+    if (!isAppHost(host)) return Option.none();
+    const session = yield* readSession(host);
+    if (Option.isNone(session)) return Option.none();
+    const now = yield* Clock.currentTimeMillis;
+    if (isFresh(session.value, now) && !(yield* Ref.get(refused)).has(session.value.accessToken)) {
+      return Option.some(session.value.accessToken);
+    }
+    return yield* refreshLock.withPermits(1)(
+      Effect.gen(function* () {
+        // Another request may have refreshed while this one queued.
+        const current = yield* readSession(host);
+        if (Option.isNone(current)) return Option.none<string>();
+        const refusedTokens = yield* Ref.get(refused);
+        const now = yield* Clock.currentTimeMillis;
+        if (isFresh(current.value, now) && !refusedTokens.has(current.value.accessToken)) {
+          return Option.some(current.value.accessToken);
+        }
+        const usable = Option.some(current.value.accessToken).pipe(
+          Option.filter(
+            (accessToken) =>
+              !refusedTokens.has(accessToken) &&
+              (current.value.accessTokenExpiresAt === null ||
+                now < current.value.accessTokenExpiresAt),
+          ),
+        );
+        // A refresh ahead of expiry that fails leaves the still-valid token in use.
+        return yield* refresh(host, current.value).pipe(
+          Effect.catchTags({
+            GitHubAppSessionError: (error) =>
+              Option.isSome(usable) ? Effect.succeed(usable) : Effect.fail(error),
+          }),
+        );
+      }),
+    );
+  });
 
   const invalidate: GitHubAppSignIn["Service"]["invalidate"] = Effect.fn(
     "GitHubAppSignIn.invalidate",

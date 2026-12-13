@@ -185,20 +185,20 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
     });
   });
 
-  const touch: McpSessionRegistryShape["touch"] = Effect.fn("McpSessionRegistry.touch")(
-    function* (threadId) {
-      const alive = yield* currentAliveMark;
-      yield* SynchronizedRef.update(state, ({ records }) => {
-        const next = new Map(records);
-        for (const [tokenHash, record] of records) {
-          if (record.scope.thread.threadId === threadId) {
-            next.set(tokenHash, { ...record, lastAlive: alive, expired: false });
-          }
+  const touch: McpSessionRegistryShape["touch"] = Effect.fn("McpSessionRegistry.touch", {
+    attributes: routineSpan,
+  })(function* (threadId) {
+    const alive = yield* currentAliveMark;
+    yield* SynchronizedRef.update(state, ({ records }) => {
+      const next = new Map(records);
+      for (const [tokenHash, record] of records) {
+        if (record.scope.thread.threadId === threadId) {
+          next.set(tokenHash, { ...record, lastAlive: alive, expired: false });
         }
-        return { records: next };
-      });
-    },
-  );
+      }
+      return { records: next };
+    });
+  });
 
   const revokeWhere = (predicate: (record: CredentialRecord) => boolean) =>
     SynchronizedRef.update(state, ({ records }) => ({

@@ -9,6 +9,7 @@ import {
 import { hostKeyThumbprint, maskHostRequestAddress } from "@t3tools/shared/hostRequest";
 import { normalizeRelayIssuer, RELAY_HOST_REQUEST_TYP } from "@t3tools/shared/relayJwt";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { routineSpan } from "@t3tools/shared/observability";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -345,7 +346,9 @@ export const createHostRequest = Effect.fn("cloud.host_enrollment.create")(funct
  * One poll of the open request. Hands an approval challenge to `link` and returns whether to keep
  * polling. `link` marks the request linked through `activateHostRequest`.
  */
-export const stepHostEnrollment = Effect.fn("cloud.host_enrollment.step")(function* <E, R>(
+export const stepHostEnrollment = Effect.fn("cloud.host_enrollment.step", {
+  attributes: routineSpan,
+})(function* <E, R>(
   link: (record: LocalHostRequest, challenge: string) => Effect.Effect<unknown, E, R>,
 ) {
   const record = yield* readLocalHostRequest;

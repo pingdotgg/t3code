@@ -82,11 +82,9 @@ export const make = Effect.gen(function* () {
     return Effect.succeed(driver);
   };
 
-  const detectWithDriver = Effect.fn("VcsDriverRegistry.detectWithDriver")(function* (
-    kind: VcsDriverKind,
-    driver: VcsDriver.VcsDriver["Service"],
-    cwd: string,
-  ) {
+  const detectWithDriver = Effect.fn("VcsDriverRegistry.detectWithDriver", {
+    attributes: routineSpan,
+  })(function* (kind: VcsDriverKind, driver: VcsDriver.VcsDriver["Service"], cwd: string) {
     // Status, review and source control show a repository Git cannot read as none at all.
     // Checkpoints need the failure, so CheckpointStore asks the driver directly.
     const repository = yield* driver.detectRepository(cwd).pipe(
@@ -180,24 +178,24 @@ export const make = Effect.gen(function* () {
       Effect.catchTags({ VcsRepositoryDetectionError: () => Effect.succeed(null) }),
     );
 
-  const resolve: VcsDriverRegistry["Service"]["resolve"] = Effect.fn("VcsDriverRegistry.resolve")(
-    function* (input) {
-      const detected = yield* detect(input);
-      if (detected) {
-        return detected;
-      }
+  const resolve: VcsDriverRegistry["Service"]["resolve"] = Effect.fn("VcsDriverRegistry.resolve", {
+    attributes: routineSpan,
+  })(function* (input) {
+    const detected = yield* detect(input);
+    if (detected) {
+      return detected;
+    }
 
-      const requestedKind = input.requestedKind ?? "auto";
-      return yield* new VcsUnsupportedOperationError({
-        operation: "VcsDriverRegistry.resolve",
-        kind: requestedKind === "auto" ? "unknown" : requestedKind,
-        detail:
-          requestedKind === "auto"
-            ? `No supported VCS repository was detected at ${input.cwd}.`
-            : `No ${requestedKind} repository was detected at ${input.cwd}.`,
-      });
-    },
-  );
+    const requestedKind = input.requestedKind ?? "auto";
+    return yield* new VcsUnsupportedOperationError({
+      operation: "VcsDriverRegistry.resolve",
+      kind: requestedKind === "auto" ? "unknown" : requestedKind,
+      detail:
+        requestedKind === "auto"
+          ? `No supported VCS repository was detected at ${input.cwd}.`
+          : `No ${requestedKind} repository was detected at ${input.cwd}.`,
+    });
+  });
 
   return VcsDriverRegistry.of({
     get,

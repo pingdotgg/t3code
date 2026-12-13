@@ -112,9 +112,9 @@ const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const git = yield* GitVcsDriver.GitVcsDriver;
   const digester = yield* Digest.Digest;
-  const identityHash = Effect.fn("WorkspaceRepositoryResolver.identityHash")(function* (
-    parts: ReadonlyArray<string>,
-  ) {
+  const identityHash = Effect.fn("WorkspaceRepositoryResolver.identityHash", {
+    attributes: routineSpan,
+  })(function* (parts: ReadonlyArray<string>) {
     return Hex.encode(
       yield* digester
         .digest(Digest.sha256, new TextEncoder().encode(encodeIdentityParts(parts)))
@@ -316,9 +316,9 @@ const make = Effect.gen(function* () {
     return yield* resolveCheckoutIdentity(cwd, realCwd, combined);
   }, wrapInspectError);
 
-  const verify = Effect.fn("WorkspaceRepositoryResolver.verify")(function* (
-    identity: WorkspaceCheckoutIdentity,
-  ) {
+  const verify = Effect.fn("WorkspaceRepositoryResolver.verify", {
+    attributes: routineSpan,
+  })(function* (identity: WorkspaceCheckoutIdentity) {
     const current = yield* inspect(identity.checkoutRoot);
     if (
       current.checkoutRoot !== identity.checkoutRoot ||
@@ -448,7 +448,9 @@ const make = Effect.gen(function* () {
     return { primaryRootId: config.primaryRootId, resources: resolved, bindings };
   });
 
-  const verifyRepository = Effect.fn("WorkspaceRepositoryResolver.verifyRepository")(
+  const verifyRepository = Effect.fn("WorkspaceRepositoryResolver.verifyRepository", {
+    attributes: routineSpan,
+  })(
     function* (identity: WorkspaceCheckoutIdentity) {
       if (
         (yield* fs.realPath(identity.commonDir)) !== identity.commonDir ||
