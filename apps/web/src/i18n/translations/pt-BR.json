@@ -2721,6 +2721,7 @@
   "9cb566bb725d2984": ["O túnel de ", ["host"], " ainda está sendo configurado"],
   "57dea97fc7fb406f": ["O T3 Connect não está ativado em ", ["host"]],
   "ec84381209552a7a": ["O túnel de ", ["host"], " está offline"],
+  "51181343cc9cd0e2": "Fazendo backup…",
   "511267a0928415cf": ["O T3 Code em ", ["host"], " está iniciando"],
   "7517c358b2204866": [
     "O T3 Code em ",

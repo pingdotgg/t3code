@@ -205,7 +205,9 @@ export function SavedBackendListRow({
   const versionMismatch = resolveServerConfigVersionMismatch(environment.serverConfig, messages);
   const serverUpdateState = useAtomValue(serverEnvironment.updateStateAtom(environmentId));
   const resumingServerUpdate =
-    serverUpdateState.status === "running" && serverUpdateState.stage === "resuming";
+    serverUpdateState.status === "running" &&
+    serverUpdateState.stage === "resuming" &&
+    !serverUpdateState.backingUp;
   const status = savedBackendStatus(environment, messages);
   const serverVersion = environment.serverConfig?.environment.serverVersion ?? null;
   // Discovery empties its map on every refresh, so hold the last descriptor

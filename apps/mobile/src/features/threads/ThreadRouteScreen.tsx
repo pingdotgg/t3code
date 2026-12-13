@@ -1,5 +1,8 @@
 import * as Dialog from "../../components/ui/Dialog";
-import { type EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
+import {
+  AVAILABLE_CONNECTION_STATE,
+  type EnvironmentConnectionPhase,
+} from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useRememberThreadProject } from "./useRememberThreadProject";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
@@ -27,7 +30,7 @@ import {
 } from "react";
 import { useGT, useMessages } from "gt-react-native";
 import * as Option from "effect/Option";
-import { Atom } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { useAtomValue } from "@effect/atom-react";
 import {
   AuthOrchestrationOperateScope,
@@ -49,6 +52,8 @@ import {
 } from "@t3tools/shared/projectScripts";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { useConnectionsReady, workspaceConnections } from "../../state/workspace";
+import { serverEnvironment } from "../../state/server";
+import { environmentCatalog } from "../../connection/catalog";
 import { useEnvironmentShellReadiness, useShellRemovedThread } from "../../state/shell";
 import { restoredNewTaskDraftKey } from "../../state/new-task-draft-key";
 import { clearPendingThreadCreationOutcome } from "../../state/pending-thread-creation";
@@ -178,6 +183,24 @@ function useRouteConnectionState(
     (state) => state.connectionState,
   );
   return runtimeConnectionState ?? fallbackConnectionState;
+}
+const NO_SUPERVISOR_STATE_ATOM = Atom.make(AsyncResult.success(AVAILABLE_CONNECTION_STATE));
+
+/**
+ * Reading the update state here is what subscribes this screen to the host's lifecycle, so a
+ * phone left on a thread hears that an update was accepted before the socket closes.
+ */
+function useHostRestartStatus(environmentId: EnvironmentId | null) {
+  const serverUpdating = useAtomValue(
+    serverEnvironment.updateStateAtom(environmentId),
+    (state) => state.status === "running",
+  );
+  const migration = useAtomValue(
+    environmentId === null ? NO_SUPERVISOR_STATE_ATOM : environmentCatalog.stateAtom(environmentId),
+    (state) =>
+      AsyncResult.getOrElse(state, () => AVAILABLE_CONNECTION_STATE).lastFailure?.migration,
+  );
+  return { serverUpdating, migration };
 }
 const EMPTY_THREAD_KEYBOARD_COMMANDS: ReadonlyArray<never> = [];
 const AGENTS_THREAD_KEYBOARD_COMMANDS = ["agents"] as const;
@@ -1429,11 +1452,13 @@ function ThreadRouteContent(
     connectionRetrying ? routeConnectionError : null,
     RECONNECT_ERROR_DELAY_MS,
   );
+  const hostRestartStatus = useHostRestartStatus(environmentId);
   const connectionStatusLabel = connectionRetryLabel(
     {
       connectionError: retryConnectionError,
       connectionState: routeConnectionState,
       connectionAwaitingApproval: routeEnvironmentRuntime?.connectionAwaitingApproval === true,
+      ...hostRestartStatus,
     },
     m,
   );

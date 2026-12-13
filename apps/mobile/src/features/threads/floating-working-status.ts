@@ -46,6 +46,10 @@ export function connectionRetryLabel(
     readonly connectionError: string | null;
     readonly connectionState: EnvironmentConnectionPhase;
     readonly connectionAwaitingApproval?: boolean;
+    /** The host is restarting for an update, whichever device started it. */
+    readonly serverUpdating?: boolean;
+    /** The database step the starting host last reported. */
+    readonly migration?: { readonly current: number; readonly total: number } | undefined;
   },
   resolve: MessageResolver = m,
 ): string | null {
@@ -55,6 +59,12 @@ export function connectionRetryLabel(
   if (input.connectionState !== "connecting" && input.connectionState !== "reconnecting") {
     return null;
   }
+  if (input.migration !== undefined) {
+    return resolve(
+      msg`Upgrading database (${{ current: String(input.migration.current) }} of ${{ total: String(input.migration.total) }})`,
+    );
+  }
+  if (input.serverUpdating) return resolve(msg("Restarting and reconnecting…"));
   return input.connectionError === null
     ? resolve(msg("Reconnecting…"))
     : resolve(msg("Retrying connection…"));

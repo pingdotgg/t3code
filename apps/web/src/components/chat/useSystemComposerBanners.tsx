@@ -267,7 +267,7 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
           ) : (
             <ServerUpdateStageText
               environmentId={serverUpdateEnvironmentId}
-              stage={serverUpdateState.stage}
+              state={serverUpdateState}
             />
           ),
         actions: !updateFailed ? (

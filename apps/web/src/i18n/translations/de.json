@@ -2742,6 +2742,7 @@
   "9cb566bb725d2984": ["Der Tunnel von ", ["host"], " wird noch eingerichtet"],
   "57dea97fc7fb406f": ["T3 Connect ist für ", ["host"], " nicht aktiviert"],
   "ec84381209552a7a": ["Der Tunnel von ", ["host"], " ist offline"],
+  "51181343cc9cd0e2": "Sicherung läuft…",
   "511267a0928415cf": ["T3 Code auf ", ["host"], " startet"],
   "7517c358b2204866": [
     "T3 Code auf ",

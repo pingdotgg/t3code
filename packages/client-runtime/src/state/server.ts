@@ -250,6 +250,11 @@ export type ServerUpdateState =
       readonly targetVersion: string;
       /** The service launcher's id for an accepted update, used to find its outcome later. */
       readonly updateId?: string;
+      /**
+       * With `resuming`: the launcher accepted the update and the old server still answers,
+       * because it copies the database before it stops. The restart has not begun.
+       */
+      readonly backingUp?: true;
     }
   | {
       readonly status: "failed";
@@ -975,6 +980,8 @@ export interface EnvironmentServerWelcomeState {
 interface EnvironmentServerLifecycleState extends EnvironmentServerWelcomeState {
   /** An update the host's launcher accepted, from any client, until a later server is ready. */
   readonly pendingUpdate: Option.Option<ServerLifecycleUpdatePendingPayload>;
+  /** The session that reported `pendingUpdate` ended, so the old server has stopped. */
+  readonly pendingUpdateServerStopped: boolean;
   readonly updateOutcome: Option.Option<ServerSelfUpdateOutcome>;
   readonly legacyThreadMigration: Option.Option<ServerLifecycleLegacyThreadMigrationPayload>;
 }
@@ -984,6 +991,7 @@ const EMPTY_SERVER_LIFECYCLE_STATE: EnvironmentServerLifecycleState = {
   welcomeSession: null,
   welcome: null,
   pendingUpdate: Option.none(),
+  pendingUpdateServerStopped: false,
   updateOutcome: Option.none(),
   legacyThreadMigration: Option.none(),
 };
@@ -1027,6 +1035,8 @@ function applyServerLifecycleEvent(
       return {
         ...current,
         pendingUpdate: Option.some(event.payload as ServerLifecycleUpdatePendingPayload),
+        // Only a server that is still running can say so.
+        pendingUpdateServerStopped: false,
       };
     case "legacyThreadMigration":
       return {
@@ -1063,10 +1073,16 @@ export const makeEnvironmentServerWelcomeState = Effect.fn("EnvironmentServerLif
     ) {
       return yield* SubscriptionRef.modifyEffect(state, (current) =>
         SubscriptionRef.get(supervisor.session).pipe(
-          Effect.map(
-            (latestSession) =>
-              [undefined, update(current, Option.getOrNull(latestSession))] as const,
-          ),
+          Effect.map((latestSession) => {
+            const next = update(current, Option.getOrNull(latestSession));
+            return [
+              undefined,
+              // Losing the session that announced an update is the old server stopping.
+              Option.isSome(current.pendingUpdate) && next.currentSession !== current.currentSession
+                ? { ...next, pendingUpdateServerStopped: true }
+                : next,
+            ] as const;
+          }),
         ),
       );
     });
@@ -1438,15 +1454,20 @@ export function createServerEnvironmentAtoms<R, E>(
         get(serverUpdateStateAtom(environmentId)),
         serverVersion,
       );
-      if (state.status !== "idle") return state;
-      // Another tab or device started this update; it shows here as it does there.
-      const pending = AsyncResult.getOrElse(
-        AsyncResult.map(get(lifecycleStateFamily(environmentId)), (lifecycle) =>
-          Option.getOrNull(lifecycle.pendingUpdate),
-        ),
-        () => null,
+      const lifecycle = AsyncResult.getOrElse(
+        get(lifecycleStateFamily(environmentId)),
+        () => EMPTY_SERVER_LIFECYCLE_STATE,
       );
-      return pending === null ? state : serverUpdateStateForPendingUpdate(pending, serverVersion);
+      const pending = Option.getOrNull(lifecycle.pendingUpdate);
+      if (pending === null) return state;
+      const backingUp = lifecycle.pendingUpdateServerStopped ? {} : { backingUp: true as const };
+      // Another tab or device started this update; it shows here as it does there.
+      if (state.status === "idle") {
+        return { ...serverUpdateStateForPendingUpdate(pending, serverVersion), ...backingUp };
+      }
+      return state.status === "running" && state.stage === "resuming"
+        ? { ...state, ...backingUp }
+        : state;
     }).pipe(Atom.withLabel(`environment-data:server:update-state-value:${environmentId}`)),
   );
   const updateStateAtom = (environmentId: EnvironmentId | null) =>

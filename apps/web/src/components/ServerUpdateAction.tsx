@@ -51,6 +51,7 @@ const UPDATE_STAGE_LABELS: Record<ServerUpdateStage, string> = {
   installing: msg("Downloading…"),
   resuming: msg("Restarting…"),
 };
+const BACKING_UP_LABEL = msg("Backing up…");
 const pendingUpdateEnvironmentIds = new Set<EnvironmentId>();
 
 function serverUpdateStageLabel(stage: ServerUpdateStage, resolve: MessageResolver = m): string {
@@ -252,14 +253,16 @@ export function canUpdateServer(
  */
 export function ServerUpdateStageText({
   environmentId,
-  stage,
+  state,
 }: {
   readonly environmentId: EnvironmentId;
-  readonly stage: ServerUpdateStage;
+  readonly state: Extract<ServerUpdateState, { status: "running" }>;
 }) {
-  const label = serverUpdateStageLabel(stage, useMessages());
+  const messages = useMessages();
+  const label = serverUpdateStageLabel(state.stage, messages);
   const environment = useEnvironment(environmentId);
-  return stage === "resuming" && environment ? (
+  if (state.backingUp) return messages(BACKING_UP_LABEL);
+  return state.stage === "resuming" && environment ? (
     <HostStartupProgress environment={environment} fallback={label} />
   ) : (
     label
@@ -291,7 +294,7 @@ export function ServerUpdateProgress({
     <div className="mt-1 flex items-center gap-2 text-xs font-medium text-foreground">
       <span className="size-1.5 shrink-0 rounded-full bg-foreground" aria-hidden="true" />
       <span>
-        <ServerUpdateStageText environmentId={environmentId} stage={state.stage} />
+        <ServerUpdateStageText environmentId={environmentId} state={state} />
       </span>
     </div>
   );

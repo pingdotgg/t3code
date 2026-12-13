@@ -2736,6 +2736,7 @@
   "9cb566bb725d2984": ["Le tunnel de ", ["host"], " est encore en cours de configuration"],
   "57dea97fc7fb406f": ["T3 Connect n’est pas activé sur ", ["host"]],
   "ec84381209552a7a": ["Le tunnel de ", ["host"], " est hors ligne"],
+  "51181343cc9cd0e2": "Sauvegarde en cours…",
   "511267a0928415cf": ["T3 Code sur ", ["host"], " démarre"],
   "7517c358b2204866": [
     "T3 Code sur ",

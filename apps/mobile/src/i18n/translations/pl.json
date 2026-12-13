@@ -7902,6 +7902,7 @@
   "9cb566bb725d2984": ["Tunel ", ["host"], " jest nadal konfigurowany"],
   "57dea97fc7fb406f": ["T3 Connect nie jest włączony dla ", ["host"]],
   "ec84381209552a7a": ["Tunel ", ["host"], " jest offline"],
+  "789569740dc5c777": ["Aktualizowanie bazy danych (", ["current"], " z ", ["total"], ")"],
   "511267a0928415cf": ["T3 Code na ", ["host"], " uruchamia się"],
   "7517c358b2204866": [
     "T3 Code na ",

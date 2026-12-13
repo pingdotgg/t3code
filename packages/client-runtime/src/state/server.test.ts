@@ -675,9 +675,17 @@ describe("server state projection", () => {
           yield* Queue.offer(firstEvents, { type: "updatePending", payload: pending });
           yield* Fiber.join(accepted);
           expect(inputs).toEqual([{ updatePending: true }]);
+          // Still connected: the old server is copying the database, not restarting yet.
+          expect((yield* SubscriptionRef.get(state)).pendingUpdateServerStopped).toBe(false);
 
           // The old server stops, and one that is still stopping replays its own ready.
+          const stopped = yield* SubscriptionRef.changes(state).pipe(
+            Stream.filter((value) => value.pendingUpdateServerStopped),
+            Stream.runHead,
+            Effect.forkChild,
+          );
           yield* SubscriptionRef.set(supervisorSession, Option.none());
+          yield* Fiber.join(stopped);
           yield* SubscriptionRef.set(supervisorSession, Option.some(session(client(secondEvents))));
           const resumed = yield* nextPending(null).pipe(Effect.forkChild);
           yield* Queue.offer(secondEvents, ready("2026-10-19T11:00:00.000Z"));
