@@ -11,8 +11,19 @@ export type CitationRun = {
   color?: string;
   size?: number;
 };
+// Cell offsets refer to the same bounded text runs as a plain excerpt.
+export type CitationTable = {
+  start: number;
+  end: number;
+  rows: {
+    start: number;
+    end: number;
+    header: boolean;
+    align: "left" | "center" | "right" | "start";
+  }[][];
+};
 export type CitationSnapshot =
-  | { runs: CitationRun[]; viewport?: boolean }
+  | { runs: CitationRun[]; tables?: CitationTable[]; viewport?: boolean }
   | { image: string; focusY: number }
   | { table: string[][]; selectedRow: number; selectedColumn: number };
 

@@ -2,7 +2,12 @@ import { ASSISTANT_CITATION_MAX_TEXT_LENGTH, type AssistantCitation } from "@t3t
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { EXCLUDED_SELECTOR } from "./assistantTextSelection";
 import { cardSnapshot } from "./cardSnapshot";
-import { stageSnapshot, type CitationRun, type CitationSnapshot } from "./citationSnapshots";
+import {
+  stageSnapshot,
+  type CitationRun,
+  type CitationTable,
+  type CitationSnapshot,
+} from "./citationSnapshots";
 
 export function stageMessage(citation: AssistantCitation, root: HTMLElement, range: Range) {
   if (citation.source?.kind === "tool" || citation.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH)
@@ -37,6 +42,9 @@ export function excerpt(root: HTMLElement, range: Range): CitationSnapshot | nul
   let phase: "before" | "quote" | "after" = "before";
   let previousBlock: Element | null = null;
   const runs: CitationRun[] = [];
+  const tables: CitationTable[] = [];
+  let previousTable: HTMLTableElement | null = null;
+  let previousRow: Element | null = null;
   do {
     const node = walker.currentNode as Text;
     const parent = node.parentElement!;
@@ -70,14 +78,42 @@ export function excerpt(root: HTMLElement, range: Range): CitationSnapshot | nul
         });
       };
       if (previousBlock && previousBlock !== block) push("\n");
+      const runStart = runs.length;
       if (phase === "before" || first) push(node.data.slice(from, first ? start : node.length));
       if (phase === "quote") push(node.data.slice(start, end), true);
       if (last || phase === "after") push(node.data.slice(last ? end : 0, to));
+      const cell = parent.closest<HTMLTableCellElement>("td,th");
+      const table = cell?.closest("table");
+      if (cell && table && root.contains(table) && runs.length > runStart) {
+        if (previousTable !== table) {
+          tables.push({ start: runStart, end: runs.length, rows: [] });
+          previousTable = table;
+        }
+        const grid = tables.at(-1)!;
+        grid.end = runs.length;
+        if (previousRow !== cell.parentElement) {
+          grid.rows.push([]);
+          previousRow = cell.parentElement;
+        }
+        const row = grid.rows.at(-1)!;
+        const align = cell.style.textAlign || cell.align;
+        const header = cell.localName === "th";
+        const column = cell.cellIndex;
+        while (row.length <= column) {
+          row.push({
+            start: runStart,
+            end: runStart,
+            header,
+            align: align === "right" || align === "center" || align === "left" ? align : "start",
+          });
+        }
+        row[column]!.end = runs.length;
+      }
       previousBlock = block;
     }
     before -= node.length;
     if (last) phase = "after";
     if (phase === "after") after -= node.length - (last ? end : 0);
   } while (after > 0 && walker.nextNode());
-  return { runs };
+  return tables.length ? { runs, tables } : { runs };
 }

@@ -1,3 +1,6 @@
+import ChatMarkdown from "../ChatMarkdown";
+import { captureAssistantTextSelection } from "~/lib/assistantTextSelection";
+import { stageMessage } from "~/lib/messageSnapshot";
 import { stageSnapshot, acceptSnapshot, readSnapshot } from "~/lib/citationSnapshots";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { usePassageFeedbackStore } from "~/state/passageFeedbackStore";
@@ -200,3 +203,75 @@ it("centers a passive HTML viewport without scrolling the thread or reloading th
   expect(node.scrollTop + node.clientHeight / 2).toBeLessThan(node.scrollHeight * 0.75 - 90);
   expect(window.scrollY).toBe(top);
 });
+
+it.each(["saved", "legacy", "changed"])(
+  "keeps Markdown cells and partial highlights in a %s preview",
+  async (mode) => {
+    await page.viewport(mode === "saved" ? 1000 : 390, 600);
+    const markdown = [
+      "| Branch | Commit | Date | Author | Subject |",
+      "| --- | --- | --- | --- | --- |",
+      "| `main` | `9cbc3c4` | 14 Dec 2026 | Andrew | Show what triggered keyboard-driven UI changes |",
+      "| `fork/universal-citations` | `4a666a751e` | 14 Dec 2026 | Andrew | Let selected replies claim the first typed key |",
+    ].join("\n");
+    const source = (
+      <SharedTooltipProvider>
+        <div
+          data-assistant-citation-source="message"
+          data-assistant-citation-environment="environment"
+          data-assistant-citation-thread="thread"
+        >
+          <ChatMarkdown cwd={undefined} text={markdown} />
+        </div>
+      </SharedTooltipProvider>
+    );
+    await using screen = await render(source);
+    const cells = document.querySelectorAll("tbody td");
+    const selection = window.getSelection()!;
+    selection.setBaseAndExtent(cells[2]!.firstChild!, 1, cells[7]!.firstChild!, 1);
+    const captured = captureAssistantTextSelection(document.body, selection)!;
+    const value = stageMessage(
+      { ...citation, ...captured.selector },
+      captured.source,
+      captured.range,
+    );
+    const saved: AssistantCitation[] = [];
+    acceptSnapshot(value, (item) => !!saved.push(item));
+    expect(saved[0]?.snapshotId).toBeTruthy();
+    if (mode !== "saved") {
+      const snapshot = await readSnapshot(saved[0]!);
+      if (!snapshot || !("runs" in snapshot)) throw new Error("Missing excerpt");
+      stageSnapshot(value, { runs: snapshot.runs });
+      acceptSnapshot(value, (item) => !!saved.unshift(item));
+    }
+    await screen.rerender(
+      <>
+        {mode !== "saved" && source}
+        <div className="flex h-[380px] items-end justify-center pb-20">
+          <AssistantCitationChip citation={saved[0]!} />
+        </div>
+      </>,
+    );
+    if (mode === "changed") document.querySelector("th")!.textContent = "Updated column";
+    await userEvent.hover(screen.getByRole("link", { name: /View cited/ }));
+    await expect.element(page.getByText("Assistant response", { exact: true })).toBeVisible();
+    if (mode === "changed") {
+      await expect.poll(() => popup().textContent).toContain("Branch");
+      expect(popup().textContent).not.toContain("Updated column");
+      expect(popup().querySelector("table")).toBeNull();
+      return;
+    }
+    await expect.poll(() => popup().querySelectorAll("th").length).toBe(5);
+    const body = popup().querySelectorAll("td");
+    expect(body).toHaveLength(10);
+    expect(body[2]!.querySelector("mark")?.textContent).toBe("4 Dec 2026");
+    expect(body[7]!.querySelector("mark")?.textContent).toBe("1");
+    expect(body[5]!.querySelector("code")?.textContent).toBe("fork/universal-citations");
+    expect(body[8]!.querySelector("mark")).toBeNull();
+    const scroller = popup().querySelector("table")!.parentElement!;
+    if (mode === "saved") return;
+    expect(scroller.scrollWidth).toBeGreaterThan(scroller.clientWidth);
+    scroller.scrollLeft = scroller.scrollWidth;
+    expect(scroller.scrollLeft).toBeGreaterThan(0);
+  },
+);

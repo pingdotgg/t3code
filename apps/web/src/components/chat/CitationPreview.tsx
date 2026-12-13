@@ -1,5 +1,10 @@
 import type { AssistantCitation } from "@t3tools/contracts";
-import { readSnapshot, type CitationSnapshot } from "~/lib/citationSnapshots";
+import {
+  readSnapshot,
+  type CitationRun,
+  type CitationTable,
+  type CitationSnapshot,
+} from "~/lib/citationSnapshots";
 import { useGT } from "gt-react";
 import { CornerDownRightIcon, QuoteIcon } from "lucide-react";
 import { useState, useEffect, useLayoutEffect, useRef, type ReactElement } from "react";
@@ -36,7 +41,7 @@ export function useCitationSourceLabel(citation: AssistantCitation) {
 
 const highlight = "box-decoration-clone rounded-sm bg-warning/35 text-foreground";
 
-function readPreview(citation: AssistantCitation) {
+function readPreview(citation: AssistantCitation, savedRuns?: CitationRun[]) {
   const source = citation.source;
   const root = Array.from(
     document.querySelectorAll<HTMLElement>("[data-assistant-citation-source]"),
@@ -51,7 +56,7 @@ function readPreview(citation: AssistantCitation) {
   if (!root) return null;
   const revision = root.closest<HTMLElement>("[data-citation-revision]")?.dataset.citationRevision;
   if (source?.revision && revision && revision !== source.revision) return { changed: true };
-  if (citation.snapshotId) return null;
+  if (citation.snapshotId && (!savedRuns || source || !root.querySelector("table"))) return null;
   // Never expand a saved quote with nearby terminal output, tool payloads or application data.
   if (source && !["user", "card", "draft"].includes(source.kind)) return null;
   // A disclosure can be closed or virtualized. Do not open it just to show a preview.
@@ -61,7 +66,20 @@ function readPreview(citation: AssistantCitation) {
   if (!scope) return null;
   const range = resolveAssistantCitationRange(root, citation);
   if (!range) return null;
-  return { changed: false, content: excerpt(scope, range) };
+  const content = excerpt(scope, range);
+  // Older saved excerpts lack cell boundaries. Only recover layout when every
+  // original run, including its formatting and selection, still matches.
+  if (savedRuns) {
+    if (
+      !content ||
+      !("runs" in content) ||
+      !content.tables ||
+      root.querySelector("td:empty, th:empty") ||
+      JSON.stringify(savedRuns) !== JSON.stringify(content.runs)
+    )
+      return null;
+  }
+  return { changed: false, content };
 }
 
 export function CitationComment({ comment, wrap = false }: { comment: string; wrap?: boolean }) {
@@ -77,6 +95,74 @@ export function CitationComment({ comment, wrap = false }: { comment: string; wr
 
 // Snapshot order is immutable. Identical words, rows, and cells may repeat.
 /* oxlint-disable react/no-array-index-key */
+function FormattedExcerpt({
+  runs,
+  tables,
+}: {
+  runs: CitationRun[];
+  tables?: CitationTable[] | undefined;
+}) {
+  const renderRuns = (values: CitationRun[], inCell = false) =>
+    values.map((run, i) => {
+      const Tag = run.change ?? (inCell && run.code ? "code" : "span");
+      return (
+        <Tag
+          key={i}
+          style={{ color: run.color, fontSize: run.size }}
+          className={cn(
+            run.bold && "font-semibold text-foreground",
+            run.italic && "italic",
+            run.code && "font-mono text-xs",
+            run.change === "ins" && "bg-diff-addition/15 text-diff-addition-foreground",
+            run.change === "del" && "bg-diff-deletion/15 text-diff-deletion-foreground",
+          )}
+        >
+          {run.mark ? <mark className={highlight}>{run.text}</mark> : run.text}
+        </Tag>
+      );
+    });
+  if (!tables?.length) return renderRuns(runs);
+  let cursor = 0;
+  const parts = [];
+  for (const table of tables) {
+    parts.push(renderRuns(runs.slice(cursor, table.start)));
+    parts.push(
+      <table
+        key={table.start}
+        className="w-full border-collapse text-xs leading-5 whitespace-normal"
+        data-citation-table=""
+      >
+        <tbody>
+          {table.rows.map((row, i) => (
+            <tr key={i} className="border-b border-border last:border-0">
+              {row.map((cell, j) => {
+                const Cell = cell.header ? "th" : "td";
+                return (
+                  <Cell
+                    key={j}
+                    style={{ textAlign: cell.align }}
+                    className={cn(
+                      "px-2 py-1.5 align-top",
+                      cell.header && "bg-muted font-semibold text-foreground",
+                    )}
+                  >
+                    <div className="inline-block w-max max-w-56 align-top whitespace-pre-wrap wrap-anywhere">
+                      {renderRuns(runs.slice(cell.start, cell.end), true)}
+                    </div>
+                  </Cell>
+                );
+              })}
+            </tr>
+          ))}
+        </tbody>
+      </table>,
+    );
+    cursor = table.end;
+  }
+  parts.push(renderRuns(runs.slice(cursor)));
+  return parts;
+}
+
 function Original({ snapshot, quote }: { snapshot: CitationSnapshot; quote: string }) {
   const viewport = useRef<HTMLDivElement>(null);
   const center = () => {
@@ -127,24 +213,7 @@ function Original({ snapshot, quote }: { snapshot: CitationSnapshot; quote: stri
           </tbody>
         </table>
       ) : (
-        snapshot.runs.map((run, i) => {
-          const Tag = run.change ?? "span";
-          return (
-            <Tag
-              key={i}
-              style={{ color: run.color, fontSize: run.size }}
-              className={cn(
-                run.bold && "font-semibold text-foreground",
-                run.italic && "italic",
-                run.code && "font-mono text-xs",
-                run.change === "ins" && "bg-diff-addition/15 text-diff-addition-foreground",
-                run.change === "del" && "bg-diff-deletion/15 text-diff-deletion-foreground",
-              )}
-            >
-              {run.mark ? <mark className={highlight}>{run.text}</mark> : run.text}
-            </Tag>
-          );
-        })
+        <FormattedExcerpt runs={snapshot.runs} tables={snapshot.tables} />
       )}
     </div>
   );
@@ -169,7 +238,12 @@ function CitationPreviewBody({
     if (citation.snapshotId)
       void readSnapshot(citation)
         .then((value) => {
-          if (active) setOriginal(value);
+          if (active)
+            setOriginal(
+              value && "runs" in value && !value.tables && !citation.source
+                ? (readPreview(citation, value.runs)?.content ?? value)
+                : value,
+            );
         })
         .catch(() => undefined);
     return () => {
@@ -233,7 +307,7 @@ export function CitationPreview({
         <PreviewCardPopup
           align="center"
           className={cn(
-            "max-w-[calc(100vw-1.5rem)]",
+            "max-w-[calc(100vw-1.5rem)] has-[[data-citation-table]]:w-[44rem]",
             citation.snapshotId &&
               citation.source &&
               ["html", "pdf", "diff", "file", "terminal"].includes(citation.source.kind)
