@@ -420,7 +420,10 @@ export const Thread = {
       const expectedLatestRunId =
         options.expectedLatestRunIndex === undefined
           ? undefined
-          : (yield* projectionOf(ctx.orchestrator, tid)).runs[options.expectedLatestRunIndex]?.id;
+          : yield* orFail(
+              (yield* projectionOf(ctx.orchestrator, tid)).runs[options.expectedLatestRunIndex]?.id,
+              `Thread.settle: ${tid} has no run at index ${options.expectedLatestRunIndex}`,
+            );
       return {
         type: "thread.settle" as const,
         commandId: options.commandId ?? ctx.nextCommandId("settle"),
