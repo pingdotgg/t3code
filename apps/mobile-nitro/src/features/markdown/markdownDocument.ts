@@ -7,6 +7,7 @@ import {
   inlineCodeFilePathCandidate,
   normalizeMarkdownLinkDestination,
   parseMarkdownFileLink,
+  visitMarkdownLines,
 } from "@t3tools/shared/markdownLinks";
 
 // apps/mobile's useEnrichedLinkVariants pill geometry.
@@ -617,7 +618,7 @@ function splitParagraphLineImages(
 
   // Ensure nothing non-whitespace (other than a trailing Markdown hard-break `\`) follows the last image.
   const tail = line.slice(tokens.at(-1)!.end);
-  if (!/^[ \t]*\\?[ \t]*$/.test(tail)) return null;
+  if (!/^[ \t]*\\?[ \t]*\r?$/.test(tail)) return null;
 
   // Walk backwards from the last image to collect all contiguous trailing images on the line.
   let firstTrailing = tokens.length - 1;
@@ -691,87 +692,60 @@ export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPa
 
 /**
  * Extracts inline markdown image destinations that remained inside a markdown text part
- * (e.g. inside bullet lists, blockquotes, tables, or mid-sentence prose), outside fenced code.
+ * (e.g. inside bullet lists, blockquotes, tables, or mid-sentence prose), outside code blocks.
  */
 export function extractInlineMarkdownImageUrls(markdown: string): ReadonlyArray<string> {
   if (!markdown.includes("![") && !/<img\b/i.test(markdown)) return [];
-  const rawLines = markdown.split(/\r?\n/);
   const definitions = markdown.includes("]:")
-    ? collectReferenceDefinitions(rawLines)
+    ? collectReferenceDefinitions(markdown.split(/\r?\n/))
     : new Map<string, string>();
   const urls: string[] = [];
   const seen = new Set<string>();
-  let fence: OpenFence | null = null;
-  for (const line of rawLines) {
-    fence = fenceSurvives(line, fence);
-    const marker = fenceMarker(line, fence);
-    if (fence !== null) {
-      if (marker !== undefined) {
-        fence = null;
-      }
-      continue;
-    }
-    if (marker !== undefined) {
-      fence = marker;
-      continue;
-    }
+  visitMarkdownLines(markdown, (line, _start, code) => {
+    if (code) return;
     for (const token of findLineImages(line, definitions)) {
       if (!seen.has(token.image.url)) {
         seen.add(token.image.url);
         urls.push(token.image.url);
       }
     }
-  }
+  });
   return urls;
 }
 
 /** Keep pipes inside table cells and leave URL ampersands literal for the Android renderer. */
-function mediaMarkdown(alt: string, url: string, kind: "image" | "link"): string {
-  const escapedAlt = alt.replace(kind === "image" ? /[\\[\]&|]/g : /[\\[\]&|`*_~<>]/g, "\\$&");
-  const destination = url
+function mediaDestination(url: string): string {
+  return url
     .replace(/[\r\n]/g, "")
     .replace(/</g, "%3C")
     .replace(/>/g, "%3E")
     .replace(/\|/g, "%7C");
+}
+
+function mediaMarkdown(alt: string, destination: string, kind: "image" | "link"): string {
+  const escapedAlt = alt.replace(kind === "image" ? /[\\[\]&|]/g : /[\\[\]&|`*_~<>]/g, "\\$&");
   return `${kind === "image" ? "!" : ""}[${escapedAlt}](<${destination}>)`;
 }
 
 /**
- * Turns inline videos into links and rewrites image destinations using `replacements`
+ * Rewrites image destinations using `replacements`
  * (e.g. substituting local host paths in lists/tables/blockquotes with signed server asset URLs),
  * and turns every HTML `<img>` into a Markdown image, which the native renderer would show as text.
  */
 export function rewriteInlineMarkdownImageUrls(
   markdown: string,
   replacements: ReadonlyMap<string, string>,
-  videos?: ReadonlyMap<string, { readonly name: string }>,
+  videos?: ReadonlyMap<string, { readonly name: string; readonly destination: string }>,
 ): string {
   const hasHtmlImage = /<img\b/i.test(markdown);
   if (!hasHtmlImage && ((!videos?.size && replacements.size === 0) || !markdown.includes("!["))) {
     return markdown;
   }
-  const rawLines = markdown.split(/\r?\n/);
   const definitions = markdown.includes("]:")
-    ? collectReferenceDefinitions(rawLines)
+    ? collectReferenceDefinitions(markdown.split(/\r?\n/))
     : new Map<string, string>();
-  let fence: OpenFence | null = null;
-  let changed = false;
-  const rewritten = rawLines.map((source) => {
+  const rewriteLine = (source: string) => {
     let line = source;
-    fence = fenceSurvives(line, fence);
-    const marker = fenceMarker(line, fence);
-    if (fence !== null) {
-      if (marker !== undefined) {
-        fence = null;
-      }
-      return line;
-    }
-    if (marker !== undefined) {
-      fence = marker;
-      return line;
-    }
-    if (!line.includes("![") && !/<img\b/i.test(line)) return line;
-
     if (videos?.size) {
       // The same URL can also have a standalone player at the end of this line.
       const inline = splitParagraphLineImages(line, definitions)?.prefix ?? line;
@@ -780,10 +754,9 @@ export function rewriteInlineMarkdownImageUrls(
       for (const { start, end, image } of findLineImages(inline, definitions)) {
         const video = videos.get(image.url);
         if (video === undefined) continue;
-        changed = true;
         linked +=
           line.slice(startOfText, start) +
-          mediaMarkdown(image.alt || video.name, image.url, "link");
+          mediaMarkdown(image.alt || video.name, video.destination, "link");
         startOfText = end;
       }
       if (startOfText > 0) line = linked + line.slice(startOfText);
@@ -811,7 +784,6 @@ export function rewriteInlineMarkdownImageUrls(
         if (parsed !== null) {
           const replacement = replacements.get(parsed.image.url);
           if (replacement !== undefined) {
-            changed = true;
             if (parsed.destStart >= 0 && parsed.destEnd >= parsed.destStart) {
               out += line.slice(cursor, parsed.destStart);
               out += parsed.angled ? replacement : `<${replacement}>`;
@@ -831,9 +803,9 @@ export function rewriteInlineMarkdownImageUrls(
       if (tag !== null) {
         const parsed = parseHtmlImgTag(tag);
         if (parsed !== null) {
-          changed = true;
           out += line.slice(cursor, pos);
-          out += mediaMarkdown(parsed.alt, replacements.get(parsed.url) ?? parsed.url, "image");
+          const destination = mediaDestination(replacements.get(parsed.url) ?? parsed.url);
+          out += mediaMarkdown(parsed.alt, destination, "image");
           cursor = pos + tag.length;
         }
         pos += tag.length;
@@ -843,11 +815,47 @@ export function rewriteInlineMarkdownImageUrls(
     }
     if (cursor === 0) return line;
     return out + line.slice(cursor);
+  };
+  let out = "";
+  let cursor = 0;
+  visitMarkdownLines(markdown, (line, start, code) => {
+    if (code || (!line.includes("![") && !/<img\b/i.test(line))) return;
+    const rewritten = rewriteLine(line);
+    if (rewritten === line) return;
+    out += markdown.slice(cursor, start) + rewritten;
+    cursor = start + line.length;
   });
-  return changed ? rewritten.join("\n") : markdown;
+  return cursor === 0 ? markdown : out + markdown.slice(cursor);
 }
 
 const NO_REPLACEMENTS: ReadonlyMap<string, string> = new Map();
+
+/** Native callbacks identify a link only by its rendered destination. */
+export function inlineVideoLinks<T extends { readonly name: string }>(
+  markdown: string,
+  videos: ReadonlyMap<string, T>,
+) {
+  const targets = new Map<string, { href: string; video: T }>();
+  const links = new Map<string, { name: string; destination: string }>();
+  for (const [href, video] of videos) {
+    const encoded = mediaDestination(href);
+    let destination = encoded;
+    // A browser link can already use this spelling, including a literal %7C.
+    const shared =
+      encoded === href
+        ? /^(?:https?:)?\/\//i.test(href) && markdown.indexOf(href) !== markdown.lastIndexOf(href)
+        : markdown.includes(encoded);
+    if (shared || targets.has(encoded)) {
+      let suffix = 0;
+      do {
+        destination = `${encoded}#t3-video-${suffix++}`;
+      } while (markdown.includes(destination) || targets.has(destination));
+    }
+    targets.set(destination, { href, video });
+    links.set(href, { name: video.name, destination });
+  }
+  return { text: rewriteInlineMarkdownImageUrls(markdown, NO_REPLACEMENTS, links), targets };
+}
 
 /** The document with its inline HTML `<img>` tags as Markdown images. */
 export const markdownWithHtmlImages = cached((markdown: string): string =>

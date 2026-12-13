@@ -729,7 +729,7 @@ export function extractInlineCodeSpans(text: string): string[] {
  * with that container. A full parse would be exact but costs about 100x this scan, which runs on
  * every streamed chunk.
  */
-function visitMarkdownLines(
+export function visitMarkdownLines(
   text: string,
   visit: (line: string, start: number, code: boolean, boundary?: "start" | "around") => void,
 ) {

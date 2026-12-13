@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   extractInlineMarkdownImageUrls,
+  inlineVideoLinks,
   markdownLinksJson,
   markdownParts,
   markdownWithMultilineFileLinks,
@@ -161,23 +162,45 @@ describe("inline markdown image extraction and rewriting", () => {
     expect(rewritten).toContain("![Code](/Users/julius/d.png)");
 
     const clips = [
+      "    ![Demo](./clip.mp4)",
+      "\t![Tab](./clip.mp4)",
+      "",
       "Watch ![Demo](./clip.mp4) here. ![Demo](./clip.mp4)",
       "- ![](./clip.mp4)",
+      "    - ![Nested](./clip.mp4)",
+      "      ![More](./clip.mp4)",
       "`![Demo](./clip.mp4)` and [![Demo](./clip.mp4)](https://example.com)",
     ];
     expect(
-      rewriteInlineMarkdownImageUrls(
-        clips.join("\n"),
-        new Map(),
-        new Map([["./clip.mp4", { name: "clip.mp4" }]]),
-      ),
+      inlineVideoLinks(clips.join("\n"), new Map([["./clip.mp4", { name: "clip.mp4" }]])).text,
     ).toBe(
       [
+        ...clips.slice(0, 3),
         "Watch [Demo](<./clip.mp4>) here. ![Demo](./clip.mp4)",
         "- [clip.mp4](<./clip.mp4>)",
-        clips[2],
+        "    - [Nested](<./clip.mp4>)",
+        "      [More](<./clip.mp4>)",
+        clips[7],
       ].join("\n"),
     );
+  });
+
+  it("routes escaped video links separately from authored URLs", () => {
+    const raw = "https://example.com/a|b.mp4";
+    const escaped = "https://example.com/a%7Cb.mp4";
+    const videos = new Map([[raw, { name: "Demo" }]]);
+    const list = `- ![Demo](${raw})`;
+    const plain = inlineVideoLinks(list, videos);
+    expect(plain.text).toBe(`- [Demo](<${escaped}>)`);
+    expect(plain.targets.get(escaped)?.href).toBe(raw);
+
+    videos.set(escaped, { name: "Second" });
+    const browser = `[Browser](${escaped})`;
+    const mixed = inlineVideoLinks(`${list} ![](${escaped}) ${browser}`, videos);
+    const [first, second] = mixed.targets.keys();
+    expect(mixed.text).toBe(`- [Demo](<${first}>) [Second](<${second}>) ${browser}`);
+    expect([...mixed.targets.values()].map((target) => target.href)).toEqual([raw, escaped]);
+    expect(mixed.targets.has(escaped)).toBe(false);
   });
 
   it("keeps fenced images literal after a fence line with trailing text", () => {

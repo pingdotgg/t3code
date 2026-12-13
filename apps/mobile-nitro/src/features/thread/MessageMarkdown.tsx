@@ -55,6 +55,7 @@ import type { MarkdownStyleVariant } from "../markdown/markdownStyle.ts";
 import { settingsTargetsAtom } from "../settings/EnvironmentPicker.tsx";
 import {
   extractInlineMarkdownImageUrls,
+  inlineVideoLinks,
   joinLinksJson,
   markdownLinkUrls,
   markdownParts,
@@ -725,7 +726,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
     [threadRef.environmentId, threadRef.threadId, workspaceRoot, directory],
   );
 
-  const { gallery, inlineAssets, videos, displayText } = useMemo(() => {
+  const { gallery, inlineAssets, videoLinks } = useMemo(() => {
     const parts = markdownParts(text);
     const images: MarkdownImage[] = [];
     const nestedAssets: InlineAssetEntry[] = [];
@@ -766,14 +767,14 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
     return {
       gallery: buildMessageImageGallery(images, mediaContext),
       inlineAssets: nestedAssets,
-      videos,
-      displayText: videos.size ? rewriteInlineMarkdownImageUrls(text, new Map(), videos) : text,
+      videoLinks: videos.size ? inlineVideoLinks(text, videos) : null,
     };
   }, [text, mediaContext]);
 
   const openInlineLink = useCallback(
     (href: string) => {
-      const video = videos.get(href);
+      const target = videoLinks?.targets.get(href);
+      const video = target?.video;
       if (video?.kind === "direct-video") {
         navigation.push("VideoPreview", {
           url: video.uri,
@@ -782,9 +783,9 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
         });
         return;
       }
-      onLinkPress(href);
+      onLinkPress(target?.href ?? href);
     },
-    [navigation, onLinkPress, videos],
+    [navigation, onLinkPress, videoLinks],
   );
 
   const onImagePress = useCallback(
@@ -839,7 +840,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
   if (inlineAssets.length > 0) {
     return (
       <InlineResolvedMarkdown
-        text={displayText}
+        text={videoLinks?.text ?? text}
         streaming={props.streaming}
         environmentId={threadRef.environmentId}
         inlineAssets={inlineAssets}
@@ -856,7 +857,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
 
   return (
     <Markdown
-      text={displayText}
+      text={videoLinks?.text ?? text}
       streaming={props.streaming}
       onLinkPress={openInlineLink}
       linkMenusJson={linkMenusJson}
