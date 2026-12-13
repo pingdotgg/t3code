@@ -11,7 +11,7 @@ T3 Code negotiates ACP v2 preview when supported and falls back to ACP v1 automa
 
 ## Installation and updates
 
-Registry agents run on your T3 Code server (including when accessed remotely) and install under `<t3-home>/tools/<agent-id>/<version>/` with SHA-256 verification when provided. T3 Code checks for Registry updates in the background and installs them on the next provider refresh. Set **Executable override** to use your own local binary instead.
+Registry agents run on your T3 Code server (including when accessed remotely) and install under `<t3-home>/tools/<agent-id>/<version>/` with SHA-256 verification when provided. T3 Code checks for Registry updates in the background and installs them on the next provider refresh. A replaced version is removed once no session, terminal, or saved command still uses it. Set **Executable override** to use your own local binary instead.
 
 ## Sign in
 

@@ -51,7 +51,10 @@ import { stripAppImageRuntimeEnv } from "@t3tools/shared/appImageRuntimeEnv";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution, mergePathEntries } from "@t3tools/shared/shell";
 
-import { acpRegistryManagedBinaryDirectories } from "@t3tools/provider-acp-registry/server";
+import {
+  acpRegistryManagedBinaryDirectories,
+  markAcpRegistryBinaryDirectoriesInUse,
+} from "@t3tools/provider-acp-registry/server";
 import { getTerminalLabel } from "@t3tools/shared/terminalLabels";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -3511,12 +3514,13 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
               yield* HostProcess.HomeDirectory,
               session.threadId,
             );
+            let managedDirectories: ReadonlyArray<string> = [];
             // Append managed install directories so agent commands resolve without shadowing user/system tools.
             if (
               options.managedBinaryCacheDir !== undefined &&
               options.managedBinaryToolsDir !== undefined
             ) {
-              const managedDirectories = yield* acpRegistryManagedBinaryDirectories({
+              managedDirectories = yield* acpRegistryManagedBinaryDirectories({
                 cacheDir: options.managedBinaryCacheDir,
                 toolsDir: options.managedBinaryToolsDir,
                 platform,
@@ -3548,6 +3552,17 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             const spawnResult = yield* trySpawn(shellCandidates, terminalEnv, session);
             ptyProcess = spawnResult.process;
             startedShell = spawnResult.shellLabel;
+            // Agent updates prune old versions; this shell's PATH only knows the ones listed above.
+            if (options.managedBinaryToolsDir !== undefined && managedDirectories.length > 0) {
+              yield* markAcpRegistryBinaryDirectoriesInUse({
+                toolsDir: options.managedBinaryToolsDir,
+                directories: managedDirectories,
+                pid: ptyProcess.pid,
+              }).pipe(
+                Effect.provideService(FileSystem.FileSystem, fileSystem),
+                Effect.provideService(Path.Path, path),
+              );
+            }
 
             const processPid = ptyProcess.pid;
             let eventsActivated = false;

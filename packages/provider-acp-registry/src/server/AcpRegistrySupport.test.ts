@@ -12,10 +12,12 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Scope from "effect/Scope";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 import * as HttpClient from "effect/http/HttpClient";
@@ -1393,6 +1395,156 @@ describe("AcpRegistrySupport", () => {
         }),
       ),
     );
+  });
+});
+
+describe("replaced ACP Registry binary versions", () => {
+  const versionedAgent = (version: string) => ({
+    ...makeAgent({
+      binary: {
+        "linux-x86_64": {
+          archive: `https://registry.test/example-agent-${version}.bin`,
+          cmd: "./bin/example-agent",
+        },
+      },
+    }),
+    version,
+  });
+
+  // Serves whichever version was published last, so a test can release an update.
+  const publishedRegistry = () => {
+    let agent = versionedAgent("1.2.3");
+    return {
+      publish: (version: string) => {
+        agent = versionedAgent(version);
+      },
+      layer: layerResolver((request) =>
+        Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            new Response(request.url === registryUrl ? makeRegistry(agent) : "#!/bin/sh\n"),
+          ),
+        ),
+      ),
+    };
+  };
+
+  const makeSharedTools = Effect.fn("AcpRegistrySupport.test.makeSharedTools")(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const cacheDir = yield* fileSystem.makeTempDirectoryScoped({
+      prefix: "t3-acp-registry-prune-",
+    });
+    const toolsDir = path.join(cacheDir, "tools");
+    const agentRoot = path.join(toolsDir, "example-agent");
+    const binDirectory = (version: string) => path.join(agentRoot, version, "linux-x86_64", "bin");
+    return {
+      toolsDir,
+      installed: fileSystem.readDirectory(agentRoot).pipe(
+        Effect.flatMap(Effect.filter((version) => fileSystem.exists(binDirectory(version)))),
+        Effect.map((versions) => versions.toSorted()),
+      ),
+      binDirectory,
+      // Each catalog stands for one server on the shared tools directory.
+      startServer: AcpRegistrySupport.makeAcpRegistryCatalog({ cacheDir, toolsDir, registryUrl }),
+    };
+  });
+
+  const launch = (server: AcpRegistrySupport.AcpRegistryCatalog["Service"]) =>
+    Effect.scoped(server.resolve(settings(), "/workspace", {}));
+
+  it.effect("removes the replaced version once its last session has ended", () => {
+    const registry = publishedRegistry();
+    return Effect.gen(function* () {
+      const tools = yield* makeSharedTools();
+      const server = yield* tools.startServer;
+      const session = yield* Scope.make();
+      yield* server.resolve(settings(), "/workspace", {}).pipe(Scope.provide(session));
+
+      registry.publish("1.2.4");
+      yield* server.refreshIndex();
+      yield* launch(server);
+      expect(yield* tools.installed).toEqual(["1.2.3", "1.2.4"]);
+
+      yield* Scope.close(session, Exit.void);
+      yield* launch(server);
+      expect(yield* tools.installed).toEqual(["1.2.4"]);
+    }).pipe(Effect.scoped, Effect.provide(registry.layer));
+  });
+
+  it.effect("keeps a version on the PATH of a terminal that is still open", () => {
+    const registry = publishedRegistry();
+    return Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const tools = yield* makeSharedTools();
+      const server = yield* tools.startServer;
+      yield* launch(server);
+      yield* AcpRegistrySupport.markAcpRegistryBinaryDirectoriesInUse({
+        toolsDir: tools.toolsDir,
+        directories: [tools.binDirectory("1.2.3")],
+        pid: process.ppid,
+      });
+
+      registry.publish("1.2.4");
+      yield* server.refreshIndex();
+      yield* launch(server);
+      expect(yield* tools.installed).toEqual(["1.2.3", "1.2.4"]);
+
+      const versionRoot = path.join(tools.toolsDir, "example-agent", "1.2.3");
+      yield* fileSystem.rename(
+        path.join(versionRoot, `.in-use-${process.ppid}`),
+        path.join(versionRoot, ".in-use-2147483646"),
+      );
+      yield* launch(server);
+      expect(yield* tools.installed).toEqual(["1.2.4"]);
+    }).pipe(Effect.scoped, Effect.provide(registry.layer));
+  });
+
+  it.effect("a server still on an older index leaves the newer version installed", () => {
+    const registry = publishedRegistry();
+    return Effect.gen(function* () {
+      const tools = yield* makeSharedTools();
+      const staleServer = yield* tools.startServer;
+      yield* launch(staleServer);
+
+      registry.publish("1.2.4");
+      const updatedServer = yield* tools.startServer;
+      yield* updatedServer.prepare({ agentId: "example-agent" });
+
+      yield* launch(staleServer);
+      expect(yield* tools.installed).toContain("1.2.4");
+    }).pipe(Effect.scoped, Effect.provide(registry.layer));
+  });
+
+  it.effect("keeps a version that a disabled instance's saved command points into", () => {
+    const registry = publishedRegistry();
+    return Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const tools = yield* makeSharedTools();
+      const server = yield* tools.startServer;
+      yield* launch(server);
+      const hostSettings = yield* TestProviderHost.TestProviderHostSettings;
+      yield* hostSettings.set({
+        ...DEFAULT_SERVER_SETTINGS,
+        providerInstances: {
+          [ProviderInstanceId.make("saved-command")]: {
+            driver: ProviderDriverKind.make("acpRegistry"),
+            displayName: "Saved command",
+            enabled: false,
+            config: {
+              source: "local",
+              commandPath: path.join(tools.binDirectory("1.2.3"), "example-agent"),
+            },
+          },
+        },
+      });
+
+      registry.publish("1.2.4");
+      yield* server.refreshIndex();
+      yield* launch(server);
+      expect(yield* tools.installed).toEqual(["1.2.3", "1.2.4"]);
+    }).pipe(Effect.scoped, Effect.provide(registry.layer));
   });
 });
 
