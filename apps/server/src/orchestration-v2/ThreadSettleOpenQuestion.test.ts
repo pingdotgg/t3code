@@ -85,6 +85,57 @@ describe("Regressions: Settling a Thread With an Open Question or Approval", () 
   );
 
   it.effect(
+    "reuses pending settlement for a second settle with a different command id without duplicating Stop",
+    () => {
+      const t1 = Thread.ref("settle-duplicate-command-id");
+      const requestId = "req-dup-settle";
+      const firstCommandId = CommandId.make("settle-duplicate-command-id:first");
+      const secondCommandId = CommandId.make("settle-duplicate-command-id:second");
+      return story(
+        Story.runningTurn(t1, "ask user"),
+        Story.emit(Provider.approvalRequest(t1, { id: requestId })),
+
+        Story.when(Thread.settle(t1, { commandId: firstCommandId })),
+        Story.call(Provider.interruptTurn, { threadId: t1 }),
+        Story.when(Thread.settle(t1, { commandId: secondCommandId })),
+        Story.when(Thread.settle(t1, { expectedLatestRunIndex: 0 })),
+        Story.rejected("OrchestratorDispatchError", /is still running\. Stop it before settling/),
+        Story.projection(t1, (p) => {
+          assert.isNull(p.thread.settledAt);
+          assert.equal(p.thread.pendingSettlement?.commandId, firstCommandId);
+          assert.lengthOf(
+            p.turnItems.filter((item) => item.type === "run_interrupt_request"),
+            1,
+          );
+        }),
+
+        Story.succeed(Provider.interruptTurn),
+        Story.emit(Provider.turnInterrupted(t1)),
+        Story.call(Provider.unloadThread, { threadId: t1 }),
+        Story.succeed(Provider.unloadThread),
+
+        Story.runs(t1, ["interrupted"]),
+        Story.projection(t1, (p) => {
+          assert.equal(
+            p.runtimeRequests.find((request) => request.id === requestId)?.status,
+            "cancelled",
+          );
+          assert.equal(p.thread.settledOverride, "settled");
+          assert.isNotNull(p.thread.settledAt);
+          assert.isNull(p.thread.pendingSettlement ?? null);
+        }),
+
+        Story.when(Thread.unsettle(t1)),
+        Story.when(Thread.settle(t1, { commandId: secondCommandId })),
+        Story.projection(t1, (p) => {
+          assert.equal(p.thread.settledOverride, "active");
+          assert.isNull(p.thread.settledAt);
+        }),
+      );
+    },
+  );
+
+  it.effect(
     "waits for provider interrupt cleanup before settling when turnInterrupted arrives first",
     () => {
       const t1 = Thread.ref("settle-fast-interrupt");
@@ -359,6 +410,48 @@ describe("Regressions: Settling a Thread With an Open Question or Approval", () 
       );
     },
   );
+
+  it.effect("allows a new Stop when settling again after clearing pending settlement", () => {
+    const t1 = Thread.ref("settle-after-clear");
+    const requestId = "req-after-clear";
+    const firstCommandId = CommandId.make("settle-after-clear:first");
+    const secondCommandId = CommandId.make("settle-after-clear:second");
+    return story(
+      Story.runningTurn(t1, "ask user"),
+      Story.emit(Provider.approvalRequest(t1, { id: requestId })),
+
+      Story.when(Thread.settle(t1, { commandId: firstCommandId })),
+      Story.call(Provider.interruptTurn, { threadId: t1 }),
+      Story.when(Thread.unsettle(t1)),
+      Story.when(Thread.settle(t1, { commandId: secondCommandId })),
+      Story.projection(t1, (p) => {
+        assert.isNull(p.thread.settledAt);
+        assert.equal(p.thread.pendingSettlement?.commandId, secondCommandId);
+      }),
+
+      Story.succeed(Provider.interruptTurn),
+      Story.emit(Provider.turnInterrupted(t1)),
+      Story.call(Provider.interruptTurn, { threadId: t1 }),
+      Story.projection(t1, (p) => {
+        assert.isNull(p.thread.settledAt);
+        assert.equal(p.thread.pendingSettlement?.commandId, secondCommandId);
+      }),
+      Story.succeed(Provider.interruptTurn),
+      Story.call(Provider.unloadThread, { threadId: t1 }),
+      Story.succeed(Provider.unloadThread),
+
+      Story.runs(t1, ["interrupted"]),
+      Story.projection(t1, (p) => {
+        assert.equal(
+          p.runtimeRequests.find((request) => request.id === requestId)?.status,
+          "cancelled",
+        );
+        assert.equal(p.thread.settledOverride, "settled");
+        assert.isNotNull(p.thread.settledAt);
+        assert.isNull(p.thread.pendingSettlement ?? null);
+      }),
+    );
+  });
 
   it.effect(
     "recovers pending settlement on startup reconcile without repeating Stop and ignores replay afterwards",

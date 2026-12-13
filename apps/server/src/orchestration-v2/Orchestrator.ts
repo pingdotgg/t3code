@@ -520,6 +520,37 @@ const latestRunByOrdinal = (runs: ReadonlyArray<OrchestrationV2Run>) =>
     (latest, run) => (latest === undefined || run.ordinal > latest.ordinal ? run : latest),
     undefined,
   );
+const isPendingSettlementCurrent = (
+  projection: {
+    readonly thread: OrchestrationV2AppThread;
+    readonly runs: ReadonlyArray<OrchestrationV2Run>;
+  } | null,
+  pending: PendingSettlement,
+): boolean => {
+  if (
+    projection === null ||
+    projection.thread.deletedAt !== null ||
+    projection.thread.archivedAt !== null ||
+    projection.thread.pendingSettlement?.commandId !== pending.commandId
+  ) {
+    return false;
+  }
+  const latestRun = latestRunByOrdinal(projection.runs);
+  if (latestRun?.id !== pending.expectedLatestRunId) {
+    return false;
+  }
+  const stoppingRun = projection.runs.find((run) => run.id === pending.stoppingRunId);
+  if (
+    stoppingRun !== undefined &&
+    projection.runs.some(
+      (run) =>
+        run.ordinal > stoppingRun.ordinal && run.status !== "queued" && run.status !== "cancelled",
+    )
+  ) {
+    return false;
+  }
+  return true;
+};
 
 type DispatchCommand =
   | Exclude<OrchestrationV2ServerCommand, { readonly type: "run.interrupt" | "thread.settle" }>
@@ -5238,12 +5269,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const automaticQueuedRuns = projection.runs.filter(
         (run) => run.status === "queued" && automaticMessageIds.has(run.userMessageId),
       );
-      let runningRunExists = projection.runs.some((run) =>
-        ["preparing", "starting", "running", "waiting"].includes(run.status),
-      );
+      const activeRuns = projection.runs.filter(isActiveRun);
+      let runningRunExists = activeRuns.length > 0;
       const queuedMessageExists = projection.runs.some(
         (run) => run.status === "queued" && !automaticQueuedRuns.includes(run),
       );
+      if (
+        command.expectedLatestRunId === undefined &&
+        !queuedMessageExists &&
+        runningRunExists &&
+        thread.pendingSettlement != null &&
+        activeRuns.every((run) => run.id === thread.pendingSettlement?.stoppingRunId) &&
+        isPendingSettlementCurrent({ thread, runs: projection.runs }, thread.pendingSettlement)
+      ) {
+        return undefined;
+      }
       let pendingRequests = projection.runtimeRequests.filter(
         (request) => request.status === "pending",
       );
@@ -18888,6 +18928,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.type === "queued-run.reorder" ||
           // A group the thread already has changes nothing; a launch claims its command id this way.
           command.type === "thread.group.set" ||
+          (command.type === "thread.settle" && command.pendingSettlementCommandId === undefined) ||
           (command.type === "thread.delete" && command.onlyIfUnused === true),
         (_planned) =>
           new OrchestratorDispatchError({
@@ -19169,40 +19210,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       );
 
-  const isPendingSettlementCurrent = (
-    projection: {
-      readonly thread: OrchestrationV2AppThread;
-      readonly runs: ReadonlyArray<OrchestrationV2Run>;
-    } | null,
-    pending: PendingSettlement,
-  ): boolean => {
-    if (
-      projection === null ||
-      projection.thread.deletedAt !== null ||
-      projection.thread.archivedAt !== null ||
-      projection.thread.pendingSettlement?.commandId !== pending.commandId
-    ) {
-      return false;
-    }
-    const latestRun = latestRunByOrdinal(projection.runs);
-    if (latestRun?.id !== pending.expectedLatestRunId) {
-      return false;
-    }
-    const stoppingRun = projection.runs.find((run) => run.id === pending.stoppingRunId);
-    if (
-      stoppingRun !== undefined &&
-      projection.runs.some(
-        (run) =>
-          run.ordinal > stoppingRun.ordinal &&
-          run.status !== "queued" &&
-          run.status !== "cancelled",
-      )
-    ) {
-      return false;
-    }
-    return true;
-  };
-
   const pendingSettlementFromEvents = (storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>) =>
     storedEvents.reduce<PendingSettlement | null>((current, stored) => {
       if (stored.event.type === "thread.metadata-updated") {
@@ -19464,9 +19471,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (command.pendingSettlementCommandId !== undefined) return;
     if (result.replayed !== true) {
       const pending = pendingSettlementFromEvents(result.storedEvents);
-      if (pending?.commandId !== command.commandId) return;
-      yield* schedulePendingSettlement(command.threadId, pending);
-      return;
+      if (pending?.commandId === command.commandId) {
+        yield* schedulePendingSettlement(command.threadId, pending);
+        return;
+      }
+      if (result.storedEvents.length > 0) return;
     }
     const threadResult = yield* findThread(command.threadId).pipe(Effect.result);
     if (Result.isFailure(threadResult)) {
@@ -19486,7 +19495,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       thread === null ||
       thread.deletedAt !== null ||
       thread.archivedAt !== null ||
-      pending?.commandId !== command.commandId
+      pending == null ||
+      (result.replayed === true && pending.commandId !== command.commandId)
     ) {
       return;
     }
