@@ -1,3 +1,4 @@
+import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import {
   isAssetAttachmentNotFoundFailure,
@@ -207,6 +208,7 @@ async function composerImageAttachmentDataUrl(
 }
 
 const UPLOAD_STALL_CHECK_MS = 10_000;
+const RETRYABLE_UPLOAD_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
 
 async function uploadFileBytes(
   environmentId: EnvironmentId,
@@ -237,6 +239,7 @@ async function uploadFileBytes(
         encoding: "base64",
       });
     }
+    const contentType = composerAttachmentWireMimeType(attachment);
     // Native uploads to an origin that stopped accepting connections can hang without rejecting.
     let stallTimer: ReturnType<typeof setTimeout> | undefined;
     const armStallCheck = () => {
@@ -252,7 +255,7 @@ async function uploadFileBytes(
       result = await file.upload(url, {
         httpMethod: "POST",
         uploadType: UploadType.BINARY_CONTENT,
-        headers: { "Content-Type": composerAttachmentWireMimeType(attachment) },
+        headers: { "Content-Type": contentType },
         signal,
         // Native events carry Int64 counts, which expo-modules-jsi delivers as BigInt despite the `number` type.
         onProgress: ({ bytesSent, totalBytes }) => {
@@ -262,19 +265,28 @@ async function uploadFileBytes(
         },
       });
     } catch (cause) {
-      if (!signal.aborted && file.exists) {
-        onTransportFailure?.();
-      }
-      throw cause;
+      if (signal.aborted || !file.exists) throw cause;
+      onTransportFailure?.();
+      // Expo reports network failures in localized text. Keep the send at the head of the outbox.
+      throw new ConnectionTransientError({
+        reason: "transport",
+        detail: cause instanceof Error ? cause.message : String(cause),
+      });
     } finally {
       clearTimeout(stallTimer);
     }
     if (result.status < 200 || result.status >= 300) {
-      throw new Error(
-        m(
-          msg`Upload failed for '${{ name: attachment.name }}' (${{ status: String(result.status) }}).`,
-        ),
+      const detail = m(
+        msg`Upload failed for '${{ name: attachment.name }}' (${{ status: String(result.status) }}).`,
       );
+      if (RETRYABLE_UPLOAD_STATUSES.has(result.status)) {
+        throw new ConnectionTransientError({
+          reason: "remote-unavailable",
+          httpStatus: result.status,
+          detail,
+        });
+      }
+      throw new Error(detail);
     }
   } finally {
     if (fileUri === undefined && file.exists) file.delete();
