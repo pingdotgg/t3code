@@ -42,7 +42,7 @@ import * as ProviderLatestVersions from "./ProviderLatestVersions.ts";
 
 const LATEST_VERSION_TIMEOUT_MS = 4_000;
 const PROBE_TIMEOUT_MS = 10_000;
-// Long enough for a slow tap fetch; a stalled one must not hold the version check forever.
+// Long enough for a slow tap fetch; a stalled one must not hold an update check forever.
 const HOMEBREW_UPDATE_TIMEOUT_MS = 60_000;
 // npm leaves a killed packument download in its cache's tmp dir, so registry probes are
 // bounded by npm's own fetch-timeout instead of being killed.
@@ -1201,20 +1201,33 @@ export const resolveHomebrewProviderMaintenance = Effect.fn("resolveHomebrewProv
     const args =
       homebrew.kind === "cask" ? ["upgrade", "--cask", homebrew.name] : ["upgrade", homebrew.name];
     const services = yield* Effect.context<ProviderMaintenanceResolverServices>();
-    return makeProviderMaintenanceCapabilities({
-      provider: input.provider,
-      packageName: input.packageName,
-      updateExecutable: brewPath,
-      updateArgs: args,
-      updateLockKey: HOMEBREW_UPDATE_LOCK_KEY,
-      updateCommand: ["brew", ...args].join(" "),
-      // Brew's release can lag npm; only its own channel can say what upgrade installs.
-      latestVersion: null,
-      lookupLatestVersion: Effect.gen(function* () {
-        // `brew info` reads local metadata that only `brew update` refreshes, and `brew upgrade`
-        // refreshes it first. Brew reports the opt-out itself, since brew.env can set it too.
-        const config = yield* runProbe(brewPath, ["config"], context.env);
-        if (config !== null && !config.includes("HOMEBREW_NO_AUTO_UPDATE: set")) {
+    return {
+      ...makeProviderMaintenanceCapabilities({
+        provider: input.provider,
+        packageName: input.packageName,
+        updateExecutable: brewPath,
+        updateArgs: args,
+        updateLockKey: HOMEBREW_UPDATE_LOCK_KEY,
+        updateCommand: ["brew", ...args].join(" "),
+        // Brew's release can lag npm; only its own channel can say what upgrade installs.
+        latestVersion: null,
+        lookupLatestVersion: runProbe(
+          brewPath,
+          ["info", "--json=v2", homebrew.name],
+          context.env,
+        ).pipe(
+          Effect.map((info) => (info ? parseHomebrewLatestVersion(info, homebrew) : null)),
+          Effect.provideContext(services),
+        ),
+      }),
+      // `brew info` reads local metadata that only `brew update` refreshes, as `brew upgrade`
+      // does first. Every keg of this brew shares the one update lock, hence the one key.
+      refreshLatestVersionSource: {
+        key: ["homebrew-update", brewPath].join("\0"),
+        run: Effect.gen(function* () {
+          // Brew reports the opt-out itself, since brew.env can set it too.
+          const config = yield* runProbe(brewPath, ["config"], context.env);
+          if (config === null || config.includes("HOMEBREW_NO_AUTO_UPDATE: set")) return;
           yield* runProbe(
             brewPath,
             ["update", "--auto-update"],
@@ -1222,11 +1235,9 @@ export const resolveHomebrewProviderMaintenance = Effect.fn("resolveHomebrewProv
             [0],
             HOMEBREW_UPDATE_TIMEOUT_MS,
           );
-        }
-        const info = yield* runProbe(brewPath, ["info", "--json=v2", homebrew.name], context.env);
-        return info ? parseHomebrewLatestVersion(info, homebrew) : null;
-      }).pipe(Effect.provideContext(services)),
-    });
+        }).pipe(Effect.provideContext(services)),
+      },
+    };
   },
 );
 
