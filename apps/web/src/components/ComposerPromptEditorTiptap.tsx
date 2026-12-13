@@ -172,6 +172,7 @@ import {
   readPastedPlainText,
   readPastedComposerClipboard,
 } from "./composerInlineTokenPaste";
+import { nextOrderedMarkerText } from "~/composer-list-continuation";
 import { didComposerSelectionChangeVisibly } from "./composerSelection";
 import {
   captureComposerAttachmentInsertion,
@@ -1547,16 +1548,10 @@ function ComposerPromptEditorTiptapInner(
                 const listPos = $at.before(-2);
                 const list = tr.doc.type.schema.nodeFromJSON(pastedList);
                 tr.replaceSelection(Slice.maxOpen(Fragment.from(list)));
-                const target = tr.doc.nodeAt(listPos);
-                if (target?.type.name === "orderedList") {
-                  // Pasted items keep their own markers, so number on from the item before them.
-                  const from = Math.max($at.index(-2) - 1, 0);
-                  renumberFollowingItems(
-                    tr,
-                    listPos,
-                    from,
-                    String(target.child(from).attrs.marker),
-                  );
+                if (list.type.name === "orderedList") {
+                  const last = list.lastChild!;
+                  const lastIndex = $at.index(-2) + list.childCount - 1;
+                  renumberFollowingItems(tr, listPos, lastIndex, String(last.attrs.marker));
                 }
                 return true;
               }
@@ -2591,26 +2586,40 @@ function insertMarkdownParagraphs(
 }
 
 /**
- * Lines pasted at the start of a list item continue its list: a pasted list of the same kind
- * gives its items, and several plain lines become one item each.
+ * Several lines pasted at the start of a list item continue its list: a pasted list of the same
+ * kind gives its items, and plain lines become one item each. Single lines stay inline edits.
  */
 function listToPaste(
   blocks: JSONContent[],
   list: ProseMirrorNode,
   item: ProseMirrorNode,
 ): JSONContent | undefined {
-  if (blocks.length === 1 && blocks[0]?.type === list.type.name) {
-    return indentListItems(blocks[0], String(item.attrs.indent ?? ""));
-  }
-  if (blocks.length < 2 || !blocks.every((block) => block.type === "paragraph")) return undefined;
+  const pasted =
+    blocks.length === 1 && blocks[0]?.type === list.type.name
+      ? indentListItems(blocks[0], String(item.attrs.indent ?? ""))
+      : blocks.every((block) => block.type === "paragraph")
+        ? {
+            type: list.type.name,
+            content: blocks.map((paragraph, index) => ({
+              type: item.type.name,
+              attrs:
+                index > 0 && item.type.name === "taskItem"
+                  ? { ...item.attrs, checked: false }
+                  : item.attrs,
+              content: [paragraph],
+            })),
+          }
+        : undefined;
+  if (!pasted?.content || pasted.content.length < 2) return undefined;
+  if (list.type.name !== "orderedList") return pasted;
+  // Number pasted items here so only the existing items after them need renumbering.
+  let marker = String(item.attrs.marker);
   return {
-    type: list.type.name,
-    content: blocks.map((paragraph, index) => ({
-      type: item.type.name,
-      attrs:
-        index > 0 && item.type.name === "taskItem" ? { ...item.attrs, checked: false } : item.attrs,
-      content: [paragraph],
-    })),
+    ...pasted,
+    content: pasted.content.map((child, index) => {
+      if (index > 0) marker = nextOrderedMarkerText(marker);
+      return { ...child, attrs: { ...child.attrs, marker } };
+    }),
   };
 }
 
