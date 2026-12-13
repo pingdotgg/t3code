@@ -20,7 +20,7 @@ import type * as Migrator from "effect/sql/Migrator";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { checkMigrations, checkDatabaseFile, isDatabaseBusy } from "./Migrations.ts";
-import { removeAbandonedRepairs } from "./initializeV2Database.ts";
+import { makeRepairDirectory, removeAbandonedRepairs } from "./repairDirectory.ts";
 import { checkRepairFiles, makeRepairWal, linkRepairWal, syncDirectory } from "./repairWal.ts";
 import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
 import { rebuildMessageSearch } from "../orchestration-v2/messageSearchIndex.ts";
@@ -67,7 +67,7 @@ export class DatabaseCompactError extends Schema.TaggedError<DatabaseCompactErro
 ) {
   override get message() {
     if (this.committed) {
-      return "The database was repaired, but SQLite could not finish freeing space. Keep the database and its write-ahead log together. Close other apps using the database and check free disk space before restarting.";
+      return "SQLite committed the repair, but the final checks or checkpoint failed. Keep the database and its write-ahead log together. Close other apps using the database and check free disk space before restarting.";
     }
     return "Database compaction failed. Check that no other process has the database open and enough disk space is available.";
   }
@@ -301,12 +301,7 @@ const repairWithWal = Effect.fn("DatabaseMaintenance.repairWithWal")(function* (
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const directory = path.dirname(resolved);
-  // Scratch cleanup must not interrupt recovery of a WAL that has already been linked.
-  const work = yield* Effect.acquireRelease(
-    fs.makeTempDirectory({ directory, prefix: `.v2-repair-${process.pid}-` }),
-    (folder) =>
-      fs.remove(folder, { recursive: true, force: true }).pipe(Effect.ignore({ log: true })),
-  );
+  const work = yield* makeRepairDirectory(directory);
   const shadow = path.join(work, "verify");
   const wal = shadow + "-wal";
   const failed = (cause: unknown) => new DatabaseCompactError({ path: databasePath, cause });
@@ -324,7 +319,9 @@ const repairWithWal = Effect.fn("DatabaseMaintenance.repairWithWal")(function* (
   const { summary, size } = yield* Effect.gen(function* () {
     const copy = yield* SqlClient.SqlClient;
     const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
-    yield* copy`PRAGMA journal_mode = DELETE`;
+    // Even one pruning batch can exceed the free space left after VACUUM INTO.
+    // Journal each edit in memory only on the disposable copy.
+    yield* copy`PRAGMA journal_mode = MEMORY`;
     if (autoVacuum === 1) yield* copy`PRAGMA auto_vacuum = INCREMENTAL`;
     yield* onStep("prune-events");
     const summary = yield* maintenance.pruneEventStore();
@@ -524,9 +521,8 @@ const make = Effect.gen(function* () {
         Effect.provideService(FileSystem.FileSystem, fs),
         Effect.provideService(Path.Path, path),
         // Once committed, finish through close and checkpoint even if shutdown is interrupted.
-        Effect.tap(({ useWal }) => {
-          if (!useWal) return Effect.void;
-          return Effect.gen(function* () {
+        Effect.flatMap(({ useWal, ...summary }) => {
+          const finish = Effect.gen(function* () {
             if (!sameDatabase(target.file, yield* fs.stat(databasePath))) {
               return yield* new DatabaseRepairChangedError({ path: databasePath });
             }
@@ -534,21 +530,20 @@ const make = Effect.gen(function* () {
             yield* sql`PRAGMA busy_timeout = 5000`;
             yield* checkMigrations();
             yield* checkpoint(databasePath, true);
-          }).pipe(
-            Effect.provide(NodeSqliteClient.layer({ filename })),
-            Effect.mapError((cause) =>
-              cause._tag === "DatabaseRepairChangedError" || cause._tag === "MigrationError"
-                ? cause
-                : new DatabaseCompactError({ path: databasePath, cause, committed: true }),
+          }).pipe(Effect.provide(NodeSqliteClient.layer({ filename })));
+          return (useWal ? finish : Effect.void).pipe(
+            Effect.andThen(fs.stat(databasePath)),
+            Effect.map((after) => ({ ...summary, afterBytes: Number(after.size) })),
+            Effect.mapError(
+              (cause) => new DatabaseCompactError({ path: databasePath, cause, committed: useWal }),
             ),
           );
         }),
         Effect.uninterruptible,
       );
-      const afterBytes = Number((yield* fs.stat(databasePath)).size);
       return {
         beforeBytes: Number(file.size),
-        afterBytes,
+        afterBytes: result.afterBytes,
         deletedEventCount: result.deletedEventCount,
         deletedReceiptCount: result.deletedReceiptCount,
       };

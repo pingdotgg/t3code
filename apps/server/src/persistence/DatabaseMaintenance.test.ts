@@ -18,7 +18,9 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { vi } from "vite-plus/test";
 
 import * as DatabaseMaintenance from "./DatabaseMaintenance.ts";
+import { initializeV2Database } from "./initializeV2Database.ts";
 import { BUILD_MIGRATION_HEAD } from "./Migrations.ts";
+import { makeRepairDirectory } from "./repairDirectory.ts";
 import * as Sqlite from "./Sqlite.ts";
 
 it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))(
@@ -385,11 +387,19 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
             ),
             (statfs) => Effect.sync(() => statfs.mockRestore()),
           );
-          const result = yield* maintenance.compact(dbPath, target, () =>
-            Effect.sync(() => {
-              assert.throws(() => writer.exec("BEGIN IMMEDIATE"), /locked/);
-            }),
-          );
+          const env = yield* HostProcess.Environment;
+          const steps: DatabaseMaintenance.DatabaseCompactStep[] = [];
+          const result = yield* maintenance
+            .compact(dbPath, target, (step) =>
+              Effect.sync(() => {
+                steps.push(step);
+                assert.throws(() => writer.exec("BEGIN IMMEDIATE"), /locked/);
+              }),
+            )
+            .pipe(
+              Effect.provideService(HostProcess.Environment, { ...env, SQLITE_TMPDIR: directory }),
+            );
+          assert.equal(steps[0], "vacuum");
           assert.isBelow(result.afterBytes, result.beforeBytes);
           assert.isTrue(DatabaseMaintenance.sameDatabase(target.file, yield* fs.stat(dbPath)));
           writer.exec("INSERT INTO kept VALUES (3, 'after')");
@@ -401,6 +411,34 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
           assert.equal(writer.prepare("PRAGMA integrity_check").get()?.integrity_check, "ok");
           assert.equal((yield* maintenance.inspect(dbPath)).autoVacuum, 2);
         }),
+    );
+
+    it.effect("reclaims interrupted repairs without deleting live work or the published WAL", () =>
+      Effect.gen(function* () {
+        if ((yield* HostProcess.Platform) !== "linux") return;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-repair-" });
+        const dbPath = path.join(directory, "statev2.sqlite");
+        yield* fs.writeFileString(dbPath, "");
+        yield* fs.writeFileString(dbPath + "-wal", "committed");
+        const folder = yield* Effect.gen(function* () {
+          const work = yield* makeRepairDirectory(directory);
+          yield* fs.writeFileString(path.join(work, "verify"), "");
+          const staged = path.join(work, "verify-wal");
+          yield* fs.link(dbPath + "-wal", staged);
+          yield* initializeV2Database(dbPath);
+          assert.isTrue(yield* fs.exists(staged));
+          // Unrelated files prevent cleanup, leaving the same artifacts as a crash.
+          yield* fs.writeFileString(path.join(work, "unrelated"), "keep");
+          return work;
+        }).pipe(Effect.scoped);
+        yield* initializeV2Database(dbPath);
+        yield* fs.remove(path.join(folder, "unrelated"));
+        yield* DatabaseMaintenance.checkReclaimSpace(dbPath, 1);
+        assert.isFalse(yield* fs.exists(folder));
+        assert.equal(yield* fs.readFileString(dbPath + "-wal"), "committed");
+      }),
     );
 
     it.effect("checks free space where a symlinked database really lives", () =>
