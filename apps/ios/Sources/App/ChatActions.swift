@@ -268,13 +268,15 @@ extension ChatController {
         }
     }
 
-    func diagnosticActions(in text: String, from page: UIViewController, isCurrent: @escaping () -> Bool) -> [UIMenuElement] {
+    func diagnosticActions(in text: String, from page: UIViewController,
+                           folderHint: TerminalLocation.FolderHint = .checkout, isCurrent: @escaping () -> Bool) -> [UIMenuElement] {
         let locations = TerminalLocation.visible(in: text, cwd: cwd)
-        let actions = diagnosticActions(for: locations, from: page, isCurrent: isCurrent)
+        let actions = diagnosticActions(for: locations, from: page, folderHint: folderHint, isCurrent: isCurrent)
         return actions.isEmpty ? [] : [UIMenu(title: checkoutLabel, options: .displayInline, children: actions)]
     }
 
     func diagnosticActions(for locations: [TerminalLocation], from page: UIViewController,
+                           folderHint: TerminalLocation.FolderHint = .checkout,
                            isCurrent: @escaping () -> Bool) -> [UIAction] {
         guard !locations.isEmpty, let workspace, let socket = workspace.socketID, let thread, CheckoutPath.root(cwd) != nil,
               workspace.availableActions(for: self).contains(.files) else { return [] }
@@ -327,13 +329,25 @@ extension ChatController {
                         return
                     }
                     guard presented || page.presentedViewController == nil else { return }
-                    let paths = (result?.entries ?? []).compactMap { entry in
+                    var paths = (result?.entries ?? []).compactMap { entry in
                         !entry.folder && location.matches(entry.path) ? entry.path : nil
                     }
-                    if !presented, result?.truncated == false, paths.count == 1,
+                    if !presented, folderHint == .checkout, result?.truncated == false, paths.count == 1,
                        paths[0].utf8.elementsEqual(location.path.utf8) {
                         chat.files(path: paths[0], line: location.line, column: location.column)
                         return
+                    }
+                    let hint: String?
+                    switch folderHint {
+                    case .checkout: hint = nil
+                    case .nested(let directory):
+                        let candidate = directory + "/" + location.path
+                        if let i = paths.firstIndex(where: { $0.utf8.elementsEqual(candidate.utf8) }), i > 0 {
+                            paths.insert(paths.remove(at: i), at: 0)
+                        }
+                        hint = String(localized: "Shell folder · \(visibleApprovalText(directory))")
+                    case .unknown:
+                        hint = String(localized: "Check the folder. The shell may be outside this checkout.")
                     }
                     // Keep the first differing folder visible even when paths share a long prefix.
                     var shared = ""
@@ -357,7 +371,7 @@ extension ChatController {
                                                 image: UIImage(systemName: "folder")) { _ in current()?.files() })
                     }
                     let heading = shared.isEmpty ? destination : "\(destination) / \(shared.dropLast())"
-                    picker.show(actions, in: heading) { current() != nil }
+                    picker.show(actions, in: [heading, hint].compactMap { $0 }.joined(separator: "\n")) { current() != nil }
                     if !presented { page.presentWorkspaceSheet(picker) }
                 }
             }

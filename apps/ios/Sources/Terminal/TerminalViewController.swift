@@ -942,7 +942,8 @@ final class TerminalViewController: UIViewController {
 
     private func fileActions(in text: String) -> [UIMenuElement] {
         guard let chat = terminalChat, let subscription = attached?.subscription else { return [] }
-        return chat.diagnosticActions(in: text, from: self) { [weak self, weak chat] in
+        let folder = TerminalLocation.FolderHint(surface.reportedDirectory, in: cwd)
+        return chat.diagnosticActions(in: text, from: self, folderHint: folder) { [weak self, weak chat] in
             guard let self, let chat else { return false }
             return terminalChat === chat && attached?.subscription == subscription
         }

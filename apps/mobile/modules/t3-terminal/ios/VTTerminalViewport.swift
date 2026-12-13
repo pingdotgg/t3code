@@ -43,6 +43,15 @@ final class VTTerminalViewport: UIView {
 
   var hasTerminal: Bool { terminal != nil }
 
+  var reportedDirectory: String? {
+    var value = GhosttyString()
+    guard let terminal, ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_PWD, &value) == GHOSTTY_SUCCESS,
+      value.len > 0, let bytes = value.ptr
+    else { return nil }
+    // Ghostty owns these bytes until the next terminal update.
+    return String(decoding: UnsafeBufferPointer(start: bytes, count: value.len), as: UTF8.self)
+  }
+
   deinit {
     reset()
   }

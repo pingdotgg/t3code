@@ -30,6 +30,7 @@ final class TerminalSurface: UIView, UIScrollViewDelegate, UIContextMenuInteract
     private let viewport = VTTerminalViewport()
     let historyKey = UILabel()
     var visibleText: String { viewport.viewportText() ?? "" }
+    var reportedDirectory: String? { viewport.reportedDirectory }
     var diagnosticText: String { viewport.viewportText(joinWrappedLines: true) ?? "" }
     var hasOutput: Bool { visibleText.contains { !$0.isWhitespace } }
     private let scroll = UIScrollView()

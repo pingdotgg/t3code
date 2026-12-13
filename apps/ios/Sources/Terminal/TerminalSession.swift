@@ -156,7 +156,26 @@ struct TerminalLocation {
     let absolute: Bool
     let column: DiagnosticColumn?
 
-    // Only an absolute diagnostic identifies the file after the shell changes directories.
+    // A prompt reports the shell's current folder, which can differ from the folder
+    // that produced an older diagnostic. Only use it to order files returned by the host.
+    enum FolderHint: Equatable {
+        case checkout, nested(String), unknown
+
+        init(_ value: String?, in checkout: String) {
+            guard let value else { self = .checkout; return }
+            let path: String
+            if value.hasPrefix("file://"), let url = URLComponents(string: value) {
+                path = url.path
+            } else { path = value }
+            guard TerminalInput.canInsert(path), let root = CheckoutPath.root(checkout),
+                  let current = CheckoutPath.root(path) else { self = .unknown; return }
+            if current.utf8.elementsEqual(root.utf8) { self = .checkout }
+            else if let relative = CheckoutPath.clipboardPaths(current, in: root)?.relative {
+                self = .nested(relative.replacingOccurrences(of: "\\", with: "/"))
+            } else { self = .unknown }
+        }
+    }
+
     static func parse(_ row: Substring, root: String) -> (Self, Range<String.Index>)? {
         guard row.utf8.contains(UInt8(ascii: ":")) else { return nil }
         var source = row.drop(while: { $0 == " " || $0 == "\t" })
