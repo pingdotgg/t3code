@@ -12,6 +12,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import * as Schema from "effect/Schema";
+import { Atom } from "effect/reactivity";
 import { msg } from "gt-react";
 import { useEffect } from "react";
 
@@ -36,6 +37,42 @@ export interface FileSaveTarget {
   readonly environmentId: EnvironmentId;
   readonly cwd: string;
   readonly relativePath: string;
+}
+
+// The owning thread or even its worktree may be gone. Keep the last closed
+// draft reachable without needing to reopen the original path.
+export const closedFileDraftsAtom = Atom.make<readonly FileSaveTarget[]>([]).pipe(Atom.keepAlive);
+export const reviewedFileDraftAtom = Atom.make<FileSaveTarget | null>(null).pipe(Atom.keepAlive);
+
+export function reviewFileDraft(target: FileSaveTarget | null) {
+  appAtomRegistry.set(reviewedFileDraftAtom, target);
+}
+
+function forgetClosedDraft(key: string) {
+  const closed = appAtomRegistry.get(closedFileDraftsAtom);
+  const target = closed.find((item) => fileSaveKey(item) === key);
+  if (!target) return;
+  toastManager.close(key);
+  if (appAtomRegistry.get(reviewedFileDraftAtom) === target) reviewFileDraft(null);
+  appAtomRegistry.set(
+    closedFileDraftsAtom,
+    closed.filter((item) => item !== target),
+  );
+}
+
+export function discardClosedDraft(target: FileSaveTarget) {
+  if (!appAtomRegistry.get(closedFileDraftsAtom).includes(target)) return;
+  forgetClosedDraft(fileSaveKey(target));
+  clearProjectFileQueryData(target.environmentId, target.cwd, target.relativePath);
+}
+
+export function downloadFileDraft(relativePath: string, contents: string) {
+  const url = URL.createObjectURL(new Blob([contents], { type: "text/plain;charset=utf-8" }));
+  const link = document.createElement("a");
+  link.download = (relativePath.split(/[\\/]/).at(-1) || "file") + ".draft.txt";
+  link.href = url;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 30_000);
 }
 
 export type FilePendingListener = (relativePath: string, pending: boolean) => void;
@@ -118,18 +155,22 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
       // One visible error per file: a draft that keeps failing while the user types does not stack errors.
       onFailed: (result) => {
         const error = result._tag === "Failure" ? squashAtomCommandFailure(result) : null;
-        if (
-          isProjectWriteFileError(error) &&
-          (error.failure === "file_changed" || error.failure === "unsafe_replacement")
-        ) {
+        if (isProjectWriteFileError(error)) {
           visibleFailures.get(key)?.();
           visibleFailures.delete(key);
           markProjectFileConflict(target.environmentId, target.cwd, target.relativePath, {
             backupPath: error.backupPath,
-            unsafeReplacement: error.failure === "unsafe_replacement",
+            failure:
+              error.failure === "file_changed" || error.failure === "unsafe_replacement"
+                ? error.failure
+                : "write_failed",
           });
           return;
         }
+        markProjectFileConflict(target.environmentId, target.cwd, target.relativePath, {
+          backupPath: undefined,
+          failure: "write_failed",
+        });
         if (visibleFailures.has(key)) return;
         const dismiss = deps.reportFailure(target, result, () => {
           if (visibleFailures.get(key) === dismiss) visibleFailures.delete(key);
@@ -143,20 +184,24 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
           if (sessions.get(key) === session) sessions.delete(key);
           session.unsubscribeWritable();
           const { environmentId, cwd, relativePath } = target;
-          const conflict = getUnsavedProjectFileQueryData(
-            environmentId,
-            cwd,
-            relativePath,
-          )?.conflict;
-          if (conflict) {
+          const draft = getUnsavedProjectFileQueryData(environmentId, cwd, relativePath);
+          if (draft) {
+            visibleFailures.get(key)?.();
+            visibleFailures.delete(key);
+            appAtomRegistry.update(closedFileDraftsAtom, (closed) => [...closed, target]);
             toastManager.add({
               id: key,
               type: "warning",
               timeout: 0,
-              title: conflict.unsafeReplacement
-                ? m(msg("Could not save file"))
-                : m(msg`${{ path: relativePath }} changed on disk`),
+              title:
+                draft.conflict?.failure !== "file_changed"
+                  ? m(msg("Could not save file"))
+                  : m(msg`${{ path: relativePath }} changed on disk`),
               description: m(msg("Reopen the file to review your unsaved draft.")),
+              actionProps: {
+                children: m(msg("Review unsaved draft")),
+                onClick: () => reviewFileDraft(target),
+              },
             });
           }
         } else if (coordinator.unconfirmedContents !== null) {
@@ -178,12 +223,7 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
 
   const acquire = (target: FileSaveTarget, onPendingChange: FilePendingListener): (() => void) => {
     const key = fileSaveKey(target);
-    if (
-      getUnsavedProjectFileQueryData(target.environmentId, target.cwd, target.relativePath)
-        ?.conflict
-    ) {
-      toastManager.close(key);
-    }
+    forgetClosedDraft(key);
     const existing = sessions.get(key);
     const session = existing ?? create(key, target);
     sessions.set(key, session);
@@ -214,7 +254,10 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
     /** Holds the file's session open until the returned release runs. */
     acquire,
     discard(target: FileSaveTarget) {
-      sessions.get(fileSaveKey(target))?.coordinator.discard();
+      const key = fileSaveKey(target);
+      visibleFailures.get(key)?.();
+      visibleFailures.delete(key);
+      sessions.get(key)?.coordinator.discard();
     },
     /** Edits for a file nobody holds open are dropped, so retired editors stay inert. */
     change(target: FileSaveTarget, contents: string): void {
@@ -294,7 +337,7 @@ export function changeFileSaveSession(target: FileSaveTarget, contents: string):
 
 export function resolveFileSaveConflict(
   target: FileSaveTarget,
-  choice: "discard" | { overwriteRevision: string },
+  choice: "discard" | "retry" | { overwriteRevision: string },
 ) {
   const { environmentId, cwd, relativePath } = target;
   const draft = getUnsavedProjectFileQueryData(environmentId, cwd, relativePath);
@@ -306,7 +349,7 @@ export function resolveFileSaveConflict(
   } else {
     appAtomRegistry.set(optimisticFileAtom(environmentId, cwd, relativePath), {
       saved: false,
-      data: { ...draft.data, revision: choice.overwriteRevision },
+      data: choice === "retry" ? draft.data : { ...draft.data, revision: choice.overwriteRevision },
     });
     fileSaveSessions.change(target, draft.data.contents);
   }

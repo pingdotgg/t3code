@@ -1,7 +1,5 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Hash native xattr values incrementally as the same read buffer is reused.
 import * as NodeCrypto from "node:crypto";
-// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect FileSystem does not report filesystem types.
-import * as NodeFSP from "node:fs/promises";
 import * as NodeModule from "node:module";
 
 // A single-executable server resolves native packages on disk through require.
@@ -39,7 +37,7 @@ function bindAttributes(platform: NodeJS.Platform) {
     )
       return null;
     const count = await call(list, fd, buffer, buffer.length);
-    if (count < 0) throw new Error("Could not list file attributes.");
+    if (count < 0) return null;
     if (count === 0) return "";
     const hash = NodeCrypto.createHash("sha256")
       .update(`${count}:`)
@@ -47,7 +45,7 @@ function bindAttributes(platform: NodeJS.Platform) {
     const names = new TextDecoder("utf-8", { fatal: true }).decode(buffer.subarray(0, count - 1));
     for (const name of names.split("\0")) {
       const size = await call(get, fd, name, buffer, buffer.length);
-      if (size < 0) throw new Error("Could not read file attributes.");
+      if (size < 0) return null;
       hash.update(`${size}:`).update(buffer.subarray(0, size));
     }
     return hash.digest("base64url");
@@ -76,6 +74,27 @@ function bindExchange(platform: NodeJS.Platform) {
     : libc.func("int renameat2(int, str, int, str, uint)");
 }
 
+const AT_FDCWD = -100;
+
+// These moves must fail if another writer has already taken the name. Windows
+// FAT volumes cannot use hard links to restore the original after error 1177.
+export function makeEditorFileMove(platform: NodeJS.Platform) {
+  let native: ReturnType<typeof bindExchange> | undefined;
+  return async (from: string, to: string) => {
+    if (platform === "win32") {
+      const koffi = requireForFfi("koffi") as typeof import("koffi");
+      const move = (native ??= koffi
+        .load("kernel32.dll")
+        .func("int __stdcall MoveFileW(str16, str16)"));
+      return (await call(move, from, to)) !== 0;
+    }
+    const move = (native ??= bindExchange(platform));
+    return platform === "darwin"
+      ? (await call(move, from, to, 4 /* RENAME_EXCL */)) === 0
+      : (await call(move, AT_FDCWD, from, AT_FDCWD, to, 1 /* RENAME_NOREPLACE */)) === 0;
+  };
+}
+
 // A plain rename can erase an edit between the last check and publication. Keep
 // the entry actually replaced so the caller can check it and swap it back.
 export function makeEditorFileExchange(platform: NodeJS.Platform) {
@@ -88,24 +107,10 @@ export function makeEditorFileExchange(platform: NodeJS.Platform) {
       // ReplaceFileW can fail after moving the original to the backup (error 1177).
       return result === 0 ? { backupPath: previous } : previous;
     }
-    const AT_FDCWD = -100;
     const result =
       platform === "darwin"
         ? await call(exchange, target, replacement, 2 /* RENAME_SWAP */)
         : await call(exchange, AT_FDCWD, target, AT_FDCWD, replacement, 2 /* RENAME_EXCHANGE */);
-    if (result === 0) return previous;
-
-    // Linux exFAT supports no-replace renames but not exchanges. The live name
-    // can be absent briefly. A writer filling that gap must win both renames.
-    if (platform === "linux" && (await NodeFSP.statfs(replacement)).type === 0x2011bab0) {
-      const move = async (from: string, to: string) =>
-        (await call(exchange, AT_FDCWD, from, AT_FDCWD, to, 1 /* RENAME_NOREPLACE */)) === 0;
-      const backupPath = `${replacement}.previous`;
-      if (await move(target, backupPath)) {
-        if (await move(replacement, target)) return backupPath;
-        if (!(await move(backupPath, target))) return { backupPath };
-      }
-    }
-    throw new Error("Could not exchange the workspace file.");
+    return result === 0 ? previous : null;
   };
 }

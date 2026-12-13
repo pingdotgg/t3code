@@ -5,7 +5,9 @@ import * as NodePath from "@effect/platform-node/NodePath";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it, describe, expect } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -18,6 +20,8 @@ import * as WorkspaceEntries from "./WorkspaceEntries.ts";
 import * as WorkspaceFileSystem from "./WorkspaceFileSystem.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
 import * as EditorFileExchange from "./editorFileExchange.ts";
+import { withCheckpointRestoreReservation } from "./workspaceLease.ts";
+import * as Quiescence from "@t3tools/shared/Quiescence";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import { vi } from "vite-plus/test";
@@ -415,6 +419,45 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
   });
 
   describe("writeFile", () => {
+    it.effect("checks the editor revision after a parent workspace finishes rewinding", () =>
+      Effect.gen(function* () {
+        const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* makeTempDir;
+        const cwd = path.join(root, "project");
+        const target = { cwd, relativePath: "notes.txt" };
+        yield* writeTextFile(cwd, target.relativePath, "before");
+        const { revision } = yield* files.readFile(target);
+        const started = yield* Deferred.make<void>();
+        const signal = Deferred.succeed(started, undefined);
+        const write = files
+          .writeFile({ ...target, contents: "draft", expectedRevision: revision })
+          .pipe(
+            Effect.provideService(Quiescence.Quiescence, {
+              ...(yield* Quiescence.Quiescence),
+              waiting: (wait) => Effect.andThen(signal, wait),
+            }),
+            Effect.ensuring(signal),
+            Effect.result,
+          );
+        const save = yield* withCheckpointRestoreReservation(
+          fs,
+          path,
+          root,
+          Effect.gen(function* () {
+            const fiber = yield* Effect.forkScoped(write);
+            yield* Deferred.await(started);
+            yield* writeTextFile(cwd, target.relativePath, "checkpoint");
+            return fiber;
+          }),
+        );
+        const result = yield* Fiber.join(save);
+        expect(result._tag === "Failure" && result.failure._tag).toBe("WorkspaceFileChangedError");
+        expect((yield* files.readFile(target)).contents).toBe("checkpoint");
+      }),
+    );
+
     it.effect("refuses to split hard links when saving an editor draft", () =>
       Effect.gen(function* () {
         const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;

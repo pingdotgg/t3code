@@ -46,7 +46,7 @@ export type {
 
 export interface ProjectFileConflict {
   readonly backupPath: string | undefined;
-  readonly unsafeReplacement: boolean;
+  readonly failure: "file_changed" | "unsafe_replacement" | "write_failed";
 }
 
 export type OptimisticProjectFile = {

@@ -182,7 +182,7 @@ import {
   isUnsupportedWindowsProjectPath,
   resolveProjectPathForDispatch,
 } from "@t3tools/client-runtime/state/projects";
-import { resolvePastedPath } from "@t3tools/shared/path";
+import { fileBasename, resolvePastedPath } from "@t3tools/shared/path";
 import {
   dispatchCommandPalette,
   getCommandPaletteReturnFocus,
@@ -290,6 +290,7 @@ import { openLinkPullRequestDialog } from "./pullRequest/LinkPullRequestDialog";
 import { canShareWithGuestAtom } from "./chat/guestShareAvailability";
 import { openGuestShareDialog } from "./chat/guestShareDialogState";
 import { openUseInAnotherApp } from "./mcp/useInAnotherAppDialogStore";
+import { closedFileDraftsAtom, reviewFileDraft } from "./files/fileSaveSessions";
 import { ProjectContentSearchDialog } from "./search/ProjectContentSearchDialog";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { resolveShortcutCommand, threadJumpIndexFromCommand } from "../keybindings";
@@ -1889,6 +1890,25 @@ function OpenCommandPaletteDialog(props: {
   }
 
   actionItems.push(...currentThreadActionItems);
+
+  const closedDrafts = useAtomValue(closedFileDraftsAtom);
+  for (const target of closedDrafts) {
+    actionItems.push({
+      kind: "action",
+      value: `action:file-draft:${JSON.stringify(target)}`,
+      title: gt`Review unsaved draft`,
+      description: [
+        target.relativePath,
+        fileBasename(target.cwd),
+        environmentLabelById.get(target.environmentId),
+      ]
+        .filter(Boolean)
+        .join(" · "),
+      searchTerms: ["unsaved", "draft", "recover", "file", target.relativePath, target.cwd],
+      icon: <FileSearchIcon className={ITEM_ICON_CLASS} />,
+      run: async () => reviewFileDraft(target),
+    });
+  }
 
   actionItems.push({
     kind: "action",

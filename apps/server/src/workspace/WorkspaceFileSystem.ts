@@ -30,7 +30,12 @@ import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
 import * as KnownWorkspaces from "./KnownWorkspaces.ts";
 import * as WorkspaceEntries from "./WorkspaceEntries.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
-import { makeEditorFileAttributes, makeEditorFileExchange } from "./editorFileExchange.ts";
+import { withTurnStartReservation } from "./workspaceLease.ts";
+import {
+  makeEditorFileAttributes,
+  makeEditorFileExchange,
+  makeEditorFileMove,
+} from "./editorFileExchange.ts";
 import { fileHeaderMimeType } from "./fileHeaderMimeType.ts";
 import { toHostDrivePath } from "./hostDrivePath.ts";
 
@@ -644,11 +649,8 @@ export const make = Effect.gen(function* () {
   // Resolve existing ancestors and reject dangling links so creation cannot follow symlinks outside root.
   const resolveWriteTarget = Effect.fn("WorkspaceFileSystem.resolveWriteTarget")(function* (
     input: ProjectWriteFileInput,
+    target: Effect.Success<ReturnType<typeof workspacePaths.resolveRelativePathWithinRoot>>,
   ) {
-    const target = yield* workspacePaths.resolveRelativePathWithinRoot({
-      workspaceRoot: input.cwd,
-      relativePath: input.relativePath,
-    });
     const realWorkspaceRoot = yield* Effect.tryPromise({
       // Resolve `..` in cwd the way the relative path was resolved, before following links.
       try: () => NodeFSP.realpath(path.resolve(input.cwd)),
@@ -726,26 +728,26 @@ export const make = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
   const readEditorVersion = readVersion.bind(null, makeEditorFileAttributes(platform));
   const replace = makeEditorFileExchange(platform);
+  const moveIfAbsent = makeEditorFileMove(platform);
   async function exchange(target: string, staged: string) {
     const result = await replace(target, staged);
     if (typeof result === "string") return result;
 
-    // Restore the original only if the name is still free. Never rename over a
-    // file that another writer created after the failed Windows replacement.
-    const { backupPath } = result;
-    if (
-      await NodeFSP.lstat(backupPath).then(
-        () => true,
-        () => false,
-      )
-    ) {
-      const restored = await NodeFSP.link(backupPath, target).then(
-        () => true,
-        () => false,
-      );
-      if (!restored) return result;
-      await NodeFSP.unlink(backupPath);
+    // Volumes without swaps can still support exclusive moves. A writer taking
+    // the live name in the gap wins over both installation and recovery.
+    const backupPath = result?.backupPath ?? staged + ".previous";
+    if (result === null) {
+      if (!(await moveIfAbsent(target, backupPath))) return null;
+      if (await moveIfAbsent(staged, target).catch(() => false)) return backupPath;
+    } else {
+      // ReplaceFileW may have moved the original despite reporting failure.
+      const backup = await NodeFSP.lstat(backupPath).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return null;
+        throw error;
+      });
+      if (!backup) return null;
     }
+    if (!(await moveIfAbsent(backupPath, target).catch(() => false))) return { backupPath };
     throw new Error("Could not replace the workspace file.");
   }
 
@@ -760,14 +762,18 @@ export const make = Effect.gen(function* () {
     for await (const entry of entries) {
       if (!entry.isDirectory() || !entry.name.startsWith(prefix)) continue;
       const draft = path.join(parent, entry.name, "draft");
-      for (const backupPath of [draft + ".previous", draft + ".previous.previous", draft]) {
+      for (const backupPath of [draft + ".previous.previous", draft + ".previous", draft]) {
         if (
           await NodeFSP.lstat(backupPath).then(
             (file) => file.isFile(),
             () => false,
           )
         ) {
-          return { backupPath };
+          return {
+            backupPath: backupPath.endsWith(".previous.previous")
+              ? path.dirname(draft)
+              : backupPath,
+          };
         }
       }
     }
@@ -821,7 +827,17 @@ export const make = Effect.gen(function* () {
       if (!matches(candidate, revision)) return { unsafeReplacement: true };
       if (!matches(await readEditorVersion(filePath, true), expectedRevision)) return null;
 
-      const previous = await exchange(filePath, temporary);
+      let previous = await exchange(filePath, temporary);
+      // A brief Windows sharing violation leaves both files in place. Retry
+      // once only after verifying the staged copy and the current revision.
+      if (previous === null && platform === "win32") {
+        if (!matches(await readEditorVersion(temporary), revision))
+          return { unsafeReplacement: true };
+        if (!matches(await readEditorVersion(filePath, true), expectedRevision)) return null;
+        previous = await exchange(filePath, temporary);
+        if (previous === null) throw new Error("Could not replace the workspace file.");
+      }
+      if (previous === null) return { unsafeReplacement: true };
       disposable = undefined;
       if (typeof previous !== "string") return previous;
       // Once published, an unverifiable result must stay pending as a conflict.
@@ -847,7 +863,8 @@ export const make = Effect.gen(function* () {
       // Another writer won the race. Restore their edit only over our own draft.
       if (!draftInstalled) return { backupPath: previous };
       const removed = await exchange(filePath, previous).catch(() => null);
-      if (typeof removed !== "string") return { backupPath: previous };
+      // A partially failed rollback can leave two displaced files. Report their common folder.
+      if (typeof removed !== "string") return { backupPath: removed ? directory : previous };
       if (!matches(await readEditorVersion(removed).catch(() => null), revision)) {
         return { backupPath: removed };
       }
@@ -939,12 +956,24 @@ export const make = Effect.gen(function* () {
     "WorkspaceFileSystem.writeFile",
   )(function* (input) {
     yield* knownWorkspaces.assertContains(input.cwd);
-    const target = yield* resolveWriteTarget(input);
-    // A disconnect cannot cancel a native write. Hold the lock until it actually finishes.
-    return yield* writeLocks.withLock(
-      target.realTargetPath,
-      Effect.uninterruptible(writeTarget(input, target)),
+    const requested = yield* workspacePaths.resolveRelativePathWithinRoot({
+      workspaceRoot: input.cwd,
+      relativePath: input.relativePath,
+    });
+    const write = resolveWriteTarget(input, requested).pipe(
+      Effect.flatMap((target) =>
+        // A disconnect cannot cancel a native write. Hold the lock until it actually finishes.
+        writeLocks.withLock(
+          target.realTargetPath,
+          Effect.uninterruptible(writeTarget(input, target)),
+        ),
+      ),
     );
+    // A rewind can replace the file or its symlink. Resolve and check the revision
+    // after it finishes, holding the shared reservation through publication.
+    return yield* input.expectedRevision === undefined
+      ? write
+      : withTurnStartReservation(fileSystem, path, requested.absolutePath, write);
   });
 
   return WorkspaceFileSystem.of({ getMetadata, readFile, writeFile });

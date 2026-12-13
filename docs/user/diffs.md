@@ -22,9 +22,11 @@ Open files from agent file links, the file picker, or the Diff pane to read or e
 - Supports syntax-highlighted code/JSON, rendered and raw views for Markdown, HTML, CSV, and TSV, PDF previews, and ZIP browsing. Large files open automatically when the app and environment run on the same machine. If a remote file exceeds the preview download limit, select **Load anyway**.
 - Files outside the workspace open read-only.
 
-If the file changes on disk while you edit, autosave pauses. Use **Discard draft** to load the file from disk. To keep your edits, select **View file on disk**, compare the versions, then select **Overwrite file**. If the file changes again, review the new version before overwriting it. You can close and reopen the file tab to return to the draft. Desktop updates wait until you save or discard your edits. Drafts stay in memory. A crash or forced quit can lose them.
+If the file changes on disk while you edit, autosave pauses. Use **Discard draft** to load the file from disk. To keep your edits, select **View file on disk**, compare the versions, then select **Overwrite file**. If the file changes again, review the new version before overwriting it. If a save fails, use **Retry** when available or **Download draft** to keep a text copy.
 
-If the editor shows a backup path, open that copy before you discard the draft. After an interrupted save, check for a hidden `.t3-save-*` folder beside the file. On exFAT, an interruption can leave the file missing. Compare `draft.previous` (the original) with `draft` (your edit) and copy the version you want back to the original path.
+After closing the tab, reopen the file or run **Review unsaved draft** from the command palette. This command lets you download or discard your edits even if the original folder is gone. Desktop updates wait until you save or discard your edits. Drafts stay in memory. A crash or forced quit can lose them.
+
+If the editor shows a backup path, check that copy before you discard the draft. On some filesystems, including exFAT, an interrupted save can leave the file missing. Look for a hidden `.t3-save-*` folder beside the file. Compare `draft` and any `.previous` copies, then copy the version you want back to the original path.
 
 ## Inline review comments
 

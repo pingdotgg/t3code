@@ -65,6 +65,7 @@ interface ProjectQueryState<A> {
 interface ProjectFileQueryState extends ProjectQueryState<ProjectReadFileResult> {
   readonly conflict: ProjectFileConflict | undefined;
   readonly disk: ProjectReadFileResult | null;
+  readonly diskError: ProjectReadFileError | null;
   readonly readError: ProjectReadFileError | null;
   readonly isNotFile: boolean;
   readonly isFile: boolean;
@@ -313,7 +314,8 @@ export function useProjectFileQuery(
   const optimisticFile = relativePath === null ? null : optimisticResult;
   const cause = failureCause(result);
   // A replacement folder or binary file must not hide the unsaved text editor.
-  const readError = isProjectReadFileError(cause) && optimisticFile?.saved !== false ? cause : null;
+  const diskError = isProjectReadFileError(cause) ? cause : null;
+  const readError = optimisticFile?.saved === false ? null : diskError;
   const data = canReadFiles ? (optimisticFile?.data ?? (isMissing ? null : readData)) : null;
   const isNotFile = readError?.failure === "path_not_file";
 
@@ -333,6 +335,7 @@ export function useProjectFileQuery(
             : errorMessage(cause, resolve)
           : (fileAccess.error ?? resolve(msg("This connection cannot read host files."))),
     isPending: isQueryEnabled && (fileAccess.isPending || result.waiting),
+    diskError,
     readError,
     isNotFile,
     // A folder error overrides cached contents retained across failed refreshes.

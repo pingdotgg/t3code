@@ -165,6 +165,7 @@ import {
 import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
 import {
   changeFileSaveSession,
+  downloadFileDraft,
   resolveFileSaveConflict,
   useFileSaveSession,
 } from "./fileSaveSessions";
@@ -2046,12 +2047,32 @@ function FilePreviewPanelContent({
         <div className="max-h-[45%] shrink-0 overflow-auto border-b border-warning/20 bg-warning-surface px-3 py-2 text-xs">
           <div className="flex flex-wrap items-center gap-2">
             <span role="alert" className="mr-auto text-warning-foreground">
-              {file.conflict.unsafeReplacement ? (
-                <T>Could not save file</T>
+              {file.conflict.failure === "write_failed" ? (
+                m(msg("Could not save file"))
+              ) : file.conflict.failure === "unsafe_replacement" ? (
+                <T>Cannot safely replace this file. Download your draft to keep your edits.</T>
               ) : (
                 <T>File changed on disk. Autosave paused.</T>
               )}
             </span>
+            {canWriteFiles && file.conflict.failure === "write_failed" ? (
+              <Button
+                size="xs"
+                variant="outline"
+                onClick={() =>
+                  resolveFileSaveConflict({ environmentId, cwd, relativePath }, "retry")
+                }
+              >
+                <T>Retry</T>
+              </Button>
+            ) : null}
+            <Button
+              size="xs"
+              variant="outline"
+              onClick={() => file.data && downloadFileDraft(relativePath, file.data.contents)}
+            >
+              <T>Download draft</T>
+            </Button>
             <Button
               size="xs"
               variant="outline"
@@ -2062,6 +2083,19 @@ function FilePreviewPanelContent({
               <T>Discard draft</T>
             </Button>
           </div>
+          {!file.isPending &&
+          file.conflict.failure === "file_changed" &&
+          (!file.disk || file.disk.truncated) ? (
+            <p className="mt-1 text-muted-foreground">
+              {file.diskError ? (
+                filePreviewReadErrorMessage(file.diskError, m)
+              ) : file.disk?.truncated ? (
+                <T>The file is too large to compare.</T>
+              ) : (
+                <T>The file could not be accessed or read. It may be missing or inaccessible.</T>
+              )}
+            </p>
+          ) : null}
           {file.conflict.backupPath ? (
             <p className="mt-1 break-all select-text">{gt`Backup: ${{ path: file.conflict.backupPath }}`}</p>
           ) : null}
@@ -2071,7 +2105,7 @@ function FilePreviewPanelContent({
                 <T>View file on disk</T>
               </summary>
               <pre className="mt-1 overflow-auto select-text">{file.disk.contents}</pre>
-              {canWriteFiles && !file.conflict.unsafeReplacement ? (
+              {canWriteFiles && file.conflict.failure === "file_changed" ? (
                 <div className="mt-2 flex justify-end">
                   <Button
                     size="xs"
