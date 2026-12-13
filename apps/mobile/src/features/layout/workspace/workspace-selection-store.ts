@@ -229,18 +229,16 @@ export function settingsLinkPage() {
  */
 export async function launchWorkspaceURL(): Promise<string | null> {
   if (!REMEMBERS) return null;
-  const metrics = firstNativeLayoutMetrics(NATIVE_METRICS_TIMEOUT_MS);
   await hydrateWorkspaceSelections();
   const thread = selections.threads;
+  if (!thread) return null;
+  const knownWidth = currentNativeLayoutMetrics()?.width ?? Dimensions.get("window").width;
+  if (!(Platform.OS === "ios" && Platform.isPad) && knownWidth < 600) return null;
+  const metrics = firstNativeLayoutMetrics(NATIVE_METRICS_TIMEOUT_MS);
   // Read the chat's cached copy while the layout metrics are still on their way.
-  if (thread) {
-    startOpeningEnvironmentThread(
-      thread.environmentId as EnvironmentId,
-      thread.threadId as ThreadId,
-    );
-  }
+  startOpeningEnvironmentThread(thread.environmentId as EnvironmentId, thread.threadId as ThreadId);
   await metrics;
-  if (!thread || !workspaceHasColumns() || !workspaceSelectionCheck.thread(thread)) return null;
+  if (!workspaceHasColumns() || !workspaceSelectionCheck.thread(thread)) return null;
   markWorkspaceThreadReopened(thread);
   // createURL runs encodeURI over its path, which would encode each segment a second time.
   return `${Linking.createURL("/")}threads/${encodeURIComponent(thread.environmentId)}/${encodeURIComponent(thread.threadId)}`;

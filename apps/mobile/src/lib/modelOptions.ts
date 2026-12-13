@@ -332,7 +332,7 @@ export function resolveNewTaskModelSelection(input: {
   );
 }
 
-/** The thread's model, or the first usable one when its unstarted seed's agent is missing. */
+/** The thread's model, or the first usable one when its unstarted seed's agent can't run. */
 export function resolveThreadModelSelection(
   config: T3ServerConfig | null | undefined,
   thread: Parameters<typeof resolveUnstartedThreadModelSelection>[0] & {

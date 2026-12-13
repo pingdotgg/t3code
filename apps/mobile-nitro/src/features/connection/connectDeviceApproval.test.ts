@@ -1,17 +1,8 @@
 import { describe, expect, it } from "@effect/vitest";
 
-import { createApprovalPromptQueue, describeConnectDevice } from "./connectDeviceApproval.ts";
+import { createApprovalPromptQueue } from "./connectDeviceApproval.ts";
 
 describe("connectDeviceApproval", () => {
-  it("describes devices using label, browser+os, or fallback", () => {
-    expect(describeConnectDevice({ deviceType: "tablet", label: "iPad Pro" })).toBe("iPad Pro");
-    expect(describeConnectDevice({ deviceType: "mobile", browser: "Safari", os: "iOS" })).toBe(
-      "Safari on iOS",
-    );
-    expect(describeConnectDevice({ deviceType: "desktop", os: "macOS" })).toBe("macOS");
-    expect(describeConnectDevice(undefined)).toBe("A new device");
-  });
-
   it("queues prompts one at a time and handles retry, later, and drop", () => {
     const presented: string[] = [];
     const answers: Array<(outcome: "done" | "retry" | "later") => void> = [];

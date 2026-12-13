@@ -20,7 +20,7 @@ const renderMarkdown = (source: string, math = false) =>
 
 const html = (source: string) => renderMarkdown(source);
 
-const punctuatedHeadings = ["Step 1: Install"];
+const punctuatedHeadings = ["Step 1: Install", "Edit `markdown-stream.ts` and **wordsHast**"];
 
 describe("splitMarkdownBlocks", () => {
   it.each([
@@ -39,6 +39,12 @@ describe("splitMarkdownBlocks", () => {
     "Note: <details><summary>More</summary>\n\nBody</details>",
     "See <DIV\nclass=x>\n\ninside",
     "Hi <center>x\n\nb</center> c",
+    "See \\\\`a` <details>x `b`\n\nbody</details>",
+    "See \\``a` <details>x `b`\n\nbody</details>",
+    "Look at `foo\nbar` <details><summary>More</summary> `baz`\n\nHidden body</details>",
+    "a ` b\nUse `<details>` x\n\nbody</details>",
+    "## `foo`\n\ntext\n\n## **foo**\n\n[back](#foo-1)",
+    '## `foo`\n\nSee <a id="foo">x</a>\n\n[foo](#foo)',
   ])("renders each block as the whole text renders it, at every streamed prefix: %j", (text) => {
     for (let end = 0; end <= text.length; end++) {
       const source = text.slice(0, end);
