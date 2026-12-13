@@ -4851,6 +4851,8 @@
     " needs a path under body, headers or query, and a value."
   ],
   "56bee13ecd65205d": "Stored securely, never shown to the agent",
+  "ae5217891f33d8de": "Agent access for 24h",
+  "e2e8254c030c566c": "Hidden from agent",
   "8e204ff0a93b163a": "Kept out of chat, in a private file this agent's commands can read for 24 hours",
   "a378af4be3c2c500": "Kept out of chat, in private files this agent's commands can read for 24 hours",
   "a5d0450a81e31cfa": "Paste the secret",

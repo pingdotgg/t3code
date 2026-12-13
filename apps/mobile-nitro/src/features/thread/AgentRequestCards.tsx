@@ -15,6 +15,7 @@ import {
   secretRequestFailureMessage,
   secretRequestInputs,
   secretRequestLink,
+  secretRequestPrivacyLabel,
   secretRequestPrivacyNote,
   secretRequestReference,
   secretRequestSources,
@@ -53,7 +54,7 @@ import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { promptSecrets } from "../../ui/uikit.ts";
+import { alert, promptSecrets } from "../../ui/uikit.ts";
 import { Switch } from "../settings/controls.tsx";
 import { HandoffRequestCard } from "./HandoffRequestCard.tsx";
 import { LinkRequestCard } from "./LinkRequestCard.tsx";
@@ -255,7 +256,7 @@ function PendingSecretRequest(props: {
 
   return (
     <Card>
-      <RequestTitle title={item.label} detail={item.reason} />
+      <RequestTitle title={item.label} detail={item.reason} singleLine />
       {link !== null ? (
         <View layout={{ gap: 6 }}>
           <Button
@@ -328,12 +329,15 @@ function PendingSecretRequest(props: {
         />
       )}
       <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-        <View layout={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 6 }}>
+        <Pressable
+          layout={{ flex: 1, minHeight: 44, flexDirection: "row", alignItems: "center", gap: 6 }}
+          onPress={() => alert(item.label, privacyNote)}
+        >
           <Icon name="checkmark.shield" size={13} color={theme.iconSubtle} />
-          <Text fontSize={12} color={theme.muted} layout={{ flex: 1 }}>
-            {privacyNote}
+          <Text fontSize={12} color={theme.muted} numberOfLines={1} layout={{ flex: 1 }}>
+            {secretRequestPrivacyLabel(item, m)}
           </Text>
-        </View>
+        </Pressable>
         <Button
           label={m(msg({ context: "verb, refuses the secret request" })`Decline`)}
           tone="text"
