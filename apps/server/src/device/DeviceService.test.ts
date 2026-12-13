@@ -63,7 +63,11 @@ const minimalPng = Uint8Array.from([
 ]);
 
 // regression: #30629 hosts with only Platform-Tools listed no connected phones
-it.effect.each([{ emulatorTooling: false, adbFails: false }])(
+// regression: #55264 AVDs were offered without the avdmanager the hub needs to boot them
+it.effect.each<{ emulatorTooling: boolean | string; adbFails: boolean }>([
+  { emulatorTooling: false, adbFails: false },
+  { emulatorTooling: "Command-line Tools are missing.", adbFails: false },
+])(
   "lists adb-attached physical devices when the hub cannot run avdmanager (emulator tooling: $emulatorTooling, adb fails: $adbFails)",
   ({ emulatorTooling, adbFails }) =>
     Effect.gen(function* () {
@@ -114,7 +118,7 @@ it.effect.each([{ emulatorTooling: false, adbFails: false }])(
         avdsAvailable: Effect.succeed(emulatorTooling),
       });
       const listed = yield* operations.list;
-      expect(commands.includes("emulator")).toBe(emulatorTooling);
+      expect(commands.includes("emulator")).toBe(emulatorTooling === true);
       if (adbFails) {
         expect(listed.devices).toEqual([]);
         expect(listed.androidDiscoveryIncomplete).toBe(true);
@@ -129,8 +133,10 @@ it.effect.each([{ emulatorTooling: false, adbFails: false }])(
           physical: true,
         }),
       );
-      // Without emulator tooling, the failed avdmanager probe is noise.
-      if (!emulatorTooling) expect(listed.detail).toBeUndefined();
+      // Without emulator tooling, the failed avdmanager probe is noise; the host's reason replaces it.
+      if (emulatorTooling !== true) {
+        expect(listed.detail).toBe(emulatorTooling || undefined);
+      }
     }),
 );
 

@@ -144,7 +144,11 @@ const androidSdk = Effect.gen(function* () {
     const emulator = yield* exists(
       path.join(root, "emulator", windows ? "emulator.exe" : "emulator"),
     );
-    return { root, adb, emulator };
+    // The hub's boot polls its device list, which runs avdmanager first and fails without it.
+    const avdmanager = yield* exists(
+      path.join(root, "cmdline-tools", "latest", "bin", windows ? "avdmanager.bat" : "avdmanager"),
+    );
+    return { root, adb, emulator, avdmanager };
   });
   const candidates = [
     ...explicit,
@@ -154,7 +158,7 @@ const androidSdk = Effect.gen(function* () {
   ];
   // A stale ANDROID_HOME can name a partial SDK while a usable one sits elsewhere: prefer a
   // complete SDK, then one with adb (enough for connected phones), then emulator alone.
-  let adbOnly: { root: string; adb: boolean; emulator: boolean } | undefined;
+  let adbOnly: { root: string; adb: boolean; emulator: boolean; avdmanager: boolean } | undefined;
   let emulatorOnly: typeof adbOnly;
   for (const root of candidates) {
     const sdk = yield* inspect(root);
@@ -176,7 +180,7 @@ const androidSdk = Effect.gen(function* () {
   if (emulatorOnly) return emulatorOnly;
   // No real SDK anywhere: report what the configured root is missing.
   if (explicit[0]) return yield* inspect(explicit[0]);
-  return { root: null, adb: false, emulator: false };
+  return { root: null, adb: false, emulator: false, avdmanager: false };
 });
 
 const deviceHostEnvironment = (
@@ -969,7 +973,15 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
       run,
       platformAvailable: (platform) =>
         platformAvailability(platform).pipe(Effect.map((availability) => availability.available)),
-      avdsAvailable: currentSdk.pipe(Effect.map((sdk) => sdk.emulator)),
+      avdsAvailable: currentSdk.pipe(
+        Effect.map((sdk) =>
+          !sdk.emulator
+            ? false
+            : sdk.avdmanager
+              ? true
+              : `Android virtual devices need Android SDK Command-line Tools (latest), which are missing from ${sdk.root}. Install them in Android Studio's SDK Manager.`,
+        ),
+      ),
     }),
     nodePath: running.hub.nodePath,
     run,
