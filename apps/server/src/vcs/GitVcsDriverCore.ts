@@ -2347,11 +2347,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   ) {
     const fetchCwd =
       path.basename(gitCommonDir) === ".git" ? path.dirname(gitCommonDir) : gitCommonDir;
-    const fetchArgs = (...mode: Array<"--dry-run" | "--porcelain" | "--quiet">) => [
+    const fetchArgs = (mode: "--dry-run" | "--quiet") => [
       "--git-dir",
       gitCommonDir,
       "fetch",
-      ...mode,
+      mode,
       "--no-tags",
       // FETCH_HEAD is written without a lock; overlapping a user's `git pull` makes that pull fail.
       "--no-write-fetch-head",
@@ -2365,8 +2365,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     };
     // A failed or killed fetch leaves its partial `tmp_pack_*` behind, and nothing tells it apart
     // from another Git process's. So the download goes to a directory only this fetch writes to,
-    // named like Git's own quarantine so `git gc` prunes one a crash left. A dry run downloads
-    // without moving refs, which must not point at objects the repository does not hold yet.
+    // named like Git's own quarantine so `git gc` prunes one a crash left. Refs must not point at
+    // objects the repository does not hold yet.
     const isolatedFetch = Effect.acquireUseRelease(
       fileSystem.makeTempDirectory({ directory: objectsPath, prefix: "tmp_objdir-t3code-" }),
       Effect.fnUntraced(function* (privateObjects) {
@@ -2384,41 +2384,68 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             ...privateObjectDirectoryEnv(writableObjects, objectsPath, objectDirectories),
           },
         });
-        const porcelain = yield* gitAtLeast(fetchCwd, 41);
-        const { stdout, stderr } = yield* executeGit(
-          "GitVcsDriver.fetchRemoteForStatus.download",
-          fetchCwd,
-          porcelain ? fetchArgs("--dry-run", "--porcelain") : fetchArgs("--dry-run"),
-          options(privateObjects),
-        );
-        yield* adoptPrivateObjects(privateObjects, objectsPath);
-        // Runs even when moving refs fails: some may have moved. A repository nobody has listed
-        // refs for has no snapshot to replace, so it takes no snapshot cache slot.
+        // A repository nobody has listed refs for has no snapshot to replace, so it takes no
+        // snapshot cache slot.
         const invalidateRefs = Effect.suspend(() =>
           listRefsEpochByCommonDir.has(gitCommonDir)
             ? invalidateListRefsSnapshots(gitCommonDir, currentListRefsGeneration(gitCommonDir))
             : Effect.sync(() => bumpListRefsGeneration(gitCommonDir)),
         );
-        if (porcelain) {
-          // Each line is `<flag> <old> <new> <ref>` with full ids, and every new id is now in the
-          // repository. Moving the refs here, not in a second fetch, holds even when the remote
-          // has moved on since: a busy remote would otherwise fail that fetch on every poll.
-          const updates = stdout.split("\n").flatMap((line) => {
-            const [oldId, newId, ref] = line.slice(2).split(" ");
-            return ref === undefined || line[0] === "!" || line[0] === "="
-              ? []
-              : [`update ${ref} ${newId} ${oldId}\n`];
-          });
-          if (updates.length === 0) return sshEnv;
+        if (yield* gitAtLeast(fetchCwd, 28)) {
+          // One fetch both downloads and moves the refs, so a remote that moves on in between
+          // cannot fail it. Its reference-transaction hook adopts the download once Git has
+          // locked the refs and before it moves them, so no ref points at an object the
+          // repository lacks. Later `-c` wins, so the repository's own hooks still do not run.
+          const hooks = path.join(privateObjects, "hooks");
+          const hook = path.join(hooks, "reference-transaction");
+          // Git for Windows starts hooks with its own sh, which reads forward slashes.
+          const quoted = (directory: string) =>
+            `'${(hostPlatform === "win32" ? directory.replaceAll("\\", "/") : directory).replaceAll("'", "'\\''")}'`;
+          const target = quoted(objectsPath);
+          yield* fileSystem.makeDirectory(hooks);
+          yield* fileSystem.writeFileString(
+            hook,
+            [
+              "#!/bin/sh",
+              "cat >/dev/null",
+              'test "$1" = prepared || exit 0',
+              `cd ${quoted(privateObjects)} || exit 1`,
+              // A pack's index goes last: Git reads a pack as soon as it sees the index.
+              "for f in pack/pack-*.pack pack/pack-*.rev pack/pack-*.promisor [0-9a-f][0-9a-f]/* pack/pack-*.idx; do",
+              '  test -f "$f" || continue',
+              `  test -e ${target}/"$f" || { mkdir -p ${target}/"\${f%/*}" && mv "$f" ${target}/"$f"; } || exit 1`,
+              "done",
+              "",
+            ].join("\n"),
+          );
+          yield* fileSystem.chmod(hook, 0o755);
           yield* executeGit(
             "GitVcsDriver.fetchRemoteForStatus",
             fetchCwd,
-            ["--git-dir", gitCommonDir, "update-ref", "-m", "fetch: background status", "--stdin"],
-            { stdin: updates.join("") },
-          ).pipe(Effect.ensuring(invalidateRefs));
+            ["-c", `core.hooksPath=${hooks}`, ...fetchArgs("--quiet")],
+            options(privateObjects),
+          ).pipe(
+            // Keeps what a failed fetch finished downloading, so the next poll need not again.
+            Effect.ensuring(
+              adoptPrivateObjects(privateObjects, objectsPath).pipe(
+                Effect.catchCause((cause) =>
+                  Effect.logWarning("Could not adopt a background Git fetch's objects", cause),
+                ),
+              ),
+            ),
+            // A fetch may have moved some refs before returning an error.
+            Effect.ensuring(invalidateRefs),
+          );
           return sshEnv;
         }
-        // Before Git 2.41 a dry run names each ref it would move on stderr only, abbreviated.
+        const { stderr } = yield* executeGit(
+          "GitVcsDriver.fetchRemoteForStatus.download",
+          fetchCwd,
+          fetchArgs("--dry-run"),
+          options(privateObjects),
+        );
+        yield* adoptPrivateObjects(privateObjects, objectsPath);
+        // A dry run names each ref it would move on stderr and is silent when none would.
         if (stderr.trim() === "") return sshEnv;
         // This fetch may only move refs to objects the repository now holds. If the remote moved
         // on since the dry run it would download, so it gets an object directory where `pack` is
