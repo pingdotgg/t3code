@@ -266,6 +266,14 @@ it.layer(layerTest)("CodexDriver", (it) => {
                       adapter: { codex: { minVersion: "0.157.0" } },
                       profileAdapter: undefined,
                     },
+                    {
+                      slug: "gpt-steady",
+                      name: "GPT Steady",
+                      status: "legacy",
+                      capabilities: null,
+                      adapter: undefined,
+                      profileAdapter: undefined,
+                    },
                   ],
                 }),
             }),
@@ -315,7 +323,12 @@ it.layer(layerTest)("CodexDriver", (it) => {
         }
         expect(catalogTokens).toEqual(["Bearer dummy-owned-access"]);
         expect(restored.auth.email).toBe("account@example.test");
-        expect(restored.models.map((model) => model.slug)).toEqual(["gpt-account-only"]);
+        expect(
+          restored.models.map(({ slug, name, isLegacy }) => ({ slug, name, isLegacy })),
+        ).toEqual([
+          { slug: "gpt-steady", name: "Account Steady", isLegacy: undefined },
+          { slug: "gpt-account-only", name: "Account only", isLegacy: undefined },
+        ]);
         expect(restored.updateRequiredModels).toEqual([
           { slug: "gpt-next", name: "GPT Next", minVersion: "0.157.0" },
         ]);
@@ -384,6 +397,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
                   Response.json({
                     models: [
                       { slug: "gpt-next", display_name: "GPT Next", visibility: "list" },
+                      { slug: "gpt-steady", display_name: "Account Steady", visibility: "list" },
                       {
                         slug: "gpt-account-only",
                         display_name: "Account only",

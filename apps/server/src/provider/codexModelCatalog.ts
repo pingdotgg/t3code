@@ -1,4 +1,4 @@
-import type { ServerProviderUpdateRequiredModel } from "@t3tools/contracts";
+import type { ServerProviderModel, ServerProviderUpdateRequiredModel } from "@t3tools/contracts";
 import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
 import type { ServerProviderDraft } from "@t3tools/provider-core/server/snapshotProbe";
 import { codexModelFamily } from "@t3tools/shared/model";
@@ -14,15 +14,16 @@ const CodexModelAdapter = Schema.Struct({
 });
 const decodeCodexModelAdapter = Schema.decodeUnknownOption(CodexModelAdapter);
 
-/** Account discovery can list a model the installed CLI cannot run. */
+/** Codex catalogs omit models released after the installed CLI. */
 function codexUpdateRequiredModels(
   catalog: ModelCatalog.ProviderCatalog | undefined,
   draft: ServerProviderDraft,
 ): ReadonlyArray<ServerProviderUpdateRequiredModel> {
   const version = draft.version?.replace(/^v/, "");
   if (!catalog || !version || parseSemver(version) === null) return [];
+  const discovered = new Set(draft.models.map((model) => codexModelFamily(model.slug)));
   return catalog.models.flatMap((entry) => {
-    if (entry.status !== "current") return [];
+    if (entry.status !== "current" || discovered.has(codexModelFamily(entry.slug))) return [];
     const minVersion = Option.getOrUndefined(decodeCodexModelAdapter(entry.adapter ?? {}))?.codex
       ?.minVersion;
     if (!minVersion || parseSemver(minVersion) === null) return [];
@@ -43,22 +44,25 @@ export function applyCodexModelCatalog(
   catalog: ModelCatalog.ProviderCatalog | undefined,
 ): ServerProviderDraft {
   const updateRequiredModels = codexUpdateRequiredModels(catalog, draft);
-  const blockedFamilies = new Set(
-    updateRequiredModels.map((model) => codexModelFamily(model.slug)),
-  );
   return {
-    ...ModelCatalog.applyModelCatalog(
-      blockedFamilies.size === 0
-        ? draft
-        : {
-            ...draft,
-            models: draft.models.filter(
-              (model) => model.isCustom || !blockedFamilies.has(codexModelFamily(model.slug)),
-            ),
-          },
-      catalog,
-      CODEX_MATCHING,
-    ),
+    ...ModelCatalog.applyModelCatalog(draft, catalog, CODEX_MATCHING),
     ...(updateRequiredModels.length > 0 ? { updateRequiredModels } : {}),
+  };
+}
+
+/** ChatGPT's account list is not limited to what the installed CLI can run. */
+export function gateCodexAccountModels(
+  nativeDraft: ServerProviderDraft,
+  accountModels: ReadonlyArray<ServerProviderModel>,
+  catalog: ModelCatalog.ProviderCatalog | undefined,
+): Pick<ServerProviderDraft, "models" | "updateRequiredModels"> {
+  const updateRequiredModels = codexUpdateRequiredModels(catalog, nativeDraft);
+  if (updateRequiredModels.length === 0) return { models: accountModels };
+  const blocked = new Set(updateRequiredModels.map((model) => codexModelFamily(model.slug)));
+  return {
+    models: accountModels.filter(
+      (model) => model.isCustom || !blocked.has(codexModelFamily(model.slug)),
+    ),
+    updateRequiredModels,
   };
 }

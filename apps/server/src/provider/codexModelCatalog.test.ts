@@ -2,7 +2,7 @@ import { assert, describe, it } from "@effect/vitest";
 import type { ServerProviderModel } from "@t3tools/contracts";
 import type * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
 
-import { applyCodexModelCatalog } from "./codexModelCatalog.ts";
+import { applyCodexModelCatalog, gateCodexAccountModels } from "./codexModelCatalog.ts";
 
 const model = (overrides: Partial<ServerProviderModel>): ServerProviderModel => ({
   slug: "gpt-test",
@@ -50,54 +50,49 @@ const draft = (version: string | null, models: ReadonlyArray<ServerProviderModel
 });
 
 describe("applyCodexModelCatalog", () => {
-  it("names current models the installed Codex is too old to run", () => {
+  it("names current models that need a newer Codex and are missing from discovery", () => {
     assert.deepStrictEqual(applyCodexModelCatalog(draft("1.1.9"), catalog).updateRequiredModels, [
       { slug: "gpt-next", name: "GPT Next", badge: "new", minVersion: "1.2.0" },
     ]);
-    const discovered = applyCodexModelCatalog(
-      draft("1.1.9", [model({ slug: "openai.gpt-next" })]),
-      catalog,
-    );
-    assert.deepStrictEqual(discovered.updateRequiredModels, [
-      { slug: "gpt-next", name: "GPT Next", badge: "new", minVersion: "1.2.0" },
-    ]);
-    assert.deepStrictEqual(discovered.models, []);
-    const prefixedCatalog = applyCodexModelCatalog(draft("1.1.9", [model({ slug: "gpt-next" })]), {
-      ...catalog,
-      models: [{ ...catalog.models[0]!, slug: "openai.gpt-next" }],
-    });
-    assert.deepStrictEqual(prefixedCatalog.updateRequiredModels, [
-      { slug: "openai.gpt-next", name: "GPT Next", badge: "new", minVersion: "1.2.0" },
-    ]);
-    assert.deepStrictEqual(prefixedCatalog.models, []);
     for (const result of [
-      applyCodexModelCatalog(draft("1.2.0", [model({ slug: "gpt-next" })]), catalog),
-      applyCodexModelCatalog(draft(null, [model({ slug: "gpt-next" })]), catalog),
+      applyCodexModelCatalog(draft("1.2.0"), catalog),
+      applyCodexModelCatalog(draft("1.1.9", [model({ slug: "openai.gpt-next" })]), catalog),
+      applyCodexModelCatalog(draft(null), catalog),
+      applyCodexModelCatalog(draft("1.1.9", [model({ slug: "gpt-next" })]), {
+        ...catalog,
+        models: [{ ...catalog.models[0]!, slug: "openai.gpt-next" }],
+      }),
     ]) {
       assert.isUndefined(result.updateRequiredModels);
-      assert.deepStrictEqual(
-        result.models.map((item) => item.slug),
-        ["gpt-next"],
-      );
     }
   });
+});
 
-  it("withholds a discovered built-in the installed Codex is too old to run but keeps custom models", () => {
-    const discovered = [
-      model({ slug: "gpt-next", name: "GPT Next" }),
-      model({ slug: "gpt-next", name: "Custom Next", isCustom: true }),
-      model({ slug: "gpt-unversioned" }),
-    ];
-    const held = applyCodexModelCatalog(draft("1.1.9", discovered), catalog);
-    assert.deepStrictEqual(held.updateRequiredModels, [
+describe("gateCodexAccountModels", () => {
+  const account = [
+    model({ slug: "gpt-next", name: "GPT Next" }),
+    model({ slug: "gpt-next", name: "Custom Next", isCustom: true }),
+    model({ slug: "gpt-unversioned" }),
+  ];
+
+  it("withholds account built-ins the installed CLI is too old for and keeps custom models", () => {
+    const gated = gateCodexAccountModels(draft("1.1.9"), account, catalog);
+    assert.deepStrictEqual(gated.updateRequiredModels, [
       { slug: "gpt-next", name: "GPT Next", badge: "new", minVersion: "1.2.0" },
     ]);
     assert.deepStrictEqual(
-      held.models.map((item) => ({ slug: item.slug, isCustom: item.isCustom })),
-      [
-        { slug: "gpt-next", isCustom: true },
-        { slug: "gpt-unversioned", isCustom: false },
-      ],
+      gated.models.map((item) => item.name),
+      ["Custom Next", "GPT Test"],
     );
+  });
+
+  it("trusts the CLI when its own model list includes the model", () => {
+    const gated = gateCodexAccountModels(
+      draft("1.1.9", [model({ slug: "gpt-next" })]),
+      account,
+      catalog,
+    );
+    assert.isUndefined(gated.updateRequiredModels);
+    assert.strictEqual(gated.models, account);
   });
 });

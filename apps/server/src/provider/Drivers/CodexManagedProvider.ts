@@ -22,7 +22,7 @@ import { ChildProcessSpawner } from "effect/process";
 import { makeCodexTextGeneration } from "../../textGeneration/CodexTextGeneration.ts";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
-import { applyCodexModelCatalog } from "../codexModelCatalog.ts";
+import { gateCodexAccountModels } from "../codexModelCatalog.ts";
 import { chatGptModels } from "../CodexChatGptModels.ts";
 import { makeCodexManagedRuntime } from "../CodexManagedRuntime.ts";
 import { CodexInstallationError, type CodexExecutable } from "../CodexInstallation.ts";
@@ -235,15 +235,14 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
           const models = yield* chatGptModels(credentials.accessToken, draft.models).pipe(
             Effect.provideService(HttpClient.HttpClient, http),
           );
-          // ChatGPT's model list is not limited to what this CLI can run.
-          return applyCodexModelCatalog(
-            {
-              ...draft,
+          return {
+            ...draft,
+            ...gateCodexAccountModels(
+              { ...draft, version: draft.version ?? executable.value.version },
               models,
-              version: draft.version ?? executable.value.version,
-            },
-            yield* modelCatalog.current(DRIVER),
-          );
+              yield* modelCatalog.current(DRIVER),
+            ),
+          };
         }),
       ),
       Effect.map((draft) =>
