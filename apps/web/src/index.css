@@ -203,6 +203,17 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --text-4xs--line-height: 1;
   --text-5xs: 0.4375rem;
   --text-5xs--line-height: 1;
+  /* Capy's interface size: 13px for headings, tabs, pills and list rows. */
+  --text-ui: 0.8125rem;
+  --text-ui--line-height: calc(1.25 / 0.8125);
+  --color-capy-chrome: var(--app-chrome-background);
+  --color-capy-section: var(--capy-section);
+  --color-capy-tab: var(--capy-tab-surface);
+  --color-capy-tab-active: var(--capy-tab-active);
+  --color-capy-tab-foreground: var(--capy-tab-inactive-foreground);
+  --color-capy-tab-hover-foreground: var(--capy-tab-hover-foreground);
+  --color-capy-raised: var(--surface-raised);
+  --shadow-capy-card: var(--capy-shadow-card);
   /* Motion. drawer is the decelerating curve for surfaces that slide or pop in
      (composer context, pills). */
   --inset-shadow-control-highlight: 0 1px rgb(255 255 255 / 16%);
@@ -1384,6 +1395,129 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     --sidebar-stage-fade: var(--card);
     /* Row metadata sits a step below read titles (75% white). */
     --secondary-label: #8f8f8f;
+  }
+}
+
+/* Capy default palette. Neutral zinc chrome, a lifted panel for the main pane, and a blue
+   accent, matching Capy's default light and dark themes. Theme files still override these
+   through the data-theme-id block below. */
+:root {
+  --background: #fafafb;
+  --app-chrome-background: #f2f2f4;
+  --surface-raised: #f8f8f9;
+  --foreground: #1e1e20;
+  --card: #ffffff;
+  --card-foreground: #1e1e20;
+  --popover: #ffffff;
+  --popover-foreground: #1e1e20;
+  --primary: #3b5de8;
+  --primary-foreground: #ffffff;
+  --secondary: rgb(0 0 0 / 5%);
+  --secondary-foreground: #1e1e20;
+  --muted: #f2f2f4;
+  --muted-foreground: #666668;
+  --placeholder: #848486;
+  --secondary-label: #848486;
+  --icon-muted: #919193;
+  --message-surface: #ededef;
+  --accent: rgb(0 0 0 / 4%);
+  --accent-foreground: #1e1e20;
+  --border: rgb(0 0 0 / 8%);
+  --input: rgb(0 0 0 / 12%);
+  --update-foreground: #2a44af;
+  --sidebar: #f2f2f4;
+  --sidebar-foreground: #1e1e20;
+  --sidebar-muted-foreground: #666668;
+  --sidebar-control-surface: #ffffff;
+  --sidebar-row-hover: rgb(0 0 0 / 3.5%);
+  --sidebar-row-active: rgb(0 0 0 / 5%);
+  --sidebar-row-selected: rgb(0 0 0 / 5%);
+  --sidebar-border: transparent;
+  --sidebar-stage-fade: var(--sidebar);
+  --code-background: #f8f8f9;
+  --terminal-background: var(--background);
+  --capy-section: rgb(0 0 0 / 4%);
+  --capy-shadow-card: 0 0 0 0.5px rgb(0 0 0 / 11%);
+  --capy-shadow-composer:
+    0 4px 12px rgb(0 0 0 / 2.5%), 0 2px 6px rgb(0 0 0 / 3%), 0 1px 1px rgb(0 0 0 / 4%);
+
+  @variant dark {
+    --background: #121213;
+    --app-chrome-background: #09090a;
+    --surface-raised: #1f1f20;
+    --foreground: #ebebec;
+    --card: #1a1a1b;
+    --card-foreground: #ebebec;
+    --popover: #222223;
+    --popover-foreground: #ebebec;
+    --primary: #456af6;
+    --secondary: rgb(255 255 255 / 8%);
+    --secondary-foreground: #ebebec;
+    --muted: #1a1a1b;
+    --muted-foreground: #99999a;
+    --placeholder: #737374;
+    --secondary-label: #737374;
+    --icon-muted: #737374;
+    --message-surface: #222223;
+    --accent: rgb(255 255 255 / 6%);
+    --accent-foreground: #ebebec;
+    --border: rgb(255 255 255 / 8%);
+    --input: rgb(255 255 255 / 12%);
+    --update-foreground: #7699fb;
+    --sidebar: #09090a;
+    --sidebar-foreground: #ebebec;
+    --sidebar-muted-foreground: #99999a;
+    --sidebar-control-surface: #1a1a1b;
+    --sidebar-row-hover: rgb(255 255 255 / 4.5%);
+    --sidebar-row-active: rgb(255 255 255 / 7.5%);
+    --sidebar-row-selected: rgb(255 255 255 / 7.5%);
+    --sidebar-border: transparent;
+    --sidebar-stage-fade: var(--sidebar);
+    --code-background: #1a1a1b;
+    --capy-section: rgb(255 255 255 / 3.5%);
+    --capy-shadow-card: 0 0 0 1px rgb(0 0 0 / 30%);
+    --capy-shadow-composer:
+      0 3px 8px rgb(0 0 0 / 9%), 0 2px 5px rgb(0 0 0 / 9%), 0 1px 1px rgb(0 0 0 / 10%);
+  }
+}
+
+[data-app-sidebar] {
+  --background: var(--sidebar);
+  --foreground: #1e1e20;
+  --card: #ffffff;
+  --accent: rgb(0 0 0 / 4%);
+  --muted: #f2f2f4;
+  --muted-foreground: #666668;
+  --border: rgb(0 0 0 / 8%);
+  --sidebar: #f2f2f4;
+  --sidebar-foreground: #1e1e20;
+  --sidebar-muted-foreground: #666668;
+  --sidebar-control-surface: #ffffff;
+  --sidebar-row-hover: rgb(0 0 0 / 3.5%);
+  --sidebar-row-active: rgb(0 0 0 / 5%);
+  --sidebar-row-selected: rgb(0 0 0 / 5%);
+  --sidebar-border: transparent;
+  --secondary-label: #848486;
+
+  @variant dark {
+    --background: var(--sidebar);
+    --foreground: #ebebec;
+    --card: #1a1a1b;
+    --accent: rgb(255 255 255 / 6%);
+    --accent-foreground: #ebebec;
+    --muted: #1a1a1b;
+    --muted-foreground: #99999a;
+    --border: rgb(255 255 255 / 8%);
+    --input: rgb(255 255 255 / 12%);
+    --sidebar: #09090a;
+    --sidebar-foreground: #ebebec;
+    --sidebar-muted-foreground: #99999a;
+    --sidebar-control-surface: #1a1a1b;
+    --sidebar-row-hover: rgb(255 255 255 / 4.5%);
+    --sidebar-row-active: rgb(255 255 255 / 7.5%);
+    --sidebar-row-selected: rgb(255 255 255 / 7.5%);
+    --sidebar-border: transparent;
+    --secondary-label: #737374;
   }
 }
 
@@ -2867,4 +3001,68 @@ code {
 
 .messages-timeline-scroll:focus-visible {
   outline: none;
+}
+
+/* Capy shell: a window tab strip across the top, the sidebar on the chrome below it, and the
+   main pane as an inset panel. Phones keep the full-bleed layout. */
+:root {
+  --capy-strip-height: 0px;
+  --capy-tab-surface: rgb(0 0 0 / 4%);
+  --capy-tab-active: #ffffff;
+  --capy-tab-inactive-foreground: #5a5a5c;
+  --capy-tab-hover-foreground: #1e1e20;
+
+  @variant dark {
+    --capy-tab-surface: rgb(255 255 255 / 5%);
+    --capy-tab-active: rgb(255 255 255 / 11%);
+    --capy-tab-inactive-foreground: #949496;
+    --capy-tab-hover-foreground: #d2d2d4;
+  }
+}
+
+[data-capy-window-strip] {
+  display: none;
+}
+
+@media (min-width: 768px) {
+  [data-capy-shell] {
+    --capy-strip-height: 40px;
+    --workspace-topbar-height: 44px;
+    --workspace-titlebar-content-left: var(--workspace-gutter-start) !important;
+    --workspace-controls-top: calc(var(--capy-strip-height) + 1px);
+    --workspace-controls-right: calc(env(safe-area-inset-right) + 8px + 0.5rem);
+    padding-top: var(--capy-strip-height);
+    background: var(--app-chrome-background);
+  }
+
+  [data-capy-shell] [data-capy-window-strip] {
+    display: flex;
+  }
+
+  [data-capy-shell] [data-sidebar-control] {
+    display: none;
+  }
+
+  [data-capy-shell] [data-app-sidebar][data-slot="sidebar-container"],
+  [data-capy-shell] [data-slot="sidebar-container"] {
+    top: var(--capy-strip-height);
+    height: calc(100svh - var(--capy-strip-height));
+    border: 0;
+  }
+
+  [data-capy-shell] > [data-slot="sidebar-inset"],
+  [data-capy-shell] > main {
+    height: auto !important;
+    min-height: 0;
+    margin: 0 8px 8px 0;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    overflow: hidden;
+    box-shadow: var(--capy-shadow-card);
+  }
+
+  [data-capy-shell][data-sidebar-state="collapsed"] > [data-slot="sidebar-inset"],
+  [data-capy-shell][data-sidebar-state="collapsed"] > main {
+    margin-left: 8px;
+  }
 }
