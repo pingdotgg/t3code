@@ -23396,6 +23396,7 @@
   "37369a29116b293b": "Retour aux sous-agents",
   "8d085c9ed0273724": "Arrêter tout le flux de travail",
   "e7f34f4a3a1ad8ad": "Arrêter le sous-agent",
+  "dff03ea9a1e7f90c": "Fermer le panneau de droite",
   "06dea1c0b1c820eb": "Ouvrir les sous-agents dans le panneau",
   "ab3eb29c2afd79f9": "Réponse requise",
   "bb587c71ad619254": "Impossible de charger les sous-agents",
@@ -23556,5 +23557,9 @@
   "66825eec862c9c1c": "N’activez que ce que vous voulez essayer. Vous pourrez les désactiver ici plus tard.",
   "454bb336dd9f898e": "Retour",
   "0cba1f5dd57f69fe": "J’ai compris",
-  "7fb7ec3e37bcad13": "Impossible d’enregistrer. Réessayez."
+  "7fb7ec3e37bcad13": "Impossible d’enregistrer. Réessayez.",
+  "a1cf50ddc345b7f3": "Rechercher dans les fils archivés",
+  "7396d44bd1e6a2d7": "Effacer la recherche",
+  "17465962a6b31078": "Aucun fil archivé correspondant",
+  "bf48d23c0e9359d6": "Essayez un autre titre, projet ou environnement."
 }
