@@ -65,6 +65,11 @@ export interface ProviderMaintenanceRunnerShape {
           readonly targetVersion?: string | undefined;
         },
   ) => Effect.Effect<ServerProviderUpdatedPayload, ServerProviderUpdateError>;
+  /** Looks the newest version up now, on the user's word, whatever the update-checks setting. */
+  readonly checkProviderUpdate: (target: {
+    readonly provider: ProviderDriverKind;
+    readonly instanceId: ProviderInstanceId;
+  }) => Effect.Effect<ServerProviderUpdatedPayload>;
 }
 
 export class ProviderMaintenanceRunner extends Context.Service<
@@ -856,8 +861,26 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
     );
   });
 
+  // Snapshots with checks off reuse what this finds (`enrichProviderSnapshotWithVersionAdvisory`).
+  const checkProviderUpdate: ProviderMaintenanceRunnerShape["checkProviderUpdate"] = Effect.fn(
+    "ProviderMaintenanceRunner.checkProviderUpdate",
+  )(function* ({ provider, instanceId }) {
+    const capabilities = yield* providerRegistry.getProviderMaintenanceCapabilitiesForInstance(
+      instanceId,
+      provider,
+      { fresh: true },
+    );
+    yield* invalidateLatestProviderVersion(capabilities).pipe(
+      Effect.andThen(resolveLatestProviderVersion(capabilities)),
+      Effect.provideService(HttpClient.HttpClient, httpClient),
+      Effect.provideService(ProviderLatestVersions.ProviderLatestVersions, latestVersions),
+    );
+    return { providers: yield* providerRegistry.refreshInstance(instanceId) };
+  });
+
   return ProviderMaintenanceRunner.of({
     updateProvider,
+    checkProviderUpdate,
   });
 });
 

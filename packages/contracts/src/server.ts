@@ -1488,6 +1488,12 @@ export const ServerProviderUpdateInput = Schema.Struct({
 });
 export type ServerProviderUpdateInput = typeof ServerProviderUpdateInput.Type;
 
+export const ServerProviderCheckUpdateInput = Schema.Struct({
+  provider: ProviderDriverKind,
+  instanceId: ProviderInstanceId,
+});
+export type ServerProviderCheckUpdateInput = typeof ServerProviderCheckUpdateInput.Type;
+
 export class ServerProviderUpdateError extends Schema.TaggedError<ServerProviderUpdateError>()(
   "ServerProviderUpdateError",
   {

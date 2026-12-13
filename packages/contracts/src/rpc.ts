@@ -404,6 +404,7 @@ import {
   ServerConfig,
   ServerProviderUpdateError,
   ServerProviderUpdateInput,
+  ServerProviderCheckUpdateInput,
   ServerLifecycleStreamEvent,
   ServerRemoveKeybindingInput,
   ServerRemoveKeybindingResult,
@@ -643,6 +644,8 @@ export const WS_METHODS = {
   toolsAgentMcpServers: "tools.agentMcpServers",
   serverGetProviderRuntimeModeLimits: "server.getProviderRuntimeModeLimits",
   serverUpdateProvider: "server.updateProvider",
+  // The fork's: a version lookup the user asks for, whatever the update-checks setting (FORK.md).
+  serverCheckProviderUpdate: "server.checkProviderUpdate",
   serverUpdateServer: "server.updateServer",
   serverUpdateServerWithProgress: "server.updateServerWithProgress",
   serverCommitDesktopUpdate: "server.commitDesktopUpdate",
@@ -895,6 +898,12 @@ const WsServerUpdateProviderRpc = Rpc.make(WS_METHODS.serverUpdateProvider, {
   payload: ServerProviderUpdateInput,
   success: ServerProviderUpdatedPayload,
   error: Schema.Union([ServerProviderUpdateError, EnvironmentAuthorizationError]),
+});
+
+const WsServerCheckProviderUpdateRpc = Rpc.make(WS_METHODS.serverCheckProviderUpdate, {
+  payload: ServerProviderCheckUpdateInput,
+  success: ServerProviderUpdatedPayload,
+  error: EnvironmentAuthorizationError,
 });
 
 const ProviderSetupRpcError = Schema.Union([ProviderSetupError, EnvironmentAuthorizationError]);
@@ -2775,6 +2784,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsToolsListRpc,
   WsToolsAgentMcpServersRpc,
   WsServerUpdateProviderRpc,
+  WsServerCheckProviderUpdateRpc,
   WsProviderConsumeResetCreditRpc,
   WsProviderAuthStartRpc,
   WsProviderAuthCompleteRpc,

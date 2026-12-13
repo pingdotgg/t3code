@@ -2394,6 +2394,10 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:update-provider",
       tag: WS_METHODS.serverUpdateProvider,
     }),
+    checkProviderUpdate: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:check-provider-update",
+      tag: WS_METHODS.serverCheckProviderUpdate,
+    }),
     updateServer,
     stageServerUpdate: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:stage-update",

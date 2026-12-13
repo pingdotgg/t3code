@@ -1590,6 +1590,23 @@ export const resolveLatestProviderVersion = Effect.fn("resolveLatestProviderVers
   return null;
 });
 
+/** The newest version a lookup has found for this installation, without looking it up. */
+const lastKnownLatestProviderVersion = Effect.fn("lastKnownLatestProviderVersion")(function* (
+  maintenanceCapabilities: ProviderMaintenanceCapabilities,
+) {
+  const latestVersions = yield* ProviderLatestVersions.ProviderLatestVersions;
+  // The installer's own answer first, as `resolveLatestProviderVersion` prefers it.
+  for (const key of [
+    installerLatestVersionKey(maintenanceCapabilities),
+    maintenanceCapabilities.packageName,
+  ]) {
+    if (!key) continue;
+    const version = yield* latestVersions.lastKnown(key);
+    if (version !== null) return version;
+  }
+  return null;
+});
+
 export const invalidateLatestProviderVersion = Effect.fn("invalidateLatestProviderVersion")(
   function* (maintenanceCapabilities: ProviderMaintenanceCapabilities) {
     const latestVersions = yield* ProviderLatestVersions.ProviderLatestVersions;
@@ -1626,6 +1643,11 @@ export const enrichProviderSnapshotWithVersionAdvisory = Effect.fn(
       versionAdvisory: createProviderVersionAdvisory({
         driver: snapshot.driver,
         currentVersion,
+        // Checks off: only a version a check the user asked for found, never a lookup (FORK.md).
+        latestVersion:
+          snapshot.enabled && snapshot.installed && currentVersion
+            ? yield* lastKnownLatestProviderVersion(capabilities)
+            : null,
         checkedAt: snapshot.checkedAt,
         maintenanceCapabilities: capabilities,
       }),
