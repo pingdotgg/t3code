@@ -450,6 +450,18 @@ describe("DirectEndpoints Tailscale", () => {
     }),
   );
 
+  effectIt.effect("advertises only the verified HTTPS name on a Tailscale listener", () =>
+    Effect.gen(function* () {
+      const service = yield* makeEndpoints({ host: "0.0.0.0", probeStatus: 200 });
+      const endpoints = [
+        { kind: "tailnet", httpBaseUrl: "http://100.64.1.2:3773/" },
+        { kind: "tailnet", httpBaseUrl: "https://bb-1.tail1234.ts.net/" },
+      ];
+      expect(yield* service.resolve()).toEqual(endpoints);
+      expect(yield* service.resolveAvailable()).toEqual(endpoints);
+    }),
+  );
+
   effectIt.effect(
     "returns bound endpoints during validation and reuses only a completed Serve result",
     () =>
@@ -510,7 +522,13 @@ describe("DirectEndpoints Tailscale", () => {
     Effect.gen(function* () {
       const loopback = yield* makeEndpoints();
       expect(yield* loopback.resolve()).toEqual([]);
-      const tailnet = yield* makeEndpoints({ host: "100.64.1.2" });
+      const tailnet = yield* makeEndpoints({
+        host: "100.64.1.2",
+        status: {
+          ...TAILSCALE_STATUS,
+          Self: { ...TAILSCALE_STATUS.Self, DNSName: "BB-1.Tail1234.ts.net." },
+        },
+      });
       expect(yield* tailnet.resolve()).toEqual([
         { kind: "tailnet", httpBaseUrl: "http://100.64.1.2:3773/" },
         { kind: "tailnet", httpBaseUrl: "http://bb-1.tail1234.ts.net:3773/" },
@@ -521,6 +539,7 @@ describe("DirectEndpoints Tailscale", () => {
   effectIt.effect.each([
     { state: "Stopped", name: "bb-1.tail1234.ts.net." },
     { state: "Running", name: "" },
+    { state: "Running", name: ".ts.net." },
     { state: "Running", name: "box.example.com" },
     { state: "Running", name: "box.example.com/path.ts.net" },
   ])("omits an unusable MagicDNS name ($state, $name)", ({ state, name }) =>

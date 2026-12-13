@@ -212,14 +212,14 @@ export const make = Effect.gen(function* () {
       Effect.timed,
     );
     if (Option.isNone(status) || status.value.running === false) return null;
-    const { magicDnsName } = status.value;
-    if (
-      magicDnsName === null ||
-      URL.parse(`https://${magicDnsName}`)?.hostname !== magicDnsName.toLowerCase()
-    ) {
+    const magicDnsName = status.value.magicDnsName?.toLowerCase();
+    if (!magicDnsName || URL.parse(`https://${magicDnsName}`)?.hostname !== magicDnsName) {
       return null;
     }
-    if (!config.tailscaleServeEnabled) return { magicDnsName, servedUrl: null };
+    const timeout = Duration.subtract(TAILSCALE_ENDPOINT_TIMEOUT, elapsed);
+    if (!config.tailscaleServeEnabled || !Duration.isPositive(timeout)) {
+      return { magicDnsName, servedUrl: null };
+    }
 
     // Serve can forward to a loopback listener or to a different server on this machine.
     const baseUrl = buildTailscaleHttpsBaseUrl({
@@ -229,7 +229,7 @@ export const make = Effect.gen(function* () {
     const reachable = yield* probeTailscaleHttpsEndpoint({
       baseUrl,
       environmentId,
-      timeout: Duration.subtract(TAILSCALE_ENDPOINT_TIMEOUT, elapsed),
+      timeout,
     }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient));
     return { magicDnsName, servedUrl: reachable ? baseUrl : null };
   });
@@ -243,9 +243,10 @@ export const make = Effect.gen(function* () {
   ) => {
     if (names === null) return bound;
     const endpoints = [...bound];
-    if (names.servedUrl !== null) endpoints.push({ kind: "tailnet", httpBaseUrl: names.servedUrl });
-    // A raw Tailscale IPv4 address is indistinguishable from CGNAT to a linking peer.
-    if (onTailnet(bound) && isTailnetHost(names.magicDnsName)) {
+    // Peers race saved origins, so never offer an HTTP twin of a verified Serve URL.
+    if (names.servedUrl !== null) {
+      endpoints.push({ kind: "tailnet", httpBaseUrl: names.servedUrl });
+    } else if (onTailnet(bound) && isTailnetHost(names.magicDnsName)) {
       endpoints.push({
         kind: "tailnet",
         httpBaseUrl: `http://${names.magicDnsName}:${config.port}/`,

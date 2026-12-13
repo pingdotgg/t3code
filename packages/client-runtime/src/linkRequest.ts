@@ -108,7 +108,7 @@ export interface LinkableMachine {
   /** Whether the thread's environment already has a link to it. */
   readonly linked: boolean;
   /**
-   * HTTPS and Tailscale origins come first. Within each group, prefer reported
+   * HTTPS comes first, then Tailscale HTTP. Within each group, prefer reported
    * addresses, then saved routes, then the T3 Connect address. The server
    * keeps only those that answer as this machine. Empty for a machine reached
    * only over SSH or loopback, which name this client's device.
@@ -117,22 +117,22 @@ export interface LinkableMachine {
 }
 
 function peerLinkUrls(urls: ReadonlyArray<string>) {
-  const preferred: Array<string> = [];
+  const https: Array<string> = [];
+  const tailnet: Array<string> = [];
   const other: Array<string> = [];
   for (const url of new Set(urls)) {
     const parsed = parsedUrl(url);
     // Loopback names the linking server itself. Keep other refused addresses for diagnostics.
     if (!parsed || isLocalLoopbackHost(parsed.hostname)) continue;
-    if (
-      parsed.protocol === "https:" ||
-      (parsed.protocol === "http:" && isTailnetHost(parsed.hostname))
-    ) {
-      preferred.push(url);
+    if (parsed.protocol === "https:") {
+      https.push(url);
+    } else if (parsed.protocol === "http:" && isTailnetHost(parsed.hostname)) {
+      tailnet.push(url);
     } else {
       other.push(url);
     }
   }
-  return [...preferred, ...other];
+  return [...https, ...tailnet, ...other];
 }
 
 function environmentLinkUrls(

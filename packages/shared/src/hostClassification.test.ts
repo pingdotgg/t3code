@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { isPublicFaviconHost } from "./hostClassification.ts";
+import { isPublicFaviconHost, isTailnetHost } from "./hostClassification.ts";
+
+describe("isTailnetHost", () => {
+  it("requires a nonempty machine name and complete MagicDNS labels", () => {
+    expect(isTailnetHost("Box.Tailnet.ts.net.")).toBe(true);
+    expect(isTailnetHost(".ts.net")).toBe(false);
+    expect(isTailnetHost("box..ts.net")).toBe(false);
+    expect(isTailnetHost("100.64.1.2")).toBe(false);
+  });
+});
 
 describe("isPublicFaviconHost", () => {
   it("treats public hosts as public", () => {
