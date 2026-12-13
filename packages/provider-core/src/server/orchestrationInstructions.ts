@@ -4,8 +4,6 @@ import {
   type ProviderInteractionMode,
 } from "@t3tools/contracts";
 import type { McpToolExposureMode } from "./mcpSession.ts";
-
-// Bound rendered role list so section 1 stays below Codex's 4,000-byte entry cap.
 const MAX_ROLE_LIST_BYTES = 1_024;
 const MAX_ROLE_DESCRIPTION_BYTES = 160;
 const utf8Encoder = new TextEncoder();

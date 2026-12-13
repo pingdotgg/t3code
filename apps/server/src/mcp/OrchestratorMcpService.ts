@@ -3451,17 +3451,14 @@ const make = Effect.gen(function* () {
               model: resolvedDelegateDefault.model,
               ...(mergedOptions === undefined ? {} : { options: mergedOptions }),
             };
-      const target = isRetryOfAcceptedDelegation
-        ? {
-            modelSelection: parent.thread.modelSelection,
-            supportedRuntimeModes: undefined,
-          }
-        : yield* resolveTargetRechecking({
-            parent,
-            target: effectiveTarget,
-            providers,
-            cwd: yield* parentWorkspaceCwd(parent),
-          });
+      const target = yield* resolveTargetRechecking({
+        parent,
+        target: isRetryOfAcceptedDelegation ? input.target : effectiveTarget,
+        providers,
+        cwd: yield* parentWorkspaceCwd(parent),
+        skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
+        skipAgentModeRefusal: isRetryOfAcceptedDelegation,
+      });
       const runtimeMode = yield* resolveRuntimeMode(
         parent.thread.runtimeMode,
         input.runtimeMode,

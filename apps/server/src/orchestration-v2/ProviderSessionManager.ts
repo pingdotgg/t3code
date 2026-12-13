@@ -941,12 +941,9 @@ export const layerWithOptions = (
                   delegateRoles,
                   tools,
                 } = yield* agentAccessSettings(threadId);
-                const capabilities = new Set<import("../mcp/McpInvocationContext.ts").McpCapability>([
-                  "orchestration",
-                  "worktree",
-                  "pull-requests",
-                  "issues",
-                ]);
+                const capabilities = new Set<
+                  import("../mcp/McpInvocationContext.ts").McpCapability
+                >(["orchestration", "worktree", "pull-requests", "issues"]);
                 if (browserToolsAvailable) capabilities.add("preview");
                 if (deviceToolsAvailable) capabilities.add("device");
                 const backgroundWait = yield* registry.get(providerInstanceId).pipe(
@@ -965,11 +962,7 @@ export const layerWithOptions = (
                 const existing = yield* mcpSessions.read(threadId);
                 if (existing !== undefined) {
                   // Reserve before async validation so release cannot revoke between validation and reservation.
-                  reserveMcpCredential(
-                    threadId,
-                    existing.providerSessionId,
-                    ownerOpenGeneration,
-                  );
+                  reserveMcpCredential(threadId, existing.providerSessionId, ownerOpenGeneration);
                   reservedForCleanup = existing.providerSessionId;
                   const rawToken = existing.authorizationHeader.replace(/^Bearer\s+/, "");
                   // A pinned session can outlive the 24h liveness window; renew only the
@@ -1085,7 +1078,9 @@ export const layerWithOptions = (
                   .revokeThread(threadId)
                   .pipe(
                     Effect.andThen(
-                      Option.isSome(mcpGateway) ? mcpGateway.value.forgetThread(threadId) : Effect.void,
+                      Option.isSome(mcpGateway)
+                        ? mcpGateway.value.forgetThread(threadId)
+                        : Effect.void,
                     ),
                     Effect.uninterruptible,
                   );
