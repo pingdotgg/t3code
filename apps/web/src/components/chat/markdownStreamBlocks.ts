@@ -138,8 +138,11 @@ export function splitMarkdownBlocks(text: string): string[] | null {
       if (opener) fenceIndent = line.indexOf(opener);
     }
     if (!afterContentLine) {
-      const paragraph = paragraphHasHtml ? text.slice(paragraphStart, lineStart) : "";
-      if (UNCLOSED_HTML_PATTERN.test(stripCodeSpans(paragraph))) return null;
+      if (
+        paragraphHasHtml &&
+        UNCLOSED_HTML_PATTERN.test(stripCodeSpans(text.slice(paragraphStart, lineStart)))
+      )
+        return null;
       paragraphHasHtml = false;
       paragraphStart = lineStart + line.length + 1;
     }
