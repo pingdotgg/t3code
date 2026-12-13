@@ -726,7 +726,9 @@ export function ThreadRelationshipsPanel(props: {
     ) {
       return row;
     }
-    const status = child.activityRunStatus ?? (child.latestRunId ? child.status : agent.status);
+    const childStatus =
+      child.activityRunStatus ?? (child.latestRunId ? child.status : agent.status);
+    const status = childStatus === "rolled_back" ? "interrupted" : childStatus;
     return status === edge.status ? row : { ...row, edge: { ...edge, status } };
   });
   const { active = [], previous = [] } = groupBy(resolvedAgents, ({ edge }) =>
