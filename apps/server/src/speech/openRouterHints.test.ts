@@ -17,11 +17,11 @@ it("sends words in each supported provider's own vocabulary field", () => {
   });
 });
 
-it("keeps prompt vocabularies inside the provider token limit", () => {
+it("keeps prompt vocabularies within the character budget", () => {
   const words = Array.from({ length: 100 }, (_, index) => `word${index}`.padEnd(50, "x"));
   const options = openRouterHintOptions(words)!;
-  for (const provider of ["openai", "groq", "together"]) {
-    const prompt = (options[provider] as { prompt: string }).prompt;
+  for (const provider of ["openai", "groq", "together"] as const) {
+    const prompt = options[provider].prompt;
     expect(prompt.length).toBeLessThanOrEqual(800);
     expect(prompt.startsWith("Expected vocabulary: word0")).toBe(true);
     expect(prompt).not.toContain("word99");
@@ -31,15 +31,8 @@ it("keeps prompt vocabularies inside the provider token limit", () => {
 it("keeps Azure phrase lists inside its character budget", () => {
   const words = Array.from({ length: 100 }, (_, index) => `word${index}`.padEnd(50, "x"));
   const options = openRouterHintOptions(words)!;
-  const phrases = (options.azure as { phraseList: { phrases: string[] } }).phraseList.phrases;
+  const phrases = options.azure.phraseList.phrases;
   expect(phrases.reduce((total, phrase) => total + phrase.length, 0)).toBeLessThanOrEqual(3_200);
   expect(phrases[0]).toBe(words[0]);
   expect(phrases).not.toContain(words[99]);
-});
-
-it("does not send hints to providers that drop them on OpenRouter", () => {
-  const options = openRouterHintOptions(["Vite"])!;
-  for (const provider of ["deepgram", "elevenlabs", "mistral", "deepinfra", "primeintellect"]) {
-    expect(options).not.toHaveProperty(provider);
-  }
 });

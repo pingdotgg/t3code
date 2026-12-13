@@ -1,5 +1,3 @@
-// OpenRouter forwards only the matched provider's options entry, so every
-// supported field can travel together. Providers missing here drop the hints.
 const PROMPT_LIMIT = 800;
 const PROMPT_PREFIX = "Expected vocabulary: ";
 /** Azure rejects multilingual phrase lists over 3,200 characters in total. */
@@ -18,27 +16,18 @@ function limitWords(words: readonly string[], maxCharacters: number, separator =
   return kept;
 }
 
-/** Whisper's prompt limit is about 224 tokens; keep the vocabulary well inside it. */
-function promptWords(words: readonly string[]) {
-  return limitWords(words, PROMPT_LIMIT - PROMPT_PREFIX.length, 2);
-}
-
-const OPENROUTER_HINT_FIELDS: Record<
-  string,
-  (words: readonly string[]) => Record<string, unknown>
-> = {
-  azure: (words) => ({ phraseList: { phrases: limitWords(words, AZURE_PHRASE_LIMIT) } }),
-  "google-vertex": (words) => ({ custom_vocabulary: words }),
-  assemblyai: (words) => ({ keyterms_prompt: words }),
-  openai: (words) => ({ prompt: PROMPT_PREFIX + promptWords(words).join(", ") }),
-  groq: (words) => ({ prompt: PROMPT_PREFIX + promptWords(words).join(", ") }),
-  together: (words) => ({ prompt: PROMPT_PREFIX + promptWords(words).join(", ") }),
-};
-
-/** `undefined` when there is nothing to hint, so the request keeps its old shape. */
+// OpenRouter forwards only the matching provider's entry. Omit options entirely
+// when the dictionary is empty and leave unsupported providers out.
 export function openRouterHintOptions(words: readonly string[]) {
   if (words.length === 0) return undefined;
-  return Object.fromEntries(
-    Object.entries(OPENROUTER_HINT_FIELDS).map(([provider, fields]) => [provider, fields(words)]),
-  );
+  const prompt =
+    PROMPT_PREFIX + limitWords(words, PROMPT_LIMIT - PROMPT_PREFIX.length, 2).join(", ");
+  return {
+    azure: { phraseList: { phrases: limitWords(words, AZURE_PHRASE_LIMIT) } },
+    "google-vertex": { custom_vocabulary: words },
+    assemblyai: { keyterms_prompt: words },
+    openai: { prompt },
+    groq: { prompt },
+    together: { prompt },
+  };
 }
