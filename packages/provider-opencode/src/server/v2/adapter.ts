@@ -3970,6 +3970,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               }
               if (part.type !== "tool") continue;
               turn.closingText = undefined;
+              // Background shell launches record as completed in history while the shell still runs.
+              if (
+                [...shells.values()].some(
+                  (shell) => shell.running && shell.turn === turn && shell.toolId === part.id,
+                )
+              ) {
+                continue;
+              }
               if (!turn.tools.has(part.id)) {
                 turn.tools.set(part.id, { name: part.name, input: {} });
                 turn.startedAt.set(part.id, yield* DateTime.now);

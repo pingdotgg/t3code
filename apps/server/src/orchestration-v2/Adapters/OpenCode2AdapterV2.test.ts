@@ -874,7 +874,6 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
             ...(stop === "poll"
               ? [out("shell.output", "<any>"), reply("shell.output", "<hang>")]
               : []),
-            event("session.execution.succeeded", { sessionID: SESSION }),
             ...(stop === "stream"
               ? [
                   { type: "runtime_exit", status: "success" } as const,
@@ -889,7 +888,48 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
                     data: { output: "reconnected\n", cursor: 21, size: 21, truncated: false },
                   }),
                   out("session.active"),
-                  replyData("session.active", {}),
+                  replyData("session.active", { [SESSION]: { type: "running" } }),
+                  out("message.list", { sessionID: SESSION, order: "desc", limit: "50" }),
+                  reply("message.list", {
+                    data: [
+                      {
+                        id: "msg_assistant",
+                        time: { created: 2 },
+                        type: "assistant",
+                        agent: "build",
+                        model: { id: "big-pickle", providerID: "opencode", variant: "default" },
+                        content: [
+                          {
+                            type: "tool",
+                            id: tool.id,
+                            name: "shell",
+                            executed: false,
+                            state: {
+                              status: "completed",
+                              input: { command: "echo retained", background: true },
+                              content: [{ type: "text", text: "Launched" }],
+                              metadata: { shellID },
+                            },
+                            time: { created: 2, ran: 2, completed: 2 },
+                          },
+                        ],
+                        finish: "stop",
+                      },
+                      {
+                        id: `msg_t3_turn_${SESSION}:attempt:opencode2-adapter`,
+                        time: { created: 1 },
+                        text: "hi",
+                        type: "user",
+                      },
+                    ],
+                    cursor: {},
+                  }),
+                  ...noOpenRequests,
+                ]
+              : []),
+            event("session.execution.succeeded", { sessionID: SESSION }),
+            ...(stop === "stream"
+              ? [
                   out("shell.output", { id: shellID, cursor: "21" }),
                   reply("shell.output", {
                     location: { directory: WORK },
