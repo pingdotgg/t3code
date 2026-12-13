@@ -9,6 +9,7 @@ import * as Schema from "effect/Schema";
 
 const MIN_ARCHIVE_ROWS = 8192;
 const STALE_ARCHIVE_MS = 60 * 60 * 1000;
+const MAX_READ_ATTEMPTS = 4;
 const UUID_V4_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const decodeDocument = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 const decodeHeader = Schema.decodeUnknownEffect(
@@ -63,15 +64,37 @@ export function makeUsageCacheStore<Entry>(options: {
     return { document, entries, keys, valid: true, complete: keys.length === entries.size };
   });
 
+  const readManifestArchiveId = (fs: FileSystem.FileSystem) =>
+    fs.readFileString(filePath).pipe(
+      Effect.flatMap(decodeDocument),
+      Effect.flatMap(decodeHeader),
+      Effect.map((document) => document.archive?.id),
+      Effect.option,
+    );
+
   const read = Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    for (let attempt = 1; ; attempt += 1) {
+      const result = yield* readOnce;
+      // A concurrent writer can publish a new manifest and remove our archive between our two
+      // reads. Read again rather than accept the old delta as the whole cache.
+      if (result.complete || result.archiveId === undefined || attempt >= MAX_READ_ATTEMPTS) {
+        return result;
+      }
+      const latest = yield* readManifestArchiveId(fs);
+      if (Option.isNone(latest) || latest.value === result.archiveId) return result;
+    }
+  });
+
+  const readOnce = Effect.gen(function* () {
     archive = undefined;
     diskArchiveId = undefined;
     const current = yield* readPart(filePath);
     const header = (yield* decodeHeader(current.document)).archive;
-    if (!header) return current;
+    if (!header) return { ...current, archiveId: undefined };
     diskArchiveId = header.id;
     // A manifest this version can't read may have superseded any archived entry.
-    if (!current.valid) return current;
+    if (!current.valid) return { ...current, archiveId: undefined };
     const base = yield* readPart(archivePath(header.id)).pipe(Effect.option);
     if (
       Option.isNone(base) ||
@@ -79,7 +102,7 @@ export function makeUsageCacheStore<Entry>(options: {
       (isRecord(base.value.document) && "archive" in base.value.document)
     ) {
       // Without its base, the manifest only holds recent changes: usable, but not complete.
-      return { ...current, complete: false };
+      return { ...current, archiveId: header.id, complete: false };
     }
     const entries = new Map(base.value.entries);
     // A delta key that no longer decodes supersedes its archived entry; don't resurrect it.
@@ -96,7 +119,7 @@ export function makeUsageCacheStore<Entry>(options: {
     }
     const complete = current.complete && base.value.complete;
     if (complete) archive = { id: header.id, entries: base.value.entries };
-    return { ...current, entries, complete };
+    return { ...current, archiveId: header.id, entries, complete };
   });
 
   // Orphans come from a crash between writing an archive and its manifest. The age guard keeps

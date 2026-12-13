@@ -142,6 +142,48 @@ describe("makeUsageCacheStore", () => {
       }),
     );
 
+    it.effect("rereads when another writer rotates the archive between manifest and base", () =>
+      Effect.gen(function* () {
+        const { fs, path, filePath } = yield* setup;
+        const writer = makeFakeStore(filePath);
+        const stable: FakeEntry = { rows: 9000, tag: "stable" };
+        const snapshot = (tag: string) =>
+          new Map<string, FakeEntry>([
+            ["stable", stable],
+            ["active", { rows: 10, tag }],
+          ]);
+        yield* writer.write(snapshot("v1"), {});
+        yield* writer.write(snapshot("v2"), {});
+
+        // The writer saves again (new archive link, old one removed) right after the reader has
+        // read the manifest and before it opens the archive that manifest names.
+        let interleaved = false;
+        const racingFs: FileSystem.FileSystem = {
+          ...fs,
+          readFileString: (target, encoding) =>
+            Effect.gen(function* () {
+              if (!interleaved && target.startsWith(`${filePath}.`)) {
+                interleaved = true;
+                yield* writer
+                  .write(snapshot("v3"), {})
+                  .pipe(
+                    Effect.provideService(FileSystem.FileSystem, fs),
+                    Effect.provideService(Path.Path, path),
+                  );
+              }
+              return yield* fs.readFileString(target, encoding);
+            }),
+        };
+        const loaded = yield* makeFakeStore(filePath).read.pipe(
+          Effect.provideService(FileSystem.FileSystem, racingFs),
+        );
+        assert.isTrue(interleaved);
+        assert.isTrue(loaded.complete);
+        assert.deepStrictEqual([...loaded.entries.keys()], ["stable", "active"]);
+        assert.strictEqual(loaded.entries.get("active")?.tag, "v3");
+      }),
+    );
+
     it.effect("prunes orphaned archives older than an hour on the first write", () =>
       Effect.gen(function* () {
         const { fs, path, dir, filePath, archives } = yield* setup;
