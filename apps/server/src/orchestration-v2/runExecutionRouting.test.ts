@@ -110,7 +110,10 @@ it("checkpoints only counters of an unviewed running turn and flushes the latest
       tokenUsage: { usedTokens, updatedAt: DateTime.formatIso(at) },
     },
   });
+  assert.isFalse(usage.holds(update(1), 0));
   assert.isFalse(usage.offer(update(1), 0, false).hold);
+  assert.isTrue(usage.holds(update(2), 1));
+  assert.isFalse(usage.holds(update(2, "changed"), 1));
   assert.isTrue(usage.offer(update(2), 1, false).hold);
   const deadline = usage.dueAt();
   assert.isTrue(usage.offer(update(3), 2, false).hold);

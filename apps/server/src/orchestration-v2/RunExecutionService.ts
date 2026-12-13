@@ -1392,6 +1392,16 @@ export const layer: Layer.Layer<
         const childSnapshotPendingWork = new Set<ProviderThreadId>();
         let rootTurnOwnershipChecked = false;
         const usage = makeTurnUsageCheckpoints();
+        // BackgroundCompactionService starts from committed running-turn usage. A held
+        // threshold crossing could otherwise go unseen until the turn has ended.
+        const writesUsageNow = (turn: OrchestrationV2ProviderTurn) =>
+          viewers.isViewed(input.run.threadId)
+            ? Effect.succeed(true)
+            : input.session.prepareCompaction !== undefined &&
+                turn.status === "running" &&
+                turn.tokenUsage !== undefined
+              ? backgroundCompactionEnabled
+              : Effect.succeed(false);
         const assistantStreaming = makeAssistantStreamingFilter(responseStreamingMode);
         // Set when ingestion ends or finalization settles the run's open items, which a later
         // streaming snapshot must not reopen.
@@ -2070,14 +2080,7 @@ export const layer: Layer.Layer<
             event.providerTurn.providerThreadId === input.providerThread.id
           ) {
             yield* Ref.set(latestRootProviderTurn, event.providerTurn);
-            // BackgroundCompactionService starts from committed running-turn usage. A held
-            // threshold crossing could otherwise go unseen until the turn has ended.
-            const immediate =
-              viewers.isViewed(input.run.threadId) ||
-              (input.session.prepareCompaction !== undefined &&
-                event.providerTurn.status === "running" &&
-                event.providerTurn.tokenUsage !== undefined &&
-                (yield* backgroundCompactionEnabled));
+            const immediate = yield* writesUsageNow(event.providerTurn);
             const { flush, hold } = usage.offer(event, now, immediate);
             if (flush) yield* flushUsage(flush);
             if (hold) return yield* scheduleIdleFlush;
@@ -2204,13 +2207,16 @@ export const layer: Layer.Layer<
                 // Only a running root turn's usage update batches. Its first update checks Stop
                 // ownership under the thread lock, ended or child turns can end ingestion, and
                 // coalescing an update without usage would drop the usage the projection keeps.
+                // An update the usage checkpoint will hold writes nothing, like held text.
                 return (
                   event.providerTurn.status === "running" &&
                   event.providerTurn.tokenUsage !== undefined &&
                   event.providerTurn.runAttemptId === input.attempt.id &&
                   event.providerTurn.providerThreadId === input.providerThread.id &&
                   event.providerTurn.id === (yield* Ref.get(eventRouting)).rootProviderTurnId &&
-                  (rootTurnOwnershipChecked || input.shouldStartProviderTurn === undefined)
+                  (rootTurnOwnershipChecked || input.shouldStartProviderTurn === undefined) &&
+                  (!usage.holds(event, DateTime.toEpochMillis(yield* DateTime.now)) ||
+                    (yield* writesUsageNow(event.providerTurn)))
                 );
               }
               if (event.type === "turn_item.updated") {

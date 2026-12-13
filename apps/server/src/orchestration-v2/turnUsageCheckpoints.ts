@@ -20,8 +20,16 @@ export function makeTurnUsageCheckpoints() {
     deadline = Infinity;
     return flush;
   };
+  // Whether a non-immediate offer of this update would be held back.
+  const holds = (turn: TurnUpdate["providerTurn"], now: number) =>
+    turn.status === "running" &&
+    turn.tokenUsage !== undefined &&
+    previous?.tokenUsage !== undefined &&
+    now < deadline &&
+    Equal.equals({ ...turn, tokenUsage: previous.tokenUsage }, previous);
   return {
     dueAt: () => (pending ? deadline : Infinity),
+    holds: (event: TurnUpdate, now: number) => holds(event.providerTurn, now),
     takeDue(now: number) {
       if (!pending || now < deadline) return;
       const flush = pending;
@@ -32,14 +40,7 @@ export function makeTurnUsageCheckpoints() {
     finish,
     offer(event: TurnUpdate, now: number, immediate: boolean) {
       const turn = event.providerTurn;
-      if (
-        !immediate &&
-        turn.status === "running" &&
-        turn.tokenUsage &&
-        previous?.tokenUsage &&
-        now < deadline &&
-        Equal.equals({ ...turn, tokenUsage: previous.tokenUsage }, previous)
-      ) {
+      if (!immediate && holds(turn, now)) {
         pending = event;
         return { hold: true };
       }
