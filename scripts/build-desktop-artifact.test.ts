@@ -21,6 +21,8 @@ import {
   BuildCommandFailedError,
   readWorkspaceConfig,
   createBuildConfig,
+  createStageWorkspaceConfig,
+  pruneOnnxBindings,
   DESKTOP_FILE_EXCLUSIONS,
   packWindowsServerAsar,
   renderMacPasskeyEntitlements,
@@ -553,6 +555,45 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       assert.isFalse(excludes("universal", file), file);
     }
   });
+
+  it("keeps staged installs out of pnpm's global virtual store", () => {
+    for (const platform of ["linux", "mac", "win"] as const) {
+      assert.propertyVal(
+        createStageWorkspaceConfig({ platform, arch: "x64" }),
+        "enableGlobalVirtualStore",
+        false,
+      );
+    }
+  });
+
+  it.effect.skipIf(!symlinksSupported)(
+    "never prunes onnxruntime bindings from a shared store the stage links into",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-onnx-shared-store-" });
+          const shared = path.join(root, "store/links/onnxruntime-node");
+          const stage = path.join(root, "stage");
+          for (const binding of ["darwin/arm64", "linux/x64", "win32/x64"]) {
+            yield* fs.makeDirectory(path.join(shared, "bin/napi-v6", binding), {
+              recursive: true,
+            });
+          }
+          yield* fs.makeDirectory(path.join(stage, "node_modules"), { recursive: true });
+          yield* fs.symlink(shared, path.join(stage, "node_modules/onnxruntime-node"));
+
+          yield* Effect.exit(pruneOnnxBindings(stage, "linux", "x64"));
+
+          assert.sameMembers(yield* fs.readDirectory(path.join(shared, "bin/napi-v6")), [
+            "darwin",
+            "linux",
+            "win32",
+          ]);
+        }),
+      ),
+  );
 
   it.effect("unpacks target Windows natives while excluding the other architecture", () =>
     Effect.scoped(
