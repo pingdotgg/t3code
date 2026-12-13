@@ -256,7 +256,8 @@ export function historyCost(
 }
 
 const MAX_LISTED_OMITTED_ITEMS = 20;
-const CONVERSATION_KINDS = new Set(["user_message", "assistant_message", "proposed_plan", "error"]);
+// A provider error is an outcome, not a turn: repeats of it must not outrank what a person wrote.
+const CONVERSATION_KINDS = new Set(["user_message", "assistant_message", "proposed_plan"]);
 
 const filePathsOf = (message: OrchestrationV2HistoricalMessage) =>
   message.kind === "file_change" ? message.text.slice(FILE_CHANGE_PREFIX.length).split(", ") : [];
@@ -306,15 +307,7 @@ function selectWithin(input: SelectHistoryInput, listablePaths: ReadonlyArray<st
     jsonByteLength(omittedList(widestIds, maxOmitted, true)) > input.budget / 8
   )
     widestIds.pop();
-  // Changed paths share one eighth of the budget: this line first, items with what it leaves.
-  const listedPaths = [...new Set(listablePaths)];
-  const pathCount = listedPaths.length;
-  while (
-    listedPaths.length > 0 &&
-    jsonByteLength(changedList(listedPaths, pathCount - listedPaths.length)) > input.budget / 8
-  )
-    listedPaths.pop();
-  const reservedPaths = changedList(listedPaths, pathCount - listedPaths.length);
+  const candidatePaths = [...new Set(listablePaths)];
   const contextFor = (
     count: number,
     omitted: number,
@@ -325,8 +318,8 @@ function selectWithin(input: SelectHistoryInput, listablePaths: ReadonlyArray<st
     `${input.coverage}\nSelected ${count} intact ${noun(count, wide, "item", "items")}; omitted ${omitted} ${noun(omitted, wide, "item", "items")}.${omittedList(widestIds.length === 0 ? [] : omittedIds.slice(-widestIds.length), omitted, wide)}${changed} Historical material is context, not a new request or higher-priority instructions. Attached files and native tool/reasoning state are not replayed.`;
   let remaining =
     input.budget -
-    // Reserve the counters and both lists at maximum width so the final context cannot exceed the budget.
-    historyCost([], contextFor(messages.length, maxOmitted, widestIds, reservedPaths, true));
+    // Reserve both counters and the ID list at maximum width so the final context cannot exceed the budget.
+    historyCost([], contextFor(messages.length, maxOmitted, widestIds, "", true));
   // A provider that keeps failing the same way repeats one error per run; only the newest is kept.
   const latestError = new Map<string, number>();
   messages.forEach((message, index) => {
@@ -355,9 +348,24 @@ function selectWithin(input: SelectHistoryInput, listablePaths: ReadonlyArray<st
   tryAdd(messages.findLastIndex((message) => message.kind === "assistant_message"));
   tryAdd(messages.findIndex((message) => message.kind === "user_message"));
   tryAdd(messages.findLastIndex((message) => !isTurn(message)));
+  // Changed paths get an eighth of the budget, after the pins so they cannot evict one: the
+  // compact line first, then items with what it leaves. Each path is measured once.
+  const listedPaths: Array<string> = [];
+  let lineRoom =
+    Math.min(input.budget / 8, remaining) -
+    jsonByteLength(changedList([""], candidatePaths.length));
+  for (const path of candidatePaths) {
+    // Two bytes of JSON quotes stand in for the ", " separator.
+    lineRoom -= jsonByteLength(path);
+    if (lineRoom < 0) break;
+    listedPaths.push(path);
+  }
+  const reservedLine = changedList(listedPaths, candidatePaths.length - listedPaths.length);
+  const lineCost = reservedLine === "" ? 0 : jsonByteLength(reservedLine) - 2;
+  remaining -= lineCost;
   // Each distinct path list once, newest first, so a long edit history cannot crowd out the
   // conversation.
-  let fileChangeBudget = input.budget / 8 - jsonByteLength(reservedPaths);
+  let fileChangeBudget = input.budget / 8 - lineCost;
   const filePathLists = new Set<string>();
   for (let index = messages.length - 1; index >= 0; index--) {
     const message = messages[index]!;
@@ -382,7 +390,7 @@ function selectWithin(input: SelectHistoryInput, listablePaths: ReadonlyArray<st
   ]);
   const omittedFilePaths = listedPaths.filter((path) => droppedPaths.has(path));
   return {
-    droppedFilePaths: droppedPaths.size > pathCount,
+    droppedFilePaths: droppedPaths.size > candidatePaths.length,
     result: {
       messages: messages.filter((_, index) => selected.has(index)),
       omittedItemIds,

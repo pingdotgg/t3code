@@ -336,7 +336,11 @@ describe("handoff budget", () => {
         items: [{ id: candidates[0]!.itemId }, { id: candidates.at(-1)!.itemId }],
       });
       const prepared = selectHistory({ messages: candidates, coverage, budget: bytes });
-      const delivered = selectHistory({ ...prepared, coverage, budget: bytes });
+      const delivered = selectHistory({
+        ...prepared,
+        coverage: `Context handoff (full_thread_summary):\n${coverage}`,
+        budget: bytes,
+      });
       assert.isAtMost(historyCost(prepared.messages, prepared.context), bytes);
       assert.isAtMost(historyCost(delivered.messages, delivered.context), bytes);
       return delivered;
@@ -385,6 +389,59 @@ describe("handoff budget", () => {
       assert.deepEqual(delivered.messages, candidates);
       assert.notInclude(delivered.context, "Files changed");
       assert.notInclude(delivered.context, "afterPosition");
+    });
+
+    it("keeps the latest instruction ahead of the changed-files line when a small budget overflows", () => {
+      const instruction = {
+        ...user(2, "请只修改源文件，保留测试。".repeat(48)),
+        itemId: TurnItemId.make(uuid("u2")),
+      };
+      const delivered = bothPasses(
+        [
+          { ...user(1, "Fix the build."), itemId: TurnItemId.make(uuid("u1")) },
+          instruction,
+          ...Array.from({ length: 40 }, (_, i) => ({
+            ...fileChange(2, `src/module${i}.ts`),
+            itemId: TurnItemId.make(uuid(`f${i}`)),
+          })),
+          ...Array.from({ length: 100 }, (_, i) => ({
+            ...assistant(2, "ok"),
+            itemId: TurnItemId.make(uuid(`a${i}`)),
+          })),
+          { ...command(2, 1, "ok"), itemId: TurnItemId.make(uuid("c")) },
+        ],
+        2,
+        4_096,
+      );
+      assert.include(delivered.messages, instruction);
+      assert.include(delivered.context, "Files changed in omitted items, newest first: src/module");
+    });
+
+    it("does not let usage-limit errors with changing reset times push out an instruction", () => {
+      const instruction = user(2, "WORKFLOW: delegate the implementation, verify it yourself.");
+      const selected = selectHistory({
+        messages: [
+          user(1, "Build the thing."),
+          instruction,
+          ...Array.from({ length: 25 }, (_, i) => [
+            ...[1, 2, 3].map((n) => turn(`a${i + 3}-${n}`, i + 3, "assistant", "x".repeat(550))),
+            {
+              ...turn(
+                `e${i + 3}`,
+                i + 3,
+                "assistant",
+                `Claude usage limit reached. This turn is paused until the 5-hour limit resets in ${i}h ${2 * i}m.`,
+              ),
+              kind: "error",
+              status: "failed",
+            },
+          ]).flat(),
+          user(28, "Keep going."),
+        ],
+        coverage: "runs 1-28",
+        budget,
+      });
+      assert.include(selected.messages, instruction);
     });
   });
 
