@@ -34,7 +34,9 @@ export function PullRequestMergeMessageScreen() {
   const result = useAtomValue(messageAtom);
   const refresh = useAtomRefresh(messageAtom);
   const [openedAt] = useState(Date.now);
-  const refreshOnOpen = useEffectEvent(() => refresh());
+  const refreshOnOpen = useEffectEvent(() => {
+    if (!result.waiting && (result._tag === "Success" ? result.timestamp : 0) < openedAt) refresh();
+  });
   // Each opening asks the host again, even while another editor holds an older answer.
   useEffect(() => refreshOnOpen(), []);
   const [draft, setDraft] = useState<PullRequestMergeMessage | null>(null);

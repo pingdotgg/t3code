@@ -915,6 +915,16 @@ export function decodeMergeTrainEntryJson(
   return Result.succeed({ entry: undefined, matched: false, rawCount });
 }
 
+/** Fast-forward projects merge without a merge commit; semi-linear ones still write one. */
+export function decodeProjectWritesMergeCommitJson(
+  raw: string,
+): Result.Result<boolean, DecodeFailure> {
+  return Result.map(
+    decodeProjectMergeSettings(raw),
+    (settings) => settings.merge_method?.trim().toLowerCase() !== "ff",
+  );
+}
+
 export interface GitLabDiffRefs {
   readonly baseSha: string;
   readonly headSha: string;

@@ -73,6 +73,7 @@ import {
   decodePipelineStageChecksJson,
   decodeMergeTrainEntryJson,
   decodeProjectMergeCapabilitiesJson,
+  decodeProjectWritesMergeCommitJson,
   decodeProjectLabelsJson,
   decodeProjectUsersJson,
   decodeReferenceCandidatesJson,
@@ -1862,25 +1863,28 @@ export const make = Effect.gen(function* () {
       }),
     );
 
-  const projectMergeCapabilities = (input: {
-    readonly cwd: string;
-    readonly host?: string | undefined;
-    readonly repository: string;
-  }) =>
+  const readProject = <A>(
+    input: {
+      readonly cwd: string;
+      readonly host?: string | undefined;
+      readonly repository: string;
+    },
+    decode: (raw: string) => Result.Result<A, unknown>,
+  ) =>
     api({
       cwd: input.cwd,
       host: input.host,
       path: `projects/${projectPath(input.repository)}?license=false`,
     }).pipe(
       Effect.flatMap((result) => {
-        const decoded = decodeProjectMergeCapabilitiesJson(result.stdout.trim());
+        const decoded = decode(result.stdout.trim());
         return Result.isSuccess(decoded)
           ? Effect.succeed(decoded.success)
           : Effect.fail(
               new GitLabMergeRequestReadError({
                 command: "glab",
                 cwd: input.cwd,
-                operation: "getProjectMergeCapabilities",
+                operation: "getProjectMergeSettings",
                 cause: decoded.failure,
               }),
             );
@@ -2803,7 +2807,7 @@ export const make = Effect.gen(function* () {
     }),
 
     getProjectMergeCapabilities: Effect.fn("GitLabPullRequestCli.getProjectMergeCapabilities")(
-      projectMergeCapabilities,
+      (input) => readProject(input, decodeProjectMergeCapabilitiesJson),
     ),
 
     getMergeTrainEntry: Effect.fn("GitLabPullRequestCli.getMergeTrainEntry")(function* (input) {
@@ -3110,7 +3114,11 @@ export const make = Effect.gen(function* () {
             const custom =
               input.commitMessage === undefined ? null : joinCommitMessage(input.commitMessage);
             // A fast-forward project writes no merge commit, so the message would be dropped.
-            if (custom !== null && !squashes && !(yield* projectMergeCapabilities(input)).merge) {
+            if (
+              custom !== null &&
+              !squashes &&
+              !(yield* readProject(input, decodeProjectWritesMergeCommitJson))
+            ) {
               return yield* new GitLabMutationRefusedError({
                 command: "glab",
                 cwd: input.cwd,

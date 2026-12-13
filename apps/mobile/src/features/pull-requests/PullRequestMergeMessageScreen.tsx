@@ -16,7 +16,6 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { MERGE_METHODS } from "./pullRequestActions";
 import { PullRequestSheetContent } from "./PullRequestSheetContent";
 import { pullRequestTarget, type PullRequestParams } from "./usePullRequestDiff";
-import { m as resolveMessage } from "../../i18n/messages";
 
 export type PullRequestMergeMessageParams = PullRequestParams & {
   /** One button each: a PR that can merge now may also wait for its checks instead. */
@@ -45,7 +44,9 @@ export function PullRequestMergeMessageScreen({
   const refreshActivity = useAtomRefresh(composerPullRequests.activity(target));
   const [draft, setDraft] = useState<PullRequestMergeMessage | null>(null);
   const [openedAt] = useState(Date.now);
-  const refreshOnOpen = useEffectEvent(() => query.refresh());
+  const refreshOnOpen = useEffectEvent(() => {
+    if (!query.isPending && (query.successResult?.timestamp ?? 0) < openedAt) query.refresh();
+  });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- each opening asks the host again, even while another editor holds an older answer
   useEffect(() => refreshOnOpen(), []);
   if (draft === null && query.successResult !== null && query.successResult.timestamp >= openedAt)
@@ -81,9 +82,7 @@ export function PullRequestMergeMessageScreen({
     if (AsyncResult.isFailure(response)) {
       const cause = squashAtomCommandFailure(response);
       setError(
-        cause instanceof Error
-          ? (errorDisplayMessage(cause, resolveMessage) ?? cause.message)
-          : gt`Try again.`,
+        cause instanceof Error ? (errorDisplayMessage(cause, m) ?? cause.message) : gt`Try again.`,
       );
       return;
     }
