@@ -64,6 +64,24 @@ describe("project action editor keybinding capture", () => {
     await userEvent.keyboard("{Delete}");
     await expect.element(field).toHaveValue("");
 
+    const metaKey = mod === "Meta";
+    for (const [key, code, expected] of [
+      ["л", "KeyK", "mod+k"],
+      ["#", "Backslash", "mod+#"],
+    ] as const) {
+      const keydown = new KeyboardEvent("keydown", {
+        key,
+        code,
+        metaKey,
+        ctrlKey: !metaKey,
+        bubbles: true,
+      });
+      await act(() => {
+        field.element().dispatchEvent(keydown);
+      });
+      await expect.element(field).toHaveValue(expected);
+    }
+
     await userEvent.keyboard("{Shift>}{Escape}{/Shift}");
     await expect.element(field).toHaveValue("shift+esc");
     expect(onClose).not.toHaveBeenCalled();

@@ -259,6 +259,12 @@ parentPort.on("message", (request) => {
     operation = "execute";
     statement.setReadBigInts(safeIntegers);
     if (statement.columns().length > 0) {
+      const canceled = () => workerData.readOnly && Atomics.load(received, 1);
+      // A sort or aggregate can scan the entire table before yielding its first row.
+      if (canceled()) {
+        parentPort.postMessage({ id, rows: [] });
+        return;
+      }
       statement.setReturnArrays(values);
       let rows = [];
       let bytes = 0;
@@ -274,6 +280,7 @@ parentPort.on("message", (request) => {
         if (rows.length > 0 && (rows.length >= 16384 || bytes + rowBytes > 8 * 1024 * 1024)) {
           // Build the next batch during receipt, but allow only one unacknowledged message.
           if (pendingBatch) Atomics.wait(received, 0, 0);
+          if (canceled()) break;
           Atomics.store(received, 0, 0);
           parentPort.postMessage({ id, rows, more: true });
           rows = [];
@@ -284,7 +291,7 @@ parentPort.on("message", (request) => {
         bytes += rowBytes;
       }
       if (pendingBatch) Atomics.wait(received, 0, 0);
-      parentPort.postMessage({ id, rows });
+      parentPort.postMessage({ id, rows: canceled() ? [] : rows });
     } else {
       // A discarded result is read as BigInt: see the same line in the in-process client.
       if (!raw) statement.setReadBigInts(true);
@@ -459,7 +466,8 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
         const safeIntegers = Boolean(Context.get(fiber.context, Client.SafeIntegers));
         const reply = Effect.callback<ReadonlyArray<any>, SqlError>((resume) => {
           const id = nextRequestId++;
-          const received = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
+          // A late batch acknowledgment in slot 0 must not clear the cancellation flag in slot 1.
+          const received = new Int32Array(new SharedArrayBuffer(2 * Int32Array.BYTES_PER_ELEMENT));
           pending.set(id, {
             endsTransaction,
             received,
@@ -481,10 +489,20 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
             received,
             savepoints: [...pendingSavepoints],
           };
-          // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Node workers do not accept a target origin.
-          worker.postMessage(message);
+          try {
+            // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Node workers do not accept a target origin.
+            worker.postMessage(message);
+          } catch (error) {
+            pending.delete(id);
+            if (pending.size === 0) worker.unref();
+            throw error;
+          }
           // An unsent savepoint must stay queued, or its rollback would target an older sibling's.
           pendingSavepoints.length = 0;
+          if (options.role === "writer") return;
+          return Effect.sync(() => {
+            Atomics.store(received, 1, 1);
+          });
         });
         // A posted write runs to the end, as it did on the event loop; the caller and its lock
         // must not move on while the worker is still applying it. Reads stay cancellable.
@@ -670,6 +688,7 @@ const makeReader = Effect.fnUntraced(function* (filename: string, pool: { unavai
 // write would wait for that sync, so a second connection checkpoints beside the writes.
 const CHECKPOINT_FRAMES = 1000;
 const CHECKPOINT_IDLE_MS = 100;
+const CHECKPOINT_NOTIFY_MS = 50;
 // If checkpoints fall behind constant writes, the writer checkpoints itself, delaying writes only.
 const WRITER_BACKSTOP_FRAMES = 10_000;
 
@@ -748,7 +767,6 @@ const startCheckpointWorker = Effect.fnUntraced(function* (filename: string) {
     return undefined;
   }
   const worker = started.success;
-  worker.unref();
   const runFork = Effect.runForkWith(yield* Effect.context<never>());
   let stopped = false;
   const stop = (reason: string) => {
@@ -762,6 +780,8 @@ const startCheckpointWorker = Effect.fnUntraced(function* (filename: string) {
   });
   worker.on("error", (cause) => stop(cause.message));
   worker.on("exit", (code) => stop(`exited with code ${code}`));
+  // Attaching the "message" listener starts and re-refs the worker port, so unref after listeners are registered.
+  worker.unref();
   yield* Effect.addFinalizer(() =>
     Effect.promise(() => {
       stopped = true;
@@ -772,12 +792,13 @@ const startCheckpointWorker = Effect.fnUntraced(function* (filename: string) {
   return () => {
     if (stopped || scheduled) return;
     scheduled = true;
-    // One check per event-loop turn is enough, however many statements finished in it.
-    setImmediate(() => {
+    // Writes in the window share one check, which also runs after the last write.
+    // oxlint-disable-next-line effecttsgo/global-timers -- Called from the writer's reply callback, outside a fiber.
+    setTimeout(() => {
       scheduled = false;
       // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Node workers do not accept a target origin.
       if (!stopped) worker.postMessage(0);
-    });
+    }, CHECKPOINT_NOTIFY_MS);
   };
 });
 
@@ -1111,6 +1132,17 @@ const make = Effect.fn("makeWithDatabase")(function* (
     }),
   );
 
+  const isNoTransactionError = (error: SqlError): boolean => {
+    const cause = error.reason.cause;
+    const message =
+      typeof cause === "string"
+        ? cause
+        : Predicate.hasProperty(cause, "message") && typeof cause.message === "string"
+          ? cause.message
+          : "";
+    return /no transaction is active/i.test(message);
+  };
+
   const client = yield* Client.make({
     driver: "node:sqlite",
     acquirer: transactionAcquirer,
@@ -1119,6 +1151,12 @@ const make = Effect.fn("makeWithDatabase")(function* (
     transactionAcquirer,
     // BEGIN IMMEDIATE avoids read-then-write SQLITE_BUSY_SNAPSHOT, which busy_timeout cannot resolve.
     beginTransaction: options.readonly === true ? "BEGIN" : "BEGIN IMMEDIATE",
+    onCommitFailure: (conn) =>
+      Effect.catchIf(
+        conn.executeUnprepared("ROLLBACK", [], undefined),
+        isNoTransactionError,
+        () => Effect.void,
+      ).pipe(Effect.asVoid),
     spanAttributes: [
       ...(options.spanAttributes ? Object.entries(options.spanAttributes) : []),
       [ATTR_DB_SYSTEM_NAME, "sqlite"],
