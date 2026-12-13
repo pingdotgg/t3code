@@ -82,7 +82,7 @@ vi.mock("../layout/AdaptiveWorkspaceLayout", () => ({
   useAdaptiveWorkspaceLayout: () => harness.layout,
 }));
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => harness.checkout }));
-vi.mock("../../state/entities", () => ({ useProjects: () => useSnapshot().projects }));
+vi.mock("./use-new-task-projects", () => ({ useNewTaskProjects: () => useSnapshot().projects }));
 vi.mock("../../state/workspace", () => ({
   useWorkspaceState: () => ({ state: useSnapshot().catalog }),
 }));

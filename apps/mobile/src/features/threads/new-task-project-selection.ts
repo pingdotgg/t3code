@@ -1,11 +1,17 @@
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import { availableScratchWorkspaceRoot } from "@t3tools/client-runtime/operations/projects";
+import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import {
   isPickableProjectMember,
   isRepositoryRootProject,
 } from "@t3tools/client-runtime/state/project-grouping";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { repositoryGroupingKeyOf, type EnvironmentId, type ServerConfig } from "@t3tools/contracts";
+import {
+  ProjectId,
+  repositoryGroupingKeyOf,
+  type EnvironmentId,
+  type ServerConfig,
+} from "@t3tools/contracts";
 import { fileBasename, foldLatinDiacritics } from "@t3tools/shared/path";
 
 import { scopedProjectKey } from "../../lib/scopedEntities";
@@ -79,7 +85,8 @@ export function filterProjectScopes(
   );
 }
 
-// Cached configuration reserves the row; connection readiness only gates activation.
+// Cached configuration offers the row, so it can be picked offline and its task queued like any
+// project's; a connected environment is preferred.
 export function resolveNewTaskScratchOption(input: {
   readonly environments: ReadonlyArray<{
     readonly environmentId: EnvironmentId;
@@ -92,18 +99,63 @@ export function resolveNewTaskScratchOption(input: {
     (environment) =>
       (input.serverConfigs.get(environment.environmentId)?.scratchWorkspaceRoot ?? null) !== null,
   );
-  const ready = offering.filter(
+  const connected = offering.filter(
     (environment) =>
       availableScratchWorkspaceRoot(
         environment.connectionState,
         input.serverConfigs.get(environment.environmentId),
       ) !== null,
   );
-  const candidates = ready.length > 0 ? ready : offering;
+  const candidates = connected.length > 0 ? connected : offering;
   const environment =
     candidates.find((candidate) => candidate.environmentId === input.selectedEnvironmentId) ??
     candidates[0];
-  return environment ? { environmentId: environment.environmentId, ready: ready.length > 0 } : null;
+  return environment ? { environmentId: environment.environmentId, ready: true } : null;
+}
+
+function pendingScratchProjectId(environmentId: EnvironmentId): ProjectId {
+  return ProjectId.make(`pending-scratch:${environmentId}`);
+}
+
+/** Stands in for an environment's No project until its first task opens the real one. */
+export function isPendingScratchProject(project: EnvironmentProject): boolean {
+  return project.id === pendingScratchProjectId(project.environmentId);
+}
+
+/**
+ * The server creates No project on first use, which needs a connection; until then each
+ * environment whose cached config offers it gets a stand-in, so a task can be queued offline.
+ */
+export function withPendingScratchProjects(
+  projects: ReadonlyArray<EnvironmentProject>,
+  serverConfigs: ReadonlyMap<EnvironmentId, Pick<ServerConfig, "scratchWorkspaceRoot">>,
+  title: string,
+): ReadonlyArray<EnvironmentProject> {
+  const pending: EnvironmentProject[] = [];
+  for (const [environmentId, config] of serverConfigs) {
+    const workspaceRoot = config.scratchWorkspaceRoot ?? null;
+    if (
+      workspaceRoot === null ||
+      projects.some(
+        (project) =>
+          project.environmentId === environmentId && isScratchProject(project, workspaceRoot),
+      )
+    ) {
+      continue;
+    }
+    pending.push({
+      environmentId,
+      id: pendingScratchProjectId(environmentId),
+      title,
+      workspaceRoot,
+      isScratch: true,
+      defaultModelSelection: null,
+      scripts: [],
+      createdAt: new Date(0).toISOString(),
+      updatedAt: new Date(0).toISOString(),
+    });
+  }
+  return pending.length === 0 ? projects : [...projects, ...pending];
 }
 
 /** A workspace root's folder name on any host OS. Empty placeholder roots and drive roots have none. */

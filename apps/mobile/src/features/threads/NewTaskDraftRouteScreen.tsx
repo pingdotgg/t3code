@@ -19,7 +19,7 @@ import {
 import { AsyncResult, Atom } from "effect/reactivity";
 import { AppText as Text } from "../../components/ui/AppText";
 import { m } from "../../i18n/messages";
-import { useProjects } from "../../state/entities";
+import { useNewTaskProjects } from "./use-new-task-projects";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { rootNavigationRef } from "../../lib/rootNavigation";
 import { threadSelectionDeferral } from "../layout/deferred-navigation";
@@ -97,7 +97,7 @@ export function NewTaskDraftRouteScreen({ route }: StaticScreenProps<NewTaskDraf
   const goBack = useWorkspaceBackNavigation();
   const params = route.params ?? {};
   const draftId = Array.isArray(params.draftId) ? params.draftId[0] : params.draftId;
-  const projects = useProjects();
+  const projects = useNewTaskProjects();
   const { state: catalogState } = useWorkspaceState();
 
   const initialProjectRef = {
