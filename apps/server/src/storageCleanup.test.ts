@@ -848,20 +848,52 @@ describe("checkpoint ref cleanup", () => {
     ),
   );
 
-  it.live("keeps a deleted thread's checkpoint rows while its repository is offline", () =>
+  it.live("keeps a deleted thread's checkpoint rows while one of its repositories is offline", () =>
     runCleanupTest(
       Effect.gen(function* () {
-        const { service, sql, repo, addThread, listRefs } = yield* checkpointCleanupFixture();
+        const { service, sql, command, addThread, listRefs } = yield* checkpointCleanupFixture();
         yield* addThread("deleted", { deleted: true });
         const fs = yield* FileSystem.FileSystem;
-        yield* fs.rename(repo, `${repo}-offline`);
-        yield* service.runNow;
-        const scopes = sql`SELECT thread_id FROM orchestration_v2_projection_checkpoint_scopes`;
-        expect(yield* scopes).toHaveLength(1);
-        yield* fs.rename(`${repo}-offline`, repo);
+        const other = yield* fs.realPath(
+          yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-other-repo-" }),
+        );
+        yield* command(other, ["init", "-b", "main"]);
+        yield* command(other, ["config", "user.email", "cleanup@example.test"]);
+        yield* command(other, ["config", "user.name", "Cleanup test"]);
+        yield* command(other, ["commit", "--allow-empty", "-m", "initial"]);
+        const otherScope = CheckpointScopeId.make("scope:deleted:other");
+        yield* sql`INSERT INTO orchestration_v2_projection_checkpoint_scopes ${sql.insert({
+          scope_id: otherScope,
+          thread_id: "deleted",
+          node_id: "node:deleted:other",
+          kind: "root_run",
+          ordinal_within_parent: 1,
+          advances_app_run_count: 1,
+          created_at: DateTime.formatIso(at(0)),
+          payload_json: JSON.stringify({ cwd: other }),
+        })}`;
+        const otherRef = yield* checkpointRefForScopeOrdinal({
+          scopeId: otherScope,
+          ordinalWithinScope: 0,
+        });
+        yield* command(other, ["update-ref", otherRef, "HEAD"]);
+        const scopes = sql<{ scopeId: string }>`SELECT scope_id AS "scopeId"
+          FROM orchestration_v2_projection_checkpoint_scopes`.pipe(
+          Effect.map((result) => result.map((row) => row.scopeId)),
+        );
+        yield* fs.rename(other, `${other}-offline`);
         yield* service.runNow;
         expect(yield* listRefs()).toEqual([]);
-        expect(yield* scopes).toHaveLength(0);
+        expect(yield* scopes).toEqual([otherScope]);
+        yield* fs.rename(`${other}-offline`, other);
+        yield* service.runNow;
+        const otherRefs = yield* command(other, [
+          "for-each-ref",
+          "--format=%(refname)",
+          "refs/t3/",
+        ]);
+        expect(otherRefs.stdout.trim()).toBe("");
+        expect(yield* scopes).toEqual([]);
       }).pipe(Effect.provide(Sqlite.layerMemory)),
     ),
   );
