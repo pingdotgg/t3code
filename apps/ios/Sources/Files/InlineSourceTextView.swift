@@ -409,8 +409,12 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSLayoutManagerD
             if hasLineNumbers {
                 let page = Int(ceil(bounds.height / numberFont.lineHeight))
                 let after = firstLine(after: offset) + page
-                let end = after < lineStarts.count ? lineStarts[after] : textStorage.length
-                layoutManager.ensureLayout(forCharacterRange: NSRange(location: 0, length: end))
+                if after < lineStarts.count {
+                    layoutManager.ensureLayout(forCharacterRange: NSRange(location: 0, length: lineStarts[after]))
+                } else {
+                    // At EOF, UITextView can keep its estimated height and clip the last lines.
+                    layoutManager.allowsNonContiguousLayout = false
+                }
             } else if offset < textStorage.length {
                 layoutManager.ensureLayout(forCharacterRange: NSRange(location: offset, length: 1))
             }

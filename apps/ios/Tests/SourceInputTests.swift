@@ -5,6 +5,27 @@ import XCTest
 
 final class SourceInputTests: XCTestCase {
     @MainActor
+    func testLinkIntoShortFileLeavesTheLastLineVisible() async throws {
+        let editor = InlineSourceTextView()
+        editor.frame = CGRect(x: 0, y: 80, width: 375, height: 480)
+        editor.contentInsetAdjustmentBehavior = .never
+        editor.isEditable = false
+        try await editor.show(in: self)
+
+        let font = UIFont.monospacedSystemFont(ofSize: 14, weight: .regular)
+        let code = String(repeating: "let cost = time + distance\n", count: 15)
+        let (styled, lines) = InlineSourceTextView.styleSource(code, language: "swift", font: font, indexed: false)
+        editor.attributedText = styled
+        editor.showLines(lines, font: font)
+        editor.revealLine(number: 4)
+        editor.layoutIfNeeded()
+        CATransaction.flush()
+
+        let last = try XCTUnwrap(editor.position(from: editor.endOfDocument, offset: -2))
+        XCTAssertGreaterThanOrEqual(editor.contentSize.height, editor.caretRect(for: last).maxY)
+    }
+
+    @MainActor
     func testScrollingKeepsSourceVisibleBesideLineNumbers() async throws {
         let editor = InlineSourceTextView()
         editor.frame = CGRect(x: 0, y: 80, width: 320, height: 240)
