@@ -3300,6 +3300,27 @@
   "fafccd7fbcb05edd": ["Baixar ", ["size"], " e usá-lo para transcrição?"],
   "44efb3045fac788d": "Cancelar download",
   "ebaeeffa8f5c215f": "Usar este modelo",
+  "bb69bfede12c1c8b": "Excluir",
+  "52326d7a70b668ee": ["Excluir ", ["model"], "?"],
+  "601c3677eaed3bf5": [
+    "O modelo será removido de ",
+    ["environment"],
+    ". Se estiver vinculado, o arquivo original permanecerá no disco."
+  ],
+  "2d3af88fb4399ee0": [
+    ["environment"],
+    " deixará de usar ",
+    ["path"],
+    ". O arquivo permanecerá no disco."
+  ],
+  "17fa7b92208c0ff6": [
+    "A exclusão liberará ",
+    ["size"],
+    " em ",
+    ["environment"],
+    ". Para usar o modelo novamente, será preciso baixá-lo de novo."
+  ],
+  "3a77f85dc1edd82f": ["Excluir ", ["model"]],
   "1fb72ef67210fc7b": "Informe um nome para esta conta.",
   "a51bc05af73b61af": [
     "Informe a pasta de configuração do ",
@@ -10561,6 +10582,7 @@
   "1650e6f8bef29cb7": ["Copiar ", ["count"], " URLs de imagens"],
   "0ace4a65809cf492": "Copiar referência do modelo",
   "9b718218125680d9": "Compartilhar referência do modelo",
+  "9fe5d463353fda2c": "Copiar raciocínio",
   "a4551afb9f8ca5db": "Citar",
   "121f65863c7ba81c": "Copiar",
   "7e1af7e45a4afe12": "Copiar código",
