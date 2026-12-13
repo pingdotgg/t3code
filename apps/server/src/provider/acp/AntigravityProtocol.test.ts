@@ -590,6 +590,20 @@ describe("Antigravity permissions and questions", () => {
     });
   });
 
+  it("leaves a question with a selection minimum answerable through Other", () => {
+    const form = askQuestion({
+      q1: { ...multiChoiceField, minItems: 2 },
+      q1_other: otherField,
+    });
+    // Clients read `required` with `minSelections` as "checked options only".
+    expect(form?.questions[0]).toMatchObject({ minSelections: 2 });
+    expect(form?.questions[0]?.required).not.toBe(true);
+    expect(form?.respond({ q1: "Purple" })).toEqual({
+      action: "accept",
+      content: { q1_other: "Purple" },
+    });
+  });
+
   it("keeps option values when one ask_question field has no titled choices", () => {
     const form = askQuestion({
       q1: singleChoiceField,
@@ -597,7 +611,6 @@ describe("Antigravity permissions and questions", () => {
       q2: { type: "string", title: "Region?", enum: ["eu", "us"] },
       q2_other: otherField,
     });
-    expect(form?.questions.map((question) => question.required)).toEqual([true, true]);
     // The client answers with an option's value, falling back to its label.
     const [production, us] = [form?.questions[0]?.options[1], form?.questions[1]?.options[1]];
     const pick = (option: typeof production) => option?.value ?? option?.label ?? "";

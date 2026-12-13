@@ -268,6 +268,22 @@ function formatQuestionReplyText(
   return (typeof answer === "string" ? resolve(answer) : answer.map(resolve).join(", ")).trim();
 }
 
+/** Option values are opaque provider ids, so an offered one ("" included) answers its question. */
+function isOfferedQuestionAnswer(
+  question: {
+    readonly options: ReadonlyArray<{
+      readonly label: string;
+      readonly value?: string | undefined;
+    }>;
+  },
+  answer: unknown,
+): boolean {
+  const offered = new Set(question.options.map((option) => option.value ?? option.label));
+  return typeof answer === "string"
+    ? offered.has(answer)
+    : Array.isArray(answer) && answer.length > 0 && answer.every((entry) => offered.has(entry));
+}
+
 export class OrchestratorDispatchError extends Schema.TaggedError<OrchestratorDispatchError>()(
   "OrchestratorDispatchError",
   {
@@ -13028,6 +13044,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             // provider would accept a blank answer as skipped.
             if (
               question.required === true &&
+              !isOfferedQuestionAnswer(question, answer) &&
               !command.attachmentsByQuestionId?.[question.id]?.length
             ) {
               return yield* new OrchestratorDispatchError({

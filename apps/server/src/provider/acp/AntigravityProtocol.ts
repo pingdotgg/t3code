@@ -325,12 +325,12 @@ export const extractAntigravityElicitationForm: NonNullable<
       ? { ...parsed, allowCustomAnswer: true }
       : parsed;
     const field = properties[question.id];
-    // agy omits `required` and answers a blank submission with "User Skipped".
-    if (isAskQuestion) question = { ...question, required: true };
     const built = answerByLabel ? builtOptions[index] : undefined;
     if (built !== undefined) {
       labelToConstByQuestion.set(question.id, built.labelToConst);
-      question = { ...question, options: built.options };
+      // agy omits `required` and answers a blank submission with "User Skipped". Only this path
+      // sets it: on a field with `minItems`, clients read it as "checked options only".
+      question = { ...question, options: built.options, required: true };
     }
     if (!isAskQuestionField(field) || field.description?.trim() || !field.title.trim()) {
       return question;

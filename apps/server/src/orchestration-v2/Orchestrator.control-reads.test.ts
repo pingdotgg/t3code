@@ -3103,6 +3103,17 @@ it.effect("keeps a live question's answer after the provider reports it resolved
           multiSelect: false,
           required: true,
         },
+        {
+          id: "shades",
+          header: "Shades",
+          question: "Which shades?",
+          options: [
+            { label: "Default", description: "Default", value: "" },
+            { label: "Dark", description: "Dark", value: "dark" },
+          ],
+          multiSelect: true,
+          required: true,
+        },
       ],
     };
     yield* projections.apply({
@@ -3158,7 +3169,8 @@ it.effect("keeps a live question's answer after the provider reports it resolved
     }
     assert.equal((yield* projections.getRuntimeRequest(threadId, requestId))?.status, "pending");
 
-    const answers = { colour: "2" };
+    // An offered option value answers its question even when it is empty.
+    const answers = { colour: "2", shades: [""] };
     yield* orchestrator.dispatch({
       type: "runtime-request.respond",
       commandId: CommandId.make("respond-live-answer-kept"),
