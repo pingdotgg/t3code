@@ -291,37 +291,72 @@ function lineStartAt(value: string, index: number): number {
   return start;
 }
 
-// Applies a one-line edit to every list line the selection touches, as a single edit. Each
-// line reads the lines above it, so indent runs top-down and outdent bottom-up: every line
-// then sees its original parent at that parent's new depth, keeping relative nesting.
+// Applies a one-line edit to every list line the selection touches, as a single edit. A line
+// whose parent is also selected moves by its parent's shift, keeping nesting inside the
+// selection. The other lines are edited shallowest first: a deeper one can only sit above a
+// shallower one, so each still finds its original siblings and parent above it.
 function editSelectedLines(
   value: string,
   start: number,
   end: number,
   editLine: (value: string, cursor: number) => ComposerListEdit | null,
-  order: "topDown" | "bottomUp",
 ): ComposerListEdit | null {
-  const lines: number[] = [];
+  const tokens = inlineTokenRanges(value);
+  const roots: Array<{ index: number; width: number }> = [];
+  const children: Array<{ index: number; width: number; parent: number }> = [];
+  const open: Array<{ index: number; width: number }> = [];
   let endLine = 0;
   let endFromLineEnd = 0;
+  let endAtLineStart = false;
   for (let lineStart = 0, index = 0; lineStart <= value.length; index += 1) {
     const nextBreak = value.indexOf("\n", lineStart);
     const lineEnd = nextBreak === -1 ? value.length : nextBreak;
-    // A selection ending at the start of a line does not select that line.
-    const selected = lineEnd >= start && lineStart < end;
-    if (selected) lines.push(index);
     if (lineStart <= end && end <= lineEnd) {
       endLine = index;
       endFromLineEnd = lineEnd - end;
+      endAtLineStart = end === lineStart;
+    }
+    // A selection ending at the start of a line does not select that line.
+    if (lineEnd >= start && lineStart < end) {
+      const parsed = parseListMarker(value.slice(lineStart, lineEnd));
+      if (!parsed || isInsideInlineToken(tokens, lineStart)) {
+        open.length = 0;
+      } else {
+        const width = indentWidth(parsed.marker.indent);
+        while (open.length > 0 && open[open.length - 1]!.width >= width) open.pop();
+        const parent = open[open.length - 1];
+        if (parent) children.push({ index, width, parent: parent.index });
+        else roots.push({ index, width });
+        open.push({ index, width });
+      }
     }
     if (nextBreak === -1 || lineStart > end) break;
     lineStart = nextBreak + 1;
   }
-  if (order === "bottomUp") lines.reverse();
   let next = value;
-  for (const index of lines) {
-    const edit = editLine(next, lineStartAt(next, index));
-    if (edit) next = next.slice(0, edit.start) + edit.replacement + next.slice(edit.end);
+  const shifts = new Map<number, number>();
+  const editAt = (index: number, width: number) => {
+    const lineStart = lineStartAt(next, index);
+    const edit = editLine(next, lineStart);
+    if (!edit) return;
+    next = next.slice(0, edit.start) + edit.replacement + next.slice(edit.end);
+    shifts.set(index, indentWidth(next.slice(lineStart)) - width);
+  };
+  roots.sort((left, right) => left.width - right.width || left.index - right.index);
+  for (const root of roots) editAt(root.index, root.width);
+  for (const child of children) {
+    const shift = shifts.get(child.parent) ?? 0;
+    if (shift === 0) {
+      editAt(child.index, child.width);
+      continue;
+    }
+    const lineStart = lineStartAt(next, child.index);
+    const indentEnd = lineStart + (next.slice(lineStart).match(/^[ \t]*/)?.[0].length ?? 0);
+    next =
+      next.slice(0, lineStart) +
+      " ".repeat(Math.max(0, child.width + shift)) +
+      next.slice(indentEnd);
+    shifts.set(child.index, shift);
   }
   if (next === value) return null;
   let prefix = 0;
@@ -341,7 +376,9 @@ function editSelectedLines(
     start: prefix,
     end: value.length - suffix,
     replacement: next.slice(prefix, next.length - suffix),
-    cursorAfter: Math.max(endLineStart, endLineEnd - endFromLineEnd),
+    cursorAfter: endAtLineStart
+      ? endLineStart
+      : Math.max(endLineStart, endLineEnd - endFromLineEnd),
   };
 }
 
@@ -351,7 +388,7 @@ export function listIndentForTab(
   end: number,
 ): ComposerListEdit | null {
   if (!isValidRange(value, start, end)) return null;
-  if (start !== end) return editSelectedLines(value, start, end, indentListLine, "topDown");
+  if (start !== end) return editSelectedLines(value, start, end, indentListLine);
   return indentListLine(value, start);
 }
 
@@ -361,7 +398,7 @@ export function listOutdentForTab(
   end: number,
 ): ComposerListEdit | null {
   if (!isValidRange(value, start, end)) return null;
-  if (start !== end) return editSelectedLines(value, start, end, outdentListLine, "bottomUp");
+  if (start !== end) return editSelectedLines(value, start, end, outdentListLine);
   return outdentListLine(value, start);
 }
 
