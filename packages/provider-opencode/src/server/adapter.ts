@@ -4082,14 +4082,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
         type Prepared = ProviderAdapter.ProviderAdapterV2PreparedCompaction;
         type OwnedCopy = { snapshot: string } & (
           | { state: "ready" | "discard" }
-          | {
-              readonly state: "abort";
-              readonly summaryId: string | undefined;
-              readonly stop: Effect.Effect<
-                ReadonlyArray<OpenCodeMessageWithParts> | undefined,
-                OpenCodeRuntime.OpenCodeRuntimeError
-              >;
-            }
+          | { readonly state: "abort"; summaryId: string | undefined }
         );
         const cleanup = Semaphore.makeUnsafe(1);
         const copyLock = yield* KeyedLock.make<Prepared>();
@@ -4149,6 +4142,8 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                 (summaryId !== undefined && last.id !== summaryId)
               )
                 return;
+              // The summary may first appear between the failed request and the abort.
+              owned.summaryId ??= last.id;
               before = messages.slice(0, -1);
             } else if (summaryId !== undefined) return;
           }
@@ -4196,13 +4191,19 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             if (owned.state === "ready") owned.state = "discard";
             yield* Effect.gen(function* () {
               if (!(yield* readOwnedCopy(prepared, owned))) return;
-              if (owned.state === "abort") {
-                const stopped = yield* owned.stop;
-                if (!stopped) return;
-                const snapshot = yield* openCodeSnapshot(stopped);
-                if (!(yield* readOwnedCopy(prepared, { state: "discard", snapshot }))) return;
-              }
               const params = { sessionID: prepared.nativeThreadId };
+              if (owned.state === "abort") {
+                yield* sdkCall("session.abort", params, (signal) =>
+                  client.session.abort(params, { signal }),
+                );
+                // An external client can replace the request or summary while abort runs.
+                const stopped = yield* readOwnedCopy(prepared, owned);
+                if (!stopped) return;
+                copies.set(prepared, {
+                  state: "discard",
+                  snapshot: yield* openCodeSnapshot(stopped.messages),
+                });
+              }
               yield* sdkCall("session.delete", params, (signal) =>
                 client.session.delete(params, { signal }),
               );
@@ -4320,7 +4321,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                   return messages;
                 });
                 return Effect.gen(function* () {
-                  let messages = yield* readAbandoned;
+                  const messages = yield* readAbandoned;
                   if (!messages) return;
                   // Cancelling the HTTP request leaves the native summary running. Stop only
                   // our unfinished compaction, then validate the final messages again.
@@ -4329,25 +4330,17 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                     messages.length > prefix.length &&
                     (!summary || !openCodeMessageComplete(summary))
                   ) {
-                    const params = { sessionID: copy.nativeThreadId };
-                    const abortAndRead = sdkCall("session.abort", params, (signal) =>
-                      client.session.abort(params, { signal }),
-                    ).pipe(Effect.andThen(readAbandoned));
-                    // If abort fails or times out, close can retry only this exact fork.
                     copies.set(copy, {
                       state: "abort",
                       snapshot: yield* openCodeSnapshot(messages.slice(0, prefix.length + 1)),
                       summaryId: summary?.info.id,
-                      stop: abortAndRead,
                     });
-                    messages = yield* abortAndRead;
-                    copies.delete(copy);
-                    if (!messages) return;
+                  } else {
+                    copies.set(copy, {
+                      state: "discard",
+                      snapshot: yield* openCodeSnapshot(messages),
+                    });
                   }
-                  copies.set(copy, {
-                    state: "discard",
-                    snapshot: yield* openCodeSnapshot(messages),
-                  });
                   yield* discardPreparedCompaction(copy);
                 }).pipe(
                   Effect.interruptible,
