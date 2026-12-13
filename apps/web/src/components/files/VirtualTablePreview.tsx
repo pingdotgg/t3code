@@ -62,7 +62,8 @@ export default function VirtualTablePreview(props: {
   const columnWidth = props.source
     ? 0
     : Math.max(128, Math.min(320, (width - 56) / Math.min(props.columns, 6)));
-  const rowHeader = 56;
+  // Widen the line number gutter past five digits so numbers from 100,000 up stay inside it.
+  const rowHeader = Math.max(56, 16 + 8 * String(props.count).length);
   const sizes = Array.from(
     { length: props.columns },
     (_, column) => measured?.[column] ?? columnWidth,
@@ -169,7 +170,10 @@ export default function VirtualTablePreview(props: {
               role="row"
               className="relative z-10 flex min-h-[29px] shrink-0 border-b border-border bg-muted/60 font-medium backdrop-blur"
             >
-              <div className="sticky left-0 z-10 w-14 shrink-0 border-r border-border bg-background" />
+              <div
+                className="sticky left-0 z-10 shrink-0 border-r border-border bg-background"
+                style={{ width: rowHeader }}
+              />
               <div style={{ width: offset(firstColumn), flexShrink: 0 }} />
               {columns.map((column) => (
                 <SharedTooltipTrigger
