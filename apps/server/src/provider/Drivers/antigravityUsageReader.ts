@@ -519,8 +519,9 @@ export const makeAntigravityUsageCache = (): AntigravityUsageCache => ({
   dirty: false,
 });
 
-export const ANTIGRAVITY_CACHE_FILE_NAME = "usage-antigravity-cache-v1.json";
-const ANTIGRAVITY_CACHE_VERSION = 1 as const;
+export const ANTIGRAVITY_CACHE_FILE_NAME = "usage-antigravity-cache-v2.json";
+export const LEGACY_ANTIGRAVITY_CACHE_FILE_NAME = "usage-antigravity-cache-v1.json";
+const ANTIGRAVITY_CACHE_VERSION = 2 as const;
 
 type SerializedCandidate = readonly [
   timestampMs: number,
@@ -545,7 +546,10 @@ interface SerializedDatabaseEntry {
   readonly c?: readonly SerializedCandidate[];
 }
 
-export function encodeAntigravityUsageCache(cache: AntigravityUsageCache): string {
+export function encodeAntigravityUsageCache(
+  cache: Pick<AntigravityUsageCache, "databases">,
+  extra: object = {},
+): string {
   const strings: string[] = [];
   const indexes = new Map<string, number>();
   const intern = (value: string) => {
@@ -587,11 +591,28 @@ export function encodeAntigravityUsageCache(cache: AntigravityUsageCache): strin
       ]),
     };
   }
-  return JSON.stringify({ version: ANTIGRAVITY_CACHE_VERSION, strings, databases });
+  return JSON.stringify({ ...extra, version: ANTIGRAVITY_CACHE_VERSION, strings, databases });
 }
 
 const isFiniteNumber = (value: unknown): value is number =>
   typeof value === "number" && Number.isFinite(value);
+
+export function isValidAntigravityUsageCacheDocument(document: unknown): boolean {
+  if (typeof document !== "object" || document === null || Array.isArray(document)) return false;
+  const root = document as {
+    readonly version?: unknown;
+    readonly strings?: unknown;
+    readonly databases?: unknown;
+  };
+  return (
+    root.version === ANTIGRAVITY_CACHE_VERSION &&
+    Array.isArray(root.strings) &&
+    root.strings.every((value): value is string => typeof value === "string") &&
+    typeof root.databases === "object" &&
+    root.databases !== null &&
+    !Array.isArray(root.databases)
+  );
+}
 
 export function decodeAntigravityUsageCache(document: unknown): Map<string, CachedDatabase> {
   const databases = new Map<string, CachedDatabase>();
@@ -603,7 +624,7 @@ export function decodeAntigravityUsageCache(document: unknown): Map<string, Cach
   };
   const strings = root.strings;
   if (
-    root.version !== ANTIGRAVITY_CACHE_VERSION ||
+    (root.version !== ANTIGRAVITY_CACHE_VERSION && root.version !== 1) ||
     !Array.isArray(strings) ||
     !strings.every((value): value is string => typeof value === "string") ||
     typeof root.databases !== "object" ||

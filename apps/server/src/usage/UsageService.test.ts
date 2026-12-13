@@ -2194,6 +2194,106 @@ describe("UsageService", () => {
       }),
   );
 
+  it.effect("keeps unchanged usage history on disk through appends and restarts", () =>
+    Effect.gen(function* () {
+      const { transcript, settings, home } = yield* setup;
+      const history = NodePath.join(NodePath.dirname(transcript), "history.jsonl");
+      const count = 8192;
+      yield* Effect.promise(async () => {
+        await NodeFSP.writeFile(
+          history,
+          Array.from({ length: count }, (_, index) => claudeLine(index, 1)).join(""),
+        );
+        await NodeFSP.writeFile(transcript, claudeLine(count, 3));
+      });
+      yield* Effect.gen(function* () {
+        const { stateDir } = yield* ServerConfig.ServerConfig;
+        const savedFiles = () =>
+          Effect.promise(() => NodeFSP.readdir(stateDir)).pipe(
+            Effect.map((names) => names.filter((name) => name.startsWith(SCAN_CACHE_FILE_NAME))),
+            Effect.flatMap((names) =>
+              Effect.forEach(
+                names,
+                (name) => Effect.promise(() => NodeFSP.stat(NodePath.join(stateDir, name))),
+                { concurrency: 4 },
+              ),
+            ),
+          );
+        const first = yield* UsageService.make;
+        assert.strictEqual(totalOutputTokens(yield* first.readSummary(WINDOW)), count + 3);
+        yield* first.awaitPersisted;
+        const before = yield* savedFiles();
+        yield* Effect.promise(async () => {
+          await NodeFSP.rm(history);
+          await NodeFSP.appendFile(transcript, claudeLine(count + 1, 7));
+        });
+        const second = yield* UsageService.make;
+        assert.strictEqual(totalOutputTokens(yield* second.readSummary(WINDOW)), count + 10);
+        yield* second.awaitPersisted;
+        const after = yield* savedFiles();
+        const replaced = after.filter(
+          (file) => !before.some((previous) => previous.ino === file.ino),
+        );
+        assert.isBelow(
+          replaced.reduce((total, file) => total + file.size, 0),
+          64 * 1024,
+        );
+        yield* Effect.promise(() => NodeFSP.rm(transcript));
+        const third = yield* UsageService.make;
+        assert.strictEqual(totalOutputTokens(yield* third.readSummary(WINDOW)), count + 10);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(layerService({ prefix: "usage-archive", home, settings })),
+      );
+    }),
+  );
+
+  it.effect("keeps a v18 cache that another process migrates while this one loads", () =>
+    Effect.gen(function* () {
+      const { transcript, settings, home } = yield* setup;
+      yield* Effect.promise(() => NodeFSP.writeFile(transcript, claudeLine(1, 100)));
+      yield* Effect.gen(function* () {
+        const { stateDir } = yield* ServerConfig.ServerConfig;
+        const seed = yield* UsageService.make;
+        assert.strictEqual(totalOutputTokens(yield* seed.readSummary(WINDOW)), 100);
+        yield* seed.awaitPersisted;
+
+        // Turn the saved cache into a v18 one and delete its transcript.
+        const currentPath = NodePath.join(stateDir, SCAN_CACHE_FILE_NAME);
+        const legacyPath = NodePath.join(stateDir, "usage-scan-cache-v18.json");
+        const migrated = yield* Effect.promise(() => NodeFSP.readFile(currentPath, "utf8"));
+        yield* Effect.promise(async () => {
+          const legacy = decodeUnknownJsonString(migrated) as Record<string, unknown>;
+          await NodeFSP.writeFile(legacyPath, encodeUnknownJsonString({ ...legacy, version: 18 }));
+          await NodeFSP.rm(currentPath);
+          await NodeFSP.rm(transcript);
+        });
+
+        // Another process finishes the migration and removes v18 just before this one opens it.
+        const realFs = yield* FileSystem.FileSystem;
+        const racingFs: FileSystem.FileSystem = {
+          ...realFs,
+          readFileString: (target, encoding) =>
+            target === legacyPath
+              ? realFs
+                  .writeFileString(currentPath, migrated)
+                  .pipe(
+                    Effect.andThen(realFs.remove(legacyPath)),
+                    Effect.andThen(realFs.readFileString(target, encoding)),
+                  )
+              : realFs.readFileString(target, encoding),
+        };
+        const service = yield* UsageService.make.pipe(
+          Effect.provideService(FileSystem.FileSystem, racingFs),
+        );
+        assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 100);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(layerService({ prefix: "usage-migration-race", home, settings })),
+      );
+    }),
+  );
+
   it.effect.each([4, 14])(
     "upgrades a v%s cache: reparses live Codex usage, keeps deleted rollouts, removes the old file",
     (version) =>
@@ -2296,7 +2396,7 @@ describe("UsageService", () => {
             60 + 20 * (version === 4 ? 1 : 2),
           );
           yield* upgraded.awaitPersisted;
-          assert.strictEqual(SCAN_CACHE_FILE_NAME, "usage-scan-cache-v18.json");
+          assert.strictEqual(SCAN_CACHE_FILE_NAME, "usage-scan-cache-v19.json");
           assert.deepStrictEqual(
             (yield* Effect.promise(() => NodeFSP.readdir(stateDir)))
               .filter((name) => name.startsWith("usage-scan-cache"))

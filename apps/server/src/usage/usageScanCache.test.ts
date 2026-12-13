@@ -345,6 +345,10 @@ describe("scan cache round trip", () => {
     const document = parse(write(cache, { sources }));
     expect(decodeScanCache(document, TEST_FORMAT_MAP)).toEqual(cache);
     expect(document.sources).toEqual(sources);
+
+    // A one-file delta written after the whole cache carries only its own strings.
+    const delta = parse(write(new Map([["/b.jsonl", cache.get("/b.jsonl")!]]), {}));
+    expect(delta.sessions).toEqual(["session-c"]);
   });
 
   it("treats a corrupt or foreign document as an empty cache", () => {

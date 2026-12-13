@@ -64,6 +64,7 @@ import {
   type RateTable,
 } from "./usagePricing.ts";
 import { piLaunchSessionDir } from "@t3tools/provider-pi/server/usage";
+import { makeUsageCacheStore } from "./usageCacheStore.ts";
 import {
   DESKTOP_HOST_SCOPE_ENV,
   hashCacheDiscriminator,
@@ -75,6 +76,7 @@ import {
 import {
   decodeScanCache,
   dedupeWithinFile,
+  isValidScanCacheDocument,
   LEGACY_SCAN_CACHE_FILE_NAMES,
   makeScanCacheWriter,
   SCAN_CACHE_FILE_NAME,
@@ -848,6 +850,14 @@ export const make = Effect.gen(function* () {
   });
 
   let scanCacheLoaded = false;
+  const scanStore = makeUsageCacheStore<CachedFile>({
+    filePath: scanCachePath,
+    collection: "files",
+    rows: (entry) => entry.records.length + entry.tailRecords.length,
+    encode: makeScanCacheWriter(),
+    decode: (document) => decodeScanCache(document, transcriptFormats),
+    validateDocument: isValidScanCacheDocument,
+  });
   // Share first loads so concurrent readers cannot scan against a still-empty cache.
   const ensureScanCacheLoaded = yield* Effect.cached(
     Effect.gen(function* () {
@@ -856,30 +866,38 @@ export const make = Effect.gen(function* () {
           Effect.flatMap((raw) => decodeScanCacheFile(raw)),
           Effect.catchCause(() => Effect.succeed(null)),
         );
-      let document = yield* readDocument(scanCachePath);
-      const current = document !== null;
+      const readSaved = scanStore.read.pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.map((snapshot) => (snapshot.valid ? snapshot : null)),
+        Effect.catchCause(() => Effect.succeed(null)),
+      );
+      let saved = yield* readSaved;
+      let document: unknown = saved?.document ?? null;
       for (const fileName of LEGACY_SCAN_CACHE_FILE_NAMES) {
         if (document !== null) break;
         document = yield* readDocument(path.join(config.stateDir, fileName));
         cacheDirty = document !== null;
       }
       if (document === null) {
+        // Another process may have migrated and removed the legacy file since our first read.
+        saved = yield* readSaved;
+        document = saved?.document ?? null;
+      }
+      if (document === null) {
         scanCacheLoaded = true;
         return;
       }
-      const decoded = decodeScanCache(document, transcriptFormats);
+      const decoded = saved?.entries ?? decodeScanCache(document, transcriptFormats);
       for (const [path, entry] of decoded) setFileCache(path, entry);
-      if (current && !cacheDirty) persistedFileCacheVersion = fileCacheVersion;
+      const complete = saved?.complete === true;
+      if (complete && !cacheDirty) persistedFileCacheVersion = fileCacheVersion;
       scanCacheLoaded = true;
-      const saved = (document as { readonly files?: unknown }).files;
-      const complete =
-        typeof saved === "object" && saved !== null && Object.keys(saved).length === decoded.size;
       const sources = decodeCachedSources(document);
       if (Option.isSome(sources)) {
         for (const [key, source] of Object.entries(sources.value.sources))
           sourceCache.set(key, source);
         // Coverage describes the saved files, so it needs every one, in this version's format.
-        if (current && complete && fileCache.size > 0) {
+        if (complete && fileCache.size > 0) {
           for (const [key, since] of Object.entries(sources.value.coveredSince ?? {}))
             coveredSince.set(key, since);
         }
@@ -1048,7 +1066,6 @@ export const make = Effect.gen(function* () {
     }).pipe(Effect.ignoreCause),
   );
 
-  const writeScanCache = makeScanCacheWriter();
   // Serialize writes so concurrently finished window scans cannot overwrite newer snapshots.
   const persistLock = yield* Semaphore.make(1);
 
@@ -1083,31 +1100,32 @@ export const make = Effect.gen(function* () {
     if (cacheDirty) {
       cacheDirty = false;
       const snapshotFileCacheVersion = fileCacheVersion;
-      yield* Effect.sync(() =>
-        writeScanCache(fileCache, {
+      yield* scanStore
+        .write(new Map(fileCache), {
           sources: Object.fromEntries(sourceCache),
           coveredSince: Object.fromEntries(coveredSince),
-        }),
-      ).pipe(
-        Effect.flatMap((contents) => writeCacheFile(scanCachePath, contents)),
-        Effect.tap(() =>
-          Effect.sync(() => {
-            persistedFileCacheVersion = snapshotFileCacheVersion;
-          }),
-        ),
-        Effect.andThen(
-          Effect.suspend(() => {
-            if (supersededFilesRemoved) return Effect.void;
-            supersededFilesRemoved = true;
-            return removeSupersededCacheFiles;
-          }),
-        ),
-        Effect.catchCause(() =>
-          Effect.sync(() => {
-            cacheDirty = true;
-          }),
-        ),
-      );
+        })
+        .pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+          Effect.tap(() =>
+            Effect.sync(() => {
+              persistedFileCacheVersion = snapshotFileCacheVersion;
+            }),
+          ),
+          Effect.andThen(
+            Effect.suspend(() => {
+              if (supersededFilesRemoved) return Effect.void;
+              supersededFilesRemoved = true;
+              return removeSupersededCacheFiles;
+            }),
+          ),
+          Effect.catchCause(() =>
+            Effect.sync(() => {
+              cacheDirty = true;
+            }),
+          ),
+        );
     }
     if (
       summaryCacheDirty &&
