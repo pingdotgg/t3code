@@ -9,12 +9,15 @@ fork-only: never include it in a pull request to another repository.
 
 | Thing                                 | State                                                     |
 | ------------------------------------- | --------------------------------------------------------- |
-| `feat/github-copilot-provider-stable` | Local rebuild on `v0.1.16` at `64fe9a63cd`, pending push. |
+| `feat/github-copilot-provider-stable` | On `v0.1.16` (`64fe9a63cd`), rebuilt on 2026-12-14.       |
 | sensslen's branch                     | `e821629d5d`, carried squashed as the provider commit.    |
 | `@microsoft/copilot-sdk`              | Pinned 2.0.12, built for Copilot 1.0.125. Protocol 4.     |
 | Copilot engine                        | The installed CLI. Nothing is shipped in the app anymore. |
 
 Refresh these with `node scripts/fork-check.ts status`.
+
+The rebuild of 2026-12-14 replaced branch head `c79ba6c5e3`. Only the free checks ran on it, by the
+owner's choice: `live`, `skill`, `request` and `app` are owed on the owner's machine.
 
 Stable is the only working branch. The owner had the nightly branch (`5b1a02d133`),
 `copilot/cli-compat-update` (`ef104c4510`) and a leftover cloud branch (`48c60e039b`) deleted on
