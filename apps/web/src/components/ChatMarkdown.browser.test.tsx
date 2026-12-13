@@ -785,29 +785,21 @@ describe("ChatMarkdown workspace file opens", () => {
 });
 
 describe("ChatMarkdown model mentions", () => {
-  it("renders a model mention in a table cell as a chip, as in a paragraph", async () => {
+  it("renders model chips in prose, with CJK punctuation, and in table cells", async () => {
     setup();
     await using screen = await renderText(
-      "Use model:codex/gpt-6.1 here.\n\n| Delegate | Score |\n| --- | --- |\n| model:codex/gpt-6.1 | 9.5/10 |",
+      "Use model:codex/gpt-6.1 here.\n\n请用（model:codex/gpt-6.1）和 model:codex/：preview\n\n" +
+        "| Delegate | Score |\n| --- | --- |\n| model:codex/gpt-6.1 | 9.5/10 |",
       { environmentId: EnvironmentId.make("models") },
     );
 
-    const paragraph = screen.container.querySelector("p")!;
+    const [paragraph, cjk] = screen.container.querySelectorAll("p");
     const cell = screen.container.querySelector("td")!;
-    expect(buttonsLabelled(paragraph, "Model GPT-6.1. Show details")).toHaveLength(1);
+    expect(buttonsLabelled(paragraph!, "Model GPT-6.1. Show details")).toHaveLength(1);
+    expect(buttonsLabelled(cjk!, "Model GPT-6.1. Show details")).toHaveLength(1);
+    expect(buttonsLabelled(cjk!, "Model Colon Preview. Show details")).toHaveLength(1);
     expect(buttonsLabelled(cell, "Model GPT-6.1. Show details")).toHaveLength(1);
     expect(cell.textContent).not.toContain("model:codex/gpt-6.1");
-  });
-
-  it("renders CJK-bounded and punctuation-prefixed custom model mentions as chips", async () => {
-    setup();
-    await using screen = await renderText("请用（model:codex/gpt-6.1）和 model:codex/：preview ", {
-      environmentId: EnvironmentId.make("models"),
-    });
-
-    const paragraph = screen.container.querySelector("p")!;
-    expect(buttonsLabelled(paragraph, "Model GPT-6.1. Show details")).toHaveLength(1);
-    expect(buttonsLabelled(paragraph, "Model Colon Preview. Show details")).toHaveLength(1);
   });
 });
 

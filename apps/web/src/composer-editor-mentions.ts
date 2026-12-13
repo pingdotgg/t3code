@@ -144,7 +144,7 @@ export function collectComposerPromptInlineTokens(
 /** Confirmed token ranges for `restoreTrailingTokenSpace`. */
 export function collectComposerPromptTrailingRestoreTokens(
   text: string,
-  options?: CollectComposerModelMentionsOptions,
+  options?: CollectComposerModelMentionsOptions & { readonly originalPrompt?: string },
 ): ReadonlyArray<{ readonly start: number; readonly end: number }> {
   const inlineTokens = collectComposerInlineTokens(text, { findMath: markdownMathRanges });
   const citations = collectAssistantCitations(text);
@@ -156,7 +156,11 @@ export function collectComposerPromptTrailingRestoreTokens(
     ...references,
   ];
   const models = collectComposerModelMentionsForTrailingRestore(text, options).filter(
-    (mention) => !taken.some((range) => mention.start < range.end && mention.end > range.start),
+    // The space probed by restoreTrailingTokenSpace must not confirm an unfinished stashed model.
+    (mention) =>
+      (options?.originalPrompt === undefined ||
+        isComposerModelMentionConfirmed(options.originalPrompt, mention)) &&
+      !taken.some((range) => mention.start < range.end && mention.end > range.start),
   );
   return [...inlineTokens, ...models, ...citations, ...references];
 }

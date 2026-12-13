@@ -93,6 +93,7 @@ const MODEL_MENTION_OPENER = new RegExp(
   `(?<=^|[${START_BOUNDARY_CHARS}])model:([a-zA-Z][a-zA-Z0-9_-]*)\\/`,
   "gu",
 );
+const MODEL_MENTION_AT = new RegExp(MODEL_MENTION_OPENER, "uy");
 const ASCII_SLUG_STOP_CHAR = /^[\s,"']/u;
 const SLUG_STOP_CHAR = new RegExp(`^[\\s,"'${SLUG_STOP_QUOTES}${SCRIPT_CLAUSE_PUNCTUATION}]`, "u");
 const CHIP_CONFIRM_CHAR = new RegExp(
@@ -105,8 +106,8 @@ const PROSE_TRAILING_PUNCTUATION = `${TRAILING_SENTENCE_PUNCTUATION}’`;
 // LRM and RLM can open a paragraph whose first word runs against the text direction.
 const LINK_START_BOUNDARY_CHARS = `${START_BOUNDARY_CHARS}\\u200E\\u200F`;
 const LINK_STOP_CHARS = `\\s,"'${SLUG_STOP_QUOTES}${SCRIPT_CLAUSE_PUNCTUATION}${NON_ASCII_CLOSING_BRACKETS}`;
-// Caps intermediate prefixes tried per mention; the full ASCII token is always tried, as on main.
-const MAX_KNOWN_MODEL_CANDIDATES = 16;
+// Allow one boundary per character of a 256-character custom model ID. Always try the full token too.
+const MAX_MODEL_PREFIXES = 256;
 
 export interface CollectComposerModelMentionsOptions {
   /**
@@ -154,14 +155,22 @@ function scanModelSlug(
   openingChar: string,
   expandForCatalog: boolean,
 ): ScannedModelSlug {
-  let proseStop: number | undefined;
+  let proseEnd: number | undefined;
   const proseOpen: string[] = [];
   const asciiOpen: string[] = [];
-  const candidates: number[] = [];
-  const addCandidate = (index: number) => {
-    if (index > slugStart && candidates.length < MAX_KNOWN_MODEL_CANDIDATES) {
-      candidates.push(index);
+
+  // Stops arrive in order. Never rescan a run of quotes already covered by the previous stop.
+  const ends: number[] = [];
+  const addTrimmedEnds = (stop: number, fallback: number) => {
+    const previous = ends.at(-1) ?? fallback;
+    const end = trimTrailingChars(text, previous, stop, ASCII_SENTENCE_PUNCTUATION);
+    const bare = trimTrailingChars(text, previous, end, PROSE_TRAILING_PUNCTUATION);
+    if (bare > previous) ends.push(bare);
+    // An ID may itself end in `…` or `’` before the surrounding prose punctuation.
+    for (let i = bare + 1; i < end && ends.length < MAX_MODEL_PREFIXES; i++) {
+      ends.push(i);
     }
+    if (end > bare) ends.push(end);
   };
 
   let rawEnd = text.length;
@@ -194,62 +203,27 @@ function scanModelSlug(
     }
 
     if (isStop || isUnmatchedCloser) {
-      if (proseStop === undefined) {
-        proseStop = index;
-        if (!expandForCatalog) {
-          rawEnd = index;
-          break;
-        }
+      if (!expandForCatalog) {
+        rawEnd = index;
+        break;
       }
-      addCandidate(index);
+      proseEnd ??= trimTrailingChars(text, slugStart, index, PROSE_TRAILING_PUNCTUATION);
+      if (ends.length < MAX_MODEL_PREFIXES) addTrimmedEnds(index, proseEnd);
     }
 
-    // Stopping at the next mention keeps spaceless prose with many mentions linear.
-    if (
-      proseStop !== undefined &&
-      index > proseStop &&
-      text.startsWith("model:", index) &&
-      isComposerModelMentionStartBoundary(text[index - 1] ?? "")
-    ) {
-      rawEnd = index;
-      break;
+    // Stop at the next mention to keep spaceless prose linear, but allow IDs like team：model:v1.
+    if (proseEnd !== undefined && text.startsWith("model:", index)) {
+      MODEL_MENTION_AT.lastIndex = index;
+      if (MODEL_MENTION_AT.test(text)) {
+        rawEnd = index;
+        break;
+      }
     }
   }
 
-  const proseEnd = trimTrailingChars(
-    text,
-    slugStart,
-    proseStop ?? rawEnd,
-    PROSE_TRAILING_PUNCTUATION,
-  );
-
-  if (!expandForCatalog) {
-    return { proseEnd, extendedEnds: [] };
-  }
-
-  const ends = new Set<number>();
-  const addTrimmedEnds = (stop: number) => {
-    const trimmedAscii = trimTrailingChars(text, slugStart, stop, ASCII_SENTENCE_PUNCTUATION);
-    if (trimmedAscii > proseEnd) ends.add(trimmedAscii);
-    // Step through trailing `…` / `’` runs so an ID ending in `…` or `’` still matches before prose punctuation.
-    let cursor = trimmedAscii;
-    let steps = 0;
-    while (
-      cursor > proseEnd &&
-      steps < MAX_KNOWN_MODEL_CANDIDATES &&
-      PROSE_TRAILING_PUNCTUATION.includes(text[cursor - 1]!)
-    ) {
-      cursor -= 1;
-      steps += 1;
-      if (cursor > proseEnd) ends.add(cursor);
-    }
-    const trimmedProse = trimTrailingChars(text, slugStart, stop, PROSE_TRAILING_PUNCTUATION);
-    if (trimmedProse > proseEnd) ends.add(trimmedProse);
-  };
-  addTrimmedEnds(rawEnd);
-  for (const stop of candidates) addTrimmedEnds(stop);
-
-  return { proseEnd, extendedEnds: [...ends].sort((left, right) => right - left) };
+  proseEnd ??= trimTrailingChars(text, slugStart, rawEnd, PROSE_TRAILING_PUNCTUATION);
+  if (expandForCatalog) addTrimmedEnds(rawEnd, proseEnd);
+  return { proseEnd, extendedEnds: ends.reverse() };
 }
 
 /** Finds the `model:<instance>/<model>` references that `formatComposerModelMention` writes. */

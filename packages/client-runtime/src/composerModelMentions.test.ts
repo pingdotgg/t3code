@@ -182,8 +182,12 @@ describe("collectComposerModelMentions", () => {
       "model:codex/team：preview…",
     );
 
-    for (const slug of ["team：" + "preview".repeat(40), "a：".repeat(20) + "b"]) {
-      const text = `model:codex/${slug} `;
+    for (const [slug, suffix] of [
+      ["team：" + "preview".repeat(40), " "],
+      ["a：".repeat(20) + "b", "：解释"],
+      ["team：model:v1", " "],
+    ] as const) {
+      const text = `model:codex/${slug}${suffix}`;
       expect(
         collectComposerModelMentions(text, {
           isKnownModel: (instanceId, model) => instanceId === "codex" && model === slug,

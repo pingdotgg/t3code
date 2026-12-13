@@ -635,13 +635,12 @@ export function useComposerStash(input: {
     }
     const replyTo = getComposerDraft(composerDraftTarget)?.replyTo;
     // Leading whitespace can be code indentation, so only trailing whitespace is dropped.
-    const trimmedPrompt = promptRef.current.trimEnd();
-    // A trailing chip only parses with whitespace after it, so keep one space to restore it.
+    const originalPrompt = promptRef.current;
     const isKnownModel = knownModelMentionMatcher(
       appAtomRegistry.get(modelMentionKeysAtom(environmentId)),
     );
-    const prompt = restoreTrailingTokenSpace(trimmedPrompt, (value) =>
-      collectComposerPromptTrailingRestoreTokens(value, { isKnownModel }),
+    const prompt = restoreTrailingTokenSpace(originalPrompt.trimEnd(), (value) =>
+      collectComposerPromptTrailingRestoreTokens(value, { isKnownModel, originalPrompt }),
     );
     const attachmentDraft = readAttachmentDraft();
     const images = [...attachmentDraft.images];
