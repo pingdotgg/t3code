@@ -1,4 +1,5 @@
 import type { ProviderOptionSelection } from "@t3tools/contracts";
+import { isPersistentEffort } from "@t3tools/shared/model";
 import { appAtomRegistry } from "./atom-registry";
 import {
   modelOptionMemoryAtom,
@@ -69,6 +70,7 @@ export function withRememberedModelOptions<
   const remembered = rememberedModelOptions(selection.instanceId, selection.model);
   if (
     remembered === undefined ||
+    remembered.some(isPersistentEffort) ||
     JSON.stringify(remembered) === JSON.stringify(selection.options ?? [])
   ) {
     return selection;

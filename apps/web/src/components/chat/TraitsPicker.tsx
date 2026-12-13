@@ -20,6 +20,7 @@ import {
   getProviderOptionCurrentLabel,
   getProviderOptionDescriptors,
   isClaudeUltrathinkPrompt,
+  isPersistentEffort,
   resolveSelectableModel,
 } from "@t3tools/shared/model";
 import { msg, T, useMessages, type Msg } from "gt-react";
@@ -341,9 +342,7 @@ export function useTraitsSelection({
     setProviderModelOptions(threadTarget, provider, nextOptions, {
       ...(instanceId ? { instanceId } : {}),
       model,
-      persistSticky:
-        provider !== "codex" ||
-        !nextOptions?.some(({ id, value }) => id === "reasoningEffort" && value === "persistent"),
+      persistSticky: !nextOptions?.some(isPersistentEffort),
     });
     persistence.onDraftModelOptionsChange?.();
   };
