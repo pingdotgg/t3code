@@ -167,6 +167,7 @@ describe("AcpMcpStdioBridge", () => {
     expect(errors).toHaveBeenCalledExactlyOnceWith(
       expect.stringContaining("Tool 'memory_retain' not found"),
     );
+    expect(errors.mock.calls[0]?.[0]).toContain("tools of other MCP servers are not served here");
   });
 
   it.effect("forwards requests and replays the session id and protocol version", () =>
