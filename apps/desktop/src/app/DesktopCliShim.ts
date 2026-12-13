@@ -93,7 +93,11 @@ export const renderCliShim = (input: {
     // A killed launcher can leave an extraction behind, so use the install's own scratch
     // directory even when the caller's temporary directory is on a RAM-backed filesystem.
     'scratch="$home/scratch/tmp"',
-    '(umask 077; mkdir -p "$scratch") || exit 1',
+    // A caller such as sudo must not leave scratch directories owned by a different user.
+    'owner=$(stat -Lc %u -- "$0" 2>/dev/null || stat -Lf %u "$0" 2>/dev/null)',
+    'if [ "$(id -u)" != "$owner" ]; then scratch=/var/tmp; fi',
+    '(umask 077; mkdir -p -- "$scratch") || exit 1',
+    'scratch=$(CDPATH= cd -- "$scratch" && pwd -P) || exit 1',
     'work=$(mktemp -d "$scratch/t3-cli-appimage.XXXXXXXXXX") || exit 1',
     // Its own session keeps a group signal (Ctrl-C, SSH hangup) from unmounting it under the
     // running server, and ignoring TERM survives a stop sent to every process (systemd's default).
@@ -131,8 +135,9 @@ export const renderCliShim = (input: {
     "  sleep 0.05",
     "done",
     // Hold the directory lock without replacing a descriptor inherited by the CLI.
+    "lockWork=",
     "runFromWork() {",
-    '  if [ -z "$mounter" ] && command -v flock >/dev/null 2>&1; then',
+    '  if [ -n "$lockWork" ]; then',
     '    exec flock -n -F "$work" "$@"',
     "  fi",
     '  exec "$@"',
@@ -141,6 +146,8 @@ export const renderCliShim = (input: {
     'if [ -z "$mount" ]; then',
     '  wait "$mounter" 2>/dev/null',
     "  mounter=",
+    // Probe the optional lock before launching anything that could have side effects.
+    '  if flock -n -F "$work" true 2>/dev/null; then lockWork=1; fi',
     '  (cd "$work" && runFromWork "$app" --appimage-extract >/dev/null) || { echo "Could not open $app." >&2; exit 1; }',
     '  mount="$work/squashfs-root"',
     "fi",

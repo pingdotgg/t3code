@@ -26,9 +26,9 @@ const writeExecutable = (path: string, content: string) => {
   NodeFS.writeFileSync(path, content, { mode: 0o755 });
 };
 
-const writeShim = (root: string, target: CliShimTarget) => {
+const writeShim = (root: string, target: CliShimTarget, t3Home = `${root}/home`) => {
   const shim = NodePath.join(root, "bin", "t3");
-  writeExecutable(shim, renderCliShim({ target, shimPath: shim, t3Home: `${root}/home` }));
+  writeExecutable(shim, renderCliShim({ target, shimPath: shim, t3Home }));
   return shim;
 };
 
@@ -89,19 +89,56 @@ describe("renderCliShim", () => {
     expect(closedStdin.status).toBe(3);
   });
 
-  it("keeps fallback extraction under the install's scratch directory", () => {
-    const { root, shim } = fakeAppImage(false);
-    const callerTemp = NodePath.join(root, "caller-tmp");
-    const scratch = NodePath.join(root, "home", "scratch", "tmp");
-    NodeFS.mkdirSync(callerTemp);
+  it.each(["absolute", "relative"])(
+    "keeps fallback extraction in scratch with a %s path",
+    (kind) => {
+      const { root, appImage } = fakeAppImage(false);
+      const home = NodePath.join(root, "home");
+      const shim = writeShim(
+        root,
+        { kind: "appimage", appImage, executableName: "t3code" },
+        kind === "relative" ? "home" : home,
+      );
+      const callerTemp = NodePath.join(root, "caller-tmp");
+      const scratch = NodePath.join(home, "scratch", "tmp");
+      NodeFS.mkdirSync(callerTemp);
 
-    const result = run(shim, ["--version"], { TMPDIR: callerTemp });
+      const result = NodeChildProcess.spawnSync(shim, ["--version"], {
+        cwd: root,
+        encoding: "utf8",
+        env: { PATH: process.env.PATH, TMPDIR: callerTemp },
+      });
+
+      expect(result.status).toBe(3);
+      expect(result.stdout).toContain(NodeFS.realpathSync(scratch) + NodePath.sep);
+      expect(result.stdout).toContain("squashfs-root/resources/app.asar/apps/server/dist/bin.mjs");
+      expect(NodeFS.readdirSync(callerTemp)).toEqual([]);
+      expect(NodeFS.readdirSync(scratch)).toEqual([]);
+    },
+  );
+
+  it("runs fallback extraction when the scratch directory cannot be locked", () => {
+    const { root, shim } = fakeAppImage(false);
+    const tools = NodePath.join(root, "tools");
+    writeExecutable(NodePath.join(tools, "flock"), "#!/bin/sh\nexit 1\n");
+
+    const result = run(shim, ["--version"], { PATH: `${tools}:${process.env.PATH ?? ""}` });
 
     expect(result.status).toBe(3);
-    expect(result.stdout).toContain(scratch + NodePath.sep);
     expect(result.stdout).toContain("squashfs-root/resources/app.asar/apps/server/dist/bin.mjs");
-    expect(NodeFS.readdirSync(callerTemp)).toEqual([]);
-    expect(NodeFS.readdirSync(scratch)).toEqual([]);
+  });
+
+  it("keeps extraction out of the install's scratch when the caller does not own the shim", () => {
+    const { root, shim } = fakeAppImage(false);
+    const tools = NodePath.join(root, "tools");
+    const uid = process.getuid?.() === 0 ? 1000 : 0;
+    writeExecutable(NodePath.join(tools, "id"), `#!/bin/sh\necho ${uid}\n`);
+
+    const result = run(shim, ["--version"], { PATH: `${tools}:${process.env.PATH ?? ""}` });
+
+    expect(result.status).toBe(3);
+    expect(result.stdout).toContain(NodeFS.realpathSync("/var/tmp") + "/t3-cli-appimage.");
+    expect(NodeFS.existsSync(NodePath.join(root, "home", "scratch"))).toBe(false);
   });
 
   it("preserves an inherited bootstrap descriptor during fallback extraction", () => {
