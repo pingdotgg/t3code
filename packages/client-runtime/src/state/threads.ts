@@ -19,6 +19,7 @@ import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Scope from "effect/Scope";
 import * as Option from "effect/Option";
@@ -1070,12 +1071,14 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       workAnchorId !== undefined && workCursor(latest) !== null
         ? { _tag: "error", message: WORK_HISTORY_CHANGED_ERROR }
         : { _tag: "noop" };
-    if (workAnchorId === undefined)
-      yield* patchHistoryMeta((history) =>
-        holdsPosition(history, requestCursor)
-          ? { ...history, loading: true, error: null }
-          : history,
-      );
+    const markLoading =
+      workAnchorId === undefined
+        ? patchHistoryMeta((history) =>
+            holdsPosition(history, requestCursor)
+              ? { ...history, loading: true, error: null }
+              : history,
+          )
+        : Effect.void;
     const failLoad = (message: string) =>
       SubscriptionRef.modify(
         state,
@@ -1359,20 +1362,23 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         requestCursor = activeCursor = fetchCursor = page.nextCursor;
       }
     });
-    return yield* runLoad.pipe(
-      Effect.onInterrupt(() =>
-        SubscriptionRef.update(state, (latest) => ({
-          ...latest,
-          history:
-            workAnchorId !== undefined || snapshotGeneration !== startGeneration
-              ? latest.history
-              : requestCursor !== null
-                ? clearActiveHistoryLoading(requestCursor, latest.history)
-                : latest.history.historyCursor === null && latest.history.loading
-                  ? { ...latest.history, loading: false }
-                  : latest.history,
-        })),
-      ),
+    return yield* Effect.acquireUseRelease(
+      markLoading,
+      () => runLoad,
+      (_, exit) =>
+        Exit.hasInterrupts(exit)
+          ? SubscriptionRef.update(state, (latest) => ({
+              ...latest,
+              history:
+                workAnchorId !== undefined || snapshotGeneration !== startGeneration
+                  ? latest.history
+                  : requestCursor !== null
+                    ? clearActiveHistoryLoading(requestCursor, latest.history)
+                    : latest.history.historyCursor === null && latest.history.loading
+                      ? { ...latest.history, loading: false }
+                      : latest.history,
+            }))
+          : Effect.void,
     );
   });
 
@@ -1442,11 +1448,12 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   if (Option.isSome(historyController)) {
     const scope = yield* Scope.Scope;
     const registration = yield* historyController.value.register(environmentId, threadId, {
-      loadEarlier: (throughEntryId, workAnchorId, range) =>
-        loadEarlier(throughEntryId, workAnchorId, range).pipe(
-          Effect.forkIn(scope),
-          Effect.flatMap(Fiber.join),
-        ),
+      loadEarlier: (throughEntryId, workAnchorId, range) => {
+        const loading = Effect.forkIn(loadEarlier(throughEntryId, workAnchorId, range), scope);
+        return range?.throughStart
+          ? Effect.acquireUseRelease(loading, Fiber.join, Fiber.interrupt)
+          : Effect.flatMap(loading, Fiber.join);
+      },
       reconcilePendingWork: () =>
         reconcilePendingWork().pipe(
           Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
