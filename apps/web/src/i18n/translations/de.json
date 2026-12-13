@@ -6766,6 +6766,7 @@
   "518bcedca1107e81": "Projekt anheften",
   "48ac658eee08010e": "Projekteinstellungen",
   "7bb1f03cc97c271a": "Projekt konnte nicht hinzugefügt werden",
+  "49bebc42afdc9546": "Der Ordnername endet mit einem Leerzeichen oder einem anderen Leerraumzeichen. Projektpfade können diese Zeichen am Ende nicht beibehalten. Benenne den Ordner um und wähle ihn erneut aus.",
   "26e917e1e9996511": "Windows-Pfade werden nur unter Windows unterstützt.",
   "2f2d2f8df1924538": "Relative Pfade erfordern ein aktives Projekt.",
   "d147f1131d17866e": "Projekt konnte nicht aus dem Archiv geholt werden",
@@ -11173,6 +11174,16 @@
   "3a02a2fef4bc8115": "Aktivität",
   "2e3883e61e916493": "Bild",
   "ba2e438fdf4bed98": "Tool-Aufrufe",
+  "63765670d612e2c0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " aktiver Agent"],
+        "other": [["count"], " aktive Agenten"]
+      }
+    ]
+  ],
   "f4863adc6ba72b82": "Setup-Skript",
   "573cc24c455d486e": [
     "Die Einrichtung im Hintergrund läuft noch: ",
@@ -14664,17 +14675,8 @@
   "0bfeccb3889fefd7": "Kommentieren",
   "c92c71007261fb79": "Review abgeschickt",
   "1549a5d96bbb3b25": "Genehmigen",
-  "30f9faf608c0b074": [
-    [
-      "term",
-      "select",
-      {
-        "cr": "Änderungsanfrage genehmigt",
-        "mr": "Merge Request genehmigt",
-        "other": "Pull Request genehmigt"
-      }
-    ]
-  ],
+  "f398801cdffd7c63": "Von dir genehmigt",
+  "7a05b13179a956f4": "Ohne Schreibzugriff ist deine Genehmigung sichtbar, zählt aber nicht zu den erforderlichen Reviews.",
   "0521b5748d7f17ca": "Änderungen anfordern",
   "3b15f9504d621ef8": "Das Review konnte nicht abgeschickt werden",
   "796008d45d7ae861": "Der Host hat das Review abgelehnt. Dein Entwurf ist noch da, um es erneut zu versuchen.",
@@ -20710,8 +20712,21 @@
   "e63d54d19bfab6c5": [["server"], " entfernt"],
   "3945df5ce3096fc9": ["Abmelden von ", ["server"]],
   "ca1bdac0c5379462": [["server"], " erneut prüfen"],
-  "4f9386d0bebc066a": ["Mehr zu ", ["server"]],
   "68175de4e6df4d1d": [["server"], " entfernen?"],
+  "88159ef0732ea254": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " MCP-Server erfordert Aufmerksamkeit"],
+        "other": [["count"], " MCP-Server erfordern Aufmerksamkeit"]
+      }
+    ]
+  ],
+  "7acaee18e3a7470e": ["Anmeldung für ", ["provider"], " erforderlich"],
+  "30a9a76e5bc07697": ["Start in ", ["provider"], " fehlgeschlagen"],
+  "961326a902d7b9df": [["server"], " aus T3 Code entfernen"],
+  "84f36e855a325b37": "Agenten in T3 Code laden diesen Server nicht mehr. Die ursprüngliche Konfiguration bleibt erhalten. Unter „In deinen Agenten gefunden“ kannst du ihn wieder aktivieren.",
   "ed16b7112186fcee": "In deinen Agenten gefunden",
   "ac0e43322ffe0fa7": "Server anzeigen von",
   "79a8700babd53540": "Bereits in T3 Code.",
@@ -20746,7 +20761,7 @@
   "09699211838572a5": "Anmeldung erforderlich",
   "4cfc9c05b5b568d7": "Weitere Server",
   "ce3e67b64d87bb9c": "Wird abgemeldet …",
-  "b8754f7527d78d38": "Agenten erhalten ihn nicht mehr über T3 Code, und T3 Code meldet sich von ihm ab.",
+  "1982fcdabf3508e7": "T3 Code meldet dich ab, sofern keine andere Konfiguration diese Anmeldung verwendet.",
   "e1c877654d08f0ac": "Agenten erhalten ihn nicht mehr über T3 Code.",
   "871c4d2ef9412bb1": "Server aus den eigenen Konfigurationen deiner Agenten. Beim Hinzufügen wird ein Eintrag nach T3 Code kopiert, ohne ihre Dateien zu ändern.",
   "7d15dc75ec276b91": "Konfigurationen deiner Agenten werden gelesen …",
@@ -23380,6 +23395,10 @@
   "39b83a62239554fc": "Richtung der Nutzungslimit-Balken auf Standard zurücksetzen",
   "1d28859f957f9a4b": "Verbraucht",
   "4817dcff4ca87b3a": [["elapsed"], " % sollten jetzt verbraucht sein"],
+  "291741e84bb0c0fd": "Bildanhänge skalieren",
+  "0385e3e3daecde0e": "Angehängte Bilder an der längsten Seite auf höchstens 2000px skalieren. Deaktivieren, um die Originalgröße bis 10 MB beizubehalten; manche Anbieter lehnen sehr große Bilder in langen Threads ab. Auf diesem Gerät gespeichert.",
+  "1665f300c7036112": "Skalierung von Bildanhängen auf Standard zurücksetzen",
+  "299583213d216715": "skalieren verkleinern 2000px original volle auflösung foto screenshot upload eingabefeld",
   "ade31d8f3cd4a6ba": [
     [
       "term",
@@ -23499,5 +23518,6 @@
     ["status"],
     "). Versuch es erneut."
   ],
-  "fc230b458d2e6847": ["Kein ", ["channel"], "-Release gefunden."]
+  "fc230b458d2e6847": ["Kein ", ["channel"], "-Release gefunden."],
+  "eaf3beb8101eccd9": "Nichts ausgewählt"
 }

@@ -828,7 +828,11 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
       record?.kind === "image"
         ? (userImages.find((image) => image.id === record.attachmentId) ?? null)
         : record?.kind === "file"
-          ? (userFiles.find((file) => file.id === record.attachmentId) ?? null)
+          ? // A file record can bind a generic-MIME photo that userFiles leaves to the image grid.
+            ((row.message.attachments ?? []).find(
+              (candidate): candidate is ChatFileAttachment =>
+                candidate.type === "file" && candidate.id === record.attachmentId,
+            ) ?? null)
           : null;
     return (
       <span data-thread-find-ignore>

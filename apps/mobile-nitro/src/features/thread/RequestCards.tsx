@@ -12,6 +12,7 @@ import {
 import { buildPendingUserInputAnswers } from "@t3tools/client-runtime/state/pending-user-input";
 import type { ProviderApprovalOption, ScopedThreadRef } from "@t3tools/contracts";
 import { msg, plural, part as gtPart } from "gt-i18n";
+import { isLiquidGlassSupported } from "nitro-ui-glass";
 import { useState } from "react";
 import { ScrollView, ScrollViewContent, Text, TextInput, View } from "nitro-ui-renderer";
 
@@ -27,6 +28,7 @@ import {
   userInputDraftsAtom,
 } from "../../state/threadRequests.ts";
 import { Button } from "../../ui/Button.tsx";
+import { GlassSurface } from "../../ui/GlassSurface.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -285,6 +287,18 @@ function ApprovalTextScroll(props: { readonly text: string }) {
   );
 }
 
+export function StopOverlay(props: { readonly onStop: () => void }) {
+  const m = useMessages();
+  return (
+    <MenuOverlay
+      items={[]}
+      onSelect={NOOP_SELECT}
+      accessibilityTitle={m(msg({ context: "verb, button" })`Stop`)}
+      onPress={props.onStop}
+    />
+  );
+}
+
 /**
  * apps/mobile's PendingUserInputCard: the agent's questions with their options and a written
  * answer, collapsible to a bar so the thread stays readable while the user thinks.
@@ -293,8 +307,8 @@ export function PendingUserInputCard(props: {
   readonly threadRef: ScopedThreadRef;
   readonly request: ThreadPendingUserInput;
   readonly canOperate: boolean;
-  /** Present while a run can be stopped; the card's Stop stands in for the composer's. */
   readonly onStop: (() => void) | null;
+  readonly composerShowsStop: boolean;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -305,49 +319,62 @@ export function PendingUserInputCard(props: {
   const answers = buildPendingUserInputAnswers(request.questions, drafts);
   const canRespond = request.responseCapability !== "not_resumable";
   const disabled = !canRespond || responding;
-  const count = request.questions.length;
-  const stop =
-    props.onStop === null ? null : (
-      <Pressable
-        onPress={() => {
-          if (props.canOperate) props.onStop?.();
-        }}
-        layout={{ width: 36, height: 36, alignItems: "center", justifyContent: "center" }}
-        style={{ background: theme.dangerBackground, cornerRadius: 18 }}
-      >
-        <Icon name="stop.fill" size={13} color={theme.danger} />
-      </Pressable>
-    );
+  const stop = props.onStop ? (
+    <View
+      layout={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
+      style={collapsed ? undefined : { background: theme.dangerBackground, cornerRadius: 22 }}
+    >
+      <Icon name="stop.fill" size={13} color={theme.danger} />
+      {props.canOperate ? <StopOverlay onStop={props.onStop} /> : null}
+    </View>
+  ) : null;
 
   if (collapsed) {
+    const count = request.questions.length;
     return (
       <View
-        layout={{
-          flexDirection: "row",
-          alignItems: "center",
-          gap: 8,
-          paddingTop: 6,
-          paddingBottom: 6,
-          paddingLeft: 16,
-          paddingRight: 6,
-          borderWidth: 1,
-        }}
-        style={{ background: theme.cardAlt, cornerRadius: 26, borderColor: theme.border }}
+        layout={{ flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 }}
       >
-        <Pressable
-          onPress={() => setCollapsed(false)}
-          layout={{ flex: 1, minHeight: 40, flexDirection: "row", alignItems: "center", gap: 8 }}
+        <View
+          layout={{ flexShrink: 1 }}
+          style={
+            isLiquidGlassSupported ? undefined : { background: theme.groupedCard, cornerRadius: 22 }
+          }
         >
-          <Eyebrow>{m(msg("User input needed"))}</Eyebrow>
-          <Text fontSize={12} color={theme.muted}>
-            {m(
-              msg`${plural({ count }, { one: gtPart`${{ count }} question`, other: gtPart`${{ count }} questions` })}`,
+          <GlassSurface
+            cornerRadius={22}
+            interactive
+            layout={{
+              height: 44,
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 8,
+              paddingLeft: 12,
+              paddingRight: 12,
+            }}
+          >
+            <Text
+              fontSize={13}
+              fontWeight="medium"
+              color={theme.foreground}
+              layout={{ flexShrink: 1 }}
+            >
+              {m(
+                msg`${plural({ count }, { one: gtPart`${{ count }} question`, other: gtPart`${{ count }} questions` })}`,
+              )}
+            </Text>
+            <Icon name="chevron.up" size={12} color={theme.icon} />
+          </GlassSurface>
+          <MenuOverlay
+            items={[]}
+            onSelect={NOOP_SELECT}
+            accessibilityTitle={m(
+              msg`${plural({ count }, { one: gtPart`Expand user input, ${{ count }} question`, other: gtPart`Expand user input, ${{ count }} questions` })}`,
             )}
-          </Text>
-          <View layout={{ flex: 1 }} />
-          <Icon name="chevron.up" size={12} color={theme.iconSubtle} />
-        </Pressable>
-        {stop}
+            onPress={() => setCollapsed(false)}
+          />
+        </View>
+        {props.composerShowsStop ? null : stop}
       </View>
     );
   }
@@ -498,22 +525,7 @@ export function PendingUserInputCard(props: {
             onPress={() => void submitUserInput(props.threadRef, request)}
           />
         </View>
-        {props.onStop ? (
-          <View
-            layout={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
-            style={{ background: theme.dangerBackground, cornerRadius: 22 }}
-          >
-            <Icon name="stop.fill" size={13} color={theme.danger} />
-            {props.canOperate ? (
-              <MenuOverlay
-                items={[]}
-                onSelect={NOOP_SELECT}
-                accessibilityTitle={m(msg({ context: "verb, button" })`Stop`)}
-                onPress={props.onStop}
-              />
-            ) : null}
-          </View>
-        ) : null}
+        {stop}
       </View>
       {request.dismissible ? (
         <Button

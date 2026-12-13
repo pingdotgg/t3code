@@ -177,20 +177,14 @@ it.effect("runs background Git in its own lane so user commands never queue behi
         concurrency: "unbounded",
       },
     ).pipe(Effect.provideService(GitVcsDriver.BackgroundGitWork, true), Effect.forkChild);
+    assert.deepStrictEqual(yield* Queue.takeN(starts, 2), ["background", "background"]);
+
     const foreground = yield* Effect.forEach(Array.from({ length: 4 }), () => run(["foreground"]), {
       concurrency: "unbounded",
     }).pipe(Effect.forkChild);
 
-    yield* TestClock.adjust("2 seconds");
-    const started = yield* Queue.takeAll(starts);
-    assert.deepStrictEqual([...started].toSorted(), [
-      "background",
-      "background",
-      "foreground",
-      "foreground",
-      "foreground",
-      "foreground",
-    ]);
+    const started = yield* Queue.takeBetween(starts, 4, Number.POSITIVE_INFINITY);
+    assert.deepStrictEqual(started, ["foreground", "foreground", "foreground", "foreground"]);
     yield* Deferred.succeed(gate, undefined);
     assert.equal((yield* Fiber.join(background)).length, 12);
     assert.equal((yield* Fiber.join(foreground)).length, 4);
@@ -1694,21 +1688,19 @@ it.effect("lists only current working tree roots of the requested repository", (
             ),
           );
         }
-        if (command.args.includes("--git-common-dir")) {
-          return Effect.succeed(
-            makeSuccessfulHandle(
-              command.options.cwd === unrelated ? `${unrelated}\n` : `${metadata}\n`,
-            ),
-          );
-        }
         if (command.args.includes("--show-toplevel")) {
           const cwd = command.options.cwd;
           const worktreeRoot = cwd === subdirectory ? checkout : cwd;
           const insideMetadata = cwd === metadata;
-          return Effect.succeed(makeSuccessfulHandle(`${insideMetadata}\ntrue\n${worktreeRoot}\n`));
+          const commonDir = cwd === unrelated ? unrelated : metadata;
+          return Effect.succeed(
+            makeSuccessfulHandle(
+              `${insideMetadata}\ntrue\n${worktreeRoot}\n${commonDir}\n${adminDir}\n`,
+            ),
+          );
         }
-        if (command.args.includes("--absolute-git-dir")) {
-          return Effect.succeed(makeSuccessfulHandle(`${adminDir}\n`));
+        if (command.args.includes("--git-common-dir")) {
+          return Effect.succeed(makeSuccessfulHandle(`${metadata}\n`));
         }
         return Effect.die("unexpected Git command");
       });
@@ -1724,6 +1716,20 @@ it.effect("lists only current working tree roots of the requested repository", (
       ),
     ),
   ),
+);
+
+it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32" || !gitAtLeast(36))(
+  "validates linked worktrees with newlines in their paths",
+  () =>
+    Effect.gen(function* () {
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+      const path = yield* Path.Path;
+      const cwd = yield* makeTmpDir();
+      yield* initRepoWithCommit(cwd);
+      const linked = path.join(yield* makeTmpDir(), "linked\ncheckout");
+      yield* git(cwd, ["worktree", "add", "--detach", linked]);
+      assert.deepEqual(yield* driver.listWorktreePaths(cwd), [cwd, linked]);
+    }).pipe(Effect.provide(layerTest), Effect.scoped),
 );
 
 it.effect("reads worktrees from git that rejects worktree list -z", () =>
@@ -1812,14 +1818,13 @@ it.effect("lists worktrees when git worktree list output exceeds 1 MB", () =>
         if (command.args.includes("worktree")) {
           return Effect.succeed(makeSuccessfulHandle(largeList));
         }
+        if (command.args.includes("--show-toplevel")) {
+          return Effect.succeed(
+            makeSuccessfulHandle(`false\ntrue\n${checkout}\n${metadata}\n${adminDir}\n`),
+          );
+        }
         if (command.args.includes("--git-common-dir")) {
           return Effect.succeed(makeSuccessfulHandle(`${metadata}\n`));
-        }
-        if (command.args.includes("--show-toplevel")) {
-          return Effect.succeed(makeSuccessfulHandle(`false\ntrue\n${checkout}\n`));
-        }
-        if (command.args.includes("--absolute-git-dir")) {
-          return Effect.succeed(makeSuccessfulHandle(`${adminDir}\n`));
         }
         return Effect.die("unexpected Git command");
       });
@@ -5660,8 +5665,10 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
           const untrackedScanRoots: string[][] = [];
           const indexCommands = new Set<string>();
+          let numstatReads = 0;
           const spawner = ChildProcessSpawner.make((command) => {
             if (ChildProcess.isStandardCommand(command)) {
+              if (command.args.includes("--numstat")) numstatReads++;
               const indexCommand = [
                 "status",
                 "diff-index",
@@ -5702,6 +5709,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             deletions: 0,
           });
           assert.deepStrictEqual(untrackedScanRoots, []);
+          assert.equal(numstatReads, 1, "the branch and worktree share the same base");
           yield* Effect.forEach(
             Array.from({ length: 1_001 }, (_, index) => `bulk[1]/${index}.txt`),
             (file) => writeTextFile(cwd, file, "one\ntwo\n"),

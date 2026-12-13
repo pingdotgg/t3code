@@ -21,6 +21,7 @@ import * as DateTime from "effect/DateTime";
 
 import {
   makeProviderEventRoutingState,
+  makeProviderSnapshotFilter,
   type ProviderEventRouteIdentity,
   type ProviderEventRoutingState,
   routeProviderEvent,
@@ -263,9 +264,15 @@ describe("RunExecutionService provider event routing", () => {
     const message = assistantMessage(first.threadId, first.runId);
     assert.isTrue(accepts(message, first, firstAfterTurn));
     assert.isFalse(accepts(message, second, secondAfterTurn));
+    const forward = makeProviderSnapshotFilter(second);
+    assert.isTrue(forward(turn));
+    assert.isFalse(forward(message));
+    assert.isTrue(forward(assistantMessage(second.threadId, second.runId)));
     const terminal = rootTerminal(first, firstTurnId);
     assert.isTrue(accepts(terminal, first, firstAfterTurn));
     assert.isFalse(accepts(terminal, second, secondAfterTurn));
+    assert.isTrue(forward(terminal));
+    assert.isFalse(forward(message));
   });
 
   it("routes only enrolled workflow members after the root turn ends", () => {
@@ -407,14 +414,28 @@ describe("RunExecutionService provider event routing", () => {
       runId: nextRun,
       attemptId: RunAttemptId.make("attempt:handoff:2"),
     };
+    const resumedTurn = ProviderTurnId.make("provider-turn:handoff:2");
     const resumingState = makeProviderEventRoutingState({
       identity: resuming,
-      providerTurnId: ProviderTurnId.make("provider-turn:handoff:2"),
+      providerTurnId: resumedTurn,
     });
     assert.isFalse(accepts(assistantMessage(resumed, null), resuming, resumingState));
-    const [takeAccepted, afterTake] = route(shownBy(resumed, nextRun), resuming, resumingState);
+    const take = shownBy(resumed, nextRun);
+    const [takeAccepted, afterTake] = route(take, resuming, resumingState);
     assert.isTrue(takeAccepted);
     assert.isTrue(accepts(assistantMessage(resumed, null), resuming, afterTake));
+
+    // The pump sees the whole burst before the run processes the handoff.
+    const forward = makeProviderSnapshotFilter(resuming, [sibling], resumedTurn);
+    const descendant = ThreadId.make("thread:handoff:descendant");
+    assert.isTrue(forward(assistantMessage(sibling, null)));
+    assert.isFalse(forward(assistantMessage(resumed, null)));
+    assert.isTrue(forward(take));
+    assert.isTrue(forward(assistantMessage(resumed, null)));
+    assert.isTrue(forward(childCreated(descendant, resumed, root)));
+    assert.isTrue(forward(assistantMessage(descendant, null)));
+    assert.isTrue(forward(rootTerminal(resuming, resumedTurn)));
+    assert.isTrue(forward(assistantMessage(ThreadId.make("thread:other"), null)));
   });
 
   it("does not route a superseded attempt through a reused provider thread", () => {
