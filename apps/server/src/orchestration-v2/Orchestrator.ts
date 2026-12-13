@@ -167,6 +167,7 @@ import {
 import { notificationTurnItem } from "@t3tools/provider-core/server/notification";
 import {
   cancelledBeforeStart,
+  canTransferRestartHold,
   continuationFailedBeforePrompt,
   continuationStartRetryDelayMs,
   delegatedTaskAwaitsWork,
@@ -1319,9 +1320,7 @@ function queueUsageLimitUpdates(
     const limited = limits.get(instanceId);
     const owner = run.queueHeld ? run.queueHoldOwner : undefined;
     if (owner?.reason === "restart") {
-      if (!limited) continue;
-      const source = projection.runs.find((candidate) => candidate.id === owner.runId);
-      if (!source || latestRestartContinuation(projection.runs, source).id !== limited.id) continue;
+      if (!canTransferRestartHold(projection.runs, owner.runId, limited)) continue;
     } else if (limited?.id === owner?.runId) continue;
     changes.push({
       ...run,

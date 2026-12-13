@@ -491,6 +491,17 @@ export function latestRestartContinuation(
   return current;
 }
 
+/** A limit can take over a restart hold only from its own resend or latest continuation. */
+export function canTransferRestartHold(
+  runs: ReadonlyArray<OrchestrationV2Run>,
+  sourceId: OrchestrationV2Run["id"],
+  limited: OrchestrationV2Run | undefined,
+): boolean {
+  if (!limited) return false;
+  const source = runs.find((run) => run.id === sourceId);
+  return source !== undefined && latestRestartContinuation(runs, source).id === limited.id;
+}
+
 export function isRestartContinuationSource(
   source: Pick<OrchestrationV2Run, "status" | "activeAttemptId" | "restartCancelledBackgroundWork">,
   providerTurns: ReadonlyArray<Pick<ProviderTurnState, "runAttemptId" | "status">>,
