@@ -129,6 +129,52 @@ describe("Antigravity usage limits", () => {
       }).pipe(Effect.scoped),
     );
 
+    it.effect("reuses the token agy refreshed while the instance sign-in is unchanged", () =>
+      Effect.gen(function* () {
+        if (yield* HostProcess.isWindows) return;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-usage-" });
+        const profileDirectory = path.join(root, "profile");
+        yield* fs.makeDirectory(path.join(profileDirectory, "antigravity-acp"), {
+          recursive: true,
+        });
+        yield* fs.writeFileString(
+          path.join(profileDirectory, "antigravity-acp", "antigravity-oauth-token"),
+          "expired-instance-token",
+        );
+        const refreshLog = path.join(root, "refreshes");
+        const executablePath = path.join(root, "agy");
+        // Like agy: an expired token is refreshed and the new one saved over the file it loaded.
+        yield* fs.writeFileString(
+          executablePath,
+          [
+            "#!/bin/sh",
+            `token="$HOME/.gemini/antigravity-cli/antigravity-oauth-token"`,
+            `if [ "$(cat "$token")" = expired-instance-token ]; then`,
+            `  echo refresh >> ${shellQuote(refreshLog)}`,
+            `  printf refreshed-token > "$token"`,
+            "fi",
+            `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
+          ].join("\n"),
+        );
+        yield* fs.chmod(executablePath, 0o755);
+        const usage = yield* makeAntigravityUsageProbe({
+          profileDirectory,
+          authMethod: "oauth-personal",
+          environment: { PATH: "/usr/bin:/bin", HOME: USER_HOME },
+          executable: Effect.succeed({ executablePath, version: "1.5.22" }),
+        });
+
+        yield* usage.probe;
+        yield* usage.probe;
+        yield* usage.probe;
+
+        const refreshes = (yield* fs.readFileString(refreshLog)).trim().split("\n");
+        expect(refreshes).toHaveLength(1);
+      }).pipe(Effect.scoped),
+    );
+
     it.effect("reads the CLI's own sign-in from the user's home without a profile token", () =>
       Effect.gen(function* () {
         if (yield* HostProcess.isWindows) return;
