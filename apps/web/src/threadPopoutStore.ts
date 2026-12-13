@@ -308,12 +308,14 @@ export async function openThreadPopout(threadRef: ScopedThreadRef): Promise<bool
     if (ready === "closed" || cancelled || child.closed) return true;
     // The chat's file icons point at a sprite, which they find only in their own document.
     ready[1].ensurePierreIconSprite(child.document);
+    const chat = createPopoutContainer(child.document);
+    chat.setAttribute("data-dialog-blur-target", "");
     const popout: ThreadPopout = {
       key,
       name,
       threadRef,
       window: child,
-      chat: createPopoutContainer(child.document),
+      chat,
       popups: createPopoutContainer(child.document),
       ChatView: ready[0].default,
       stopMirroringStyles,

@@ -527,8 +527,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 
 @utility dialog-backdrop {
   background: color-mix(in srgb, var(--background) 60%, transparent);
-  -webkit-backdrop-filter: blur(4px);
-  backdrop-filter: blur(4px);
 
   @variant dark {
     background: color-mix(in srgb, var(--background) 64%, transparent);
@@ -1889,6 +1887,57 @@ body {
   overscroll-behavior-y: none;
   padding-top: max(env(safe-area-inset-top), 0px);
   padding-right: var(--desktop-window-right-resize-inset);
+}
+
+/* Blur what sits under an open modal with a plain filter instead of a backdrop-filter,
+   which Chromium intermittently drops for a frame on macOS >60 Hz displays while scrolling
+   (#25552, #23788, #30759). Scoping :has() to `~` keeps DOM mutations inside #root from
+   invalidating it. Dialogs live outside #root: one covered by a later dialog's portal, or
+   by a nested dialog (portaled inside its own), blurs its popup. Not the portal: a filter
+   there would become the containing block of its fixed viewport. */
+:is(#root, [data-dialog-blur-target]) {
+  transition: filter 200ms ease;
+}
+
+:is(#root, [data-dialog-blur-target]):has(
+  ~ .dialog-backdrop:not([data-closed], [data-starting-style], [data-ending-style]),
+  ~ * .dialog-backdrop:not([data-closed], [data-starting-style], [data-ending-style])
+),
+[data-base-ui-portal]:has(
+    ~ * .dialog-backdrop:not([data-closed], [data-starting-style], [data-ending-style])
+  )
+  :is(
+    [data-slot="dialog-popup"],
+    [data-slot="alert-dialog-popup"],
+    [data-slot="command-dialog-popup"]
+  ),
+:is([data-slot="dialog-popup"], [data-slot="alert-dialog-popup"])[data-nested-dialog-open] {
+  filter: blur(4px);
+
+  /* Glass under the blur would still cost a backdrop pass per frame. */
+  & *,
+  & *::before,
+  & *::after {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+}
+
+/* Modal popups sit over an already blurred surface, so their own backdrop-filter is
+   redundant and is the second pass that drops out (Cmd+K in #23788). */
+:is(
+  [data-slot="dialog-popup"],
+  [data-slot="alert-dialog-popup"],
+  [data-slot="command-dialog-popup"]
+).dialog-glass {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :is(#root, [data-dialog-blur-target]) {
+    transition: none;
+  }
 }
 
 /* Pinch zoom pans the visual viewport only when scrolling chains out of every container, so
