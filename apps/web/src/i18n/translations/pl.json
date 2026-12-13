@@ -18890,7 +18890,7 @@
   "9d32746c0e493ffb": "Beta",
   "305873990baf4738": "Grupuj wątki panelu bocznego w foldery projektów. Przypięte wątki zostają na górze, a Uśpione i Dokończone pod folderami.",
   "ccc1e5c173b087a2": "Nieciekawy panel boczny (grupowanie po projekcie)",
-  "358462439ef8d93d": "Grupuj według tematu wątki z różnych projektów i komputerów. W menu wątku na pasku bocznym wybierz „Dodaj do grupy…” lub „Przenieś do grupy…” (w podmenu „Uporządkuj”, jeśli jest widoczne). Wątek automatycznie trafia do jednej grupy ze swoimi forkami i wątkami uruchomionymi przez jego agenta. Subagenci pozostają osobno. Włącz tę opcję na każdym komputerze. Agenci mogą odczytywać i zmieniać grupy. Wyłączenie opcji ukrywa grupy bez ich usuwania.",
+  "163de303cac06994": "Na pasku bocznym wybierz „Dodaj do grupy…” lub „Przenieś do grupy…” (w „Uporządkuj”, jeśli jest widoczne). Forki i wątki uruchomione przez agenta dołączają automatycznie. Subagenci pozostają osobno.",
   "2f50aa20dc2b1bf0": "Grupy wątków",
   "5e44213d3518a6cd": "beta grupa powiązane wątki panel boczny komputery dodaj do grupy przenieś do grupy organizuj uporządkuj według tematu projekty forki subagenci",
   "d15c3375b72fa1de": "Pokazuj wątki w folderach w dwóch wierszach: tytuł, a pod nim elementy, które umieścisz na karcie wątku na pasku bocznym w sekcji Wygląd.",

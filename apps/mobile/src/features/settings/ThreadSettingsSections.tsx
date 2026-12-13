@@ -125,8 +125,8 @@ export function SettingsLabsRouteScreen() {
           setting="threadGroupsEnabled"
           description={
             Platform.OS === "ios"
-              ? gt`Group threads by topic across projects and machines. Long press a thread and choose More → Add to group. For grouped threads, choose More → Group. Long press a group heading to rename or ungroup it. A thread automatically groups with its forks and the threads its agent starts. Subagents stay separate. Turn this on for each machine. Agents can read and change groups.`
-              : gt`Group threads by topic across projects and machines. Long press a thread and open More, then Organize if shown. Choose Add to group or Move to group. Long press a group heading to rename or ungroup it. A thread automatically groups with its forks and the threads its agent starts. Subagents stay separate. Turn this on for each machine. Agents can read and change groups.`
+              ? gt`Long-press a thread. Choose More → Add to group, or More → Group if already grouped. Forks and agent-started threads join automatically. Subagents stay separate.`
+              : gt`Long-press a thread. Under More (then Organize if shown), choose Add to group or Move to group. Forks and agent-started threads join automatically. Subagents stay separate.`
           }
         />
         <MachineBetaSection

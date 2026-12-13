@@ -13369,8 +13369,8 @@
   "2cec26b48868bb17": "Create",
   "24f4b84c739c460f": ["Ungroup ", ["name"], "?"],
   "3399ff8d8652ca56": "Threads stay in their current lists.",
-  "d4e89dd132af86d7": "Group threads by topic across projects and machines. Long press a thread and choose More → Add to group. For grouped threads, choose More → Group. Long press a group heading to rename or ungroup it. A thread automatically groups with its forks and the threads its agent starts. Subagents stay separate. Turn this on for each machine. Agents can read and change groups.",
-  "2fbd9fb76a24bf22": "Group threads by topic across projects and machines. Long press a thread and open More, then Organize if shown. Choose Add to group or Move to group. Long press a group heading to rename or ungroup it. A thread automatically groups with its forks and the threads its agent starts. Subagents stay separate. Turn this on for each machine. Agents can read and change groups.",
+  "9f93cd2411723c4a": "Long-press a thread. Choose More → Add to group, or More → Group if already grouped. Forks and agent-started threads join automatically. Subagents stay separate.",
+  "3842b7c563d94e76": "Long-press a thread. Under More (then Organize if shown), choose Add to group or Move to group. Forks and agent-started threads join automatically. Subagents stay separate.",
   "47cd1f3aafc890ef": [
     ["count", "plural", { "one": [["shown"], " thread"], "other": [["shown"], " threads"] }]
   ],
@@ -13388,7 +13388,7 @@
   "5de57696f3ecc2e5": "Hides the group's threads.",
   "1055bdbfa8f7525f": "Threads in a group list together, also across projects and machines.",
   "1d712cbfb1c36bc6": "Group name",
-  "93214a1dac44f8fc": "Group threads by topic across projects and machines. On web or desktop, choose Add to group… or Move to group… in a thread's sidebar menu (under Organize if shown). A thread automatically groups with its forks and the threads its agent starts. Subagents stay separate. Turn this on for each machine. Agents can read and change groups.",
+  "45fa5f7cada5d246": "In the web or desktop sidebar, choose Add to group… or Move to group… (under Organize if shown). Forks and agent-started threads join automatically. Subagents stay separate.",
   "2f50aa20dc2b1bf0": "Thread groups",
   "d8869422c5aa73ba": "boring sidebar",
   "389e6062b31e2e28": "group by project",

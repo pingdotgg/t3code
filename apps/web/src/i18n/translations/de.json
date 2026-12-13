@@ -17532,7 +17532,7 @@
   "9d32746c0e493ffb": "Beta",
   "305873990baf4738": "Threads in der Seitenleiste in Projektordnern gruppieren. Angeheftete Threads bleiben oben, Zurückgestellte und Erledigte bleiben unter den Ordnern.",
   "ccc1e5c173b087a2": "Schlichte Seitenleiste (nach Projekt gruppieren)",
-  "358462439ef8d93d": "Gruppiere Threads nach Thema über Projekte und Rechner hinweg. Wähle im Seitenleistenmenü eines Threads „Zur Gruppe hinzufügen…“ oder „In Gruppe verschieben…“ (falls vorhanden unter „Organisieren“). Ein Thread wird automatisch mit seinen Forks und den Threads gruppiert, die sein Agent startet. Subagenten bleiben getrennt. Schalte die Funktion für jeden Rechner ein. Agenten können Gruppen lesen und ändern. Beim Ausschalten werden Gruppen ausgeblendet und bleiben erhalten.",
+  "163de303cac06994": "Wähle in der Seitenleiste „Zur Gruppe hinzufügen…“ oder „In Gruppe verschieben…“ (ggf. unter „Organisieren“). Forks und vom Agenten gestartete Threads kommen automatisch dazu. Subagenten bleiben getrennt.",
   "2f50aa20dc2b1bf0": "Thread-Gruppen",
   "5e44213d3518a6cd": "beta gruppe zusammengehörige threads seitenleiste rechner zur Gruppe hinzufügen in Gruppe verschieben organisieren nach Thema Projekte Forks Subagenten",
   "d15c3375b72fa1de": "Ordner-Threads in zwei Zeilen anzeigen: der Titel, darunter die Elemente, die du in „Darstellung“ auf der Thread-Karte der Seitenleiste platzierst.",
