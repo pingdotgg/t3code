@@ -12,6 +12,7 @@ import {
 } from "~/components/pullRequest/PullRequestMarkdownTextarea";
 import {
   SpeechTextField,
+  TextFieldDictationCover,
   TextFieldSpeechControls,
   type TextFieldSpeech,
 } from "~/speech/useTextFieldSpeech";
@@ -148,33 +149,35 @@ export function DiffCommentAnnotation({
         else onCancel();
       }}
     >
-      <PullRequestMarkdownTextarea
-        ref={textareaRef}
-        completionScope={completionScope}
-        readOnly={speech?.freezesEditor}
-        autoFocus={focusOnMount}
-        size="sm"
-        value={displayedText}
-        dir={textDirection(displayedText)}
-        placeholder={placeholder ?? gt`Add a comment…`}
-        aria-label={gt`Comment on lines ${{ rangeLabel: reviewCommentRangeText(rangeLabel, messages) }}`}
-        onValueChange={onTextChange ?? setLocalDraftText}
-        onFocus={(event) => {
-          const end = event.currentTarget.value.length;
-          event.currentTarget.setSelectionRange(end, end);
-        }}
-        onKeyDown={(event) => {
-          // Unclaimed, an IME Escape would close the right panel sheet or leave the pull requests page.
-          if (event.nativeEvent.isComposing || event.keyCode === 229) {
-            event.stopPropagation();
-            return;
-          }
-          if (isCommentSubmitShortcut(event, trimmedText, pending, speech?.blocksSubmission)) {
-            event.preventDefault();
-            submit(speech, onComment);
-          }
-        }}
-      />
+      <TextFieldDictationCover speech={speech}>
+        <PullRequestMarkdownTextarea
+          ref={textareaRef}
+          completionScope={completionScope}
+          readOnly={speech?.freezesEditor}
+          autoFocus={focusOnMount}
+          size="sm"
+          value={displayedText}
+          dir={textDirection(displayedText)}
+          placeholder={placeholder ?? gt`Add a comment…`}
+          aria-label={gt`Comment on lines ${{ rangeLabel: reviewCommentRangeText(rangeLabel, messages) }}`}
+          onValueChange={onTextChange ?? setLocalDraftText}
+          onFocus={(event) => {
+            const end = event.currentTarget.value.length;
+            event.currentTarget.setSelectionRange(end, end);
+          }}
+          onKeyDown={(event) => {
+            // Unclaimed, an IME Escape would close the right panel sheet or leave the pull requests page.
+            if (event.nativeEvent.isComposing || event.keyCode === 229) {
+              event.stopPropagation();
+              return;
+            }
+            if (isCommentSubmitShortcut(event, trimmedText, pending, speech?.blocksSubmission)) {
+              event.preventDefault();
+              submit(speech, onComment);
+            }
+          }}
+        />
+      </TextFieldDictationCover>
       <div className="mt-1.5 flex flex-wrap items-center gap-1">
         <span className="mr-auto text-3xs text-muted-foreground/70">
           {gt`${{ shortcut }} to send`}

@@ -77,15 +77,9 @@ describe("global voice input", () => {
     await session.start(createVoiceInputTarget("first", () => "", vi.fn(), { start: 0, end: 0 }));
     const { state } = session.getSnapshot();
     expect(state.errorAction).toBe("settings");
-    expect(resolveVoiceComposerPresentation(state, 0, undefined, inChinese).statusLabel).toBe(
-      chinese,
-    );
-    expect(resolveVoiceComposerPresentation(state, 0, undefined, mFallback).statusLabel).toBe(
-      english,
-    );
-    expect(resolveVoiceComposerPresentation(state, 0, undefined, inChinese).statusLabel).toBe(
-      chinese,
-    );
+    expect(resolveVoiceComposerPresentation(state, inChinese).statusLabel).toBe(chinese);
+    expect(resolveVoiceComposerPresentation(state, mFallback).statusLabel).toBe(english);
+    expect(resolveVoiceComposerPresentation(state, inChinese).statusLabel).toBe(chinese);
   });
   it.each(["retry", "takeover"])(
     "handles failed deactivation with %s without notifying a released owner",
@@ -199,13 +193,71 @@ describe("global voice input", () => {
     );
     visibleDraft = "second";
     expect(session.controller.currentState.phase).toBe("recording");
+    expect(session.getSnapshot().draftHadText).toBe(true);
     expect(recorder.stop).not.toHaveBeenCalled();
     await session.controller.stop();
 
     expect(drafts.get("first")).toBe("original prompt spoken text");
+    expect(session.getSnapshot().draftHadText).toBe(true);
     expect(drafts.get(visibleDraft)).toBe("other prompt");
     expect(session.controller.currentState.phase).toBe("idle");
+
+    await session.start(createVoiceInputTarget("second", () => " ", vi.fn(), { start: 1, end: 1 }));
+    expect(session.getSnapshot().draftHadText).toBe(false);
+    session.cancel("second");
   });
+
+  it.each(["spoken", "silent", "cancelled", "left"] as const)(
+    "sends a dictated draft only once the transcript lands (%s)",
+    async (outcome) => {
+      const { session, prepare } = createSession();
+      let finishTranscript!: (text: string) => void;
+      const transcribing = new Promise<void>((started) =>
+        prepare.mockResolvedValueOnce({
+          locale: "en-US",
+          transcribe: () =>
+            new Promise<string>((resolve) => {
+              finishTranscript = resolve;
+              started();
+            }),
+        }),
+      );
+      let draft = "hello";
+      const sentDrafts: string[] = [];
+      await session.start(
+        createVoiceInputTarget(
+          "first",
+          () => draft,
+          (text) => (draft = text),
+          {
+            start: 5,
+            end: 5,
+          },
+        ),
+      );
+      expect(session.queueSend("other", () => sentDrafts.push(draft))).toBe(false);
+      expect(session.queueSend("first", () => sentDrafts.push(draft))).toBe(true);
+      expect(session.getSnapshot().pendingSendOwnerKey).toBe("first");
+      await transcribing;
+      const settled = new Promise<void>((resolve) =>
+        session.subscribe(() => {
+          if (!["transcribing", "post-processing"].includes(session.getSnapshot().state.phase)) {
+            resolve();
+          }
+        }),
+      );
+      if (outcome === "cancelled") session.cancel("first");
+      // Leaving the draft's screen drops the queued send but keeps the transcript.
+      if (outcome === "left") session.setOwnerFocused("first", false);
+      finishTranscript(outcome === "silent" ? "" : "spoken text");
+      await settled;
+
+      const transcribed = outcome === "spoken" || outcome === "left";
+      expect(sentDrafts).toEqual(outcome === "spoken" ? ["hello spoken text"] : []);
+      expect(draft).toBe(transcribed ? "hello spoken text" : "hello");
+      expect(session.getSnapshot().pendingSendOwnerKey).toBeNull();
+    },
+  );
 
   it.each(["changed", "removed"] as const)(
     "does not overwrite a %s starting draft",

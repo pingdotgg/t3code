@@ -96,12 +96,11 @@ it.each([
   await controller.start();
   if (phase === "transcription") await controller.stop();
   expect(
-    resolveVoiceComposerPresentation(controller.currentState, 0, undefined, resolveChinese)
-      .statusLabel,
+    resolveVoiceComposerPresentation(controller.currentState, resolveChinese).statusLabel,
   ).toBe(chinese);
-  expect(
-    resolveVoiceComposerPresentation(controller.currentState, 0, undefined, mFallback).statusLabel,
-  ).toMatch(expected);
+  expect(resolveVoiceComposerPresentation(controller.currentState, mFallback).statusLabel).toMatch(
+    expected,
+  );
 
   expect(controller.currentState).toMatchObject({ phase: "error", errorAction: "retry" });
   expect(commit).not.toHaveBeenCalled();
