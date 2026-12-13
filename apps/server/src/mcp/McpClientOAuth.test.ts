@@ -36,6 +36,8 @@ const oauthServer = (
     readonly discovery?: "standard" | "oidc-appended" | "challenge";
     /** Metadata past the size T3 reads. */
     readonly oversizedMetadata?: boolean;
+    /** Its metadata names a `{tenantid}` template issuer, as Microsoft Entra's multi-tenant one does. */
+    readonly templatedIssuer?: boolean;
   } = {},
 ) =>
   Effect.acquireRelease(
@@ -91,7 +93,7 @@ const oauthServer = (
                   return response.end(JSON.stringify({ issuer, padding: "x".repeat(1024 * 1024) }));
                 }
                 return json(200, {
-                  issuer,
+                  issuer: options.templatedIssuer ? `${base}/{tenantid}` : issuer,
                   authorization_endpoint: `${base}/authorize`,
                   token_endpoint: `${options.tokenEndpointBase ?? base}/token`,
                   registration_endpoint: `${options.tokenEndpointBase ?? base}/register`,
@@ -460,6 +462,25 @@ it.effect("finds metadata under an issuer's path and in a sign-in challenge", ()
       };
       assert.strictEqual(yield* oauth.status(server), "signedOut", discovery);
     }
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("offers sign-in for a multi-tenant issuer whose metadata names a tenant template", () =>
+  Effect.gen(function* () {
+    // Microsoft Entra: Business Central names `.../common/v2.0`, whose OpenID metadata says
+    // `.../{tenantid}/v2.0`. A pre-registered public client signs in there.
+    const mock = yield* oauthServer({ discovery: "oidc-appended", templatedIssuer: true });
+    const oauth = yield* McpClientOAuth.McpClientOAuth;
+    const server: ResolvedMcpServer = {
+      name: "business-central",
+      transport: { type: "http", url: mock.url, headers: [], oauth: { clientId: "entra-app" } },
+    };
+    assert.strictEqual(yield* oauth.status(server), "signedOut");
+    const { authorizationUrl } = yield* oauth.start(server);
+    assert.strictEqual(
+      new URL(authorizationUrl).origin + new URL(authorizationUrl).pathname,
+      `${mock.base}/authorize`,
+    );
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
