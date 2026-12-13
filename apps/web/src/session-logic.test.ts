@@ -16,6 +16,7 @@ import {
   type OrchestrationV2PlanArtifact,
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2ExecutionNode,
+  type OrchestrationV2Run,
   type OrchestrationV2RunAttempt,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
@@ -30,6 +31,7 @@ import {
   deriveTimelineEntriesFromVisibleTurnItemsWithState,
   deriveRevertTurnCountByUserMessageId,
   derivePhase,
+  findLatestTaskList,
   isLatestRunSettled,
   selectMessageImageResources,
   type TimelineEntry,
@@ -1648,4 +1650,58 @@ it("renders automatic completion as a work entry instead of a user bubble", () =
       ],
     })[0]?.kind,
   ).toBe("message");
+});
+
+describe("findLatestTaskList", () => {
+  const projection = makeThreadProjectionFixture();
+  const runId = RunId.make("todo-run");
+  const at = DateTime.makeUnsafe("2026-12-01T00:00:00.000Z");
+  const withRun = (status: OrchestrationV2Run["status"]) => ({
+    ...projection,
+    runs: [
+      {
+        id: runId,
+        threadId: projection.thread.id,
+        ordinal: 1,
+        providerInstanceId: projection.thread.providerInstanceId,
+        modelSelection: projection.thread.modelSelection,
+        providerThreadId: null,
+        userMessageId: MessageId.make("todo-user"),
+        rootNodeId: null,
+        activeAttemptId: null,
+        status,
+        requestedAt: at,
+        startedAt: at,
+        completedAt: status === "running" ? null : at,
+        checkpointId: null,
+        contextHandoffId: null,
+      } satisfies OrchestrationV2Run,
+    ],
+    plans: [
+      {
+        id: PlanId.make("todo-plan"),
+        threadId: projection.thread.id,
+        runId,
+        nodeId: NodeId.make("todo-node"),
+        kind: "todo_list",
+        status: "active",
+        steps: [
+          { id: "1", text: "Say hello", status: "completed" },
+          { id: "2", text: "Count to three", status: "running" },
+          { id: "3", text: "Name a color", status: "pending" },
+        ],
+      } satisfies OrchestrationV2PlanArtifact,
+    ],
+  });
+  const statuses = (status: OrchestrationV2Run["status"]) =>
+    findLatestTaskList(withRun(status))?.steps.map((step) => step.status);
+
+  it("keeps the running step while its run is active", () => {
+    expect(statuses("running")).toEqual(["completed", "running", "pending"]);
+  });
+
+  it("stops showing a step as running once its run has ended", () => {
+    expect(statuses("completed")).toEqual(["completed", "pending", "pending"]);
+    expect(statuses("interrupted")).toEqual(["completed", "pending", "pending"]);
+  });
 });
