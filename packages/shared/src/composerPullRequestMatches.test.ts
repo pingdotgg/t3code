@@ -152,4 +152,39 @@ describe("linked pull requests", () => {
       "owner/repo-b#2909",
     ]);
   });
+
+  it("keeps the thread's older pull request ahead of newer ones from other threads, up to the limit", () => {
+    const dated = (number: number, day: number) =>
+      link("owner/repo", number, {
+        snapshot: {
+          ...link("owner/repo", number).snapshot!,
+          updatedAt: `2026-01-${String(day).padStart(2, "0")}T00:00:00.000Z`,
+        },
+      });
+    const linked = composerLinkedPullRequests({
+      keyOf,
+      threadLinks: [dated(7, 1)],
+      projectLinks: Array.from({ length: 20 }, (_, index) => dated(70 + index, 10 + index)),
+      projectId: "p1",
+    });
+    const suggest = (query: string, entries: ReadonlyArray<ReturnType<typeof entry>>) =>
+      filterComposerPullRequestMatches({
+        keyOf,
+        entries,
+        linked,
+        projectId: "p1",
+        repository: "owner/repo",
+        query,
+        limit: 12,
+      }).map((match) => match.number);
+
+    expect(suggest("", [])).toEqual([7, 89, 88, 87, 86, 85, 84, 83, 82, 81, 80, 79]);
+    // Also once the host has answered, with the thread's pull request among its rows.
+    expect(suggest("", [entry(7, "2026-01-01"), entry(500, "2026-02-01")]).slice(0, 2)).toEqual([
+      7, 89,
+    ]);
+    // An exact number in another thread's link still leads.
+    expect(suggest("70", [])).toEqual([70]);
+    expect(suggest("8", []).slice(0, 2)).toEqual([89, 88]);
+  });
 });

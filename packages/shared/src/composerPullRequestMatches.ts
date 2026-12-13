@@ -6,6 +6,8 @@ import { visibleThreadPullRequests } from "./threadPullRequests.ts";
 export interface ComposerPullRequestMatch extends ThreadPullRequestKey {
   readonly projectId: string;
   readonly updatedAt: string;
+  /** False for a pull request linked only to another thread of the project. */
+  readonly ownThread?: boolean;
 }
 
 export function composerPullRequestsFromLinks(
@@ -44,13 +46,14 @@ export function composerLinkedPullRequests(input: {
   readonly keyOf: (entry: ThreadPullRequestKey) => string;
 }) {
   const updatedAtMs = (entry: ComposerPullRequestMatch) => Date.parse(entry.updatedAt) || 0;
-  const unique = new Map<string, ReturnType<typeof composerPullRequestsFromLinks>[number]>();
+  const own = composerPullRequestsFromLinks(input.threadLinks, input.projectId);
+  const unique = new Map<string, (typeof own)[number] & { readonly ownThread: boolean }>();
   for (const entry of [
-    ...composerPullRequestsFromLinks(input.threadLinks, input.projectId),
+    ...own.map((link) => ({ ...link, ownThread: true })),
     // Hermes has no ES2023 array methods, so sort a fresh array.
-    ...[...composerPullRequestsFromLinks(input.projectLinks, input.projectId)].sort(
-      (left, right) => updatedAtMs(right) - updatedAtMs(left),
-    ),
+    ...composerPullRequestsFromLinks(input.projectLinks, input.projectId)
+      .map((link) => ({ ...link, ownThread: false }))
+      .sort((left, right) => updatedAtMs(right) - updatedAtMs(left)),
   ]) {
     const key = input.keyOf(entry);
     if (!unique.has(key)) unique.set(key, entry);
@@ -92,6 +95,9 @@ export function filterComposerPullRequestMatches<
     }
   }
   const isLinked = (entry: Entry | Linked) => linkedKeys.has(keyOf(entry));
+  // The thread's own pull requests stay ahead of newer ones linked to the project's other threads.
+  const ownKeys = new Set(linked.filter((entry) => entry.ownThread !== false).map(keyOf));
+  const isOwn = (entry: Entry | Linked) => ownKeys.has(keyOf(entry));
   const updatedAtMs = (entry: ComposerPullRequestMatch) => Date.parse(entry.updatedAt) || 0;
   // Hermes has no ES2023 array methods, so sort a fresh array.
   return [...uniqueEntries.values()]
@@ -99,6 +105,7 @@ export function filterComposerPullRequestMatches<
       (left, right) =>
         Number(isExactMatch(right)) - Number(isExactMatch(left)) ||
         Number(isLinked(right)) - Number(isLinked(left)) ||
+        Number(isOwn(right)) - Number(isOwn(left)) ||
         updatedAtMs(right) - updatedAtMs(left),
     )
     .slice(0, input.limit);
