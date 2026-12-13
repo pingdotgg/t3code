@@ -88,6 +88,7 @@ import { useOpenPrLink } from "../../lib/openPullRequestLink";
 import { useUiStateStore } from "../../uiStateStore";
 import { useThreadSelectionStore } from "../../threadSelectionStore";
 import { useNowMinute } from "../../hooks/useNowMinute";
+import { useClientSettings } from "../../hooks/useSettings";
 import { vcsEnvironment, vcsBranchRevalidation } from "../../state/vcs";
 import { useEnvironmentQuery } from "../../state/query";
 import { threadEnvironment } from "../../state/threads";
@@ -101,7 +102,7 @@ import type { SidebarThreadSummary } from "../../types";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
-import { formatSandboxDisplayLabel, type SandboxSleepState } from "../../state/sandbox.logic";
+import { displaySandboxEnvironmentName, type SandboxSleepState } from "../../state/sandbox.logic";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import {
   hasUnseenCompletion,
@@ -415,6 +416,7 @@ function SidebarThreadTooltip({
     .map((instanceId) => providerEntryByInstanceId.get(instanceId)?.displayName ?? instanceId);
   const supportsMultiplePullRequests = useSupportsMultiplePullRequests(thread.environmentId);
   const gt = useGT();
+  const sandboxNameScript = useClientSettings((settings) => settings.sandboxNameScript);
   const m = useMessages();
   return (
     <>
@@ -464,7 +466,10 @@ function SidebarThreadTooltip({
             />
             <div className="min-w-0 truncate text-foreground/85">
               {(() => {
-                const sandboxDisplayLabel = formatSandboxDisplayLabel(environmentLabel);
+                const sandboxDisplayLabel = displaySandboxEnvironmentName(
+                  environmentLabel,
+                  sandboxNameScript,
+                );
                 if (sandboxSleepState === "asleep") {
                   return sandboxDisplayLabel
                     ? gt`Sandbox · ${{ sandbox: sandboxDisplayLabel }} · Asleep`
@@ -939,6 +944,7 @@ const NO_INTENT_PREFETCH = {
 
 export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowProps) {
   const gt = useGT();
+  const sandboxNameScript = useClientSettings((settings) => settings.sandboxNameScript);
   const messages = useMessages();
   const {
     isRenaming,
@@ -1154,7 +1160,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
 
   const isSandbox = props.isSandbox === true;
   const sandboxSleepState = isSandbox ? (props.sandboxSleepState ?? null) : null;
-  const sandboxDisplayLabel = isSandbox ? formatSandboxDisplayLabel(props.environmentLabel) : null;
+  const sandboxDisplayLabel = isSandbox
+    ? displaySandboxEnvironmentName(props.environmentLabel, sandboxNameScript)
+    : null;
   const environmentTooltipLabel = isSandbox
     ? sandboxSleepState === "asleep"
       ? sandboxDisplayLabel
@@ -2505,13 +2513,17 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
 }) {
   const messages = useMessages();
   const gt = useGT();
+  const sandboxNameScript = useClientSettings((settings) => settings.sandboxNameScript);
   const thread =
     useThreadShell(scopeThreadRef(props.thread.environmentId, props.thread.id)) ?? props.thread;
   const searchIsSandbox = props.isSandbox === true;
   const searchSandboxSleepState = searchIsSandbox ? (props.sandboxSleepState ?? null) : null;
   const searchSandboxTooltipLabel = searchIsSandbox
     ? (() => {
-        const displayName = formatSandboxDisplayLabel(props.environmentLabel);
+        const displayName = displaySandboxEnvironmentName(
+          props.environmentLabel,
+          sandboxNameScript,
+        );
         if (searchSandboxSleepState === "asleep") {
           return displayName
             ? gt`Sandbox · ${{ sandbox: displayName }} · Asleep`

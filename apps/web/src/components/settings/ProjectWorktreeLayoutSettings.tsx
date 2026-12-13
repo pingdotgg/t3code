@@ -9,7 +9,7 @@ import { msg, T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
 import type { SidebarProjectGroupMember } from "../../sidebarProjectGrouping";
-import { useEnvironments } from "../../state/environments";
+import { useEnvironmentDisplayLabels, useEnvironments } from "../../state/environments";
 import { filesystemEnvironment, useFilesystemReadAccess } from "../../state/filesystem";
 import { useManagedPolicy } from "../../state/managedPolicy";
 import { useEnvironmentQuery } from "../../state/query";
@@ -50,6 +50,7 @@ function CheckoutWorktreeLayout({
   showCheckout: boolean;
 }) {
   const gt = useGT();
+  const environmentDisplayLabels = useEnvironmentDisplayLabels();
   const m = useMessages();
   const environmentId = member.environmentId;
   const { environments } = useEnvironments();
@@ -126,7 +127,10 @@ function CheckoutWorktreeLayout({
         )}
         {showCheckout ? (
           <span className="mt-1 block truncate">
-            {member.environmentLabel ?? gt`Environment`} · {member.workspaceRoot}
+            {environmentDisplayLabels.get(member.environmentId) ??
+              member.environmentLabel ??
+              gt`Environment`}{" "}
+            · {member.workspaceRoot}
           </span>
         ) : null}
       </p>

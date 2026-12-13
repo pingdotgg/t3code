@@ -26,7 +26,6 @@ import {
   classifyEnsureLogLine,
   type ControlPlaneFetch,
   controlPlaneError,
-  generateSandboxName,
   inferRepoDirname,
   parseProfileHistory,
   parseProfileListOutput,
@@ -39,6 +38,7 @@ import {
   validateSandboxName,
   validateSandboxProviderName,
 } from "./controlPlane.ts";
+import { generateSandboxName } from "./sandboxNames.ts";
 
 /** What every operation can be handed: the `fetch` to send with (the runtime's own otherwise). */
 export interface ControlPlaneSandboxOptions {
@@ -191,8 +191,12 @@ export async function ensure(
       }
       sandboxName = validated;
     } else {
-      const hex = options.uuid().replace(/-/g, "").slice(0, 4);
-      sandboxName = generateSandboxName(knownRepo ?? undefined, hex);
+      const existing = await status(controlPlane, { fetch: get });
+      profile ??= existing.defaultProfile ?? undefined;
+      sandboxName = generateSandboxName(
+        options.uuid(),
+        new Set(existing.sandboxes.map((entry) => entry.name)),
+      );
     }
   } else {
     const validated = validateSandboxName(input.name?.trim() ?? "");

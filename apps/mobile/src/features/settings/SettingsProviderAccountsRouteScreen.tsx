@@ -62,14 +62,14 @@ export function SettingsProviderAccountsRouteScreen() {
           </Text>
         ) : (
           selectedTargets.map((environment) => (
-            <SettingsSection key={environment.environmentId} title={environment.label}>
+            <SettingsSection key={environment.environmentId} title={environment.displayLabel}>
               {!permittedEnvironments.has(environment.environmentId) ? (
                 <View className="gap-1 p-4">
                   <Text className="text-base text-foreground">
                     <T>Limited permissions</T>
                   </Text>
                   <Text className="text-sm text-foreground-muted">
-                    {gt`This session can view ${{ environment: environment.label }}'s providers but can't change their settings.`}
+                    {gt`This session can view ${{ environment: environment.displayLabel }}'s providers but can't change their settings.`}
                   </Text>
                 </View>
               ) : (
@@ -316,7 +316,7 @@ function ProviderAccount({
   function signOut() {
     Dialog.alert(
       gt`Sign out?`,
-      gt`Running threads sharing this sign-in on ${{ environment: environment.label }} will stop. Thread history is kept.`,
+      gt`Running threads sharing this sign-in on ${{ environment: environment.displayLabel }} will stop. Thread history is kept.`,
       [
         { text: gt`Cancel`, style: "cancel" },
         {

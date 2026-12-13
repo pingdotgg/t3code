@@ -10,7 +10,11 @@ import {
   presentConnectionDiagnosis,
 } from "@t3tools/client-runtime/connection";
 import type { SupervisorConnectionState } from "@t3tools/client-runtime/connection";
-import { isSandboxCatalogEntry } from "@t3tools/client-runtime/state/sandbox-logic";
+import {
+  catalogEntryDisplayLabel,
+  isSandboxCatalogEntry,
+} from "@t3tools/client-runtime/state/sandbox-logic";
+import type { SandboxNameScript } from "@t3tools/shared/sandbox/sandboxNames";
 import { AsyncResult } from "effect/reactivity";
 
 import type { MessageResolver } from "../../i18n/messages.ts";
@@ -58,6 +62,7 @@ export function connectionState(
 export function connectionDiagnosis(
   presentation: EnvironmentPresentation | null,
   state: SupervisorConnectionState,
+  script: SandboxNameScript,
   resolve: MessageResolver,
 ): ConnectionDiagnosis | null {
   if (presentation === null || !presentation.entry.enabled) return null;
@@ -67,7 +72,7 @@ export function connectionDiagnosis(
     connectionRoutes(presentation.entry).length === 1 && hasRelayRoute(presentation.entry);
   return presentConnectionDiagnosis(
     {
-      hostLabel: presentation.entry.target.label,
+      hostLabel: catalogEntryDisplayLabel(presentation.entry, script),
       state,
       via: relayOnly ? "relay" : "direct",
       clientVersion: t3Platform().appVersion(),

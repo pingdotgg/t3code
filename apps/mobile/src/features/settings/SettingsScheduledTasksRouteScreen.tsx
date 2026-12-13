@@ -514,7 +514,7 @@ export function SettingsScheduledTasksRouteScreen() {
               onEdit={(task) => {
                 startEditor({
                   environmentId: environment.environmentId,
-                  environmentLabel: environment.label,
+                  environmentLabel: environment.displayLabel,
                   draft: editDraft(task),
                 });
                 navigation.navigate("SettingsScheduledTaskEdit");
@@ -645,7 +645,7 @@ function SettingsScheduledTaskEditorScreen({ title }: { readonly title: string }
             environmentId={editor.environmentId}
             environmentLabel={
               availableTargets.find((target) => target.environmentId === editor.environmentId)
-                ?.label ?? editor.environmentLabel
+                ?.displayLabel ?? editor.environmentLabel
             }
             availableTargets={availableTargets}
             draft={editor.draft}
@@ -687,7 +687,7 @@ function SettingsScheduledTaskEditorScreen({ title }: { readonly title: string }
                   ? current
                   : {
                       environmentId: target.environmentId,
-                      environmentLabel: target.label,
+                      environmentLabel: target.displayLabel,
                       draft: {
                         ...draftForEnvironment(target.environmentId),
                         title: current.draft.title,
@@ -953,7 +953,7 @@ function TaskForm({
                 ? []
                 : availableTargets.map((target) => ({
                     id: target.environmentId,
-                    title: target.label,
+                    title: target.displayLabel,
                     image:
                       ENVIRONMENT_MACHINE_SYMBOLS[
                         resolveEnvironmentMachineKind(target.serverConfig)
@@ -1656,7 +1656,7 @@ function EnvironmentTasks({
 
   return (
     <SettingsSection
-      title={environment.label}
+      title={environment.displayLabel}
       titleIcon={
         <EnvironmentMachineSymbol
           kind={resolveEnvironmentMachineKind(environment.serverConfig)}

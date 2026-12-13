@@ -7,6 +7,7 @@ import {
   type ChatWidth,
   type HtmlPreviewWidth,
   type EffortDisplay,
+  type SandboxNameScript,
   type EnvironmentIdentificationMode,
   MAX_APPEARANCE_CONTRAST,
   MAX_GLASS_OPACITY,
@@ -91,6 +92,11 @@ const HTML_PREVIEW_WIDTH_LABELS: Record<HtmlPreviewWidth, string | Msg> = {
 const EFFORT_DISPLAY_LABELS: Record<EffortDisplay, string | Msg> = {
   label: msg({ context: "show effort as a word" })`Word`,
   bars: msg({ context: "show effort as bars" })`Bars`,
+};
+
+const SANDBOX_NAME_SCRIPT_LABELS: Record<SandboxNameScript, string | Msg> = {
+  runes: msg({ context: "write sandbox names in runes" })`Runes`,
+  latin: msg({ context: "write sandbox names in the Latin alphabet" })`Latin letters`,
 };
 
 export function AppearanceSettingsPanel() {
@@ -372,6 +378,41 @@ export function AppearanceSettingsPanel() {
                 <SelectPopup align="end" alignItemWithTrigger={false}>
                   <SelectItem value="label">{gt`Word (default)`}</SelectItem>
                   <SelectItem value="bars">{m(EFFORT_DISPLAY_LABELS.bars)}</SelectItem>
+                </SelectPopup>
+              </Select>
+            </div>
+          }
+        />
+        <SettingsRow
+          {...searchableSetting("sandbox-names")}
+          description={gt`How sandbox names are shown. Runes write each name in the Elder Futhark.`}
+          resetAction={
+            settings.sandboxNameScript !== DEFAULT_UNIFIED_SETTINGS.sandboxNameScript ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset sandbox names to default`}
+                onClick={() =>
+                  updateSettings({ sandboxNameScript: DEFAULT_UNIFIED_SETTINGS.sandboxNameScript })
+                }
+              />
+            ) : null
+          }
+          control={
+            <div className="w-full sm:w-40">
+              <Select
+                value={settings.sandboxNameScript}
+                onValueChange={(value) => {
+                  if (value === "runes" || value === "latin")
+                    updateSettings({ sandboxNameScript: value });
+                }}
+              >
+                <SelectTrigger size="sm" className="w-full min-w-0" aria-label={gt`Sandbox names`}>
+                  <SelectValue>
+                    {m(SANDBOX_NAME_SCRIPT_LABELS[settings.sandboxNameScript])}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectPopup align="end" alignItemWithTrigger={false}>
+                  <SelectItem value="runes">{gt`Runes (default)`}</SelectItem>
+                  <SelectItem value="latin">{m(SANDBOX_NAME_SCRIPT_LABELS.latin)}</SelectItem>
                 </SelectPopup>
               </Select>
             </div>

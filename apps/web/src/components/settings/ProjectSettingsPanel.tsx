@@ -33,7 +33,11 @@ import {
   type SidebarProjectGroupMember,
   type SidebarProjectSnapshot,
 } from "../../sidebarProjectGrouping";
-import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
+import {
+  useEnvironmentDisplayLabels,
+  useEnvironments,
+  usePrimaryEnvironmentId,
+} from "../../state/environments";
 import { useThreadShells, waitForProjectRemoval } from "../../state/entities";
 import { refreshProjectFaviconUrl } from "../../state/assets";
 import { projectEnvironment } from "../../state/projects";
@@ -89,6 +93,7 @@ function isGroupingSelection(value: unknown): value is SidebarProjectGroupingMod
 // Grouping overrides are client settings, so they stay editable without project write access.
 function CheckoutGroupingSelect({ member }: { member: SidebarProjectGroupMember }) {
   const gt = useGT();
+  const environmentDisplayLabels = useEnvironmentDisplayLabels();
   const m = useMessages();
   const overrideKey = derivePhysicalProjectKey(member);
   const globalMode = useClientSettings((settings) => settings.sidebarProjectGroupingMode);
@@ -126,7 +131,7 @@ function CheckoutGroupingSelect({ member }: { member: SidebarProjectGroupMember 
         size="sm"
         aria-label={gt`Grouping rule for ${{ path: member.workspaceRoot }} on ${{
           environment: member.environmentLabel
-            ? `${member.environmentLabel} (${member.environmentId})`
+            ? `${environmentDisplayLabels.get(member.environmentId) ?? member.environmentLabel} (${member.environmentId})`
             : member.environmentId,
         }}`}
       >
@@ -274,6 +279,7 @@ function ProjectDetail({
   hasOtherMembers: boolean;
 }) {
   const gt = useGT();
+  const environmentDisplayLabels = useEnvironmentDisplayLabels();
   const navigate = useNavigate({ from: "/settings" });
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const { environments } = useEnvironments();
@@ -480,7 +486,11 @@ function ProjectDetail({
           return members.map((member) => (
             <SettingsRow
               key={member.physicalProjectKey}
-              title={member.environmentLabel ?? gt`Environment`}
+              title={
+                environmentDisplayLabels.get(member.environmentId) ??
+                member.environmentLabel ??
+                gt`Environment`
+              }
               description={member.workspaceRoot}
               control={checkoutControls(member)}
             />

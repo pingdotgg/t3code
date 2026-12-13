@@ -1588,7 +1588,7 @@ export default function ChatView(props: ChatViewProps) {
     activeThread == null ? null : (environmentById.get(activeThread.environmentId) ?? null);
   const activeEnvironmentUnavailable =
     activeEnvironment !== null && activeEnvironment.connection.phase !== "connected";
-  const activeEnvironmentUnavailableLabel = activeEnvironment?.label ?? null;
+  const activeEnvironmentUnavailableLabel = activeEnvironment?.displayLabel ?? null;
   const activeEnvironmentUnavailableState = (() => {
     if (!activeEnvironmentUnavailable || !activeEnvironmentUnavailableLabel || !activeEnvironment) {
       return null;
@@ -1716,6 +1716,7 @@ export default function ChatView(props: ChatViewProps) {
 
   const sandboxTarget = !isServerThread ? draftThread?.sandboxTarget : undefined;
   const sandboxTargetActive = (sandboxTarget?.mode ?? "local") !== "local";
+  const sandboxNameScript = useClientSettings((settings) => settings.sandboxNameScript);
   const loadBalancingSettings = useClientSettings((settings) => ({
     loadBalancingEnabled: settings.loadBalancingEnabled,
     loadBalancingWeights: settings.loadBalancingWeights,
@@ -3291,6 +3292,7 @@ export default function ChatView(props: ChatViewProps) {
       onDismiss: sandboxDispatch.dismiss,
       onEditQueuedPrompt: sandboxDispatch.editQueuedPrompt,
     },
+    sandboxNameScript,
     messages,
   );
   const [pendingChatSignIn, setPendingChatSignIn] = useState<{
@@ -4011,7 +4013,7 @@ export default function ChatView(props: ChatViewProps) {
       ? sandboxHostUnavailable && sandboxHostEnvironment
         ? {
             environmentId: sandboxHostEnvironment.environmentId,
-            label: sandboxHostEnvironment.label,
+            label: sandboxHostEnvironment.displayLabel,
             connection: sandboxHostEnvironment.connection,
           }
         : null

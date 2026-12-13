@@ -80,8 +80,13 @@ vi.mock("../triage/usePrepareTriage", () => ({ usePrepareTriage: () => mocks.pre
 vi.mock("../../state/use-remote-environment-registry", () => ({
   useSavedRemoteConnections: () => ({ savedConnectionsById: {} }),
   useRemoteConnectionStatus: () => ({ connectedEnvironments: [] }),
+  useSavedEnvironmentLabels: () => new Map(),
   setPendingConnectionError: vi.fn(),
 }));
+vi.mock("../../state/preferences", async () => {
+  const { Atom } = await import("effect/reactivity");
+  return { sandboxNameScriptAtom: Atom.make("latin") };
+});
 vi.mock("../../state/use-model-option-memory", () => ({
   rememberModelOptions: vi.fn(),
   withRememberedModelOptions: mocks.restoreModelOptions,

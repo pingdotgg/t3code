@@ -18,6 +18,8 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useShallow } from "zustand/react/shallow";
 import { terminalContextDisplayLabels } from "~/lib/terminalContext";
 import { cn } from "~/lib/utils";
+import { useClientSettings } from "~/hooks/useSettings";
+import { displaySandboxName } from "@t3tools/shared/sandbox/sandboxNames";
 import { markdownProseDirection, textDirection } from "~/textDirection";
 import { useTerminalLabelsByThreadKey } from "~/state/terminalSessions";
 import { resolveSidebarRowAccessibility } from "../Sidebar.logic";
@@ -168,6 +170,7 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
   const { draftId, onContextMenu, onDiscard, onNavigate } = props;
   const composer = props.composer ?? EMPTY_COMPOSER_PARTS;
   const gt = useGT();
+  const sandboxNameScript = useClientSettings((settings) => settings.sandboxNameScript);
   const resolve = useMessages();
   const terminalLabels = terminalContextDisplayLabels(composer.terminalContexts, resolve);
   const promptPreview =
@@ -250,21 +253,24 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
     event.stopPropagation();
     onDiscard(draftId);
   };
+  const sandboxDisplayName = props.sandboxIndicator?.label
+    ? displaySandboxName(props.sandboxIndicator.label, sandboxNameScript)
+    : null;
   const draftSandboxTooltipLabel = props.sandboxIndicator?.isSandbox
     ? props.sandboxIndicator.sleepState === "asleep"
-      ? props.sandboxIndicator.label
-        ? gt`Sandbox · ${{ sandbox: props.sandboxIndicator.label }} · Asleep`
+      ? sandboxDisplayName
+        ? gt`Sandbox · ${{ sandbox: sandboxDisplayName }} · Asleep`
         : gt`Sandbox · Asleep`
       : props.sandboxIndicator.sleepState === "waking"
-        ? props.sandboxIndicator.label
-          ? gt`Sandbox · ${{ sandbox: props.sandboxIndicator.label }} · Waking…`
+        ? sandboxDisplayName
+          ? gt`Sandbox · ${{ sandbox: sandboxDisplayName }} · Waking…`
           : gt`Sandbox · Waking…`
         : props.sandboxIndicator.sleepState === "deleted"
-          ? props.sandboxIndicator.label
-            ? gt`Sandbox · ${{ sandbox: props.sandboxIndicator.label }} · Deleted`
+          ? sandboxDisplayName
+            ? gt`Sandbox · ${{ sandbox: sandboxDisplayName }} · Deleted`
             : gt`Sandbox · Deleted`
-          : props.sandboxIndicator.label
-            ? gt`Sandbox · ${{ sandbox: props.sandboxIndicator.label }}`
+          : sandboxDisplayName
+            ? gt`Sandbox · ${{ sandbox: sandboxDisplayName }}`
             : gt`Sandbox`
     : null;
   return (

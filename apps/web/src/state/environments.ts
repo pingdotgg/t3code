@@ -5,11 +5,14 @@ import {
   type EnvironmentPresentation as BaseEnvironmentPresentation,
 } from "@t3tools/client-runtime/connection";
 import { Discovery } from "@t3tools/client-runtime/relay";
+import { catalogEntryDisplayLabel } from "@t3tools/client-runtime/state/sandbox-logic";
 import type { EnvironmentId } from "@t3tools/contracts";
+import type { SandboxNameScript } from "@t3tools/contracts/settings";
 import * as Option from "effect/Option";
 import { useState } from "react";
 
 import { environmentCatalog } from "../connection/catalog";
+import { getClientSettings, useClientSettings } from "../hooks/useSettings";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import {
   environmentPresentations,
@@ -23,6 +26,7 @@ import { usePreparedConnection } from "./session";
 export interface EnvironmentPresentation extends BaseEnvironmentPresentation {
   readonly environmentId: EnvironmentId;
   readonly label: string;
+  readonly displayLabel: string;
   readonly displayUrl: string | null;
   readonly relayManaged: boolean;
   readonly pinned: boolean;
@@ -31,11 +35,13 @@ export interface EnvironmentPresentation extends BaseEnvironmentPresentation {
 function projectEnvironmentPresentation(
   environmentId: EnvironmentId,
   presentation: BaseEnvironmentPresentation,
+  sandboxNameScript: SandboxNameScript,
 ): EnvironmentPresentation {
   return {
     ...presentation,
     environmentId,
     label: presentation.entry.target.label,
+    displayLabel: catalogEntryDisplayLabel(presentation.entry, sandboxNameScript),
     displayUrl: connectionCatalogDisplayUrl(presentation.entry),
     relayManaged: hasRelayRoute(presentation.entry),
     pinned: presentation.entry.pinned === true,
@@ -46,9 +52,10 @@ export function useEnvironments() {
   const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
   const networkStatus = useAtomValue(environmentCatalog.networkStatusValueAtom);
   const presentationById = useAtomValue(environmentPresentations.presentationsAtom);
+  const sandboxNameScript = useClientSettings((settings) => settings.sandboxNameScript);
 
   const environments = [...presentationById.entries()].map(([environmentId, presentation]) =>
-    projectEnvironmentPresentation(environmentId, presentation),
+    projectEnvironmentPresentation(environmentId, presentation, sandboxNameScript),
   );
 
   return {
@@ -83,16 +90,23 @@ export function readEnvironment(environmentId: EnvironmentId): EnvironmentPresen
   const presentation = appAtomRegistry
     .get(environmentPresentations.presentationsAtom)
     .get(environmentId);
-  return presentation ? projectEnvironmentPresentation(environmentId, presentation) : null;
+  return presentation
+    ? projectEnvironmentPresentation(
+        environmentId,
+        presentation,
+        getClientSettings().sandboxNameScript,
+      )
+    : null;
 }
 
 export function useEnvironment(
   environmentId: EnvironmentId | null,
 ): EnvironmentPresentation | null {
   const { presentation } = useEnvironmentPresentation(environmentId);
+  const sandboxNameScript = useClientSettings((settings) => settings.sandboxNameScript);
   return environmentId === null || presentation === null
     ? null
-    : projectEnvironmentPresentation(environmentId, presentation);
+    : projectEnvironmentPresentation(environmentId, presentation, sandboxNameScript);
 }
 
 export function usePrimaryEnvironment(): EnvironmentPresentation | null {
@@ -122,6 +136,21 @@ export function useRetainedRelayEnvironments() {
 
 export function useEnvironmentIdentities() {
   return useAtomValue(environmentSummaries.identitiesAtom);
+}
+
+export function useEnvironmentDisplayLabels(): ReadonlyMap<EnvironmentId, string> {
+  const identities = useEnvironmentIdentities();
+  const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
+  const sandboxNameScript = useClientSettings((settings) => settings.sandboxNameScript);
+  return new Map(
+    identities.map(({ environmentId, label }) => {
+      const entry = catalog.entries.get(environmentId);
+      return [
+        environmentId,
+        entry ? catalogEntryDisplayLabel(entry, sandboxNameScript) : label,
+      ] as const;
+    }),
+  );
 }
 
 export function usePullRequestsSupported() {

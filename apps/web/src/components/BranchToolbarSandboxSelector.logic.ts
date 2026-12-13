@@ -7,9 +7,11 @@ import {
   resolveEffectiveProfile,
   sandboxNameProblem,
 } from "@t3tools/client-runtime/state/sandbox-logic";
+import { displaySandboxName, type SandboxNameScript } from "@t3tools/shared/sandbox/sandboxNames";
 import { msg } from "gt-react";
 
 import type { DraftSandboxTarget } from "../composerDraftStore";
+import { displaySandboxLabel } from "../state/sandbox.logic";
 import { m, type MessageResolver } from "../i18n/messages";
 import type { SandboxDispatchMode, SandboxDispatchPhase } from "./chat/SandboxSetupBanner";
 
@@ -175,6 +177,7 @@ export function resolveRunTargetTriggerSummary(
     readonly autoEnvironmentLabel?: string | undefined;
     readonly activeSandboxFromEnvironment?: SandboxEntry | null | undefined;
     readonly activeSandboxEnvironmentFallback?: { readonly label: string } | null | undefined;
+    readonly sandboxNameScript: SandboxNameScript;
   },
   resolve: MessageResolver = m,
 ): RunTargetTriggerSummary {
@@ -186,6 +189,7 @@ export function resolveRunTargetTriggerSummary(
     autoEnvironmentLabel,
     activeSandboxFromEnvironment,
     activeSandboxEnvironmentFallback,
+    sandboxNameScript,
   } = input;
 
   if (target.mode === "new") {
@@ -193,7 +197,7 @@ export function resolveRunTargetTriggerSummary(
     const customName = target.sandboxName?.trim();
     const label =
       customName && customName.length > 0
-        ? customName
+        ? displaySandboxName(customName, sandboxNameScript)
         : profile
           ? resolve(msg`New · ${{ profile }}`)
           : resolve(msg("New sandbox"));
@@ -214,7 +218,9 @@ export function resolveRunTargetTriggerSummary(
       : undefined;
     return {
       kind: "sandbox-existing",
-      label: matched?.name ?? (selectedName || resolve(msg("Select sandbox"))),
+      label: selectedName
+        ? displaySandboxName(matched?.name ?? selectedName, sandboxNameScript)
+        : resolve(msg("Select sandbox")),
       machine: "server",
       isAwake: matched?.status === "awake",
       hasStatusDot: selectedName.length > 0,
@@ -236,7 +242,7 @@ export function resolveRunTargetTriggerSummary(
   if (activeSandboxFromEnvironment) {
     return {
       kind: "sandbox-existing",
-      label: activeSandboxFromEnvironment.name,
+      label: displaySandboxName(activeSandboxFromEnvironment.name, sandboxNameScript),
       machine: "server",
       isAwake: activeSandboxFromEnvironment.status === "awake",
       hasStatusDot: true,
@@ -247,7 +253,7 @@ export function resolveRunTargetTriggerSummary(
   if (activeSandboxEnvironmentFallback) {
     return {
       kind: "sandbox-existing",
-      label: activeSandboxEnvironmentFallback.label,
+      label: displaySandboxLabel(activeSandboxEnvironmentFallback.label, sandboxNameScript),
       machine: "server",
       isAwake: true,
       hasStatusDot: true,
@@ -275,9 +281,11 @@ export interface SandboxLaunchTriggerState {
 /** Formats live sandbox creation, waking, or connection status for the `"Run on"` trigger. */
 export function resolveSandboxLaunchTriggerLabel(
   state: SandboxLaunchTriggerState,
+  sandboxNameScript: SandboxNameScript,
   resolve: MessageResolver = m,
 ): { readonly label: string; readonly suffix: string | null; readonly tooltip: string } {
-  const sandbox = state.sandboxName?.trim() || null;
+  const sandboxName = state.sandboxName?.trim() || null;
+  const sandbox = sandboxName ? displaySandboxName(sandboxName, sandboxNameScript) : null;
   if (sandbox) {
     let suffix: string;
     switch (state.phase) {

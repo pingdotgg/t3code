@@ -123,7 +123,7 @@ describe("control plane sandboxes", () => {
     const plane = controlPlane((asked) =>
       asked.path === "/v1/run"
         ? streamed([
-            { err: "sbx: creating sandbox api-a1b2\n" },
+            { err: "sbx: creating sandbox auld-orm\n" },
             { err: "sbx: cloning acme/api\n" },
             { out: '{"sandbox":{"workdir":"/work/api","s3EnvironmentId":"env-1"}}\n' },
             { exit: 0 },
@@ -138,32 +138,35 @@ describe("control plane sandboxes", () => {
     );
     expect(ready).toEqual({
       stage: "ready",
-      message: 'Sandbox "api-a1b2" ready',
-      sandboxName: "api-a1b2",
+      message: 'Sandbox "auld-orm" ready',
+      sandboxName: "auld-orm",
       profile: "team",
       connection: { kind: "relay", environmentId: "env-1", sandboxWorkdir: "/work/api" },
     });
     expect(events[0]?.stage).toBe("checking");
     expect(events[1]).toEqual({
       stage: "creating",
-      message: 'Creating sandbox "api-a1b2"…',
-      sandboxName: "api-a1b2",
+      message: 'Creating sandbox "auld-orm"…',
+      sandboxName: "auld-orm",
       profile: "team",
     });
     expect(events.filter((event) => event.logLine).map((event) => event.logLine)).toEqual([
-      "sbx: creating sandbox api-a1b2",
+      "sbx: creating sandbox auld-orm",
       "sbx: cloning acme/api",
     ]);
     expect(events.slice(-2).map((event) => event.stage)).toEqual(["connecting", "ready"]);
     expect(
       plane.asked.filter((one) => one.path === "/v1/call").map((one) => one.body.argv),
-    ).toEqual([["profile", "ls", "--json"]]);
+    ).toEqual([
+      ["profile", "ls", "--json"],
+      ["ls", "--json"],
+    ]);
     const up = plane.asked.find((one) => one.path === "/v1/run");
     expect(up?.body).toEqual({
       profile: "team",
       argv: [
         "up",
-        "api-a1b2",
+        "auld-orm",
         "--repo",
         "https://github.com/acme/api.git",
         "--provider",

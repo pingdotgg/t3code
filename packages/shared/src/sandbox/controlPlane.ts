@@ -431,24 +431,6 @@ export function mergeSandboxProviders(
   return Array.from(byName.values());
 }
 
-export function generateSandboxName(
-  projectTitleOrRepo?: string | null,
-  randomHex = "a1b2",
-): string {
-  const repoPart = inferRepoDirname(projectTitleOrRepo) ?? projectTitleOrRepo ?? "sbx";
-  const slug = repoPart
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-  const suffix = randomHex
-    .toLowerCase()
-    .replace(/[^a-z0-9]/g, "")
-    .slice(0, 4)
-    .padEnd(4, "0");
-  const prefix = (slug || "sbx").slice(0, 31 - 1 - suffix.length).replace(/-+$/g, "") || "sbx";
-  return `${prefix}-${suffix}`;
-}
-
 export function inferRepoDirname(repoUrl?: string | null): string | null {
   if (!repoUrl) return null;
   const trimmed = repoUrl

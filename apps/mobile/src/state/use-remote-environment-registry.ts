@@ -24,6 +24,7 @@ import {
   createRemoteEnvironmentProjectionAtoms,
   createSavedEnvironmentLabelsAtom,
 } from "./remote-environment-projections";
+import { sandboxNameScriptAtom } from "./preferences";
 import { serverEnvironment } from "./server";
 import { relayEnvironmentDiscovery } from "./relay";
 import { connectPairingUrl as connectPairingUrlCommand } from "../connection/onboarding";
@@ -107,10 +108,20 @@ const EMPTY_RUNTIME_STATE_ATOM = Atom.make<EnvironmentRuntimeState | null>(null)
 
 export const savedEnvironmentLabelsAtom = createSavedEnvironmentLabelsAtom(
   environmentCatalog.catalogValueAtom,
+  sandboxNameScriptAtom,
 );
 
 export function useSavedEnvironmentLabels(): ReadonlyMap<EnvironmentId, string> {
   return useAtomValue(savedEnvironmentLabelsAtom);
+}
+
+export function useEnvironmentDisplayLabel<Label extends string | null>(
+  environmentId: EnvironmentId | null,
+  label: Label,
+): string | Label {
+  return useAtomValue(savedEnvironmentLabelsAtom, (labels) =>
+    environmentId === null ? label : (labels.get(environmentId) ?? label),
+  );
 }
 
 export const savedConnectionsByIdAtom = Atom.make((get) => {

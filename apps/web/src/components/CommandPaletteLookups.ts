@@ -36,6 +36,11 @@ export function useEnvironmentLookups() {
             : isLocal
               ? gt`${{ label: environment.label }} (Local)`
               : environment.label,
+          displayLabel: isPrimary
+            ? gt({ context: "machine location" })`Local`
+            : isLocal
+              ? gt`${{ label: environment.displayLabel }} (Local)`
+              : environment.displayLabel,
           machine: resolveEnvironmentMachineKind(environment.serverConfig),
         },
       ] as const;

@@ -36,6 +36,7 @@ export function ArchivedThreadsRouteScreen() {
             .map((environment) => ({
               environmentId: environment.environmentId,
               label: environment.label,
+              displayLabel: environment.displayLabel,
               isPinned: environment.pinned,
             })),
           Order.mapInput(Order.String, (environment: ArchivedThreadsHeaderEnvironment) =>

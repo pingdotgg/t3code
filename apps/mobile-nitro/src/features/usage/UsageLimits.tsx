@@ -28,7 +28,10 @@ import { Text, View } from "nitro-ui-renderer";
 
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import type { UsageRoutes } from "../../routes.ts";
-import { environmentPresentations } from "../../state/environments.ts";
+import {
+  environmentDisplayLabelsAtom,
+  environmentPresentations,
+} from "../../state/environments.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { Icon } from "../../ui/Icon.tsx";
@@ -81,6 +84,7 @@ export function useRefreshLimits(
   active: boolean,
 ) {
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
+  const displayLabels = useAtomValue(environmentDisplayLabelsAtom);
   const now = useNowMinuteMs();
   const [refreshing, setRefreshing] = useState(false);
   const refreshingRef = useRef(false);
@@ -95,7 +99,10 @@ export function useRefreshLimits(
   );
   const failedLabels = selected
     .filter(([environmentId]) => failedIds.has(environmentId))
-    .map(([, presentation]) => presentation.entry.target.label);
+    .map(
+      ([environmentId, presentation]) =>
+        displayLabels.get(environmentId) ?? presentation.entry.target.label,
+    );
 
   const refresh = async () => {
     if (refreshingRef.current) return;

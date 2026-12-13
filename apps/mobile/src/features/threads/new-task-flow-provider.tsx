@@ -76,8 +76,11 @@ import { type QueuedThreadMessage } from "../../state/thread-outbox";
 import {
   setPendingConnectionError,
   useRemoteConnectionStatus,
+  useSavedEnvironmentLabels,
   useSavedRemoteConnections,
 } from "../../state/use-remote-environment-registry";
+import { sandboxNameScriptAtom } from "../../state/preferences";
+import { displaySandboxName } from "@t3tools/shared/sandbox/sandboxNames";
 import { availableScratchWorkspaceRoot } from "@t3tools/client-runtime/operations/projects";
 import {
   isAtomCommandInterrupted,
@@ -260,6 +263,14 @@ export function NewTaskFlowProvider(
   const { savedConnectionsById } = useSavedRemoteConnections();
   // A sandbox's server names itself after its container; the draft names it after the sandbox.
   const { sandboxEnvironments } = useSandboxPreferences();
+  const sandboxNameScript = useAtomValue(sandboxNameScriptAtom);
+  const environmentDisplayLabels = useSavedEnvironmentLabels();
+  const environmentDisplayLabel = (environmentId: EnvironmentId, label: string) => {
+    const sandboxName = sandboxEnvironments[environmentId];
+    return sandboxName === undefined
+      ? (environmentDisplayLabels.get(environmentId) ?? label)
+      : displaySandboxName(sandboxName, sandboxNameScript);
+  };
   const groupingSettings = useMobileProjectGroupingSettings();
 
   const projectScopes = sortHomeProjectScopes({
@@ -917,8 +928,10 @@ export function NewTaskFlowProvider(
     if (isScratchDraft) {
       return scratchEnvironments.map((environment) => ({
         environmentId: environment.environmentId,
-        environmentLabel:
-          sandboxEnvironments[environment.environmentId] ?? environment.environmentLabel,
+        environmentLabel: environmentDisplayLabel(
+          environment.environmentId,
+          environment.environmentLabel,
+        ),
         isPinned: environment.isPinned,
       }));
     }
@@ -961,8 +974,10 @@ export function NewTaskFlowProvider(
       seen.add(project.environmentId);
       result.push({
         environmentId: project.environmentId,
-        environmentLabel:
-          sandboxEnvironments[project.environmentId] ?? environment.environmentLabel,
+        environmentLabel: environmentDisplayLabel(
+          project.environmentId,
+          environment.environmentLabel,
+        ),
         isPinned: pinnedById.get(project.environmentId) === true,
       });
     }

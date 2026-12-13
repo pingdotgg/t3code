@@ -45,7 +45,9 @@ export function DatabaseStorageNotice({
         <SettingsActionRow
           key={environmentId}
           icon="doc.on.doc"
-          label={targets.find((target) => target.environmentId === environmentId)?.label ?? ""}
+          label={
+            targets.find((target) => target.environmentId === environmentId)?.displayLabel ?? ""
+          }
           description={status.compactCommand}
           detail={gt`${{ size: gib.format(status.reclaimableBytes / 1024 ** 3) }} GiB`}
           onPress={() => copyTextWithHaptic(status.compactCommand, { target: "command" })}

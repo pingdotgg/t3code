@@ -233,6 +233,7 @@ describe("BranchToolbarSandboxSelector.logic", () => {
   it("resolves consolidated trigger summaries across machine, auto balance, and sandbox states", () => {
     expect(
       resolveRunTargetTriggerSummary({
+        sandboxNameScript: "latin",
         target: { mode: "local" },
         sandboxes: SANDBOXES,
         defaultProfile: "dev",
@@ -249,6 +250,7 @@ describe("BranchToolbarSandboxSelector.logic", () => {
 
     expect(
       resolveRunTargetTriggerSummary({
+        sandboxNameScript: "latin",
         target: { mode: "local" },
         sandboxes: SANDBOXES,
         defaultProfile: "dev",
@@ -266,6 +268,7 @@ describe("BranchToolbarSandboxSelector.logic", () => {
 
     expect(
       resolveRunTargetTriggerSummary({
+        sandboxNameScript: "latin",
         target: { mode: "existing", sandboxName: "match-awake" },
         sandboxes: SANDBOXES,
         defaultProfile: "dev",
@@ -282,6 +285,7 @@ describe("BranchToolbarSandboxSelector.logic", () => {
 
     expect(
       resolveRunTargetTriggerSummary({
+        sandboxNameScript: "latin",
         target: { mode: "local" },
         sandboxes: SANDBOXES,
         defaultProfile: "dev",
@@ -299,6 +303,7 @@ describe("BranchToolbarSandboxSelector.logic", () => {
 
     expect(
       resolveRunTargetTriggerSummary({
+        sandboxNameScript: "latin",
         target: { mode: "new", sandboxName: "custom-box", profile: "t3-cloud" },
         sandboxes: SANDBOXES,
         defaultProfile: "dev",
@@ -315,6 +320,7 @@ describe("BranchToolbarSandboxSelector.logic", () => {
 
     expect(
       resolveRunTargetTriggerSummary({
+        sandboxNameScript: "latin",
         target: { mode: "new", profile: "t3-cloud" },
         sandboxes: SANDBOXES,
         defaultProfile: "dev",
@@ -331,6 +337,7 @@ describe("BranchToolbarSandboxSelector.logic", () => {
 
     expect(
       resolveRunTargetTriggerSummary({
+        sandboxNameScript: "latin",
         target: { mode: "new" },
         sandboxes: SANDBOXES,
         defaultProfile: null,
@@ -347,6 +354,7 @@ describe("BranchToolbarSandboxSelector.logic", () => {
 
     expect(
       resolveRunTargetTriggerSummary({
+        sandboxNameScript: "latin",
         target: { mode: "local" },
         sandboxes: SANDBOXES,
         defaultProfile: "dev",
@@ -419,12 +427,15 @@ describe("BranchToolbarSandboxSelector.logic", () => {
 
   it("formats live sandbox launch states for the Run on trigger", () => {
     expect(
-      resolveSandboxLaunchTriggerLabel({
-        phase: "ensuring",
-        sandboxName: null,
-        stageLabel: "Creating and booting sandbox…",
-        mode: "new",
-      }),
+      resolveSandboxLaunchTriggerLabel(
+        {
+          phase: "ensuring",
+          sandboxName: null,
+          stageLabel: "Creating and booting sandbox…",
+          mode: "new",
+        },
+        "latin",
+      ),
     ).toEqual({
       label: "Creating sandbox…",
       suffix: null,
@@ -432,12 +443,15 @@ describe("BranchToolbarSandboxSelector.logic", () => {
     });
 
     expect(
-      resolveSandboxLaunchTriggerLabel({
-        phase: "ensuring",
-        sandboxName: "sbxctl-a1b2",
-        stageLabel: "Installing workspace",
-        mode: "new",
-      }),
+      resolveSandboxLaunchTriggerLabel(
+        {
+          phase: "ensuring",
+          sandboxName: "sbxctl-a1b2",
+          stageLabel: "Installing workspace",
+          mode: "new",
+        },
+        "latin",
+      ),
     ).toEqual({
       label: "sbxctl-a1b2",
       suffix: "Creating…",
@@ -445,12 +459,15 @@ describe("BranchToolbarSandboxSelector.logic", () => {
     });
 
     expect(
-      resolveSandboxLaunchTriggerLabel({
-        phase: "ensuring",
-        sandboxName: "sbxctl-a1b2",
-        stageLabel: "Waking sandbox",
-        mode: "wake",
-      }),
+      resolveSandboxLaunchTriggerLabel(
+        {
+          phase: "ensuring",
+          sandboxName: "sbxctl-a1b2",
+          stageLabel: "Waking sandbox",
+          mode: "wake",
+        },
+        "latin",
+      ),
     ).toEqual({
       label: "sbxctl-a1b2",
       suffix: "Waking…",
@@ -458,12 +475,15 @@ describe("BranchToolbarSandboxSelector.logic", () => {
     });
 
     expect(
-      resolveSandboxLaunchTriggerLabel({
-        phase: "ensuring",
-        sandboxName: "sbxctl-a1b2",
-        stageLabel: "",
-        mode: "existing",
-      }),
+      resolveSandboxLaunchTriggerLabel(
+        {
+          phase: "ensuring",
+          sandboxName: "sbxctl-a1b2",
+          stageLabel: "",
+          mode: "existing",
+        },
+        "latin",
+      ),
     ).toEqual({
       label: "sbxctl-a1b2",
       suffix: "Starting…",
@@ -471,36 +491,48 @@ describe("BranchToolbarSandboxSelector.logic", () => {
     });
 
     expect(
-      resolveSandboxLaunchTriggerLabel({
-        phase: "connecting",
-        sandboxName: "sbxctl-a1b2",
-        stageLabel: "",
-        mode: "new",
-      }).suffix,
+      resolveSandboxLaunchTriggerLabel(
+        {
+          phase: "connecting",
+          sandboxName: "sbxctl-a1b2",
+          stageLabel: "",
+          mode: "new",
+        },
+        "latin",
+      ).suffix,
     ).toBe("Connecting…");
     expect(
-      resolveSandboxLaunchTriggerLabel({
-        phase: "opening_project",
-        sandboxName: "sbxctl-a1b2",
-        stageLabel: "",
-        mode: "new",
-      }).suffix,
+      resolveSandboxLaunchTriggerLabel(
+        {
+          phase: "opening_project",
+          sandboxName: "sbxctl-a1b2",
+          stageLabel: "",
+          mode: "new",
+        },
+        "latin",
+      ).suffix,
     ).toBe("Opening…");
     expect(
-      resolveSandboxLaunchTriggerLabel({
-        phase: "waiting_auth",
-        sandboxName: "sbxctl-a1b2",
-        stageLabel: "",
-        mode: "new",
-      }).suffix,
+      resolveSandboxLaunchTriggerLabel(
+        {
+          phase: "waiting_auth",
+          sandboxName: "sbxctl-a1b2",
+          stageLabel: "",
+          mode: "new",
+        },
+        "latin",
+      ).suffix,
     ).toBe("Sign in…");
     expect(
-      resolveSandboxLaunchTriggerLabel({
-        phase: "dispatching",
-        sandboxName: "sbxctl-a1b2",
-        stageLabel: "",
-        mode: "new",
-      }).suffix,
+      resolveSandboxLaunchTriggerLabel(
+        {
+          phase: "dispatching",
+          sandboxName: "sbxctl-a1b2",
+          stageLabel: "",
+          mode: "new",
+        },
+        "latin",
+      ).suffix,
     ).toBe("Sending…");
   });
 });

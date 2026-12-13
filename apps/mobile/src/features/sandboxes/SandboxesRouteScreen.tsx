@@ -15,6 +15,7 @@ import {
   type SandboxOwnerIdentity,
 } from "@t3tools/client-runtime/state/sandbox-logic";
 import type { EnvironmentId, SandboxEntry, SandboxProfileInfo } from "@t3tools/contracts";
+import { displaySandboxName } from "@t3tools/shared/sandbox/sandboxNames";
 import { AsyncResult } from "effect/reactivity";
 import { part, plural, T, useGT, useMessages, Var } from "gt-react-native";
 import { useState } from "react";
@@ -35,7 +36,7 @@ import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { useSearchToolbarInset } from "../../components/ui/useBarInset";
 import { environmentCatalog } from "../../connection/catalog";
 import { useThreadShells } from "../../state/entities";
-import { saveMobilePreferences } from "../../state/preferences";
+import { sandboxNameScriptAtom, saveMobilePreferences } from "../../state/preferences";
 import {
   connectAllSandboxes,
   controlPlaneAccountAtom,
@@ -245,7 +246,7 @@ function HostSandboxes(props: {
     Dialog.alert(
       gt`Shared sessions`,
       !synced.enabled
-        ? gt`Shared sessions are not turned on for ${{ host: props.host.label }}.`
+        ? gt`Shared sessions are not turned on for ${{ host: props.host.displayLabel }}.`
         : (synced.message ??
             gt`Uploaded ${{ uploaded: synced.uploaded.length }}, downloaded ${{ downloaded: synced.downloaded.length }}, reloaded ${{ reloaded: synced.reloaded.length }}.`),
     );
@@ -297,16 +298,16 @@ function HostSandboxes(props: {
       ? {
           id: "host",
           title: gt`This device talks to the control plane directly`,
-          subtitle: props.host.displayUrl ?? props.host.label,
+          subtitle: props.host.displayUrl ?? props.host.displayLabel,
           disabled: true,
           onPress: () => {},
         }
       : {
           id: "host",
-          title: gt`Managed through ${{ host: props.host.label }}`,
+          title: gt`Managed through ${{ host: props.host.displayLabel }}`,
           items: props.candidates.map((candidate) => ({
             id: `host:${candidate.environmentId}`,
-            title: candidate.label,
+            title: candidate.displayLabel,
             subtitle: candidate.displayUrl ?? undefined,
             selected: candidate.environmentId === hostId,
             onPress: () =>
@@ -369,7 +370,7 @@ function HostSandboxes(props: {
         {direct && signedOut ? (
           <EmptyState
             title={gt`Sign in to the control plane`}
-            detail={gt`This device asks the control plane at ${{ url: props.host.label }} itself. Sign in there to list, make and wake your sandboxes.`}
+            detail={gt`This device asks the control plane at ${{ url: props.host.displayLabel }} itself. Sign in there to list, make and wake your sandboxes.`}
             actionLabel={gt`Sign in`}
             onAction={() => navigation.navigate("SettingsSandboxControlPlane")}
           />
@@ -378,8 +379,8 @@ function HostSandboxes(props: {
             title={gt`Could not load sandboxes`}
             detail={
               direct
-                ? gt`${{ error: status.error }} This device asks the control plane at ${{ url: props.host.label }} itself.`
-                : gt`${{ error: status.error }} Sandbox requests go through ${{ host: props.host.label }}. A sandbox cannot answer them: connect a computer running ${{ product: "S3 Code" }}.`
+                ? gt`${{ error: status.error }} This device asks the control plane at ${{ url: props.host.displayLabel }} itself.`
+                : gt`${{ error: status.error }} Sandbox requests go through ${{ host: props.host.displayLabel }}. A sandbox cannot answer them: connect a computer running ${{ product: "S3 Code" }}.`
             }
             actionLabel={gt`Retry`}
             onAction={refresh}
@@ -391,7 +392,7 @@ function HostSandboxes(props: {
         ) : problem === "unavailable" ? (
           <EmptyState
             title={gt`Sandboxes unavailable`}
-            detail={gt`Install sbxctl on ${{ host: props.host.label }} or set a control plane below.`}
+            detail={gt`Install sbxctl on ${{ host: props.host.displayLabel }} or set a control plane below.`}
             actionLabel={gt`Check again`}
             onAction={refresh}
           />
@@ -493,7 +494,7 @@ function HostSandboxes(props: {
               footer={
                 controlPlane
                   ? gt`From the control plane at ${{ url: controlPlane }}, asked directly from this device.`
-                  : gt`From sbxctl on ${{ host: props.host.label }}.`
+                  : gt`From sbxctl on ${{ host: props.host.displayLabel }}.`
               }
             >
               {primaryT3.length === 0 ? (
@@ -662,6 +663,8 @@ function SandboxRow(props: {
 }) {
   const gt = useGT();
   const { sandbox } = props;
+  const sandboxNameScript = useAtomValue(sandboxNameScriptAtom);
+  const name = displaySandboxName(sandbox.name, sandboxNameScript);
   const awake = sandbox.status === "awake";
   const source = sandboxSourceLabel(sandbox);
   return (
@@ -674,14 +677,14 @@ function SandboxRow(props: {
     >
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={[sandbox.name, source, props.detail].filter(Boolean).join(", ")}
+        accessibilityLabel={[name, source, props.detail].filter(Boolean).join(", ")}
         onPress={props.onOpenDetail}
         className="min-w-0 flex-1 flex-row items-center gap-3 active:opacity-70"
       >
         <ConnectionStatusDot state={awake ? "connected" : "connecting"} pulse={false} />
         <View className="min-w-0 flex-1 gap-1">
           <Text textRole="body" className="text-foreground" numberOfLines={1}>
-            {sandbox.name}
+            {name}
           </Text>
           {source ? (
             <Text className="text-sm text-foreground-muted" numberOfLines={1}>
@@ -720,7 +723,7 @@ function SandboxRow(props: {
       >
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={gt`Actions for ${{ sandbox: sandbox.name }}`}
+          accessibilityLabel={gt`Actions for ${{ sandbox: name }}`}
           className="h-11 w-11 items-center justify-center"
         >
           <SymbolView

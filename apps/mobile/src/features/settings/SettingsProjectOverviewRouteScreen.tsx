@@ -227,7 +227,7 @@ function ProjectOverviewContent(props: {
     Dialog.alert(
       gt`Failed to remove project`,
       environment
-        ? gt`This connection cannot change projects in ${{ environment: environment.label }}.`
+        ? gt`This connection cannot change projects in ${{ environment: environment.displayLabel }}.`
         : gt`This connection cannot change projects in this environment.`,
     );
     return false;
@@ -242,7 +242,7 @@ function ProjectOverviewContent(props: {
           ...member,
           environmentLabel: props.environments.find(
             (entry) => entry.environmentId === member.environmentId,
-          )?.label,
+          )?.displayLabel,
         })),
         groupMemberCount: props.members.length,
         hasOtherMembers: props.hasOtherMembers,
@@ -419,7 +419,7 @@ function ProjectOverviewContent(props: {
                     : "text-lg text-foreground"
                 }
               >
-                {environment?.label ?? gt`Environment`}
+                {environment?.displayLabel ?? gt`Environment`}
               </Text>
               {environment?.displayUrl ? (
                 <Text className="text-sm leading-normal text-foreground-muted">
@@ -443,7 +443,7 @@ function ProjectOverviewContent(props: {
       {props.members.map((member) => {
         const environment = props.environments.find(
           (entry) => entry.environmentId === member.environmentId,
-        )?.label;
+        )?.displayLabel;
         return (
           <ProjectRepositoriesSection
             key={`${member.environmentId}:${member.id}`}
@@ -469,7 +469,7 @@ function ProjectOverviewContent(props: {
             title={
               props.members.length === 1
                 ? gt`Sandbox`
-                : gt`Sandbox · ${{ environment: environment.label }}`
+                : gt`Sandbox · ${{ environment: environment.displayLabel }}`
             }
           />
         );

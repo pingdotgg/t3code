@@ -14,7 +14,7 @@ import {
   PullRequestMergeMethod,
   SidebarProjectGroupingMode,
 } from "@t3tools/contracts";
-import { ToolCallVisibility } from "@t3tools/contracts/settings";
+import { SandboxNameScript, ToolCallVisibility } from "@t3tools/contracts/settings";
 import {
   DEFAULT_USAGE_PAGE_PREFERENCES,
   UsagePagePreferences,
@@ -314,6 +314,7 @@ const Preferences = Schema.Struct({
   /** Fill usage limit bars from 0% to 100% used instead of draining remaining allowance. */
   usageLimitsShowUsed: Schema.Boolean,
   usagePagePreferences: UsagePagePreferences,
+  sandboxNameScript: SandboxNameScript,
 });
 export type Preferences = typeof Preferences.Type;
 
@@ -365,6 +366,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   resizeImageAttachments: true,
   usageLimitsShowUsed: false,
   usagePagePreferences: DEFAULT_USAGE_PAGE_PREFERENCES,
+  sandboxNameScript: "runes",
 };
 
 const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
@@ -574,6 +576,11 @@ export function decodePreferences(raw: string | undefined): Preferences {
       DEFAULT_PREFERENCES.usageLimitsShowUsed,
     ),
     usagePagePreferences: decodeUsagePagePreferences(record.usagePagePreferences),
+    sandboxNameScript: fieldOr(
+      SandboxNameScript,
+      record.sandboxNameScript,
+      DEFAULT_PREFERENCES.sandboxNameScript,
+    ),
   };
 }
 

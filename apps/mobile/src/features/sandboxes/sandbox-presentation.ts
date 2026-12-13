@@ -30,6 +30,7 @@ export interface SandboxHostCandidate {
 export interface SandboxHost {
   readonly environmentId: EnvironmentId;
   readonly label: string;
+  readonly displayLabel: string;
   readonly displayUrl: string | null;
 }
 
@@ -40,9 +41,11 @@ export interface ControlPlaneSandboxHost extends SandboxHost {
 }
 
 export function controlPlaneSandboxHost(url: string): ControlPlaneSandboxHost {
+  const label = controlPlaneHostLabel(url);
   return {
     environmentId: CONTROL_PLANE_SANDBOX_HOST,
-    label: controlPlaneHostLabel(url),
+    label,
+    displayLabel: label,
     displayUrl: url,
     controlPlane: true,
   };

@@ -67,6 +67,7 @@ import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import { environmentCatalog } from "../connection/catalog";
 import { connectPairing, connectSshEnvironment } from "../connection/onboarding";
 import { connectionAtomRuntime } from "../connection/runtime";
+import { displaySandboxName } from "@t3tools/shared/sandbox/sandboxNames";
 import { getClientSettings, updateClientSettings, useClientSettings } from "../hooks/useSettings";
 import { m } from "../i18n/messages";
 import { newProjectId } from "../lib/utils";
@@ -113,6 +114,10 @@ import {
   readS3ConnectAccountEmail,
   withControlPlane,
 } from "./sandboxControlPlane";
+
+export function shownSandboxName(name: string): string {
+  return displaySandboxName(name, getClientSettings().sandboxNameScript);
+}
 
 /** The control plane set in Settings for one request, failing as a sandbox error. */
 const controlPlaneEffect = <T extends object>(input: T) =>
@@ -1336,7 +1341,7 @@ export async function maybeSleepSandboxAfterSettlingThread(
     if (result._tag === "Success") {
       toastManager.add({
         type: "info",
-        title: m(msg`Put sandbox ${{ sandbox: sandboxName }} to sleep`),
+        title: m(msg`Put sandbox ${{ sandbox: shownSandboxName(sandboxName) }} to sleep`),
       });
       return true;
     }
@@ -1344,7 +1349,7 @@ export async function maybeSleepSandboxAfterSettlingThread(
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: m(msg`Could not sleep ${{ sandbox: sandboxName }}`),
+          title: m(msg`Could not sleep ${{ sandbox: shownSandboxName(sandboxName) }}`),
           description: thrownErrorMessage(squashAtomCommandFailure(result), m) ?? undefined,
         }),
       );
@@ -1807,7 +1812,7 @@ export function useSandboxEnvironmentWake(
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: m(msg`Could not wake ${{ sandbox: sandboxName }}`),
+          title: m(msg`Could not wake ${{ sandbox: shownSandboxName(sandboxName) }}`),
           description: error instanceof Error ? error.message : String(error),
         }),
       );
@@ -1946,7 +1951,7 @@ async function runWakeExistingSandboxEnvironment(input: {
       matchedSandbox?.profile ??
       statusData?.sandboxes.find((candidate) => candidate.name === sandboxName)?.profile ??
       null;
-    onStage?.("ensuring", m(msg`Waking sandbox ${{ sandbox: sandboxName }}…`));
+    onStage?.("ensuring", m(msg`Waking sandbox ${{ sandbox: shownSandboxName(sandboxName) }}…`));
     const ensureEvent = await streamSandboxEnsure({
       environmentId: hostEnvironmentId,
       rpcInput: {
@@ -1959,7 +1964,7 @@ async function runWakeExistingSandboxEnvironment(input: {
     });
     throwIfAborted(signal);
 
-    onStage?.("connecting", m(msg`Reconnecting to ${{ sandbox: sandboxName }}…`));
+    onStage?.("connecting", m(msg`Reconnecting to ${{ sandbox: shownSandboxName(sandboxName) }}…`));
     throwIfAborted(signal);
 
     let didRelayWake = false;
@@ -1970,7 +1975,9 @@ async function runWakeExistingSandboxEnvironment(input: {
           sandboxEnvironmentId,
         sandboxName,
         labelPrefix: "sandbox:wake",
-        fallbackErrorMessage: m(msg`Could not reconnect to ${{ sandbox: sandboxName }}.`),
+        fallbackErrorMessage: m(
+          msg`Could not reconnect to ${{ sandbox: shownSandboxName(sandboxName) }}.`,
+        ),
         signal,
       });
       didRelayWake = true;
@@ -1998,7 +2005,7 @@ async function runWakeExistingSandboxEnvironment(input: {
             }
             throw new Error(
               thrownErrorMessage(squashAtomCommandFailure(pairResult), m) ??
-                m(msg`Could not reconnect to ${{ sandbox: sandboxName }}.`),
+                m(msg`Could not reconnect to ${{ sandbox: shownSandboxName(sandboxName) }}.`),
             );
           }
         } else {
@@ -2031,7 +2038,7 @@ async function runWakeExistingSandboxEnvironment(input: {
               }
               throw new Error(
                 thrownErrorMessage(squashAtomCommandFailure(reconnectResult), m) ??
-                  m(msg`Could not reconnect to ${{ sandbox: sandboxName }}.`),
+                  m(msg`Could not reconnect to ${{ sandbox: shownSandboxName(sandboxName) }}.`),
               );
             }
           } else if (
@@ -2059,11 +2066,13 @@ async function runWakeExistingSandboxEnvironment(input: {
               }
               throw new Error(
                 thrownErrorMessage(squashAtomCommandFailure(sshResult), m) ??
-                  m(msg`Could not reconnect to ${{ sandbox: sandboxName }}.`),
+                  m(msg`Could not reconnect to ${{ sandbox: shownSandboxName(sandboxName) }}.`),
               );
             }
           } else {
-            throw new Error(m(msg`Could not reconnect to ${{ sandbox: sandboxName }}.`));
+            throw new Error(
+              m(msg`Could not reconnect to ${{ sandbox: shownSandboxName(sandboxName) }}.`),
+            );
           }
         }
       }
@@ -2097,7 +2106,9 @@ async function runWakeExistingSandboxEnvironment(input: {
     );
     if (!becameReady) {
       throw new Error(
-        m(msg`Timed out waiting for ${{ sandbox: sandboxName }} to wake and reconnect.`),
+        m(
+          msg`Timed out waiting for ${{ sandbox: shownSandboxName(sandboxName) }} to wake and reconnect.`,
+        ),
       );
     }
 
@@ -2348,7 +2359,7 @@ export async function connectAndPrepareSandboxEnvironment(
   const { connection, sandboxName, signal, onStage } = input;
   throwIfAborted(signal);
 
-  onStage?.("connecting", m(msg`Connecting to ${{ sandbox: sandboxName }}…`));
+  onStage?.("connecting", m(msg`Connecting to ${{ sandbox: shownSandboxName(sandboxName) }}…`));
 
   let environmentId = findReusableEnvironmentForConnection(connection, sandboxName);
   let didRelayConnect = false;
@@ -2443,7 +2454,9 @@ export async function connectAndPrepareSandboxEnvironment(
   );
   if (!becameReady) {
     throw new Error(
-      m(msg`Timed out waiting for ${{ sandbox: sandboxName }} to finish syncing with S3 Code.`),
+      m(
+        msg`Timed out waiting for ${{ sandbox: shownSandboxName(sandboxName) }} to finish syncing with S3 Code.`,
+      ),
     );
   }
   if (didRelayConnect) {
@@ -2455,7 +2468,10 @@ export async function connectAndPrepareSandboxEnvironment(
   }
 
   throwIfAborted(signal);
-  onStage?.("opening_project", m(msg`Opening workspace in ${{ sandbox: sandboxName }}…`));
+  onStage?.(
+    "opening_project",
+    m(msg`Opening workspace in ${{ sandbox: shownSandboxName(sandboxName) }}…`),
+  );
 
   const normalizedWorkdir = normalizeWorkspaceRoot(connection.sandboxWorkdir);
   const existingProject = readProjects().find(

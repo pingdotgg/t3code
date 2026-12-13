@@ -32,6 +32,7 @@ import { hasCloudPublicConfig } from "../cloud/publicConfig";
 import { ConnectionStatusDot } from "./ConnectionStatusDot";
 import { useConnectionDiagnosis } from "./ConnectionDiagnosisDetails";
 import { environmentStatusText } from "./environmentStatusText";
+import { useEnvironmentDisplayLabel } from "../../state/use-remote-environment-registry";
 import { type RelayEnvironmentView, useConnectionController } from "./useConnectionController";
 
 interface CloudEnvironmentRowsProps {
@@ -201,6 +202,10 @@ function ConnectedCloudEnvironmentRow(props: {
   const canRetry = presentation !== null && hasSavedBearerRoute(presentation.entry);
   const enabled = props.environment.isEnabled && !unsupported;
   const { diagnosis } = useConnectionDiagnosis(props.environment.environmentId, presentation);
+  const environmentLabel = useEnvironmentDisplayLabel(
+    props.environment.environmentId,
+    props.environment.environmentLabel,
+  );
   const [lastDescriptor, setLastDescriptor] = useState(props.descriptor);
   if (props.descriptor !== undefined && props.descriptor !== lastDescriptor) {
     setLastDescriptor(props.descriptor);
@@ -218,7 +223,7 @@ function ConnectedCloudEnvironmentRow(props: {
       connectionState={enabled || unsupported ? props.environment.connectionState : "available"}
       awaitingApproval={enabled && presentation?.connection.awaitingApproval === true}
       errorExpanded={props.errorExpanded}
-      label={props.environment.environmentLabel}
+      label={environmentLabel}
       machine={resolveEnvironmentMachineKind(
         serverConfig ?? (lastDescriptor === undefined ? null : { environment: lastDescriptor }),
       )}

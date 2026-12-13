@@ -4,6 +4,7 @@ import type {
 } from "@t3tools/client-runtime/connection";
 import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
 import type { ServerConfig } from "@t3tools/contracts";
+import type { SandboxNameScript } from "@t3tools/shared/sandbox/sandboxNames";
 import { EnvironmentId } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Option from "effect/Option";
@@ -181,7 +182,10 @@ describe("remote environment projections", () => {
       preparedConnectionAtom: preparedConnectionAtoms,
       serverConfigAtom: serverConfigAtoms,
     });
-    const labelsAtom = createSavedEnvironmentLabelsAtom(catalogValueAtom);
+    const labelsAtom = createSavedEnvironmentLabelsAtom(
+      catalogValueAtom,
+      Atom.make<SandboxNameScript>("runes"),
+    );
 
     const initialLabels = registry.get(labelsAtom);
     const initialSavedConnection = registry.get(projections.savedConnectionAtom(ENVIRONMENT_ID));

@@ -603,7 +603,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                       <SettingsRow
                         key={target.environmentId}
                         icon="server.rack"
-                        label={target.label}
+                        label={target.displayLabel}
                         value={gt`Server and provider updates`}
                         onPress={() =>
                           navigation.navigate("SettingsEnvironmentDetail", {

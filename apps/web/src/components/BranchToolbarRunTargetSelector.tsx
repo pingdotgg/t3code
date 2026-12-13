@@ -15,6 +15,7 @@ import {
   clearProjectSettingsOverrides,
   resolveProjectSettings,
 } from "@t3tools/shared/projectSettings";
+import { displaySandboxName } from "@t3tools/shared/sandbox/sandboxNames";
 import { useNavigate } from "@tanstack/react-router";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
@@ -159,6 +160,7 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
   const isPanel = displayMode === "panel";
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const sendShortcut = useClientSettings((settings) => settings.sendShortcut);
+  const sandboxNameScript = useClientSettings((settings) => settings.sandboxNameScript);
   const shortcutLabel = shortcutLabelForCommand(keybindings, "composer.host");
   const newSandboxShortcutLabel = shortcutLabelForCommand(
     keybindings,
@@ -310,6 +312,7 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
       autoEnvironmentLabel,
       activeSandboxFromEnvironment,
       activeSandboxEnvironmentFallback,
+      sandboxNameScript,
     },
     messages,
   );
@@ -493,7 +496,7 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: gt`Could not sleep ${{ sandbox: sandbox.name }}`,
+          title: gt`Could not sleep ${{ sandbox: displaySandboxName(sandbox.name, sandboxNameScript) }}`,
           description: thrownErrorMessage(squashAtomCommandFailure(result), messages) ?? undefined,
         }),
       );
@@ -508,7 +511,7 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
     setOpen(false);
     const confirmed = await readLocalApi()?.dialogs.confirm(
       m(
-        msg`Remove sandbox "${{ sandbox: sandbox.name }}"? Unpushed workspace changes inside the sandbox may be lost.`,
+        msg`Remove sandbox "${{ sandbox: displaySandboxName(sandbox.name, sandboxNameScript) }}"? Unpushed workspace changes inside the sandbox may be lost.`,
       ),
       { variant: "destructive" },
     );
@@ -530,7 +533,7 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: gt`Could not remove ${{ sandbox: sandbox.name }}`,
+          title: gt`Could not remove ${{ sandbox: displaySandboxName(sandbox.name, sandboxNameScript) }}`,
           description: thrownErrorMessage(squashAtomCommandFailure(result), messages) ?? undefined,
         }),
       );
@@ -602,7 +605,9 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
     : "size-3 shrink-0";
 
   const activeLaunchLabel =
-    launchBusy && launchState ? resolveSandboxLaunchTriggerLabel(launchState, messages) : null;
+    launchBusy && launchState
+      ? resolveSandboxLaunchTriggerLabel(launchState, sandboxNameScript, messages)
+      : null;
 
   const triggerGlyph =
     activeLaunchLabel !== null ? (
@@ -969,7 +974,7 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
                                       )}
                                     />
                                     <span className="truncate font-medium text-foreground text-xs">
-                                      {sandbox.name}
+                                      {displaySandboxName(sandbox.name, sandboxNameScript)}
                                     </span>
                                     <Badge size="sm" variant="outline">
                                       {sandbox.profile}
@@ -1003,7 +1008,7 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
                                       size="icon-xs"
                                       variant="ghost-muted"
                                       disabled={isBusy}
-                                      aria-label={gt`Sleep ${{ sandbox: sandbox.name }}`}
+                                      aria-label={gt`Sleep ${{ sandbox: displaySandboxName(sandbox.name, sandboxNameScript) }}`}
                                       title={gt`Sleep sandbox`}
                                       onClick={(event) => {
                                         event.stopPropagation();
@@ -1017,7 +1022,7 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
                                     size="icon-xs"
                                     variant="ghost-destructive"
                                     disabled={isBusy}
-                                    aria-label={gt`Remove ${{ sandbox: sandbox.name }}`}
+                                    aria-label={gt`Remove ${{ sandbox: displaySandboxName(sandbox.name, sandboxNameScript) }}`}
                                     title={gt`Remove sandbox`}
                                     onClick={(event) => {
                                       event.stopPropagation();

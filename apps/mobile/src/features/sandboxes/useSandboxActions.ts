@@ -17,6 +17,7 @@ import { environmentCatalog } from "../../connection/catalog";
 import { tryCopyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { uuidv4 } from "../../lib/uuid";
 import { useEnvironments } from "../../state/environments";
+import { sandboxDisplayName } from "../../state/preferences";
 import {
   findLiveSandboxWorkspace,
   findSandboxEnvironmentId,
@@ -120,7 +121,7 @@ export function useSandboxActions(hostEnvironmentId: EnvironmentId | null) {
     sleep: async (sandbox: SandboxEntry) => {
       if (hostEnvironmentId === null) return;
       succeeded(
-        gt`Could not put ${{ sandbox: sandbox.name }} to sleep`,
+        gt`Could not put ${{ sandbox: sandboxDisplayName(sandbox.name) }} to sleep`,
         await sleepSandbox({
           environmentId: hostEnvironmentId,
           input: {
@@ -134,7 +135,7 @@ export function useSandboxActions(hostEnvironmentId: EnvironmentId | null) {
     remove: (sandbox: SandboxEntry, onRemoved?: () => void) => {
       if (hostEnvironmentId === null) return;
       Dialog.alert(
-        gt`Remove ${{ sandbox: sandbox.name }}?`,
+        gt`Remove ${{ sandbox: sandboxDisplayName(sandbox.name) }}?`,
         gt`This deletes the sandbox and any work in it that has not been pushed.`,
         [
           { text: gt`Cancel`, style: "cancel" },
@@ -144,7 +145,7 @@ export function useSandboxActions(hostEnvironmentId: EnvironmentId | null) {
             onPress: () => {
               void (async () => {
                 const removed = succeeded(
-                  gt`Could not remove ${{ sandbox: sandbox.name }}`,
+                  gt`Could not remove ${{ sandbox: sandboxDisplayName(sandbox.name) }}`,
                   await removeSandbox({
                     environmentId: hostEnvironmentId,
                     input: {

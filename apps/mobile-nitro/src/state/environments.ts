@@ -2,6 +2,7 @@ import { ConnectionOnboarding } from "@t3tools/client-runtime/connection";
 import { createEnvironmentPresentationAtoms } from "@t3tools/client-runtime/state/presentation";
 import { createRuntimeCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
+  catalogEntryDisplayLabel,
   isSandboxCatalogEntry,
   isSandboxDeletedErrorMessage,
 } from "@t3tools/client-runtime/state/sandbox-logic";
@@ -15,6 +16,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { environmentCatalog } from "./environmentCatalog.ts";
+import { preferencesAtom } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { serverEnvironment } from "./server.ts";
 
@@ -25,6 +27,19 @@ export const environmentPresentations = createEnvironmentPresentationAtoms({
   stateAtom: environmentCatalog.stateAtom,
   serverConfigValueAtom: serverEnvironment.configValueAtom,
 });
+
+export const sandboxNameScriptAtom = Atom.make(
+  (get) => get(preferencesAtom).sandboxNameScript,
+).pipe(Atom.withLabel("nitro:sandbox-name-script"));
+
+export const environmentDisplayLabelsAtom = Atom.make((get): ReadonlyMap<EnvironmentId, string> => {
+  const script = get(sandboxNameScriptAtom);
+  const labels = new Map<EnvironmentId, string>();
+  for (const [environmentId, entry] of get(environmentCatalog.catalogValueAtom).entries) {
+    labels.set(environmentId, catalogEntryDisplayLabel(entry, script));
+  }
+  return labels;
+}).pipe(Atom.withLabel("nitro:environment-display-labels"));
 
 export const environmentShell = createEnvironmentShellAtoms(connectionAtomRuntime);
 export const environmentSnapshotAtom = createEnvironmentSnapshotAtom(environmentShell.stateAtom);

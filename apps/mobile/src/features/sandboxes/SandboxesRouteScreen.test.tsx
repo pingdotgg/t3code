@@ -18,7 +18,12 @@ const { Children, mocks } = vi.hoisted(() => ({
     savePreferences: vi.fn(),
     forget: vi.fn(),
     live: null as { environmentId: string; project: { id: string } } | null,
-    host: null as { environmentId: string; label: string; displayUrl: string | null } | null,
+    host: null as {
+      environmentId: string;
+      label: string;
+      displayLabel: string;
+      displayUrl: string | null;
+    } | null,
     controlPlaneUrl: "",
     defaultProfileOverride: null as string | null,
     status: { data: null as unknown, error: null as string | null, isPending: false },
@@ -107,9 +112,14 @@ vi.mock("../../state/entities", () => ({ useThreadShells: () => [] }));
 vi.mock("../../state/environments", () => ({
   useEnvironments: () => ({ presentationById: new Map() }),
 }));
-vi.mock("../../state/preferences", () => ({
-  saveMobilePreferences: { run: mocks.savePreferences },
-}));
+vi.mock("../../state/preferences", async () => {
+  const { Atom } = await import("effect/reactivity");
+  return {
+    sandboxNameScriptAtom: Atom.make("latin"),
+    sandboxDisplayName: (name: string) => name,
+    saveMobilePreferences: { run: mocks.savePreferences },
+  };
+});
 vi.mock("../../state/query", () => ({ useEnvironmentQuery: () => mocks.status }));
 vi.mock("../../state/sandbox", async () => {
   const { Atom, AsyncResult } = await import("effect/reactivity");
@@ -255,7 +265,12 @@ describe("SandboxesRouteScreen", () => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     vi.clearAllMocks();
     mocks.live = null;
-    mocks.host = { environmentId: hostId, label: "MacBook", displayUrl: null };
+    mocks.host = {
+      environmentId: hostId,
+      label: "MacBook",
+      displayLabel: "MacBook",
+      displayUrl: null,
+    };
     mocks.controlPlaneUrl = "";
     mocks.defaultProfileOverride = null;
     mocks.status = { data: status(), error: null, isPending: false };
@@ -458,6 +473,7 @@ describe("SandboxesRouteScreen", () => {
     mocks.host = {
       environmentId: CONTROL_PLANE_SANDBOX_HOST,
       label: "sbx.example.com",
+      displayLabel: "sbx.example.com",
       displayUrl: "https://sbx.example.com",
     };
     await render();
@@ -487,6 +503,7 @@ describe("SandboxesRouteScreen", () => {
     mocks.host = {
       environmentId: CONTROL_PLANE_SANDBOX_HOST,
       label: "sbx.example.com",
+      displayLabel: "sbx.example.com",
       displayUrl: "https://sbx.example.com",
     };
     mocks.status = {

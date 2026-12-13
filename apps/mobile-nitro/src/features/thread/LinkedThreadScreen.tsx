@@ -19,7 +19,7 @@ import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { environmentPresentations } from "../../state/environments.ts";
+import { environmentDisplayLabelsAtom } from "../../state/environments.ts";
 import { peerLinkEnvironment } from "../../state/peerLinks.ts";
 import { Button } from "../../ui/Button.tsx";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
@@ -135,10 +135,8 @@ export function LinkedThreadScreen(props?: { readonly inspector?: LinkedThreadIn
     input: { environmentId: target.environmentId, threadId: target.threadId },
   }));
   const via =
-    useAtomValue(
-      environmentPresentations.presentationAtom(target.viaEnvironmentId),
-      (presentation) => presentation?.entry.target.label,
-    ) ?? m(msg("this environment"));
+    useAtomValue(environmentDisplayLabelsAtom, (labels) => labels.get(target.viaEnvironmentId)) ??
+    m(msg("this environment"));
   // The stream runs while this screen is mounted; what it last showed stays for a return visit.
   const live = useAtomValue(peerLinkEnvironment.threadView(viewTarget));
   const retry = useAtomRefresh(peerLinkEnvironment.threadView(viewTarget));

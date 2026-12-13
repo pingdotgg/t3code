@@ -58,7 +58,7 @@ export function SourceControlProvidersSection(props: {
           environment={environment}
           title={
             props.environments.length > 1
-              ? gt`Source control providers · ${{ environment: environment.label }}`
+              ? gt`Source control providers · ${{ environment: environment.displayLabel }}`
               : gt`Source control providers`
           }
           disabled={!props.canWrite(environment.environmentId)}

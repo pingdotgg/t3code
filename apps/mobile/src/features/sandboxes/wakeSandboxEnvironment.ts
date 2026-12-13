@@ -15,8 +15,7 @@ import * as Dialog from "../../components/ui/Dialog";
 import { environmentCatalog } from "../../connection/catalog";
 import { m } from "../../i18n/messages";
 import { appAtomRegistry } from "../../state/atom-registry";
-import { projectEnvironmentPresentation } from "../../state/environments";
-import { mobilePreferencesAtom } from "../../state/preferences";
+import { mobilePreferencesAtom, sandboxDisplayName } from "../../state/preferences";
 import { environmentPresentations } from "../../state/presentation";
 import {
   dismissSandboxOperation,
@@ -59,9 +58,11 @@ function resolveSandboxHostForEnvironment(
   return resolveSandboxHost({
     environments: [...presentations]
       .filter(([candidateId]) => candidateId !== environmentId)
-      .map(([candidateId, presentation]) =>
-        projectEnvironmentPresentation(candidateId, presentation),
-      ),
+      .map(([candidateId, presentation]) => ({
+        ...presentation,
+        environmentId: candidateId,
+        label: presentation.entry.target.label,
+      })),
     preferredEnvironmentId: saved.sandboxHostEnvironmentId,
     sandboxEnvironments: saved.sandboxEnvironments ?? {},
     controlPlaneUrl: normalizeSandboxControlPlaneUrl(saved.sandboxControlPlaneUrl),
@@ -260,7 +261,10 @@ export async function wakeSandboxEnvironment(environmentId: EnvironmentId): Prom
   // Away from the Sandboxes page nothing shows the failed operation, so say it here.
   const operation = appAtomRegistry.get(sandboxOperationAtom);
   if (operation?.phase === "failed" && operation.sandboxName === target.sandboxName) {
-    Dialog.alert(m(msg`Could not wake ${{ sandbox: target.sandboxName }}`), operation.message);
+    Dialog.alert(
+      m(msg`Could not wake ${{ sandbox: sandboxDisplayName(target.sandboxName) }}`),
+      operation.message,
+    );
     dismissSandboxOperation();
   }
   return false;

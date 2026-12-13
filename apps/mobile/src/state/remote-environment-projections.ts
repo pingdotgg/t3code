@@ -1,7 +1,10 @@
 import type {
+  ConnectionCatalogEntry,
   EnvironmentPresentation,
   PreparedConnection,
 } from "@t3tools/client-runtime/connection";
+import { catalogEntryDisplayLabel } from "@t3tools/client-runtime/state/sandbox-logic";
+import type { SandboxNameScript } from "@t3tools/shared/sandbox/sandboxNames";
 import { connectionCatalogDisplayUrl } from "@t3tools/client-runtime/connection";
 import type { EnvironmentId, ServerConfig } from "@t3tools/contracts";
 import * as Option from "effect/Option";
@@ -141,15 +144,17 @@ function sameEnvironmentLabels(
 
 export function createSavedEnvironmentLabelsAtom(
   catalogValueAtom: Atom.Atom<{
-    readonly entries: ReadonlyMap<EnvironmentId, { readonly target: { readonly label: string } }>;
+    readonly entries: ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>;
   }>,
+  sandboxNameScriptAtom: Atom.Atom<SandboxNameScript>,
 ): Atom.Atom<ReadonlyMap<EnvironmentId, string>> {
   let previous: ReadonlyMap<EnvironmentId, string> = new Map();
   return Atom.make((get) => {
     const { entries } = get(catalogValueAtom);
+    const script = get(sandboxNameScriptAtom);
     const next = new Map<EnvironmentId, string>();
     for (const [environmentId, entry] of entries) {
-      next.set(environmentId, entry.target.label);
+      next.set(environmentId, catalogEntryDisplayLabel(entry, script));
     }
     if (!sameEnvironmentLabels(previous, next)) {
       previous = next;

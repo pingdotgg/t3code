@@ -1,8 +1,11 @@
+import { useAtomValue } from "@effect/atom-react";
+import { displaySandboxName } from "@t3tools/shared/sandbox/sandboxNames";
 import { useGT, useMessages } from "gt-react-native";
 import { Platform, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { Menu } from "../../components/ui/Menu";
+import { sandboxNameScriptAtom } from "../../state/preferences";
 import { SelectionRow } from "../../components/ui/SelectionRow";
 import { useNewTaskFlow } from "../threads/new-task-flow-provider";
 import { SandboxOperationCard } from "./SandboxOperationCard";
@@ -22,6 +25,7 @@ export function NewTaskSandboxSection(props: { readonly onPicked: () => void }) 
   const sandbox = useNewTaskSandbox();
   const connectionOf = useSandboxConnections();
   const profileNote = useSandboxProfileNote(sandbox.profileReason);
+  const sandboxNameScript = useAtomValue(sandboxNameScriptAtom);
 
   if (!sandbox.available) return null;
   const { profile, profiles, sandboxes, repo } = sandbox;
@@ -100,7 +104,7 @@ export function NewTaskSandboxSection(props: { readonly onPicked: () => void }) 
               isFirst={!offersNew && index === 0}
               isLast={index === sandboxes.length - 1}
               icon="cube"
-              title={entry.name}
+              title={displaySandboxName(entry.name, sandboxNameScript)}
               subtitle={[sandboxStatusLabel(entry, m), sandboxSourceLabel(entry)].join(" · ")}
               selected={
                 connection.environmentId !== null &&

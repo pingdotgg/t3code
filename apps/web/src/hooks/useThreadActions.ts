@@ -39,6 +39,7 @@ import {
   resolveWakeableSandboxForEnvironmentAsync,
   type WakeableSandboxTarget,
   wakeExistingSandboxEnvironment,
+  shownSandboxName,
 } from "../state/sandbox";
 import { resolvePreferredNewThreadProjectRef } from "../state/sandbox.logic";
 import { environmentPresentations } from "../state/presentation";
@@ -334,7 +335,7 @@ async function wakeSandboxForUnsettle(wakeable: WakeableSandboxTarget) {
   if (wakeable.sleepState !== "waking") {
     toastManager.add({
       type: "info",
-      title: m(msg`Waking sandbox ${{ sandbox: wakeable.sandboxName }}…`),
+      title: m(msg`Waking sandbox ${{ sandbox: shownSandboxName(wakeable.sandboxName) }}…`),
     });
   }
   try {

@@ -21,7 +21,7 @@ import { useId, useState } from "react";
 
 import { checkProjectAccess, reportProjectFailure } from "../../hooks/useProjectGroupUpdate";
 import type { SidebarProjectGroupMember } from "../../sidebarProjectGrouping";
-import { useEnvironments } from "../../state/environments";
+import { useEnvironmentDisplayLabels, useEnvironments } from "../../state/environments";
 import { filesystemEnvironment, useFilesystemReadAccess } from "../../state/filesystem";
 import { projectEnvironment } from "../../state/projects";
 import { useEnvironmentQuery } from "../../state/query";
@@ -107,6 +107,7 @@ function CheckoutRepositories({ member }: { member: SidebarProjectGroupMember })
   // A save builds on the listed folders, so it waits for the list that follows the last one.
   const disabled = !canEdit || !isConnected || isSaving || listQuery.isPending;
   const gt = useGT();
+  const environmentDisplayLabels = useEnvironmentDisplayLabels();
   const m = useMessages();
 
   // One folder in or out: the server applies it to its own list, which another client may have
@@ -145,7 +146,11 @@ function CheckoutRepositories({ member }: { member: SidebarProjectGroupMember })
   return (
     <>
       <SettingsRow
-        title={member.environmentLabel ?? gt`Environment`}
+        title={
+          environmentDisplayLabels.get(member.environmentId) ??
+          member.environmentLabel ??
+          gt`Environment`
+        }
         description={member.workspaceRoot}
         control={
           <Button

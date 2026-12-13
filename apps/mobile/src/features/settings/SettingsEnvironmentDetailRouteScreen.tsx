@@ -30,7 +30,10 @@ import { environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
 import { environmentSession, useEnvironmentScope, readEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { useRemoteConnections } from "../../state/use-remote-environment-registry";
+import {
+  useEnvironmentDisplayLabel,
+  useRemoteConnections,
+} from "../../state/use-remote-environment-registry";
 import { ConnectionEnvironmentRow } from "../connection/ConnectionEnvironmentRow";
 import { EnvironmentRoutesSection } from "./EnvironmentRoutesSection";
 import { OutdatedServerUpdateSection } from "./OutdatedServerUpdateSection";
@@ -66,6 +69,10 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
   const connections = useRemoteConnections();
   const environment = connections.connectedEnvironments.find(
     (entry) => entry.environmentId === environmentId,
+  );
+  const environmentLabel = useEnvironmentDisplayLabel(
+    environmentId,
+    environment?.environmentLabel ?? "",
   );
   const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const session = useAtomValue(environmentSession.sessionStateValueAtom(environmentId));
@@ -142,9 +149,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
     if (disabled || !targetVersion || !capabilities || !supportsEnvironmentUpdate(capabilities))
       return;
     Dialog.alert(
-      environment
-        ? gt`Update ${{ environment: environment.environmentLabel }}?`
-        : gt`Update environment?`,
+      environment ? gt`Update ${{ environment: environmentLabel }}?` : gt`Update environment?`,
       capabilities.serverSelfUpdate === "desktop-managed"
         ? gt`Install ${{ product: "S3 Code" }} ${{ version: targetVersion }}. The desktop app will close and relaunch. Running threads may be interrupted.`
         : gt`Install ${{ product: "S3 Code" }} ${{ version: targetVersion }}. The server will restart and reconnect. Running threads may be interrupted.`,
@@ -208,7 +213,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
   }
 
   return (
-    <SettingsScreen title={environment?.environmentLabel ?? gt`Environment`}>
+    <SettingsScreen title={environment ? environmentLabel : gt`Environment`}>
       <ScreenScrollView
         contentInsetAdjustmentBehavior="automatic"
         className="flex-1"
@@ -250,10 +255,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
               }
             />
             {outdated ? (
-              <OutdatedServerUpdateSection
-                environmentId={environmentId}
-                label={environment.environmentLabel}
-              />
+              <OutdatedServerUpdateSection environmentId={environmentId} label={environmentLabel} />
             ) : !connected ? (
               <Text className="px-2 text-sm text-foreground-muted">
                 <T>Connect this environment to manage it.</T>

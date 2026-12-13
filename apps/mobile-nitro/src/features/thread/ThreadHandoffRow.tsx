@@ -26,7 +26,10 @@ import { type ReactNode, useMemo } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
-import { environmentPresentations } from "../../state/environments.ts";
+import {
+  environmentDisplayLabelsAtom,
+  environmentPresentations,
+} from "../../state/environments.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { environmentThreadDetails } from "../../state/threads.ts";
 import { Icon } from "../../ui/Icon.tsx";
@@ -124,6 +127,7 @@ export function ThreadMovedDivider(props: {
   const theme = useTheme();
   const m = useMessages();
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
+  const displayLabels = useAtomValue(environmentDisplayLabelsAtom);
   const from =
     props.fromEnvironmentId === undefined ? undefined : presentations.get(props.fromEnvironmentId);
   const to = presentations.get(props.toEnvironmentId);
@@ -141,7 +145,7 @@ export function ThreadMovedDivider(props: {
         numberOfLines={1}
         iosRenderer="label"
       >
-        {entry.entry.target.label}
+        {displayLabels.get(entry.entry.target.environmentId) ?? entry.entry.target.label}
       </Text>
     </View>
   );

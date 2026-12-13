@@ -98,6 +98,7 @@ import {
   markLiveThreadShellSubmitted,
 } from "../../platform/startupTrace.ts";
 import type { DetailRoutes } from "../../routes.ts";
+import { environmentDisplayLabelsAtom } from "../../state/environments.ts";
 import { beginNewChat, selectNewChatProject } from "../../state/newChat.ts";
 import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 import {
@@ -557,6 +558,7 @@ function ChatsContent() {
   const projects = useAtomValue(environmentProjects.projectsAtom);
   const workspaceState = useAtomValue(workspaceStateAtom);
   const environments = useAtomValue(workspaceConnections.environmentsAtom);
+  const displayLabelByEnvironmentId = useAtomValue(environmentDisplayLabelsAtom);
   const listEnvironments = useAtomValue(threadListEnvironmentsAtom);
   const operateScopes = useAtomValue(environmentOperateScopesAtom);
   const preferences = useAtomValue(preferencesAtom);
@@ -670,7 +672,9 @@ function ChatsContent() {
           { value: "all" as const, label: m(msg("All environments")) },
           ...filterEnvironments.map((environment) => ({
             value: environment.environmentId,
-            label: environment.environmentLabel,
+            label:
+              displayLabelByEnvironmentId.get(environment.environmentId) ??
+              environment.environmentLabel,
             systemImage:
               ENVIRONMENT_MACHINE_SYMBOLS[
                 machineByEnvironmentId.get(environment.environmentId) ?? "server"
@@ -692,6 +696,7 @@ function ChatsContent() {
     ];
     return { chipGroups, chipsKey: JSON.stringify(chipGroups.map((group) => group.items)) };
   }, [
+    displayLabelByEnvironmentId,
     environmentFilter,
     filterEnvironments,
     m,
@@ -1109,7 +1114,11 @@ function ChatsContent() {
         canLocalArchiveOrDelete: operate?.canLocalArchiveOrDelete ?? false,
         // Only rows from several environments name theirs.
         environmentLabel:
-          environmentCount > 1 ? (labelByEnvironmentId.get(environmentId) ?? null) : null,
+          environmentCount > 1
+            ? (displayLabelByEnvironmentId.get(environmentId) ??
+              labelByEnvironmentId.get(environmentId) ??
+              null)
+            : null,
         machine: listEnvironments.machineByEnvironmentId.get(environmentId),
         providers: listEnvironments.providersByEnvironmentId.get(environmentId),
         providerInstance: resolveProviderInstance(thread),
@@ -1144,6 +1153,7 @@ function ChatsContent() {
       projectIconFallbacksByKey,
       operateScopes,
       environmentCount,
+      displayLabelByEnvironmentId,
       labelByEnvironmentId,
       listEnvironments,
       resolveProviderInstance,
@@ -1330,7 +1340,11 @@ function ChatsContent() {
             task: entry.pendingTask,
             showDivider: entry.showPendingDivider,
             environmentLabel:
-              environmentCount > 1 ? (labelByEnvironmentId.get(environmentId) ?? null) : null,
+              environmentCount > 1
+                ? (displayLabelByEnvironmentId.get(environmentId) ??
+                  labelByEnvironmentId.get(environmentId) ??
+                  null)
+                : null,
             machine: machineByEnvironmentId.get(environmentId),
             sidebarPane: inSidebar,
             projectIconFallbacks: projectIconFallbacksByKey.get(
@@ -1445,6 +1459,7 @@ function ChatsContent() {
     recalledQuery,
     items,
     contextFor,
+    displayLabelByEnvironmentId,
     labelByEnvironmentId,
     machineByEnvironmentId,
     projectIconFallbacksByKey,

@@ -16,7 +16,10 @@ import { Fragment, useEffect, useRef } from "react";
 
 import { m } from "../../i18n/messages.ts";
 import { authEnvironment } from "../../state/auth.ts";
-import { environmentPresentations } from "../../state/environments.ts";
+import {
+  environmentDisplayLabelsAtom,
+  environmentPresentations,
+} from "../../state/environments.ts";
 import { readPreferences, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
@@ -35,12 +38,13 @@ import {
  */
 export function ConnectDeviceApprovalCoordinator() {
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
+  const displayLabels = useAtomValue(environmentDisplayLabelsAtom);
   const connected = [...presentations.entries()].flatMap(([environmentId, presentation]) =>
     presentation.connection.phase === "connected" && presentation.serverConfig != null
       ? [
           {
             environmentId,
-            label: presentation.entry.target.label,
+            label: displayLabels.get(environmentId) ?? presentation.entry.target.label,
             approvalRequired:
               presentation.serverConfig.settings.requireConnectDeviceApproval === true,
           },

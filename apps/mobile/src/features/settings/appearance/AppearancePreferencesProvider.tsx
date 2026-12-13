@@ -11,6 +11,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { Atom, AsyncResult } from "effect/reactivity";
 
 import { ScopedTheme, ScopedVariables, Uniwind } from "uniwind";
+import type { SandboxNameScript } from "@t3tools/shared/sandbox/sandboxNames";
 
 import {
   resolveAppearance,
@@ -88,6 +89,8 @@ interface AppearancePreferencesContextValue {
   readonly setCodeWordBreak: (value: boolean) => void;
   readonly mathRenderingEnabled: boolean;
   readonly setMathRenderingEnabled: (value: boolean) => void;
+  readonly sandboxNameScript: SandboxNameScript;
+  readonly setSandboxNameScript: (value: SandboxNameScript) => void;
 }
 
 const AppearancePreferencesContext = createContext<AppearancePreferencesContextValue | null>(null);
@@ -327,6 +330,10 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
   const setMathRenderingEnabled = (value: boolean) =>
     updatePreferences({ mathRenderingEnabled: value });
 
+  const sandboxNameScript = storedPreferences?.sandboxNameScript ?? "runes";
+  const setSandboxNameScript = (value: SandboxNameScript) =>
+    updatePreferences({ sandboxNameScript: value });
+
   const value = useMemo(
     (): AppearancePreferencesContextValue => ({
       appearance,
@@ -357,6 +364,8 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
       setCodeWordBreak,
       mathRenderingEnabled,
       setMathRenderingEnabled,
+      sandboxNameScript,
+      setSandboxNameScript,
     }),
     [
       appearance,
@@ -384,6 +393,8 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
       setCodeWordBreak,
       mathRenderingEnabled,
       setMathRenderingEnabled,
+      sandboxNameScript,
+      setSandboxNameScript,
     ],
   );
 
