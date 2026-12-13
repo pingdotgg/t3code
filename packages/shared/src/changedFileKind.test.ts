@@ -12,6 +12,7 @@ describe("classifyChangedFile", () => {
     ["Sources/Proto/user.grpc.swift", "generated"],
     ["lib/src/user.pbgrpc.dart", "generated"],
     ["api/user.pb.gw.go", "generated"],
+    ["api/v1/zz_generated.deepcopy.go", "generated"],
     ["Sources/App/GrpcClient.swift", "code"],
     ["src/types.pyi", "code"],
     ["src/contest.py", "code"],

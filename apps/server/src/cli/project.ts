@@ -10,7 +10,7 @@ import {
 } from "@t3tools/contracts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
+import { normalizeFileMetadataPath } from "@t3tools/shared/path";
 import * as Console from "effect/Console";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -21,7 +21,7 @@ import * as Path from "effect/Path";
 import * as References from "effect/References";
 import * as Schema from "effect/Schema";
 import { Argument, Command, Flag, GlobalFlag } from "effect/cli";
-import { FetchHttpClient, HttpClient, HttpClientError } from "effect/http";
+import { HttpClient, HttpClientError } from "effect/http";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -204,6 +204,15 @@ export class ProjectPathEmptyError extends Schema.TaggedError<ProjectPathEmptyEr
   }
 }
 
+export class ProjectPathTrailingWhitespaceError extends Schema.TaggedError<ProjectPathTrailingWhitespaceError>()(
+  "ProjectPathTrailingWhitespaceError",
+  { operation: Schema.Literal("addProject") },
+) {
+  override get message(): string {
+    return "Project paths cannot end in whitespace. Rename the folder before adding it.";
+  }
+}
+
 export const ProjectCommandError = Schema.Union([
   ProjectCommandIdGenerationError,
   ProjectLiveServerDeclaredResponseError,
@@ -217,6 +226,7 @@ export const ProjectCommandError = Schema.Union([
   ProjectTrackedFolderEmptyError,
   ProjectNotEmptyError,
   ProjectPathEmptyError,
+  ProjectPathTrailingWhitespaceError,
 ]);
 export type ProjectCommandError = typeof ProjectCommandError.Type;
 
@@ -275,15 +285,19 @@ const normalizeWorkspaceRootForProjectCommand = Effect.fn(
   "normalizeWorkspaceRootForProjectCommand",
 )(function* (workspaceRoot: string) {
   const workspacePaths = yield* WorkspacePaths.WorkspacePaths;
-  if (workspaceRoot !== workspaceRoot.trimStart()) {
+  let input = workspaceRoot;
+  if (input !== input.trimStart()) {
     const path = yield* Path.Path;
     const home = yield* HostProcess.HomeDirectory;
-    if (path.parse(expandHomePath(workspaceRoot.trim(), home)).root === "") {
-      // Resolving the relative argument first keeps its leading space inside the absolute path.
-      return yield* workspacePaths.normalizeWorkspaceRoot(path.resolve(workspaceRoot.trimEnd()));
+    if (path.parse(expandHomePath(input.trim(), home)).root !== "") {
+      input = input.trimStart();
     }
   }
-  return yield* workspacePaths.normalizeWorkspaceRoot(workspaceRoot);
+  // Windows drops trailing spaces from file names; POSIX keeps them, so "ws " is a sibling of "ws".
+  if (yield* HostProcess.isWindows) {
+    input = input.trimEnd();
+  }
+  return yield* workspacePaths.normalizeWorkspaceRoot(input);
 });
 
 // An exact match wins; otherwise Windows paths match in any letter case, as the server does.
@@ -294,8 +308,7 @@ const findByWorkspaceRoot = <P extends { readonly workspaceRoot: string }>(
   projects.find((project) => project.workspaceRoot === workspaceRoot) ??
   projects.find(
     (project) =>
-      normalizeProjectPathForComparison(project.workspaceRoot) ===
-      normalizeProjectPathForComparison(workspaceRoot),
+      normalizeFileMetadataPath(project.workspaceRoot) === normalizeFileMetadataPath(workspaceRoot),
   );
 
 const resolveProjectTitle = Effect.fn("resolveProjectTitle")(function* (
@@ -357,26 +370,25 @@ const findActiveProjectTarget = Effect.fn("findActiveProjectTarget")(function* (
   const fileSystem = yield* FileSystem.FileSystem;
   const realPath = (value: string) =>
     fileSystem.realPath(value).pipe(Effect.orElseSucceed(() => value));
-  const resolved =
-    exactWorkspaceMatch ??
-    (yield* Effect.gen(function* () {
-      const target = yield* realPath(normalizedWorkspaceRoot);
-      const matches = yield* Effect.filter(activeProjects, (project) =>
-        realPath(project.workspaceRoot).pipe(Effect.map((root) => root === target)),
-      );
-      if (matches.length > 1) {
-        return yield* new ProjectAmbiguousError({
-          operation: "resolveProjectTarget",
-          identifier: trimmedIdentifier,
-          workspaceRoots: matches.map((project) => project.workspaceRoot),
-        });
-      }
-      return matches[0];
-    }));
+  let resolved = exactWorkspaceMatch;
+  if (resolved === undefined) {
+    const target = yield* realPath(normalizedWorkspaceRoot);
+    const matches = yield* Effect.filter(activeProjects, (project) =>
+      realPath(project.workspaceRoot).pipe(Effect.map((root) => root === target)),
+    );
+    if (matches.length > 1) {
+      return yield* new ProjectAmbiguousError({
+        operation: "resolveProjectTarget",
+        identifier: trimmedIdentifier,
+        workspaceRoots: matches.map((project) => project.workspaceRoot),
+      });
+    }
+    resolved = matches[0];
+  }
   if (!resolved) {
     return yield* new ProjectNotFoundError({
       operation: "resolveProjectTarget",
-      identifier: trimmedIdentifier,
+      identifier: input.identifier,
       activeProjectCount: activeProjects.length,
       normalizedWorkspaceRoot,
       ...(normalizedWorkspaceRootResult._tag === "Failure"
@@ -450,7 +462,6 @@ const runProjectMutation = Effect.fn("runProjectMutation")(function* (
     Effect.scoped,
     Effect.provide(
       Layer.mergeAll(EnvironmentAuth.layerRuntime, WorkspacePaths.layer).pipe(
-        Layer.provideMerge(FetchHttpClient.layer),
         Layer.provideMerge(ServerConfig.layer(config)),
         Layer.provide(Layer.succeed(References.MinimumLogLevel, minimumLogLevel)),
       ),
@@ -492,6 +503,10 @@ const projectAddCommand = Command.make("add", {
         ) => Effect.Effect<void, Error, FileSystem.FileSystem | HttpClient.HttpClient | Path.Path>;
       }) {
         const workspaceRoot = yield* normalizeWorkspaceRootForProjectCommand(flags.workspaceRoot);
+        // Stored project roots are trimmed, so saving this path could register its sibling.
+        if (workspaceRoot !== workspaceRoot.trimEnd()) {
+          return yield* new ProjectPathTrailingWhitespaceError({ operation: "addProject" });
+        }
         const existingProject = findByWorkspaceRoot(
           snapshot.projects.filter((project) => project.deletedAt === null),
           workspaceRoot,

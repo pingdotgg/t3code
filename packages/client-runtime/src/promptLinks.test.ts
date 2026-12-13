@@ -128,6 +128,10 @@ describe("parseNewThreadLink", () => {
         },
       ],
       ["https://source.tanstack.com/@TanStack/router", tanstack],
+      [
+        "https://git.cafe/owner/repo",
+        { host: "git.cafe", path: "owner/repo", url: "https://git.cafe/owner/repo" },
+      ],
     ] as const) {
       const link = parse({ prompt: "x", repo });
       expect(link.ok && link.value.kind === "new" && link.value.repository).toEqual(repository);
@@ -183,6 +187,8 @@ describe("parseNewThreadLink", () => {
       "https://github.com/a/b/c",
       "https://bitbucket.org/ws/web/downloads",
       "https://source.tanstack.com/@TanStack/router/settings",
+      "https://git.cafe/owner/repo/settings",
+      "https://git.cafe/owner/repo/commit/0123456",
       "https://source.tanstack.com/@TanStack/router.private",
       "https://bitbucket.example.test/projects/PROJ/repos/web/browse",
       "https://bitbucket.example.test/scm/proj/web.git",
@@ -262,6 +268,38 @@ describe("findPromptLinkPullRequestThread", () => {
       { repository: github("acme/web"), number: 7, url: "https://github.com/acme/web/pull/7" },
     );
     expect(found?.id).toBe("parent");
+  });
+
+  it("matches a pull request on a non-default port only to links on that port", () => {
+    const thread = (id: string, updatedAt: string, origin: string) => ({
+      id,
+      updatedAt,
+      pullRequests: [
+        {
+          host: "forgejo.example.com",
+          repository: "owner/repo",
+          number: 1,
+          url: `${origin}/owner/repo/pulls/1`,
+          source: "manual",
+          linkedAt: "2026-01-01T00:00:00.000Z",
+          snapshot: null,
+          stack: null,
+        } satisfies ThreadPullRequestLink,
+      ],
+    });
+    const parsed = parseNewThreadLink(
+      new URLSearchParams({ pr: "https://forgejo.example.com:3000/owner/repo/pulls/1" }).toString(),
+    );
+    if (!parsed.ok || parsed.value.kind !== "pull-request") throw new Error("unparsed link");
+    const found = findPromptLinkPullRequestThread(
+      [
+        thread("port-3000", "2026-01-01T00:00:00.000Z", "https://forgejo.example.com:3000"),
+        thread("port-3001", "2026-01-02T00:00:00.000Z", "https://forgejo.example.com:3001"),
+        thread("default-port", "2026-01-03T00:00:00.000Z", "https://forgejo.example.com"),
+      ],
+      parsed.value.pullRequest,
+    );
+    expect(found?.id).toBe("port-3000");
   });
 });
 

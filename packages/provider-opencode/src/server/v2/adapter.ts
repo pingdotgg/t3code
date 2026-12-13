@@ -64,6 +64,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as OpenCode2Client from "./OpenCode2Client.ts";
 import * as OpenCode2Server from "./OpenCode2Server.ts";
@@ -745,6 +746,7 @@ const whileAlive = <A, E, R>(
   processExit === undefined
     ? effect
     : effect.pipe(
+        // oxlint-disable-next-line t3code/no-unbounded-retry -- the race with processExit below ends it
         Effect.retry(OWNED_RECOVERY_RETRY),
         Effect.raceFirst(
           processExit.pipe(Effect.andThen(Effect.fail(new OpenCode2ServerExitedError()))),
@@ -923,14 +925,21 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       (state.goalRefreshing || (state.goalFresh && state.providerThread.goal?.status === "active"));
     let client = connection.client;
     const sessionScope = yield* Effect.scope;
+    const platform = yield* HostProcess.Platform;
+    const directoryKey = (directory: string) => {
+      const normalized =
+        platform === "win32" ? directory.replaceAll("\\", "/").toLowerCase() : directory;
+      const trimmed = normalized.replace(/\/+$/, "");
+      return trimmed.length === 0 ? "/" : trimmed;
+    };
     // Project config changes model limits; key by directory because this runtime serves all instance threads.
     const contextWindows = new Map<string, Map<string, number>>();
     const modelVariants = new Map<string, Map<string, ReadonlySet<string>>>();
     const directoryOf = (cwd: string | null | undefined) => cwd ?? host.paths.cwd;
     const windowOf = (cwd: string | null | undefined, model: string) =>
-      contextWindows.get(directoryOf(cwd))?.get(model);
+      contextWindows.get(directoryKey(directoryOf(cwd)))?.get(model);
     const listedModelRef = (selection: ModelSelection, cwd: string | null | undefined) =>
-      modelRef(selection, modelVariants.get(directoryOf(cwd))?.get(selection.model));
+      modelRef(selection, modelVariants.get(directoryKey(directoryOf(cwd)))?.get(selection.model));
     const now = yield* DateTime.now;
     let session: OrchestrationV2ProviderSession = {
       id: input.providerSessionId,
@@ -949,6 +958,75 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       createdAt: now,
       updatedAt: now,
       lastError: null,
+    };
+    const modelDirectories = new Map<string, string>([[directoryKey(session.cwd), session.cwd]]);
+    const modelRefreshes = new Map<string, Deferred.Deferred<void>>();
+    const modelStale = new Set<string>();
+    const runModelRefresh = Effect.fnUntraced(function* (
+      key: string,
+      directory: string,
+      done: Deferred.Deferred<void>,
+    ) {
+      // A model.updated during a list means the reply may predate discovery; list again.
+      while (true) {
+        modelStale.delete(key);
+        const currentClient = client;
+        yield* currentClient.model.list({ location: { directory } }).pipe(
+          Effect.timeout("5 seconds"),
+          Effect.tap((models) =>
+            Effect.sync(() => {
+              // Cold servers answer with an empty startup snapshot; keep it uncached.
+              if (client !== currentClient || models.data.length === 0) return;
+              const windows = new Map<string, number>();
+              const variants = new Map<string, ReadonlySet<string>>();
+              for (const model of models.data) {
+                const slug = `${model.providerID}/${model.id}`;
+                windows.set(slug, model.limit.input ?? model.limit.context);
+                variants.set(slug, new Set(model.variants.map((variant) => variant.id)));
+              }
+              contextWindows.set(key, windows);
+              modelVariants.set(key, variants);
+            }),
+          ),
+          Effect.ignore({ log: true }),
+        );
+        // Retire in the same step as the stale check so a later model.updated starts a new list.
+        if (!modelStale.has(key)) {
+          if (modelRefreshes.get(key) === done) modelRefreshes.delete(key);
+          return;
+        }
+      }
+    });
+    const startModelRefresh = (directory: string, markStaleIfInFlight = false) =>
+      Effect.suspend(() => {
+        const key = directoryKey(directory);
+        if (!modelDirectories.has(key)) modelDirectories.set(key, directory);
+        const inFlight = modelRefreshes.get(key);
+        if (inFlight !== undefined) {
+          if (markStaleIfInFlight) modelStale.add(key);
+          return Effect.succeed(inFlight);
+        }
+        const done = Deferred.makeUnsafe<void>();
+        modelRefreshes.set(key, done);
+        return runModelRefresh(key, directory, done).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              if (modelRefreshes.get(key) !== done) return;
+              modelStale.delete(key);
+              modelRefreshes.delete(key);
+            }).pipe(Effect.andThen(Deferred.succeed(done, undefined))),
+          ),
+          Effect.forkIn(sessionScope),
+          Effect.as(done),
+        );
+      });
+    const readModels = (directory: string) =>
+      startModelRefresh(directory).pipe(Effect.flatMap(Deferred.await));
+    const readModelsOnce = (cwd: string | null | undefined) => {
+      const directory = directoryOf(cwd);
+      return (contextWindows.get(directoryKey(directory))?.size ?? 0) > 0
+        ? Effect.void
+        : readModels(directory);
     };
     const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event, Cause.Done>();
     const threads = new Map<string, ThreadState>();
@@ -2467,6 +2545,25 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     ) {
       const turn = state.active;
       if (turn === undefined) return;
+      const directory = directoryOf(turn.input.runtimePolicy.cwd);
+      const lastStep = turn.lastStep;
+      let window = windowOf(turn.input.runtimePolicy.cwd, turn.input.modelSelection.model);
+      // Await any cold-start catalog refresh before clearing state.active so interruption keeps the turn recoverable.
+      const waitedForModels =
+        lastStep !== undefined &&
+        window === undefined &&
+        threadDisposition === "reusable" &&
+        terminal.status === "completed";
+      if (waitedForModels) {
+        const done = yield* startModelRefresh(directory);
+        yield* Deferred.await(done).pipe(Effect.timeout("2 seconds"), Effect.ignore);
+        if (state.active !== turn) return;
+        if (turn.steers.size > 0 || goalHoldsTurn(state)) {
+          turn.heldEnd = terminal;
+          return;
+        }
+        window = windowOf(turn.input.runtimePolicy.cwd, turn.input.modelSelection.model);
+      }
       const promptDropped = terminal.status === "interrupted" && turn.unsent;
       state.active = undefined;
       for (const inboxID of turn.steers) state.strandedSteers.add(inboxID);
@@ -2528,8 +2625,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         terminal.status,
         terminal.status === "failed" ? terminal.failure : undefined,
       );
-      const window = windowOf(turn.input.runtimePolicy.cwd, turn.input.modelSelection.model);
-      const lastStep = turn.lastStep;
       yield* emitProviderTurn(turn, {
         ...turn.providerTurn,
         status: terminal.status,
@@ -2594,8 +2689,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           : { ...base, status: terminal.status, failure: null },
       );
       // Cold servers list models lazily; refresh unknown windows off-stream for the next turn.
-      if (window === undefined) {
-        yield* Effect.forkIn(readModels(directoryOf(turn.input.runtimePolicy.cwd)), sessionScope);
+      if (window === undefined && !waitedForModels && threadDisposition === "reusable") {
+        yield* startModelRefresh(directory);
       }
     });
 
@@ -3119,14 +3214,17 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           turn.usage.cacheWrite += tokens.cache.write;
           turn.usage.output += tokens.output + tokens.reasoning;
           turn.usage.reasoning += tokens.reasoning;
+          const stepWindow = windowOf(
+            turn.input.runtimePolicy.cwd,
+            turn.input.modelSelection.model,
+          );
+          if (stepWindow === undefined) {
+            yield* startModelRefresh(directoryOf(turn.input.runtimePolicy.cwd));
+          }
           // A long turn, like a subagent's only one, would otherwise show no context usage until it ends.
           return yield* emitProviderTurn(turn, {
             ...turn.providerTurn,
-            tokenUsage: stepTokenUsage(
-              tokens,
-              windowOf(turn.input.runtimePolicy.cwd, turn.input.modelSelection.model),
-              yield* DateTime.now,
-            ),
+            tokenUsage: stepTokenUsage(tokens, stepWindow, yield* DateTime.now),
           });
         }
         case "session.retry.scheduled":
@@ -3458,6 +3556,18 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     });
 
     const handleEvent = Effect.fnUntraced(function* (event: OpenCode2Client.OpenCode2StreamEvent) {
+      if (event.type === "model.updated") {
+        const target = event.location?.directory;
+        if (target === undefined) {
+          for (const directory of modelDirectories.values()) {
+            yield* startModelRefresh(directory, true);
+          }
+        } else {
+          const directory = modelDirectories.get(directoryKey(target));
+          if (directory !== undefined) yield* startModelRefresh(directory, true);
+        }
+        return;
+      }
       if (event.type === "shell.created") {
         const sessionId = stringField(event.data.info.metadata, "sessionID");
         if (sessionId !== undefined && ownerOf(sessionId) !== undefined) {
@@ -4171,28 +4281,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       );
     }
 
-    const readModels = (directory: string) =>
-      Effect.suspend(() => {
-        const windows = contextWindows.get(directory) ?? new Map<string, number>();
-        contextWindows.set(directory, windows);
-        const variants = modelVariants.get(directory) ?? new Map<string, ReadonlySet<string>>();
-        modelVariants.set(directory, variants);
-        return client.model.list({ location: { directory } }).pipe(
-          Effect.timeout("5 seconds"),
-          Effect.tap((models) =>
-            Effect.sync(() => {
-              for (const model of models.data) {
-                const slug = `${model.providerID}/${model.id}`;
-                windows.set(slug, model.limit.input ?? model.limit.context);
-                variants.set(slug, new Set(model.variants.map((variant) => variant.id)));
-              }
-            }),
-          ),
-          Effect.ignore({ log: true }),
-        );
-      });
-    const readModelsOnce = (cwd: string | null | undefined) =>
-      contextWindows.has(directoryOf(cwd)) ? Effect.void : readModels(directoryOf(cwd));
     yield* readModels(session.cwd);
 
     const agentRules = new Map<string, ReadonlyMap<string, ReadonlyArray<Rule>>>();

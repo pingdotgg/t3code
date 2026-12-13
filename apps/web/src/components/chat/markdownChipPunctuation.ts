@@ -10,6 +10,15 @@ type HastNode = {
 const LEADING_PUNCTUATION =
   /^[.,:;!?…)\]}"'‘’“”‹›«»、。，．：；！？）］｝〕〉》」』】〙〗〛｠〞〟｡｣､]+/;
 
+// Only an emphasis holding nothing but the chip, as in `**[a.ts](a.ts)**:`: the group is nowrap,
+// so a longer emphasised phrase would lose every wrap point inside it.
+const endsInChip = (node: HastNode | undefined): boolean =>
+  node?.tagName === "a" ||
+  node?.tagName === "code" ||
+  ((node?.tagName === "strong" || node?.tagName === "em" || node?.tagName === "del") &&
+    node.children?.length === 1 &&
+    endsInChip(node.children[0]));
+
 // Browsers allow a wrap after inline-flex chips even before punctuation.
 export function rehypeChipPunctuation() {
   const visit = (node: HastNode): void => {
@@ -19,7 +28,7 @@ export function rehypeChipPunctuation() {
       visit(child);
       const previous = children.at(-1);
       const punctuation =
-        child.type === "text" && (previous?.tagName === "a" || previous?.tagName === "code")
+        child.type === "text" && endsInChip(previous)
           ? LEADING_PUNCTUATION.exec(child.value ?? "")?.[0]
           : undefined;
       if (!previous || !punctuation) {

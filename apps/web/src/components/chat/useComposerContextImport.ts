@@ -56,7 +56,11 @@ import {
 import { elementContextToPreviewAnnotation } from "../../lib/elementContext";
 import { orchestrationEnvironment } from "~/state/orchestration";
 import { pendingDraftWork } from "./pendingDraftWork";
-import { composerImageDedupKey, readComposerImageBytes } from "./composerAttachmentFiles";
+import {
+  composerFilesHaveSameBytes,
+  composerImageDedupKey,
+  readComposerImageBytes,
+} from "./composerAttachmentFiles";
 import { serializeComposerImages } from "./composerImagePersistence";
 import { randomUUID } from "~/lib/utils";
 import { readPreparedConnection } from "~/state/session";
@@ -109,7 +113,10 @@ export function useComposerContextImport(input: {
   readonly composerContextRecords: ComposerDraftContextRecords;
   readonly composerImages: ReadonlyArray<ComposerImageAttachment>;
   readonly pendingThreadImportsRef: RefObject<Map<string, number>>;
-  readonly addComposerFilesToDraft: (files: ComposerFileAttachment[]) => {
+  readonly addComposerFilesToDraft: (
+    files: ComposerFileAttachment[],
+    options?: { readonly allowDuplicates?: boolean },
+  ) => {
     readonly committedIds: ReadonlyArray<string>;
   };
   readonly removedQueuedAttachments?: ReadonlyArray<QueuedAttachmentContextBinding> | undefined;
@@ -181,12 +188,22 @@ export function useComposerContextImport(input: {
   const questionRequests = questionThread
     ? environmentThreadDetails.pendingRequestsAtom(questionThread)
     : null;
-  const heldFile = (attachment: Parameters<typeof composerFileDedupKey>[0]) =>
-    getComposerDraft(attachmentDraftTarget)?.files.find(
+  const heldFiles = (attachment: Parameters<typeof composerFileDedupKey>[0]) =>
+    getComposerDraft(attachmentDraftTarget)?.files.filter(
       (file) =>
         !composerFileNeedsReattach(file) &&
         composerFileDedupKey(file) === composerFileDedupKey(attachment),
-    );
+    ) ?? [];
+  // Name, type and size can match an edited copy; only these prove it is the pasted file.
+  const isSameFile = (
+    held: ComposerFileAttachment,
+    file: File | undefined,
+    attachmentId: string,
+    sourceEnvironmentId: EnvironmentId,
+  ) =>
+    (file !== undefined && held.file === file) ||
+    (held.uploadedAttachmentId === attachmentId &&
+      held.uploadEnvironmentId === sourceEnvironmentId);
   const runAttachmentImport = async (
     record: Extract<ComposerContextRecord, { kind: "image" | "file" }>,
     localId: string,
@@ -271,14 +288,34 @@ export function useComposerContextImport(input: {
       ) ?? false;
     // The draft would drop a repeat of an attachment it holds; point the chip at that one.
     // A question answer keeps its chips outside the draft prompt, so it keeps the error.
-    const held =
-      questionPreparation || allowDuplicates
-        ? undefined
-        : stagedImage
-          ? getComposerDraft(attachmentDraftTarget)?.images.find(
-              (image) => composerImageDedupKey(image) === composerImageDedupKey(stagedImage),
-            )
-          : heldFile(metadata);
+    const candidates =
+      questionPreparation || allowDuplicates || stagedImage ? [] : heldFiles(metadata);
+    let held: ComposerImageAttachment | ComposerFileAttachment | undefined;
+    if (stagedImage && !questionPreparation && !allowDuplicates) {
+      held = getComposerDraft(attachmentDraftTarget)?.images.find(
+        (image) => composerImageDedupKey(image) === composerImageDedupKey(stagedImage),
+      );
+    }
+    let compared = false;
+    for (const candidate of candidates) {
+      if (isSameFile(candidate, file, record.attachmentId, sourceEnvironmentId)) {
+        held = candidate;
+        break;
+      }
+      if (candidate.file === null) continue;
+      compared = true;
+      if (await composerFilesHaveSameBytes(candidate.file, file)) {
+        held = candidate;
+        break;
+      }
+    }
+    if (compared) {
+      // The paste has inserted its chip by now; the user may have removed it or the held file.
+      if (!ownsAttachment()) return;
+      if (held && !getComposerDraft(attachmentDraftTarget)?.files.some((f) => f.id === held?.id))
+        held = undefined;
+    }
+    const heldDifferentBytes = candidates.length > 0 && !held;
     if (held) {
       const pasted = toKindScopedComposerContextId(record.kind, localId);
       const contextId = toKindScopedComposerContextId(record.kind, held.id);
@@ -316,9 +353,10 @@ export function useComposerContextImport(input: {
         .getState()
         .appendPersistedAttachments(attachmentDraftTarget, [image], serialized);
     } else {
-      const { committedIds } = addComposerFilesToDraft([
-        { type: "file", id: localId, ...metadata, file },
-      ]);
+      const { committedIds } = addComposerFilesToDraft(
+        [{ type: "file", id: localId, ...metadata, file }],
+        { allowDuplicates: heldDifferentBytes },
+      );
       if (!committedIds.includes(localId))
         fail(m(msg("The draft rejected this attachment (duplicate or attachment limit reached).")));
     }
@@ -513,15 +551,16 @@ export function useComposerContextImport(input: {
           }
           if (sourceEnvironmentId === null) break;
           // A cached file is added before its chip is inserted, too early to repoint the chip.
+          // Only the very same file or upload is known to match here; the import compares bytes.
           const copied = copiedComposerAttachmentFile(sourceEnvironmentId, record.attachmentId);
           const held =
-            record.kind !== "file"
-              ? undefined
-              : heldFile(
+            record.kind === "file"
+              ? heldFiles(
                   copied
                     ? { name: record.name, mimeType: copied.type, sizeBytes: copied.size }
                     : record,
-                );
+                ).find((file) => isSameFile(file, copied, record.attachmentId, sourceEnvironmentId))
+              : undefined;
           if (held) {
             rewritten.set(record.contextId, toKindScopedComposerContextId(record.kind, held.id));
             break;
