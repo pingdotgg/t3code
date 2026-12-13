@@ -917,7 +917,10 @@ it.effect(
       const finished = yield* callWait(["finished"]).pipe(
         Effect.provideService(ToolFailures.ToolCallFailure, analytics),
       );
-      // The agent reads the same failure either way; only analytics tells the two apart.
+      expect(declaredFailure(finished)).toMatchObject({
+        code: "task_not_found",
+        message: expect.stringContaining("Do not restart it or wait on it again"),
+      });
       expect(declaredFailure(finished)).toEqual(declaredFailure(missing));
       expect(analytics.code).toBe("task_not_found_finished");
     }).pipe(
