@@ -251,14 +251,13 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
       }).pipe(Effect.provide(layerKeybindings())),
   );
 
-  it.effect("adds the macOS usage period shortcuts to configs saved with Cmd+Shift+3/4", () =>
+  it.effect("moves configs saved with Cmd+Shift+3/4 usage shortcuts to the macOS ones", () =>
     Effect.gen(function* () {
       const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
-      const savedUsageRules: KeybindingRule[] = [
+      yield* writeKeybindingsConfig(keybindingsConfigPath, [
         { key: "mod+shift+3", command: "usage.period.month", when: "usagePageOpen" },
         { key: "mod+shift+4", command: "usage.period.quarter", when: "usagePageOpen" },
-      ];
-      yield* writeKeybindingsConfig(keybindingsConfigPath, savedUsageRules);
+      ]);
 
       const keybindings = yield* Keybindings.Keybindings;
       yield* keybindings.syncDefaultKeybindingsOnStartup;
@@ -271,7 +270,8 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
       assert.deepEqual(usageRules, [
         { key: "mod+alt+3", command: "usage.period.month", when: "usagePageOpen && isMac" },
         { key: "mod+alt+4", command: "usage.period.quarter", when: "usagePageOpen && isMac" },
-        ...savedUsageRules,
+        { key: "mod+shift+3", command: "usage.period.month", when: "usagePageOpen && !isMac" },
+        { key: "mod+shift+4", command: "usage.period.quarter", when: "usagePageOpen && !isMac" },
       ]);
     }).pipe(Effect.provide(layerKeybindings())),
   );
