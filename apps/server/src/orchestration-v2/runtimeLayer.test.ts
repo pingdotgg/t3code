@@ -3433,6 +3433,19 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       const [joinedPinned, joinedKey] = yield* pinOf("pin-joiner");
       assert.isTrue(joinedPinned);
       assert.isTrue(joinedKey! > "m" && joinedKey! < "t", String(joinedKey));
+      // Joining keeps updatedAt, so a sweep that read the thread before it was pinned must not settle it.
+      const joinedAt = (yield* orchestrator.getThreadProjection(ThreadId.make("pin-joiner"))).thread
+        .updatedAt;
+      assert.instanceOf(
+        yield* orchestrator
+          .dispatch({
+            type: "thread.auto-settle",
+            ...ref("pin-joiner", "auto-settle"),
+            snapshotAt: joinedAt,
+          })
+          .pipe(Effect.flip),
+        Orchestrator.OrchestratorDispatchError,
+      );
       yield* settle("pin-first");
       yield* settle("pin-joiner");
       // Settled threads list unpinned; a new thread brings the group back to its place.
