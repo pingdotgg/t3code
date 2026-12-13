@@ -1,3 +1,4 @@
+import { rankModelPickerSearch } from "@t3tools/client-runtime/model-search";
 import type { ModelOption, ProviderGroup } from "../../lib/modelOptions";
 import type { ModelSelection, ProviderInstanceId } from "@t3tools/contracts";
 
@@ -5,34 +6,24 @@ export function modelFavoriteKey(provider: ProviderInstanceId, model: string): s
   return `${provider}:${model}`;
 }
 
-export function favoritesFirst(
-  models: ReadonlyArray<ModelOption>,
+export function searchCatalogModels(
+  groups: ReadonlyArray<ProviderGroup>,
+  query: string,
   favoriteKeys: ReadonlySet<string>,
-): ReadonlyArray<ModelOption> {
-  const favorites: ModelOption[] = [];
-  const others: ModelOption[] = [];
-  for (const model of models) {
-    (favoriteKeys.has(model.key) ? favorites : others).push(model);
-  }
-  return [...favorites, ...others];
-}
-
-export function modelMatchesCatalogQuery(input: {
-  readonly model: ModelOption;
-  readonly providerLabel: string;
-  readonly query: string;
-}): boolean {
-  const query = input.query.trim().toLocaleLowerCase().normalize("NFC");
-  if (query.length === 0) {
-    return true;
-  }
-
-  return [
-    input.model.label,
-    input.model.subtitle,
-    input.model.selection.model,
-    input.providerLabel,
-  ].some((value) => value.toLocaleLowerCase().normalize("NFC").includes(query));
+) {
+  return rankModelPickerSearch(
+    groups.flatMap((group) => group.models),
+    query,
+    (option) => ({
+      driverKind: option.providerDriver,
+      providerDisplayName: option.providerLabel,
+      name: option.label,
+      slug: option.selection.model,
+      shortName: option.shortName ?? "",
+      subProvider: option.subtitle,
+      isFavorite: favoriteKeys.has(option.key),
+    }),
+  );
 }
 
 export function favoriteCatalogModels(
@@ -51,36 +42,6 @@ export function favoriteCatalogModels(
             subProvider.name === model.subtitle && subProvider.unavailableReason !== undefined,
         ),
     ),
-  );
-}
-
-export function visibleCatalogModels(input: {
-  readonly models: ReadonlyArray<ModelOption>;
-  readonly providerLabel: string;
-  readonly query: string;
-  readonly favoriteKeys: ReadonlySet<string>;
-  readonly favoritesOnly: boolean;
-  readonly showLegacy: boolean;
-  readonly isDisplayed: (model: ModelOption) => boolean;
-}): ReadonlyArray<ModelOption> {
-  const catalogModels =
-    input.showLegacy || input.favoritesOnly || input.query.trim().length > 0
-      ? input.models
-      : input.models.filter(
-          (model) =>
-            !model.isLegacy || input.isDisplayed(model) || input.favoriteKeys.has(model.key),
-        );
-  return favoritesFirst(
-    catalogModels.filter(
-      (model) =>
-        (!input.favoritesOnly || input.favoriteKeys.has(model.key)) &&
-        modelMatchesCatalogQuery({
-          model,
-          providerLabel: input.providerLabel,
-          query: input.query,
-        }),
-    ),
-    input.favoriteKeys,
   );
 }
 
