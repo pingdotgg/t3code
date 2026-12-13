@@ -247,11 +247,9 @@ const RunContextSelector = memo(function RunContextSelector({
         ? resolveEnvModeLabel("worktree", m)
         : resolveCurrentWorkspaceLabel(activeWorktreePath, m);
   const isPanel = mode !== "toolbar";
-  const showMachineMenu =
-    mode !== "workspace" &&
-    availableEnvironments !== undefined &&
-    ((showEnvironmentPicker && onEnvironmentChange !== undefined) || addTargets.length > 0);
-  const showWorkspaceMenu = mode !== "machine" && offersWorkspaceModes;
+  const showMachineMenu = mode !== "workspace" && (showEnvironmentPicker || addTargets.length > 0);
+  const showWorkspaceMenu =
+    mode !== "machine" && offersWorkspaceModes && (mode === "toolbar" || !forceNewWorktree);
   const isLocked =
     envLocked || (mode === "machine" ? !showMachineMenu : envModeLocked || !showWorkspaceMenu);
   const showEnvironmentIndicator = mode === "machine" || (mode === "toolbar" && showToolbarMachine);
