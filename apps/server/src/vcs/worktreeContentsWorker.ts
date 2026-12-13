@@ -1,7 +1,38 @@
 // oxlint-disable effecttsgo/node-builtin-import -- isolated CLI worker; no server runtime is loaded here.
 import type * as NodeFS from "node:fs";
+import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
 import { containsRepository, EDITOR_IGNORE_RULE, editorSaveContents } from "./worktreeEntries.ts";
+
+// Move the entry itself, including junctions and files owned by a container.
+// Ordinary rename can overwrite a save made after the last path check.
+function bindExclusiveMove() {
+  // oxlint-disable-next-line t3code/no-global-process-runtime -- the standalone worker binds its own OS ABI before the Effect runtime loads.
+  const platform = process.platform;
+  try {
+    // Single-executable builds load native packages from disk. Only rollback needs this one.
+    const koffi = NodeModule.createRequire(import.meta.url)("koffi") as typeof import("koffi");
+    if (platform === "win32") {
+      const move = koffi.load("kernel32.dll").func("int __stdcall MoveFileW(str16, str16)");
+      return (from: string, to: string) =>
+        move(NodePath.toNamespacedPath(from), NodePath.toNamespacedPath(to)) !== 0;
+    }
+    const libc = koffi.load(null);
+    if (platform === "darwin") {
+      const move = libc.func("int renamex_np(str, str, uint)");
+      return (from: string, to: string) => move(from, to, 4 /* RENAME_EXCL */) === 0;
+    }
+    if (platform === "linux") {
+      const move = libc.func("int renameat2(int, str, int, str, uint)");
+      const AT_FDCWD = -100;
+      return (from: string, to: string) =>
+        move(AT_FDCWD, from, AT_FDCWD, to, 1 /* RENAME_NOREPLACE */) === 0;
+    }
+  } catch {
+    // A missing binding or an older libc can still restore regular files by hard link.
+  }
+  return undefined;
+}
 
 /**
  * Removes a worktree's folder, or leaves it as it was. Deleting in place cannot be undone when
@@ -22,6 +53,7 @@ export async function removeWorktreeContents(
   const nested = new Error("Nested Git repository");
   const changed = new Error("Worktree changed");
   let collision = false;
+  let restoreMove: ReturnType<typeof bindExclusiveMove>;
   let backup: string | undefined;
   const approve = async (aside: string) => {
     // A closed approval pipe must throw here, while the files can still be restored.
@@ -67,16 +99,18 @@ export async function removeWorktreeContents(
         if (existing && !existing.isDirectory()) collision = true;
         else moveTree(source, target, restoring);
       } else if (restoring) {
-        // rename overwrites an editor save made between a path check and the restore.
-        // A hard link claims the name only if it is still free, on the same filesystem.
-        try {
-          fs.linkSync(source, target);
-        } catch (error) {
-          if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
+        if (restoreMove?.(source, target)) continue;
+        // link() can follow symlinks on macOS. Leave anything we cannot restore safely aside.
+        if (!entry.isFile()) {
           collision = true;
           continue;
         }
-        fs.unlinkSync(source);
+        try {
+          fs.linkSync(source, target);
+          fs.unlinkSync(source);
+        } catch {
+          collision = true;
+        }
       } else fs.renameSync(source, target);
     }
     if (contents === "marker") {
@@ -109,6 +143,7 @@ export async function removeWorktreeContents(
     }
   } catch (cause) {
     try {
+      restoreMove = bindExclusiveMove();
       moveTree(aside, worktreePath, true);
       if (collision) return { aside };
     } catch {

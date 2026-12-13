@@ -8250,7 +8250,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
-    it.effect("keeps the junctions of a worktree that git refuses to remove", () =>
+    it.effect("restores worktree junctions without overwriting a concurrent save", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
         const { initialBranch } = yield* initRepoWithCommit(cwd);
@@ -8271,11 +8271,28 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         NodeFS.symlinkSync(outside, link, "junction");
         yield* writeTextFile(worktreePath, "notes.txt", "draft\n");
 
-        const result = yield* Effect.result(driver.removeWorktree({ cwd, path: worktreePath }));
-
-        assert.isTrue(Result.isFailure(result));
+        const warning = yield* driver.removeWorktree({ cwd, path: worktreePath }).pipe(Effect.flip);
         assert.isTrue(NodeFS.lstatSync(link).isSymbolicLink());
         assert.deepEqual(NodeFS.readdirSync(pathService.dirname(worktreePath)), ["linked"]);
+
+        // A second thread joins after the worker moves the files aside.
+        const notes = pathService.join(worktreePath, "notes.txt");
+        const error = yield* driver
+          .removeWorktree({
+            cwd,
+            path: worktreePath,
+            discardChanges: warning.worktreeChanges!.digest,
+            stillUnused: Effect.sync(() => {
+              NodeFS.writeFileSync(notes, "new save", { flag: "wx" });
+              return false;
+            }),
+          })
+          .pipe(Effect.flip);
+        assert.isTrue(NodeFS.lstatSync(link).isSymbolicLink());
+        assert.equal(NodeFS.realpathSync(link), NodeFS.realpathSync(outside));
+        assert.equal(NodeFS.readFileSync(notes, "utf8"), "new save");
+        const aside = error.detail.split("\n").at(-1)!;
+        assert.equal(NodeFS.readFileSync(pathService.join(aside, "notes.txt"), "utf8"), "draft\n");
       }),
     );
 
