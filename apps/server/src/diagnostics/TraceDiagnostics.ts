@@ -60,6 +60,7 @@ interface TraceDiagnosticsErrorSummary {
 
 const DEFAULT_SLOW_SPAN_THRESHOLD_MS = 1_000;
 const TOP_LIMIT = 10;
+const SUB_THRESHOLD_CANDIDATE_LIMIT = TOP_LIMIT * 10;
 const RECENT_LIMIT = 20;
 
 // Spans that wrap a process, connection, whole-turn wait, or long poll measure residency rather than one request.
@@ -87,6 +88,23 @@ function isUpgradeConnection(attributes: Readonly<Record<string, unknown>>): boo
 function isLongPollRequest(attributes: Readonly<Record<string, unknown>>): boolean {
   return (
     attributes["t3.trace.long_poll"] === true || attributes["url.path"] === "/ilink/bot/getupdates"
+  );
+}
+
+// Streaming RPC subscriptions stay open for the life of a view or socket rather than one request.
+function isStreamingSubscriptionSpan(
+  name: string,
+  attributes: Readonly<Record<string, unknown>>,
+): boolean {
+  if (name === "EnvironmentRpc.subscribe") return true;
+  if (attributes["rpc.system.name"] !== "effect_rpc" && attributes["rpc.system"] !== "effect-rpc") {
+    return false;
+  }
+  const rpcMethod = toStringValue(attributes["rpc.method"]);
+  const method = rpcMethod ?? (name.startsWith("ws.rpc.") ? name.slice("ws.rpc.".length) : name);
+  return (
+    method === "terminal.observe" ||
+    method.split(".").some((segment) => segment === "subscribe" || /^subscribe[A-Z]/u.test(segment))
   );
 }
 
@@ -120,15 +138,19 @@ function toNumberValue(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
-function unixNanoToDateTime(value: unknown): DateTime.Utc | null {
+function toBigIntValue(value: unknown): bigint | null {
   const text = toStringValue(value);
   if (!text) return null;
   try {
-    const millis = Number(BigInt(text) / 1_000_000n);
-    return Option.getOrNull(DateTime.make(millis));
+    return BigInt(text);
   } catch {
     return null;
   }
+}
+
+function unixNanoToDateTime(value: bigint | null): DateTime.Utc | null {
+  if (value === null) return null;
+  return Option.getOrNull(DateTime.make(Number(value / 1_000_000n)));
 }
 
 function readExitTag(exit: unknown): string | null {
@@ -203,10 +225,22 @@ function insertBounded<A>(
   }
 }
 
-const slowestFirst = (
-  left: ServerTraceDiagnosticsSpanOccurrence,
-  right: ServerTraceDiagnosticsSpanOccurrence,
-) => right.durationMs - left.durationMs;
+interface SlowSpanCandidate {
+  readonly occurrence: ServerTraceDiagnosticsSpanOccurrence;
+  readonly spanKey: string;
+  readonly parentSpanKey: string | null;
+  readonly startNs: bigint;
+  readonly endNs: bigint;
+}
+
+interface SpanTiming {
+  readonly durationMs: number;
+  readonly startNs: bigint;
+  readonly endNs: bigint;
+}
+
+const slowestCandidateFirst = (left: SlowSpanCandidate, right: SlowSpanCandidate) =>
+  right.occurrence.durationMs - left.occurrence.durationMs;
 
 const latestEndedFirst = (
   left: ServerTraceDiagnosticsRecentFailure,
@@ -236,8 +270,12 @@ export function makeTraceDiagnosticsAggregator(
   const failuresByKey = new Map<string, ServerTraceDiagnosticsFailureSummary>();
   // Effect ends a failing child before its parent, so this marks spans that only replay one.
   const spansWithFailedChild = new Set<string>();
+  // Only slow spans can dominate a slow span; keeping fast spans out bounds memory on rotated logs.
+  const parentBySlowSpanKey = new Map<string, string>();
+  const slowEligibleBySpanKey = new Map<string, SpanTiming>();
   const latestFailures: ServerTraceDiagnosticsRecentFailure[] = [];
-  const slowestSpans: ServerTraceDiagnosticsSpanOccurrence[] = [];
+  const slowCandidates: SlowSpanCandidate[] = [];
+  const subThresholdCandidates: SlowSpanCandidate[] = [];
   const latestWarningAndErrorLogs: ServerTraceDiagnosticsLogEvent[] = [];
   const logLevelCounts: Record<string, number> = {};
 
@@ -262,13 +300,16 @@ export function makeTraceDiagnosticsAggregator(
     const spanId = toStringValue(parsed.spanId);
     const parentSpanId = toStringValue(parsed.parentSpanId);
     const durationMs = toNumberValue(parsed.durationMs);
-    const endedAt = unixNanoToDateTime(parsed.endTimeUnixNano);
-    const startedAt = unixNanoToDateTime(parsed.startTimeUnixNano);
+    const endNs = toBigIntValue(parsed.endTimeUnixNano);
+    const parsedStartNs = toBigIntValue(parsed.startTimeUnixNano);
+    const endedAt = unixNanoToDateTime(endNs);
+    const startedAt = unixNanoToDateTime(parsedStartNs);
 
-    if (!name || !traceId || !spanId || durationMs === null || !endedAt) {
+    if (!name || !traceId || !spanId || durationMs === null || endNs === null || !endedAt) {
       parseErrorCount += 1;
       return;
     }
+    const startNs = parsedStartNs ?? endNs - BigInt(Math.round(durationMs * 1_000_000));
 
     recordCount += 1;
     firstSpanAt =
@@ -301,6 +342,12 @@ export function makeTraceDiagnosticsAggregator(
     if (isFailure) spanSummary.failureCount += 1;
     spansByName.set(name, spanSummary);
 
+    const spanKey = `${traceId}\0${spanId}`;
+    const parentSpanKey = parentSpanId !== null ? `${traceId}\0${parentSpanId}` : null;
+    if (durationMs >= slowSpanThresholdMs && parentSpanKey !== null) {
+      parentBySlowSpanKey.set(spanKey, parentSpanKey);
+    }
+
     const spanItem = { name, durationMs, endedAt, traceId, spanId };
     // Interrupted waits, upgrade connections, long-poll waits, and process/turn wrappers last as
     // long as the thing they cover, so their duration is not the latency of one request.
@@ -308,16 +355,34 @@ export function makeTraceDiagnosticsAggregator(
       !isInterrupted &&
       !isUpgradeConnection(attributes) &&
       !isLongPollRequest(attributes) &&
+      !isStreamingSubscriptionSpan(name, attributes) &&
       !isLifecycleSpan(name)
     ) {
+      const candidate: SlowSpanCandidate = {
+        occurrence: spanItem,
+        spanKey,
+        parentSpanKey,
+        startNs,
+        endNs,
+      };
       if (durationMs >= slowSpanThresholdMs) {
         slowSpanCount += 1;
+        const existing = slowEligibleBySpanKey.get(spanKey);
+        if (existing === undefined || durationMs > existing.durationMs) {
+          slowEligibleBySpanKey.set(spanKey, { durationMs, startNs, endNs });
+        }
+        slowCandidates.push(candidate);
+      } else {
+        insertBounded(
+          subThresholdCandidates,
+          candidate,
+          SUB_THRESHOLD_CANDIDATE_LIMIT,
+          slowestCandidateFirst,
+        );
       }
-      insertBounded(slowestSpans, spanItem, TOP_LIMIT, slowestFirst);
     }
 
     if (isFailure) {
-      const spanKey = `${traceId}\0${spanId}`;
       const isPropagatedParentFailure = spansWithFailedChild.has(spanKey);
       if (parentSpanId !== null) spansWithFailedChild.add(`${traceId}\0${parentSpanId}`);
       // A parent that only carries its child's failure is not another occurrence of it.
@@ -361,7 +426,7 @@ export function makeTraceDiagnosticsAggregator(
           continue;
         }
 
-        const seenAt = unixNanoToDateTime(rawEvent.timeUnixNano) ?? endedAt;
+        const seenAt = unixNanoToDateTime(toBigIntValue(rawEvent.timeUnixNano)) ?? endedAt;
         const message = toStringValue(rawEvent.name)?.trim() ?? "Log event";
         insertBounded(
           latestWarningAndErrorLogs,
@@ -380,6 +445,62 @@ export function makeTraceDiagnosticsAggregator(
     readonly error?: TraceDiagnosticsErrorSummary;
     readonly partialFailure?: boolean;
   }): ServerTraceDiagnosticsResult => {
+    const subThresholdParentBySpanKey = new Map<string, string>();
+    const subThresholdEligibleBySpanKey = new Map<string, SpanTiming>();
+    for (const candidate of subThresholdCandidates) {
+      if (candidate.parentSpanKey !== null) {
+        subThresholdParentBySpanKey.set(candidate.spanKey, candidate.parentSpanKey);
+      }
+      const existing = subThresholdEligibleBySpanKey.get(candidate.spanKey);
+      if (existing === undefined || candidate.occurrence.durationMs > existing.durationMs) {
+        subThresholdEligibleBySpanKey.set(candidate.spanKey, {
+          durationMs: candidate.occurrence.durationMs,
+          startNs: candidate.startNs,
+          endNs: candidate.endNs,
+        });
+      }
+    }
+
+    const hasDominatingAncestor = (candidate: SlowSpanCandidate): boolean => {
+      const visited = new Set<string>([candidate.spanKey]);
+      let ancestorKey = candidate.parentSpanKey;
+      while (ancestorKey !== undefined && ancestorKey !== null && !visited.has(ancestorKey)) {
+        visited.add(ancestorKey);
+        const ancestor =
+          slowEligibleBySpanKey.get(ancestorKey) ?? subThresholdEligibleBySpanKey.get(ancestorKey);
+        if (
+          ancestor !== undefined &&
+          ancestor.durationMs >= candidate.occurrence.durationMs &&
+          ancestor.startNs <= candidate.startNs &&
+          ancestor.endNs >= candidate.endNs
+        ) {
+          return true;
+        }
+        ancestorKey =
+          parentBySlowSpanKey.get(ancestorKey) ??
+          subThresholdParentBySpanKey.get(ancestorKey) ??
+          null;
+      }
+      return false;
+    };
+
+    const slowestSpans: ServerTraceDiagnosticsSpanOccurrence[] = [];
+    const seenSpanKeys = new Set<string>();
+    const collectSlowest = (candidates: ReadonlyArray<SlowSpanCandidate>) => {
+      for (const candidate of candidates.toSorted(slowestCandidateFirst)) {
+        if (slowestSpans.length >= TOP_LIMIT) break;
+        if (seenSpanKeys.has(candidate.spanKey)) continue;
+        if (!hasDominatingAncestor(candidate)) {
+          seenSpanKeys.add(candidate.spanKey);
+          slowestSpans.push(candidate.occurrence);
+        }
+      }
+    };
+    collectSlowest(slowCandidates);
+    if (slowestSpans.length < TOP_LIMIT) {
+      collectSlowest(subThresholdCandidates);
+    }
+
     const topSpansByCount: ServerTraceDiagnosticsSpanSummary[] = [...spansByName.entries()]
       .map(([name, span]) => ({
         name,

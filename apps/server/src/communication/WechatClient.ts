@@ -182,10 +182,12 @@ const make = Effect.gen(function* () {
     const reason =
       payload.ret === -14 || payload.errcode === -14
         ? ("credentials" as const)
-        : (payload.ret !== undefined && payload.ret !== 0) ||
-            (payload.errcode !== undefined && payload.errcode !== 0)
-          ? ("protocol" as const)
-          : undefined;
+        : endpoint === "/sendmessage" && (payload.ret === -2 || payload.errcode === -2)
+          ? ("context_expired" as const)
+          : (payload.ret !== undefined && payload.ret !== 0) ||
+              (payload.errcode !== undefined && payload.errcode !== 0)
+            ? ("protocol" as const)
+            : undefined;
     if (reason !== undefined) {
       const ret = safeCode(payload.ret);
       const errcode = safeCode(payload.errcode);

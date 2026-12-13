@@ -1022,6 +1022,140 @@ it.effect(
 );
 
 it.effect(
+  "stops retrying on expired context_token, keeps the alert across empty polls, and resumes on inbound renewal",
+  () =>
+    Effect.gen(function* () {
+      const sentCalls = yield* Queue.unbounded<{ text: string; contextToken?: string }>();
+      const updateQueue = yield* Queue.unbounded<{
+        messages: ReadonlyArray<{
+          message_id: number;
+          from_user_id: string;
+          create_time_ms: number;
+          message_type: number;
+          context_token?: string;
+          item_list: ReadonlyArray<{ type: number; text_item: { text: string } }>;
+        }>;
+        cursor: string;
+      }>();
+      const bytes = new Map<string, Uint8Array>();
+      bytes.set(
+        "wechat-test",
+        new TextEncoder().encode('{"token":"token","contextToken":"stale-context"}'),
+      );
+      const store = yield* Store.WechatStore;
+      yield* store.save(connection);
+      const layer = Bridge.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.mock(Secrets.ServerSecretStore)({
+              get: (key) => Effect.sync(() => Option.fromUndefinedOr(bytes.get(key))),
+              set: (key, value) => Effect.sync(() => void bytes.set(key, value)),
+              remove: (key) => Effect.sync(() => void bytes.delete(key)),
+            }),
+            Layer.mock(ServerSettings.ServerSettingsService)({
+              getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS),
+              streamChanges: Stream.empty,
+            }),
+            Layer.succeed(Client.WechatClient, {
+              begin: Effect.die("unused"),
+              login: () => Effect.die("unused"),
+              updates: () => Queue.take(updateQueue),
+              send: (_account, input) =>
+                Queue.offer(sentCalls, {
+                  text: input.text,
+                  ...(input.contextToken ? { contextToken: input.contextToken } : {}),
+                }).pipe(
+                  Effect.andThen(
+                    input.contextToken === "fresh-context"
+                      ? Effect.void
+                      : Effect.fail(new WechatError({ reason: "context_expired" })),
+                  ),
+                ),
+            }),
+            Layer.mock(Threads.ThreadManagementService)({
+              getProjectThreadRecords: () => Effect.succeed(records),
+              getThreadRecords: () => Effect.succeed({ ...records, runtimeRequests: [] }),
+              listProjectThreads: () => Effect.succeed([]),
+              sendToThread: () => Effect.succeed({} as never),
+            }),
+            Layer.mock(Events.EventSinkV2)({
+              latestSequence: () => Effect.succeed(0),
+              stream: () => Stream.empty,
+            }),
+          ),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const bridge = yield* Bridge.WechatBridge;
+        yield* bridge.start;
+        yield* bridge.send("First push");
+        const first = yield* Queue.take(sentCalls);
+        assert.equal(first.text, "First push");
+        assert.equal(first.contextToken, "stale-context");
+
+        yield* bridge.subscribe.pipe(
+          Stream.filter(
+            (state) =>
+              state.error === "context_expired" &&
+              state.deliveries.some((d) => d.preview === "First push" && d.status === "failed"),
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+        );
+        // No 30s retries after context_expired.
+        yield* TestClock.adjust("90 seconds");
+        assert.equal(yield* Queue.size(sentCalls), 0);
+
+        // An empty long-poll tick must not erase the context_expired alert.
+        yield* Queue.offer(updateQueue, { messages: [], cursor: "c1" });
+        yield* TestClock.adjust("3 seconds");
+        const afterEmptyPoll = yield* bridge.subscribe.pipe(Stream.runHead);
+        assert.equal(Option.getOrUndefined(afterEmptyPoll)?.error, "context_expired");
+
+        // Subsequent automatic pushes fail locally without hitting WeChat again.
+        yield* bridge.send("Second push");
+        yield* bridge.subscribe.pipe(
+          Stream.filter((state) =>
+            state.deliveries.some((d) => d.preview === "Second push" && d.status === "failed"),
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+        );
+        assert.equal(yield* Queue.size(sentCalls), 0);
+
+        // An inbound user message with a fresh context_token clears the error and resumes delivery.
+        yield* Queue.offer(updateQueue, {
+          messages: [
+            {
+              message_id: 99,
+              from_user_id: "user",
+              create_time_ms: 100,
+              message_type: 1,
+              context_token: "fresh-context",
+              item_list: [{ type: 1, text_item: { text: "/status" } }],
+            },
+          ],
+          cursor: "c2",
+        });
+        const resumed = yield* Queue.take(sentCalls);
+        assert.equal(resumed.contextToken, "fresh-context");
+        assert.include(resumed.text, "Test thread");
+        yield* bridge.subscribe.pipe(
+          Stream.filter(
+            (state) =>
+              state.error === null &&
+              state.deliveries.some(
+                (d) => d.preview.includes("Test thread") && d.status === "sent",
+              ),
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+        );
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(layerTest), Effect.scoped),
+);
+
+it.effect(
   "skips store.receive write transactions on empty polls with unchanged cursor and runs them on cursor or message updates",
   () =>
     Effect.gen(function* () {

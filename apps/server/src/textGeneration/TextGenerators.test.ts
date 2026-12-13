@@ -6,10 +6,13 @@ import {
   TextGeneratorConfig,
 } from "@t3tools/contracts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -209,12 +212,75 @@ const interruptedResponse = (code: string, status = 200) =>
     { status },
   );
 
+const GENERATE_TIMEOUT_MS = 120_000;
+
+const makeBackoffClock = Effect.fnUntraced(function* (timeoutMs = GENERATE_TIMEOUT_MS) {
+  const testClock = yield* TestClock.testClockWith(Effect.succeed);
+  const sleeps = yield* Queue.unbounded<Duration.Duration>();
+  const backoffs: number[] = [];
+  const clock: TestClock.TestClock = {
+    ...testClock,
+    sleep: (duration) => {
+      const millis = Duration.toMillis(duration);
+      if (millis === timeoutMs) return testClock.sleep(duration);
+      return Effect.sync(() => {
+        backoffs.push(millis);
+        Queue.offerUnsafe(sleeps, duration);
+      }).pipe(Effect.andThen(testClock.sleep(duration)));
+    },
+  };
+  return { clock, sleeps, backoffs };
+});
+
 it.effect.each([
-  { code: "ECONNRESET", phase: "headers", failures: 1, attempts: 2, succeeds: true },
-  { code: "UND_ERR_SOCKET", phase: "headers", failures: 1, attempts: 2, succeeds: true },
-  { code: "UND_ERR_SOCKET", phase: "body", failures: 1, attempts: 2, succeeds: true },
-  { code: "ECONNRESET", phase: "headers", failures: 2, attempts: 2, succeeds: false },
-  { code: "ENOTFOUND", phase: "headers", failures: 1, attempts: 1, succeeds: false },
+  {
+    code: "ECONNRESET",
+    phase: "headers",
+    failures: 1,
+    attempts: 2,
+    backoffs: [200],
+    succeeds: true,
+  },
+  {
+    code: "UND_ERR_SOCKET",
+    phase: "headers",
+    failures: 1,
+    attempts: 2,
+    backoffs: [200],
+    succeeds: true,
+  },
+  {
+    code: "UND_ERR_SOCKET",
+    phase: "body",
+    failures: 1,
+    attempts: 2,
+    backoffs: [200],
+    succeeds: true,
+  },
+  {
+    code: "UND_ERR_SOCKET",
+    phase: "headers",
+    failures: 2,
+    attempts: 3,
+    backoffs: [200, 400],
+    succeeds: true,
+  },
+  {
+    code: "ECONNRESET",
+    phase: "headers",
+    failures: 3,
+    attempts: 3,
+    backoffs: [200, 400],
+    succeeds: false,
+  },
+  {
+    code: "ENOTFOUND",
+    phase: "headers",
+    failures: 1,
+    attempts: 1,
+    backoffs: [],
+    succeeds: false,
+  },
 ])("generates commit messages with $failures $code failures at $phase", (fixture) =>
   Effect.gen(function* () {
     const expected = { subject: "Fix settings", body: "Handle connection resets." };
@@ -229,11 +295,26 @@ it.effect.each([
     });
     const generators = yield* TextGenerators.TextGenerators.pipe(Effect.provide(layer({})));
     const run = yield* generators.runner(ID);
-    const result = yield* run!({
+    const { clock, sleeps, backoffs } = yield* makeBackoffClock();
+    const generation = yield* run!({
       ...request,
       operation: "generateCommitMessage",
       outputSchema: Schema.Struct({ subject: Schema.String, body: Schema.String }),
-    }).pipe(Effect.provideService(FetchHttpClient.Fetch, upstream), Effect.result);
+    }).pipe(
+      Effect.provideService(FetchHttpClient.Fetch, upstream),
+      Effect.provideService(Clock.Clock, clock),
+      Effect.result,
+      Effect.forkChild,
+    );
+    for (const _ of fixture.backoffs) {
+      const next = yield* Effect.raceFirst(
+        Queue.take(sleeps).pipe(Effect.map((delay) => ({ _tag: "sleep" as const, delay }))),
+        Fiber.await(generation).pipe(Effect.as({ _tag: "done" as const })),
+      );
+      if (next._tag === "done") break;
+      yield* TestClock.adjust(next.delay);
+    }
+    const result = yield* Fiber.join(generation);
     if (fixture.succeeds) {
       expect(result).toEqual(Result.succeed(expected));
       const [first, retry] = upstream.mock.calls;
@@ -246,60 +327,82 @@ it.effect.each([
       }
     }
     expect(upstream).toHaveBeenCalledTimes(fixture.attempts);
+    expect(backoffs).toEqual(fixture.backoffs);
   }),
 );
 
-it.effect.each(["length", "rejected-budget", "connection-reset"])(
-  "keeps retries within the original generation deadline: %s",
-  (trigger) =>
-    Effect.gen(function* () {
-      const firstStarted = yield* Deferred.make<void>();
-      const secondStarted = yield* Deferred.make<void>();
-      const firstReply = Promise.withResolvers<Response>();
-      const secondReply = Promise.withResolvers<Response>();
-      const upstream = vi.fn<typeof fetch>(() => {
-        if (upstream.mock.calls.length === 1) {
-          Deferred.doneUnsafe(firstStarted, Effect.void);
-          return firstReply.promise;
-        }
-        Deferred.doneUnsafe(secondStarted, Effect.void);
-        return secondReply.promise;
-      });
-      const generators = yield* TextGenerators.TextGenerators.pipe(Effect.provide(layer({})));
-      const run = yield* generators.runner(ID);
-      const generation = yield* run!(request).pipe(
-        Effect.provideService(FetchHttpClient.Fetch, upstream),
-        Effect.result,
-        Effect.forkChild,
-      );
-      yield* Deferred.await(firstStarted);
-      yield* TestClock.adjust("1 minute");
-      if (trigger === "connection-reset") {
-        firstReply.reject(fetchFailure("ECONNRESET"));
-      } else {
-        firstReply.resolve(
-          trigger === "length"
-            ? Response.json({ choices: [{ finish_reason: "length", message: { content: null } }] })
-            : Response.json(
-                {
-                  error: {
-                    message: "max_tokens exceeds the output limit",
-                    code: "invalid_value",
-                    param: "max_tokens",
-                  },
-                },
-                { status: 400 },
-              ),
-        );
+it.effect.each([
+  "length",
+  "rejected-budget",
+  "connection-reset",
+  "connection-reset-during-backoff",
+])("keeps retries within the original generation deadline: %s", (trigger) =>
+  Effect.gen(function* () {
+    const firstStarted = yield* Deferred.make<void>();
+    const secondStarted = yield* Deferred.make<void>();
+    const firstReply = Promise.withResolvers<Response>();
+    const secondReply = Promise.withResolvers<Response>();
+    const upstream = vi.fn<typeof fetch>(() => {
+      if (upstream.mock.calls.length === 1) {
+        Deferred.doneUnsafe(firstStarted, Effect.void);
+        return firstReply.promise;
       }
-      yield* Effect.raceFirst(Deferred.await(secondStarted), Fiber.await(generation));
-      expect(upstream).toHaveBeenCalledTimes(2);
-      yield* TestClock.adjust("1 minute");
+      Deferred.doneUnsafe(secondStarted, Effect.void);
+      return secondReply.promise;
+    });
+    const generators = yield* TextGenerators.TextGenerators.pipe(Effect.provide(layer({})));
+    const run = yield* generators.runner(ID);
+    const { clock, sleeps, backoffs } = yield* makeBackoffClock();
+    const generation = yield* run!(request).pipe(
+      Effect.provideService(FetchHttpClient.Fetch, upstream),
+      Effect.provideService(Clock.Clock, clock),
+      Effect.result,
+      Effect.forkChild,
+    );
+    yield* Deferred.await(firstStarted);
+    if (trigger === "connection-reset-during-backoff") {
+      yield* TestClock.adjust("119 seconds");
+      yield* TestClock.adjust("900 millis");
+      firstReply.reject(fetchFailure("ECONNRESET"));
+      yield* Queue.take(sleeps);
+      yield* TestClock.adjust("100 millis");
       const result = yield* Fiber.join(generation);
       expect(Result.isFailure(result)).toBe(true);
       if (Result.isFailure(result)) expect(result.failure.detail).toContain("took too long");
-      secondReply.resolve(Response.json({}));
-    }),
+      expect(upstream).toHaveBeenCalledTimes(1);
+      expect(backoffs).toEqual([200]);
+      return;
+    }
+    yield* TestClock.adjust("1 minute");
+    if (trigger === "connection-reset") {
+      firstReply.reject(fetchFailure("ECONNRESET"));
+      const delay = yield* Queue.take(sleeps);
+      yield* TestClock.adjust(delay);
+    } else {
+      firstReply.resolve(
+        trigger === "length"
+          ? Response.json({ choices: [{ finish_reason: "length", message: { content: null } }] })
+          : Response.json(
+              {
+                error: {
+                  message: "max_tokens exceeds the output limit",
+                  code: "invalid_value",
+                  param: "max_tokens",
+                },
+              },
+              { status: 400 },
+            ),
+      );
+    }
+    yield* Effect.raceFirst(Deferred.await(secondStarted), Fiber.await(generation));
+    expect(upstream).toHaveBeenCalledTimes(2);
+    yield* TestClock.adjust("1 minute");
+    const result = yield* Fiber.join(generation);
+    expect(Result.isFailure(result)).toBe(true);
+    if (Result.isFailure(result)) expect(result.failure.detail).toContain("took too long");
+    expect(backoffs).toEqual(trigger === "connection-reset" ? [200] : []);
+    secondReply.resolve(Response.json({}));
+  }),
 );
 
 it.effect.each([

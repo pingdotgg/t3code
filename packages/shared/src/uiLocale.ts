@@ -1030,6 +1030,8 @@ const zhCN: Readonly<Record<string, string>> = {
   "WeChat rejected the request. Refresh pairing or try again.":
     "微信拒绝了请求，请重新配对或稍后重试。",
   "WeChat authorization expired. Unlink and pair again.": "微信授权已失效，请解绑后重新配对。",
+  "WeChat reply window expired. Send any message to the bot in WeChat to resume pushes.":
+    "微信回复窗口已过期，请在微信中向机器人发送任意消息以恢复推送。",
   "Could not save WeChat state. Check this environment's storage.":
     "无法保存微信状态，请检查此环境的存储。",
   "This thread is unavailable. Select another thread.": "此会话不可用，请重新选择。",

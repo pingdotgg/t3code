@@ -9,6 +9,7 @@ export class WechatError extends Schema.TaggedError<
     "network",
     "protocol",
     "credentials",
+    "context_expired",
     "storage",
     "target",
     "unpaired",

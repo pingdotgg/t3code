@@ -159,7 +159,7 @@ describe("WechatClient", () => {
             { userId: "user", contextToken: "ctx", clientId: "id-3", text: "hello" },
           )
           .pipe(Effect.flip);
-        assert.equal(errmsgError.reason, "protocol");
+        assert.equal(errmsgError.reason, "context_expired");
         const decodeError = yield* client
           .login({
             baseUrl: "https://ilinkai.weixin.qq.com",
@@ -226,6 +226,18 @@ describe("WechatClient", () => {
     { name: "malformed errcode", status: 200, payload: { errcode: "-14" }, reason: "protocol" },
     { name: "ret failure", status: 200, payload: { ret: -1, errcode: 0 }, reason: "protocol" },
     { name: "errcode failure", status: 200, payload: { ret: 0, errcode: -1 }, reason: "protocol" },
+    {
+      name: "expired context ret",
+      status: 200,
+      payload: { ret: -2, errcode: 0 },
+      reason: "context_expired",
+    },
+    {
+      name: "expired context errcode",
+      status: 200,
+      payload: { ret: 0, errcode: -2 },
+      reason: "context_expired",
+    },
     {
       name: "expired credentials",
       status: 200,
