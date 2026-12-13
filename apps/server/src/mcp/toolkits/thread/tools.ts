@@ -18,6 +18,7 @@ import {
   OrchestrationV2DispatchCommandResult,
   ThreadGroup,
   ThreadId,
+  ThreadPullRequestKey,
   RunId,
   NonNegativeInt,
   ProjectId,
@@ -212,6 +213,34 @@ const ThreadTransferTool = Tool.make("t3_thread_transfer", {
   ]),
 }).annotate(Tool.Destructive, true);
 
+const PullRequestThreadsTool = Tool.make("list_pull_request_threads", {
+  ...commandTool,
+  description:
+    "Find active and archived threads explicitly linked to a pull request across projects. Pass host (e.g. github.com), repository (owner/name) and number. Skips hidden threads (subagents, delegates, side chats). Page with cursor.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    ...ThreadPullRequestKey.fields,
+    cursor: Schema.optional(NonNegativeInt),
+    limit: Schema.optional(clampedPositiveInt(100)),
+  }),
+  success: Schema.Struct({
+    threads: Schema.Array(
+      Schema.Struct({
+        threadId: ThreadId,
+        projectId: ProjectId,
+        title: Schema.String,
+        branch: Schema.NullOr(Schema.String),
+        archived: Schema.Boolean,
+        link: Schema.String,
+      }),
+    ),
+    nextCursor: Schema.NullOr(NonNegativeInt),
+  }),
+  dependencies: [McpInvocationContext.McpInvocationContext, ThreadSearch.ThreadSearch],
+})
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false);
+
 const ThreadSearchTool = Tool.make("t3_thread_search", {
   ...commandTool,
   description:
@@ -278,6 +307,7 @@ const SubmitOutputTool = Tool.make("t3_submit_output", {
 export const ThreadToolkit = Toolkit.make(
   ScheduledTaskRunTool,
   ThreadSearchTool,
+  PullRequestThreadsTool,
   ThreadConfigureTool,
   ThreadTransferTool,
   ThreadOrganizeTool,

@@ -12,6 +12,7 @@ import {
   IssueTrackerKind,
   type ThreadIssueLink,
   type ThreadLinkedPullRequest,
+  type ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as DateTime from "effect/DateTime";
@@ -81,6 +82,8 @@ const thread = (
     readonly createdBy?: "user" | "agent" | "system";
     readonly title?: string;
     readonly settledAt?: DateTime.Utc;
+    readonly branch?: string;
+    readonly pullRequests?: ReadonlyArray<ThreadPullRequestLink>;
     readonly linkedPullRequest?: ThreadLinkedPullRequest;
     readonly branchPullRequest?: ThreadLinkedPullRequest;
     readonly issues?: ReadonlyArray<ThreadIssueLink>;
@@ -101,7 +104,8 @@ const thread = (
     modelSelection: { instanceId: providerInstanceId, model: "gpt-5" },
     runtimeMode: "full-access",
     interactionMode: "default",
-    branch: null,
+    branch: overrides.branch ?? null,
+    ...(overrides.pullRequests === undefined ? {} : { pullRequests: overrides.pullRequests }),
     worktreePath: null,
     linkedPullRequest: overrides.linkedPullRequest ?? null,
     branchPullRequest: overrides.branchPullRequest ?? null,
@@ -187,6 +191,64 @@ const message = (
 });
 
 it.layer(layerTest)("ThreadSearch", (it) => {
+  it.effect(
+    "finds explicit PR links across archives without reviving removed or hidden links",
+    () =>
+      Effect.gen(function* () {
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const search = yield* ThreadSearch.ThreadSearch;
+        const projectId = ProjectId.make("project:pr");
+        yield* createProject(projectId);
+        const key = { host: "github.com", repository: "Org/App", number: 42 };
+        const linkedPullRequest = {
+          projectId,
+          repository: key.repository,
+          number: 42,
+          url: "https://github.com/Org/App/pull/42",
+        };
+        const link: ThreadPullRequestLink = {
+          ...key,
+          url: linkedPullRequest.url,
+          source: "manual",
+          linkedAt: DateTime.formatIso(at(0)),
+          stack: null,
+          snapshot: null,
+        };
+        const active = ThreadId.make("thread:pr-active");
+        const archived = ThreadId.make("thread:pr-archive");
+        yield* projections.apply(
+          thread(active, projectId, { branch: "fix", pullRequests: [link] }),
+        );
+        yield* projections.apply(
+          thread(archived, projectId, { archivedAt: at(1), linkedPullRequest }),
+        );
+        yield* projections.apply(
+          thread(ThreadId.make("removed"), projectId, { linkedPullRequest, pullRequests: [] }),
+        );
+        yield* projections.apply(
+          thread(ThreadId.make("dismissed"), projectId, {
+            pullRequests: [{ ...link, source: "stack-dismissed" }],
+          }),
+        );
+        yield* projections.apply(
+          thread(ThreadId.make("child"), projectId, { subagentOf: active, linkedPullRequest }),
+        );
+        yield* projections.apply(
+          thread(ThreadId.make("deleted"), projectId, { deletedAt: at(1), linkedPullRequest }),
+        );
+        yield* projections.apply(
+          thread(ThreadId.make("branch"), projectId, { branchPullRequest: linkedPullRequest }),
+        );
+        assert.deepEqual(yield* search.pullRequestThreads({ ...key, repository: "org/app" }), [
+          { threadId: active, projectId, title: active, branch: "fix", archived: false },
+          { threadId: archived, projectId, title: archived, branch: null, archived: true },
+        ]);
+        assert.deepEqual(yield* search.pullRequestThreads({ ...key, host: "example.org" }), []);
+        assert.deepEqual(yield* search.pullRequestThreads({ ...key, repository: "org/other" }), []);
+        assert.deepEqual(yield* search.pullRequestThreads({ ...key, number: 43 }), []);
+      }),
+  );
+
   it.effect("reads the newest hits without sorting all of them", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;

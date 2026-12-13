@@ -7,6 +7,7 @@ import {
   ThreadLinkedPullRequest,
   ThreadIssueLink,
   ThreadPullRequestLink,
+  ThreadPullRequestKey,
   type OrchestrationSearchThreadsInput,
   type OrchestrationSearchThreadsResult,
   type OrchestrationV2SearchThreadsInput,
@@ -35,6 +36,11 @@ import {
   scoreThreadSearch,
   type ThreadSearchSubject,
 } from "@t3tools/shared/paletteSearch";
+import {
+  threadPullRequestsOf,
+  threadPullRequestKeysEqual,
+  visibleThreadPullRequests,
+} from "../sourceControl/threadPullRequests.ts";
 import { threadSearchPullRequests } from "@t3tools/shared/threadPullRequests";
 import {
   unaccentedMessageSearchText,
@@ -519,6 +525,17 @@ export interface ThreadSearchHit {
 export class ThreadSearch extends Context.Service<
   ThreadSearch,
   {
+    /** Visible links across projects, including archived threads. */
+    readonly pullRequestThreads: (input: ThreadPullRequestKey) => Effect.Effect<
+      ReadonlyArray<{
+        threadId: ThreadId;
+        projectId: ProjectId;
+        title: string;
+        branch: string | null;
+        archived: boolean;
+      }>,
+      ThreadSearchError
+    >;
     /** Message text matches, for clients that rank their own thread list. */
     readonly search: (
       input: OrchestrationSearchThreadsInput &
@@ -987,7 +1004,47 @@ export const make = Effect.gen(function* () {
     return [...titleIds, ...messageCandidates.filter((id) => older.has(id))];
   });
 
-  return ThreadSearch.of({ search, searchThreads, searchOlderSettled });
+  // Narrow by number in SQLite. Forge-specific aliases and legacy links need the
+  // same canonical key comparison used when linking a PR.
+  const candidatesForPullRequest = SqlSchema.findAll({
+    Request: ThreadPullRequestKey,
+    Result: Schema.Struct({ thread: TitleCandidateRow.fields.thread }),
+    execute: ({ number }) => sql`
+      SELECT threads.payload_json AS thread
+      FROM orchestration_v2_projection_threads AS threads
+      INNER JOIN projection_projects AS projects ON projects.project_id = threads.project_id
+      WHERE projects.deleted_at IS NULL
+        AND ${searchableThreadCondition(sql, "threads", { includeArchived: true })}
+        AND (json_extract(threads.payload_json, '$.linkedPullRequest.number') = ${number}
+          OR EXISTS (
+            SELECT 1 FROM json_each(threads.payload_json, '$.pullRequests') AS pr
+            WHERE json_extract(pr.value, '$.number') = ${number}
+          ))
+      ORDER BY threads.archived_at IS NOT NULL, threads.updated_at DESC, threads.thread_id
+    `,
+  });
+  const pullRequestThreads: ThreadSearch["Service"]["pullRequestThreads"] = (input) =>
+    read(candidatesForPullRequest(input)).pipe(
+      Effect.map((rows) =>
+        rows.flatMap(({ thread }) =>
+          visibleThreadPullRequests(threadPullRequestsOf(thread)).some((link) =>
+            threadPullRequestKeysEqual(link, input),
+          )
+            ? [
+                {
+                  threadId: thread.id,
+                  projectId: thread.projectId,
+                  title: thread.title,
+                  branch: thread.branch,
+                  archived: thread.archivedAt !== null,
+                },
+              ]
+            : [],
+        ),
+      ),
+    );
+
+  return ThreadSearch.of({ search, searchThreads, searchOlderSettled, pullRequestThreads });
 });
 
 export const layer = Layer.effect(ThreadSearch, make);

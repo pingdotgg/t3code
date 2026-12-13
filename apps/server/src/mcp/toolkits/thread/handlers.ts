@@ -227,6 +227,22 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       };
     }),
   ),
+  list_pull_request_threads: McpToolAccess.readsHistory((input) =>
+    Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      const search = yield* ThreadSearch.ThreadSearch;
+      const matches = yield* search.pullRequestThreads(input).pipe(Effect.mapError(unavailable));
+      const start = input.cursor ?? 0;
+      const end = start + (input.limit ?? 50);
+      return {
+        threads: matches.slice(start, end).map((match) => ({
+          ...match,
+          link: McpInvocationContext.threadLinkFor(scope, match.threadId, match.title),
+        })),
+        nextCursor: end < matches.length ? end : null,
+      };
+    }),
+  ),
   t3_thread_search: McpToolAccess.readsHistory((input) =>
     Effect.gen(function* () {
       const { caller } = yield* readCaller();
