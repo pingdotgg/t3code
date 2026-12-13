@@ -87,7 +87,7 @@ const SILENT_SOCKET_RECHECK_EVERY = "1 second";
 const FRAME_CHECK_EVERY = "100 millis";
 // A request no frame has followed for this long checks the socket, which the
 // ping timeout would otherwise leave stalled for 15 seconds or more.
-const UNANSWERED_REQUEST_CHECK_EVERY = "1 second";
+const UNANSWERED_REQUEST_CHECK_NANOS = Duration.toNanosUnsafe("1 second");
 // Off the LAN one lost packet can stall a live socket for a second, so a remote
 // socket must stay silent this long, except after a long resume. It must end
 // before QUICK_CONNECTION_PROBE_TIMEOUT so a resume replaces a silent socket
@@ -1009,6 +1009,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     );
   }).pipe(Effect.uninterruptible);
 
+  let wokeDuringSetup = false;
   const waitForEstablishmentInterrupt = Effect.fnUntraced(function* (ignoreOffline: boolean) {
     // A primary attempt keeps running through an offline report, so the
     // network returning restarts it in case it stalled meanwhile.
@@ -1043,6 +1044,10 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           // An attempt that ran into a long suspension is likely stuck.
           if (next.reason === "application-active-long") {
             return true;
+          }
+          // Let a slow setup finish. If it fails on the old path, remember the wake it consumed.
+          if (ConnectionWakeups.resetsRetryBackoff(next.reason)) {
+            wokeDuringSetup = true;
           }
           if (next.reason === "credentials-changed" && usesRelay) {
             yield* logManagedRelayAccountChange;
@@ -1204,12 +1209,18 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       Effect.forkScoped,
     );
     const routeKind = yield* leaseRouteKind(lease);
-    // Ends once a request sent before one check still has no frame after the
-    // next, so an idle socket is never checked.
+    // Skip idle ticks. Keep the same sampling times so a request must still
+    // span two checks without an inbound frame before we probe.
     const requestUnanswered = Effect.gen(function* () {
       let awaitingAtFrames: number | undefined;
       for (;;) {
-        yield* Effect.sleep(UNANSWERED_REQUEST_CHECK_EVERY);
+        let delay = UNANSWERED_REQUEST_CHECK_NANOS;
+        if (awaitingAtFrames === undefined && lease.session.awaitRequest !== undefined) {
+          const parkedAt = yield* Clock.monotonicTimeNanos;
+          yield* lease.session.awaitRequest;
+          delay -= ((yield* Clock.monotonicTimeNanos) - parkedAt) % UNANSWERED_REQUEST_CHECK_NANOS;
+        }
+        yield* Effect.sleep(Duration.nanos(delay));
         const frames = yield* lease.session.inboundFrames;
         if (awaitingAtFrames === frames) {
           return { _tag: "RequestUnanswered" } as const;
@@ -1654,12 +1665,14 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     let failureCount = 0;
     // Approval waits count as attempts but not toward backoff, so a later outage starts low.
     let backoffFailures = 0;
+    let retryAfterWake = false;
     let approvalWaits = 0;
     let latestFailure: ConnectionAttemptError | null = null;
     let pendingRetry = Option.none<PendingRetryTrace>();
     const resetRetryLadder = () => {
       failureCount = 0;
       backoffFailures = 0;
+      retryAfterWake = false;
       approvalWaits = 0;
       pendingRetry = Option.none();
     };
@@ -1668,11 +1681,8 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     for (;;) {
       const retryRequested = yield* Ref.getAndSet(resetRetryState, false);
       if (retryRequested) {
-        failureCount = 0;
-        backoffFailures = 0;
-        approvalWaits = 0;
+        resetRetryLadder();
         latestFailure = null;
-        pendingRetry = Option.none();
       }
       const currentIntent = yield* Ref.get(intent);
       if (!currentIntent.desired) {
@@ -1698,6 +1708,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
 
       const attempt = failureCount + 1;
       const nextGeneration = generation + 1;
+      wokeDuringSetup = false;
       const outcome: AttemptOutcome = yield* Effect.acquireUseRelease(
         Scope.make(),
         (scope) =>
@@ -1779,6 +1790,15 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       const awaitingApproval =
         error.reason === "approval-pending" && approvalWaits <= APPROVAL_PENDING_FAST_RETRIES;
       if (!awaitingApproval) backoffFailures += 1;
+      // Use the first jittered delay once without resetting the ladder. Even a wake during
+      // every failed attempt must leave a full backoff between accelerated retries.
+      retryAfterWake =
+        wokeDuringSetup &&
+        !outcome.established &&
+        !retryAfterWake &&
+        backoffFailures > 1 &&
+        error.httpStatus === undefined &&
+        (error.reason === "network" || error.reason === "transport" || error.reason === "timeout");
       const delayMs = awaitingApproval
         ? APPROVAL_PENDING_RETRY_DELAY_MS
         : firstLoss
@@ -1788,7 +1808,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
                 APPROVAL_PENDING_RETRY_DELAY_MS,
                 retryDelayMs(backoffFailures - 1, yield* Random.next),
               )
-            : retryDelayMs(backoffFailures - 1, yield* Random.next);
+            : retryDelayMs(retryAfterWake ? 0 : backoffFailures - 1, yield* Random.next);
       pendingRetry = Option.map(attemptSpan, (previousAttempt) => ({
         previousAttempt,
         failureCount,
