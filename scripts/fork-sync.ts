@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off globalConsole:off extendsNativeError:off - An unattended host job that drives git, ssh and codesign directly.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date, effecttsgo/global-console, effecttsgo/extends-native-error -- This standalone job calls host tools directly, timestamps console output and reports step failures with native errors.
 // Nightly fork sync, run by fleetq on the mini: merge upstream/main into
 // production, typecheck, build, sign with the Developer ID, push, and install
 // on every machine. A merge conflict runs an unattended resolver (hcn, claude

@@ -4,46 +4,11 @@ import { createElement, Fragment } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
-import type { ActiveProjectTarget } from "../hooks/useActiveProjectTarget";
-
-const hintCommands = vi.hoisted(() => ({
-  target: null as ActiveProjectTarget | null,
-  openLink: vi.fn(async (_url: string, _options?: unknown) => undefined),
-  pullRequestsSupported: false,
-  preferences: {
-    involvement: "all" as "all" | "reviewing" | "authored",
-    state: "open" as "all" | "open" | "closed" | "merged",
-  },
-}));
-
-function setup() {
-  hintCommands.target = null;
-  hintCommands.openLink = vi.fn(async () => undefined);
-  hintCommands.pullRequestsSupported = false;
-  hintCommands.preferences = { involvement: "all", state: "open" };
-}
-
-vi.mock("../hooks/useActiveProjectTarget", () => ({
-  useActiveProjectTarget: () => hintCommands.target,
-}));
-
-vi.mock("../browser/useOpenLink", () => ({
-  useOpenLink: () => hintCommands.openLink,
-}));
-
-vi.mock(import("../state/environments"), async (original) => ({
-  ...(await original()),
-  usePullRequestsSupported: () => hintCommands.pullRequestsSupported,
-}));
-
-vi.mock(import("../components/pullRequest/pullRequestListPreferences"), async (original) => ({
-  ...(await original()),
-  readPullRequestListPreferences: () => hintCommands.preferences,
-}));
-
 import { act, render } from "../../test/render";
 import "../index.css";
-import { KeyboardHints } from "../components/KeyboardHints";
+import { KeyboardHints, KeyboardHintsView } from "../components/KeyboardHints";
+import { writePullRequestListPreferences } from "../components/pullRequest/pullRequestListPreferences";
+import type { ActiveProjectTarget } from "../hooks/useActiveProjectTarget";
 import { Popover, PopoverTrigger, PopoverPopup } from "../components/ui/popover";
 import {
   collectHintTargets,
@@ -821,7 +786,6 @@ describe("keyboard hint commands", () => {
 
 describe("keyboard hints in the app", () => {
   it("filters displayed labels and opens a real popup through its hint", async () => {
-    setup();
     using _fixture = setupFixture(
       `<div style="display:flex;flex-wrap:wrap;width:380px">${Array.from(
         { length: 30 },
@@ -880,7 +844,6 @@ describe("keyboard hints in the app", () => {
   });
 
   it("takes the hint keys before the surfaces below them", async () => {
-    setup();
     using fixture = setupFixture(`<button id="one">One</button>`);
     const clicks = vi.fn();
     fixture.element("one").addEventListener("click", clicks);
@@ -912,17 +875,16 @@ describe("keyboard hints in the app", () => {
   });
 
   it("opens GitHub issues for the current project and then leaves typing alone", async () => {
-    setup();
     const alpha = projectTarget("Alpha", "github.com/acme/alpha");
     const beta = projectTarget("Beta", "github.com/acme/beta");
-    hintCommands.target = alpha;
     let hintsActiveDuringOpen = true;
-    hintCommands.openLink.mockImplementation(() => {
+    const openLink = vi.fn(async () => {
       hintsActiveDuringOpen = document.documentElement.hasAttribute("data-keyboard-hints-active");
-      return Promise.resolve(undefined);
     });
     using _fixture = setupFixture(visibleButtonGrid(30));
-    await using screen = await render(createElement(KeyboardHints), { router: "/" });
+    const hints = (target: ActiveProjectTarget) =>
+      createElement(KeyboardHintsView, { target, openLink, pullRequestsSupported: false });
+    await using screen = await render(hints(alpha), { router: "/" });
     const guide = () => document.querySelector("[aria-label='Hint commands']");
 
     await act(async () => {
@@ -930,8 +892,7 @@ describe("keyboard hints in the app", () => {
     });
     expect(guide()?.textContent ?? "").toContain("Alpha");
 
-    hintCommands.target = beta;
-    await screen.rerender(createElement(KeyboardHints));
+    await screen.rerender(hints(beta));
     expect(guide()?.textContent ?? "").toContain("Beta");
     expect(guide()?.textContent ?? "").not.toContain("Alpha");
 
@@ -956,8 +917,8 @@ describe("keyboard hints in the app", () => {
       });
       expect(later).not.toHaveBeenCalled();
       expect(hintsActiveDuringOpen).toBe(false);
-      expect(hintCommands.openLink).toHaveBeenCalledTimes(1);
-      expect(hintCommands.openLink).toHaveBeenCalledWith("https://github.com/acme/beta/issues", {
+      expect(openLink).toHaveBeenCalledTimes(1);
+      expect(openLink).toHaveBeenCalledWith("https://github.com/acme/beta/issues", {
         target: "app",
         threadRef: beta.threadRef,
       });
@@ -984,9 +945,18 @@ describe("keyboard hints in the app", () => {
       detail: "stays open without navigating when pull requests are unsupported",
     },
   ])("p $detail", async ({ supported }) => {
-    setup();
-    hintCommands.pullRequestsSupported = supported;
-    await using screen = await render(createElement(KeyboardHints), { router: "/" });
+    const openLink = vi.fn(async () => {});
+    using _preferences = {
+      [Symbol.dispose]: () => localStorage.removeItem("t3.pullRequests.preferences"),
+    };
+    await using screen = await render(
+      createElement(KeyboardHintsView, {
+        target: null,
+        openLink,
+        pullRequestsSupported: supported,
+      }),
+      { router: "/" },
+    );
     let hintsActiveDuringNavigate = true;
     using navigate = vi.spyOn(screen.router!, "navigate").mockImplementation(() => {
       hintsActiveDuringNavigate = document.documentElement.hasAttribute(
@@ -1005,13 +975,13 @@ describe("keyboard hints in the app", () => {
     } else {
       expect(guide()?.textContent ?? "").toContain("Unavailable");
     }
-    hintCommands.preferences = { involvement: "authored", state: "merged" };
+    writePullRequestListPreferences({ involvement: "authored", state: "merged" });
 
     await act(async () => {
       window.dispatchEvent(keydown("p"));
     });
 
-    expect(hintCommands.openLink).not.toHaveBeenCalled();
+    expect(openLink).not.toHaveBeenCalled();
     if (supported) {
       expect(hintsActiveDuringNavigate).toBe(false);
       expect(navigate).toHaveBeenCalledTimes(1);
