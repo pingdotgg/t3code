@@ -56,6 +56,7 @@ import {
   decodeThreadHistoryCursor,
   encodeThreadHistoryCursor,
   OLDER_THREAD_HISTORY_PAGE_POLICY,
+  projectedRowEncodedBytes,
   selectHistoryPageFromCursor,
   THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT,
   THREAD_HISTORY_PAGE_POLICY,
@@ -4136,6 +4137,22 @@ it.effect("a fork reads older local history without indexing its parent", () =>
     assert.isTrue(expanded.items.some((row) => row.item.type === "command_execution"));
     assert.isTrue(expanded.items.every((row) => row.visibility === "local"));
     assert.notInclude(spans, "ProjectionStore.readTimelineIndex");
+
+    // regression: #54874 a page that fills the byte limit keeps its rows after a jump
+    const sql = yield* SqlClient.SqlClient;
+    const reply = older.items.find((row) => row.item.type === "assistant_message")!;
+    const used = older.items.reduce((sum, row) => sum + projectedRowEncodedBytes(row), 0);
+    yield* sql`
+      UPDATE orchestration_v2_projection_turn_items
+      SET payload_json = json_set(payload_json, '$.text', json_extract(payload_json, '$.text') || ${"x".repeat(OLDER_THREAD_HISTORY_PAGE_POLICY.maxEncodedBytes - used)})
+      WHERE turn_item_id = ${reply.sourceItemId}
+    `;
+    const read = (target?: string) =>
+      store.getThreadHistoryPage(forkId, recent.historyCursor!, target);
+    const before = yield* read();
+    assert.lengthOf(before.items, older.items.length);
+    yield* read(older.items[0]!.sourceItemId);
+    assert.deepEqual((yield* read()).items, before.items);
   }).pipe(Effect.provide(layerTest)),
 );
 
