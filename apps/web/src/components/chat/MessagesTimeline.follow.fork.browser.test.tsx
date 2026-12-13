@@ -151,9 +151,11 @@ describe("MessagesTimeline follow while working (fork)", () => {
       ),
       message("Started", { role: "assistant", runId }, "started"),
     ];
-    const screen = await render(<MessagesTimeline {...props} timelineEntries={entries} />, {
-      container,
-    });
+    // Disposed if setting up fails; the caller owns it from the return on.
+    await using stack = new AsyncDisposableStack();
+    const screen = stack.use(
+      await render(<MessagesTimeline {...props} timelineEntries={entries} />, { container }),
+    );
     const viewport = props.listRef.current!.getScrollableNode()!;
     const distance = () => viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
     await vi.waitFor(() => expect(distance()).toBeLessThan(2));
@@ -165,15 +167,22 @@ describe("MessagesTimeline follow while working (fork)", () => {
           timelineEntries={[...entries, message(text, { role: "assistant", runId }, "streamed")]}
         />,
       );
-    return { screen, viewport, distance, scrolls, add };
+    const owned = stack.move();
+    return {
+      viewport,
+      distance,
+      scrolls,
+      add,
+      [Symbol.asyncDispose]: () => owned.disposeAsync(),
+    };
   };
   const behaviors = (scrolls: {
     readonly mock: { readonly calls: ReadonlyArray<ReadonlyArray<unknown>> };
   }) => scrolls.mock.calls.map(([options]) => (options as ScrollToOptions | undefined)?.behavior);
 
   it("follows the end at once, not smoothly, when it jumps more than a viewport", async () => {
-    const { screen, viewport, distance, scrolls, add } = await setUp(RunId.make("jump-run"));
-    await using _screen = screen;
+    await using setup = await setUp(RunId.make("jump-run"));
+    const { viewport, distance, scrolls, add } = setup;
     const before = viewport.scrollHeight;
     await add("Streamed reply\n\n".repeat(40));
     const grew = viewport.scrollHeight - before;
@@ -185,8 +194,8 @@ describe("MessagesTimeline follow while working (fork)", () => {
   });
 
   it("keeps the smooth follow for a small streaming step", async () => {
-    const { screen, distance, scrolls, add } = await setUp(RunId.make("step-run"));
-    await using _screen = screen;
+    await using setup = await setUp(RunId.make("step-run"));
+    const { distance, scrolls, add } = setup;
     await add("One more line of the reply");
     await vi.waitFor(() => expect(distance()).toBeLessThan(2));
     expect(behaviors(scrolls)).toContain("smooth");

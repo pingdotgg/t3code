@@ -1680,6 +1680,32 @@ const ConversationTimeline = memo(function ConversationTimeline({
     if (scrollNode) forwardWheelToTimeline(event, scrollNode);
   };
 
+  const maintainScrollAtEnd =
+    citationPositioning ||
+    (restoringThreadPosition && rememberedPosition?.atEnd === false) ||
+    anchoredEndSpace ||
+    !liveFollowEnabled ||
+    fullscreenAppRowId !== null
+      ? false
+      : isWorking && !syncing && !prefersReducedMotion && settlingListIdentity === null
+        ? TIMELINE_MAINTAIN_SCROLL_AT_END_SMOOTH
+        : TIMELINE_MAINTAIN_SCROLL_AT_END;
+  const handleItemSizeChanged = () => {
+    scheduleMinimapRefresh();
+    // Fork: a smooth follow goes at once past a viewport; one that far outlasts a second on a slow compositor.
+    const list = listRef.current;
+    const state = list?.getState?.();
+    if (
+      maintainScrollAtEnd !== TIMELINE_MAINTAIN_SCROLL_AT_END_SMOOTH ||
+      !list ||
+      !state?.isFollowingEnd
+    )
+      return;
+    if (state.distanceFromEnd > state.scrollLength) void list.scrollToEnd({ animated: false });
+  };
+
+  const handleItemSizeChangedStable = useStableCallback(handleItemSizeChanged);
+
   if (showsEmptyState) {
     return (
       <>
@@ -1708,30 +1734,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
       </>
     );
   }
-
-  const maintainScrollAtEnd =
-    citationPositioning ||
-    (restoringThreadPosition && rememberedPosition?.atEnd === false) ||
-    anchoredEndSpace ||
-    !liveFollowEnabled ||
-    fullscreenAppRowId !== null
-      ? false
-      : isWorking && !syncing && !prefersReducedMotion && settlingListIdentity === null
-        ? TIMELINE_MAINTAIN_SCROLL_AT_END_SMOOTH
-        : TIMELINE_MAINTAIN_SCROLL_AT_END;
-  const handleItemSizeChanged = () => {
-    scheduleMinimapRefresh();
-    // Fork: a smooth follow goes at once past a viewport; one that far outlasts a second on a slow compositor.
-    const list = listRef.current;
-    const state = list?.getState?.();
-    if (
-      maintainScrollAtEnd !== TIMELINE_MAINTAIN_SCROLL_AT_END_SMOOTH ||
-      !list ||
-      !state?.isFollowingEnd
-    )
-      return;
-    if (state.distanceFromEnd > state.scrollLength) void list.scrollToEnd({ animated: false });
-  };
 
   return (
     <TooltipProvider>
@@ -1784,7 +1786,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
               }
               maintainScrollAtEndThreshold={1}
               onScroll={handleScroll}
-              onItemSizeChanged={handleItemSizeChanged}
+              onItemSizeChanged={handleItemSizeChangedStable}
               onMetricsChange={handleListMetricsChange}
               // Keyboard scrolling only moves the focused element; F6 and clicks land here.
               tabIndex={-1}
