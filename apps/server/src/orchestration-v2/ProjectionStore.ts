@@ -9240,6 +9240,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           readonly workMode: "deferred" | "work" | undefined;
           readonly deferWorkMode: DeferredWorkMode;
           readonly inlineLimit: number;
+          readonly conversationOnly: boolean | undefined;
         },
         select: (
           indexed: ReadonlyArray<IndexedTimelineRow>,
@@ -9273,9 +9274,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         });
         const isCursorRow = (row: TimelineIndexRow) => row.sourceItemId === cursor.si;
         // A fork's inherited rows sit below its own. Without a local user turn below the window,
-        // whether an older turn exists depends on them, which only the full index reads.
+        // whether an older turn exists depends on them. Only the conversation view reads it.
         const localOlderUserTurn = Effect.fnUntraced(function* (ordinal: number) {
-          if (!local.inheritsHistory) return olderUserTurn(local, ordinal);
+          if (!local.inheritsHistory || input.conversationOnly !== true)
+            return olderUserTurn(local, ordinal);
           return (yield* olderUserTurn(local, ordinal)) ? Effect.succeed(true) : null;
         });
         // The ordinals come from the stop request index, so this does not walk the thread.
@@ -9759,7 +9761,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ? null
                 : yield* selectHistoryPageInWindow(
                     local,
-                    { cursor, throughEntryId, workMode, deferWorkMode, inlineLimit },
+                    {
+                      cursor,
+                      throughEntryId,
+                      workMode,
+                      deferWorkMode,
+                      inlineLimit,
+                      conversationOnly,
+                    },
                     select,
                   );
             const whole = Effect.gen(function* () {

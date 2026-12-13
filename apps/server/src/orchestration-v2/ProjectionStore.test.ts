@@ -57,6 +57,7 @@ import {
   encodeThreadHistoryCursor,
   OLDER_THREAD_HISTORY_PAGE_POLICY,
   selectHistoryPageFromCursor,
+  THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT,
   THREAD_HISTORY_PAGE_POLICY,
   THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
   THREAD_HISTORY_TURN_SNAPSHOT_ROW_LIMIT,
@@ -3956,7 +3957,12 @@ it.effect("a fork reads older local history without indexing its parent", () =>
           deletedAt: null,
         },
       });
-    const completedTurn = Effect.fn(function* (threadId: ThreadId, runId: RunId, turn: number) {
+    const completedTurn = Effect.fn(function* (
+      threadId: ThreadId,
+      runId: RunId,
+      turn: number,
+      commands = 0,
+    ) {
       const nodeId = NodeId.make(`node:${runId}`);
       const userMessageId = MessageId.make(`message:${runId}:user`);
       yield* store.apply({
@@ -3993,7 +3999,7 @@ it.effect("a fork reads older local history without indexing its parent", () =>
           providerTurnId: null,
           nativeItemRef: null,
           parentItemId: null,
-          ordinal: turn * 10 + index,
+          ordinal: turn * 1000 + index,
           status: "completed",
           title: null,
           startedAt: at,
@@ -4017,6 +4023,24 @@ it.effect("a fork reads older local history without indexing its parent", () =>
           attachments: [],
         },
       });
+      for (let index = 1; index <= commands; index++)
+        yield* store.apply({
+          id: EventId.make(`event:${runId}:command:${index}`),
+          type: "turn-item.updated",
+          threadId,
+          runId,
+          occurredAt: at,
+          payload:
+            index === commands / 2
+              ? {
+                  ...item(index),
+                  type: "assistant_message",
+                  messageId: MessageId.make(`message:${runId}:progress`),
+                  text: "Checking",
+                  streaming: false,
+                }
+              : { ...item(index), type: "command_execution", input: `check ${index}` },
+        });
       yield* store.apply({
         id: EventId.make(`event:${runId}:reply`),
         type: "turn-item.updated",
@@ -4024,7 +4048,7 @@ it.effect("a fork reads older local history without indexing its parent", () =>
         runId,
         occurredAt: at,
         payload: {
-          ...item(1),
+          ...item(commands + 1),
           type: "assistant_message",
           messageId: MessageId.make(`message:${runId}:reply`),
           text: "Done",
@@ -4037,7 +4061,13 @@ it.effect("a fork reads older local history without indexing its parent", () =>
     yield* completedTurn(parentId, parentRunId, 0);
     yield* created(forkId, true);
     for (let turn = 0; turn < 60; turn++)
-      yield* completedTurn(forkId, RunId.make(`run:fork-local-older:${turn}`), turn);
+      yield* completedTurn(
+        forkId,
+        RunId.make(`run:fork-local-older:${turn}`),
+        turn,
+        // The first turn holds more work than stays inline, so it folds into a group.
+        turn === 0 ? THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT + 10 : 0,
+      );
 
     const window = yield* store.getThreadSnapshotWindow(forkId, {
       rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
@@ -4067,6 +4097,44 @@ it.effect("a fork reads older local history without indexing its parent", () =>
       .pipe(Effect.withTracer(tracer));
     assert.isAbove(older.items.length, 0);
     assert.isTrue(older.items.every((row) => row.visibility === "local"));
+    assert.notInclude(spans, "ProjectionStore.readTimelineIndex");
+
+    // Expanding the first turn's folded group reads only the fork's own rows too.
+    let cursor: string | null = recent.historyCursor!;
+    let group: (typeof older.items)[number] | undefined;
+    while (cursor !== null && group === undefined) {
+      const page: OrchestrationV2ThreadHistoryPage = yield* store.getThreadHistoryPage(
+        forkId,
+        cursor,
+        undefined,
+        false,
+        "deferred-turns",
+      );
+      group = page.items.find((row) => row.item.deferredWork?.deferredTurn === true);
+      cursor = page.nextCursor;
+    }
+    assert.isDefined(group);
+    assert.equal(group!.visibility, "local");
+    const { thread: visited } = yield* store.getThreadProjection(forkId);
+    yield* store.apply({
+      id: EventId.make("event:fork-local-older:visited-again"),
+      type: "thread.visited",
+      threadId: forkId,
+      occurredAt: at,
+      payload: { ...visited, lastVisitedAt: at },
+    });
+    spans.length = 0;
+    const expanded = yield* store
+      .getThreadHistoryPage(
+        forkId,
+        group!.item.deferredWork!.cursor,
+        String(group!.sourceItemId),
+        false,
+        "work",
+      )
+      .pipe(Effect.withTracer(tracer));
+    assert.isTrue(expanded.items.some((row) => row.item.type === "command_execution"));
+    assert.isTrue(expanded.items.every((row) => row.visibility === "local"));
     assert.notInclude(spans, "ProjectionStore.readTimelineIndex");
   }).pipe(Effect.provide(layerTest)),
 );
