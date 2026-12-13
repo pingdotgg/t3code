@@ -14205,5 +14205,10 @@
   "b4707ca271ed6492": "Decline",
   "53ba69bbc26f9ad6": "Allow for this thread",
   "a33947f17a81a235": "Approve",
-  "bb83060b761c8f25": "Always allow"
+  "bb83060b761c8f25": "Always allow",
+  "c9abb1f1d73b02f5": "Command approval",
+  "477d148a74f0ac47": "File change approval",
+  "869abeccaab20e89": "File read approval",
+  "aeb4576691e3b4e5": "App permission approval",
+  "d59f43c16eeb635a": "App access approval"
 }

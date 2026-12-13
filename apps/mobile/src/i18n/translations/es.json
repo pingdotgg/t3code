@@ -14438,5 +14438,10 @@
   "b4707ca271ed6492": "Rechazar",
   "53ba69bbc26f9ad6": "Permitir en este hilo",
   "a33947f17a81a235": "Aprobar",
-  "bb83060b761c8f25": "Permitir siempre"
+  "bb83060b761c8f25": "Permitir siempre",
+  "c9abb1f1d73b02f5": "Aprobación de comando",
+  "477d148a74f0ac47": "Aprobación de cambio de archivo",
+  "869abeccaab20e89": "Aprobación de lectura de archivo",
+  "aeb4576691e3b4e5": "Aprobación de permiso de app",
+  "d59f43c16eeb635a": "Aprobación de acceso de app"
 }

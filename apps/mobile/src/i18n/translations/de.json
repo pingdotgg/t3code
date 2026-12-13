@@ -14475,5 +14475,10 @@
   "b4707ca271ed6492": "Ablehnen",
   "53ba69bbc26f9ad6": "Für diesen Thread erlauben",
   "a33947f17a81a235": "Genehmigen",
-  "bb83060b761c8f25": "Immer erlauben"
+  "bb83060b761c8f25": "Immer erlauben",
+  "c9abb1f1d73b02f5": "Befehlsgenehmigung",
+  "477d148a74f0ac47": "Genehmigung der Dateiänderung",
+  "869abeccaab20e89": "Genehmigung zum Lesen der Datei",
+  "aeb4576691e3b4e5": "Genehmigung der App-Berechtigung",
+  "d59f43c16eeb635a": "Genehmigung des App-Zugriffs"
 }

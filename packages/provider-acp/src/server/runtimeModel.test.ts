@@ -547,6 +547,15 @@ describe("AcpRuntimeModel", () => {
         },
       }),
     ).toMatchObject({ kind: "execute", detail: "Ran command" });
+    expect(
+      parse({
+        toolCall: {
+          toolCallId: "content-only",
+          kind: "other",
+          content: [{ type: "content", content: { type: "text", text: "Read file" } }],
+        },
+      }),
+    ).toMatchObject({ detail: "Read file" });
   });
 
   it("carries tracked edit kind, locations, content, and rawInput into omitted permission fields", () => {

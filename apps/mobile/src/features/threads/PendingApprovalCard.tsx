@@ -7,6 +7,7 @@ import {
   type RuntimeRequestId,
 } from "@t3tools/contracts";
 import {
+  APPROVAL_REQUEST_KIND_LABELS,
   approvalOptionLabel,
   type ApprovalTextPart,
   approvalTextParts,
@@ -68,7 +69,7 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
       <Text className="font-t3-bold text-lg text-foreground">
         {pushHooks
           ? m(PUSH_HOOKS_APPROVAL_QUESTION)
-          : (props.approval.appName ?? props.approval.requestKind)}
+          : (props.approval.appName ?? m(APPROVAL_REQUEST_KIND_LABELS[props.approval.requestKind]))}
       </Text>
       {pushHooks ? (
         <View className="gap-1.5">
