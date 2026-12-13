@@ -39,6 +39,7 @@ export interface SourceControlProcessInput {
    * The first run of a key fixes its limit.
    */
   readonly concurrency?: { readonly key: string; readonly limit: number };
+  readonly routine?: boolean;
 }
 
 export interface SourceControlProcessOutput {

@@ -11,6 +11,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as PlatformError from "effect/PlatformError";
 import * as Scope from "effect/Scope";
+import * as Tracer from "effect/Tracer";
 import { describe, expect } from "vite-plus/test";
 
 import * as Base64Url from "effect/encoding/Base64Url";
@@ -632,4 +633,54 @@ it.layer(layerTest)("CheckpointStore.layer", (it) => {
       }),
     );
   });
+
+  it.effect(
+    "marks resolveCheckpoints, isGitRepository, hasCheckpointRef, and listAuthoredPaths as routine spans",
+    () =>
+      Effect.gen(function* () {
+        const tmp = yield* makeTmpDir();
+        yield* initRepoWithCommit(tmp);
+        const checkpointStore = yield* CheckpointStore.CheckpointStore;
+        const checkpointRef = CheckpointRef.make("refs/t3/test/routine/0");
+
+        const spans: Tracer.NativeSpan[] = [];
+        const tracer = Tracer.make({
+          span(options) {
+            const span = new Tracer.NativeSpan(options);
+            spans.push(span);
+            return span;
+          },
+        });
+
+        yield* Effect.gen(function* () {
+          expect(yield* checkpointStore.isGitRepository(tmp)).toBe(true);
+          expect(yield* checkpointStore.hasCheckpointRef({ cwd: tmp, checkpointRef })).toBe(false);
+          yield* checkpointStore.captureCheckpoint({ cwd: tmp, checkpointRef });
+          expect(
+            yield* checkpointStore.listAuthoredPaths({
+              cwd: tmp,
+              fromCheckpointRef: checkpointRef,
+              toCheckpointRef: checkpointRef,
+            }),
+          ).toBeNull();
+        }).pipe(Effect.withTracer(tracer));
+
+        const isGitRepoSpan = spans.find((span) => span.name === "CheckpointStore.isGitRepository");
+        const resolveCheckpointsSpans = spans.filter(
+          (span) => span.name === "CheckpointStore.resolveCheckpoints",
+        );
+        const hasCheckpointRefSpan = spans.find((span) => span.name === "hasCheckpointRef");
+        const listAuthoredPathsSpan = spans.find((span) => span.name === "listAuthoredPaths");
+        const captureSpan = spans.find((span) => span.name === "captureCheckpoint");
+
+        expect(isGitRepoSpan?.attributes.get("t3.trace.routine")).toBe(true);
+        expect(resolveCheckpointsSpans.length).toBe(3);
+        expect(
+          resolveCheckpointsSpans.every((span) => span.attributes.get("t3.trace.routine") === true),
+        ).toBe(true);
+        expect(hasCheckpointRefSpan?.attributes.get("t3.trace.routine")).toBe(true);
+        expect(listAuthoredPathsSpan?.attributes.get("t3.trace.routine")).toBe(true);
+        expect(captureSpan?.attributes.get("t3.trace.routine")).toBeUndefined();
+      }),
+  );
 });

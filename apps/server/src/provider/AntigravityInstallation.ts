@@ -11,6 +11,7 @@ import {
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveNodeExecutable, nodeRuntimeUnavailableMessage } from "@t3tools/shared/nodeRuntime";
+import { routineSpan } from "@t3tools/shared/observability";
 import { resolveCommandPath, resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as Clock from "effect/Clock";
 import * as Cause from "effect/Cause";
@@ -315,10 +316,9 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     return yield* Schema.decodeEffect(Schema.fromJsonString(schema))(contents);
   });
 
-  const executableFile = Effect.fn("AntigravityInstallation.executableFile")(function* (
-    filePath: string,
-    bytes?: number,
-  ) {
+  const executableFile = Effect.fn("AntigravityInstallation.executableFile", {
+    attributes: routineSpan,
+  })(function* (filePath: string, bytes?: number) {
     const info = yield* fs.stat(filePath).pipe(Effect.option);
     return (
       Option.isSome(info) &&
@@ -328,17 +328,18 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     );
   });
 
-  const isSymlink = Effect.fn("AntigravityInstallation.isSymlink")(function* (filePath: string) {
+  const isSymlink = Effect.fn("AntigravityInstallation.isSymlink", {
+    attributes: routineSpan,
+  })(function* (filePath: string) {
     return yield* fs.readLink(filePath).pipe(
       Effect.as(true),
       Effect.orElseSucceed(() => false),
     );
   });
 
-  const isInsideDirectory = Effect.fn("AntigravityInstallation.isInsideDirectory")(function* (
-    targetPath: string,
-    rootDirectory: string,
-  ) {
+  const isInsideDirectory = Effect.fn("AntigravityInstallation.isInsideDirectory", {
+    attributes: routineSpan,
+  })(function* (targetPath: string, rootDirectory: string) {
     const realRoot = yield* fs.realPath(rootDirectory).pipe(Effect.option);
     const realTarget = yield* fs.realPath(targetPath).pipe(Effect.option);
     if (Option.isNone(realRoot) || Option.isNone(realTarget)) return false;
@@ -352,16 +353,16 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     return (yield* isSymlink(managedDirectory)) || (yield* isSymlink(versionsDirectory));
   });
 
-  const ensureRealManagedRoot = Effect.fn("AntigravityInstallation.ensureRealManagedRoot")(
-    function* (operation: "install" | "activate" | "resolve") {
-      if (yield* hasSymlinkedManagedRoot) {
-        return yield* installationError(
-          operation,
-          "The managed Antigravity directory is a symbolic link. Remove it and reinstall.",
-        );
-      }
-    },
-  );
+  const ensureRealManagedRoot = Effect.fn("AntigravityInstallation.ensureRealManagedRoot", {
+    attributes: routineSpan,
+  })(function* (operation: "install" | "activate" | "resolve") {
+    if (yield* hasSymlinkedManagedRoot) {
+      return yield* installationError(
+        operation,
+        "The managed Antigravity directory is a symbolic link. Remove it and reinstall.",
+      );
+    }
+  });
 
   const isLockContentionError = (cause: unknown) =>
     isInstallationError(cause) &&

@@ -1,4 +1,5 @@
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+import { routineSpan } from "@t3tools/shared/observability";
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -49,6 +50,9 @@ export const layer = Layer.effect(
         run: Effect.fn("SourceControlHost.run")(function* (
           input: SourceControlHost.SourceControlProcessInput,
         ) {
+          if (input.routine === true) {
+            yield* Effect.annotateCurrentSpan(routineSpan);
+          }
           if (input.command === "code-cli" || input.command === "ones2") {
             const settings = yield* serverSettings.getSettings.pipe(
               Effect.mapError(

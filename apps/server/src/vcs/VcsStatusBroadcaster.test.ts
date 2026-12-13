@@ -19,6 +19,7 @@ import * as Scope from "effect/Scope";
 import * as References from "effect/References";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import * as Tracer from "effect/Tracer";
 import type {
   BackgroundScope,
   VcsStatusLocalResult,
@@ -1033,6 +1034,112 @@ describe("VcsStatusBroadcaster", () => {
       assert.isTrue(routineReads.length > 0 && routineReads.every(Boolean));
     }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
   });
+
+  it.effect(
+    "marks watchHead background refresh spans routine without affecting explicit refreshes",
+    () =>
+      Effect.gen(function* () {
+        const events = yield* Queue.unbounded<FileSystem.WatchEvent>();
+        const reconciledSpan = yield* Deferred.make<void>();
+        const ended: Array<Tracer.NativeSpan> = [];
+        const tracer = Tracer.make({
+          span: (options) => {
+            const span = new Tracer.NativeSpan(options);
+            const end = span.end.bind(span);
+            span.end = (endTime, exit) => {
+              end(endTime, exit);
+              ended.push(span);
+              if (span.name === "VcsStatusBroadcaster.reconcileCheckedOutRef") {
+                Deferred.doneUnsafe(reconciledSpan, Exit.void);
+              }
+            };
+            return span;
+          },
+        });
+        const routineReads: Array<boolean> = [];
+        const recordRoutineAnnotation = Effect.flatMap(
+          References.TracerSpanAnnotations,
+          (annotations) =>
+            Effect.sync(() => {
+              routineReads.push(annotations["t3.trace.routine"] === true);
+            }),
+        );
+        const state: Parameters<typeof layerTestFor>[0] = {
+          currentLocalStatus: baseLocalStatus,
+          currentRemoteStatus: null,
+          localStatusCalls: 0,
+          remoteStatusCalls: 0,
+          localInvalidationCalls: 0,
+          remoteInvalidationCalls: 0,
+          headPath: "/repo/.git/HEAD",
+          fileSystem: FileSystem.makeNoop({
+            realPath: (target) => Effect.succeed(target),
+            exists: () => Effect.succeed(true),
+            watch: (_target, options) =>
+              Stream.fromQueue(events).pipe(
+                Stream.onStart(Effect.sync(() => options?.onReady?.())),
+              ),
+          }),
+          beforeCurrentBranch: recordRoutineAnnotation,
+          beforeLocalStatus: recordRoutineAnnotation,
+        };
+
+        yield* Effect.gen(function* () {
+          const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+          yield* broadcaster.refreshBranchStatus({ cwd: "/repo" });
+          yield* broadcaster.refreshLocalStatus("/repo");
+          assert.deepStrictEqual(routineReads, [false, false]);
+          const explicitSpanNames = [
+            "VcsStatusBroadcaster.refreshBranchStatus",
+            "VcsStatusBroadcaster.refreshBranchStatusCore",
+            "VcsStatusBroadcaster.refreshLocalStatus",
+            "VcsStatusBroadcaster.refreshLocalStatusCore",
+          ];
+          for (const name of explicitSpanNames) {
+            const matching = ended.filter((span) => span.name === name);
+            assert.isTrue(matching.length > 0);
+            assert.isTrue(
+              matching.every((span) => span.attributes.get("t3.trace.routine") === undefined),
+            );
+          }
+
+          const subscribed = yield* Deferred.make<void>();
+          yield* broadcaster.streamStatus({ cwd: "/repo", includeRemote: false }).pipe(
+            Stream.runForEach((event) =>
+              event._tag === "snapshot" ? Deferred.succeed(subscribed, undefined) : Effect.void,
+            ),
+            Effect.forkScoped,
+          );
+          yield* Deferred.await(subscribed);
+
+          routineReads.length = 0;
+          ended.length = 0;
+          state.currentLocalStatus = {
+            ...baseLocalStatus,
+            refName: "feature/watch-routine",
+            hasWorkingTreeChanges: true,
+          };
+          yield* Queue.offer(events, { _tag: "Update", path: "HEAD" });
+          yield* Deferred.await(reconciledSpan);
+
+          assert.deepStrictEqual(routineReads, [true, true]);
+          for (const name of [
+            "VcsStatusBroadcaster.publishCheckedOutRef",
+            "VcsStatusBroadcaster.readHeadBranch",
+            "VcsStatusBroadcaster.publishBranch",
+            "VcsStatusBroadcaster.reconcileCheckedOutRef",
+            "VcsStatusBroadcaster.refreshLocalStatusCore",
+          ]) {
+            const matching = ended.filter((span) => span.name === name);
+            assert.isTrue(matching.length > 0, `expected span ${name} to be recorded`);
+            assert.isTrue(
+              matching.every((span) => span.attributes.get("t3.trace.routine") === true),
+              `expected ${name} spans to be marked routine`,
+            );
+          }
+        }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped, Effect.withTracer(tracer));
+      }),
+  );
 
   it.effect("reads Changes totals only while a subscriber shows them", () => {
     const branchChanges = { baseRef: "origin/main", insertions: 3, deletions: 1 };

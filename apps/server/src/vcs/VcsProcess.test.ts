@@ -773,4 +773,53 @@ describe("VcsProcess.run", () => {
       expect(Buffer.concat(chunks).toString()).toBe("x".repeat(131072) + "\0S final\0");
     }).pipe(provideLive),
   );
+
+  it.effect("propagates routineSpan and routine flag only when input.routine is true", () =>
+    Effect.gen(function* () {
+      const spans: Tracer.NativeSpan[] = [];
+      const processInputs: Array<ProcessRunner.ProcessRunInput> = [];
+      const tracer = Tracer.make({
+        span(options) {
+          const span = new Tracer.NativeSpan(options);
+          spans.push(span);
+          return span;
+        },
+      });
+      const service = yield* VcsProcess.make.pipe(
+        Effect.provideService(ProcessRunner.ProcessRunner, {
+          run: (input) =>
+            Effect.sync(() => {
+              processInputs.push(input);
+              return {
+                stdout: "",
+                stderr: "",
+                code: ChildProcessSpawner.ExitCode(0),
+                timedOut: false,
+                stdoutTruncated: false,
+                stderrTruncated: false,
+                stdoutInvalidUtf8: false,
+                stderrInvalidUtf8: false,
+              };
+            }),
+        }),
+      );
+
+      yield* service.run({ ...baseInput, routine: true }).pipe(Effect.withTracer(tracer));
+      yield* service.run(baseInput).pipe(Effect.withTracer(tracer));
+
+      const [routineRunSpan, nonRoutineRunSpan] = spans.filter(
+        (span) => span.name === "VcsProcess.run",
+      );
+      const [routineSpawnSpan, nonRoutineSpawnSpan] = spans.filter(
+        (span) => span.name === "VcsProcess.spawn",
+      );
+      expect(routineRunSpan?.attributes.get("t3.trace.routine")).toBe(true);
+      expect(routineSpawnSpan?.attributes.get("t3.trace.routine")).toBe(true);
+      expect(processInputs[0]?.routine).toBe(true);
+
+      expect(nonRoutineRunSpan?.attributes.get("t3.trace.routine")).toBeUndefined();
+      expect(nonRoutineSpawnSpan?.attributes.get("t3.trace.routine")).toBeUndefined();
+      expect(processInputs[1]?.routine).toBeUndefined();
+    }),
+  );
 });

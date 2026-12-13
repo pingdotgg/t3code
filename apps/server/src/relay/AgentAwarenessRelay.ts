@@ -41,6 +41,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as References from "effect/References";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -339,7 +340,15 @@ function deliveryStats(
   };
 }
 
-const makeWakeProof = Effect.fn("AgentAwarenessRelay.makeWakeProof")(function* (input: {
+const withRoutineSpans = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.updateService(effect, References.TracerSpanAnnotations, (annotations) => ({
+    ...annotations,
+    ...routineSpan,
+  }));
+
+const makeWakeProof = Effect.fn("AgentAwarenessRelay.makeWakeProof", {
+  attributes: routineSpan,
+})(function* (input: {
   readonly relayIssuer: string;
   readonly environmentId: EnvironmentId;
   readonly jti: string;
@@ -356,10 +365,12 @@ const makeWakeProof = Effect.fn("AgentAwarenessRelay.makeWakeProof")(function* (
     environmentId: input.environmentId,
   } satisfies RelayAgentActivityWakeProofPayload;
   const signingKey = yield* EnvironmentSigningKey;
-  return yield* signingKey.sign({ typ: RELAY_ACTIVITY_WAKE_TYP, payload });
+  return yield* withRoutineSpans(signingKey.sign({ typ: RELAY_ACTIVITY_WAKE_TYP, payload }));
 });
 
-const makePublishProof = Effect.fn("AgentAwarenessRelay.makePublishProof")(function* (input: {
+const makePublishProof = Effect.fn("AgentAwarenessRelay.makePublishProof", {
+  attributes: routineSpan,
+})(function* (input: {
   readonly relayIssuer: string;
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
@@ -379,7 +390,7 @@ const makePublishProof = Effect.fn("AgentAwarenessRelay.makePublishProof")(funct
     state: input.state,
   } satisfies RelayAgentActivityPublishProofPayload;
   const signingKey = yield* EnvironmentSigningKey;
-  return yield* signingKey.sign({ typ: RELAY_ACTIVITY_PUBLISH_TYP, payload });
+  return yield* withRoutineSpans(signingKey.sign({ typ: RELAY_ACTIVITY_PUBLISH_TYP, payload }));
 });
 
 function describeThreadShellForAwareness(

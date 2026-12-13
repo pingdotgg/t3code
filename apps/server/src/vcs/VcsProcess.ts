@@ -21,6 +21,7 @@ import {
   VcsProcessTimeoutError,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { routineSpan } from "@t3tools/shared/observability";
 import type { SourceControlProcessInput } from "@t3tools/source-control-core/server/SourceControlHost";
 
 import { outcomeFromExit } from "../observability/Attributes.ts";
@@ -51,6 +52,7 @@ export interface VcsProcessInput {
   readonly classifyFailure?: SourceControlProcessInput["classifyFailure"];
   readonly notFoundDetail?: string;
   readonly concurrency?: SourceControlProcessInput["concurrency"];
+  readonly routine?: boolean;
 }
 
 export interface VcsProcessOutput {
@@ -284,6 +286,9 @@ export const make = Effect.gen(function* () {
     trace?: ReturnType<typeof makeCheckpointGitTrace>,
     stage?: CheckpointGitStage,
   ) {
+    if (input.routine === true) {
+      yield* Effect.annotateCurrentSpan(routineSpan);
+    }
     let failedExit = false;
     const processTrace = trace?.startProcess();
     const execution = processRunner
@@ -312,6 +317,7 @@ export const make = Effect.gen(function* () {
         outputMode: input.outputMode ?? "truncate",
         truncatedMarker: input.appendTruncationMarker ? OUTPUT_TRUNCATED_MARKER : "",
         timeoutBehavior: "error",
+        ...(input.routine === true ? { routine: true } : {}),
       })
       .pipe(
         Effect.tap((result) => {
@@ -458,6 +464,9 @@ export const make = Effect.gen(function* () {
   });
 
   const run = Effect.fn("VcsProcess.run")(function* (input: VcsProcessInput) {
+    if (input.routine === true) {
+      yield* Effect.annotateCurrentSpan(routineSpan);
+    }
     const capture = input.operation === CHECKPOINT_CAPTURE_OPERATION;
     if (
       input.command === "git" &&
