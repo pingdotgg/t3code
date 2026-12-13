@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Probes the server's native SQLite ownership lock and an SSH-launched server's command line.
+// oxlint-disable effecttsgo/node-builtin-import -- Probes the server's native SQLite ownership lock and an SSH-launched server's command line.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeUtil from "node:util";

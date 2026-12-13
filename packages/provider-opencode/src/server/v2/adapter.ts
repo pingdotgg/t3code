@@ -4306,6 +4306,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       yield* connection.events.pipe(Effect.provideService(Scope.Scope, currentScope)),
     ).pipe(Effect.forkScoped);
 
+    // Start the polling interval before recovery can register shells and read their initial output.
     yield* Effect.gen(function* () {
       const snapshots = yield* lock.withPermit(
         Effect.sync(() =>
@@ -4345,7 +4346,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           ),
         { concurrency: 4, discard: true },
       );
-    }).pipe(Effect.repeat(Schedule.spaced("2 seconds")), Effect.forkScoped);
+    }).pipe(
+      Effect.repeat(Schedule.spaced("2 seconds")),
+      Effect.forkScoped({ startImmediately: true }),
+    );
 
     // External servers outlive T3; stop their turns before losing observation.
     if (connection.external) {

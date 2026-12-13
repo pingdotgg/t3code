@@ -190,6 +190,7 @@ vi.mock("../state/terminalSessions", async () => {
       version: 0,
     });
   };
+  // oxlint-disable-next-line typescript/no-useless-default-assignment -- the fixture's declared sessionEvent signature makes pid optional, so the implementation keeps the same default
   fixture.sessionEvent = (thread, type, pid = 123, options = {}) => {
     const key = JSON.stringify([thread.environmentId, thread.threadId]);
     const atom = session(thread.environmentId, thread.threadId);

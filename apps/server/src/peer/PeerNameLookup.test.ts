@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The test serves a plain HTTP proxy.
+// oxlint-disable effecttsgo/node-builtin-import -- The test serves a plain HTTP proxy.
 import * as NodeHttp from "node:http";
 import type * as NodeNet from "node:net";
 

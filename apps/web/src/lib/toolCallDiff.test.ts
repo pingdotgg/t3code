@@ -155,6 +155,13 @@ describe("toolCallDiff", () => {
       "a.ts",
       "b.ts",
     ]);
+    // Windows line endings: the same headers change, and every line keeps its CRLF.
+    for (const diffStr of [twoFiles, acp]) {
+      const crlf = (text: string | undefined) => text?.replaceAll("\n", "\r\n");
+      expect(toolCallDiff({ fileName: `${root}/a.ts`, diffStr: crlf(diffStr)! }, root).patch).toBe(
+        crlf(toolCallDiff({ fileName: `${root}/a.ts`, diffStr }, root).patch),
+      );
+    }
     // Only where a name starts: a quoted name with a space before the root.
     expect(
       paths(toolCallDiff({ fileName: `${root}/docs ${root}/a.md`, diffStr: hunk }, root).patch),

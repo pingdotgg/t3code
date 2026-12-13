@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - OAuth loopback listener uses Node APIs.
+// oxlint-disable effecttsgo/node-builtin-import -- OAuth loopback listener uses Node APIs.
 import * as NodeHttp from "node:http";
 import {
   ProviderSetupError,
