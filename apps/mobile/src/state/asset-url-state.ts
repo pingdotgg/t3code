@@ -12,16 +12,19 @@ export function deriveAssetUrlState(input: {
   readonly connectionPhase: EnvironmentConnectionPhase;
   readonly shared: SharedAssetUrlState;
 }): AssetUrlState {
+  if (input.connectionPhase === "unsupported") {
+    return { _tag: "Failure", reason: "disconnected" };
+  }
+  // A resolved URL stays usable through a transient outage; the image is already cached.
+  if (input.shared._tag === "Success") {
+    return input.shared;
+  }
   if (
     input.connectionPhase === "offline" ||
     input.connectionPhase === "reconnecting" ||
-    input.connectionPhase === "error" ||
-    input.connectionPhase === "unsupported"
+    input.connectionPhase === "error"
   ) {
     return { _tag: "Failure", reason: "disconnected" };
-  }
-  if (input.shared._tag === "Success") {
-    return input.shared;
   }
   switch (input.connectionPhase) {
     // available means idle before dialing. A query failure there means disconnected, not missing file.
