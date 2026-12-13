@@ -51,3 +51,23 @@ it("asks for a new URL when a remote icon's URL stops loading", async () => {
     registry.dispose();
   }
 });
+
+it("does not request a workspace icon for an archived project", async () => {
+  const project = {
+    environmentId: EnvironmentId.make("test"),
+    workspaceRoot: "/archived",
+    title: "Archived",
+    faviconPath: null,
+    projectIcon: null,
+    archivedAt: "2026-10-02T00:00:00.000Z",
+  };
+  const read = vi.fn(() => null);
+  state.faviconByCwd.set(project.workspaceRoot, Atom.make(read));
+  try {
+    await using screen = await render(<ProjectFavicon project={project} />);
+    expect(screen.container.firstElementChild).not.toBeNull();
+    expect(read).not.toHaveBeenCalled();
+  } finally {
+    state.faviconByCwd.delete(project.workspaceRoot);
+  }
+});

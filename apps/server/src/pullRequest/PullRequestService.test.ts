@@ -359,6 +359,30 @@ it.effect(
     }),
 );
 
+it.effect("general PR discovery skips archived projects and their tracked folders", () =>
+  Effect.gen(function* () {
+    const roots: string[] = [];
+    const service = yield* makeService({
+      projects: [
+        {
+          ...project({ id: "old", title: "Old", workspaceRoot: "/old" }),
+          archivedAt: "2026-10-02T00:00:00.000Z",
+          trackedFolders: [{ name: "repo", path: "/old/repo" }],
+        },
+        project({ id: "current", title: "Current", workspaceRoot: "/current" }),
+      ],
+      providers: [],
+      resolveRepositoryIdentity: (cwd) =>
+        Effect.sync(() => {
+          roots.push(cwd);
+          return null;
+        }),
+    });
+    yield* service.list({ state: "open" });
+    assert.deepEqual(roots, ["/current"]);
+  }).pipe(Effect.scoped),
+);
+
 it.effect("lists GitHub Enterprise PRs for a stored unknown repository after host discovery", () =>
   Effect.gen(function* () {
     const service = yield* makeService({
