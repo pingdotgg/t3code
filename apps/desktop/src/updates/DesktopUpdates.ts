@@ -27,6 +27,7 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
+import { msg } from "gt-i18n";
 
 import * as DesktopBackendManager from "../backend/DesktopBackendManager.ts";
 import * as DesktopBackendPool from "../backend/DesktopBackendPool.ts";
@@ -37,6 +38,7 @@ import * as DesktopState from "../app/DesktopState.ts";
 import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
 import * as ElectronUpdater from "../electron/ElectronUpdater.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
+import { m, onLocaleChange } from "../i18n/messages.ts";
 import * as IpcChannels from "../ipc/channels.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopSshEnvironment from "../ssh/DesktopSshEnvironment.ts";
@@ -378,7 +380,11 @@ function getAutoUpdateDisabledReason(args: {
     return "Automatic updates are disabled by the T3CODE_DISABLE_AUTO_UPDATE setting.";
   }
   if (args.platform === "linux" && !args.appImage && !args.isDebPackage) {
-    return "Automatic updates on Linux require the AppImage or the .deb package.";
+    return m(
+      msg(
+        "If you extracted an AppImage, point your shortcut to the original AppImage or install the .deb on Ubuntu or Debian. If you used a package manager, update through it.",
+      ),
+    );
   }
   return null;
 }
@@ -1458,6 +1464,16 @@ export const make = Effect.gen(function* () {
         ),
       );
       if (Option.isSome(disabledReason)) {
+        // The menu loads the saved language after the updater publishes its initial state.
+        const refreshMessage = Effect.gen(function* () {
+          const message = Option.getOrNull(yield* resolveDisabledReason);
+          const state = yield* Ref.get(updateStateRef);
+          if (state.status === "disabled" && state.message !== message) {
+            yield* setState({ ...state, message });
+          }
+        });
+        const unsubscribe = onLocaleChange(() => runEffect(refreshMessage));
+        yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
         return;
       }
       yield* Ref.set(updaterConfiguredRef, true);
