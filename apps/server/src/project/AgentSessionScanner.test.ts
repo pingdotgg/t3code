@@ -1921,6 +1921,59 @@ describe("parseAgentSessionTranscript", () => {
     });
   });
 
+  it("titles a Claude import after the prompt, not the IDE context sent with it", () => {
+    const opened =
+      "<ide_opened_file>The user opened the file /fixture/src/app.ts in the IDE. This may or may not be related to the current task.</ide_opened_file>";
+    const selection =
+      "<ide_selection>The user selected the lines 1 to 2 from /fixture/src/app.ts:\nconst a = 1;\n\nThis may or may not be related to the current task.</ide_selection>";
+    const thread = AgentSessionScanner.parseAgentSessionTranscript({
+      contents: [
+        encodeTranscriptRecord({
+          type: "user",
+          sessionId: "claude-session",
+          message: {
+            role: "user",
+            content: [
+              { type: "text", text: opened },
+              { type: "text", text: selection },
+              { type: "text", text: "Rename the fixture constant." },
+            ],
+          },
+        }),
+        encodeTranscriptRecord({ type: "assistant", message: { content: "Fixture answer" } }),
+      ].join("\n"),
+      source: "claudeAgent",
+      providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+      fallbackSessionId: "fallback",
+      lastActiveAtMs: Date.parse("2026-08-24T12:00:00.000Z"),
+    });
+    expect(thread?.title).toBe("Rename the fixture constant.");
+  });
+
+  it("titles a Pi import after the request, not the skill Pi expanded ahead of it", () => {
+    const skill =
+      '<skill name="fixture-review" location="/fixture/skills/fixture-review/SKILL.md">\nReferences are relative to /fixture/skills/fixture-review.\n\nReview the fixture.\n</skill>';
+    const parse = (prompt: string) =>
+      AgentSessionScanner.parseAgentSessionTranscript({
+        contents: [
+          encodeTranscriptRecord({ type: "session", id: "pi-session" }),
+          encodeTranscriptRecord({ type: "message", message: { role: "user", content: prompt } }),
+          encodeTranscriptRecord({
+            type: "message",
+            message: { role: "assistant", content: [{ type: "text", text: "Fixture answer" }] },
+          }),
+        ].join("\n"),
+        source: "pi",
+        providerInstanceId: ProviderInstanceId.make("pi"),
+        fallbackSessionId: "fallback",
+        lastActiveAtMs: Date.parse("2026-08-24T12:00:00.000Z"),
+      });
+    expect(parse(`${skill}\n\nRename the fixture constant.`)?.title).toBe(
+      "Rename the fixture constant.",
+    );
+    expect(parse(skill)?.title).toBe("/skill:fixture-review");
+  });
+
   it("keeps Claude text and titles while dropping malformed and tool records", () => {
     const thread = AgentSessionScanner.parseAgentSessionTranscript({
       contents: [
