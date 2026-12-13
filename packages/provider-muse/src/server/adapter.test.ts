@@ -261,7 +261,7 @@ describe("MuseAdapterV2", () => {
         const admitted = yield* fake.takeCall("turn/start");
         assert.strictEqual(admitted.params.reasoningEffort, "max");
         yield* fake.emit("turn/completed", { turnId: admitted.commandId, terminal: "completed" });
-        yield* turn.awaitTerminal();
+        assert.strictEqual((yield* turn.awaitTerminal()).status, "completed");
       }
     }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
@@ -661,13 +661,19 @@ describe("MuseAdapterV2", () => {
     Effect.gen(function* () {
       const fake = yield* makeMuse();
       const offers: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
+      const offered = yield* Deferred.make<void>();
       const { harness, thread } = yield* openMuse(fake, {
         adapterOverrides: {
-          continuationRequests: { offer: (request) => Effect.sync(() => offers.push(request)) },
+          continuationRequests: {
+            offer: (request) =>
+              Effect.sync(() => {
+                offers.push(request);
+              }).pipe(Effect.andThen(Deferred.succeed(offered, undefined)), Effect.asVoid),
+          },
         },
       });
       yield* fake.emit("turn/started", { turnId: "report-1" });
-      yield* Effect.yieldNow;
+      yield* Deferred.await(offered);
       assert.lengthOf(offers, 1);
       const { turn, nativeId } = yield* startTurn(thread, fake);
       yield* fake.emit("approval/requested", approval("report-1"));

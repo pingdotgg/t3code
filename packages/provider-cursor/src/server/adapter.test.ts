@@ -1073,8 +1073,8 @@ describe("CursorAdapterV2", () => {
       );
       assert.deepEqual(
         harness
-          .turnItems()
-          .flatMap((item) =>
+          .eventsOf("turn_item.updated")
+          .flatMap(({ turnItem: item }) =>
             item.type === "dynamic_tool" && item.toolName === "Read" && item.status === "completed"
               ? [{ title: item.title, input: item.input }]
               : [],
@@ -1083,8 +1083,8 @@ describe("CursorAdapterV2", () => {
       );
       assert.deepEqual(
         harness
-          .turnItems()
-          .flatMap((item) =>
+          .eventsOf("turn_item.updated")
+          .flatMap(({ turnItem: item }) =>
             item.type === "file_search" && item.status !== "running"
               ? [{ pattern: item.pattern, status: item.status, results: item.results }]
               : [],
@@ -1293,13 +1293,13 @@ describe("CursorAdapterV2", () => {
       });
       workspace = harness.defaultRuntimePolicy.cwd!;
       yield* thread.turn("hi");
-      const output = harness
-        .turnItems()
-        .find((item) => item.type === "command_execution" && item.status === "completed");
-      assert.equal(
-        output?.type === "command_execution" ? output.output : undefined,
-        chunks.join("").slice(-256 * 1024),
-      );
+      const completedCommands = harness
+        .eventsOf("turn_item.updated")
+        .flatMap(({ turnItem: item }) =>
+          item.type === "command_execution" && item.status === "completed" ? [item] : [],
+        );
+      assert.lengthOf(completedCommands, 1);
+      assert.equal(completedCommands[0]?.output, chunks.join("").slice(-256 * 1024));
     }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
