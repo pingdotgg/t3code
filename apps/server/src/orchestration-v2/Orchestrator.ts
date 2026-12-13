@@ -17875,7 +17875,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           );
         if (
           thread.settledOverride !== null ||
-          DateTime.toEpochMillis(thread.updatedAt) > DateTime.toEpochMillis(command.snapshotAt)
+          DateTime.toEpochMillis(thread.updatedAt) > DateTime.toEpochMillis(command.snapshotAt) ||
+          (command.snapshotOpenedAt !== undefined &&
+            (thread.opens?.openedAt ?? Number.NEGATIVE_INFINITY) >
+              (command.snapshotOpenedAt ?? Number.NEGATIVE_INFINITY))
         ) {
           return yield* new OrchestratorDispatchError({
             commandId: command.commandId,

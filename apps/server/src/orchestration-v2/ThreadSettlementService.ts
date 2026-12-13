@@ -404,6 +404,7 @@ export const make = Effect.gen(function* () {
           commandId: CommandId.make(`server:auto-settle:${thread.id}:${uuid}`),
           threadId: thread.id,
           snapshotAt: thread.updatedAt,
+          snapshotOpenedAt: thread.opens?.openedAt ?? null,
           settledAt,
         });
         return null;

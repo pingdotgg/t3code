@@ -3380,6 +3380,23 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         .pipe(Effect.flip);
       assert.instanceOf(staleAutoSettle, Orchestrator.OrchestratorDispatchError);
       yield* orchestrator.dispatch({
+        type: "thread.visit",
+        commandId: CommandId.make("runtime-layer-lifecycle-open-before-auto-settle"),
+        threadId,
+        visitedAt: DateTime.formatIso(preAutoProjection.thread.updatedAt),
+        opened: true,
+      });
+      const openedAutoSettle = yield* orchestrator
+        .dispatch({
+          type: "thread.auto-settle",
+          commandId: CommandId.make("runtime-layer-lifecycle-auto-settle-opened"),
+          threadId,
+          snapshotAt: preAutoProjection.thread.updatedAt,
+          snapshotOpenedAt: preAutoProjection.thread.opens?.openedAt ?? null,
+        })
+        .pipe(Effect.flip);
+      assert.instanceOf(openedAutoSettle, Orchestrator.OrchestratorDispatchError);
+      yield* orchestrator.dispatch({
         type: "thread.auto-settle",
         commandId: CommandId.make("runtime-layer-lifecycle-auto-settle"),
         threadId,

@@ -3564,6 +3564,8 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     snapshotAt: Schema.DateTimeUtc,
+    // Opens leave updatedAt alone. When set, a later open (null: any open) rejects the command.
+    snapshotOpenedAt: Schema.optional(Schema.NullOr(Schema.Finite)),
     settledAt: Schema.optional(Schema.DateTimeUtc),
   }),
   Schema.Struct({
