@@ -343,7 +343,6 @@
   "apps/server/src/workspace/WorkspaceEntries.test.ts",
   "apps/server/src/workspace/WorkspaceFileSystem.test.ts",
   "apps/server/src/workspace/WorkspaceFolders.test.ts",
-  "apps/server/src/ws.test.ts",
   "apps/web/src/bootstrap.test.ts",
   "apps/web/src/browser/ElectronBrowserHost.browser.test.tsx",
   "apps/web/src/browser/ServerBrowserSurface.browser.test.tsx",
