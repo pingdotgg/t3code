@@ -98,7 +98,9 @@ export function removeThreadFromGroup(input: Thread) {
 
 /** Asks for a name. Typing the name of a listed group joins it. */
 export function addThreadToNewGroup(input: Thread) {
-  if (!canChange([input])) return;
+  // Read before prompting so a move synced while the prompt is open is refused, not overwritten.
+  const thread = liveThread(input);
+  if (!canChange([thread])) return;
   Dialog.prompt({
     title: m(msg("New group")),
     message: m(msg("Threads in a group list together, also across projects and machines.")),
@@ -108,8 +110,7 @@ export function addThreadToNewGroup(input: Thread) {
     onConfirm: (value) => {
       const name = threadGroupName(value);
       if (name === null) return;
-      const thread = liveThread(input);
-      // Typing an existing name joins that group. Two groups with one name are hard to tell apart.
+      // Match only offered groups so typing a name cannot silently reopen a settled group.
       const group = listedThreadGroups(liveThreads()).find(
         (listed) => listed.name.toLowerCase() === name.toLowerCase(),
       ) ?? { id: uuidv4(), name };
