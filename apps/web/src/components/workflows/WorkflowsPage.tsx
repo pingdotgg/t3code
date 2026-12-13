@@ -28,6 +28,7 @@ import {
   WorkspaceBreadcrumbText,
 } from "../WorkspaceBreadcrumb";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
+import { OwnerMemoryPanel } from "../bots/OwnerMemoryPanel";
 import { ProjectBotsPanel } from "../bots/ProjectBotsPanel";
 import { WorkflowsEmpty } from "./WorkflowsEmpty";
 import { WorkflowInbox } from "./WorkflowInbox";
@@ -49,7 +50,7 @@ export interface WorkflowsSearch extends WorkflowPaneState {
   readonly definitions?: boolean;
   readonly file?: string | undefined;
   /** Only what needs you, worked through as a queue, or a project's Bots panel. */
-  readonly view?: "queue" | "bots";
+  readonly view?: "queue" | "bots" | "memory";
   /** Project workspace path selected in the Bots view. */
   readonly project?: string | undefined;
   /** The picked question's run shows in place of the question. */
@@ -99,14 +100,15 @@ export function WorkflowsPage() {
   const run = search.run === undefined ? {} : { run: search.run };
   const editing = search.definitions === true || search.file !== undefined;
   const bots = search.view === "bots" && !editing;
+  const memory = search.view === "memory" && !editing;
   const queue = search.view === "queue" && !editing;
   const scopeView = queue ? { view: "queue" as const } : {};
   const runOpen = search.detail === "run";
   // Opening or closing what is in place of a question keeps the list, with its place, under it.
   const stay = { ...scopeView, ...(runOpen ? { detail: "run" as const } : {}) };
   // Runs views share one list in two scopes; Bots switches to the per-project Bots panel.
-  const switchView = (next: "all" | "queue" | "bots") => {
-    const current = bots ? "bots" : queue ? "queue" : "all";
+  const switchView = (next: "all" | "queue" | "bots" | "memory") => {
+    const current = memory ? "memory" : bots ? "bots" : queue ? "queue" : "all";
     if (next === current) return;
     go({
       ...env,
@@ -312,9 +314,14 @@ export function WorkflowsPage() {
               <ToggleGroup
                 aria-label={gt`How to show workflows`}
                 size="sm"
-                value={[bots ? "bots" : queue ? "queue" : "all"]}
+                value={[memory ? "memory" : bots ? "bots" : queue ? "queue" : "all"]}
                 onValueChange={(next) => {
-                  if (next[0] === "queue" || next[0] === "all" || next[0] === "bots") {
+                  if (
+                    next[0] === "queue" ||
+                    next[0] === "all" ||
+                    next[0] === "bots" ||
+                    next[0] === "memory"
+                  ) {
                     switchView(next[0]);
                   }
                 }}
@@ -329,6 +336,8 @@ export function WorkflowsPage() {
                 </Toggle>
                 {/* oxlint-disable-next-line t3code/no-untranslated-copy -- the fork's words, in English until it translates them (FORK.md) */}
                 <Toggle value="bots">Bots</Toggle>
+                {/* oxlint-disable-next-line t3code/no-untranslated-copy -- the fork's words, in English until it translates them (FORK.md) */}
+                <Toggle value="memory">Memory</Toggle>
               </ToggleGroup>
             )}
             {environmentId === null || editing ? null : (
@@ -389,6 +398,8 @@ export function WorkflowsPage() {
               title={gt`No environment connected`}
               description={gt`Connect an environment to see its workflow runs.`}
             />
+          ) : memory ? (
+            <OwnerMemoryPanel key={environmentId} environmentId={environmentId} />
           ) : bots ? (
             <ProjectBotsPanel
               key={`${environmentId}:${search.project ?? ""}`}
