@@ -5335,17 +5335,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       events: Stream.fromQueue(events),
       // Idle release must wait for background children and held wakes after parent settlement.
       hasPendingBackgroundWork: Effect.sync(() => [...threads.values()].some(owesWork)),
-      commandOutputTail: (target) =>
-        Effect.sync(() => {
-          for (const [id, shell] of shells) {
-            if (!shell.running) continue;
-            const item = shellItem(id, shell);
-            if (item.itemId === target.itemId && item.threadId === target.threadId) {
-              return shell.output;
-            }
-          }
-          return undefined;
-        }),
+      commandOutputTails: Effect.sync(() =>
+        [...shells].flatMap(([id, shell]) =>
+          shell.running ? [{ ...shellItem(id, shell), output: shell.output }] : [],
+        ),
+      ),
       hasPendingBackgroundWorkForThread: (providerThread) =>
         Effect.sync(() => {
           const nativeId = providerThread.nativeThreadRef?.nativeId;

@@ -197,7 +197,7 @@ export const ProviderAdapterV2Event = Schema.Union([
     chunk: Schema.String,
     /** The chunk restarts the output: drop the tail kept so far (a shell read again from its start). */
     replace: Schema.optional(Schema.Boolean),
-    /** The command's output through this chunk, when the adapter keeps it (see `commandOutputTail`). */
+    /** The command's output through this chunk, when the adapter keeps it (see `commandOutputTails`). */
     tail: Schema.optional(Schema.String),
   }),
   /** Unpersisted predicted next prompt; arrives after the run's root terminal. */
@@ -823,13 +823,17 @@ export interface ProviderAdapterV2SessionRuntime {
   ) => Effect.Effect<ProviderAdapterV2EventSubscription>;
   readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
   /**
-   * The bounded output of a running command this session keeps in memory. Its row stores output
-   * only once while it runs, so reads and late subscribers ask here for the rest.
+   * The bounded output this session keeps in memory for each running command. A row stores output
+   * only once while its command runs, so reads and late subscribers ask here for the rest, and it
+   * is stored before the session closes.
    */
-  readonly commandOutputTail?: (target: {
-    readonly threadId: ThreadId;
-    readonly itemId: TurnItemId;
-  }) => Effect.Effect<string | undefined>;
+  readonly commandOutputTails?: Effect.Effect<
+    ReadonlyArray<{
+      readonly threadId: ThreadId;
+      readonly itemId: TurnItemId;
+      readonly output: string;
+    }>
+  >;
   /** Root-subscription probe; replacement checks opt in to subagents owned by the live process. */
   readonly hasPendingBackgroundWorkForThread?: (
     providerThread: OrchestrationV2ProviderThread,

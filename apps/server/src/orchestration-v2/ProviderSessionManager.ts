@@ -699,8 +699,11 @@ export const layerWithOptions = (
       yield* commandOutput.recoverWith(
         Effect.fnUntraced(function* (target) {
           for (const entry of (yield* Ref.get(sessions)).values()) {
-            const tail = yield* entry.runtime.commandOutputTail?.(target) ?? Effect.undefined;
-            if (tail !== undefined) return tail;
+            const tail = (yield* entry.runtime.commandOutputTails ?? Effect.succeed([])).find(
+              (candidate) =>
+                candidate.itemId === target.itemId && candidate.threadId === target.threadId,
+            );
+            if (tail !== undefined) return tail.output;
           }
           return undefined;
         }),
@@ -1781,6 +1784,45 @@ export const layerWithOptions = (
         return closeExit;
       });
 
+      // A running command's row stores output once and the runtime keeps the rest, so the row
+      // takes it before the runtime goes: a restart then cancels the row with what was printed.
+      const storeCommandOutputTails = Effect.fn("ProviderSessionManager.storeCommandOutputTails")(
+        function* (entry: LiveSessionEntry) {
+          const tails = yield* entry.runtime.commandOutputTails ?? Effect.succeed([]);
+          for (const tail of tails) {
+            const item = yield* projectionStore.getTurnItem(tail);
+            if (
+              item === null ||
+              item.type !== "command_execution" ||
+              !isOrchestrationV2WorkActive(item.status) ||
+              tail.output.length === 0 ||
+              item.output === tail.output
+            ) {
+              continue;
+            }
+            const now = yield* DateTime.now;
+            yield* eventSink.write({
+              events: [
+                {
+                  id: yield* idAllocator.allocate.event({
+                    threadId: item.threadId,
+                    providerSessionId: entry.runtime.providerSessionId,
+                  }),
+                  type: "turn-item.updated",
+                  threadId: item.threadId,
+                  ...(item.runId === null ? {} : { runId: item.runId }),
+                  ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
+                  driver: entry.runtime.driver,
+                  providerInstanceId: entry.runtime.instanceId,
+                  occurredAt: now,
+                  payload: { ...item, output: tail.output, updatedAt: now },
+                },
+              ],
+            });
+          }
+        },
+      );
+
       const releaseEntry = (input: {
         readonly providerSessionId: ProviderSessionId;
         readonly reason: ProviderSessionReleaseReason;
@@ -1834,6 +1876,9 @@ export const layerWithOptions = (
                       input.detachedThreadId,
                     );
                   }
+                  yield* storeCommandOutputTails(entry).pipe(
+                    logReleaseFailure(input.providerSessionId),
+                  );
                   const closeExit = yield* closeScopeWithin(entry.scope, {
                     providerSessionId: input.providerSessionId,
                     reason: input.reason,
