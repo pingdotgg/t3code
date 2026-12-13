@@ -2402,14 +2402,27 @@ export default function ChatView(props: ChatViewProps) {
         projection: serverProjection,
         shells: childSubagentShells,
       }));
-  const subagentRequests = new Map<ThreadId, "approval" | "user_input">();
-  for (const shell of childSubagentShells) {
-    const request = subagentRequest(shell);
-    if (request) subagentRequests.set(shell.id, request);
+  // Built only from hook outputs that keep their identity, so the compiler reuses the map and
+  // timeline rows skip a render each time this view does.
+  let subagentRequests: ReadonlyMap<ThreadId, "approval" | "user_input"> | undefined;
+  if (rawChildSubagentShells.length > 0) {
+    const runs = serverProjection?.runs;
+    const subagents = serverProjection?.subagents;
+    const rolledBack = partitionProjectionSubagents(
+      runs && subagents ? { runs, subagents } : null,
+    ).rolledBackOnlyChildThreadIds;
+    const next = new Map<ThreadId, "approval" | "user_input">();
+    for (const shell of filterNonRolledBackSubagentShells(rawChildSubagentShells, rolledBack)) {
+      const request = subagentRequest(shell);
+      if (request) next.set(shell.id, request);
+    }
+    if (next.size > 0) subagentRequests = next;
   }
-  const subagentsTabStatus = [...subagentRequests.values()].includes("approval")
+  const subagentsTabStatus = childSubagentShells.some(
+    (shell) => subagentRequest(shell) === "approval",
+  )
     ? ("approval" as const)
-    : subagentRequests.size > 0
+    : childSubagentShells.some((shell) => subagentRequest(shell) !== null)
       ? ("user_input" as const)
       : hasActiveSubagents
         ? ("running" as const)
