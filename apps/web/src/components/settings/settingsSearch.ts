@@ -499,18 +499,10 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["right panel tab bar header height bigger larger font tabs strip"],
   },
   {
-    id: "yosi-features",
-    title: msg("Yosi features"),
+    id: "yosi-group-import",
+    title: msg("Import Yosi groups"),
     to: "/settings/fork",
-    searchTerms: [
-      "yosi thread groups grouping folders collapse order reorder drag manual sort working",
-    ],
-  },
-  {
-    id: "yosi-send-to-group",
-    title: msg("Send thread to group"),
-    to: "/settings/fork",
-    searchTerms: ["yosi thread group folder shortcut keybinding keyboard move file bind reviews"],
+    searchTerms: ["yosi groups migrate migration legacy thread folders"],
   },
   {
     id: "fork-version",

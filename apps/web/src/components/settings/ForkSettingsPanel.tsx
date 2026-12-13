@@ -27,8 +27,7 @@ import { AdvancedSettings } from "./AdvancedSettings";
 import { NewThreadMachineSettings } from "./NewThreadMachineSettings";
 import { PanelTabSettings } from "./PanelTabSettings";
 import { SidebarDisplaySettings } from "./SidebarDisplaySettings";
-import { YosiFeaturesSettings } from "./YosiFeaturesSettings";
-import { YosiSendToGroupSetting } from "./YosiSendToGroupSetting";
+import { YosiGroupImportSetting } from "./YosiGroupImportSetting";
 
 const FORK_REPOSITORY_URL = "https://github.com/Dylan-Grinboju/t3code";
 
@@ -190,18 +189,6 @@ const FORK_FEATURES = [
     title: msg("Type to cite"),
     description: msg(
       "With Type to cite on under Chat above, select text in a response and start typing: it cites the selection, the same as Cite, and what you type becomes the citation's comment.",
-    ),
-  },
-  {
-    title: msg("Thread groups"),
-    description: msg(
-      "With Yosi features on under Yosi features above, right-click a thread and pick Move to group to file it in a named group that opens and closes. A thread working in a group waits at the bottom of the group instead of on the Working shelf. Right-click a group and pick Pin to bottom to keep it at the foot of the sidebar, just above the shelves. Pick a group under Send thread to group above and its shortcut moves the open thread into that group, or back out.",
-    ),
-  },
-  {
-    title: msg("Thread order"),
-    description: msg(
-      "With Yosi features on under Yosi features above, drag active threads into any order, also with the Working shelf on. A thread you placed keeps its spot.",
     ),
   },
   {
@@ -384,10 +371,7 @@ export function ForkSettingsPanel() {
       <SettingsSection id="fork-new-thread-machines" title={gt`New thread picker`}>
         <NewThreadMachineSettings />
       </SettingsSection>
-      <SettingsSection id="fork-yosi-features" title={gt`Yosi features`}>
-        <YosiFeaturesSettings />
-        <YosiSendToGroupSetting />
-      </SettingsSection>
+      <YosiGroupImportSetting />
       <SettingsSection id="fork-features" title={gt`About the fork`} hideTitle>
         <AdvancedSettings label={gt`About the fork`} targetIds={[]}>
           {FORK_FEATURES.map((feature) => (

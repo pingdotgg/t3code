@@ -8,7 +8,6 @@ import {
   type SidebarListMarker,
   type SidebarSection,
 } from "./Sidebar.logic";
-import { projectYosiActiveRegion } from "./sidebar/yosiThreadGroups";
 
 const stationary = { x: 0, y: 0, scaleX: 1, scaleY: 1 };
 const hidden = { ...stationary, scaleY: 0 };
@@ -188,13 +187,9 @@ export function createSidebarSortingStrategy(input: {
   snoozedThreadCount?: number;
   cardHeight?: number;
   slimHeight?: number;
-  dockMarker?: SidebarListMarker | null;
 }): SortingStrategy {
   if (input.enabled === false) return () => stationary;
   const { items } = input;
-  const isBottomAnchored = (item: SidebarListItem | undefined) =>
-    isShelfHeader(item) ||
-    (input.dockMarker != null && item?.kind === "marker" && item.marker === input.dockMarker);
   const indices = new Map(items.map((item, index) => [sidebarListItemId(item), index]));
   let previous: Pick<Layout, "rects" | "activeIndex" | "overIndex"> | undefined;
   let transforms: ReturnType<SortingStrategy>[] = [];
@@ -205,12 +200,6 @@ export function createSidebarSortingStrategy(input: {
     if (!active || active.kind === "marker" || !over || !rects[0]) return [];
     const target = resolveSidebarDropTarget(items, active.key, sidebarListItemId(over));
     if (!target) return [];
-    const yosiRegion = projectYosiActiveRegion(
-      items,
-      active.key,
-      sidebarListItemId(over),
-      target.section,
-    );
     // A heading drags its members with it.
     const block: Row[] = [active];
     if (active.kind === "group") {
@@ -260,10 +249,6 @@ export function createSidebarSortingStrategy(input: {
         );
       if (!block.includes(item) && !emptied) groups[item.section].push(item);
     }
-    if (yosiRegion) {
-      const grouped = new Set(yosiRegion.map(sidebarListItemId));
-      groups.working = groups.working.filter((item) => !grouped.has(item.key));
-    }
     const scale =
       slimHeight !== undefined ? slimHeight / 36 : (headerScale ?? (cardHeight ?? 82) / 82);
     cardHeight ??= 82 * scale;
@@ -310,11 +295,7 @@ export function createSidebarSortingStrategy(input: {
     marker("pinned-header");
     projected.push(...groups.pinned);
     marker("pinned-divider");
-    if (yosiRegion === null) section("active");
-    else {
-      if (!yosiRegion.some((item) => item.kind === "thread")) marker("active-placeholder");
-      projected.push(...yosiRegion);
-    }
+    section("active");
     if (items.some((item) => item.kind === "marker" && item.marker === "working-header")) {
       marker("working-header");
       projected.push(...groups.working);
@@ -356,7 +337,7 @@ export function createSidebarSortingStrategy(input: {
           ? fallback
           : (rect?.height ?? fallback);
     });
-    const firstShelf = items.findIndex(isBottomAnchored);
+    const firstShelf = items.findIndex(isShelfHeader);
     const shelfRect = rects[firstShelf];
     // Collapsed group members mount no row, so their rects are holes.
     const beforeShelf = rects.slice(0, firstShelf).findLast(Boolean);
@@ -371,7 +352,7 @@ export function createSidebarSortingStrategy(input: {
     const result = items.map(() => hidden);
     let top = rects[0].top;
     for (const [projectedIndex, item] of projected.entries()) {
-      if (isBottomAnchored(item)) {
+      if (isShelfHeader(item)) {
         top += shelfSpace;
         shelfSpace = 0;
       }

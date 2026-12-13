@@ -405,52 +405,6 @@ describe("sidebar drag projection", () => {
     expect(result.get(sidebarMarkerId("settled-placeholder"))).toEqual({ ...stationary, y: -83 });
   });
 
-  it("keeps a thread group's header and working rows in the group while a row joins it", () => {
-    const items = [
-      pinnedHeader,
-      divider,
-      marker("active-placeholder"),
-      thread("u", "active"),
-      marker("yosi-group:g"),
-      thread("a", "active"),
-      thread("w", "working"),
-      settledHeader,
-      marker("settled-placeholder"),
-    ];
-    const result = preview({ items, settledOrder: [], settledExpanded: false }, "u", "a");
-    expect(result.get(sidebarMarkerId("yosi-group:g"))).toEqual({ ...stationary, y: -83 });
-    expect(result.get("a")).toEqual({ ...stationary, y: -83 });
-    expect(result.get("w")).toEqual(stationary);
-  });
-
-  it("keeps a group pinned to the bottom in place while a row above it moves", () => {
-    const items = [
-      pinnedHeader,
-      divider,
-      marker("active-placeholder"),
-      thread("a1", "active"),
-      thread("a2", "active"),
-      marker("yosi-group:g"),
-      thread("g1", "active"),
-      settledHeader,
-      thread("s", "settled"),
-    ];
-    const strategy = createSidebarSortingStrategy({
-      items,
-      settledOrder: ["s"],
-      settledExpanded: true,
-      dockMarker: "yosi-group:g",
-    });
-    const args = layout(items, "a2", "a1");
-    for (const rect of args.rects.slice(5)) {
-      rect.top += 400;
-      rect.bottom += 400;
-    }
-    for (const index of [5, 6, 7, 8]) {
-      expect(strategy({ ...args, index })).toEqual(stationary);
-    }
-  });
-
   it.each(["active", "settled"] as const)(
     "keeps bottom-pinned shelves in place when %s lists a collapsed group",
     (section) => {

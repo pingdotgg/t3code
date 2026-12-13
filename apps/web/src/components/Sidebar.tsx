@@ -311,25 +311,6 @@ import {
   SidebarSectionHeader,
   SidebarSectionPlaceholder,
 } from "./sidebar/SidebarListMarkers";
-import { useYosiFeatures } from "../lib/yosiFeatures";
-import { useYosiSendToGroupShortcut } from "./sidebar/yosiSendToGroup";
-import {
-  arrangeYosiThreadGroups,
-  isYosiGroupMarker,
-  isYosiMenuId,
-  planYosiGroupDrop,
-  runYosiThreadMenuAction,
-  sortYosiActiveThreads,
-  useYosiThreadGroups,
-  yosiContextMenu,
-  yosiGroupListItems,
-  yosiNavigationParents,
-  yosiThreadGroupActions,
-  yosiThreadMenu,
-  yosiVisibleThreads,
-} from "./sidebar/yosiThreadGroups";
-import { YosiThreadGroupHeader } from "./sidebar/YosiThreadGroupHeader";
-
 declare module "@tanstack/react-router" {
   interface HistoryState {
     sidebarFileDropId?: string;
@@ -401,7 +382,6 @@ function SidebarSortableContext({
   settledVisibleCount,
   routeThreadKey,
   snoozedThreadCount,
-  dockMarker,
 }: Required<
   Omit<Parameters<typeof createSidebarSortingStrategy>[0], "cardHeight" | "slimHeight">
 > & {
@@ -415,7 +395,6 @@ function SidebarSortableContext({
     settledVisibleCount,
     routeThreadKey,
     snoozedThreadCount,
-    dockMarker,
   });
   return (
     <SortableContext items={items.map(sidebarListItemId)} strategy={strategy}>
@@ -460,7 +439,6 @@ interface SidebarThreadPartitionInput {
   readonly workingShelfEnabled: boolean;
   /** Boring mode: folders list active threads by the user's latest message. */
   readonly sortActiveBySend: boolean;
-  readonly manualActiveOrder: boolean;
   // Snooze wakes, the queued-turn grace and the Working shelf's exit grace depend
   // on the clock, so the minute tick, the precise snooze-wake tick and the inbox
   // tracker's expiry version are inputs: a new key repartitions.
@@ -533,9 +511,6 @@ function useSidebarThreads(input: {
   // Folders already separate the work, so boring mode has no Working shelf.
   const workingShelfEnabled =
     useClientSettings((s) => s.sidebarWorkingShelfEnabled) && folderGroups === null;
-  const [yosiFeaturesEnabled] = useYosiFeatures();
-  const yosiActive = yosiFeaturesEnabled && folderGroups === null;
-  const yosiGroups = useYosiThreadGroups();
   const inboxReturnsVersion = useSyncExternalStore(
     inboxReturns.subscribe,
     inboxReturns.getSnapshot,
@@ -582,25 +557,11 @@ function useSidebarThreads(input: {
     optimisticDrop,
     workingShelfEnabled,
     sortActiveBySend: folderGroups !== null,
-    manualActiveOrder: yosiActive,
     clockKey: `${nowMinute}:${snoozeWakeClock}:${inboxReturnsVersion}`,
   });
 
-  const { pinnedThreads, snoozedThreads, settledThreads } = partition;
-  const yosi = yosiActive
-    ? arrangeYosiThreadGroups({
-        groups: yosiGroups,
-        activeThreads: partition.activeThreads,
-        workingThreads: partition.workingThreads,
-        keyOf: threadShellKey,
-        routeThreadKey: routeRowThreadKey,
-      })
-    : null;
-  const activeThreads =
-    yosi === null
-      ? partition.activeThreads
-      : [...yosi.ungroupedThreads, ...yosi.blocks.flatMap((block) => block.threads)];
-  const workingThreads = yosi === null ? partition.workingThreads : yosi.ungroupedWorkingThreads;
+  const { pinnedThreads, snoozedThreads, settledThreads, activeThreads, workingThreads } =
+    partition;
   // Older settled threads load in pages; the shelf lists them only as far as they are loaded.
   const olderSettledShelf = useOlderSettledShelf({
     scopes: resolveOlderSettledScopes({
@@ -663,11 +624,9 @@ function useSidebarThreads(input: {
   const orderedThreads = [
     ...botThreads,
     ...pinnedThreads,
-    ...(yosi !== null
-      ? yosiVisibleThreads(yosi)
-      : projectFolders === null
-        ? activeThreads
-        : projectFolders.flatMap((folder) => folder.threads)),
+    ...(projectFolders === null
+      ? activeThreads
+      : projectFolders.flatMap((folder) => folder.threads)),
     ...visibleWorkingThreads,
     ...visibleSnoozedThreads,
     ...renderedSettledThreads,
@@ -676,7 +635,7 @@ function useSidebarThreads(input: {
   for (const [list, section] of [
     [pinnedThreads, "pinned"],
     [activeThreads, "active"],
-    [partition.workingThreads, "working"],
+    [workingThreads, "working"],
     [snoozedThreads, "snoozed"],
     [settledThreads, "settled"],
   ] as const) {
@@ -687,14 +646,12 @@ function useSidebarThreads(input: {
     botThreads,
     activeThreads,
     workingThreads,
-    yosi,
-    groupedWorkingCount: partition.workingThreads.length - workingThreads.length,
     threads,
     searchableThreads: [
       ...botThreads,
       ...pinnedThreads,
       ...activeThreads,
-      ...partition.workingThreads,
+      ...workingThreads,
       ...snoozedThreads,
       ...settledThreads,
     ],
@@ -742,9 +699,7 @@ function useSidebarThreads(input: {
       ...[
         ...activeSortKeys(
           activeThreads,
-          workingShelfEnabled && !yosiActive
-            ? inboxActiveOrder(partition.inboxReturnAt)
-            : undefined,
+          workingShelfEnabled ? inboxActiveOrder(partition.inboxReturnAt) : undefined,
           partition.visibleThreads,
         ),
       ].map(([thread, key]) => [threadShellKey(thread), key] as const),
@@ -826,10 +781,6 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     serverConfigs,
     connectedEnvironmentIds: input.connectedEnvironmentIds,
   });
-  const orderedActiveThreads =
-    input.manualActiveOrder && workingShelfEnabled && !sortActiveBySend
-      ? sortYosiActiveThreads(partition.activeThreads, inboxObservation.returnedAt)
-      : partition.activeThreads;
   return {
     pinnedThreads:
       optimisticDrop?.section !== "pinned" || optimisticDrop.order === null
@@ -842,9 +793,9 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     draggableThreadKeys,
     activeThreads:
       optimisticDrop?.section !== "active" || optimisticDrop.order === null
-        ? orderedActiveThreads
+        ? partition.activeThreads
         : orderItemsByPreferredIds({
-            items: orderedActiveThreads,
+            items: partition.activeThreads,
             preferredIds: optimisticDrop.order,
             getId: threadShellKey,
           }),
@@ -1443,8 +1394,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
 
   const {
     botThreads,
-    yosi,
-    groupedWorkingCount,
     pinnedThreads,
     draggableThreadKeys,
     activeThreads,
@@ -1504,10 +1453,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     keepEmptyFolders: (group) =>
       scopedProjectGroups.length > 0 || (group.pinned && !group.archived),
   });
-  const yosiParentByKey = yosi === null ? null : yosiNavigationParents(yosi, threadShellKey);
-  const yosiDockMarker = yosi?.blocks.find((block) => block.firstPinned)?.marker ?? null;
-  useYosiSendToGroupShortcut(yosi !== null, routeRowThreadKey);
-
   const setThreadGroups = useSetThreadGroups();
   const { outlines, groupOutlines, groupOutlinesByGroup, toggleGroup, orderedThreadKeys } =
     useSidebarOutlines({
@@ -2367,11 +2312,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const canShowEmptyState =
     !isSearchingThreads &&
     !hasProjectFolders &&
-    pinnedThreads.length +
-      activeThreads.length +
-      workingThreads.length +
-      groupedWorkingCount +
-      snoozedThreads.length ===
+    pinnedThreads.length + activeThreads.length + workingThreads.length + snoozedThreads.length ===
       0 &&
     (settledCount === 0 || scopedProjectGroups.length > 0);
   const showEmptyState = useComposerDraftStore(
@@ -2425,7 +2366,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       pinnedThreads.length +
         activeThreads.length +
         workingThreads.length +
-        groupedWorkingCount +
         snoozedThreads.length +
         settledCount ===
         0
@@ -2436,10 +2376,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const pinnedRows = rowsOf(pinnedThreads, "pinned");
     items.push(...pinnedRows);
     items.push({ kind: "marker", marker: "pinned-divider" });
-    const activeRows =
-      yosi === null ? rowsOf(activeThreads, "active") : yosiGroupListItems(yosi, threadShellKey);
     items.push({ kind: "marker", marker: "active-placeholder" });
-    items.push(...activeRows);
+    items.push(...rowsOf(activeThreads, "active"));
     if (workingThreads.length > 0) {
       items.push({ kind: "marker", marker: "working-header" });
       items.push(...rowsOf(visibleWorkingThreads, "working"));
@@ -2548,21 +2486,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   );
   const draggedKey = dragState?.activeKey;
   const dragActivationY = dragState?.activationY;
-  const planYosiDrop = (
-    activeKey: string,
-    activeSection: SidebarSection,
-    overId: string,
-    targetSection: SidebarSection,
-  ) =>
-    yosi === null || targetSection !== "active" || activeSection === "working"
-      ? null
-      : planYosiGroupDrop({
-          items: sidebarListItems,
-          activeKey,
-          overId,
-          groups: yosi.blocks.map((block) => block.group),
-          activeOrder: activeKeys,
-        });
   // What dropping the dragged row on `overId` does. Null when the drop changes nothing.
   const planDrop = (activeKey: string, overId: string) => {
     const target = resolveSidebarDropTarget(sidebarListItems, activeKey, overId);
@@ -2588,7 +2511,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         thread,
         source: outline.section,
         group: undefined,
-        yosiDrop: null,
         plan: pinned
           ? ({ kind: "reorder-pinned", order, assignments } as const)
           : ({
@@ -2606,18 +2528,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (thread === undefined || listed === undefined) return null;
     // An unpinned member of a pinned group lists under Pinned. A drop there pins it.
     const source = listed === "pinned" && thread.pinnedAt == null ? "active" : listed;
-    const yosiDrop = planYosiDrop(activeKey, source, overId, target.section);
     const plan = planSidebarThreadDrop({
       activeKey,
       activeSection: source,
       activePinned: thread.pinnedAt != null,
       activeSettled: thread.settledOverride === "settled",
       supportsSettlement: serverConfigs.has(thread.environmentId),
-      target: yosiDrop === null ? target : { ...target, activeOrder: yosiDrop.blockOrder },
+      target,
       pinnedOrder: pinnedKeys,
       pinnedKeysById,
       reorderableKeys,
-      activeOrder: yosiDrop === null ? activeKeys : yosiDrop.blockCurrentOrder,
+      activeOrder: activeKeys,
       activeKeysById,
     });
     // A pin with no key goes to the top of Pinned, and the thread's group would go with it.
@@ -2639,7 +2560,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         ? undefined
         : { from, to };
     if (plan.kind === "none") {
-      if (yosiDrop?.membershipChanged) return { target, thread, source, group, plan, yosiDrop };
       // No plan also means the order could not be written. Only a drop that keeps the order and
       // leaves the group's first place alone can change the group with no key write.
       const order = target.section === "pinned" ? target.pinnedOrder : target.activeOrder;
@@ -2653,7 +2573,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       )
         return null;
     }
-    return { target, thread, source, group, plan, yosiDrop };
+    return { target, thread, source, group, plan };
   };
   const dndCollisionDetection =
     draggedKey === undefined
@@ -2668,9 +2588,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const overId = event.collisions?.[0]?.id ?? event.over?.id;
     const planned = overId === undefined ? null : planDrop(String(event.active.id), String(overId));
     if (planned === null) return;
-    const { plan, target, thread: activeThread, group, yosiDrop } = planned;
+    const { plan, target, thread: activeThread, group } = planned;
     const activeKey = threadShellKey(activeThread);
-    if (yosiDrop?.membershipChanged) yosiThreadGroupActions.move([activeKey], yosiDrop.groupId);
     if (plan.kind === "none" && group === undefined) return;
     const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
     if (plan.kind === "settle" && settlingThreadKeysRef.current.has(activeKey)) return;
@@ -2704,13 +2623,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       order:
         plan.kind === "settle"
           ? null
-          : yosiDrop != null && plan.kind === "move-active"
-            ? yosiDrop.heldOrder
-            : plan.kind !== "none"
-              ? plan.order
-              : target.section === "pinned"
-                ? target.pinnedOrder
-                : target.activeOrder,
+          : plan.kind !== "none"
+            ? plan.order
+            : target.section === "pinned"
+              ? target.pinnedOrder
+              : target.activeOrder,
       // Stored keys, not sort keys: an unpinned row gaining its implied key is not a foreign write.
       keysAtDrop:
         target.section === "active"
@@ -2923,14 +2840,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     }
   };
 
-  const yosiMenuFor = (threadKeys: readonly string[]) =>
-    yosi === null
-      ? null
-      : yosiThreadMenu({
-          groups: yosi.blocks.map((block) => block.group),
-          threadKeys,
-          sectionOf: (key) => sectionByThreadKeyRef.current.get(key),
-        });
   const handleMultiSelectContextMenu = useStableCallback(
     async (position: { x: number; y: number }, source: ContextMenuSource) => {
       const api = readLocalApi();
@@ -2940,8 +2849,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         threadByKeyRef.current.has(threadKey),
       );
       if (threadKeys.length === 0) return;
-      const yosiMenu = yosiMenuFor(threadKeys);
-      const showMenu = yosiContextMenu(api, yosiMenu, "delete");
       const count = threadKeys.length;
       const selectionNow = new Date();
       const selectedThreads = threadKeys.flatMap((threadKey) => {
@@ -2986,7 +2893,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       );
       const groups = joinableGroups(selectedThreads);
       const clicked = await settlePromise(() =>
-        showMenu(
+        api.contextMenu.show(
           // Same groups as the single-thread menu: status, edit and organize, remove.
           joinMenuGroups([
             [
@@ -3063,10 +2970,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         ),
       );
       if (clicked._tag === "Failure" || clicked.value === null) return;
-      if (isYosiMenuId(clicked.value)) {
-        if (yosiMenu !== null) runYosiThreadMenuAction(clicked.value, yosiMenu.threadKeys);
-        return;
-      }
       const actionTargets =
         clicked.value === "unpin"
           ? pinnedSelectedThreads
@@ -3305,12 +3208,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           timestampFormat,
           thread.environmentId,
         );
-        const yosiMenu = yosiMenuFor([threadKey]);
-        const showMenu = yosiContextMenu(api, yosiMenu, "rename");
         // The menu item the user reads decides the action, also when the pop-out closes meanwhile.
         const wasPoppedOut = isThreadPoppedOut(threadRef);
         const clicked = await settlePromise(() =>
-          showMenu(
+          api.contextMenu.show(
             buildSidebarThreadMenuItems({
               canOperate: readEnvironmentScope(
                 threadRef.environmentId,
@@ -3359,10 +3260,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ),
         );
         if (clicked._tag === "Failure" || clicked.value === null) return;
-        if (isYosiMenuId(clicked.value)) {
-          if (yosiMenu !== null) runYosiThreadMenuAction(clicked.value, yosiMenu.threadKeys);
-          return;
-        }
         if (
           threadActionRequiresOperate(clicked.value) &&
           !checkThreadOperations([thread], isThreadTriageAction(clicked.value))
@@ -3934,7 +3831,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 settledVisibleCount={settledVisibleCount}
                 routeThreadKey={routeRowThreadKey}
                 snoozedThreadCount={snoozedThreads.length}
-                dockMarker={yosiDockMarker}
               >
                 <ul
                   ref={attachListMotionRef}
@@ -3944,7 +3840,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   className={cn(
                     "relative flex flex-col gap-px",
                     sidebarListItems.length > 0 && "flex-1",
-                    yosi !== null && "[&>li:has(>[data-sidebar-parent^=yosi-group])]:pl-3",
                     actionSweep !== null && "**:pointer-events-none",
                     // Projected rows (two boundary labels, two hints) extend the scroll range; a range that
                     // shrinks as the target changes clamps scrollTop and flips the target under a still pointer.
@@ -4008,7 +3903,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           navigationParent={
                             outline?.id ??
                             folderRow ??
-                            yosiParentByKey?.get(threadKey) ??
                             (section === "working" || section === "snoozed" || section === "settled"
                               ? `shelf:${section}`
                               : undefined)
@@ -4201,25 +4095,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           items.push(renderThreadRow(threadByKey.get(item.key)!, item.section));
                         continue;
                       }
-                      if (isYosiGroupMarker(item.marker)) {
-                        const block = yosi?.blocks.find(
-                          (candidate) => candidate.marker === item.marker,
-                        );
-                        if (block) {
-                          items.push(
-                            <YosiThreadGroupHeader
-                              key={item.marker}
-                              marker={block.marker}
-                              group={block.group}
-                              memberCount={block.threads.length + block.workingThreads.length}
-                              hiddenThreads={block.hiddenThreads}
-                              dragging={from !== null}
-                              docked={block.firstPinned}
-                            />,
-                          );
-                        }
-                        continue;
-                      }
                       if (projectFolders !== null && item.marker === "active-placeholder") {
                         for (const folder of projectFolders) {
                           const folderRow = sidebarFolderRowId(folder.group.projectKey);
@@ -4319,7 +4194,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             <SidebarSectionHeader
                               key="working-shelf-header"
                               marker="working-header"
-                              className={cn(yosiDockMarker === null && "mt-auto")}
+                              className="mt-auto"
                               label={gt({ context: "sidebar section" })`Working`}
                               count={workingThreads.length}
                               toggle={{
@@ -4334,9 +4209,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             <SidebarSectionHeader
                               key="snoozed-shelf-header"
                               marker="snoozed-header"
-                              className={cn(
-                                yosiDockMarker === null && workingThreads.length === 0 && "mt-auto",
-                              )}
+                              className={cn(workingThreads.length === 0 && "mt-auto")}
                               label={gt({ context: "sidebar section" })`Snoozed`}
                               count={snoozedThreads.length}
                               toggle={{
@@ -4352,9 +4225,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               key="settled-shelf-header"
                               marker="settled-header"
                               className={cn(
-                                yosiDockMarker === null &&
-                                  workingThreads.length + snoozedThreads.length === 0 &&
-                                  "mt-auto",
+                                workingThreads.length + snoozedThreads.length === 0 && "mt-auto",
                               )}
                               label={gt({ context: "sidebar section" })`Settled`}
                               count={settledCount}
