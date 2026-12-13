@@ -427,7 +427,7 @@ actor EnvironmentAuth {
         await HomeShortcuts.update(removing: id)
         RecentChatID.remove(machine: id)
         UserDefaults.standard.removeObject(forKey: "openThread/" + id)
-        UserDefaults.standard.removeObject(forKey: "openTool/" + id)
+        try await SavedToolPages.remove(id)
         try await FileEdits.shared.remove(environment: id)
         try await purge
     }

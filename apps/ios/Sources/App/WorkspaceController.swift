@@ -343,7 +343,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
             if pendingTool == nil { dismissWaitingTools() }
         }
     }
-    private var toolKey: String { "openTool/" + environment.id }
+    private let savedToolPages: SavedToolPages
     private var selectionKey: String { "openThread/" + environment.id }
     private var savedThreadID: String? { UserDefaults.standard.string(forKey: selectionKey) }
     var restoringThreadID: String? { restoredSelection ? nil : savedThreadID }
@@ -364,6 +364,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         preferredEnvironment = environment
         self.environment = environment
         bookmarks = ReadingPositions(environmentID: environment.id)
+        savedToolPages = SavedToolPages(environment.id)
         let rpc = RPCClient(environmentID: environment.id, preferred: environment, reviewRouting: reviewRouting)
         self.rpc = rpc
         let data = WorkspaceData(rpc: rpc, environmentID: environment.id)
@@ -1243,7 +1244,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
 
     // Keep only the last tool per recent conversation, even when UIKit has dropped the stack.
     private var toolBookmarks: [ToolBookmark] {
-        guard let data = UserDefaults.standard.data(forKey: toolKey) else { return [] }
+        guard let data = savedToolPages.data else { return [] }
         let decoder = JSONDecoder()
         if let list = try? decoder.decode([ToolBookmark].self, from: data) { return list }
         return (try? decoder.decode(ToolBookmark.self, from: data)).map { [$0] } ?? []
@@ -1255,8 +1256,9 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         guard bookmark != nil || list.contains(where: { $0.threadID == id }) else { return }
         list.removeAll { $0.threadID == id }
         if let bookmark { list.insert(bookmark, at: 0) }
-        let data = list.isEmpty ? nil : try? JSONEncoder().encode(Array(list.prefix(8)))
-        UserDefaults.standard.set(data, forKey: toolKey)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        if let data = try? encoder.encode(Array(list.prefix(8))) { savedToolPages.save(data) }
     }
 
     func rememberTool() {
