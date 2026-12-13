@@ -514,9 +514,7 @@ export const layerBrowserApiCors = Layer.unwrap(
       (httpEffect) => {
         const withWildcardCors = wildcardCors(httpEffect);
         const withDevCors = devCors ? devCors(httpEffect) : undefined;
-        return Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) => {
-          const path = request.url.split("?", 1)[0];
-          if (path === MCP_HTTP_PATH || path?.startsWith(`${MCP_HTTP_PATH}/up/`)) return httpEffect;
+        const applyCors = (request: HttpServerRequest.HttpServerRequest) => {
           if (!withDevCors) return withWildcardCors;
           if (request.headers.origin !== undefined) return withDevCors;
           if (request.method === "OPTIONS") {
@@ -525,6 +523,26 @@ export const layerBrowserApiCors = Layer.unwrap(
           return HttpEffect.appendPreResponseHandler((_request, response) =>
             Effect.succeed(withVaryOrigin(response)),
           ).pipe(Effect.andThen(withWildcardCors));
+        };
+        return Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) => {
+          const path = request.url.split("?", 1)[0];
+          if (path === MCP_HTTP_PATH || path?.startsWith(`${MCP_HTTP_PATH}/up/`)) return httpEffect;
+          const response = applyCors(request);
+          // Chromium's Private Network Access blocks public HTTPS pages from reaching LAN or
+          // tailnet servers unless the preflight grants it; Effect's cors does not.
+          if (
+            request.method === "OPTIONS" &&
+            request.headers["access-control-request-private-network"] === "true"
+          ) {
+            return Effect.map(response, (preflight) =>
+              HttpServerResponse.setHeader(
+                preflight,
+                "access-control-allow-private-network",
+                "true",
+              ),
+            );
+          }
+          return response;
         });
       },
       { global: true },
