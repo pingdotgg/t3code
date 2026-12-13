@@ -330,15 +330,17 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   }, [prepared, setup.downloading, setup.inline, setup.open, setupModelId]);
 
   const previousOwnerRef = useRef(input.ownerKey);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- abandons a recording that cannot outlive its editor when the draft's owner changes
-  useEffect(() => {
+  const cancelDictation =
+    input.disabled || (input.environmentUnavailable && state.phase === "preparing");
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancel a pending microphone request before it can start recording for an unavailable editor
+  useLayoutEffect(() => {
     const previous = previousOwnerRef.current;
-    if (previous === input.ownerKey && !input.disabled) return;
+    if (previous === input.ownerKey && !cancelDictation) return;
     previousOwnerRef.current = input.ownerKey;
     startRequestRef.current += 1;
     if (previous !== input.ownerKey) session?.ownerChanged(previous);
     else if (session?.ownerKey === input.ownerKey) session.cancel();
-  }, [input.ownerKey, input.disabled, session]);
+  }, [input.ownerKey, cancelDictation, session]);
 
   const submitAfterDictation = useStableCallback((submit: (text: string) => void) => {
     const { disabled, environmentUnavailable } = latestRef.current.input;

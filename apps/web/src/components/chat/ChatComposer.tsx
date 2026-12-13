@@ -327,6 +327,7 @@ import {
   readEnvironmentScope,
   readPreparedConnection,
   useEnvironmentScope,
+  useEnvironmentScopeDenied,
   usePreparedConnection,
 } from "../../state/session";
 import type { ReviewCommentContext } from "../../reviewCommentContext";
@@ -2213,12 +2214,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const readComposerSnapshotStable = useStableCallback(readComposerSnapshot);
 
   const dictationBlocked =
-    !canOperateThread ||
+    useEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope) ||
     projectSelectionRequired ||
     isComposerApprovalState ||
     activePendingIsResponding ||
     activePendingProgress?.activeQuestion?.allowCustomAnswer === false;
-  const dictationDisabled = dictationBlocked || environmentUnavailable !== null;
+  const dictationUnavailable = !canOperateThread || environmentUnavailable !== null;
+  const dictationDisabled = dictationBlocked || dictationUnavailable;
   const openDraftRoute = () =>
     void (routeKind === "draft" && typeof composerDraftTarget === "string"
       ? navigate({
@@ -2255,7 +2257,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     projectName,
     ownerKey: questionAttachmentTarget ?? composerDraftTargetKey,
     disabled: dictationBlocked,
-    environmentUnavailable: environmentUnavailable !== null,
+    environmentUnavailable: dictationUnavailable,
     label: activeThread?.title ?? null,
     presented: !hiddenThread,
     readsActivity: false,
