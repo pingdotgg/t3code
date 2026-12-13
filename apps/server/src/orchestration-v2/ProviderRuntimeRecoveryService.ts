@@ -31,7 +31,7 @@ import {
   restartStopRequested,
 } from "./RestartContinuation.ts";
 import { isBufferedProviderNotification } from "./NotificationMailbox.ts";
-import { queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
+import { isReleasedRestartRun, queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
 import {
   endOrphanedNativeSubagent,
   endRunlessRootTurns,
@@ -615,12 +615,11 @@ export const make = Effect.gen(function* () {
       }
       // A restart between two deliveries must not pause an already released queue.
       // The recovery projection can omit the last completion when a later send is queued.
-      const draining = (run: OrchestrationV2ThreadProjection["runs"][number]) =>
-        run.queueHeld === false && run.queueHoldOwner?.reason === "restart";
+      const released = queuedRuns.find(isReleasedRestartRun);
       const keepDraining =
         restartHoldOfRunId === undefined &&
         retryableRuns.length === 0 &&
-        queuedRuns.some(draining) &&
+        released !== undefined &&
         (yield* projections
           .getThreadRecords(projection.thread.id, ["runs"], {
             runStatuses: [],
@@ -640,13 +639,24 @@ export const make = Effect.gen(function* () {
         ...retryableRuns,
         ...queuedRunsInDeliveryOrder({ runs: queuedRuns, messages: queuedMessages }),
       ];
+      const restartOwner =
+        restartHoldOfRunId !== undefined && retryableRuns.length === 0
+          ? { reason: "restart" as const, runId: restartHoldOfRunId }
+          : undefined;
       for (const [index, run] of heldRuns.entries()) {
         if (bufferedMessageIds.has(run.userMessageId)) {
           runs.push(run);
           continue;
         }
         if (run.queueHeld === true && retryableRuns.length === 0) continue;
-        if (keepDraining && draining(run)) continue;
+        if (keepDraining && isReleasedRestartRun(run)) continue;
+        // A previous server could append a user message without copying the released owner.
+        const joinsDrain =
+          keepDraining &&
+          run.ordinal > released.ordinal &&
+          run.queueHeld === undefined &&
+          run.queueHoldOwner === undefined &&
+          retryableMessageIds.has(run.userMessageId);
         events.push({
           id: yield* allocateEventId(),
           type: "run.updated",
@@ -657,12 +667,12 @@ export const make = Effect.gen(function* () {
           payload: {
             ...run,
             status: "queued",
-            queueHeld: true,
+            queueHeld: !joinsDrain,
             queueHoldOwner: run.queueHeld
               ? run.queueHoldOwner
-              : restartHoldOfRunId !== undefined && retryableRuns.length === 0
-                ? { reason: "restart", runId: restartHoldOfRunId }
-                : undefined,
+              : joinsDrain
+                ? released.queueHoldOwner
+                : restartOwner,
             ...(retryableRuns.length === 0 ? {} : { queuePosition: index + 1 }),
           },
         });

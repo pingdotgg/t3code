@@ -95,10 +95,22 @@ describe("Spec: Server Restart Continuation & Recovery", () => {
       Story.runs(t1, ["cancelled", "queued:held", "queued:held", "running"]),
       Story.emit(Provider.turnCompleted(t1)),
       Story.turnStarts(t1, "first follow-up"),
+      Story.when(Thread.send(t1, "late follow-up")),
+      Story.projection(t1, ({ runs }) => {
+        // A second restart between deliveries must still recognize the entire queue.
+        const queued = runs.filter((run) => run.status === "queued");
+        assert.lengthOf(queued, 2);
+        for (const run of queued) {
+          assert.isFalse(run.queueHeld);
+          assert.deepEqual(run.queueHoldOwner, { reason: "restart", runId: runs[0]!.id });
+        }
+      }),
       Story.emit(Provider.turnCompleted(t1)),
       Story.turnStarts(t1, "second follow-up"),
       Story.emit(Provider.turnCompleted(t1)),
-      Story.runs(t1, ["cancelled", "completed", "completed", "completed"]),
+      Story.turnStarts(t1, "late follow-up"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["cancelled", "completed", "completed", "completed", "completed"]),
     );
   });
 

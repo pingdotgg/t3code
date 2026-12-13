@@ -228,7 +228,11 @@ import { makeInterruptResultTurnItem } from "./runInterruptResult.ts";
 import { BackgroundCompactions } from "./BackgroundCompactionService.ts";
 import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 import { ProviderSwitchServiceV2 } from "./ProviderSwitchService.ts";
-import { isAutomaticCompletionRun, queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
+import {
+  isAutomaticCompletionRun,
+  isReleasedRestartRun,
+  queuedRunsInDeliveryOrder,
+} from "./QueuedRunOrder.ts";
 import { isRuntimePolicyAboveCeilingError, RuntimePolicyV2 } from "./RuntimePolicy.ts";
 import {
   endOrphanedNativeSubagent,
@@ -9189,6 +9193,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const queueIsHeld = projection.runs.some(
         (candidate) => candidate.status === "queued" && candidate.queueHeld === true,
       );
+      // A send behind a released message must survive another restart even after that message starts.
+      const releasedOwner =
+        command.createdBy === "user" &&
+        command.scheduledTaskId === undefined &&
+        queuedRunStop === undefined
+          ? projection.runs.find(isReleasedRestartRun)?.queueHoldOwner
+          : undefined;
       // Buffered wakes need a T3 run for output the CLI already started producing.
       // Stop still holds wakes that arrive before the active run settles.
       const wakeSkipsHold =
@@ -9250,7 +9261,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 ? { queueHoldOwner: { reason: "restart" as const, runId: restartHoldOfRunId } }
                 : {}),
             }
-          : {}),
+          : releasedOwner !== undefined
+            ? { queueHeld: false, queueHoldOwner: releasedOwner }
+            : {}),
         queuePosition:
           queuedRunStop !== undefined
             ? 1
@@ -19651,13 +19664,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               const latest = latestExecutedRun(runs);
               if (
                 latest?.status === "completed" &&
-                (restartQueueSource(latest, runs) !== undefined ||
-                  runs.some(
-                    (run) =>
-                      run.status === "queued" &&
-                      run.queueHeld === false &&
-                      run.queueHoldOwner?.reason === "restart",
-                  ))
+                (restartQueueSource(latest, runs) !== undefined || runs.some(isReleasedRestartRun))
               )
                 yield* handleRunUpdate(latest);
             }),

@@ -5,6 +5,12 @@ import type {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
+export function isReleasedRestartRun(run: OrchestrationV2Run) {
+  return (
+    run.status === "queued" && run.queueHeld === false && run.queueHoldOwner?.reason === "restart"
+  );
+}
+
 // Stored queue positions only order runs within one of these lanes; nothing keeps them comparable
 // across lanes, so each lane is ordered by itself.
 const LANES = ["completion", "notification", "message"] as const;
