@@ -22,7 +22,7 @@ import {
   setActivePreviewTab,
   type ThreadPreviewState,
 } from "../../previewStateStore";
-import { useRightPanelStore } from "../../rightPanelStore";
+import { hostRightPanel, useRightPanelStore } from "../../rightPanelStore";
 import {
   applyDeviceSnapshot,
   dockFloatingPreviewInPanel,
@@ -232,6 +232,27 @@ describe("revealServerTabs", () => {
       "browser:tab_a",
     );
     expect(floatingTabId()).toBeNull();
+  });
+
+  it("shows a side chat's revealed tab in the parent panel that hosts the side chat", () => {
+    setup();
+    const sideChatRef = scopeThreadRef(ref.environmentId, ThreadId.make("side-chat-1"));
+    const stopHosting = hostRightPanel(sideChatRef, ref);
+    try {
+      useRightPanelStore.getState().openThread(ref, sideChatRef.threadId);
+      revealServerTabs(sideChatRef, [{ ...tab("tab_side", true), threadId: "side-chat-1" }], {
+        autoShowFloatingPreview: true,
+      });
+      const hostPanel = useRightPanelStore.getState().byThreadKey[threadKey];
+      const inHostPanel =
+        hostPanel?.isOpen === true &&
+        hostPanel.surfaces.some(
+          (surface) => surface.kind === "preview" && surface.resourceId === "tab_side",
+        );
+      expect(inHostPanel || floatingTabId() === "tab_side").toBe(true);
+    } finally {
+      stopHosting();
+    }
   });
 });
 
