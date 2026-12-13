@@ -2350,18 +2350,15 @@ function AttemptFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "at
         aria-busy={loading}
         aria-label={error ? undefined : row.label}
         aria-describedby={error ? undefined : reasonId}
-        className="flex w-full cursor-pointer select-none items-center gap-1 rounded-md p-1 text-start text-sm leading-relaxed text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+        className="flex w-full cursor-pointer select-none flex-wrap items-center gap-x-2.5 rounded-md p-1 text-start text-sm leading-relaxed text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
       >
-        <span className="min-w-0 wrap-anywhere">
+        <span className="flex min-w-0 items-center gap-1 wrap-anywhere">
           {row.label}
           {error ? ` · ${error}` : ""}
+          <Chevron className="size-3.5 shrink-0" />
         </span>
-        <Chevron className="size-3.5 shrink-0" />
         {error ? null : (
-          <span
-            id={reasonId}
-            className="ms-1.5 min-w-0 wrap-anywhere text-xs text-muted-foreground"
-          >
+          <span id={reasonId} className="min-w-0 wrap-anywhere text-xs text-muted-foreground">
             <T>Cut off by a steer</T>
           </span>
         )}
