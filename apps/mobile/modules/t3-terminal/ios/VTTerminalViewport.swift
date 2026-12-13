@@ -171,19 +171,32 @@ final class VTTerminalViewport: UIView {
       && screen == GHOSTTY_TERMINAL_SCREEN_ALTERNATE
   }
 
-  // Keep a display-only divider on the same row through scrollback and reflow.
+  // Keep a display-only divider above the whole wrapped line through scrollback and reflow.
   // Adding a line to the byte stream would change the cursor and terminal replies.
   func markCursorRow() -> Bool {
     clearMarker()
     defer { onMarkerChange?(markerY) }
     var row: UInt16 = 0
     guard let terminal, !isAlternateScreen,
-      ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_CURSOR_Y, &row) == GHOSTTY_SUCCESS,
-      row > 0 else { return false }
+      ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_CURSOR_Y, &row) == GHOSTTY_SUCCESS
+    else { return false }
     var point = GhosttyPoint()
     point.tag = GHOSTTY_POINT_TAG_ACTIVE
     point.value.coordinate.y = UInt32(row)
-    return ghostty_terminal_grid_ref_track(terminal, point, &marker) == GHOSTTY_SUCCESS
+    while point.value.coordinate.y > 0 {
+      var ref = GhosttyGridRef()
+      var raw = GhosttyRow()
+      var continuation = false
+      guard ghostty_terminal_grid_ref(terminal, point, &ref) == GHOSTTY_SUCCESS,
+        ghostty_grid_ref_row(&ref, &raw) == GHOSTTY_SUCCESS,
+        ghostty_row_get(raw, GHOSTTY_ROW_DATA_WRAP_CONTINUATION, &continuation) == GHOSTTY_SUCCESS
+      else { return false }
+      if !continuation {
+        return ghostty_terminal_grid_ref_track(terminal, point, &marker) == GHOSTTY_SUCCESS
+      }
+      point.value.coordinate.y -= 1
+    }
+    return false
   }
 
   private func clearMarker() {
