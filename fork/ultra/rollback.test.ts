@@ -30,6 +30,11 @@ const runningIn = (root: string) =>
     .filter((line) => line.includes(`${root}/`))
     .map((line) => line.trim());
 NodeTest.after(() => NodeAssert.deepEqual(outlived, [], "no zone's process outlives its test"));
+// Each zone a test opened, stopped after it however it ended: a failed test's supervisor otherwise outlives the run.
+const open = new Set<() => void>();
+NodeTest.afterEach(() => {
+  for (const done of open) done();
+});
 const A = sha(1);
 const B = sha(2);
 
@@ -346,11 +351,16 @@ async function zone(releases: Readonly<Record<string, Behaviour>>) {
     snapshots: () => NodeFS.readdirSync(at("backups")).sort(),
     started: () => NodeFS.readFileSync(at("state/started"), "utf8").split(" ")[1],
   };
+  // Out of the open zones only once stopped: one whose stop threw is stopped again after its test.
   const done = () => {
-    run('systemctl stop "$ZONE_UNIT"');
+    if (!open.has(done)) return;
+    const stopped = run('systemctl stop "$ZONE_UNIT"');
+    NodeAssert.equal(stopped.status, 0, `the zone's stop failed: ${stopped.stderr}`);
     outlived.push(...runningIn(root));
     NodeFS.rmSync(root, { recursive: true, force: true });
+    open.delete(done);
   };
+  open.add(done);
   return { at, run, stage, live, read, done };
 }
 
