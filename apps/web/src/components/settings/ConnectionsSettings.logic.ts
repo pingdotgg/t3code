@@ -137,7 +137,6 @@ export function resolveLocalVersionStatusLabel(
 
 export type QrEndpointOption = {
   readonly id: string;
-  /** Unique for VPN addresses, shared by type otherwise; used only to match the saved default. */
   readonly preferenceKey: string;
   readonly qrShareable: boolean;
 };
@@ -420,7 +419,7 @@ export function endpointDefaultPreferenceKey(endpoint: AdvertisedEndpoint): stri
     return "desktop-core:loopback:http";
   }
   if (endpoint.id.startsWith("desktop-lan:")) {
-    return "desktop-core:lan:http";
+    return `desktop-core:lan:http:${new URL(endpoint.httpBaseUrl).hostname}`;
   }
   if (endpoint.id.startsWith("tailscale-ip:")) {
     return "tailscale:ip:http";
@@ -484,7 +483,7 @@ export function endpointShareHint(
   }
   switch (endpoint.reachability) {
     case "lan":
-      return resolve(msg("Devices on the same network"));
+      return `${new URL(endpoint.httpBaseUrl).hostname} · ${resolve(msg("Devices on the same network"))}`;
     case "private-network":
       return resolve(msg("Devices on your private network"));
     case "public":

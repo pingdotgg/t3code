@@ -238,24 +238,47 @@ describe("DesktopServerExposure", () => {
     ),
   );
 
-  it.effect("advertises the Wi-Fi or Ethernet address ahead of bridges and tunnels", () =>
-    withHarness(
-      {
-        bridge0: [{ address: "192.168.2.1", family: "IPv4", internal: false }],
-        utun4: [{ address: "10.8.0.2", family: "IPv4", internal: false }],
-        en0: [{ address: "192.168.1.20", family: "IPv4", internal: false }],
-      },
-      Effect.gen(function* () {
-        const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
-        yield* serverExposure.configureFromSettings({ port: 4173 });
+  it.effect(
+    "lists distinct LAN addresses with Wi-Fi or Ethernet ahead of bridges and tunnels",
+    () =>
+      withHarness(
+        {
+          bridge0: [{ address: "192.168.2.1", family: "IPv4", internal: false }],
+          utun4: [{ address: "10.8.0.2", family: "IPv4", internal: false }],
+          en0: [{ address: "192.168.1.20", family: "IPv4", internal: false }],
+          en1: [
+            { address: "192.168.1.20", family: "IPv4", internal: false },
+            { address: "10.0.0.5", family: "IPv4", internal: false },
+            { address: "169.254.1.2", family: "IPv4", internal: false },
+          ],
+        },
+        Effect.gen(function* () {
+          const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
+          yield* serverExposure.configureFromSettings({ port: 4173 });
+          assert.deepEqual(
+            (yield* serverExposure.getAdvertisedEndpoints).map((endpoint) => endpoint.reachability),
+            ["loopback"],
+          );
 
-        const change = yield* serverExposure.setMode("network-accessible");
-        assert.equal(change.state.advertisedHost, "192.168.1.20");
-      }),
-    ),
+          const change = yield* serverExposure.setMode("network-accessible");
+          assert.equal(change.state.advertisedHost, "192.168.1.20");
+          const endpoints = yield* serverExposure.getAdvertisedEndpoints;
+          assert.deepEqual(
+            endpoints
+              .filter((endpoint) => endpoint.reachability === "lan")
+              .map((endpoint) => [endpoint.httpBaseUrl, endpoint.isDefault === true]),
+            [
+              ["http://192.168.1.20:4173/", true],
+              ["http://10.0.0.5:4173/", false],
+              ["http://192.168.2.1:4173/", false],
+              ["http://10.8.0.2:4173/", false],
+            ],
+          );
+        }),
+      ),
   );
 
-  it.effect("advertises a br-* host bridge only when no other LAN address exists", () =>
+  it.effect("prefers a br-* host bridge over a private bridge", () =>
     withHarness(
       {
         "br-3f2a1b4c5d6e": [{ address: "172.18.0.1", family: "IPv4", internal: false }],
