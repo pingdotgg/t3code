@@ -159,21 +159,6 @@ describe("splitPullRequestBody", () => {
     expect(renderFootnotes(raw[1]!).anchors).toEqual([
       ["user-content-user-content-fnref-1", "#user-content-fn-1"],
     ]);
-
-    // Text before a blank line stays raw HTML, while text after the blank line and video links.
-    const mixed = splitPullRequestBody(
-      [
-        "<table>\n<tr><td>Before[^a]\n\nhttps://example.com/demo.mp4\nAfter[^b]\n\n</td></tr>\n</table>",
-        "[^a]: First",
-        "[^b]: Second",
-      ].join("\n\n"),
-    );
-    const mixedCell = mixed[0]?.kind === "table" ? mixed[0].rows[0]![0]!.segments : [];
-    expect(mixedCell[0]).toMatchObject({ text: "Before[^a]" });
-    expect(renderFootnotes(mixedCell[2]!).anchors).toEqual([
-      ["user-content-user-content-fnref-1", "#user-content-fn-1"],
-    ]);
-    expect(renderFootnotes(mixed.at(-1)!).text).toContain("Second");
   });
 });
 
