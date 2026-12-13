@@ -2365,8 +2365,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     };
     // A failed or killed fetch leaves its partial `tmp_pack_*` behind, and nothing tells it apart
     // from another Git process's. So the download goes to a directory only this fetch writes to,
-    // named like Git's own quarantine so `git gc` prunes one a crash left. A dry run downloads
-    // without moving refs, which must not point at objects the repository does not hold yet.
+    // named like Git's own quarantine so `git gc` prunes one a crash left. Refs must not point at
+    // objects the repository does not hold yet.
     const isolatedFetch = Effect.acquireUseRelease(
       fileSystem.makeTempDirectory({ directory: objectsPath, prefix: "tmp_objdir-t3code-" }),
       Effect.fnUntraced(function* (privateObjects) {
@@ -2384,6 +2384,93 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             ...privateObjectDirectoryEnv(writableObjects, objectsPath, objectDirectories),
           },
         });
+        // A repository nobody has listed refs for has no snapshot to replace, so it takes no
+        // snapshot cache slot.
+        const invalidateRefs = Effect.suspend(() =>
+          listRefsEpochByCommonDir.has(gitCommonDir)
+            ? invalidateListRefsSnapshots(gitCommonDir, currentListRefsGeneration(gitCommonDir))
+            : Effect.sync(() => bumpListRefsGeneration(gitCommonDir)),
+        );
+        // One fetch both downloads and moves the refs, so a remote that moves on in between
+        // cannot fail it. Its reference-transaction hook adopts the download once Git has locked
+        // the refs and before it moves them, so no ref points at an object the repository lacks.
+        // Later `-c` wins, so the repository's own hooks still do not run.
+        const hooks = path.join(privateObjects, "hooks");
+        const hook = path.join(hooks, "reference-transaction");
+        // Git for Windows starts hooks with its own sh, which reads forward slashes.
+        const quoted = (directory: string) =>
+          `'${(hostPlatform === "win32" ? directory.replaceAll("\\", "/") : directory).replaceAll("'", "'\\''")}'`;
+        const target = quoted(objectsPath);
+        const writeHook = Effect.gen(function* () {
+          yield* fileSystem.makeDirectory(hooks);
+          yield* fileSystem.writeFileString(
+            hook,
+            [
+              "#!/bin/sh",
+              'test "$1" = prepared || exit 0',
+              "cat >/dev/null",
+              `cd ${quoted(privateObjects)} || exit 1`,
+              // A pack's index goes last: Git reads a pack as soon as it sees the index. A link or
+              // copy, not a rename: Git for Windows may still hold the file open.
+              "for f in pack/pack-*.pack pack/pack-*.rev pack/pack-*.promisor [0-9a-f][0-9a-f]/* pack/pack-*.idx; do",
+              '  test -f "$f" || continue',
+              `  test -e ${target}/"$f" && continue`,
+              `  t=${target}/"\${f%/*}/tmp_t3code_\${f##*/}"`,
+              `  mkdir -p ${target}/"\${f%/*}" || exit 1`,
+              `  ln "$f" ${target}/"$f" 2>/dev/null || { cp "$f" "$t" && mv "$t" ${target}/"$f"; } || exit 1`,
+              "done",
+              "",
+            ].join("\n"),
+          );
+          yield* fileSystem.chmod(hook, 0o755);
+        });
+        // Git skips a hook it may not execute (a noexec mount) and moves the refs all the same,
+        // so the hook has to be seen to start first. Windows has no such permission.
+        const hookStarts =
+          hostPlatform === "win32"
+            ? Effect.succeed(true)
+            : commandSpawner
+                .spawn(
+                  ChildProcess.make(hook, [], {
+                    cwd: privateObjects,
+                    env: {},
+                    stdin: "ignore",
+                    stdout: "ignore",
+                    stderr: "ignore",
+                  }),
+                )
+                .pipe(
+                  Effect.flatMap((child) => child.exitCode),
+                  Effect.scoped,
+                  Effect.timeoutOption(PUSH_HOOKS_START_TIMEOUT),
+                  Effect.map((exitCode) => Option.isSome(exitCode) && exitCode.value === 0),
+                  Effect.catchCause(() => Effect.succeed(false)),
+                );
+        const hookReady = Effect.gen(function* () {
+          if (!(yield* gitAtLeast(fetchCwd, 28))) return false;
+          yield* writeHook;
+          return yield* hookStarts;
+        });
+        if (yield* hookReady) {
+          yield* executeGit(
+            "GitVcsDriver.fetchRemoteForStatus",
+            fetchCwd,
+            ["-c", `core.hooksPath=${hooks}`, ...fetchArgs("--quiet")],
+            options(privateObjects),
+          ).pipe(
+            // Keeps what a failed fetch finished downloading, so the next poll need not again.
+            Effect.ensuring(
+              adoptPrivateObjects(privateObjects, objectsPath).pipe(
+                Effect.catchCause((cause) =>
+                  Effect.logWarning("Could not adopt a background Git fetch's objects", cause),
+                ),
+              ),
+            ),
+            // A fetch may have moved some refs before returning an error.
+            Effect.ensuring(invalidateRefs),
+          );
+          return sshEnv;
+        }
         const { stderr } = yield* executeGit(
           "GitVcsDriver.fetchRemoteForStatus.download",
           fetchCwd,
@@ -2405,17 +2492,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           fetchCwd,
           ["-c", "fetch.unpackLimit=1", ...fetchArgs("--quiet")],
           options(sealedObjects),
-        ).pipe(
-          // A fetch may have moved some refs before returning an error. A repository nobody has
-          // listed refs for has no snapshot to replace, so it takes no snapshot cache slot.
-          Effect.ensuring(
-            Effect.suspend(() =>
-              listRefsEpochByCommonDir.has(gitCommonDir)
-                ? invalidateListRefsSnapshots(gitCommonDir, currentListRefsGeneration(gitCommonDir))
-                : Effect.sync(() => bumpListRefsGeneration(gitCommonDir)),
-            ),
-          ),
-        );
+        ).pipe(Effect.ensuring(invalidateRefs));
         return sshEnv;
       }),
       (privateObjects) =>
@@ -4159,20 +4236,32 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             isMissingGitCwdError(error) ? Effect.succeed(null) : Effect.fail(error),
         }),
       );
+    // Pin the parallel diff to the commit we may compare against the merge base.
+    const pinHead = options?.includeBranchChanges === true;
     const paths = yield* readPaths(
       "--path-format=absolute",
       "--git-path",
       "index",
       "--git-common-dir",
       "--show-toplevel",
+      ...(pinHead ? ["--verify", "--quiet", "HEAD"] : []),
     );
     if (paths === null || (paths.exitCode !== 0 && isNonRepositoryGitStderr(paths.stderr))) {
       return NON_REPOSITORY_STATUS_DETAILS;
     }
-    // Older Git may echo the flag. Newlines in paths also require the separate lookups.
     const fields = paths.stdout.replace(/\n$/, "").split("\n");
+    const pinnedHead =
+      pinHead && paths.exitCode === 0 && /^(?:[\da-f]{40}|[\da-f]{64})$/.test(fields.at(-1) ?? "")
+        ? fields.pop()
+        : undefined;
+    // --verify exits 1 after printing the paths on an unborn branch. Old Git may echo
+    // --path-format, and paths can contain newlines, so keep the separate lookups.
     const [index, commonDir, root] =
-      paths.exitCode === 0 && fields.length === 3 && fields.every(path.isAbsolute) ? fields : [];
+      (paths.exitCode === 0 || (pinHead && paths.exitCode === 1)) &&
+      fields.length === 3 &&
+      fields.every(path.isAbsolute)
+        ? fields
+        : [];
     const indexResult = index === undefined ? yield* readPaths("--git-path", "index") : undefined;
     if (indexResult === null) return NON_REPOSITORY_STATUS_DETAILS;
     const indexPath =
@@ -4237,35 +4326,36 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         [...WORKSPACE_GIT_HARDENED_CONFIG_ARGS, "diff-index", "-M", "--numstat", "-z", ref, "--"],
         { allowNonZeroExit: true, maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES },
       );
+    const readWorkingTree = (ref: string) =>
+      readNumstat(ref).pipe(
+        Effect.filterOrElse(
+          (result) => result.exitCode === 0 || !isUnbornHeadStderr(result.stderr),
+          () => Effect.flatMap(readEmptyTreeHash(cwd), readNumstat),
+        ),
+        Effect.flatMap((result) => {
+          if (result.exitCode === 0) {
+            return Effect.succeed(parseReviewNumstatWithMeta(result.stdout).files);
+          }
+          return Effect.fail(
+            new GitCommandError({
+              ...gitCommandContext({
+                operation: "GitVcsDriver.statusDetails.numstat",
+                cwd,
+                args: ["diff-index", "-M", "--numstat", "-z", ref, "--"],
+              }),
+              detail: "git diff-index HEAD --numstat failed.",
+              exitCode: result.exitCode,
+              stdoutLength: result.stdout.length,
+              stderrLength: result.stderr.length,
+            }),
+          );
+        }),
+      );
     // diff-index does not read status output, so both spawn together; a non-repository discards it.
     const [statusResult, numstatResult, [hasPrimaryRemote, defaultBranch]] = yield* Effect.all(
       [
         readStatus,
-        readNumstat("HEAD").pipe(
-          Effect.filterOrElse(
-            (result) => result.exitCode === 0 || !isUnbornHeadStderr(result.stderr),
-            () => Effect.flatMap(readEmptyTreeHash(cwd), readNumstat),
-          ),
-          Effect.flatMap((result) => {
-            if (result.exitCode === 0) {
-              return Effect.succeed(parseReviewNumstatWithMeta(result.stdout).files);
-            }
-            return Effect.fail(
-              new GitCommandError({
-                ...gitCommandContext({
-                  operation: "GitVcsDriver.statusDetails.numstat",
-                  cwd,
-                  args: ["diff-index", "-M", "--numstat", "-z", "HEAD", "--"],
-                }),
-                detail: "git diff-index HEAD --numstat failed.",
-                exitCode: result.exitCode,
-                stdoutLength: result.stdout.length,
-                stderrLength: result.stderr.length,
-              }),
-            );
-          }),
-          Effect.result,
-        ),
+        readWorkingTree(pinnedHead ?? "HEAD").pipe(Effect.result),
         (statusCacheKey
           ? Cache.get(primaryRemoteExistsCache, statusCacheKey)
           : listRemoteNames(cwd).pipe(Effect.map((remoteNames) => remoteNames.length > 0))
@@ -4308,7 +4398,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       });
     }
 
-    const numstatEntries = yield* Effect.fromResult(numstatResult);
     const statusStdout = statusResult.stdout;
 
     let refName: string | null = null;
@@ -4395,36 +4484,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
     if (!upstreamRefExists && !isUnbornHead) upstreamRef = null;
 
-    const isDefaultBranch =
-      refName !== null &&
-      (refName === defaultBranch ||
-        (defaultBranch === null && (refName === "main" || refName === "master")));
-    const needsFallbackAhead = includeDivergence && !upstreamRef && refName !== null;
-    const needsAheadOfDefault = includeDivergence && refName !== null && !isDefaultBranch;
-    const [baseAheadCount, branchChanges] = yield* Effect.all(
-      [
-        refName !== null && (needsFallbackAhead || needsAheadOfDefault)
-          ? computeAheadCountAgainstBase(cwd, refName).pipe(Effect.orElseSucceed(() => 0))
-          : Effect.succeed(0),
-        options?.includeBranchChanges
-          ? readBranchChangeTotals(repositoryPaths?.worktreeRoot ?? cwd, refName, {
-              untrackedRoots,
-              headOid,
-              ...(index ? { indexPath: index } : {}),
-            }).pipe(Effect.orElseSucceed(() => undefined))
-          : Effect.undefined,
-      ],
-      { concurrency: "unbounded" },
-    );
-
-    if (needsFallbackAhead) {
-      aheadCount = baseAheadCount;
-      behindCount = 0;
-    }
-    if (needsAheadOfDefault) {
-      aheadOfDefaultCount = baseAheadCount;
-    }
-
+    // A checkout or commit between rev-parse and status invalidates the pinned diff.
+    const numstatEntries =
+      pinnedHead !== undefined && pinnedHead !== headOid
+        ? yield* readWorkingTree("HEAD")
+        : yield* Effect.fromResult(numstatResult);
     const fileStatMap = new Map<string, { insertions: number; deletions: number }>();
     for (const entry of numstatEntries) {
       const stat = fileStatMap.get(entry.path) ?? { insertions: 0, deletions: 0 };
@@ -4440,6 +4504,39 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       deletions += stat.deletions;
       return { path: filePath, insertions: stat.insertions, deletions: stat.deletions };
     });
+
+    const isDefaultBranch =
+      refName !== null &&
+      (refName === defaultBranch ||
+        (defaultBranch === null && (refName === "main" || refName === "master")));
+    const needsFallbackAhead = includeDivergence && !upstreamRef && refName !== null;
+    const needsAheadOfDefault = includeDivergence && refName !== null && !isDefaultBranch;
+    const [baseAheadCount, branchChanges] = yield* Effect.all(
+      [
+        refName !== null && (needsFallbackAhead || needsAheadOfDefault)
+          ? computeAheadCountAgainstBase(cwd, refName).pipe(Effect.orElseSucceed(() => 0))
+          : Effect.succeed(0),
+        options?.includeBranchChanges
+          ? readBranchChangeTotals(repositoryPaths?.worktreeRoot ?? cwd, refName, {
+              untrackedRoots,
+              headOid,
+              ...(cwd === repositoryPaths?.worktreeRoot && pinnedHead === headOid
+                ? { workingTreeTotals: { insertions, deletions } }
+                : {}),
+              ...(index ? { indexPath: index } : {}),
+            }).pipe(Effect.orElseSucceed(() => undefined))
+          : Effect.undefined,
+      ],
+      { concurrency: "unbounded" },
+    );
+
+    if (needsFallbackAhead) {
+      aheadCount = baseAheadCount;
+      behindCount = 0;
+    }
+    if (needsAheadOfDefault) {
+      aheadOfDefaultCount = baseAheadCount;
+    }
 
     for (const filePath of changedFilesWithoutNumstat) {
       if (fileStatMap.has(filePath)) continue;
@@ -6159,6 +6256,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     options?: {
       readonly untrackedRoots: ReadonlyArray<string>;
       readonly headOid: string | null;
+      readonly workingTreeTotals?: { readonly insertions: number; readonly deletions: number };
       readonly indexPath?: string;
     },
   ) {
@@ -6168,6 +6266,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       branch === null || (yield* branchExists(cwd, branch))
         ? resolved
         : { baseRef: null, mergeBase: "HEAD" };
+    // Untracked files need a temporary index. Otherwise the same base gives the same totals.
+    if (
+      options?.workingTreeTotals &&
+      options.untrackedRoots.length === 0 &&
+      (mergeBase === "HEAD" || mergeBase === options.headOid)
+    ) {
+      return { baseRef, ...options.workingTreeTotals };
+    }
     // A moved HEAD or merge base skips the backoff and diffs again.
     const diffKey = options?.headOid ? `${options.headOid}\0${mergeBase}` : null;
     const diffFailure = branchTotalsDiffFailures.get(cwd);
@@ -9023,6 +9129,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                 createdBranch = true;
               }),
             ),
+            Effect.andThen(progress?.onBranchCreated?.() ?? Effect.void),
             Effect.uninterruptible,
           );
         }
@@ -9718,6 +9825,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       cwd: input.cwd,
       worktreePath: target,
       force: input.force === true,
+      allowUntracked: input.allowUntracked === true,
       execute,
       run: (args, cwd) =>
         executeGitWithStableDiagnostics("GitVcsDriver.removeWorktree", cwd, args, {
@@ -10097,37 +10205,45 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           // Locked registrations can outlive their checkouts, and Git can list a separate metadata
           // directory as the main worktree. Probe the current directory before granting access.
           const physical = yield* fileSystem.realPath(worktree);
-          const result = yield* executeGit(
-            "GitVcsDriver.validateWorktreePath",
-            physical,
-            ["rev-parse", "--is-inside-git-dir", "--is-inside-work-tree", "--show-toplevel"],
-            { allowNonZeroExit: true, timeoutMs: 5_000 },
-          );
           const prefix = "false\ntrue\n";
+          const readPaths = (...args: string[]) =>
+            executeGit(
+              "GitVcsDriver.validateWorktreePath",
+              physical,
+              ["rev-parse", "--is-inside-git-dir", "--is-inside-work-tree", ...args],
+              { timeoutMs: 5_000 },
+            ).pipe(
+              Effect.map(({ stdout, stdoutTruncated }) =>
+                !stdoutTruncated && stdout.startsWith(prefix) && stdout.endsWith("\n")
+                  ? stdout.slice(prefix.length, -1)
+                  : null,
+              ),
+            );
+          const flags = ["--show-toplevel", "--git-common-dir", "--absolute-git-dir"];
+          const layout = yield* readPaths(...flags);
+          if (layout === null) return false;
+          const lines = layout.split("\n");
+          // Git separates paths with LF, which can also be part of a path. Separate reads must
+          // account for the entire response before we can trust the field boundaries.
+          const paths =
+            lines.length > flags.length
+              ? yield* Effect.forEach(flags, (flag) => readPaths(flag))
+              : lines;
+          const [root, commonDirOutput, gitDirPath] = paths;
           if (
-            result.exitCode !== 0 ||
-            result.stdoutTruncated ||
-            !result.stdout.startsWith(prefix)
+            !root ||
+            !commonDirOutput ||
+            !gitDirPath ||
+            !path.isAbsolute(root) ||
+            !path.isAbsolute(gitDirPath) ||
+            paths.join("\n") !== layout
           ) {
             return false;
           }
-          const root = result.stdout.slice(prefix.length).replace(/\n$/, "");
-          if (!path.isAbsolute(root)) return false;
           const physicalRoot = yield* fileSystem.realPath(root);
           if (path.relative(physicalRoot, physical) !== "") return false;
-          const candidateCommonDir = yield* readGitCommonDir(physical);
-          if (candidateCommonDir === null || path.relative(commonDir, candidateCommonDir) !== "") {
-            return false;
-          }
-
-          const gitDir = yield* executeGit(
-            "GitVcsDriver.validateWorktreePath.gitDir",
-            physical,
-            ["rev-parse", "--absolute-git-dir"],
-            { timeoutMs: 5_000 },
-          );
-          const gitDirPath = gitDir.stdout.replace(/\n$/, "");
-          if (gitDir.stdoutTruncated || !path.isAbsolute(gitDirPath)) return false;
+          const candidateCommonDir = yield* resolveGitCommonDirOutput(physical, commonDirOutput);
+          if (path.relative(commonDir, candidateCommonDir) !== "") return false;
           const adminDir = yield* fileSystem.realPath(gitDirPath);
           if (main) return path.relative(commonDir, adminDir) === "";
           // Git lists the main entry first. A linked entry must point back from its own admin dir.

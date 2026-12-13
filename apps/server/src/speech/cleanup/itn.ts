@@ -412,7 +412,11 @@ function numberInContext(
     }
     const prefix = intWords(words.slice(0, -1));
     if (prefix !== undefined) {
-      const sum = checked(prefix + value);
+      // "twenty first" is 21st, but "one third" is a fraction.
+      const rest = prefix % 100n;
+      const joins =
+        rest === 0n ? prefix > 0n && value < 100n : rest >= 20n && rest % 10n === 0n && value < 10n;
+      const sum = joins ? checked(prefix + value) : undefined;
       return sum === undefined ? undefined : `${sum}${suffix}`;
     }
   }
