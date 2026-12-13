@@ -289,6 +289,29 @@ describe("thread navigation helpers", () => {
   });
 });
 
+describe("bracket shortcuts on Japanese (JIS) keyboards", () => {
+  // Chromium on a JIS keyboard reports the "[" key as code BracketRight and "]" as Backslash.
+  const options = { platform: "MacIntel", context: { isDesktop: true } };
+
+  // With Shift held off macOS the same JIS keys report "{" and "}"; Brazilian ABNT2 uses these codes too.
+  it.each([
+    ["MacIntel", "[", "BracketRight", true, "thread.previous"],
+    ["MacIntel", "[", "BracketRight", false, "navigation.back"],
+    ["Win32", "{", "BracketRight", true, "thread.previous"],
+    ["Linux x86_64", "}", "Backslash", true, "thread.next"],
+  ] as const)(
+    "resolves %s Mod+%s at %s (Shift: %s) to %s",
+    (platform, key, code, shiftKey, command) => {
+      const mac = platform === "MacIntel";
+      const input = event({ key, code, metaKey: mac, ctrlKey: !mac, shiftKey });
+      assert.strictEqual(
+        resolveShortcutCommand(input, DEFAULT_RESOLVED_KEYBINDINGS, { ...options, platform }),
+        command,
+      );
+    },
+  );
+});
+
 describe("model picker navigation helpers", () => {
   it("keeps default model jumps off the web even while the picker is open", () => {
     const input = event({ key: "3", metaKey: true });

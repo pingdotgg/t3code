@@ -10,6 +10,8 @@ import { GITHUB_ALERT_MARKER } from "@t3tools/shared/markdownGithubAlerts";
 import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
 
 import { markdownHtmlComments, markdownTree } from "~/markdown/wordsHast";
+import { PREVIEW_BLOCK_TAGS } from "./pullRequestMarkdown.logic";
+import { markdownProseDirection, type TextDirection } from "~/textDirection";
 import {
   sourceControlClients,
   type ChangeRequestTerminology,
@@ -475,6 +477,22 @@ export function latestPullRequestReviewOutcomes(
   return [...latest.values()].filter((entry) => entry.outcome !== "dismissed");
 }
 
+export function resolvePullRequestViewerReview(input: {
+  readonly viewer: string | undefined;
+  readonly author: PullRequestActor | null;
+  readonly state: PullRequestState;
+  readonly isDraft: boolean;
+  readonly canApprove: boolean;
+  readonly outcomes: ReadonlyArray<PullRequestReviewOutcomeEntry>;
+}): "approve" | "approved" | null {
+  if (input.state !== "open" || input.isDraft || !input.canApprove) return null;
+  const viewer = input.viewer?.toLowerCase();
+  // Logins are case-insensitive on every host we support.
+  if (viewer === undefined || input.author?.login.toLowerCase() === viewer) return null;
+  const own = input.outcomes.find((entry) => entry.actor?.login.toLowerCase() === viewer);
+  return own?.outcome === "approved" && !own.stale ? "approved" : "approve";
+}
+
 export interface PullRequestTimelineEvent {
   readonly id: string;
   readonly at: string;
@@ -537,9 +555,14 @@ export function groupPullRequestTimelineConversations(
   return rows;
 }
 
+/** Drops surrounding blank lines but keeps leading spaces: four of them open an indented code block on the host. */
+export function trimCommentBody(body: string): string {
+  return body.replace(/^\s*\n/u, "").trimEnd();
+}
+
 /** Marker-only bodies are empty; otherwise retain text, including fenced HTML comments. */
 export function visibleBody(body: string): string | null {
-  return body.replace(/<!--[\s\S]*?-->/gu, "").trim().length === 0 ? null : body.trim();
+  return body.replace(/<!--[\s\S]*?-->/gu, "").trim().length === 0 ? null : trimCommentBody(body);
 }
 
 function commentTimelineEvent(comment: PullRequestComment): PullRequestTimelineEvent {
@@ -717,27 +740,56 @@ export type PullRequestLinkSubject =
       readonly createdAt: string;
       readonly reviewState: string | null;
       readonly excerpt: string | null;
+      /** Read from the body without its code, as the comment itself is laid out. */
+      readonly direction: TextDirection | undefined;
     }
   | { readonly kind: "commit"; readonly commit: PullRequestCommit };
 
 const LINK_EXCERPT_LENGTH = 280;
 
-/** The words of a markdown body, without markup, HTML or images, for a short preview. */
-function markdownExcerpt(body: string, githubEmoji: boolean): string | null {
+/** The words of a markdown body, without markup, HTML tags or images, for a short preview. */
+function markdownExcerpt(
+  body: string,
+  githubEmoji: boolean,
+): { readonly excerpt: string | null; readonly direction: TextDirection | undefined } {
   const words: string[] = [];
-  const visit = (node: Nodes, inCode = false) => {
-    if (node.type === "text") {
-      words.push(githubEmoji && !inCode ? expandGithubEmojiAliases(node.value) : node.value);
+  // The same words with inline code masked to non-letters of equal length, so the direction is
+  // read from the prose the excerpt shows and cut off where the excerpt is.
+  const prose: string[] = [];
+  // Raw HTML stays in the tree, so a `<br>`, `<img>` or block tag between words still parts them.
+  // A loop, not recursion: raw HTML can nest deeper than the call stack. A string is a separator.
+  const pending: Array<{ node: Nodes; inCode: boolean } | string> = [
+    { node: markdownTree(body), inCode: false },
+  ];
+  for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+    if (typeof next === "string") {
+      words.push(next);
+      prose.push(next);
+      continue;
     }
-    if (node.type === "element" && (node.tagName === "br" || node.tagName === "img"))
+    const { node, inCode } = next;
+    if (node.type === "text") {
+      if (inCode) {
+        words.push(node.value);
+        prose.push(node.value.replace(/\S/g, "·"));
+      } else {
+        const value = githubEmoji ? expandGithubEmojiAliases(node.value) : node.value;
+        words.push(value);
+        prose.push(value);
+      }
+    }
+    const block = node.type === "element" && PREVIEW_BLOCK_TAGS.has(node.tagName);
+    if (block || (node.type === "element" && node.tagName === "img")) {
       words.push(" ");
-    if (node.type === "element" && node.tagName === "pre") return;
+      prose.push(" ");
+    }
+    if (node.type === "element" && node.tagName === "pre") continue;
     // Footnote markers and the footnote list are not part of the comment's prose.
     if (
       node.type === "element" &&
       (node.properties.dataFootnotes !== undefined || node.properties.dataFootnoteRef !== undefined)
     )
-      return;
+      continue;
     if (node.type === "element" && node.tagName === "blockquote") {
       const paragraph = node.children.find((child) => child.type === "element");
       const first = paragraph?.tagName === "p" ? paragraph.children[0] : undefined;
@@ -749,17 +801,27 @@ function markdownExcerpt(body: string, githubEmoji: boolean): string | null {
       }
     }
     const code = inCode || (node.type === "element" && node.tagName === "code");
-    if ("children" in node) for (const child of node.children) visit(child, code);
-  };
-  visit(markdownTree(body, { skipHtml: true }));
+    if (block) pending.push(" ");
+    if ("children" in node) {
+      for (let index = node.children.length - 1; index >= 0; index--) {
+        pending.push({ node: node.children[index]!, inCode: code });
+      }
+    }
+  }
   const text = words.join("").replace(/\s+/gu, " ").trim();
-  if (text === "") return null;
-  if (text.length <= LINK_EXCERPT_LENGTH) return text;
+  const shown = prose.join("").replace(/\s+/gu, " ").trim();
+  if (text === "") return { excerpt: null, direction: undefined };
+  if (text.length <= LINK_EXCERPT_LENGTH) {
+    return { excerpt: text, direction: markdownProseDirection(shown) };
+  }
   let end = LINK_EXCERPT_LENGTH - 1;
   // Never end on a lone high surrogate.
   const last = text.charCodeAt(end - 1);
   if (last >= 0xd800 && last <= 0xdbff) end -= 1;
-  return `${text.slice(0, end).trimEnd()}…`;
+  return {
+    excerpt: `${text.slice(0, end).trimEnd()}…`,
+    direction: markdownProseDirection(shown.slice(0, end)),
+  };
 }
 
 /** The comment or commit a pull request link names, for its hover card; null for the PR itself. */
@@ -793,7 +855,7 @@ export function pullRequestLinkSubject(
     createdAt: found.createdAt,
     reviewState: comment?.reviewState ?? null,
     // The comment renders GitHub's emoji shortcodes, so its excerpt does too.
-    excerpt: markdownExcerpt(
+    ...markdownExcerpt(
       found.body,
       sourceControlClients.parseChangeRequestUrl(url)?.definition.kind === "github",
     ),

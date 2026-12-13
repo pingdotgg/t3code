@@ -152,6 +152,8 @@ export interface CreateWorktreeProgress {
    * For new-branch calls on Git supporting add --reason, cancellation before the claim removes what it made.
    */
   readonly onWorktreeClaimed?: (path: string) => Effect.Effect<void, never>;
+  /** Runs uninterruptibly once this call has made the new branch, before the checkout starts. */
+  readonly onBranchCreated?: () => Effect.Effect<void, never>;
   readonly onCheckoutProgress?: (input: {
     percent: number;
     completed: number;
@@ -586,7 +588,7 @@ export class GitVcsDriver extends Context.Service<
       input: GitWriteConfigValueInput,
     ) => Effect.Effect<void, GitCommandError>;
     readonly removeWorktree: (
-      input: VcsRemoveWorktreeInput,
+      input: VcsRemoveWorktreeInput & { readonly allowUntracked?: boolean },
     ) => Effect.Effect<void, GitCommandError>;
     readonly pruneWorktrees: (input: {
       readonly cwd: string;
@@ -2489,6 +2491,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           onSpawn,
         });
         yield* restoreAll;
+        yield* recreateWorkspace;
         // restore writes and removes in one pass in index order, so on a case-insensitive volume
         // removing `components/a` deletes the `Components/a` it just wrote. The index now matches
         // the checkpoint, so a second pass only writes back what is missing.
@@ -2572,7 +2575,6 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           }
         }
       }
-      yield* recreateWorkspace;
       const clean = execute({
         operation,
         cwd: input.cwd,
@@ -2741,33 +2743,34 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
 
     listAuthoredPaths: Effect.fn("GitVcsDriver.checkpoints.listAuthoredPaths")(function* (input) {
       const operation = "GitVcsDriver.checkpoints.listAuthoredPaths";
-      const { turnStart, to, capturedAt, startHead, endHead } =
-        input.range === undefined
-          ? yield* Effect.gen(function* () {
-              const turnStart = yield* resolveTurnStart(input);
-              const heads = yield* execute({
-                operation,
-                cwd: input.cwd,
-                args: [
-                  "log",
-                  "--no-walk=unsorted",
-                  "--format=%ct %P",
-                  `${turnStart}^{commit}`,
-                  `${input.toCheckpointRef}^{commit}`,
-                ],
-              });
-              const [fromLine = "", toLine = ""] = heads.stdout.trimEnd().split("\n");
-              const [capturedAt = "", startHead = ""] = fromLine.split(" ");
-              const [, endHead = ""] = toLine.split(" ");
-              return { turnStart, to: input.toCheckpointRef, capturedAt, startHead, endHead };
-            })
-          : {
-              turnStart: input.range.from,
-              to: input.range.to,
-              capturedAt: input.range.fromCapturedAt,
-              startHead: input.range.startHead,
-              endHead: input.range.endHead,
-            };
+      let range;
+      if (input.range === undefined) {
+        const turnStart = yield* resolveTurnStart(input);
+        const heads = yield* execute({
+          operation,
+          cwd: input.cwd,
+          args: [
+            "log",
+            "--no-walk=unsorted",
+            "--format=%ct %P",
+            `${turnStart}^{commit}`,
+            `${input.toCheckpointRef}^{commit}`,
+          ],
+        });
+        const [fromLine = "", toLine = ""] = heads.stdout.trimEnd().split("\n");
+        const [capturedAt = "", startHead = ""] = fromLine.split(" ");
+        const [, endHead = ""] = toLine.split(" ");
+        range = { turnStart, to: input.toCheckpointRef, capturedAt, startHead, endHead };
+      } else {
+        range = {
+          turnStart: input.range.from,
+          to: input.range.to,
+          capturedAt: input.range.fromCapturedAt,
+          startHead: input.range.startHead,
+          endHead: input.range.endHead,
+        };
+      }
+      const { turnStart, to, capturedAt, startHead, endHead } = range;
       if (startHead === "" || endHead === "" || startHead === endHead) {
         return null;
       }

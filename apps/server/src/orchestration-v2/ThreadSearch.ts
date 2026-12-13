@@ -5,6 +5,7 @@ import {
   OrchestrationV2AppThreadJson,
   OrchestrationV2ThreadOpens,
   ThreadLinkedPullRequest,
+  ThreadIssueLink,
   ThreadPullRequestLink,
   type OrchestrationSearchThreadsInput,
   type OrchestrationSearchThreadsResult,
@@ -455,24 +456,36 @@ export const messageHitsQuery = (
             )
           )
       )
-      AND NOT EXISTS (
-        -- The text read once, not once per check.
-        SELECT 1 FROM (SELECT ${unaccentedMessageSearchText(sql)} AS text) AS message,
-          json_each(${substrings}) AS substring
-        WHERE instr(lower(message.text), json_extract(substring.value, '$.token')) = 0
-          AND NOT (
-            (json_extract(substring.value, '$.accented') OR ${sql.literal(MESSAGE_HOLDS_ACCENTED_LATIN)})
-            AND message.text GLOB json_extract(substring.value, '$.accentInsensitive')
-          )
-      )
-      AND NOT EXISTS (
-        SELECT 1 FROM (SELECT ${unaccentedMessageSearchText(sql)} AS text) AS message,
-          json_each(${shortSpellings}) AS token
-        WHERE NOT EXISTS (
-          SELECT 1 FROM json_each(token.value) AS spelling
-          WHERE instr(message.text, spelling.value) > 0
-        )
-      )
+      -- SQLite normalizes each message once per filter, even when json_each has no rows.
+      ${
+        substrings === "[]"
+          ? sql``
+          : sql`
+            AND NOT EXISTS (
+              SELECT 1 FROM (SELECT ${unaccentedMessageSearchText(sql)} AS text) AS message,
+                json_each(${substrings}) AS substring
+              WHERE instr(lower(message.text), json_extract(substring.value, '$.token')) = 0
+                AND NOT (
+                  (json_extract(substring.value, '$.accented') OR ${sql.literal(MESSAGE_HOLDS_ACCENTED_LATIN)})
+                  AND message.text GLOB json_extract(substring.value, '$.accentInsensitive')
+                )
+            )
+          `
+      }
+      ${
+        shortSpellings === "[]"
+          ? sql``
+          : sql`
+            AND NOT EXISTS (
+              SELECT 1 FROM (SELECT ${unaccentedMessageSearchText(sql)} AS text) AS message,
+                json_each(${shortSpellings}) AS token
+              WHERE NOT EXISTS (
+                SELECT 1 FROM json_each(token.value) AS spelling
+                WHERE instr(message.text, spelling.value) > 0
+              )
+            )
+          `
+      }
     -- The index's own rowid, so FTS5 returns hits newest first and stops at
     -- the limit; ordering by the messages table's rowid sorts every hit.
     ORDER BY ${match === null ? sql`messages.rowid` : sql`orchestration_v2_message_search.rowid`} DESC
@@ -542,6 +555,7 @@ const OlderSettledTitleRow = Schema.Struct({
   pullRequests: Schema.NullOr(Schema.fromJsonString(Schema.Array(ThreadPullRequestLink))),
   linkedPullRequest: Schema.NullOr(Schema.fromJsonString(ThreadLinkedPullRequest)),
   branchPullRequest: Schema.NullOr(Schema.fromJsonString(ThreadLinkedPullRequest)),
+  issues: Schema.NullOr(Schema.fromJsonString(Schema.Array(ThreadIssueLink))),
   opens: Schema.NullOr(Schema.String),
   createdAt: IsoDateTime,
   createdBy: Schema.NullOr(Schema.String),
@@ -631,6 +645,7 @@ export const make = Effect.gen(function* () {
         json_extract(threads.payload_json, '$.pullRequests') AS "pullRequests",
         json_extract(threads.payload_json, '$.linkedPullRequest') AS "linkedPullRequest",
         json_extract(threads.payload_json, '$.branchPullRequest') AS "branchPullRequest",
+        json_extract(threads.payload_json, '$.issues') AS issues,
         json_extract(threads.payload_json, '$.opens') AS opens,
         json_extract(threads.payload_json, '$.createdAt') AS "createdAt",
         json_extract(threads.payload_json, '$.createdBy') AS "createdBy",
@@ -858,6 +873,7 @@ export const make = Effect.gen(function* () {
           branch: row.thread.branch,
           projectTitle: row.projectTitle,
           pullRequests: threadSearchPullRequests(row.thread),
+          ...(row.thread.issues ? { issues: row.thread.issues } : {}),
           // Like the clients: what the user last wrote, else when the thread began.
           activityAt: Date.parse(
             latest.latestUserMessageAt ?? DateTime.formatIso(row.thread.createdAt),
@@ -932,6 +948,7 @@ export const make = Effect.gen(function* () {
             linkedPullRequest: row.linkedPullRequest,
             branchPullRequest: row.branchPullRequest,
           }),
+          ...(row.issues ? { issues: row.issues } : {}),
           // Like the clients: what the user last wrote, else when the thread began.
           activityAt: Date.parse(latest.latestUserMessageAt ?? row.createdAt),
           opens,
