@@ -1,6 +1,7 @@
 import type { ClaudeSettings } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import {
@@ -37,11 +38,13 @@ function cacheCreation1h(usage: Record<string, unknown>): { cacheCreation1hToken
   return tokens > 0 ? { cacheCreation1hTokens: tokens } : {};
 }
 
+const isOutputTokenDetails = Schema.is(Schema.Struct({ thinking_tokens: Schema.Number }));
+
 function tokenTotals(usage: Record<string, unknown>) {
   const outputTokens = tokenCount(usage["output_tokens"]);
   const details = usage["output_tokens_details"];
   const thinking =
-    typeof details === "object" && details !== null && "thinking_tokens" in details
+    details !== undefined && isOutputTokenDetails(details)
       ? tokenCount(details.thinking_tokens)
       : 0;
   return {
