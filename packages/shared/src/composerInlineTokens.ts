@@ -227,10 +227,26 @@ export function composerMathRanges(
     if (!/^[^ \r\n]/.test(prefix) || match[prefix.length] !== "$") return match;
     return afterDollarOnLine(at) ? ` ${match.slice(1)}` : match;
   });
-  // Likewise a `$` opening `($x$)` or `*$review*` cannot close one opened by `$20` earlier on the line.
-  masked = masked.replace(FORMULA_OPEN_MARKERS_REGEX, (markers: string, at: number) =>
-    afterDollarOnLine(at) ? " ".repeat(markers.length) : markers,
+  // Likewise a `$` opening `($x$)` or `*$review*` cannot close one opened by `$20` earlier on the
+  // line. Only a skill or a `$` closed later on the line opens; `$a + *$是` still closes there.
+  const skillDollars = new Set(
+    [...text.matchAll(SKILL_MENTION_PATTERN)].map((match) => match.index + match[1]!.length),
   );
+  const nextAt = (pattern: RegExp, from: number) => {
+    pattern.lastIndex = from;
+    return pattern.exec(masked)?.index ?? masked.length;
+  };
+  let nextDollar = -1;
+  let nextLineEnd = -1;
+  masked = masked.replace(FORMULA_OPEN_MARKERS_REGEX, (markers: string, at: number) => {
+    const dollar = at + markers.length;
+    let after = dollar;
+    while (masked[after] === "$") after += 1;
+    if (nextDollar < after) nextDollar = nextAt(/\$/g, after);
+    if (nextLineEnd < after) nextLineEnd = nextAt(/[\r\n]/g, after);
+    const opens = skillDollars.has(dollar) || nextDollar < nextLineEnd;
+    return opens && afterDollarOnLine(at) ? " ".repeat(markers.length) : markers;
+  });
   return findMath(masked).map(({ start, end }) => ({
     start,
     end,

@@ -292,6 +292,7 @@ describe("collectComposerInlineTokens", () => {
       ["I paid $20（$x$）", "$x$"],
       ["Paid $20 ($a + *$) ok", "$a + *$"],
       ["看 $a + *$。", "$a + *$"],
+      ["$a + *$是", "$a + *$"],
     ] as const) {
       expect(composerMathRanges(text, markdownMathRanges).map(({ source }) => source)).toEqual([
         formula,
