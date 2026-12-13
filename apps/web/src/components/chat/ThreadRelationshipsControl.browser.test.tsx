@@ -319,3 +319,65 @@ it("lays a right-to-left title out right to left in the Lineage row tooltip", as
   expect(tooltipTitle.element().closest("button")).toBeNull();
   expect(tooltipTitle.element().getAttribute("dir")).toBe("rtl");
 });
+
+it("hides archived side chats from Side chats and Lineage while keeping active side chats", async () => {
+  setup();
+  const projection = makeThreadProjectionFixture();
+  const activeSideChatId = ThreadId.make("side-chat-active");
+  const archivedSideChatId = ThreadId.make("side-chat-archived");
+  state.projection = {
+    ...projection,
+    contextTransfers: [
+      {
+        sourceThreadId: projection.thread.id,
+        targetThreadId: activeSideChatId,
+        type: "fork",
+        status: "completed",
+      },
+      {
+        sourceThreadId: projection.thread.id,
+        targetThreadId: archivedSideChatId,
+        type: "fork",
+        status: "completed",
+      },
+    ],
+  };
+  state.relatedShells = [
+    {
+      ...projection.thread,
+      id: activeSideChatId,
+      title: "Active side chat",
+      archivedAt: null,
+      lineage: {
+        parentThreadId: projection.thread.id,
+        relationshipToParent: "fork",
+        rootThreadId: projection.thread.id,
+        sideChat: true,
+      },
+    },
+  ];
+  state.archivedThreads = [
+    {
+      ...projection.thread,
+      id: archivedSideChatId,
+      title: "Archived side chat",
+      archivedAt: projection.thread.updatedAt,
+      lineage: {
+        parentThreadId: projection.thread.id,
+        relationshipToParent: "fork",
+        rootThreadId: projection.thread.id,
+        sideChat: true,
+      },
+    },
+  ];
+  await using screen = await render(
+    <ThreadRelationshipsPanel
+      environmentId={environmentId}
+      threadId={projection.thread.id}
+      showLineage
+      showSideChats
+    />,
+  );
+  await expect.element(screen.getByText("Active side chat", { exact: true })).toBeVisible();
+  expect(screen.container.textContent).not.toContain("Archived side chat");
+});

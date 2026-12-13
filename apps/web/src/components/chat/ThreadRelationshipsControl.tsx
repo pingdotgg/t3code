@@ -647,6 +647,13 @@ export function ThreadRelationshipsPanel(props: {
     hidingAnywhere &&
     graph.nodes.get(row.threadId)?.missing === true &&
     (row.edge.kind !== "subagent" || isParentThreadRelationship(row.edge, props.threadId));
+  // Archived side chats cannot open in SideThreadPane (which treats archivedAt as missing),
+  // so exclude them even when archivedShells loads them alongside archived parents or forks.
+  const isArchivedSideChat = (row: { threadId: ThreadId; edge: ThreadRelationshipEdge }) => {
+    if (isParentThreadRelationship(row.edge, props.threadId)) return false;
+    const nodeThread = graph.nodes.get(row.threadId)?.thread;
+    return nodeThread?.lineage.sideChat === true && nodeThread.archivedAt != null;
+  };
   const currentProject = projects.find((project) => project.id === currentThread?.projectId);
   const latestMergeBackRun = projection === null ? null : resolveLatestMergeBackRun(projection);
   const mergeTargetThreadId = resolveMergeBackTargetThreadId(projection);
@@ -657,7 +664,12 @@ export function ThreadRelationshipsPanel(props: {
     mergeTargetThreadId,
   })
     // The graph rebuilds missing parents from lineage, so filter the rows it returns.
-    .filter((row) => !isHiddenRelation(row.threadId) && !isHiddenUnloadedRelation(row))
+    .filter(
+      (row) =>
+        !isHiddenRelation(row.threadId) &&
+        !isHiddenUnloadedRelation(row) &&
+        !isArchivedSideChat(row),
+    )
     .map((row) => {
       const agent =
         row.edge.kind === "subagent" && !isParentThreadRelationship(row.edge, props.threadId)
