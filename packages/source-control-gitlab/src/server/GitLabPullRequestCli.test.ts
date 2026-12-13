@@ -708,6 +708,7 @@ layer("GitLabPullRequestCli.layer", (it) => {
 
   it.effect.each([
     { mergeMethod: "merge", sent: true },
+    { mergeMethod: "rebase_merge", sent: true },
     { mergeMethod: "ff", sent: false },
   ] as const)(
     "writes an edited merge commit only where the project makes one ($mergeMethod)",

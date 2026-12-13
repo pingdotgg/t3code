@@ -1071,7 +1071,7 @@ export function PullRequestDetailPanel({
   // Captured at opening, so a refresh after a failed merge cannot close the editor and lose the text.
   const [mergeMessageEdit, setMergeMessageEdit] = useState<{
     readonly pullRequestKey: string;
-    readonly action: MergeMessageAction;
+    readonly actions: ReadonlyArray<MergeMessageAction>;
     readonly method: PullRequestMessageMergeMethod;
   } | null>(null);
   const performWithMessage = async (
@@ -1701,20 +1701,26 @@ export function PullRequestDetailPanel({
     selectedMergeMethod === "merge" || selectedMergeMethod === "squash"
       ? selectedMergeMethod
       : null;
-  const mergeMessageAction: MergeMessageAction | null =
+  const canMergeWithMessage = primaryAction === "merge" || showsMergeNow;
+  const canAutoMergeWithMessage =
+    !autoMergeArmed && (primaryAction === "enable-auto-merge" || showsAutoMerge);
+  // The primary action leads, so the dialog's default matches the header button.
+  const mergeMessageActions: ReadonlyArray<MergeMessageAction> =
     detail?.capabilities.mergeMessage !== true ||
     queue ||
     messageMergeMethod === null ||
     mergeBlockedReason !== null ||
     !canWriteSourceControl
-      ? null
-      : primaryAction === "merge"
-        ? "merge"
-        : primaryAction === "enable-auto-merge"
-          ? "enable-auto-merge"
-          : showsMergeNow
-            ? "merge"
-            : null;
+      ? []
+      : primaryAction === "enable-auto-merge"
+        ? [
+            ...(canAutoMergeWithMessage ? (["enable-auto-merge"] as const) : []),
+            ...(canMergeWithMessage ? (["merge"] as const) : []),
+          ]
+        : [
+            ...(canMergeWithMessage ? (["merge"] as const) : []),
+            ...(canAutoMergeWithMessage ? (["enable-auto-merge"] as const) : []),
+          ];
   const statePresentation = detail
     ? resolvePullRequestState({ state: detail.state, isDraft: detail.isDraft }, resolve)
     : null;
@@ -1987,12 +1993,12 @@ export function PullRequestDetailPanel({
                 pendingAction={pendingAction}
                 perform={perform}
                 onEditMergeMessage={
-                  mergeMessageAction === null || messageMergeMethod === null
+                  mergeMessageActions.length === 0 || messageMergeMethod === null
                     ? null
                     : () =>
                         setMergeMessageEdit({
                           pullRequestKey,
-                          action: mergeMessageAction,
+                          actions: mergeMessageActions,
                           method: messageMergeMethod,
                         })
                 }
@@ -2005,21 +2011,18 @@ export function PullRequestDetailPanel({
                   environmentId={environmentId}
                   reference={reference}
                   mergeMethod={mergeMessageEdit.method}
-                  action={mergeMessageEdit.action}
-                  submitLabel={resolve(
-                    mergeMessageEdit.action === "merge"
-                      ? PULL_REQUEST_MERGE_METHOD_LABELS[mergeMessageEdit.method]
-                      : AUTO_MERGE_LABELS[mergeMessageEdit.method],
-                  )}
+                  actions={mergeMessageEdit.actions.map((action) => ({
+                    action,
+                    label: resolve(
+                      action === "merge"
+                        ? PULL_REQUEST_MERGE_METHOD_LABELS[mergeMessageEdit.method]
+                        : AUTO_MERGE_LABELS[mergeMessageEdit.method],
+                    ),
+                  }))}
                   shownHeadSha={shownHeadSha}
                   onClose={() => setMergeMessageEdit(null)}
-                  onSubmit={(message, headSha) =>
-                    performWithMessage(
-                      mergeMessageEdit.action,
-                      mergeMessageEdit.method,
-                      message,
-                      headSha,
-                    )
+                  onSubmit={(action, message, headSha) =>
+                    performWithMessage(action, mergeMessageEdit.method, message, headSha)
                   }
                 />
               ) : null}

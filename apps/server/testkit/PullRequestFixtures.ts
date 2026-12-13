@@ -147,6 +147,7 @@ export function pullRequestServiceTestLayer(
     filesViewed: unused("PullRequestService.filesViewed"),
     setFilesViewed: unused("PullRequestService.setFilesViewed"),
     changeBreakdown: unused("PullRequestService.changeBreakdown"),
+    mergeMessage: unused("PullRequestService.mergeMessage"),
     runAction: unused("PullRequestService.runAction"),
     checkLogs: unused("PullRequestService.checkLogs"),
     rerunChecks: unused("PullRequestService.rerunChecks"),

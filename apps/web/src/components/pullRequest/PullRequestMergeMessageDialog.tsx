@@ -34,8 +34,7 @@ export function PullRequestMergeMessageDialog({
   environmentId,
   reference,
   mergeMethod,
-  action,
-  submitLabel,
+  actions,
   shownHeadSha,
   onClose,
   onSubmit,
@@ -43,11 +42,15 @@ export function PullRequestMergeMessageDialog({
   environmentId: EnvironmentId;
   reference: PullRequestRef;
   mergeMethod: PullRequestMessageMergeMethod;
-  action: MergeMessageAction;
-  submitLabel: string;
+  /** The first is the default; a PR that can merge now may also wait for its checks instead. */
+  actions: ReadonlyArray<{ readonly action: MergeMessageAction; readonly label: string }>;
   shownHeadSha: string | undefined;
   onClose: () => void;
-  onSubmit: (message: PullRequestCommitMessage, headSha: string) => Promise<boolean>;
+  onSubmit: (
+    action: MergeMessageAction,
+    message: PullRequestCommitMessage,
+    headSha: string,
+  ) => Promise<boolean>;
 }) {
   const gt = useGT();
   const id = useId();
@@ -59,22 +62,32 @@ export function PullRequestMergeMessageDialog({
     useMessages(),
   );
   const [draft, setDraft] = useState<Draft | null>(null);
-  const [sending, setSending] = useState(false);
+  const [sending, setSending] = useState<MergeMessageAction | null>(null);
   const [openedAt] = useState(Date.now);
-  const refreshOnOpen = useEffectEvent(() => query.refresh());
+  const refreshOnOpen = useEffectEvent(() => {
+    if (!query.isPending && query.dataUpdatedAt < openedAt) query.refresh();
+  });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- each opening asks the host again, even while another editor holds an older answer
   useEffect(() => refreshOnOpen(), []);
   if (draft === null && query.data !== null && !query.isPending && query.dataUpdatedAt >= openedAt)
     setDraft(query.data);
   const title = draft?.title.trim() ?? "";
   const newerHead = draft !== null && shownHeadSha !== undefined && draft.headSha !== shownHeadSha;
-  const canSubmit = draft !== null && title !== "" && !newerHead && !sending;
+  const canSubmit = draft !== null && title !== "" && !newerHead && sending === null;
+  const send = (action: MergeMessageAction) => {
+    if (!canSubmit) return;
+    setSending(action);
+    void onSubmit(action, { title, body: draft.body }, draft.headSha).then((sent) => {
+      setSending(null);
+      if (sent) onClose();
+    });
+  };
 
   return (
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open && !sending) onClose();
+        if (!open && sending === null) onClose();
       }}
     >
       <DialogPopup className="sm:max-w-xl">
@@ -82,12 +95,8 @@ export function PullRequestMergeMessageDialog({
           className="flex min-h-0 flex-col"
           onSubmit={(event) => {
             event.preventDefault();
-            if (!canSubmit) return;
-            setSending(true);
-            void onSubmit({ title, body: draft.body }, draft.headSha).then((sent) => {
-              setSending(false);
-              if (sent) onClose();
-            });
+            const first = actions[0];
+            if (first) send(first.action);
           }}
         >
           <DialogHeader>
@@ -95,7 +104,7 @@ export function PullRequestMergeMessageDialog({
               <T>Commit message</T>
             </DialogTitle>
             <DialogDescription>
-              {action === "enable-auto-merge" ? (
+              {actions.every(({ action }) => action === "enable-auto-merge") ? (
                 <T>Auto-merge writes this message when the checks pass.</T>
               ) : (
                 <T>The merge writes this message in place of the host's default.</T>
@@ -132,7 +141,7 @@ export function PullRequestMergeMessageDialog({
                     value={draft.title}
                     maxLength={1024}
                     aria-invalid={title === "" || undefined}
-                    disabled={sending}
+                    disabled={sending !== null}
                     onChange={(event) =>
                       setDraft({ ...draft, title: event.target.value.replace(/[\r\n]+/g, " ") })
                     }
@@ -147,7 +156,7 @@ export function PullRequestMergeMessageDialog({
                     value={draft.body}
                     rows={8}
                     maxLength={65_536}
-                    disabled={sending}
+                    disabled={sending !== null}
                     placeholder={gt`Optional`}
                     onChange={(event) => setDraft({ ...draft, body: event.target.value })}
                   />
@@ -156,16 +165,24 @@ export function PullRequestMergeMessageDialog({
             )}
           </DialogPanel>
           <DialogFooter>
-            <Button type="button" variant="ghost" disabled={sending} onClick={onClose}>
+            <Button type="button" variant="ghost" disabled={sending !== null} onClick={onClose}>
               <T>Cancel</T>
             </Button>
-            <Button type="submit" disabled={!canSubmit}>
-              {sending
-                ? action === "enable-auto-merge"
-                  ? gt`Enabling...`
-                  : gt`Merging...`
-                : submitLabel}
-            </Button>
+            {actions.map(({ action, label }, index) => (
+              <Button
+                key={action}
+                type={index === 0 ? "submit" : "button"}
+                variant={index === 0 ? "default" : "outline"}
+                disabled={!canSubmit}
+                {...(index === 0 ? {} : { onClick: () => send(action) })}
+              >
+                {sending === action
+                  ? action === "enable-auto-merge"
+                    ? gt`Enabling...`
+                    : gt`Merging...`
+                  : label}
+              </Button>
+            ))}
           </DialogFooter>
         </form>
       </DialogPopup>
