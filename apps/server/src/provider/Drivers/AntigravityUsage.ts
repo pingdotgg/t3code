@@ -78,7 +78,7 @@ const make = Effect.gen(function* () {
     Effect.gen(function* () {
       const saved = yield* store.read.pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
-        Effect.map((snapshot) => snapshot.entries),
+        Effect.map((snapshot) => (snapshot.valid ? snapshot.entries : null)),
         Effect.catchCause(() => Effect.succeed(null)),
       );
       const entries =

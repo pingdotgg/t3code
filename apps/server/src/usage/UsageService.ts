@@ -868,6 +868,7 @@ export const make = Effect.gen(function* () {
         );
       const saved = yield* scanStore.read.pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.map((snapshot) => (snapshot.valid ? snapshot : null)),
         Effect.catchCause(() => Effect.succeed(null)),
       );
       let document: unknown = saved?.document ?? null;
