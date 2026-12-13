@@ -21,7 +21,7 @@ async function fixture(commands: ReadonlyArray<string>) {
   const script = NodePath.join(root, "agent.cjs");
   await NodeFSP.writeFile(
     script,
-    `require("node:fs").writeFileSync(process.env.TRIAGE_TEST_RECORD, JSON.stringify({ command: process.argv[2], args: process.argv.slice(3), cwd: process.cwd() }));`,
+    `require("node:fs").writeFileSync(process.env.TRIAGE_TEST_RECORD, JSON.stringify({ command: process.argv[2], args: process.argv.slice(3), cwd: process.cwd(), ...(process.env.TRIAGE_TEST_PROFILE && { stateDir: require("node:path").resolve(process.env.CODEX_HOME) }) }));`,
   );
   for (const command of commands) {
     const windows = HostProcess.Platform.defaultValue() === "win32";
@@ -38,16 +38,18 @@ async function fixture(commands: ReadonlyArray<string>) {
   return {
     root,
     record,
-    run: (args: ReadonlyArray<string>) =>
+    run: (args: ReadonlyArray<string>, env?: NodeJS.ProcessEnv) =>
       new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
         const child = NodeChildProcess.spawn(
           process.execPath,
           [cliPath, "triage", "--base-dir", NodePath.join(root, "home with spaces"), ...args],
           {
+            cwd: root,
             env: {
               ...process.env,
               PATH: bin,
               TRIAGE_TEST_RECORD: record,
+              ...env,
             },
             stdio: ["ignore", "pipe", "pipe"],
           },
@@ -93,6 +95,22 @@ it.live.each([
         await NodeFSP.readFile(NodePath.join(launch.cwd, "triage-playbook.md"), "utf8"),
       ).toContain("context.md");
     }),
+);
+
+it.live("keeps a relative CODEX_HOME anchored to the caller", () =>
+  Effect.promise(async () => {
+    await using setup = await fixture(["codex"]);
+    const relativeHome = "local profile";
+    await NodeFSP.mkdir(NodePath.join(setup.root, relativeHome));
+    const result = await setup.run(["--agent", "codex"], {
+      CODEX_HOME: relativeHome,
+      TRIAGE_TEST_PROFILE: "1",
+    });
+    expect(result.code, result.stdout + result.stderr).toBe(0);
+    const { stateDir, cwd } = JSON.parse(await NodeFSP.readFile(setup.record, "utf8"));
+    expect(cwd).not.toBe(setup.root);
+    expect(stateDir).toBe(NodePath.join(setup.root, relativeHome));
+  }),
 );
 
 it.each([
