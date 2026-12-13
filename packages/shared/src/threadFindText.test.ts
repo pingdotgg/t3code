@@ -58,6 +58,12 @@ it("tells apart same-named files cited in a footnote's continuation paragraph", 
   ]);
 });
 
+it("searches raw-text HTML tags in prose as the chat shows them", () => {
+  expect(
+    assistantSegments("Use a <script> tag at the end of body, and put CSS in a <style> block."),
+  ).toEqual(["Use a <script> tag at the end of body, and put CSS in a <style> block."]);
+});
+
 it("searches displayed prose and file-chip labels without hidden paths", () => {
   expect(
     assistantSegments("[important description](/tmp/actual.ts). `/tmp/inline-example.ts:42`"),

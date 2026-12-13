@@ -120,8 +120,18 @@ function scanRawHtmlAnchors(rawType: "raw" | "html") {
   };
 }
 
+// GFM's tagfilter, which the web renderer applies: these tags show as text instead of hiding what follows.
+const GFM_DISALLOWED_TAG =
+  /<(?=\/?(?:title|textarea|style|xmp|iframe|noembed|noframes|script|plaintext)(?:[\t\n\f\r />]|$))/gi;
+
 function rehypePreserveBareAnchorPlaceholders() {
   return (tree: MarkdownImageHastNode) => {
+    const escape = (node: MarkdownImageHastNode) => {
+      if (node.type === "raw" && node.value)
+        node.value = node.value.replace(GFM_DISALLOWED_TAG, "&lt;");
+      node.children?.forEach(escape);
+    };
+    escape(tree);
     for (const anchor of scanRawHtmlAnchors("raw")(tree).bare) anchor.type = "text";
   };
 }
