@@ -14,7 +14,7 @@ import * as Path from "effect/Path";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import { HttpClient, HttpClientResponse, UrlParams } from "effect/http";
 import * as ServerConfig from "../config.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -47,6 +47,7 @@ it.live.each(
       yield* fs.writeFileString(path.join(sharedHome, "config.toml"), "# shared config\n");
       const data = new Map<string, Uint8Array>();
       let renewals = 0;
+      let failCatalog = false;
       const secrets = ServerSecretStore.ServerSecretStore.of({
         get: (key) => Effect.sync(() => Option.fromUndefinedOr(data.get(key))),
         set: (key, value) =>
@@ -199,6 +200,17 @@ it.live.each(
               "renewed-refresh",
             );
             assert.equal((yield* runtime.resolve).revision, effective.revision);
+            failCatalog = true;
+            const fallback = yield* runtime.resolve;
+            failCatalog = false;
+            assert.equal(fallback.revision, effective.revision);
+            assert.notInclude(fallback.config.launchArgs, "model_catalog_json");
+            assert.include(
+              codexAppServerArgs(fallback.config.launchArgs).find((arg) =>
+                arg.startsWith("model_providers.openai_token_sharing="),
+              )!,
+              'model_catalog_url="https://api.openai.com/v1/models"',
+            );
             const replaced = yield* encodeJson({ ...saved, subject: "replacement-user" });
             yield* store.set(new TextEncoder().encode(replaced));
             const refused = yield* runHelper;
@@ -210,7 +222,31 @@ it.live.each(
           assert.include(args, "features.multi_agent=false");
           assert.include(args, "features.multi_agent_v2=false");
           assert.include(args, "agents.enabled=false");
-          assert.notInclude(effective.config.launchArgs, "model_catalog_json");
+          const catalogArg = args.find((arg) => arg.startsWith("model_catalog_json="));
+          assert.isDefined(catalogArg);
+          const catalogPath = JSON.parse(catalogArg!.slice("model_catalog_json=".length)) as string;
+          assert.isTrue(path.isAbsolute(catalogPath));
+          assert.include(catalogPath, path.join("providers", "codex", instanceId));
+          assert.isFalse(catalogPath.startsWith(sharedHome));
+          assert.deepEqual(JSON.parse(yield* fs.readFileString(catalogPath)), {
+            catalog_version: 2,
+            models: [
+              {
+                slug: "gpt-6.3-astra",
+                input_modalities: ["text", "image"],
+                visibility: "list",
+                context_window: 272000,
+                experimental_custom: { nested: true },
+              },
+              {
+                slug: "gpt-6.2-sol",
+                input_modalities: ["text", "image"],
+              },
+              {
+                slug: "legacy-model",
+              },
+            ],
+          });
           assert.notInclude(effective.config.launchArgs, "x-openai-chatpass-test");
           assert.include(provider, "supports_websockets=false");
           assert.include(provider, "requires_openai_auth=false");
@@ -248,8 +284,50 @@ it.live.each(
                   "https://auth.openai.com/.well-known/openid-configuration",
                   "https://auth.openai.com/revoke",
                   "https://auth.openai.com/api/accounts/oauth/token",
+                  "https://api.openai.com/v1/models",
                 ].includes(request.url),
               );
+              if (request.url === "https://api.openai.com/v1/models") {
+                assert.deepEqual(
+                  UrlParams.getFirst(request.urlParams, "client_version"),
+                  Option.some("0.156.1"),
+                );
+                assert.isTrue(
+                  request.headers.authorization === "Bearer dummy-owned-access" ||
+                    request.headers.authorization === "Bearer renewed-access",
+                );
+                if (failCatalog) {
+                  return HttpClientResponse.fromWeb(
+                    request,
+                    new Response('{"error":"unavailable"}', {
+                      status: 503,
+                      headers: { "content-type": "application/json" },
+                    }),
+                  );
+                }
+                return HttpClientResponse.fromWeb(
+                  request,
+                  Response.json({
+                    catalog_version: 2,
+                    models: [
+                      {
+                        slug: "gpt-6.3-astra",
+                        input_modalities: ["text", "image", "audio"],
+                        visibility: "list",
+                        context_window: 272000,
+                        experimental_custom: { nested: true },
+                      },
+                      {
+                        slug: "gpt-6.2-sol",
+                        input_modalities: ["text", "image"],
+                      },
+                      {
+                        slug: "legacy-model",
+                      },
+                    ],
+                  }),
+                );
+              }
               if (request.url.endsWith("/token")) {
                 renewals++;
                 return HttpClientResponse.fromWeb(

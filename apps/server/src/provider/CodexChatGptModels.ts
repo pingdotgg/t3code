@@ -1,8 +1,20 @@
 import type { ServerProviderModel } from "@t3tools/contracts";
+import { parseSemver } from "@t3tools/shared/semver";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import { mapCodexModelCapabilities } from "./CodexProvider.ts";
+
+const CHATGPT_MODELS_URL = "https://api.openai.com/v1/models";
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const wholeClientVersion = (version: string | undefined): string | undefined => {
+  if (!version) return undefined;
+  const parsed = parseSemver(version);
+  return parsed ? `${parsed.major}.${parsed.minor}.${parsed.patch}` : undefined;
+};
 
 export class ChatGptCatalogError extends Schema.TaggedError<ChatGptCatalogError>()(
   "ChatGptCatalogError",
@@ -30,22 +42,59 @@ const Catalog = Schema.Struct({
   ),
 });
 
+export const fetchChatGptCatalog = Effect.fn("fetchChatGptCatalog")(function* (
+  accessToken: string,
+  options?: { readonly clientVersion?: string | undefined },
+) {
+  const http = yield* HttpClient.HttpClient;
+  const clientVersion = wholeClientVersion(options?.clientVersion);
+  const response = yield* http.execute(
+    HttpClientRequest.get(
+      CHATGPT_MODELS_URL,
+      clientVersion ? { urlParams: { client_version: clientVersion } } : undefined,
+    ).pipe(HttpClientRequest.bearerToken(accessToken)),
+  );
+  if (response.status !== 200) return yield* new ChatGptCatalogError({ status: response.status });
+  return yield* response.json;
+}, Effect.timeout("15 seconds"));
+
+/**
+ * Removes `"audio"` from every model's `input_modalities` while preserving all
+ * other fields verbatim so Codex can load the result as `model_catalog_json`.
+ * Returns `null` if the payload is not a non-empty catalog (Codex rejects empty catalogs).
+ */
+export function stripAudioFromModelCatalog(raw: unknown): Record<string, unknown> | null {
+  if (!isRecord(raw) || !Array.isArray(raw.models) || raw.models.length === 0) {
+    return null;
+  }
+  return {
+    ...raw,
+    models: raw.models.map((entry) => {
+      if (!isRecord(entry) || !Array.isArray(entry.input_modalities)) {
+        return entry;
+      }
+      return {
+        ...entry,
+        input_modalities: entry.input_modalities.filter((modality) => modality !== "audio"),
+      };
+    }),
+  };
+}
+
 export const chatGptModels = Effect.fn("chatGptModels")(function* (
   accessToken: string,
   nativeModels: ReadonlyArray<ServerProviderModel>,
 ) {
-  const http = yield* HttpClient.HttpClient;
-  const response = yield* http.execute(
-    HttpClientRequest.get("https://api.openai.com/v1/models").pipe(
-      HttpClientRequest.bearerToken(accessToken),
-    ),
+  const catalog = yield* fetchChatGptCatalog(accessToken).pipe(
+    Effect.flatMap(Schema.decodeUnknownEffect(Catalog)),
   );
-  if (response.status !== 200) return yield* new ChatGptCatalogError({ status: response.status });
-  const catalog = yield* response.json.pipe(Effect.flatMap(Schema.decodeUnknownEffect(Catalog)));
   return catalog.models
     .filter((model) => model.visibility === "list")
     .map((model): ServerProviderModel => {
       const native = nativeModels.find((candidate) => candidate.slug === model.slug);
+      const nativeWithoutAudio = native
+        ? (({ supportsAudioInput: _supportsAudioInput, ...rest }) => rest)(native)
+        : undefined;
       // A pinned Codex CLI can predate a model the account already has; the catalog still lists its efforts.
       const catalogCapabilities =
         model.default_reasoning_level && model.supported_reasoning_levels
@@ -64,11 +113,11 @@ export const chatGptModels = Effect.fn("chatGptModels")(function* (
             })
           : null;
       return {
-        ...native,
-        capabilities: native?.capabilities ?? catalogCapabilities,
+        ...nativeWithoutAudio,
+        capabilities: nativeWithoutAudio?.capabilities ?? catalogCapabilities,
         slug: model.slug,
         name: model.display_name,
         isCustom: false,
       };
     });
-}, Effect.timeout("15 seconds"));
+});

@@ -285,13 +285,14 @@ it.layer(layerTest)("CodexDriver", (it) => {
         }
         const restored = yield* Fiber.join(refresh);
         if (replacementTiming === "during-probe") {
-          expect(catalogTokens).toEqual([]);
+          // runtime.resolve fetched the launch profile's catalog before the probe; the replacement token is never sent.
+          expect(catalogTokens).toEqual(["Bearer dummy-owned-access"]);
           expect(restored.models).toEqual([]);
           expect(restored.auth.email).toBe("replacement@example.test");
           expect(restored.auth.profileId).toBe("oaiapp_replacement");
           return;
         }
-        expect(catalogTokens).toEqual(["Bearer dummy-owned-access"]);
+        expect(catalogTokens).toEqual(["Bearer dummy-owned-access", "Bearer dummy-owned-access"]);
         expect(restored.auth.email).toBe("account@example.test");
         expect(restored.runtimePaths?.homePath).toBe(sharedHome);
         expect(restored.runtimePaths?.shadowHomePath).toContain(
