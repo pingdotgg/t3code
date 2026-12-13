@@ -1,4 +1,4 @@
-// @effect-diagnostics globalFetch:off globalTimers:off - This browser and WebView transport runs without an Effect runtime.
+// oxlint-disable effecttsgo/global-fetch, effecttsgo/global-timers -- This browser and WebView transport runs without an Effect runtime.
 import { DeviceDisplayViewport } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
