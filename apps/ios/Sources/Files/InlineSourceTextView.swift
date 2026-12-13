@@ -403,11 +403,15 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSLayoutManagerD
 
     private func showAnchor(at offset: Int, distance: CGFloat) {
         guard let anchor = position(from: beginningOfDocument, offset: offset) else { return }
-        // After a jump or fold, a wrapped line can move between drawing and the first tap.
-        // Large, unnumbered files only need the destination laid out.
+        // Measure through the page below a link. Stopping at the target lets
+        // TextKit revise its position between drawing the line and a tap.
         if layoutManager.allowsNonContiguousLayout {
-            if hasLineNumbers { layoutManager.allowsNonContiguousLayout = false }
-            else if offset < textStorage.length {
+            if hasLineNumbers {
+                let page = Int(ceil(bounds.height / numberFont.lineHeight))
+                let after = firstLine(after: offset) + page
+                let end = after < lineStarts.count ? lineStarts[after] : textStorage.length
+                layoutManager.ensureLayout(forCharacterRange: NSRange(location: 0, length: end))
+            } else if offset < textStorage.length {
                 layoutManager.ensureLayout(forCharacterRange: NSRange(location: offset, length: 1))
             }
         }
@@ -576,6 +580,11 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSLayoutManagerD
     // The coding keys can shorten the editor after UIKit scrolls to the caret.
     private func keepPosition() {
         let resized = lastSize != bounds.size
+        // After rewrapping, even a previously measured line can move during hit testing.
+        if lastSize.width > 0, lastSize.width != bounds.width, hasLineNumbers,
+           followedSelection != nil || followsMatch || reading != nil {
+            layoutManager.allowsNonContiguousLayout = false
+        }
         lastSize = bounds.size
         if reading?.selection != selectedRange { reading = nil }
         if followedSelection?.range != selectedRange { followedSelection = nil }
