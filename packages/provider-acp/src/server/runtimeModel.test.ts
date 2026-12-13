@@ -1482,7 +1482,7 @@ describe("extractMcpToolCallIdentity", () => {
       input: { threadId: "thread-1" },
     });
 
-    // Grok's use_tool update, as Grok CLI 1.0.92 sends it.
+    // Agents may nest the proxied call under `tool_input`.
     expect(
       extractMcpToolCallIdentity(
         toolCallFromUpdate({
