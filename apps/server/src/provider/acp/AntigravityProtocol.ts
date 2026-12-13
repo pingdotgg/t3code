@@ -209,6 +209,8 @@ function rawAskQuestionChoiceEntries(property: unknown):
     }>
   | undefined {
   if (!Predicate.isObject(property)) return undefined;
+  // Selection limits stay with the shared parser, which enforces them.
+  if (property.minItems !== undefined || property.maxItems !== undefined) return undefined;
   const entries =
     property.type === "string"
       ? property.oneOf
@@ -308,28 +310,34 @@ export const extractAntigravityElicitationForm: NonNullable<
   const ordered = visible.every((question) => ASK_QUESTION_ID.test(question.id))
     ? visible.toSorted((left, right) => Number(left.id.slice(1)) - Number(right.id.slice(1)))
     : visible;
+  // Options are answered by label only when every question's choices can be: a form that mixes
+  // label-keyed and value-keyed options would misroute the value-keyed answers.
+  const builtOptions = isAskQuestion
+    ? ordered.map((question) => {
+        const entries = rawAskQuestionChoiceEntries(properties[question.id]);
+        return entries === undefined ? undefined : buildAskQuestionOptions(entries);
+      })
+    : [];
   const labelToConstByQuestion = new Map<string, ReadonlyMap<string, string>>();
+  const answerByLabel = isAskQuestion && builtOptions.every((built) => built !== undefined);
   const questions = ordered.map((parsed, index) => {
     let question = multiSelectValues.has(parsed.id)
       ? { ...parsed, allowCustomAnswer: true }
       : parsed;
     const field = properties[question.id];
-    if (isAskQuestion) {
-      const rawEntries = rawAskQuestionChoiceEntries(field);
-      if (rawEntries !== undefined) {
-        const built = buildAskQuestionOptions(rawEntries);
-        labelToConstByQuestion.set(question.id, built.labelToConst);
-        question = { ...question, options: built.options, required: true };
-      } else {
-        question = { ...question, required: true };
-      }
+    // agy omits `required` and answers a blank submission with "User Skipped".
+    if (isAskQuestion) question = { ...question, required: true };
+    const built = answerByLabel ? builtOptions[index] : undefined;
+    if (built !== undefined) {
+      labelToConstByQuestion.set(question.id, built.labelToConst);
+      question = { ...question, options: built.options };
     }
     if (!isAskQuestionField(field) || field.description?.trim() || !field.title.trim()) {
       return question;
     }
     return { ...question, header: `Question ${index + 1}`, question: field.title.trim() };
   });
-  if (isAskQuestion && labelToConstByQuestion.size === questions.length) {
+  if (answerByLabel) {
     return {
       questions,
       respond: (answers) => {
