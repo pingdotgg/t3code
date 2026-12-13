@@ -21,6 +21,11 @@ import {
 export interface ProcessRunInput {
   readonly command: string;
   readonly args: ReadonlyArray<string>;
+  /**
+   * `command` is a shell and `args` holds one command line for it. cmd.exe gets the line as
+   * written: argument quoting would turn its `"` into `\"`, which cmd.exe does not unescape.
+   */
+  readonly shell?: boolean | undefined;
   readonly cwd?: string | undefined;
   readonly spawnCwd?: string | undefined;
   readonly timeout?: Duration.Input | undefined;
@@ -308,23 +313,28 @@ const runProcessCore = Effect.fn("processRunner.runProcessCore")(function* (
       spawnCwd: input.spawnCwd,
       resolvedCommand: spawnCommand.command,
       resolvedArgumentCount: spawnCommand.args.length,
-      shell: spawnCommand.shell,
+      shell: input.shell ?? spawnCommand.shell,
       cause,
     });
 
+  const options = {
+    ...((input.spawnCwd ?? input.cwd) ? { cwd: input.spawnCwd ?? input.cwd } : {}),
+    ...(input.env !== undefined
+      ? {
+          env: input.env,
+          extendEnv,
+        }
+      : {}),
+    forceKillAfter: FORCE_KILL_AFTER,
+  } satisfies ChildProcess.CommandOptions;
   const spawn = spawner
     .spawn(
-      ChildProcess.make(spawnCommand.command, spawnCommand.args, {
-        ...((input.spawnCwd ?? input.cwd) ? { cwd: input.spawnCwd ?? input.cwd } : {}),
-        ...(input.env !== undefined
-          ? {
-              env: input.env,
-              extendEnv,
-            }
-          : {}),
-        shell: spawnCommand.shell,
-        forceKillAfter: FORCE_KILL_AFTER,
-      }),
+      input.shell
+        ? ChildProcess.make(input.args.join(" "), [], { ...options, shell: spawnCommand.command })
+        : ChildProcess.make(spawnCommand.command, spawnCommand.args, {
+            ...options,
+            shell: spawnCommand.shell,
+          }),
     )
     .pipe(
       Effect.mapError(toSpawnError),
