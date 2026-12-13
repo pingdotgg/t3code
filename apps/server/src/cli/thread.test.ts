@@ -687,7 +687,7 @@ it.effect("configure sets the model, then prints what the thread now uses", () =
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-thread-configure-" });
-    yield* persistServerRuntimeState({
+    yield* persistLiveServerRuntimeState({
       path: path.join(baseDir, "userdata", "server-runtime.json"),
       state: yield* makePersistedServerRuntimeState({
         config: { host: "127.0.0.1", devUrl: undefined },
