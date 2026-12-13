@@ -8997,11 +8997,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       item,
     });
 
-    /** Reads a local window unless a full index is cached or the page needs inherited rows. */
+    /**
+     * Reads parts of a thread's own timeline without indexing all of it. Null when a full index of
+     * this snapshot is cached, or the thread shows fork ancestry and `allowInherited` is off. A fork
+     * opened anyway counts positions from its own first row, so its caller falls back to the full
+     * index wherever an answer depends on inherited rows.
+     */
     const openLocalTimeline = Effect.fn("ProjectionStore.openLocalTimeline")(function* (
       threadId: ThreadId,
       includePersistentOutput = false,
-      cursorThreadId?: string,
+      allowInherited = false,
     ) {
       // A read that only the full index can answer left it cached, and it answers faster than
       // a window. The key is the one `readSnapshotTimelineIndex` uses.
@@ -9011,34 +9016,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         (yield* latestThreadEventSequence(threadId, cached.index.threadIds)) === cached.sequence
       )
         return null;
-      // Checked in SQL, so a fork that falls back loads no runs and no thread before the full index.
-      const [shape] = yield* sql<{ inherits: number }>`
-        SELECT ${inheritsShellHistory} AS inherits FROM orchestration_v2_projection_threads t
-        WHERE t.thread_id = ${threadId}`;
-      if (shape === undefined || (shape.inherits === 1 && cursorThreadId !== threadId)) return null;
-      const records = yield* getThreadRecords(threadId, []);
-      let inherited = 0;
-      if (inheritedRunFork(records.thread) !== null) {
-        if (cursorThreadId !== threadId) return null;
-        // Keep absolute positions for cursors and byte limits without loading the parent items.
-        const forks = yield* selectShellForkRows([threadId]);
-        if (forks.length === 0 || forks.some((fork) => fork.source_ordinal === null)) return null;
-        // A broken or cyclic chain has no root. Shell counts can also include hidden interrupts.
-        const sources = sql.in(forks.map((fork) => fork.source_thread_id));
-        const [root] = yield* sql`
-          SELECT 1 FROM orchestration_v2_projection_threads t
-          WHERE t.thread_id IN ${sources} AND NOT (${inheritsShellHistory})
-            AND NOT EXISTS (
-              SELECT 1 FROM orchestration_v2_projection_turn_items item
-              JOIN orchestration_v2_projection_run_attempts a
-                ON a.run_id = item.run_id AND a.root_node_id = item.node_id
-              WHERE item.thread_id IN ${sources}
-                AND item.type = 'run_interrupt_result' AND a.status = 'superseded'
-            )`;
-        if (!root) return null;
-        const counts = yield* shellForkCounts(forks, yield* selectShellForkRuns(forks));
-        for (const fork of counts.values()) inherited += fork.count;
+      // Checked in SQL, so a fork loads no runs and no thread here before the full index does.
+      if (!allowInherited) {
+        const ownRowsOnly = yield* sql`
+          SELECT 1 FROM orchestration_v2_projection_threads
+          WHERE thread_id = ${threadId}
+            AND NOT (json_extract(payload_json, '$.forkedFrom.type') IS 'run'
+              AND json_extract(payload_json, '$.lineage.sideChat') IS NOT 1)`;
+        if (ownRowsOnly.length === 0) return null;
       }
+      const records = yield* getThreadRecords(threadId, []);
+      const inheritsHistory = inheritedRunFork(records.thread) !== null;
+      if (inheritsHistory && !allowInherited) return null;
       // Only these runs and attempts can hide rows, and their columns are all visibility reads.
       const [hidingRuns, superseded] = yield* Effect.all([
         sql<{ id: RunId; status: OrchestrationV2Run["status"] }>`
@@ -9137,11 +9126,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             (row.ordinal === ordinal &&
               Buffer.compare(Buffer.from(row.turn_item_id), Buffer.from(itemId)) < 0),
         );
-        return inherited + (rows[0]?.count ?? 0) - hiddenBefore.length;
+        return (rows[0]?.count ?? 0) - hiddenBefore.length;
       });
       return {
         records,
-        inherited,
+        inheritsHistory,
         isVisible,
         hidden,
         visibleBefore,
@@ -9251,6 +9240,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           readonly workMode: "deferred" | "work" | undefined;
           readonly deferWorkMode: DeferredWorkMode;
           readonly inlineLimit: number;
+          readonly conversationOnly: boolean | undefined;
         },
         select: (
           indexed: ReadonlyArray<IndexedTimelineRow>,
@@ -9283,6 +9273,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           }));
         });
         const isCursorRow = (row: TimelineIndexRow) => row.sourceItemId === cursor.si;
+        // A fork's inherited rows sit below its own. Without a local user turn below the window,
+        // whether an older turn exists depends on them. Only the conversation view reads it.
+        const localOlderUserTurn = Effect.fnUntraced(function* (ordinal: number) {
+          if (!local.inheritsHistory || input.conversationOnly !== true)
+            return olderUserTurn(local, ordinal);
+          return (yield* olderUserTurn(local, ordinal)) ? Effect.succeed(true) : null;
+        });
         // The ordinals come from the stop request index, so this does not walk the thread.
         const interruptRequests = local
           .read(
@@ -9329,11 +9326,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             );
             if (!indexed.some(isCursorRow)) return null;
             if (!indexed.some((row) => row.sourceItemId === throughEntryId)) return null;
+            const older = yield* localOlderUserTurn(rangeFrom);
+            if (older === null) return null;
             return {
               indexed,
               selection: yield* select(indexed),
               prefix: undefined as ThreadHistoryPrefix | undefined,
-              olderUserTurn: olderUserTurn(local, rangeFrom),
+              olderUserTurn: older,
               interruptRequests,
             };
           }
@@ -9394,11 +9393,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               anchorInChunk ? undefined : anchorRow,
             );
             if (reachedLower || selection.page.hasMoreHistory) {
+              const older = yield* localOlderUserTurn(first === undefined ? lower : first.ordinal);
+              if (older === null) return null;
               return {
                 indexed,
                 selection,
                 prefix: undefined as ThreadHistoryPrefix | undefined,
-                olderUserTurn: olderUserTurn(local, first === undefined ? lower : first.ordinal),
+                olderUserTurn: older,
                 interruptRequests,
               };
             }
@@ -9501,10 +9502,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           const older = lower === null ? Effect.succeed(false) : olderUserTurn(local, lower);
           const beforeEnd = indexed.slice(0, end);
           const hasWindowUserTurn = beforeEnd.some((row) => isThreadHistoryUserTurn(row.item));
-          // Near the fork boundary a parent turn can affect both the page and its history flags.
-          const hasOlder = (!hasWindowUserTurn || local.inherited > 0) && (yield* older);
-          if (local.inherited > 0 && !hasOlder) return null;
-          const prefixUserTurn = !hasWindowUserTurn && hasOlder;
+          const prefixUserTurn = lower === null || hasWindowUserTurn ? false : yield* older;
+          // Below the window a fork's prefix also holds its inherited rows, which only the full
+          // index reads; a local user turn settles every prefix flag the page reads.
+          if (local.inheritsHistory && !hasWindowUserTurn && !prefixUserTurn) return null;
           const hasWindowHumanMessage =
             hasWindowUserTurn || beforeEnd.some((row) => isThreadHistoryHumanUserMessage(row.item));
           const prefixHumanMessage =
@@ -9522,6 +9523,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           const selection = yield* select(indexed, prefix);
           // Without its row the cursor falls back to a position, which only the full index has.
           if (!selection.historyItems.some(isCursorRow)) return null;
+          // A page that reaches a fork's first own row continues into its inherited rows.
+          if (lower === null && local.inheritsHistory && !selection.page.hasMoreHistory)
+            return null;
           const oldest = selection.page.oldestScanned;
           if (
             lower === null ||
@@ -9582,11 +9586,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             // A jump to a target entry selects from the whole index.
             const local =
               (workMode === "work") === (throughEntryId !== undefined)
-                ? yield* openLocalTimeline(
-                    threadId,
-                    withWork,
-                    Result.isSuccess(decodedCursor) ? decodedCursor.success.st : undefined,
-                  )
+                ? yield* openLocalTimeline(threadId, withWork, true)
                 : null;
             const full =
               local === null ? yield* readSnapshotTimelineIndex(threadId, withWork) : null;
@@ -9761,7 +9761,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ? null
                 : yield* selectHistoryPageInWindow(
                     local,
-                    { cursor, throughEntryId, workMode, deferWorkMode, inlineLimit },
+                    {
+                      cursor,
+                      throughEntryId,
+                      workMode,
+                      deferWorkMode,
+                      inlineLimit,
+                      conversationOnly,
+                    },
                     select,
                   );
             const whole = Effect.gen(function* () {
