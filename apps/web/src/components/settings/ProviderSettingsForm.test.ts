@@ -35,6 +35,25 @@ describe("ProviderSettingsForm helpers", () => {
     ]);
   });
 
+  it("exposes the OpenCode local model settings and masks the API key", () => {
+    const opencode = providerClients.get(ProviderDriverKind.make("opencode"));
+    expect(opencode).toBeDefined();
+    const fields = deriveProviderSettingsFields(opencode!);
+
+    expect(fields).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ key: "localModelUrl", control: "text" }),
+        expect.objectContaining({ key: "localModelId", control: "text" }),
+        expect.objectContaining({
+          key: "localModelApiKey",
+          control: "password",
+          secret: true,
+          acceptsSecretReference: true,
+        }),
+      ]),
+    );
+  });
+
   it("preserves unknown config keys while omitting empty configurable fields", () => {
     const opencode = providerClients.get(ProviderDriverKind.make("opencode"));
     expect(opencode).toBeDefined();
