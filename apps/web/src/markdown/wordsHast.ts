@@ -1610,18 +1610,35 @@ export function markdownMathRanges(text: string): Array<{ start: number; end: nu
 
 // Backslashes before a `*` are doubled too, or `\\*` would leave the `*` unescaped.
 // The lookbehind starts each match at a run's first backslash, keeping long runs linear.
-const escapeAsterisks = (text: string) => text.replace(/(?<!\\)(\\*)\*/g, "$1$1\\*");
+// Words keeps an escape's backslash in a drive path's word, so that word stays as written.
+const escapeEmphasis = (text: string) =>
+  text.replace(/(?<![\p{L}\p{N}])[a-z]:[\\/]\S*|(?<!\\)(\\*)([*_])/giu, (path, slashes, mark) =>
+    mark ? `${slashes}${slashes}\\${mark}` : path,
+  );
 
-/** Text whose emphasis is already resolved, for a Markdown preview: `*` stays literal, formulas stay math. */
+/** Resolved text for a Markdown preview: `*` and `_` stay literal, formulas and links stay as written. */
 export function escapeAsterisksOutsideMath(text: string): string {
-  if (!text.includes("*")) return text;
+  if (!/[*_]/.test(text)) return text;
+  const kept: Array<{ start: number; end: number }> = [];
+  const visit = (node: Root | Element) => {
+    for (const child of node.children) {
+      if (child.type !== "element") continue;
+      const at = child.position;
+      if (at && (child.tagName === "svg" || child.tagName === "a"))
+        kept.push({ start: at.start.offset!, end: at.end.offset! });
+      else visit(child);
+    }
+  };
+  if (/[$\\<@]|:\/\/|www\./i.test(text)) {
+    visit(parse(text, { math: true, texDelimiters: true, autolinkBoundaries: true }));
+  }
   let escaped = "";
   let from = 0;
-  for (const { start, end } of markdownMathRanges(text)) {
-    escaped += escapeAsterisks(text.slice(from, start)) + text.slice(start, end);
+  for (const { start, end } of kept) {
+    escaped += escapeEmphasis(text.slice(from, start)) + text.slice(start, end);
     from = end;
   }
-  return escaped + escapeAsterisks(text.slice(from));
+  return escaped + escapeEmphasis(text.slice(from));
 }
 
 /** The HTML comments Words reads as raw HTML in `markdown`, not as code or text, as source offsets. */
