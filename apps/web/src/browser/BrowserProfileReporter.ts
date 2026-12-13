@@ -4,6 +4,7 @@ import type { ClientSettings } from "@t3tools/contracts/settings";
 import { Atom } from "effect/reactivity";
 
 import { environmentCatalog } from "~/connection/catalog";
+import { isElectron } from "~/env";
 import {
   getClientSettings,
   getClientSettingsHydratedSnapshot,
@@ -15,15 +16,17 @@ import { readProjects } from "~/state/entities";
 import { environmentPresentations } from "~/state/presentation";
 import { previewEnvironment } from "~/state/preview";
 import { environmentProjects } from "~/state/projects";
+import { environmentSnapshotAtom } from "~/state/shell";
 import { environmentSession, sessionHasScope } from "~/state/session";
 
-import { projectProfileIdsForEnvironment } from "./browserDefaults";
+import { projectProfileIdsForEnvironment } from "./projectBrowserProfiles";
 
 export interface ProfileReport {
   readonly profiles: ClientSettings["browserProfiles"];
   readonly defaultProfileId: ClientSettings["browserDefaultProfileId"];
   readonly recordingFrameRate: ClientSettings["browserRecordingFrameRate"];
-  readonly projectProfileIds: Readonly<Record<ProjectId, string>>;
+  /** Left out until this client knows the environment's projects, so it erases no choice. */
+  readonly projectProfileIds?: Readonly<Record<ProjectId, string>>;
 }
 
 /** Server-browser environments this client may operate, keyed by live RPC session generation. */
@@ -52,11 +55,15 @@ export function startBrowserProfileReporting(): () => void {
     if (disposed || !getClientSettingsHydratedSnapshot()) return;
     const settings = getClientSettings();
     const projects = readProjects();
+    // Project choices are made on desktop. Until an environment's projects load, an empty
+    // map would read as "no project has a profile" and reset every choice made elsewhere.
     const inputFor = (environmentId: EnvironmentId): ProfileReport => ({
       profiles: settings.browserProfiles,
       defaultProfileId: settings.browserDefaultProfileId,
       recordingFrameRate: settings.browserRecordingFrameRate,
-      projectProfileIds: projectProfileIdsForEnvironment(settings, environmentId, projects),
+      ...(isElectron && appAtomRegistry.get(environmentSnapshotAtom(environmentId)) !== null
+        ? { projectProfileIds: projectProfileIdsForEnvironment(settings, environmentId, projects) }
+        : {}),
     });
     const targets = appAtomRegistry.get(reportTargetsAtom);
     void dispatchDueProfileReports(reported, targets, inputFor, (environmentId, reportInput) =>
@@ -146,14 +153,22 @@ export function dispatchDueProfileReports(
 }
 
 function sameReportInput(left: ProfileReport, right: ProfileReport): boolean {
-  const leftProjects = Object.entries(left.projectProfileIds);
   return (
     left.profiles === right.profiles &&
     left.defaultProfileId === right.defaultProfileId &&
     left.recordingFrameRate === right.recordingFrameRate &&
-    leftProjects.length === Object.keys(right.projectProfileIds).length &&
-    leftProjects.every(
-      ([projectId, profileId]) => right.projectProfileIds[projectId as ProjectId] === profileId,
-    )
+    sameProjectProfileIds(left.projectProfileIds, right.projectProfileIds)
+  );
+}
+
+function sameProjectProfileIds(
+  left: ProfileReport["projectProfileIds"],
+  right: ProfileReport["projectProfileIds"],
+): boolean {
+  if (left === undefined || right === undefined) return left === right;
+  const leftProjects = Object.entries(left);
+  return (
+    leftProjects.length === Object.keys(right).length &&
+    leftProjects.every(([projectId, profileId]) => right[projectId as ProjectId] === profileId)
   );
 }

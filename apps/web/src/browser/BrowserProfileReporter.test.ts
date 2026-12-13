@@ -111,5 +111,13 @@ describe("takeDueProfileReports", () => {
       takeDueProfileReports(reported, targets, firstOnly).map((due) => due.environmentId),
     ).toEqual([second]);
     expect(takeDueProfileReports(reported, targets, firstOnly)).toEqual([]);
+
+    // A report sent before an environment's projects loaded is sent again once they load,
+    // even when no project there has a profile.
+    const { projectProfileIds: _unknown, ...beforeProjectsLoad } = input(10);
+    takeDueProfileReports(reported, targets, () => beforeProjectsLoad);
+    expect(
+      takeDueProfileReports(reported, targets, () => input(10, {})).map((due) => due.environmentId),
+    ).toEqual([first, second]);
   });
 });

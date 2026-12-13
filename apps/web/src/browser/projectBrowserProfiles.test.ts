@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 import {
   EnvironmentId,
   INCOGNITO_BROWSER_PROFILE_ID,
@@ -7,46 +7,12 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 
-const settings = vi.hoisted(() => ({ current: {} as Record<string, unknown> }));
-const store = vi.hoisted(() => ({
-  projects: new Map<string, unknown>(),
-  drafts: new Map<string, { environmentId: string; projectId: string }>(),
-}));
-
-vi.mock("~/hooks/useSettings", () => ({
-  getClientSettings: () => settings.current,
-  useClientSettings: () => undefined,
-  ensureClientSettingsHydrated: vi.fn(async () => undefined),
-}));
-
-vi.mock("~/state/entities", () => ({
-  readThreadShell: () => null,
-  readProject: (ref: { projectId: string }) => store.projects.get(ref.projectId) ?? null,
-  useProject: () => null,
-  useQuietThreadShell: () => null,
-}));
-
-vi.mock("~/composerDraftStore", () => ({
-  useComposerDraftStore: {
-    getState: () => ({
-      getDraftThreadByRef: (ref: { threadId: string }) => store.drafts.get(ref.threadId) ?? null,
-    }),
-  },
-}));
-
-const {
-  getBrowserDefaults,
+import {
   projectBrowserProfileKey,
   projectProfileIdsForEnvironment,
   resolveDefaultBrowserProfileId,
-} = await import("./browserDefaults");
-
-const withDefaults = {
-  browserDefaultViewport: { _tag: "fill" },
-  browserDefaultZoomFactor: 1,
-  browserDefaultAppearance: "system",
-  browserAutoShowFloatingPreview: true,
-};
+  threadProject,
+} from "./projectBrowserProfiles";
 
 const local = EnvironmentId.make("local");
 const remote = EnvironmentId.make("remote");
@@ -96,11 +62,13 @@ describe("project browser profiles", () => {
   });
 
   it("resolves a draft thread's project before its first message", () => {
-    settings.current = { ...withDefaults, ...profileSettings({ [workKey]: "work" }) };
-    store.projects.set(main.id, main);
-    store.drafts.set("draft-thread", { environmentId: local, projectId: main.id });
     const draftRef = { environmentId: local, threadId: ThreadId.make("draft-thread") };
-    expect(getBrowserDefaults(draftRef).profileId).toBe("work");
+    const project = threadProject(draftRef, {
+      readThreadShell: () => null,
+      readDraftThread: () => ({ environmentId: local, projectId: main.id }),
+      readProject: (ref) => (ref.projectId === main.id ? main : null),
+    });
+    expect(project).toBe(main);
   });
 
   it.each([
@@ -113,7 +81,8 @@ describe("project browser profiles", () => {
   });
 
   it("reports an environment's projects by their ids, dropping unusable choices", () => {
-    const other = checkout(local, "/other", {
+    // On the reported environment, so its removed profile is what drops it.
+    const other = checkout(remote, "/other", {
       ...repository,
       canonicalKey: "github.com/acme/other",
     });

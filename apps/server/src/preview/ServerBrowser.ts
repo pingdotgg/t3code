@@ -2318,15 +2318,22 @@ const make = Effect.gen(function* () {
   const rebuildReportedProfiles = () => {
     const byId = new Map<string, BrowserProfile>();
     let latest: PreviewReportProfilesInput | undefined;
+    // Project choices are a union too, the latest report winning per project. A client that
+    // sends none (an older or web client, or one still loading its projects) changes nothing,
+    // while one that sends an empty map has reset its own choices.
+    let projectProfileIds: Record<string, string> | undefined;
     for (const report of reportsByClient.values()) {
       for (const profile of report.profiles) byId.set(profile.id, profile);
+      if (report.projectProfileIds !== undefined)
+        projectProfileIds = Object.assign(projectProfileIds ?? {}, report.projectProfileIds);
       latest = report;
     }
     if (latest === undefined) return;
     reportedProfiles = resolveReportedProfiles({
       profiles: [...byId.values()],
       defaultProfileId: latest.defaultProfileId,
-      projectProfileIds: latest.projectProfileIds,
+      projectProfileIds:
+        projectProfileIds ?? Object.fromEntries(reportedProfiles?.projectProfileIds ?? []),
     });
   };
 
@@ -2380,11 +2387,19 @@ const make = Effect.gen(function* () {
     ),
   );
 
-  // The default a client reported for the thread's project, else its global default.
+  // The default a client reported for the thread's project, else its global default. A
+  // failed thread lookup is an error, not a missing thread: falling back to the global
+  // default would open the tab signed in to another account.
   const threadDefaultProfileId = async (threadId: ThreadId): Promise<string | undefined> => {
     if (!reportedProfiles?.projectProfileIds.size) return reportedProfiles?.defaultProfileId;
-    const thread = await runPromise(
-      projections.getThreadShell(threadId).pipe(Effect.orElseSucceed(() => null)),
+    const thread = await runPromise(projections.getThreadShell(threadId)).catch(
+      (cause: unknown) => {
+        throw new ServerBrowserPage.ServerBrowserOperationError({
+          tag: "PreviewAutomationExecutionError",
+          message: "Could not look up this thread's project to choose its browser profile.",
+          cause,
+        });
+      },
     );
     return (
       (thread ? reportedProfiles?.projectProfileIds.get(thread.projectId) : undefined) ??

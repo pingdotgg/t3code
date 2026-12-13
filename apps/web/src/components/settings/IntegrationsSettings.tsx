@@ -45,7 +45,8 @@ import { useRef, useState } from "react";
 import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react";
 import { m as resolveNow, type MessageResolver } from "../../i18n/messages";
 
-import { projectBrowserProfileKey, useBrowserDefaults } from "~/browser/browserDefaults";
+import { useBrowserDefaults } from "~/browser/browserDefaults";
+import { projectBrowserProfileKey } from "~/browser/projectBrowserProfiles";
 import { ScreenRotationIcon } from "~/browser/ScreenRotationIcon";
 import { resolveEnvironmentOptionLabel } from "~/components/BranchToolbar.logic";
 import { previewBridge } from "~/components/preview/previewBridge";

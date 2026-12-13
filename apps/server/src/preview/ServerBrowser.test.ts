@@ -480,6 +480,7 @@ const projectThread = ThreadId.make("browser-project-thread");
 const browserProject = ProjectId.make("browser-project");
 /** The project each test thread belongs to, as the projection store reports it. */
 const threadProjects: ReadonlyMap<string, ProjectId> = new Map([[projectThread, browserProject]]);
+const unreadableThread = ThreadId.make("browser-unreadable-thread");
 const dependencies = Layer.mergeAll(
   Broker.layer,
   Manager.layer,
@@ -572,11 +573,13 @@ const dependencies = Layer.mergeAll(
   PreviewAgentActivity.layer,
   Layer.mock(ProjectionStoreV2.ProjectionStoreV2)({
     getThreadShell: (threadId) =>
-      Effect.succeed(
-        threadProjects.has(threadId)
-          ? ({ projectId: threadProjects.get(threadId) } as OrchestrationV2ThreadShell)
-          : null,
-      ),
+      threadId === unreadableThread
+        ? Effect.die(new Error("projection database unavailable"))
+        : Effect.succeed(
+            threadProjects.has(threadId)
+              ? ({ projectId: threadProjects.get(threadId) } as OrchestrationV2ThreadShell)
+              : null,
+          ),
   }),
 ).pipe(
   Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-server-browser-" })),
@@ -3937,6 +3940,54 @@ it.effect("preview_open defaults to the profile a client reported for the thread
       tabs: [{ profileId: "profile-client" }],
     });
   }).pipe(Effect.provide(dependencies)),
+);
+
+it.effect("project profiles from several clients combine, and a reset clears only its own", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, broker } = yield* ready;
+      const profiles = [
+        { id: "profile-work", name: "Work", kind: "persistent" },
+        { id: "profile-client", name: "Client", kind: "persistent" },
+      ] as const;
+      const projectDefault = broker
+        .invoke<PreviewAutomationStatus>({
+          scope: { ...scope, thread: { ...testThread, threadId: projectThread } },
+          operation: "status",
+          input: {},
+        })
+        .pipe(Effect.map((status) => status.defaultProfileId));
+      const desktop = yield* browser.profileReporter;
+      const other = yield* browser.profileReporter;
+      const chooseClient = desktop({
+        profiles,
+        defaultProfileId: "profile-work",
+        projectProfileIds: { [browserProject]: "profile-client" },
+      });
+      yield* chooseClient;
+
+      // A client that sends no project choices, or none of its own, keeps the desktop's.
+      yield* other({ profiles, defaultProfileId: "profile-work" });
+      expect(yield* projectDefault).toBe("profile-client");
+      yield* other({ profiles, defaultProfileId: "profile-work", projectProfileIds: {} });
+      expect(yield* projectDefault).toBe("profile-client");
+
+      // The desktop that chose it can reset it.
+      yield* desktop({ profiles, defaultProfileId: "profile-work", projectProfileIds: {} });
+      expect(yield* projectDefault).toBe("profile-work");
+
+      // A thread whose project cannot be read fails rather than open another account's profile.
+      yield* chooseClient;
+      const failed = yield* broker
+        .invoke<PreviewAutomationStatus>({
+          scope: { ...scope, thread: { ...testThread, threadId: unreadableThread } },
+          operation: "open",
+          input: { reuseExistingTab: false, show: false },
+        })
+        .pipe(Effect.flip);
+      expect(String(failed.message)).toContain("browser profile");
+    }),
+  ).pipe(Effect.provide(Layer.fresh(layer))),
 );
 
 it.effect("failed session and browser launches release capacity, as does closing a tab", () =>
