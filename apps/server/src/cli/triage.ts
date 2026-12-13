@@ -58,11 +58,12 @@ const TRIAGE_AGENTS: ReadonlyArray<TriageAgent> = [
 ];
 
 const resolveAgentStateDir = (agent: TriageAgent, env: NodeJS.ProcessEnv, cwd: string) => {
-  const configured = env[agent.stateDirEnv]?.trim();
-  // The agent starts in the session directory, so a relative path must be anchored to the caller.
-  return configured
-    ? NodePath.resolve(cwd, configured)
-    : NodePath.join(NodeOS.homedir(), agent.defaultStateDir);
+  const configured = env[agent.stateDirEnv];
+  if (!configured?.trim()) return NodePath.join(NodeOS.homedir(), agent.defaultStateDir);
+  if (NodePath.isAbsolute(configured)) return configured;
+  // The agent starts in the session directory, so anchor to the caller. Join literally on POSIX:
+  // resolve() would collapse `..` before the filesystem follows a symlink.
+  return NodePath.sep === "/" ? `${cwd}/${configured}` : NodePath.resolve(cwd, configured);
 };
 
 export class TriageAgentUnavailableError extends Schema.TaggedError<TriageAgentUnavailableError>()(
@@ -305,9 +306,11 @@ export const triageCommand = Command.make("triage", {
       const exitCode = yield* runInteractiveSession({
         ...spawnSpec,
         cwd: sessionDir,
-        env: environment[selected.stateDirEnv]?.trim()
-          ? { ...environment, [selected.stateDirEnv]: stateDir }
-          : environment,
+        env:
+          environment[selected.stateDirEnv]?.trim() &&
+          environment[selected.stateDirEnv] !== stateDir
+            ? { ...environment, [selected.stateDirEnv]: stateDir }
+            : environment,
       });
       if (exitCode !== 0) {
         process.exitCode = exitCode;

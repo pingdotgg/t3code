@@ -114,6 +114,25 @@ it.live("keeps a relative CODEX_HOME anchored to the caller", () =>
   }),
 );
 
+it.live.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+  "passes an absolute CODEX_HOME through a symlink unchanged",
+  () =>
+    Effect.promise(async () => {
+      await using setup = await fixture(["codex"]);
+      await NodeFSP.mkdir(NodePath.join(setup.root, "account", "bin"), { recursive: true });
+      await NodeFSP.mkdir(NodePath.join(setup.root, "account", "profile"));
+      await NodeFSP.symlink(
+        NodePath.join(setup.root, "account", "bin"),
+        NodePath.join(setup.root, "current"),
+      );
+      const codexHome = `${setup.root}/current/../profile`;
+      const result = await setup.run(["--agent", "codex"], { CODEX_HOME: codexHome });
+      expect(result.code, result.stdout + result.stderr).toBe(0);
+      const launch = JSON.parse(await NodeFSP.readFile(setup.record, "utf8"));
+      expect(launch.codexHome).toBe(codexHome);
+    }),
+);
+
 it.each([
   { answer: "2", picked: "codex" },
   { answer: "CLAUDE", picked: "claude" },
