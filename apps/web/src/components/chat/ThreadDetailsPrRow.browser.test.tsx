@@ -177,10 +177,11 @@ const clickButton = async (scope: ParentNode, label: string) =>
       .click();
   });
 
-it("uses the allowed squash method even when the last selection was merge", async () => {
+it("merges with the last selected merge method", async () => {
   await using screen = await setup();
   const { container } = screen;
-  state.mergeMethods = ["squash"];
+  state.mergeMethods = ["merge", "squash"];
+  useUiStateStore.getState().setPullRequestMergeMethod("squash");
   const rerender = () =>
     act(async () => {
       await screen.rerender(
@@ -196,13 +197,19 @@ it("uses the allowed squash method even when the last selection was merge", asyn
       );
     });
   await rerender();
-  await clickButton(container, "Squash and merge");
+  const clickMerge = async (scope: ParentNode) =>
+    await act(async () => {
+      [...scope.querySelectorAll("button")]
+        .find((button) => button.textContent?.trim() === "Merge")!
+        .click();
+    });
+  await clickMerge(container);
   const dialog = document.querySelector('[role="alertdialog"]')!;
   expect(dialog.textContent).toContain("using squash");
   // A push that a background refresh picks up while the confirmation is open.
   state.headSha = "pushed-head";
   await rerender();
-  await clickButton(dialog, "Squash and merge");
+  await clickMerge(dialog);
   expect(state.perform).toHaveBeenCalledWith(
     expect.objectContaining({
       input: expect.objectContaining({
