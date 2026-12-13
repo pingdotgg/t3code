@@ -34,9 +34,6 @@ function openMicrophone(getMicrophoneId: () => string | Promise<string>, hover?:
   const prepare = async () => {
     if (hover) {
       signal.addEventListener("abort", () => hover.abort(), { once: true });
-      window.addEventListener("blur", close, { signal: hover.signal });
-      window.addEventListener("pagehide", close, { signal: hover.signal });
-      document.addEventListener("visibilitychange", close, { signal: hover.signal });
       const permission = await navigator.permissions.query({
         name: "microphone" as PermissionName,
       });
@@ -228,9 +225,12 @@ export function createBrowserPcmCapture(
   };
 
   return {
-    prewarmMicrophone(start: () => Promise<void>): MicrophoneWarmup {
+    prewarmMicrophone(start: () => Promise<void>, view: Window): MicrophoneWarmup {
       const hover = new AbortController();
       const warm = openMicrophone(input.getMicrophoneId, hover);
+      view.addEventListener("blur", warm.close, { signal: hover.signal });
+      view.addEventListener("pagehide", warm.close, { signal: hover.signal });
+      view.document.addEventListener("visibilitychange", warm.close, { signal: hover.signal });
       return {
         cancel: warm.close,
         press: async () => {

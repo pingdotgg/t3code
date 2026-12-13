@@ -19,6 +19,7 @@ import { act, render, stubGlobal } from "../../test/render";
 import { GlobalVoiceInputIndicator } from "../components/chat/GlobalVoiceInputIndicator";
 import { ComposerSpeechControls } from "../components/chat/ComposerSpeechButton";
 import { VoiceInputSetup } from "../components/chat/VoiceInputSetup";
+import { OwnerWindowContext } from "../lib/ownerWindow";
 import type { createBrowserVoiceInputPlatform } from "./browserVoiceInput";
 import { useEnvironmentSpeechInput } from "./useEnvironmentSpeechInput";
 import {
@@ -197,8 +198,8 @@ function mockPlatform(
   mocks.platforms.push(environmentId);
   mocks.onLevel = input.onLevel;
   return {
-    prewarmMicrophone: (start: () => Promise<void>) => {
-      mocks.warmed();
+    prewarmMicrophone: (start: () => Promise<void>, view: Window) => {
+      mocks.warmed(view);
       return { cancel: mocks.discarded, press: start };
     },
     recorder: {
@@ -350,7 +351,7 @@ it("only warms on opt-in mouse hover, discards on exit, and records across mouse
   await commands.resetPointer();
   mocks.settings = { voicePrewarmMicrophone: true };
   await screen.rerender(<Probe showButton />);
-  await expect.poll(() => mocks.voice.microphoneHover).toBeDefined();
+  await vi.waitFor(() => expect(mocks.voice.microphoneHover).toBeDefined());
   mic.element().focus();
   expect(mocks.warmed).not.toHaveBeenCalled();
   await userEvent.hover(mic);
@@ -374,7 +375,20 @@ it("only warms on opt-in mouse hover, discards on exit, and records across mouse
   await screen.rerender(<Probe showButton ownerKey="another-draft" />);
   expect(mocks.discarded).toHaveBeenCalledTimes(2);
   await commands.resetPointer();
+
+  const frame = document.body.appendChild(document.createElement("iframe"));
+  using _frame = { [Symbol.dispose]: () => frame.remove() };
+  const popout = frame.contentWindow!;
+  using _mainFocus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+  using _popoutFocus = vi.spyOn(popout.document, "hasFocus").mockReturnValue(true);
+  await screen.rerender(
+    <OwnerWindowContext value={popout}>
+      <Probe showButton />
+    </OwnerWindowContext>,
+  );
+  await vi.waitFor(() => expect(mocks.voice.microphoneHover).toBeDefined());
   await userEvent.hover(mic);
+  expect(mocks.warmed).toHaveBeenLastCalledWith(popout);
   await screen.unmount();
   expect(mocks.discarded).toHaveBeenCalledTimes(3);
 });

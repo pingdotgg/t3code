@@ -27,6 +27,7 @@ import { useMessages, msg, useGT } from "gt-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import { toastManager } from "../components/ui/toast";
 
 import {
@@ -199,6 +200,7 @@ const selectLevel = (activity: VoiceInputSessionActivity) => activity.level;
 export function useEnvironmentSpeechInput(input: HookInput) {
   const m = useStableCallback(useMessages());
   const navigate = useNavigate();
+  const view = useOwnerWindow();
   const [rawAudioChoice, setRawAudioChoice] = useRawAudioChoice();
   const destination = useVoiceTranscriptionDestination();
   const prepared = destination.prepared;
@@ -732,9 +734,9 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       cloudProvider ||
       (currentStatus?.supported && currentStatus.state !== "missing-model"));
   const enterHover = useStableCallback(() => {
-    if (!canWarmMicrophone || !document.hasFocus() || document.hidden) return;
+    if (!canWarmMicrophone || !view.document.hasFocus() || view.document.hidden) return;
     cancelHover();
-    hoverRef.current = destinationSession.prewarmMicrophone(start);
+    hoverRef.current = destinationSession.prewarmMicrophone(start, view);
   });
   const pressHover = useStableCallback(() => {
     const hover = hoverRef.current;
