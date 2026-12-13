@@ -673,51 +673,46 @@ describe("AcpRegistrySupport", () => {
         toolsDir,
         registryUrl,
       });
+      const launch = (input = settings()) =>
+        Effect.scoped(resolver.resolve(input, "/workspace", {}));
       const versionRoot = (version: string) => path.join(toolsDir, "example-agent", version);
       const oldSession = yield* Scope.make();
       yield* resolver.resolve(settings(), "/workspace", {}).pipe(Scope.provide(oldSession));
 
       agent = makeBinaryAgent("1.2.4");
       yield* resolver.refreshIndex();
-      yield* resolver.resolve(settings(), "/workspace", {});
+      yield* launch();
       expect(yield* fileSystem.exists(versionRoot("1.2.3"))).toBe(true);
 
       yield* Scope.close(oldSession, Exit.void);
-      const oldBinDirectory = path.join(versionRoot("1.2.3"), "linux-x86_64", "bin");
-      const hostSettings = yield* TestProviderHost.TestProviderHostSettings;
-      yield* hostSettings.set({
-        ...DEFAULT_SERVER_SETTINGS,
-        providerInstances: {
-          [ProviderInstanceId.make("pinned")]: {
-            driver: ProviderDriverKind.make("acpRegistry"),
-            enabled: true,
-            config: { commandPath: path.join(oldBinDirectory, "example-agent") },
-          },
-        },
-      });
-      yield* resolver.resolve(settings(), "/workspace", {});
-      expect(yield* fileSystem.exists(versionRoot("1.2.3"))).toBe(true);
-      yield* hostSettings.set(DEFAULT_SERVER_SETTINGS);
-
+      const binDirectory = (version: string) =>
+        path.join(versionRoot(version), "linux-x86_64", "bin");
       // A terminal or another server sharing the tools directory still has 1.2.3.
       yield* AcpRegistrySupport.markAcpRegistryBinaryDirectoriesInUse({
         toolsDir,
-        directories: [oldBinDirectory],
+        directories: [binDirectory("1.2.3")],
         pid: process.ppid,
       });
-      yield* resolver.resolve(settings(), "/workspace", {});
+      yield* launch();
       expect(yield* fileSystem.exists(versionRoot("1.2.3"))).toBe(true);
 
-      const otherServerMarker = path.join(versionRoot("1.2.3"), `.session-${process.ppid}`);
-
       yield* fileSystem.rename(
-        otherServerMarker,
+        path.join(versionRoot("1.2.3"), `.session-${process.ppid}`),
         path.join(versionRoot("1.2.3"), ".session-2147483646"),
       );
-      yield* resolver.resolve(settings(), "/workspace", {});
+      yield* launch();
       expect(yield* fileSystem.readDirectory(path.join(toolsDir, "example-agent"))).toEqual([
         "1.2.4",
       ]);
+
+      // A saved local command, perhaps in another profile, reaches 1.2.4 through a symlink.
+      const pinnedCommand = path.join(cacheDir, "pinned-agent");
+      yield* fileSystem.symlink(path.join(binDirectory("1.2.4"), "example-agent"), pinnedCommand);
+      yield* launch(settings({ source: "local", commandPath: pinnedCommand }));
+      agent = makeBinaryAgent("1.2.5");
+      yield* resolver.refreshIndex();
+      yield* launch();
+      expect(yield* fileSystem.exists(pinnedCommand)).toBe(true);
     }).pipe(
       Effect.scoped,
       Effect.provide(

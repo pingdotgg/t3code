@@ -589,6 +589,15 @@ const INSTALL_LOCK_STALE_MS = 5 * 60 * 1_000;
 const PREPARED_BINARY_RESERVATION_MS = 30 * 1_000;
 const MANAGED_BINARY_TARGET_DIRECTORY = /^(darwin|linux|windows)-(aarch64|x86_64)(-musl)?$/u;
 const BINARY_SESSION_MARKER_PREFIX = ".session-";
+const BINARY_VERSION_PIN = ".pinned";
+
+const managedBinaryVersionRoot = (path: Path.Path, toolsDir: string, file: string) => {
+  const [agent, version, target] = path.relative(toolsDir, file).split(path.sep);
+  if (agent === undefined || agent === ".." || path.isAbsolute(agent) || version === undefined)
+    return undefined;
+  if (target === undefined || !MANAGED_BINARY_TARGET_DIRECTORY.test(target)) return undefined;
+  return path.join(toolsDir, agent, version);
+};
 
 const isOtherLiveProcess = (pid: number) => {
   if (!Number.isSafeInteger(pid) || pid <= 0 || pid === process.pid) return false;
@@ -611,14 +620,10 @@ export const markAcpRegistryBinaryDirectoriesInUse = Effect.fn(
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   for (const directory of input.directories) {
-    const [agent, version, target] = path.relative(input.toolsDir, directory).split(path.sep);
-    if (agent === undefined || agent === ".." || version === undefined) continue;
-    if (target === undefined || !MANAGED_BINARY_TARGET_DIRECTORY.test(target)) continue;
+    const versionRoot = managedBinaryVersionRoot(path, input.toolsDir, directory);
+    if (versionRoot === undefined) continue;
     yield* fileSystem
-      .writeFileString(
-        path.join(input.toolsDir, agent, version, `${BINARY_SESSION_MARKER_PREFIX}${input.pid}`),
-        "",
-      )
+      .writeFileString(path.join(versionRoot, `${BINARY_SESSION_MARKER_PREFIX}${input.pid}`), "")
       .pipe(Effect.ignore);
   }
 });
@@ -1791,24 +1796,25 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     },
   );
 
+  // A saved executable (an override or local command, in any profile sharing the tools
+  // directory) may resolve into a managed version, so that version is kept from then on.
+  const pinManagedBinaryVersion = Effect.fn("AcpRegistryCatalog.pinManagedBinaryVersion")(
+    function* (command: string) {
+      const installsRoot = yield* fileSystem.realPath(installsDirectory).pipe(Effect.option);
+      const executable = yield* fileSystem.realPath(command).pipe(Effect.option);
+      if (Option.isNone(installsRoot) || Option.isNone(executable)) return;
+      const versionRoot = managedBinaryVersionRoot(path, installsRoot.value, executable.value);
+      if (versionRoot === undefined) return;
+      yield* fileSystem
+        .writeFileString(path.join(versionRoot, BINARY_VERSION_PIN), "")
+        .pipe(Effect.ignore);
+    },
+  );
+
   // Each version installs beside the last. Best effort: a file another process holds open
   // stays until the next launch of this agent retries.
   const pruneInactiveBinaryVersions = Effect.fn("AcpRegistryCatalog.pruneInactiveBinaryVersions")(
     function* (agent: AcpRegistryAgent) {
-      const settings = yield* hostSettings.get.pipe(Effect.option);
-      if (Option.isNone(settings)) return;
-      const comparable = (value: string) =>
-        platform === "win32" ? path.resolve(value).toLowerCase() : path.resolve(value);
-      // An executable override or local command may point into a managed version.
-      const configuredExecutables = Object.values(settings.value.providerInstances).flatMap(
-        (instance) => {
-          if (instance.driver !== "acpRegistry" || typeof instance.config !== "object") return [];
-          const commandPath = (instance.config as Record<string, unknown> | null)?.commandPath;
-          return typeof commandPath === "string" && path.isAbsolute(commandPath.trim())
-            ? [comparable(commandPath.trim())]
-            : [];
-        },
-      );
       const agentRoot = path.join(installsDirectory, agent.id);
       const activeRoot = agentInstallRoot(agent);
       const versions = yield* fileSystem
@@ -1822,12 +1828,11 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
             entry.startsWith(BINARY_SESSION_MARKER_PREFIX)
               ? Number(entry.slice(BINARY_SESSION_MARKER_PREFIX.length))
               : undefined;
-          const versionPrefix = `${comparable(versionRoot)}${path.sep}`;
           const keep =
             versionRoot === activeRoot ||
             binaryVersionLeases.has(versionRoot) ||
             entries.some((entry) => isOtherLiveProcess(markerPid(entry) ?? 0)) ||
-            configuredExecutables.some((executable) => executable.startsWith(versionPrefix));
+            entries.includes(BINARY_VERSION_PIN);
           for (const entry of entries) {
             const pid = markerPid(entry);
             const remove =
@@ -2328,6 +2333,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
           detail: `ACP Registry agent ${agent.id} requires '${commandOverride}', but it is not available on this provider instance's PATH.`,
         });
       }
+      yield* pinManagedBinaryVersion(resolvedOverride);
       command = resolvedOverride;
       args = distribution.args;
     } else if (distribution.kind === "npx" || distribution.kind === "uvx") {
@@ -2399,6 +2405,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
           });
         }
         yield* validateLocalExecutable(command);
+        yield* pinManagedBinaryVersion(command);
         const root = path.parse(command).root;
         // Resolve only the base so symlink/.. segments keep filesystem semantics.
         const absoluteCommand = path.isAbsolute(command)
@@ -2497,12 +2504,15 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
               for (const version of yield* fileSystem.readDirectory(agentRoot)) {
                 const versionRoot = path.join(agentRoot, version);
                 for (const entry of yield* fileSystem.readDirectory(versionRoot)) {
-                  if (!MANAGED_BINARY_TARGET_DIRECTORY.test(entry)) continue;
+                  const isTarget = MANAGED_BINARY_TARGET_DIRECTORY.test(entry);
+                  const isMarker =
+                    entry === BINARY_VERSION_PIN || entry.startsWith(BINARY_SESSION_MARKER_PREFIX);
+                  if (!isTarget && !isMarker) continue;
                   yield* fileSystem.remove(path.join(versionRoot, entry), {
                     recursive: true,
                     force: true,
                   });
-                  removed = true;
+                  if (isTarget) removed = true;
                 }
                 if ((yield* fileSystem.readDirectory(versionRoot)).length === 0)
                   yield* fileSystem.remove(versionRoot, { recursive: true });
