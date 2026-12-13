@@ -68,6 +68,7 @@ import * as ServerConfig from "../config.ts";
 import * as ServerSettingsModule from "../serverSettings.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import {
+  hydrateCachedProvider,
   readProviderStatusCache,
   resolveProviderStatusCachePath,
   writeProviderStatusCache,
@@ -1926,7 +1927,7 @@ it.layer(
         models: [],
       } as const satisfies ServerProvider;
 
-      it("keeps the saved Google account through restart health checks", () => {
+      it("keeps the saved Google sign-in but uses the current email after restart", () => {
         const merged = ProviderRegistry.mergeProviderSnapshot(signedIn, restartProbe);
         const { message: _uncheckedMessage, ...probeWithoutMessage } = restartProbe;
         assert.deepStrictEqual(merged, {
@@ -1940,6 +1941,39 @@ it.layer(
           ProviderRegistry.mergeProviderSnapshot(merged, restartProbe),
           merged,
         );
+
+        const discovered = ProviderRegistry.mergeProviderSnapshot(merged, {
+          ...restartProbe,
+          auth: { ...restartProbe.auth, email: "alice@example.com" },
+        });
+        assert.deepStrictEqual(discovered.auth, { ...signedIn.auth, email: "alice@example.com" });
+
+        const bob = {
+          ...restartProbe,
+          auth: { ...restartProbe.auth, email: "bob@example.com" },
+        };
+        const switched = ProviderRegistry.mergeProviderSnapshot(discovered, bob);
+        assert.deepStrictEqual(switched.auth, { ...signedIn.auth, email: "bob@example.com" });
+
+        const untagged = ProviderRegistry.mergeProviderSnapshot(switched, {
+          ...restartProbe,
+          usageLimits: {
+            checkedAt: restartProbe.checkedAt,
+            windows: [
+              { id: "gemini-5h", kind: "session", label: "Gemini Models", usedPercent: 30 },
+            ],
+          },
+        });
+        assert.deepStrictEqual(untagged.auth, signedIn.auth);
+
+        const denied = hydrateCachedProvider({
+          cachedProvider: switched,
+          fallbackProvider: {
+            ...bob,
+            usageLimits: { checkedAt: restartProbe.checkedAt, windows: [], needsUsageAccess: true },
+          },
+        });
+        assert.deepStrictEqual(denied.auth, signedIn.auth);
       });
     });
 

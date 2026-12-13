@@ -45,6 +45,7 @@ import {
   orderProviderSnapshots,
   readProviderStatusCache,
   resolveProviderStatusCachePath,
+  restoreProviderAuth,
   writeProviderStatusCache,
 } from "./providerStatusCache.ts";
 import type {
@@ -393,7 +394,7 @@ const carrySavedAntigravityAccount = (
   }
   const status =
     nextProvider.installed && nextProvider.status === "warning" ? "ready" : nextProvider.status;
-  return { auth: previousProvider.auth, status };
+  return { auth: restoreProviderAuth(previousProvider.auth, nextProvider), status };
 };
 
 /** One failed check after a ready one is often transient, so its retained catalog stays offered. */
