@@ -8,6 +8,7 @@ import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Path from "effect/Path";
 import { Command } from "effect/cli";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -31,7 +32,9 @@ const layerHost = Layer.mergeAll(
     }),
   ),
   Layer.succeed(HostProcess.Environment, {}),
-).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
+).pipe(
+  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.layer)),
+);
 
 it.effect("doctor --dry-run leaves the data directory and uploads alone", () =>
   Effect.gen(function* () {
@@ -126,6 +129,9 @@ it.effect(
       const path = yield* Path.Path;
       const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-doctor-" });
       const serverRuntimeStatePath = path.join(stateDir, "server-runtime.json");
+      const dbPath = path.join(stateDir, "statev2.sqlite");
+      yield* fs.writeFileString(dbPath, "");
+      const file = yield* fs.stat(dbPath);
       const calls: string[] = [];
       const services =
         yield* Effect.context<Effect.Services<ReturnType<typeof acquireServerOwnership>>>();
@@ -139,7 +145,7 @@ it.effect(
       );
       const doctor = (dryRun: boolean) =>
         runDoctor(
-          { dbPath: path.join(stateDir, "statev2.sqlite"), serverRuntimeStatePath },
+          { dbPath, serverRuntimeStatePath },
           { fix: true, dryRun, interactive: false },
         ).pipe(
           Effect.provide(
@@ -156,7 +162,8 @@ it.effect(
                   Effect.succeed({
                     databaseBytes: 2000,
                     reclaimableBytes: 1000,
-                    incrementalVacuumEnabled: false,
+                    file,
+                    autoVacuum: 0,
                     legacyDatabaseBytes: 4000,
                     legacyOnlyRecords: { projects: 0, threads: 0 },
                   }),
@@ -215,11 +222,14 @@ it.effect(
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-doctor-space-" });
+      const dbPath = path.join(stateDir, "statev2.sqlite");
+      yield* fs.writeFileString(dbPath, "");
+      const file = yield* fs.stat(dbPath);
       const calls: string[] = [];
       const hugeLiveBytes = 1024 ** 5;
       const refused = yield* runDoctor(
         {
-          dbPath: path.join(stateDir, "statev2.sqlite"),
+          dbPath,
           serverRuntimeStatePath: path.join(stateDir, "server-runtime.json"),
         },
         { fix: true, dryRun: false, interactive: false },
@@ -238,7 +248,8 @@ it.effect(
                 Effect.succeed({
                   databaseBytes: hugeLiveBytes,
                   reclaimableBytes: 0,
-                  incrementalVacuumEnabled: false,
+                  file,
+                  autoVacuum: 0,
                   legacyDatabaseBytes: null,
                   legacyOnlyRecords: null,
                 }),

@@ -19,6 +19,7 @@ import {
   readThreadPreviewState,
   reconcilePreviewServerSessions,
   resetPreviewStateForTests,
+  setActivePreviewTab,
   type ThreadPreviewState,
 } from "../../previewStateStore";
 import { useRightPanelStore } from "../../rightPanelStore";
@@ -27,6 +28,7 @@ import {
   dockFloatingPreviewInPanel,
   floatPanelSurfaceOnClose,
   followPreviewSessions,
+  panelBrowserTabId,
   resetDeviceSessionBaselinesForTests,
   revealServerTabs,
   shouldWatchEnvironmentDevices,
@@ -284,6 +286,25 @@ describe("followPreviewSessions", () => {
     expect(browserTabs()).toEqual(["browser:tab_b"]);
     expect(miniPlayerSource()).toBeUndefined();
   });
+
+  it("opens the person's tab from the shortcut while an agent's hidden tab is active", () => {
+    const tabs = [snapshot("tab_a"), snapshot("tab_b"), snapshot("tab_agent", false)];
+    const pick = (
+      activeTabId: string,
+      panelTabId: string | null,
+      sessions = tabs,
+      closing: string[] = [],
+    ) =>
+      panelBrowserTabId(
+        { ...previewState(sessions), activeTabId, closingTabIds: new Set(closing) },
+        panelTabId,
+      );
+    expect(pick("tab_agent", "tab_a")).toBe("tab_a");
+    expect(pick("tab_agent", null)).toBe("tab_b");
+    expect(pick("tab_agent", null, tabs, ["tab_b"])).toBe("tab_a");
+    expect(pick("tab_agent", null, [snapshot("tab_agent", false)])).toBeNull();
+    expect(pick("tab_a", "tab_b")).toBe("tab_a");
+  });
 });
 
 describe("startAgentOpenedPreviews", () => {
@@ -349,11 +370,14 @@ describe("startAgentOpenedPreviews", () => {
   it("reveals an existing tab only for a new reveal request", () => {
     using _following = following();
     const tab = serverTab({ revealRequest: { id: "r1", force: false } });
-    reconcilePreviewServerSessions(ref, { sessions: [tab], serverEpoch, revision: 1 });
+    const other = serverTab({ tabId: "tab_b", updatedAt: "2026-01-01T00:00:01.000Z" });
+    reconcilePreviewServerSessions(ref, { sessions: [tab, other], serverEpoch, revision: 1 });
 
     navigated(2, { ...tab, updatedAt: "2026-01-01T00:00:01.000Z" });
     expect(floatingTabId()).toBeNull();
 
+    useRightPanelStore.getState().openBrowser(ref, other.tabId);
+    expect(readThreadPreviewState(ref).activeTabId).toBe("tab_b");
     navigated(3, {
       ...tab,
       revealRequest: { id: "r2", force: true },
@@ -362,6 +386,31 @@ describe("startAgentOpenedPreviews", () => {
     expect(useRightPanelStore.getState().byThreadKey[threadKey]?.activeSurfaceId).toBe(
       "browser:tab_a",
     );
+    expect(readThreadPreviewState(ref).activeTabId).toBe("tab_a");
+  });
+
+  it("makes the tab the panel falls back to the active preview when the server closes its tab", () => {
+    using _following = following();
+    // Tab B was touched last, so the latest-tab fallback differs from the panel's first tab.
+    const tabA = serverTab({ tabId: "tab_a", updatedAt: "2026-01-01T00:00:00.000Z" });
+    const tabB = serverTab({ tabId: "tab_b", updatedAt: "2026-01-01T00:00:02.000Z" });
+    const tabC = serverTab({ tabId: "tab_c", updatedAt: "2026-01-01T00:00:01.000Z" });
+    reconcilePreviewServerSessions(ref, { sessions: [tabA, tabB, tabC], serverEpoch, revision: 1 });
+    useRightPanelStore.getState().openBrowser(ref, tabC.tabId);
+    setActivePreviewTab(ref, tabC.tabId);
+
+    applyPreviewServerEvent(ref, {
+      type: "closed",
+      threadId: "thread-1",
+      tabId: tabC.tabId,
+      createdAt: "2026-01-01T00:00:03.000Z",
+      serverEpoch,
+      revision: 2,
+    });
+    expect(useRightPanelStore.getState().byThreadKey[threadKey]?.activeSurfaceId).toBe(
+      "browser:tab_a",
+    );
+    expect(readThreadPreviewState(ref).activeTabId).toBe("tab_a");
   });
 
   it("never reveals tabs this client opened, desktop tabs, or a tab whose close failed", () => {
