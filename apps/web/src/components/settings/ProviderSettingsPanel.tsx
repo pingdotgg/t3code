@@ -44,6 +44,28 @@ import * as Arr from "effect/Array";
 import * as Duration from "effect/Duration";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import {
+  DndContext,
+  type DragEndEvent,
+  KeyboardSensor,
+  PointerSensor,
+  closestCenter,
+  useSensor,
+  useSensors,
+} from "@dnd-kit/core";
+import { restrictToParentElement, restrictToVerticalAxis } from "@dnd-kit/modifiers";
+import {
+  SortableContext,
+  sortableKeyboardCoordinates,
+  useSortable,
+  verticalListSortingStrategy,
+} from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
+import {
+  normalizeProviderInstanceOrder,
+  reorderProviderInstanceOrder,
+  sortByProviderInstanceOrder,
+} from "@t3tools/shared/providerOrder";
 import { PlusIcon } from "lucide-react";
 import { useContext, useRef, useState, type ReactNode } from "react";
 import { msg, useGT, useMessages } from "gt-react";
@@ -157,6 +179,100 @@ function providerInstanceName(instance: ProviderInstanceConfig): string {
     instance.displayName?.trim() ||
     providerClients.get(instance.driver)?.label ||
     String(instance.driver)
+  );
+}
+
+const INTERACTIVE_DRAG_IGNORE_SELECTOR =
+  '[data-no-dnd="true"], [role="switch"], input, textarea, select';
+
+function shouldIgnoreProviderRowDragStart(target: EventTarget | null): boolean {
+  const element =
+    target instanceof Element ? target : target instanceof Node ? target.parentElement : null;
+  return element !== null && element.closest(INTERACTIVE_DRAG_IGNORE_SELECTOR) !== null;
+}
+
+class ProviderRowPointerSensor extends PointerSensor {
+  static override activators: typeof PointerSensor.activators = [
+    {
+      eventName: "onPointerDown",
+      handler: ({ nativeEvent: event }, { onActivation }) => {
+        if (!event.isPrimary || event.button !== 0) {
+          return false;
+        }
+        if (shouldIgnoreProviderRowDragStart(event.target)) {
+          return false;
+        }
+        onActivation?.({ event });
+        return true;
+      },
+    },
+  ];
+}
+
+const PROVIDER_ROW_POINTER_SENSOR_OPTIONS = {
+  activationConstraint: { delay: 250, tolerance: 5 },
+};
+const PROVIDER_ROW_KEYBOARD_SENSOR_OPTIONS = {
+  coordinateGetter: sortableKeyboardCoordinates,
+};
+const PROVIDER_ROW_DND_MODIFIERS = [restrictToVerticalAxis, restrictToParentElement];
+
+function providerInstanceOrdersEqual(
+  left: readonly ProviderInstanceId[],
+  right: readonly ProviderInstanceId[],
+): boolean {
+  return left.length === right.length && left.every((id, index) => id === right[index]);
+}
+
+function SortableProviderInstanceRow({
+  instanceId,
+  label,
+  disabled,
+  children,
+}: {
+  readonly instanceId: ProviderInstanceId;
+  readonly label: string;
+  readonly disabled: boolean;
+  readonly children: ReactNode;
+}) {
+  const gt = useGT();
+  const {
+    attributes,
+    listeners,
+    setNodeRef,
+    setActivatorNodeRef,
+    transform,
+    transition,
+    isDragging,
+  } = useSortable({
+    id: instanceId,
+    disabled,
+    attributes: {
+      role: "group",
+      roleDescription: gt`sortable provider`,
+      tabIndex: disabled ? -1 : 0,
+    },
+  });
+
+  return (
+    <div
+      ref={(node) => {
+        setNodeRef(node);
+        setActivatorNodeRef(node);
+      }}
+      style={{ transform: CSS.Translate.toString(transform), transition }}
+      {...(disabled ? {} : attributes)}
+      {...(disabled ? {} : listeners)}
+      aria-label={disabled ? undefined : gt`Reorder ${{ provider: label }}`}
+      className={cn(
+        !disabled &&
+          "outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+        isDragging &&
+          "relative z-10 cursor-grabbing rounded-md bg-card opacity-95 shadow-sm ring-1 ring-border select-none",
+      )}
+    >
+      {children}
+    </div>
   );
 }
 
@@ -633,6 +749,10 @@ export function EnvironmentProviderSettings({
   const [selectedInstanceId, setSelectedInstanceId] = useState<ProviderInstanceId | null>(
     targetInstanceId ?? null,
   );
+  const [pendingOrder, setPendingOrder] = useState<{
+    readonly environmentId: EnvironmentId;
+    readonly nextOrder: readonly ProviderInstanceId[];
+  } | null>(null);
   const [updatingProviderInstanceIds, setUpdatingProviderInstanceIds] = useState<
     ReadonlySet<ProviderInstanceId>
   >(() => new Set());
@@ -837,13 +957,80 @@ export function EnvironmentProviderSettings({
     }
   }
 
+  const persistedOrder = normalizeProviderInstanceOrder(settings.providerInstanceOrder);
+  const activePendingOrder =
+    pendingOrder !== null &&
+    pendingOrder.environmentId === environmentId &&
+    !providerInstanceOrdersEqual(persistedOrder, pendingOrder.nextOrder)
+      ? pendingOrder.nextOrder
+      : null;
+  if (pendingOrder !== null && activePendingOrder === null) {
+    setPendingOrder(null);
+  }
+  const effectiveProviderInstanceOrder = activePendingOrder ?? persistedOrder;
+  const sortedRows = sortByProviderInstanceOrder(rows, effectiveProviderInstanceOrder);
+  const orderedInstanceIds = sortedRows.map((row) => row.instanceId);
+  const canReorder = !readOnly && sortedRows.length >= 2;
+  const sensors = useSensors(
+    useSensor(ProviderRowPointerSensor, PROVIDER_ROW_POINTER_SENSOR_OPTIONS),
+    useSensor(KeyboardSensor, PROVIDER_ROW_KEYBOARD_SENSOR_OPTIONS),
+  );
+
   const targetInstanceMissing =
     targetInstanceId !== undefined &&
     selectedInstanceId === targetInstanceId &&
-    !rows.some((row) => row.instanceId === targetInstanceId);
+    !sortedRows.some((row) => row.instanceId === targetInstanceId);
   const selectedRow =
-    rows.find((row) => row.instanceId === selectedInstanceId) ??
-    (targetInstanceMissing ? null : (rows[0] ?? null));
+    sortedRows.find((row) => row.instanceId === selectedInstanceId) ??
+    (targetInstanceMissing ? null : (sortedRows[0] ?? null));
+
+  const handleProviderDragStart = () => {
+    if (selectedInstanceId === null && selectedRow !== null) {
+      setSelectedInstanceId(selectedRow.instanceId);
+    }
+  };
+
+  const handleProviderDragEnd = (event: DragEndEvent) => {
+    if (!canReorder || event.over === null || event.active.id === event.over.id) {
+      return;
+    }
+    const activeId = event.active.id as ProviderInstanceId;
+    const overId = event.over.id as ProviderInstanceId;
+    const oldIndex = orderedInstanceIds.indexOf(activeId);
+    const newIndex = orderedInstanceIds.indexOf(overId);
+    if (oldIndex === -1 || newIndex === -1 || oldIndex === newIndex) {
+      return;
+    }
+    if (selectedInstanceId === null && selectedRow !== null) {
+      setSelectedInstanceId(selectedRow.instanceId);
+    }
+    const nextOrder = reorderProviderInstanceOrder(
+      effectiveProviderInstanceOrder,
+      orderedInstanceIds,
+      oldIndex,
+      newIndex,
+    );
+    if (providerInstanceOrdersEqual(nextOrder, persistedOrder)) {
+      setPendingOrder(null);
+    } else {
+      setPendingOrder({ environmentId, nextOrder });
+    }
+    updateSettings(
+      { providerInstanceOrder: [...nextOrder] },
+      {
+        onFailed: () =>
+          setPendingOrder((current) =>
+            current !== null &&
+            current.environmentId === environmentId &&
+            providerInstanceOrdersEqual(current.nextOrder, nextOrder)
+              ? null
+              : current,
+          ),
+      },
+    );
+  };
+
+  const handleProviderDragCancel = () => {};
 
   const persistInstance = async (
     instanceId: ProviderInstanceId,
@@ -1136,20 +1323,56 @@ export function EnvironmentProviderSettings({
               chainVerticalScroll
               className="@min-[48rem]/providers:min-h-0 @min-[48rem]/providers:flex-1"
             >
-              <div className="divide-y divide-border/50">
-                {rows.map((row) => renderProviderInstance(row, "list"))}
-                {canAddProvider ? (
-                  <button
-                    type="button"
-                    className="flex w-full cursor-pointer items-center gap-3 px-3 py-3 text-left text-sm text-muted-foreground transition-colors outline-none hover:bg-muted/25 hover:text-foreground focus-visible:bg-muted/25 focus-visible:text-foreground sm:px-4"
-                    onClick={() => setIsAddInstanceDialogOpen(true)}
-                  >
-                    <PlusIcon className="size-4 shrink-0" />
-                    {t("Add provider")}
-                  </button>
-                ) : null}
-              </div>
+              <DndContext
+                sensors={sensors}
+                collisionDetection={closestCenter}
+                modifiers={PROVIDER_ROW_DND_MODIFIERS}
+                onDragStart={handleProviderDragStart}
+                onDragEnd={handleProviderDragEnd}
+                onDragCancel={handleProviderDragCancel}
+              >
+                <SortableContext items={orderedInstanceIds} strategy={verticalListSortingStrategy}>
+                  <div className="divide-y divide-border/50">
+                    {sortedRows.map((row) => {
+                      const rowLabel =
+                        row.explicitInstance?.displayName?.trim() ||
+                        serverProviders.find((candidate) => candidate.instanceId === row.instanceId)
+                          ?.displayName ||
+                        providerClients.get(row.driver)?.label ||
+                        String(row.driver);
+                      return (
+                        <SortableProviderInstanceRow
+                          key={row.instanceId}
+                          instanceId={row.instanceId}
+                          label={rowLabel}
+                          disabled={!canReorder}
+                        >
+                          {renderProviderInstance(row, "list")}
+                        </SortableProviderInstanceRow>
+                      );
+                    })}
+                  </div>
+                </SortableContext>
+              </DndContext>
+              {canAddProvider ? (
+                <button
+                  type="button"
+                  className={cn(
+                    "flex w-full cursor-pointer items-center gap-3 px-3 py-3 text-left text-sm text-muted-foreground transition-colors outline-none hover:bg-muted/25 hover:text-foreground focus-visible:bg-muted/25 focus-visible:text-foreground sm:px-4",
+                    sortedRows.length > 0 && "border-t border-border/50",
+                  )}
+                  onClick={() => setIsAddInstanceDialogOpen(true)}
+                >
+                  <PlusIcon className="size-4 shrink-0" />
+                  {t("Add provider")}
+                </button>
+              ) : null}
             </ScrollArea>
+            {canReorder ? (
+              <p className="border-t border-border/50 px-3 py-2 text-2xs text-muted-foreground/80 sm:px-4">
+                {gt`Long-press and drag to reorder providers.`}
+              </p>
+            ) : null}
           </div>
 
           <div data-provider-detail className="min-w-0 @min-[48rem]/providers:min-h-0">

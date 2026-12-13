@@ -19,7 +19,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
-import { act, render } from "../../../test/render";
+import { act, fakeTimers, render } from "../../../test/render";
 
 const state = vi.hoisted(() => ({
   config: null as unknown as Atom.Writable<{
@@ -1305,5 +1305,123 @@ describe("EnvironmentProviderSettings local ACP account section", () => {
     await using _screen = await render(panel({ targetInstanceId: acpId }));
 
     await expect.element(page.getByText("Account", { exact: true })).toBeVisible();
+  });
+});
+
+describe("EnvironmentProviderSettings provider ordering", () => {
+  const claudeId = ProviderInstanceId.make("claudeAgent");
+
+  it("renders providers in persisted providerInstanceOrder order", async () => {
+    await setup();
+    state.settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstanceOrder: [claudeId, customId, codexId],
+      providerInstances: {
+        [customId]: {
+          driver: ProviderDriverKind.make("codex"),
+          enabled: true,
+          displayName: "Work",
+        },
+      },
+    };
+
+    await using screen = await render(panel());
+
+    const labels = [...screen.container.querySelectorAll('button[aria-label^="Select "]')].map(
+      (element) => element.getAttribute("aria-label"),
+    );
+    expect(labels).toEqual(["Select Claude", "Select Work", "Select Codex"]);
+  });
+
+  it("reorders providers via long-press drag without interfering with quick clicks or switches", async () => {
+    await setup();
+    state.settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: {
+        [customId]: {
+          driver: ProviderDriverKind.make("codex"),
+          enabled: true,
+          displayName: "Work",
+        },
+      },
+    };
+
+    await using screen = await render(panel());
+    const pointerAt = (element: Element, yOffset = 0) => {
+      const rect = element.getBoundingClientRect();
+      return {
+        bubbles: true,
+        cancelable: true,
+        isPrimary: true,
+        button: 0,
+        buttons: 1,
+        pointerId: 1,
+        clientX: rect.left + rect.width / 2,
+        clientY: rect.top + rect.height / 2 + yOffset,
+      };
+    };
+
+    // Quick click selects immediately without triggering drag or settings updates.
+    await userEvent.click(screen.getByRole("button", { name: "Select Work" }));
+    await expect
+      .element(screen.getByRole("button", { name: "Select Work" }))
+      .toHaveAttribute("aria-pressed", "true");
+    expect(state.updateSettings).not.toHaveBeenCalled();
+
+    using _timers = fakeTimers();
+
+    // Holding on the trailing switch control must never activate row dragging.
+    const workSwitch = screen.getByRole("switch", { name: "Enable Work" }).element();
+    const codexRow = screen.getByRole("button", { name: "Select Codex" }).element();
+    const claudeRow = screen.getByRole("button", { name: "Select Claude" }).element();
+    await act(() => {
+      workSwitch.dispatchEvent(new PointerEvent("pointerdown", pointerAt(workSwitch)));
+    });
+    await act(() => vi.advanceTimersByTime(300));
+    await act(() => {
+      document.dispatchEvent(new PointerEvent("pointermove", pointerAt(codexRow)));
+      document.dispatchEvent(new PointerEvent("pointerup", { ...pointerAt(codexRow), buttons: 0 }));
+    });
+    expect(state.updateSettings).not.toHaveBeenCalled();
+
+    // Releasing before the 250ms delay does not start a drag.
+    await act(() => {
+      claudeRow.dispatchEvent(new PointerEvent("pointerdown", pointerAt(claudeRow)));
+    });
+    await act(() => vi.advanceTimersByTime(249));
+    await act(() => {
+      document.dispatchEvent(
+        new PointerEvent("pointerup", { ...pointerAt(claudeRow), buttons: 0 }),
+      );
+    });
+    expect(state.updateSettings).not.toHaveBeenCalled();
+
+    // Long-press on the Claude row for 250ms, drag over Codex, and release.
+    await act(() => {
+      claudeRow.dispatchEvent(new PointerEvent("pointerdown", pointerAt(claudeRow)));
+    });
+    await act(() => vi.advanceTimersByTime(250));
+    await act(() => vi.advanceTimersByTime(20));
+    await act(() => {
+      document.dispatchEvent(new PointerEvent("pointermove", pointerAt(codexRow)));
+    });
+    await act(() => vi.advanceTimersByTime(20));
+    await act(() => {
+      document.dispatchEvent(new PointerEvent("pointerup", { ...pointerAt(codexRow), buttons: 0 }));
+    });
+    await act(() => vi.advanceTimersByTime(20));
+
+    expect(state.updateSettings).toHaveBeenCalledWith(
+      { providerInstanceOrder: [claudeId, codexId, customId] },
+      expect.objectContaining({ onFailed: expect.any(Function) }),
+    );
+    const reorderedLabels = [
+      ...screen.container.querySelectorAll('button[aria-label^="Select "]'),
+    ].map((element) => element.getAttribute("aria-label"));
+    expect(reorderedLabels).toEqual(["Select Claude", "Select Codex", "Select Work"]);
+    // Selected detail panel remains on Work after reordering.
+    await expect
+      .element(screen.getByRole("button", { name: "Select Work" }))
+      .toHaveAttribute("aria-pressed", "true");
   });
 });

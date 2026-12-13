@@ -1,4 +1,5 @@
 import {
+  DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -144,5 +145,63 @@ describe("UsageLimitsPooled next refill", () => {
       <UsageLimitsPooled presentations={presentations} now={Date.parse("2026-10-25T18:00:00Z")} />,
     );
     await expect.element(screen.getByText(/^↻ \+\d+%$/)).not.toBeInTheDocument();
+  });
+});
+
+describe("UsageLimitsPooled provider ordering", () => {
+  it("orders limit pools according to providerInstanceOrder", async () => {
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, uiLanguage: "en" });
+    const withDriver = (
+      instanceId: string,
+      driver: string,
+      displayName: string,
+    ): ServerProvider => ({
+      ...managedChatGpt(instanceId, displayName),
+      driver: ProviderDriverKind.make(driver),
+      usageLimits: {
+        checkedAt,
+        windows: [
+          {
+            id: "weekly",
+            label: "Weekly",
+            kind: "weekly",
+            usedPercent: 25,
+            resetsAt: "2026-10-26T16:00:00.000Z",
+          },
+        ],
+      },
+    });
+    const presentations = new Map([
+      [
+        EnvironmentId.make("desk"),
+        {
+          entry: { target: { label: "Desk" } },
+          serverConfig: {
+            settings: {
+              ...DEFAULT_SERVER_SETTINGS,
+              providerInstanceOrder: [
+                ProviderInstanceId.make("antigravity"),
+                ProviderInstanceId.make("claudeAgent"),
+              ],
+            },
+            providers: [
+              withDriver("codex", "codex", "Codex"),
+              withDriver("claudeAgent", "claudeAgent", "Claude Code"),
+              withDriver("antigravity", "antigravity", "Antigravity"),
+              withDriver("opencode", "opencode", "OpenCode"),
+            ],
+          },
+        },
+      ],
+    ]);
+
+    await using screen = await render(
+      <UsageLimitsPooled presentations={presentations} now={Date.parse(checkedAt)} />,
+    );
+
+    const headings = [...screen.container.querySelectorAll("section h2")].map((heading) =>
+      heading.textContent?.trim(),
+    );
+    expect(headings).toEqual(["Antigravity", "Claude", "Codex", "OpenCode"]);
   });
 });
