@@ -121,6 +121,17 @@ describe("review comment serialization", () => {
     expect(segments[2]).toEqual(expect.objectContaining({ kind: "text", text: "\nAfter" }));
   });
 
+  it("parses a review block after prose that mentions the tag", () => {
+    const text =
+      'Handle <review_comment> tags:\n\n<review_comment sectionId="s" filePath="f.ts" startIndex="1" endIndex="1">note</review_comment>';
+
+    expect(parseReviewCommentMessageSegments(text)).toMatchObject([
+      { kind: "text", text: "Handle <review_comment> tags:\n\n" },
+      { kind: "review-comment", comment: { filePath: "f.ts", text: "note" } },
+    ]);
+    expect(parseReviewInlineComments(text)).toMatchObject([{ filePath: "f.ts", text: "note" }]);
+  });
+
   it("parses source-language review comments created by the web file viewer", () => {
     const [segment] = parseReviewCommentMessageSegments(
       [
