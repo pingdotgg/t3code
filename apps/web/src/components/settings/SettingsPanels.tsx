@@ -36,6 +36,7 @@ import {
   ToolCallVisibility,
 } from "@t3tools/contracts/settings";
 import {
+  backgroundCompactionDescription,
   managedUpdatesDenial,
   managedUpdatesMessage,
 } from "@t3tools/client-runtime/contract-labels";
@@ -1730,6 +1731,37 @@ export function DiffsSettingsPanel() {
 /** The Providers panel can render without a settings scope, as its tests do; this row needs one. */
 export function CompactIdleThreadsRow() {
   return useOptionalSettingsScope() === null ? null : <ScopedCompactIdleThreadsRow />;
+}
+
+export function BackgroundCompactionRow() {
+  return useOptionalSettingsScope() === null ? null : <ScopedBackgroundCompactionRow />;
+}
+
+function ScopedBackgroundCompactionRow() {
+  const setting = useSearchableSetting();
+  const gt = useGT();
+  const messages = useMessages();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+
+  return (
+    <SettingsRow
+      serverScoped
+      {...setting("background-compaction")}
+      settingKeys={["backgroundCompactionEnabled"]}
+      description={messages(backgroundCompactionDescription)}
+      control={
+        <ScopedSwitch
+          settingKeys={["backgroundCompactionEnabled"]}
+          checked={settings.backgroundCompactionEnabled}
+          onCheckedChange={(checked) =>
+            updateSettings({ backgroundCompactionEnabled: Boolean(checked) })
+          }
+          aria-label={gt`Background compaction`}
+        />
+      }
+    />
+  );
 }
 
 const IDLE_COMPACTION_MODE_LABELS: Record<IdleCompactionMode, string | Msg> = {

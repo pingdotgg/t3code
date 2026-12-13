@@ -1873,7 +1873,10 @@ function createTerminalSpawnEnv(
   if (!fishFeatures?.includes("query-term")) {
     spawnEnv.fish_features = fishFeatures ? `${fishFeatures},no-query-term` : "no-query-term";
   }
-  return stripAppImageRuntimeEnv(spawnEnv);
+  // node-pty writes every key it gets, so the keys the AppImage cleanup blanks are left out.
+  return Object.fromEntries(
+    Object.entries(stripAppImageRuntimeEnv(spawnEnv)).filter(([, value]) => value !== undefined),
+  );
 }
 
 interface LaunchEnvironmentUnset {

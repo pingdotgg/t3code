@@ -41,7 +41,7 @@ test("A move can choose between projects on a linked machine", WEB, async ({ t3,
         const destination = yield* rpcClient(SECOND_HOME, host);
         for (const client of [primary, destination]) {
           yield* client["server.updateSettings"]({
-            patch: { linkedEnvironmentsEnabled: true, defaultThreadEnvMode: "local" },
+            patch: { defaultThreadEnvMode: "local" },
           });
         }
         const pairing = yield* remote.cli(["auth", "pairing", "create", "--json"]);

@@ -126,8 +126,9 @@ describe("T3 device instructions", () => {
     assert.notInclude(t3AcpPromptWithInstructions({ prompt: "Hi.", state }), "tool_call(");
   });
 
-  it("points unlinked environment guidance to Settings → Connections → Linked environments", () => {
-    assert.include(
+  it("treats linked environments as always on without telling agents to enable a toggle", () => {
+    assert.include(T3_CODE_ORCHESTRATION_INSTRUCTIONS, "`t3_environment_link`");
+    assert.notInclude(
       T3_CODE_ORCHESTRATION_INSTRUCTIONS,
       "Settings → Connections → Linked environments",
     );

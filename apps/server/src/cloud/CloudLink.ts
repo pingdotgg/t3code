@@ -1492,7 +1492,9 @@ const make = Effect.gen(function* () {
         return yield* new CloudLinkNotLinkedError({});
       }
       const environmentId = yield* environment.getEnvironmentId;
-      const client = yield* makeRelayEnvironmentClient(connection);
+      const client = yield* makeRelayEnvironmentClient(connection).pipe(
+        Effect.provideService(HttpClient.HttpClient, httpClient),
+      );
       yield* client.server
         .updateLinkPreferences({
           params: { environmentId },
@@ -1567,7 +1569,9 @@ const make = Effect.gen(function* () {
             return { ok: false };
           }
           const environmentId = yield* environment.getEnvironmentId;
-          const client = yield* makeRelayEnvironmentClient(connection);
+          const client = yield* makeRelayEnvironmentClient(connection).pipe(
+            Effect.provideService(HttpClient.HttpClient, httpClient),
+          );
           return yield* client.server
             .updateLiveActivityPreference({
               params: { environmentId },

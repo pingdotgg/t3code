@@ -627,13 +627,22 @@ describe("movedSettingsPath", () => {
     expect(movedSettingsPath("/settings/integrations", "devices")).toBe("/settings/devices");
     expect(movedSettingsPath("/settings/beta", "")).toBe("/settings/labs");
     expect(movedSettingsPath("/settings/labs", "boring-sidebar")).toBe("/settings/appearance");
-    expect(movedSettingsPath("/settings/labs", "linked-environments-beta")).toBe(
-      "/settings/connections",
-    );
+    expect(movedSettingsPath("/settings/labs", "linked-environments-beta")).toBeNull();
     expect(movedSettingsPath("/settings/labs", "prompt-suggestions-beta")).toBe("/settings/chat");
     expect(movedSettingsPath("/settings/labs", "worktree-fast-checkout")).toBe(
       "/settings/worktrees",
     );
+    expect(movedSettingsPath("/settings/labs", "background-compaction")).toBe(
+      "/settings/providers",
+    );
+    expect(movedSettingsPath("/settings/labs", "background-compaction-beta")).toBe(
+      "/settings/providers",
+    );
+    expect(searchSettings("background compaction")[0]).toMatchObject({
+      id: "background-compaction",
+      to: "/settings/providers",
+      scope: "environment-defaults",
+    });
     expect(movedSettingsPath("/settings/labs", "guest-links")).toBeNull();
     expect(movedSettingsPath("/settings/beta", "toString")).toBe("/settings/labs");
   });

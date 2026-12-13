@@ -177,9 +177,12 @@ export function linkedThreadFailure(
     case "disabled":
       return {
         title: resolve(msg`Linked environments is off on ${{ via }}`),
-        detail: resolve(
-          msg`Turn it on in ${{ via }}'s Settings → Connections to read threads on the machines it links to.`,
-        ),
+        // Older versions turn links off in settings; newer ones only by policy, which names itself.
+        detail:
+          serverMessage ||
+          resolve(
+            msg`Turn it on in ${{ via }}'s Settings → Connections to read threads on the machines it links to.`,
+          ),
         retryable,
       };
     case "unknown_link":

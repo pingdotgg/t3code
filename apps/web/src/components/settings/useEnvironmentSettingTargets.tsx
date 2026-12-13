@@ -17,10 +17,6 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { isConnectedWithConfig } from "./scopedSettings";
 import { useSettingsScope } from "./SettingsScopeContext";
 
-export function supportsPeerLinks(environment: EnvironmentPresentation): boolean {
-  return environment.serverConfig?.environment.capabilities.peerLinks === true;
-}
-
 export function resolveEnvironmentSettingSelection(
   candidates: readonly EnvironmentPresentation[],
   machine: string | undefined,
