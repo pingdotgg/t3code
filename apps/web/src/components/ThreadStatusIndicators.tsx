@@ -8,7 +8,10 @@ import { useSupportsMultiplePullRequests } from "~/hooks/useSupportsMultiplePull
 import { useStableCallback } from "~/hooks/useStableCallback";
 
 import { pullRequestDetailToVcsStatus } from "@t3tools/client-runtime/state/pull-requests";
-import { threadSearchPullRequests } from "@t3tools/shared/threadPullRequests";
+import {
+  threadSearchPullRequests,
+  visibleThreadPullRequests,
+} from "@t3tools/shared/threadPullRequests";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   resolveEnvironmentMachineKind,
@@ -1462,9 +1465,18 @@ export function ThreadSearchPullRequestNumber({
         reference != null && pullRequestMatchesSearchQuery({ linkedPullRequest: reference }, query),
     );
   const currentNumber = pr?.number ?? stored?.number;
+  const digits = /^#?(\d+)$/.exec(query.trim())?.[1];
+  const match = digits
+    ? threadSearchPullRequests(thread).find((link) => String(link.number) === digits)
+    : undefined;
+  const number = match?.number ?? currentNumber;
+  // A branch PR can match search without belonging to the linked group.
+  const inGroup =
+    number === currentNumber ||
+    visibleThreadPullRequests(thread.pullRequests ?? []).some((link) => link.number === number);
   const presentation = resolveThreadPullRequestBadgePresentation(
     {
-      badge,
+      badge: inGroup ? badge : null,
       number: currentNumber,
       url: pr?.url ?? stored?.url,
       status: prStatusIndicator(pr, linked?.sourceControlProvider, m),
@@ -1472,24 +1484,19 @@ export function ThreadSearchPullRequestNumber({
     m,
   );
   if (presentation === null) return null;
-  // An exact number search names the link it found; other searches keep the current number.
-  const searchedNumber = Number(/^#?(\d+)$/.exec(query.trim())?.[1]);
-  const number = threadSearchPullRequests(thread).some((link) => link.number === searchedNumber)
-    ? searchedNumber
-    : currentNumber;
   // Only stacks omit the current number. A branch match can differ even with one linked PR.
   let label = presentation.label;
   if (number !== undefined && (badge?.kind === "stack" || number !== currentNumber)) {
     label = presentation.more > 0 ? `#${number}, ${presentation.label}` : `#${number}`;
   }
-  const aggregate = badge !== null && (badge.kind === "stack" || badge.others > 0);
-  const state = aggregate
-    ? badge.state
-    : pr === null
-      ? null
-      : pr.state === "open" && pr.isDraft
-        ? "draft"
-        : pr.state;
+  const state =
+    badge && presentation.more > 0
+      ? badge.state
+      : pr === null || number !== pr.number
+        ? null
+        : pr.state === "open" && pr.isDraft
+          ? "draft"
+          : pr.state;
   return (
     <span
       role="img"
@@ -1498,7 +1505,9 @@ export function ThreadSearchPullRequestNumber({
         "inline-flex shrink-0 items-center gap-0.5 text-xs tabular-nums",
         settled
           ? cn("text-secondary-label transition-colors", state && settledPrHoverColorClass(state))
-          : presentation.toneClassName,
+          : state === null
+            ? "text-muted-foreground"
+            : presentation.toneClassName,
       )}
     >
       {number !== undefined ? (
