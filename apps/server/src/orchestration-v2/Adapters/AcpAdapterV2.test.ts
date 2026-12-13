@@ -4095,14 +4095,14 @@ describe("AcpAdapterV2", () => {
                         description,
                         prompt: `${description}.`,
                         agent_type: "explore",
-                        mode,
+                        ...(mode === "timeout" ? { timeout: 0 } : { mode }),
                       },
                     });
                   yield* raw("assistant.turn_start", {});
                   yield* chunk("Launching ");
                   yield* launch("task-a", "Describe a.txt", "sync");
                   yield* launch("task-b", "Describe b.txt", "sync");
-                  yield* launch("task-bg", "List directory", "background");
+                  yield* launch("task-bg", "List directory", "timeout");
                   yield* raw("subagent.started", { toolCallId: "task-a" }, "agent-a");
                   yield* raw("subagent.started", { toolCallId: "task-b" }, "agent-b");
                   yield* raw("subagent.started", { toolCallId: "task-bg" }, "agent-bg");

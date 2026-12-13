@@ -245,7 +245,7 @@ export function extractCopilotSubagentUpdate(
   const input = record(tool.data.rawInput);
   if (typeof input?.agent_type !== "string" || typeof input.prompt !== "string") return undefined;
   const output = record(tool.data.rawOutput)?.content;
-  const background = input.mode === "background";
+  const background = input.mode === "background" || input.timeout === 0;
   const status =
     tool.status === "failed"
       ? "failed"
