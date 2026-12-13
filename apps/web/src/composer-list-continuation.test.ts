@@ -89,6 +89,20 @@ describe("composer list indentation", () => {
     expect(edit).not.toBeNull();
     expect(applyEdit(value, edit!)).toBe("  - test\n  - test\n- test\n  - test\n    - test");
   });
+
+  it.each([
+    ["- a\n- b\n  - c\n- d", "- a\n  - b\n    - c\n- d"],
+    ["1. a\n2. b\n3. c\n4. d", "1. a\n   1. b\n   2. c\n2. d"],
+  ])("nests the selected lines of %j and undoes it with Shift+Tab", (value, expected) => {
+    const start = value.indexOf("b");
+    const end = value.indexOf("c") + 1;
+    const nest = listIndentForTab(value, start, end)!;
+    const nested = applyEdit(value, nest);
+    expect(nested).toBe(expected);
+    expect(nest.cursorAfter).toBe(expected.indexOf("c") + 1);
+    const outdent = listOutdentForTab(nested, nested.indexOf("b"), nest.cursorAfter)!;
+    expect(applyEdit(nested, outdent)).toBe(value);
+  });
 });
 
 describe("nextOrderedMarkerText", () => {

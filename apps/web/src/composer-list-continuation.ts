@@ -275,12 +275,97 @@ export function listContinuationForEnter(value: string, cursor: number): Compose
   return { start: cursor, end: cursor, replacement: insertion, cursorAfter };
 }
 
+function isValidRange(value: string, start: number, end: number): boolean {
+  return (
+    Number.isInteger(start) &&
+    Number.isInteger(end) &&
+    0 <= start &&
+    start <= end &&
+    end <= value.length
+  );
+}
+
+function lineStartAt(value: string, index: number): number {
+  let start = 0;
+  for (let line = 0; line < index; line += 1) start = value.indexOf("\n", start) + 1;
+  return start;
+}
+
+// Applies a one-line edit to every list line the selection touches, as a single edit. Each
+// line reads the lines above it, so indent runs top-down and outdent bottom-up: every line
+// then sees its original parent at that parent's new depth, keeping relative nesting.
+function editSelectedLines(
+  value: string,
+  start: number,
+  end: number,
+  editLine: (value: string, cursor: number) => ComposerListEdit | null,
+  order: "topDown" | "bottomUp",
+): ComposerListEdit | null {
+  const lines: number[] = [];
+  let endLine = 0;
+  let endFromLineEnd = 0;
+  for (let lineStart = 0, index = 0; lineStart <= value.length; index += 1) {
+    const nextBreak = value.indexOf("\n", lineStart);
+    const lineEnd = nextBreak === -1 ? value.length : nextBreak;
+    // A selection ending at the start of a line does not select that line.
+    const selected = lineEnd >= start && lineStart < end;
+    if (selected) lines.push(index);
+    if (lineStart <= end && end <= lineEnd) {
+      endLine = index;
+      endFromLineEnd = lineEnd - end;
+    }
+    if (nextBreak === -1 || lineStart > end) break;
+    lineStart = nextBreak + 1;
+  }
+  if (order === "bottomUp") lines.reverse();
+  let next = value;
+  for (const index of lines) {
+    const edit = editLine(next, lineStartAt(next, index));
+    if (edit) next = next.slice(0, edit.start) + edit.replacement + next.slice(edit.end);
+  }
+  if (next === value) return null;
+  let prefix = 0;
+  while (prefix < value.length && value[prefix] === next[prefix]) prefix += 1;
+  let suffix = 0;
+  while (
+    suffix < value.length - prefix &&
+    suffix < next.length - prefix &&
+    value[value.length - 1 - suffix] === next[next.length - 1 - suffix]
+  ) {
+    suffix += 1;
+  }
+  const endLineStart = lineStartAt(next, endLine);
+  const endLineBreak = next.indexOf("\n", endLineStart);
+  const endLineEnd = endLineBreak === -1 ? next.length : endLineBreak;
+  return {
+    start: prefix,
+    end: value.length - suffix,
+    replacement: next.slice(prefix, next.length - suffix),
+    cursorAfter: Math.max(endLineStart, endLineEnd - endFromLineEnd),
+  };
+}
+
 export function listIndentForTab(
   value: string,
   start: number,
   end: number,
 ): ComposerListEdit | null {
-  if (!Number.isInteger(start) || start !== end || start < 0 || start > value.length) return null;
+  if (!isValidRange(value, start, end)) return null;
+  if (start !== end) return editSelectedLines(value, start, end, indentListLine, "topDown");
+  return indentListLine(value, start);
+}
+
+export function listOutdentForTab(
+  value: string,
+  start: number,
+  end: number,
+): ComposerListEdit | null {
+  if (!isValidRange(value, start, end)) return null;
+  if (start !== end) return editSelectedLines(value, start, end, outdentListLine, "bottomUp");
+  return outdentListLine(value, start);
+}
+
+function indentListLine(value: string, start: number): ComposerListEdit | null {
   const line = currentLine(value, start);
   const parsed = parseListMarker(line.text);
   if (!parsed) return null;
@@ -330,12 +415,7 @@ export function listIndentForTab(
   return { start: line.start, end: line.start, replacement: "  ", cursorAfter: start + 2 };
 }
 
-export function listOutdentForTab(
-  value: string,
-  start: number,
-  end: number,
-): ComposerListEdit | null {
-  if (!Number.isInteger(start) || start !== end || start < 0 || start > value.length) return null;
+function outdentListLine(value: string, start: number): ComposerListEdit | null {
   const line = currentLine(value, start);
   const parsed = parseListMarker(line.text);
   if (!parsed?.marker.indent) return null;
