@@ -25,7 +25,7 @@ import * as DateTime from "effect/DateTime";
 import type { AtomCommandResult } from "./runtime.ts";
 import type { ThreadStructure, ThreadStructureVisibleTurnItem } from "./models.ts";
 import { mSource, msg } from "gt-i18n";
-import type { M } from "gt-i18n";
+import type { M, Msg } from "gt-i18n";
 
 export type ApprovalResponder = (
   requestId: RuntimeRequestId,
@@ -287,6 +287,27 @@ export function approvalTextParts(
     hiddenLength: tailStart - head.stop,
     length,
   };
+}
+
+// The server's own approval option labels, keyed by their English text; agent-authored labels
+// match none and stay as the agent wrote them.
+const SERVER_APPROVAL_OPTION_LABELS: Readonly<Record<string, string | Msg>> = {
+  Approve: msg({ context: "verb, response to an approval request" })`Approve`,
+  Decline: msg({ context: "verb, response to an approval request" })`Decline`,
+  Cancel: msg({ context: "verb, response to an approval request" })`Cancel`,
+  Deny: msg("Deny"),
+  "Allow once": msg("Allow once"),
+  "Allow for this thread": msg("Allow for this thread"),
+  "Always allow this session": msg("Always allow this session"),
+  "Always allow": msg("Always allow"),
+};
+
+/** An approval option's label in the language on screen, when the server authored it. */
+export function approvalOptionLabel(label: string, resolve: M = mSource): string {
+  const message = Object.hasOwn(SERVER_APPROVAL_OPTION_LABELS, label)
+    ? SERVER_APPROVAL_OPTION_LABELS[label]
+    : undefined;
+  return message === undefined ? label : resolve(message);
 }
 
 export const PUSH_HOOKS_APPROVAL_LABEL = msg("Push hooks approval");

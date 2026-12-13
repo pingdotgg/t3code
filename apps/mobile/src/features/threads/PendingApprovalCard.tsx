@@ -6,6 +6,7 @@ import type {
   ProviderApprovalOption,
 } from "@t3tools/contracts/providerPolicy";
 import {
+  approvalOptionLabel,
   type ApprovalTextPart,
   approvalTextParts,
   FULL_ACCESS_OVERRIDE_QUESTION,
@@ -39,7 +40,10 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
   const m = useMessages();
   const canRememberApproval = useEnvironmentScope(props.environmentId, AuthSettingsWriteScope);
   const locale = useFormattingLocale();
-  const options: ReadonlyArray<ProviderApprovalOption> = props.approval.options ?? [
+  const options: ReadonlyArray<ProviderApprovalOption> = props.approval.options?.map((option) => ({
+    ...option,
+    label: approvalOptionLabel(option.label, m),
+  })) ?? [
     { decision: "accept", label: gt`Allow once` },
     { decision: "acceptForSession", label: gt`Allow session` },
     {

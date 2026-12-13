@@ -12,6 +12,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
+import { mFallback, type M } from "gt-i18n";
 import { describe, expect, it, vi } from "vite-plus/test";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -28,6 +29,7 @@ import {
   createChildThreadApprovalsAtom,
   type PendingThreadRequests,
   derivePendingThreadRequests,
+  approvalOptionLabel,
   approvalTextParts,
   declinePendingApprovals,
   sendApprovalFeedback,
@@ -46,6 +48,21 @@ import {
 
 const requestId = RuntimeRequestId.make("async-question");
 const nodeId = NodeId.make("async-question-node");
+
+describe("approval option labels", () => {
+  it("translates the server's own labels and keeps an agent's verbatim", () => {
+    const resolve: M = (message, options) => {
+      const english = mFallback(message, options);
+      return `ja:${english}` as typeof english;
+    };
+
+    expect(approvalOptionLabel("Allow once", resolve)).toBe("ja:Allow once");
+    expect(approvalOptionLabel("Approve", resolve)).toBe("ja:Approve");
+    expect(approvalOptionLabel("Approve")).toBe("Approve");
+    expect(approvalOptionLabel("Allow npm in this repo", resolve)).toBe("Allow npm in this repo");
+    expect(approvalOptionLabel("toString", resolve)).toBe("toString");
+  });
+});
 
 describe("declining approvals before sending", () => {
   const approval: ThreadPendingApproval = {
