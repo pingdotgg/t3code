@@ -30,6 +30,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { HttpClient, HttpClientResponse } from "effect/http";
@@ -64,6 +66,7 @@ import {
   type RateTable,
 } from "./usagePricing.ts";
 import { piLaunchSessionDir } from "@t3tools/provider-pi/server/usage";
+import { makeUsageCacheStore } from "./usageCacheStore.ts";
 import {
   DESKTOP_HOST_SCOPE_ENV,
   hashCacheDiscriminator,
@@ -75,6 +78,7 @@ import {
 import {
   decodeScanCache,
   dedupeWithinFile,
+  isValidScanCacheDocument,
   LEGACY_SCAN_CACHE_FILE_NAMES,
   makeScanCacheWriter,
   SCAN_CACHE_FILE_NAME,
@@ -847,44 +851,133 @@ export const make = Effect.gen(function* () {
     return { dirs, pending };
   });
 
+  const isNewerCachedFile = (candidate: CachedFile, existing: CachedFile): boolean =>
+    candidate.mtimeMs > existing.mtimeMs ||
+    (candidate.mtimeMs === existing.mtimeMs && candidate.size > existing.size) ||
+    (candidate.mtimeMs === existing.mtimeMs &&
+      candidate.size === existing.size &&
+      candidate.records.length + candidate.tailRecords.length >
+        existing.records.length + existing.tailRecords.length);
+
   let scanCacheLoaded = false;
-  // Share first loads so concurrent readers cannot scan against a still-empty cache.
-  const ensureScanCacheLoaded = yield* Effect.cached(
-    Effect.gen(function* () {
-      const readDocument = (filePath: string) =>
-        fileSystem.readFileString(filePath).pipe(
-          Effect.flatMap((raw) => decodeScanCacheFile(raw)),
-          Effect.catchCause(() => Effect.succeed(null)),
-        );
-      let document = yield* readDocument(scanCachePath);
-      const current = document !== null;
-      for (const fileName of LEGACY_SCAN_CACHE_FILE_NAMES) {
-        if (document !== null) break;
-        document = yield* readDocument(path.join(config.stateDir, fileName));
-        cacheDirty = document !== null;
-      }
-      if (document === null) {
-        scanCacheLoaded = true;
-        return;
-      }
-      const decoded = decodeScanCache(document, transcriptFormats);
-      for (const [path, entry] of decoded) setFileCache(path, entry);
-      if (current && !cacheDirty) persistedFileCacheVersion = fileCacheVersion;
-      scanCacheLoaded = true;
-      const saved = (document as { readonly files?: unknown }).files;
-      const complete =
-        typeof saved === "object" && saved !== null && Object.keys(saved).length === decoded.size;
-      const sources = decodeCachedSources(document);
-      if (Option.isSome(sources)) {
-        for (const [key, source] of Object.entries(sources.value.sources))
-          sourceCache.set(key, source);
-        // Coverage describes the saved files, so it needs every one, in this version's format.
-        if (current && complete && fileCache.size > 0) {
-          for (const [key, since] of Object.entries(sources.value.coveredSince ?? {}))
-            coveredSince.set(key, since);
-        }
-      }
-    }),
+  let scanCacheLoadBlocked = false;
+  const degradedLoadedFiles = new Map<string, CachedFile>();
+  const degradedLoadedSources = new Map<string, typeof CachedSource.Type>();
+  const loadScanCacheLock = yield* Semaphore.make(1);
+  const scanStore = makeUsageCacheStore<CachedFile>({
+    filePath: scanCachePath,
+    collection: "files",
+    rows: (entry) => entry.records.length + entry.tailRecords.length,
+    encode: (entries, extra) => makeScanCacheWriter()(entries, { ...extra }),
+    decode: (document) => decodeScanCache(document, transcriptFormats),
+    validateDocument: isValidScanCacheDocument,
+  });
+  // Share first loads so concurrent readers cannot scan against a still-empty cache,
+  // while retrying transient read errors once the filesystem recovers.
+  const ensureScanCacheLoaded = Effect.suspend(() =>
+    scanCacheLoaded && !scanCacheLoadBlocked
+      ? Effect.void
+      : loadScanCacheLock.withPermit(
+          Effect.gen(function* () {
+            if (scanCacheLoaded && !scanCacheLoadBlocked) return;
+            const snapshotResult = yield* Effect.result(
+              scanStore.read.pipe(Effect.provideService(FileSystem.FileSystem, fileSystem)),
+            );
+            const snapshot = Result.isSuccess(snapshotResult) ? snapshotResult.success : null;
+            let blocked = snapshot !== null ? snapshot.blocked : scanStore.isBlocked();
+            let document: unknown = snapshot?.document ?? null;
+            if (!blocked && document === null) {
+              for (const fileName of LEGACY_SCAN_CACHE_FILE_NAMES) {
+                const legacyResult = yield* Effect.result(
+                  fileSystem
+                    .readFileString(path.join(config.stateDir, fileName))
+                    .pipe(Effect.flatMap((raw) => decodeScanCacheFile(raw))),
+                );
+                if (Result.isSuccess(legacyResult)) {
+                  document = legacyResult.success;
+                  cacheDirty = true;
+                  break;
+                }
+                if (
+                  PlatformError.isPlatformError(legacyResult.failure) &&
+                  legacyResult.failure.reason._tag !== "NotFound"
+                ) {
+                  blocked = true;
+                  break;
+                }
+              }
+            }
+            const wasBlocked = scanCacheLoadBlocked;
+            scanCacheLoadBlocked = blocked;
+            if (document === null) {
+              if (!blocked) {
+                degradedLoadedFiles.clear();
+                degradedLoadedSources.clear();
+              }
+              scanCacheLoaded = true;
+              return;
+            }
+            const decoded = snapshot?.entries ?? decodeScanCache(document, transcriptFormats);
+            if (!wasBlocked) {
+              for (const [filePath, entry] of decoded) {
+                setFileCache(filePath, entry);
+                if (blocked) degradedLoadedFiles.set(filePath, entry);
+              }
+            } else {
+              // Restore recovered snapshot key order (duplicate attribution is order-sensitive)
+              // while preserving fresher locally scanned entries.
+              const merged = new Map<string, CachedFile>();
+              const nextDegraded = new Map<string, CachedFile>();
+              for (const [filePath, entry] of decoded) {
+                const existing = fileCache.get(filePath);
+                const useRecovered =
+                  existing === undefined ||
+                  existing === degradedLoadedFiles.get(filePath) ||
+                  isNewerCachedFile(entry, existing);
+                const chosen = useRecovered ? entry : existing;
+                merged.set(filePath, chosen);
+                if (blocked && useRecovered) nextDegraded.set(filePath, chosen);
+              }
+              for (const [filePath, existing] of fileCache) {
+                if (!merged.has(filePath)) merged.set(filePath, existing);
+              }
+              for (const filePath of fileCache.keys()) deleteFileCache(filePath);
+              for (const [filePath, entry] of merged) setFileCache(filePath, entry);
+              degradedLoadedFiles.clear();
+              for (const [filePath, entry] of nextDegraded) {
+                degradedLoadedFiles.set(filePath, entry);
+              }
+            }
+            if (snapshot?.complete && !blocked && !cacheDirty) {
+              persistedFileCacheVersion = fileCacheVersion;
+            }
+            scanCacheLoaded = true;
+            const sources = decodeCachedSources(document);
+            if (Option.isSome(sources)) {
+              for (const [key, source] of Object.entries(sources.value.sources)) {
+                const existing = sourceCache.get(key);
+                if (
+                  !wasBlocked ||
+                  existing === undefined ||
+                  existing === degradedLoadedSources.get(key)
+                ) {
+                  sourceCache.set(key, source);
+                  if (blocked) degradedLoadedSources.set(key, source);
+                }
+              }
+              // Coverage describes the saved files, so it needs every one, in this version's format.
+              if (snapshot?.complete && !blocked && fileCache.size > 0) {
+                for (const [key, since] of Object.entries(sources.value.coveredSince ?? {})) {
+                  if (!wasBlocked || !coveredSince.has(key)) coveredSince.set(key, since);
+                }
+              }
+            }
+            if (!blocked) {
+              degradedLoadedFiles.clear();
+              degradedLoadedSources.clear();
+            }
+          }),
+        ),
   );
 
   interface PersistedSummaryEntry {
@@ -1048,7 +1141,6 @@ export const make = Effect.gen(function* () {
     }).pipe(Effect.ignoreCause),
   );
 
-  const writeScanCache = makeScanCacheWriter();
   // Serialize writes so concurrently finished window scans cannot overwrite newer snapshots.
   const persistLock = yield* Semaphore.make(1);
 
@@ -1080,34 +1172,38 @@ export const make = Effect.gen(function* () {
 
   // Clear dirty before encoding to retain concurrent changes; restore it on failure for retry.
   const persistCaches = Effect.gen(function* () {
-    if (cacheDirty) {
+    if (scanCacheLoadBlocked) {
+      yield* ensureScanCacheLoaded;
+    }
+    if (cacheDirty && !scanCacheLoadBlocked) {
       cacheDirty = false;
       const snapshotFileCacheVersion = fileCacheVersion;
-      yield* Effect.sync(() =>
-        writeScanCache(fileCache, {
+      yield* scanStore
+        .write(new Map(fileCache), {
           sources: Object.fromEntries(sourceCache),
           coveredSince: Object.fromEntries(coveredSince),
-        }),
-      ).pipe(
-        Effect.flatMap((contents) => writeCacheFile(scanCachePath, contents)),
-        Effect.tap(() =>
-          Effect.sync(() => {
-            persistedFileCacheVersion = snapshotFileCacheVersion;
-          }),
-        ),
-        Effect.andThen(
-          Effect.suspend(() => {
-            if (supersededFilesRemoved) return Effect.void;
-            supersededFilesRemoved = true;
-            return removeSupersededCacheFiles;
-          }),
-        ),
-        Effect.catchCause(() =>
-          Effect.sync(() => {
-            cacheDirty = true;
-          }),
-        ),
-      );
+        })
+        .pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+          Effect.tap(() =>
+            Effect.sync(() => {
+              persistedFileCacheVersion = snapshotFileCacheVersion;
+            }),
+          ),
+          Effect.andThen(
+            Effect.suspend(() => {
+              if (supersededFilesRemoved) return Effect.void;
+              supersededFilesRemoved = true;
+              return removeSupersededCacheFiles;
+            }),
+          ),
+          Effect.catchCause(() =>
+            Effect.sync(() => {
+              cacheDirty = true;
+            }),
+          ),
+        );
     }
     if (
       summaryCacheDirty &&
@@ -2288,6 +2384,7 @@ export const make = Effect.gen(function* () {
     const isSettledSummary =
       !fromMemory &&
       !staleFileSnapshot &&
+      !scanCacheLoadBlocked &&
       scanFileCacheVersion === fileCacheVersion &&
       pendingAccessRequests.length === 0 &&
       !sources.some(
