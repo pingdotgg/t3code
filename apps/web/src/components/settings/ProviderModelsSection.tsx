@@ -14,7 +14,6 @@ import type { MessageResolver } from "../../i18n/messages";
 import { cn } from "../../lib/utils";
 import { sortModelsForProviderInstance } from "../../modelOrdering";
 import { MAX_CUSTOM_MODEL_LENGTH } from "../../modelSelection";
-import { textDirection } from "../../textDirection";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Switch } from "../ui/switch";
@@ -352,7 +351,7 @@ export function ProviderModelsSection({
       <div className="flex flex-wrap items-center justify-between gap-2">
         {showFilter ? (
           <Input
-            dir={textDirection(filter) ?? "auto"}
+            dir="auto"
             value={filter}
             onChange={(event) => setFilter(event.target.value)}
             onKeyDown={(event) => {
@@ -557,7 +556,6 @@ const ProviderModelRow = memo(function ProviderModelRow({
   const gt = useGT();
   const m = useMessages();
   const capLabels = describeModelCapabilities(model, flagMissingReasoning, m);
-  const nameDirection = textDirection(model.name);
   const nameClassName = cn("text-xs", isHidden ? "text-muted-foreground" : "text-foreground/90");
   const pickerTooltip = model.isCustom
     ? gt`Custom models are always shown in the picker`
@@ -598,7 +596,7 @@ const ProviderModelRow = memo(function ProviderModelRow({
           }
           label={
             <>
-              <div dir={nameDirection}>{model.name}</div>
+              <div dir="auto">{model.name}</div>
               {model.name !== model.slug ? (
                 <code className="font-mono text-2xs text-muted-foreground">{model.slug}</code>
               ) : null}
@@ -606,7 +604,7 @@ const ProviderModelRow = memo(function ProviderModelRow({
           }
           align="start"
         >
-          <span dir={nameDirection} className={cn(nameClassName, "max-w-full shrink-0 truncate")}>
+          <span dir="auto" className={cn(nameClassName, "max-w-full shrink-0 truncate")}>
             {model.name}
           </span>
           {model.name !== model.slug ? (
