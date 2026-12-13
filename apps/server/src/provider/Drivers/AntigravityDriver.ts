@@ -28,6 +28,7 @@ import {
   resolveSelfInvocation,
 } from "@t3tools/shared/nodeRuntime";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
+import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
@@ -59,6 +60,7 @@ import {
   antigravityAuthConfigIssue,
   antigravityAuthLabel,
   antigravityAuthUsesBrowser,
+  antigravitySignInFailureMessage,
   buildAntigravityAcpSpawnInput,
   isAntigravitySignInRequiredError,
   prepareAntigravityProfile,
@@ -899,7 +901,9 @@ export const AntigravityDriver: ProviderDriver<
         ),
         Effect.forkScoped,
       );
-      yield* Stream.runDrain(child.stderr).pipe(Effect.ignore, Effect.forkScoped);
+      const stderr = yield* collectUint8StreamText({ stream: child.stderr, maxBytes: 4_096 }).pipe(
+        Effect.forkScoped,
+      );
       return {
         submit: (response: string) => Deferred.succeed(code, response).pipe(Effect.asVoid),
         completed: Effect.gen(function* () {
@@ -909,13 +913,14 @@ export const AntigravityDriver: ProviderDriver<
               failed("Antigravity returned an invalid Google sign-in link.", cause),
             ),
           );
+          const errorOutput = yield* Fiber.join(stderr).pipe(
+            Effect.mapError((cause) => failed("Could not read Antigravity sign-in output.", cause)),
+          );
           const exitCode = yield* child.exitCode.pipe(
             Effect.mapError((cause) => failed("Antigravity sign-in stopped unexpectedly.", cause)),
           );
           if (Number(exitCode) !== 0) {
-            return yield* failed(
-              "Antigravity could not finish Google sign-in. Start sign-in again.",
-            );
+            return yield* failed(antigravitySignInFailureMessage(errorOutput.text));
           }
         }),
       };

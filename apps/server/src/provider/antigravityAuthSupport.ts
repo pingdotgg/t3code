@@ -30,6 +30,12 @@ export const ANTIGRAVITY_AUTH_BROWSER_MARKER = "__T3_ANTIGRAVITY_AUTH_URL__";
 export const ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE =
   "Sign in to Antigravity in Settings before you continue.";
 
+export function antigravitySignInFailureMessage(stderr: string) {
+  return stderr.includes("unified Google session is active")
+    ? "A unified Google session is active in the terminal. It already authenticates Antigravity; use the terminal-authenticated provider, or run `agy login` in a terminal to switch accounts."
+    : "Antigravity could not finish Google sign-in. Start sign-in again.";
+}
+
 const maxAuthorizationUrlLength = 16_384;
 const maxBrowserHelperLineLength =
   Math.max(ANTIGRAVITY_AUTH_BROWSER_MARKER.length, ANTIGRAVITY_AUTH_STDOUT_PREFIX.length) +

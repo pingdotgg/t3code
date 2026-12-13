@@ -14,6 +14,7 @@ import {
   ANTIGRAVITY_AUTH_BROWSER_MARKER,
   ANTIGRAVITY_AUTH_STDOUT_PREFIX,
   ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE,
+  antigravitySignInFailureMessage,
   type AntigravityAuthConfig,
   type AntigravityProfile,
   buildAntigravityAcpSpawnInput,
@@ -34,6 +35,24 @@ const encode = (text: string) => new TextEncoder().encode(text);
 const encodeUnknownJson = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 
 const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
+
+describe("Antigravity sign-in failures", () => {
+  it("explains when a terminal unified Google session blocks sign-in", () => {
+    expect(
+      antigravitySignInFailureMessage(
+        "Error: unified Google session is active; run 'agy login' to sign in again\n",
+      ),
+    ).toBe(
+      "A unified Google session is active in the terminal. It already authenticates Antigravity; use the terminal-authenticated provider, or run `agy login` in a terminal to switch accounts.",
+    );
+  });
+
+  it("keeps the generic message for other sign-in failures", () => {
+    expect(antigravitySignInFailureMessage("Error: network unavailable")).toBe(
+      "Antigravity could not finish Google sign-in. Start sign-in again.",
+    );
+  });
+});
 
 describe("Antigravity process environment", () => {
   const profile: AntigravityProfile = {
