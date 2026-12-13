@@ -3129,18 +3129,19 @@ export const readClaudeLaunchArgSettings = Effect.fn("ClaudeAdapterV2.readLaunch
     const value = parseCliArgs(input.settings.launchArgs, claudeLaunchArgParseOptions).flags
       .settings;
     if (value === undefined) return undefined;
-    const trimmed = value?.trim() ?? "";
-    if (trimmed.length === 0) return yield* new ClaudeSettingsLaunchArgError({});
+    if (value === null || value.trim().length === 0) {
+      return yield* new ClaudeSettingsLaunchArgError({});
+    }
     // The CLI also wants a closing brace, but then malformed JSON, secrets included, would
     // become the file path in the error message.
-    if (trimmed.startsWith("{")) {
-      return (yield* decodeClaudeLaunchArgSettings(trimmed).pipe(
+    if (value.trimStart().startsWith("{")) {
+      return (yield* decodeClaudeLaunchArgSettings(value.trim()).pipe(
         Effect.mapError((cause) => new ClaudeSettingsLaunchArgError({ cause })),
       )) as ClaudeSdkSettings;
     }
     const filePath = input.path.resolve(
       input.cwd ?? ".",
-      expandHomePath(trimmed, yield* HostProcess.HomeDirectory),
+      expandHomePath(value, yield* HostProcess.HomeDirectory),
     );
     return (yield* input.fileSystem.readFileString(filePath).pipe(
       Effect.flatMap(decodeClaudeLaunchArgSettings),

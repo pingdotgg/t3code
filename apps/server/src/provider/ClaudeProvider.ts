@@ -515,10 +515,9 @@ const readClaudeLaunchArgAuthEnv = Effect.fn("readClaudeLaunchArgAuthEnv")(funct
 ): Effect.fn.Return<Record<string, string>, never, FileSystem.FileSystem | Path.Path> {
   const path = yield* Path.Path;
   const value =
-    parseCliArgs(claudeSettings.launchArgs, claudeLaunchArgParseOptions).flags.settings?.trim() ??
-    "";
+    parseCliArgs(claudeSettings.launchArgs, claudeLaunchArgParseOptions).flags.settings ?? "";
   const machineWide =
-    value.startsWith("{") ||
+    value.trimStart().startsWith("{") ||
     (value.length > 0 && path.isAbsolute(expandHomePath(value, yield* HostProcess.HomeDirectory)));
   if (!machineWide) return {};
   const settings = yield* readClaudeLaunchArgSettings({
