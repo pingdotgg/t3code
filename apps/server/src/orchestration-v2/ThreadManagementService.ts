@@ -47,7 +47,12 @@ import {
 } from "@t3tools/contracts";
 import { delegatedTaskProgress } from "@t3tools/provider-core/server/subagentProjection";
 import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
-import { latestUnheldRun, runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
+import {
+  latestExecutedRun,
+  latestRootProviderFailure,
+  latestUnheldRun,
+  runRanAfter,
+} from "@t3tools/shared/orchestrationV2ThreadError";
 import { threadTranscriptHeader } from "@t3tools/shared/threadTranscript";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as Clock from "effect/Clock";
@@ -1196,6 +1201,76 @@ const make = Effect.gen(function* () {
     if (selectedRun === undefined) {
       return { threadId: input.threadId, run: null, timedOut: false };
     }
+    // A linked caller commits one answer. A quota warning is provisional only
+    // while this task has an eligible retry or a claimed result that can drain at reset.
+    const pendingQuotaWork = Effect.fnUntraced(function* (
+      {
+        thread,
+        runs,
+        subagents,
+        allRuns,
+      }: ProjectionRecords<"runs" | "subagents"> & {
+        readonly allRuns: ReadonlyArray<OrchestrationV2Run>;
+      },
+      result: OrchestrationV2Run,
+    ) {
+      if (
+        input.runId === undefined ||
+        thread.archivedAt != null ||
+        thread.settledOverride === "settled"
+      )
+        return false;
+      if (
+        result.status === "failed" &&
+        result.providerInstanceId === thread.providerInstanceId &&
+        (yield* orchestrator
+          .usageLimitRetryPending(thread.id, result.id)
+          .pipe(Effect.mapError(loadError)))
+      )
+        return true;
+      const owners = new Set<RunId>();
+      for (const run of runs) {
+        if (
+          run.status !== "queued" ||
+          !run.queueHeld ||
+          run.queueHoldOwner?.reason !== "usage_limit"
+        )
+          continue;
+        const source = runs.find(
+          (candidate) => candidate.delegatedCompletion?.delivery?.messageId === run.userMessageId,
+        );
+        if (
+          source &&
+          subagents.some(
+            (task) => task.runId === source.id && task.completionDelivery?.state === "claimed",
+          )
+        )
+          owners.add(run.queueHoldOwner.runId);
+      }
+      if (owners.size === 0) return false;
+      const latest = latestExecutedRun(allRuns);
+      if (
+        !latest ||
+        (isTerminalRunStatus(latest.status) &&
+          latest.status !== "completed" &&
+          !(latest.status === "failed" && owners.has(latest.id)))
+      )
+        return false;
+      const { turnItems } = yield* getProjectThreadRecords(input, ["turnItems"], {
+        turnItemTypes: ["error"],
+        turnItemStatuses: ["failed"],
+        turnItemRunIds: [...owners],
+      });
+      return allRuns.some((run) => {
+        if (!owners.has(run.id) || run.status !== "failed" || !run.completedAt) return false;
+        const error = latestRootProviderFailure(run, turnItems);
+        return (
+          error?.class === "usage_limit" &&
+          error.resetAt != null &&
+          Date.parse(error.resetAt) > DateTime.toEpochMillis(run.completedAt)
+        );
+      });
+    });
     // A restart cuts a run and continues it as a new run. Follow that chain,
     // so a cut run is not the answer while its continuation is pending.
     // Runs per matching event and is already covered by the waitForThread span.
@@ -1268,8 +1343,9 @@ const make = Effect.gen(function* () {
         }
       }
       for (const run of laterRuns) {
-        if (run.restartContinuationOfRunId !== undefined) {
-          if (dropped.has(run.restartContinuationOfRunId)) dropped.add(run.id);
+        const continued = run.restartContinuationOfRunId ?? run.usageLimitContinuationOfRunId;
+        if (continued !== undefined) {
+          if (dropped.has(continued)) dropped.add(run.id);
           continue;
         }
         const own = messagesByRun.get(run.id) ?? [];
@@ -1287,6 +1363,7 @@ const make = Effect.gen(function* () {
       const kept = (runId: RunId | null | undefined) => runId == null || !dropped.has(runId);
       const records = {
         ...all,
+        allRuns: all.runs,
         runs: all.runs.filter((run) => kept(run.id)),
         messages: all.messages.filter((message) => kept(message.runId)),
         subagents: all.subagents.filter((task) => kept(task.runId)),
@@ -1308,6 +1385,7 @@ const make = Effect.gen(function* () {
       // The thread-wide check would count the runs left out above, so check the kept runs from
       // the result on, as that check does.
       const resultRun = progress.resultRun;
+      if (yield* pendingQuotaWork(records, resultRun)) return undefined;
       const pending =
         dropped.size === 0
           ? yield* orchestrator
@@ -1354,7 +1432,12 @@ const make = Effect.gen(function* () {
             // What delegated work reads besides runs: tasks and their
             // deliveries, and a provider thread's background tasks.
             ...(untilDelegatedWorkSettled
-              ? (["subagent.updated", "provider-thread.updated"] as const)
+              ? ([
+                  "subagent.updated",
+                  "provider-thread.updated",
+                  "thread.metadata-updated",
+                  "thread.provider-switched",
+                ] as const)
               : []),
           ] as const
         ).map((eventType) =>

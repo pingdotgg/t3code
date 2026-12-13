@@ -68,9 +68,9 @@ describe("Spec: Delegated Completion Delivery", () => {
     },
   );
 
-  it.effect(
-    "holds an idle delegate's completion wake and reports the usage limit to its parent",
-    () => {
+  it.effect.each(["manual continuation", "reset without retry"] as const)(
+    "reports the limit and delivers a held nested result after %s",
+    (recovery) => {
       const parent = Thread.ref("parent");
       const child = Thread.ref("limited");
       const nested = Thread.ref("nested");
@@ -103,12 +103,16 @@ describe("Spec: Delegated Completion Delivery", () => {
         Story.projection(parent, (p) => {
           assert.equal(p.subagents[0]?.status, "failed");
         }),
-        Story.when(Thread.continue(child)),
-        Story.call(Provider.resumeTurn, { threadId: child }),
-        Story.succeed(Provider.resumeTurn),
-        Story.emit(Provider.turnRunning(child)),
-        Story.emit(Provider.assistantMessage(child, "Waiting for the report")),
-        Story.emit(Provider.turnCompleted(child)),
+        ...(recovery === "manual continuation"
+          ? [
+              Story.when(Thread.continue(child)),
+              Story.call(Provider.resumeTurn, { threadId: child }),
+              Story.succeed(Provider.resumeTurn),
+              Story.emit(Provider.turnRunning(child)),
+              Story.emit(Provider.assistantMessage(child, "Waiting for the report")),
+              Story.emit(Provider.turnCompleted(child)),
+            ]
+          : [Story.advance("1 minute"), Story.resumeQueuedRuns()]),
         Story.turnStarts(child, /scheduled/),
         Story.emit(Provider.assistantMessage(child, "Scheduled work complete")),
         Story.emit(Provider.turnCompleted(child)),

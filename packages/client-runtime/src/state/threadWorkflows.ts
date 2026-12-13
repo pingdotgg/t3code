@@ -9,7 +9,7 @@ import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
-import { limitedQueueRun } from "./threadExecution.ts";
+import { limitedQueueRun, queuedProviderInstanceId } from "./threadExecution.ts";
 import { compactionBlocksSteering } from "./composerDispatch.ts";
 import type { ThreadStructure } from "./models.ts";
 
@@ -225,10 +225,7 @@ export function deriveThreadQueueWorkflowState(
       messageId: run.userMessageId,
       blockedByUsageLimit:
         limited !== null &&
-        limited.providerInstanceId ===
-          (message?.followsThreadSelection
-            ? projection.thread.modelSelection.instanceId
-            : run.providerInstanceId),
+        limited.providerInstanceId === queuedProviderInstanceId(projection, run, message),
       stopBlocksPromotion: stopRequested && !(message !== undefined && isSlashCommand(message)),
       startsOwnTurn: run.freshContext === true || run.outputSchema !== undefined,
       ...(message?.context ? { context: message.context } : {}),

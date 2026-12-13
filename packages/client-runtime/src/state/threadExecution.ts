@@ -449,6 +449,18 @@ export function formatProviderSubagentStatus(
     : resolve(msg`${{ label }} in ${{ elapsed }}`);
 }
 
+export function queuedProviderInstanceId(
+  projection: ThreadStructure,
+  run: ThreadStructure["runs"][number],
+  message: ThreadStructure["messages"][number] | undefined,
+) {
+  return message?.followsThreadSelection ||
+    message?.delegatedCompletion !== undefined ||
+    (message?.notification?.source.kind === "monitor" && message.creationSource !== "provider")
+    ? projection.thread.modelSelection.instanceId
+    : run.providerInstanceId;
+}
+
 // Manual queue starts only check the latest executed run. A hold for an older
 // account can still wait for automatic recovery while the user can retry it.
 export function limitedQueueRun(projection: ThreadStructure) {
@@ -460,9 +472,11 @@ export function limitedQueueRun(projection: ThreadStructure) {
   const limited = latestRootProviderFailure(latest, projection.turnItems)?.class === "usage_limit";
   for (const run of projection.runs) {
     if (run.status !== "queued" || !run.queueHeld) continue;
-    if (run.queueHoldOwner?.reason === "usage_limit" && run.queueHoldOwner.runId === latest.id)
+    const owner = run.queueHoldOwner;
+    if (!limited && !(owner?.reason === "usage_limit" && owner.runId === latest.id)) continue;
+    const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
+    if (queuedProviderInstanceId(projection, run, message) === latest.providerInstanceId)
       return latest;
-    if (limited && run.providerInstanceId === latest.providerInstanceId) return latest;
   }
   return null;
 }

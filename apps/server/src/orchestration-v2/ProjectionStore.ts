@@ -6528,8 +6528,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
     );
 
-    // A successful turn on another account takes the failed run out of the usual recovery
-    // candidates. Its queue still has a reset to honor, even after a restart.
+    // Independent work can outlive a failed turn even when a retry was disabled
+    // or another account has since completed a turn.
     const getLimitHeldQueues = Effect.fn("ProjectionStore.getLimitHeldQueues")(
       function* () {
         return yield* sql<LimitHeldQueue>`
@@ -6545,11 +6545,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           AND json_extract(error.payload_json, '$.failure.class') = 'usage_limit'
           AND t.archived_at IS NULL AND t.deleted_at IS NULL
           AND json_extract(t.payload_json, '$.settledOverride') IS NOT 'settled'
-          AND (SELECT status FROM orchestration_v2_projection_runs
+          AND (SELECT status = 'completed' OR (
+                status = 'failed' AND run_id = error.run_id AND
+                julianday(json_extract(error.payload_json, '$.failure.resetAt')) > julianday(completed_at)
+              ) FROM orchestration_v2_projection_runs
             WHERE thread_id = q.thread_id AND status <> 'queued'
               AND NOT (status = 'cancelled' AND json_extract(payload_json, '$.startedAt') IS NULL)
             ORDER BY completed_at IS NULL DESC, completed_at DESC, ordinal DESC, run_id DESC
-            LIMIT 1) = 'completed'
+            LIMIT 1)
       `;
       },
       Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),

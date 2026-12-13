@@ -671,11 +671,12 @@ export const make = Effect.gen(function* () {
             ...run,
             status: "queued",
             queueHeld: !joinsDrain,
-            queueHoldOwner: run.queueHeld
-              ? run.queueHoldOwner
-              : joinsDrain
-                ? released.queueHoldOwner
-                : restartOwner,
+            queueHoldOwner:
+              run.queueHeld || isReleasedLimitRun(run)
+                ? run.queueHoldOwner
+                : joinsDrain
+                  ? released.queueHoldOwner
+                  : restartOwner,
             ...(retryableRuns.length === 0 ? {} : { queuePosition: index + 1 }),
           },
         });

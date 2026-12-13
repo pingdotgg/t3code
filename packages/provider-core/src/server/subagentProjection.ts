@@ -423,6 +423,7 @@ export function subagentHoldsCompletion(
   return !runs.some(
     (run) =>
       run.status === "queued" &&
+      run.queueHeld === true &&
       run.queueHoldOwner?.reason === "usage_limit" &&
       run.userMessageId === delivery?.messageId,
   );

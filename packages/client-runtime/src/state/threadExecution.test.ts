@@ -255,6 +255,32 @@ describe("thread execution presentation", () => {
         true,
       ),
     ).toBe(true);
+    const switched = {
+      ...paused,
+      thread: {
+        ...paused.thread,
+        modelSelection: { ...paused.thread.modelSelection, instanceId: other.providerInstanceId },
+      },
+      messages: [
+        {
+          id: held.userMessageId,
+          threadId: held.threadId,
+          runId: held.id,
+          nodeId: null,
+          role: "user" as const,
+          createdBy: "user" as const,
+          creationSource: "mobile" as const,
+          text: "Continue",
+          attachments: [],
+          streaming: false,
+          createdAt: now,
+          updatedAt: now,
+          followsThreadSelection: true as const,
+        },
+      ],
+    };
+    expect(deriveThreadQueueWorkflowState(switched).requiresContinuation).toBe(false);
+    expect(canResumeThread(switched, null, true)).toBe(true);
     const cancelledQueued = {
       ...run("cancelled-queued", 3, "cancelled"),
       startedAt: null,
