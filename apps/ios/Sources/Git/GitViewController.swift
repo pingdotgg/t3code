@@ -12,7 +12,15 @@ final class GitViewController: UITableViewController {
     private var changedTurns: [GitTurn] = []
     private var showAllTurns = false
     private var visibleTurns: [GitTurn] { showAllTurns ? turns : changedTurns }
-    private var local: JSON = .null
+    private var local: JSON = .null {
+        willSet {
+            guard let sheet = actionSheet, !sheet.isBeingDismissed else { return }
+            if local["refName"] != newValue["refName"]
+                || local["workingTree"]["detachedAt"] != newValue["workingTree"]["detachedAt"] {
+                sheet.dismiss(animated: true)
+            }
+        }
+    }
     private var remote: JSON = .null
     private var subscription: Task<Void, Never>?
     private var folderRequest: Task<Void, Never>?
@@ -100,6 +108,16 @@ final class GitViewController: UITableViewController {
         changedTurns = next.filter(\.hasFiles)
         if isViewLoaded { tableView.reloadData() }
     }
+
+    // A popover can leave the covered file rows in the accessibility tree.
+    private final class ChangesTable: UITableView {
+        override var accessibilityElementsHidden: Bool {
+            get { super.accessibilityElementsHidden || (delegate as? GitViewController)?.presentedViewController is UIAlertController }
+            set { super.accessibilityElementsHidden = newValue }
+        }
+    }
+
+    override func loadView() { tableView = ChangesTable(frame: .zero, style: .plain) }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -278,21 +296,33 @@ final class GitViewController: UITableViewController {
     private var displayedAccess = BranchAccess.unavailable
     private weak var actionSheet: UIAlertController?
     private weak var branchAction: UIAlertAction?
+    private weak var requestAction: UIAlertAction?
 
     func refreshAgentActivity() {
         if isViewLoaded, displayedAccess != branchAccess { render() }
     }
 
-    private func updateBranchAction(_ access: BranchAccess) {
-        guard let branchAction, let sheet = actionSheet else { return }
-        branchAction.isEnabled = access.socket != nil
-        sheet.message = [destination, access.error?.message].compactMap { $0 }.joined(separator: "\n")
+    private func updateActions(_ access: BranchAccess) {
+        guard let sheet = actionSheet, !sheet.isBeingDismissed else { return }
+        let canSwitch = access.socket != nil
+        branchAction?.isEnabled = canSwitch
+        requestAction?.isEnabled = local["isDefaultRef"].bool != true || canSwitch
+        // Adding lines to an open popover clips the last action on iPhone.
+        let state = switch access {
+        case .allowed: String(localized: "Idle")
+        case .working: String(localized: "Working")
+        case .unavailable: String(localized: "Unavailable")
+        }
+        let agent = branchAction == nil ? nil : String(localized: "Agent") + " · " + state
+        let ref = branch.map(visibleApprovalText) ?? String(localized: "Detached HEAD")
+        let heading = [ref, destination, agent].compactMap { $0 }.joined(separator: "\n")
+        if sheet.title != heading { sheet.title = heading }
     }
 
     private func render() {
         displayedAccess = branchAccess
         let canSwitch = displayedAccess.socket != nil
-        updateBranchAction(displayedAccess)
+        updateActions(displayedAccess)
         summary = []
         fileRows = 0..<0
         if let statusError {
@@ -815,8 +845,10 @@ extension GitViewController {
     private func showActions() {
         guard canWrite, activity == nil else { return }
         let access = branchAccess
-        let canSwitch = access.socket != nil
-        let sheet = UIAlertController(title: branch ?? String(localized: "Detached HEAD"), message: destination, preferredStyle: .actionSheet)
+        let sheet = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
+        actionSheet = sheet
+        branchAction = nil
+        requestAction = nil
         @discardableResult
         func add(_ title: String, _ run: @escaping () -> Void) -> UIAlertAction {
             let action = UIAlertAction(title: title, style: .default) { [weak self, cwd, commitTarget] _ in
@@ -829,13 +861,14 @@ extension GitViewController {
             if !onlyStagedChanges { add(GitCommitAction.commit.title + "…") { self.chooseFiles(.commit) } }
             if hasStagedChanges { add(GitCommitAction.staged.title + "…") { self.chooseFiles(.staged) } }
             if branch != nil, local["hasPrimaryRemote"].bool == true {
-                func addCommit(_ operation: GitCommitAction.Operation) {
+                @discardableResult
+                func addCommit(_ operation: GitCommitAction.Operation) -> UIAlertAction {
                     let action = GitCommitAction(operation: operation)
-                    add(action.title + "…") { self.chooseCommitSource(operation) }
+                    return add(action.title + "…") { self.chooseCommitSource(operation) }
                 }
                 addCommit(.push)
-                if remote["pr"]["state"].string != "open", local["isDefaultRef"].bool != true || canSwitch {
-                    addCommit(.request)
+                if remote["pr"]["state"].string != "open", local["isDefaultRef"].bool != true || access != .unavailable {
+                    requestAction = addCommit(.request)
                 }
             }
         }
@@ -871,10 +904,9 @@ extension GitViewController {
             }
         }
         if access != .unavailable {
-            actionSheet = sheet
             branchAction = add(String(localized: "Branches and worktrees…")) { self.chooseBranch() }
-            updateBranchAction(access)
         }
+        updateActions(access)
         sheet.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
         if let popover = sheet.popoverPresentationController {
             // Using the whole table as the source leaves no room for actions on the cover.
@@ -964,7 +996,9 @@ extension GitViewController {
             guard let self else { return }
             let access = branchAccess
             guard access.socket == socket else {
-                reportFailure(access.error ?? RPCSubscription.changed)
+                let reason = (access.error ?? RPCSubscription.changed).message
+                let alert = paneConfirmation(title: reason + "\n" + destination, cancel: String(localized: "OK"))
+                present(alert, animated: true)
                 return
             }
             run(String(localized: "Changing checkout…")) {
