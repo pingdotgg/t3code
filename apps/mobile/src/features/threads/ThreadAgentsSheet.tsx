@@ -1,4 +1,5 @@
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   deriveThreadSubagentsOverview,
@@ -36,6 +37,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { TreeBranch, TreeRow } from "../../components/ui/TreeRow";
 import type { TreeRowProps } from "../../components/ui/TreeRow.types";
 import { cn } from "../../lib/cn";
+import { useThreadShell } from "../../state/entities";
 import {
   environmentThreadDetails,
   environmentThreadShells,
@@ -44,7 +46,10 @@ import {
 import { InspectorSheetContext } from "../layout/workspace-inspector-sheet";
 import { SubagentMetadataSegments } from "./SubagentRow";
 import { SUBAGENT_TONE_TEXT_CLASS, SubagentStatusDot } from "./SubagentStatusDot";
-import { resolveSubagentRowPresentation } from "./threadAgentsPresentation";
+import {
+  resolveSubagentRowPresentation,
+  threadShellNeedsApproval,
+} from "./threadAgentsPresentation";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
 import { useSubagentStop } from "./useSubagentStop";
 import { MetaSeparator, ThreadWorkflowGroup } from "./ThreadWorkflowGroup";
@@ -402,6 +407,9 @@ function AgentRow(props: {
   const { row, reach } = props;
   const gt = useGT();
   const messages = useMessages();
+  const childShell = useThreadShell(
+    row.childThreadId === null ? null : scopeThreadRef(props.environmentId, row.childThreadId),
+  );
   const stop = useSubagentStop({
     environmentId: props.environmentId,
     subagent: row.rawSubagent ?? row.subagent,
@@ -433,7 +441,12 @@ function AgentRow(props: {
       : row.childThreadId !== null
         ? { environmentId: props.environmentId, threadId: row.childThreadId }
         : null;
-  const presentation = resolveSubagentRowPresentation(displaySubagent, target !== null, messages);
+  const presentation = resolveSubagentRowPresentation(
+    displaySubagent,
+    target !== null,
+    messages,
+    threadShellNeedsApproval(childShell),
+  );
 
   return (
     <TreeRow

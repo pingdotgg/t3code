@@ -2,6 +2,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { elevationRequestListedApart } from "@t3tools/client-runtime/elevation";
 import type { PendingElevationRequest } from "@t3tools/client-runtime/state/elevation";
+import type { EnvironmentId } from "@t3tools/contracts";
 import { StackActions, useNavigation } from "@react-navigation/native";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as SecureStore from "expo-secure-store";
@@ -72,6 +73,7 @@ function useArrivalHaptic(pending: readonly PendingElevationRequest[]): void {
  */
 function useSudoApprovalPushes(pending: readonly PendingElevationRequest[]): void {
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
+  const liveEnvironments = useAtomValue(elevation.liveEnvironmentsAtom);
   const threadPaths = pending
     .flatMap(({ environmentId, request }) =>
       request.threadId === null
@@ -104,16 +106,23 @@ function useSudoApprovalPushes(pending: readonly PendingElevationRequest[]): voi
     );
   }, [presentations]);
 
-  // Startup is empty before it connects, so only clear once requests were seen and then left.
-  const hadPending = useRef(false);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the native sudo notifications once pending requests are gone
+  // Startup and disconnects can be temporarily empty; only clear once every environment that had a
+  // pending request has delivered a live snapshot confirming it is gone.
+  const seenEnvironments = useRef(new Set<EnvironmentId>());
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the native sudo notifications once pending requests are confirmed gone
   useEffect(() => {
-    if (pending.length > 0) hadPending.current = true;
-    else if (hadPending.current) {
-      hadPending.current = false;
+    if (pending.length > 0) {
+      for (const entry of pending) seenEnvironments.current.add(entry.environmentId);
+      return;
+    }
+    if (seenEnvironments.current.size === 0) return;
+    if (
+      [...seenEnvironments.current].every((environmentId) => liveEnvironments.has(environmentId))
+    ) {
+      seenEnvironments.current.clear();
       clearAndroidSudoApprovals();
     }
-  }, [pending.length]);
+  }, [liveEnvironments, pending]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to native sudo notification taps while mounted
   useEffect(
@@ -199,7 +208,7 @@ function useOpenThreadsList(): () => void {
   const { layout, revealPrimarySidebar } = useAdaptiveWorkspaceLayout();
   const selectTab = useSelectWorkspaceTab();
   return () => {
-    selectTab("threads");
+    selectTab("threads", { openList: true });
     if (layout.usesSplitView) revealPrimarySidebar();
   };
 }

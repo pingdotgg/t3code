@@ -564,7 +564,7 @@ function AdaptiveWorkspaceLayoutContent(
    */
   const openWorkspaceTab = (
     tab: WorkspaceTab | "settings",
-    options?: { readonly columns?: boolean },
+    options?: { readonly columns?: boolean; readonly openList?: boolean },
   ) => {
     const state = rootStackState(navigation);
     if (!state) return;
@@ -579,6 +579,7 @@ function AdaptiveWorkspaceLayoutContent(
         columns: workspaceTabColumns(Platform.OS, tab, options?.columns ?? layout.usesSplitView),
         // Chats that is already selected opens on its list, like any selected tab pressed again.
         fromAnotherTab:
+          options?.openList !== true &&
           Platform.OS === "ios" &&
           (workspace?.isTabActive("threads") !== true ||
             routes.some((route) => route.name === "Settings")),

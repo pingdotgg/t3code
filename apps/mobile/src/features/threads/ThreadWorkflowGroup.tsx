@@ -26,6 +26,7 @@ import { SUBAGENT_TONE_TEXT_CLASS, SubagentStatusDot } from "./SubagentStatusDot
 import {
   nextWorkflowSelection,
   resolveSubagentRowPresentation,
+  threadShellNeedsApproval,
   workflowMemberDetail,
   workflowMemberMetadata,
   workflowRail,
@@ -210,6 +211,7 @@ function WorkflowMemberRow(props: {
     },
     false,
     m,
+    threadShellNeedsApproval(shell),
   );
   const { detail, error } = workflowMemberDetail(member);
   const metadata = workflowMemberMetadata(member, props.provider.provider, m);

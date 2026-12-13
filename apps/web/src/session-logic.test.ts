@@ -1731,4 +1731,16 @@ describe("one row per sudo", () => {
     const next = deriveTimelineEntriesFromVisibleTurnItemsWithState(nextInput, previous);
     expect(next.entries.map((entry) => entry.id)).toEqual(["elevation"]);
   });
+
+  it("drops the command row when a pending request settles in place while the command is unchanged", () => {
+    const previous = deriveTimelineEntriesFromVisibleTurnItemsWithState({
+      visibleTurnItems: [command, request("pending")],
+      optimisticMessages: [],
+    });
+    const nextInput = { visibleTurnItems: [command, request("denied")], optimisticMessages: [] };
+    const next = deriveTimelineEntriesFromVisibleTurnItemsWithState(nextInput, previous);
+    expect(next.entries.map((entry) => entry.id)).toEqual(["elevation"]);
+    const [entry] = next.entries;
+    expect(entry?.kind === "event" ? entry.elevationCommand : undefined).toBe(command);
+  });
 });

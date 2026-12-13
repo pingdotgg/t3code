@@ -11,6 +11,7 @@ import { isThreadManagementError, threadManagementFailure } from "../../Orchestr
 import {
   assertSendableThread,
   dispatchFailure,
+  makeAccountCheck,
   newCommandId,
   readThread,
   unavailable,
@@ -94,6 +95,10 @@ export const layer = McpToolAccess.toLayer(
                 : undefined,
             );
             yield* assertSendableThread(projection.thread, caller?.id);
+            if (caller !== undefined && caller.id !== projection.thread.id) {
+              const assertAccountAllowed = yield* makeAccountCheck;
+              yield* assertAccountAllowed(caller.id, projection.thread.modelSelection);
+            }
             if (projection.thread.archivedAt !== null)
               return yield* new OrchestratorMcpFailure({
                 code: "invalid_request",

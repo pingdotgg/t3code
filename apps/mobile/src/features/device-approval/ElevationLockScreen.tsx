@@ -52,11 +52,22 @@ function LockScreenRequest() {
     const timer = setTimeout(() => setWaitedOut(true), ARRIVAL_TIMEOUT_MS);
     return () => clearTimeout(timer);
   }, []);
-  const found =
-    session === null ? null : pendingRequestForNotificationIntent(session.intent, pending, now);
-  const current = found === "expired" ? null : found;
-  // The card keeps the request it showed until a fresh list says how it ended.
+  // Pin the first matched request ID so resolving it elsewhere never jumps to an older request.
   const [shown, setShown] = useState<PendingElevationRequest | null>(null);
+  const found =
+    session === null || shown !== null
+      ? null
+      : pendingRequestForNotificationIntent(session.intent, pending, now);
+  const current =
+    shown !== null
+      ? (pending.find(
+          (entry) =>
+            entry.environmentId === shown.environmentId &&
+            entry.request.requestId === shown.request.requestId,
+        ) ?? null)
+      : found === "expired"
+        ? null
+        : found;
   if (current !== null && current !== shown) setShown(current);
   const state = lockScreenRequestState({
     shown,

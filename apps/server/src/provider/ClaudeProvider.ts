@@ -993,7 +993,10 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
           checkedAt: usageCheckedAt,
         }).limits;
   const oauthUsage =
-    resolveOAuthUsage && capabilities.subscriptionType && parsedVersion
+    resolveOAuthUsage &&
+    capabilities.subscriptionType &&
+    !capabilities.apiKeySource &&
+    parsedVersion
       ? yield* resolveOAuthUsage(parsedVersion)
       : undefined;
   const provider = buildServerProvider({

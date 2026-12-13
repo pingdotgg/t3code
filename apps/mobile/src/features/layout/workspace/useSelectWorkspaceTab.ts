@@ -8,9 +8,9 @@ import type { WorkspaceTab } from "./workspace-tabs-state";
 export function useSelectWorkspaceTab() {
   const dispatch = useWorkspaceTabControls()?.dispatch;
   const { openWorkspaceTab } = useAdaptiveWorkspaceLayout();
-  return (tab: WorkspaceTab | "settings") => {
+  return (tab: WorkspaceTab | "settings", options?: { readonly openList?: boolean }) => {
     Keyboard.dismiss();
-    openWorkspaceTab(tab);
+    openWorkspaceTab(tab, options);
     if (tab !== "settings") dispatch?.({ type: "select", tab });
   };
 }

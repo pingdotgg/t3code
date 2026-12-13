@@ -1,3 +1,4 @@
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   formatSubagentDisplayTitle,
   resolveSubagentMetadata,
@@ -69,6 +70,15 @@ function rowStatusLabel(
     case "interrupted":
       return resolve(msg({ context: "agent status" })`Interrupted`);
   }
+}
+
+export function threadShellNeedsApproval(
+  shell:
+    | Pick<EnvironmentThreadShell, "hasPendingApprovals" | "pendingSubagentRequest">
+    | null
+    | undefined,
+): boolean {
+  return shell?.hasPendingApprovals === true || shell?.pendingSubagentRequest === "approval";
 }
 
 export function resolveSubagentRowPresentation(

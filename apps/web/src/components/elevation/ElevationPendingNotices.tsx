@@ -65,7 +65,7 @@ export function ElevationPendingNotices() {
     const shownElsewhere = (entry: PendingElevationRequest) =>
       claimed?.(entry) === true ||
       (elevationRequestListedApart(entry.request)
-        ? listOnScreen
+        ? workingPopoutKey === null && listOnScreen
         : entry.request.threadId !== null && cardOnScreen(entry, entry.request.threadId));
     const live = new Set(pending.filter((entry) => !shownElsewhere(entry)).map(requestKey));
     const stillPending = new Set(pending.map(requestKey));
@@ -93,11 +93,13 @@ export function ElevationPendingNotices() {
           ? {
               actionProps: {
                 children: "Show",
-                onClick: () =>
+                onClick: () => {
                   reveal({
                     environmentId: entry.environmentId,
                     requestId: entry.request.requestId,
-                  }),
+                  });
+                  void window.desktopBridge?.revealWindow().catch(() => undefined);
+                },
               },
             }
           : {
@@ -111,6 +113,7 @@ export function ElevationPendingNotices() {
                     to: "/$environmentId/$threadId",
                     params: { environmentId: entry.environmentId, threadId: cardThreadId },
                   });
+                  void window.desktopBridge?.revealWindow().catch(() => undefined);
                 },
               },
             }),
