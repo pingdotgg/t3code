@@ -588,6 +588,16 @@ it.effect("repeat status polls reuse a checkout's paths until the checkout is re
     const replaced = yield* driver.statusDetailsLocal(active, { includeDivergence: false });
     assert.equal(pathReads(), 3);
     assert.equal(replaced.branch, "second");
+
+    // core.worktree moves the root while `.git` stays where it was.
+    yield* git(nested, ["config", "core.worktree", "../nested"]);
+    const moved = yield* driver.statusDetailsLocal(nested, { includeDivergence: false });
+    assert.equal(pathReads(), 4);
+    assert.equal(moved.workingTree.rootPath, NodeFS.realpathSync.native(nested));
+    assert.include(
+      moved.workingTree.files.map((file) => file.path),
+      "new.txt",
+    );
   }).pipe(Effect.provide(layerTest)),
 );
 

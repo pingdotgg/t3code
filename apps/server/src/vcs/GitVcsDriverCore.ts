@@ -192,7 +192,7 @@ const REPOSITORY_PATHS_CACHE_CAPACITY = 2_048;
 const REPOSITORY_PATHS_CACHE_TTL = Duration.minutes(10);
 const REPOSITORY_PATHS_REFRESH_COALESCE_TTL = Duration.seconds(5);
 const NON_REPOSITORY_PATHS_CACHE_TTL = Duration.seconds(1);
-// Bounds how long status keeps paths that config alone can move, such as core.worktree.
+// Bounds how long status keeps paths that config outside the repository can still move.
 const STATUS_CHECKOUT_PATHS_TTL_MS = 60_000;
 const LIST_REFS_SNAPSHOT_CACHE_CAPACITY = 64;
 const LIST_REFS_SNAPSHOT_CACHE_TTL = Duration.minutes(2);
@@ -4226,18 +4226,42 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   // Names the checkout Git discovers from cwd, so status can tell when its paths went stale: a
   // nested `git init` moves the directory and a replaced linked worktree rewrites the gitfile.
   // Git skips a `.git` directory without HEAD for an ancestor, so that one names no checkout.
+  // The repository's config files are part of the name because core.worktree moves the root.
   const readStatusCheckout = Effect.fnUntraced(function* (cwd: string) {
     let directory = yield* fileSystem.realPath(cwd);
     while (true) {
       const dotGit = path.join(directory, ".git");
       const info = yield* fileSystem.stat(dotGit).pipe(Effect.option);
       if (Option.isSome(info)) {
-        if (info.value.type === "File") {
-          return { directory, key: `${directory}\0${yield* fileSystem.readFileString(dotGit)}` };
+        const gitFile =
+          info.value.type === "File" ? yield* fileSystem.readFileString(dotGit) : undefined;
+        const gitDir =
+          gitFile === undefined
+            ? dotGit
+            : path.resolve(directory, gitFile.replace(/^gitdir: /, "").trim());
+        if (gitFile === undefined && !(yield* fileSystem.exists(path.join(gitDir, "HEAD")))) {
+          return null;
         }
-        return (yield* fileSystem.exists(path.join(dotGit, "HEAD")))
-          ? { directory, key: directory }
-          : null;
+        const commonDir = yield* fileSystem.readFileString(path.join(gitDir, "commondir")).pipe(
+          Effect.map((commonDir) => path.resolve(gitDir, commonDir.trim())),
+          Effect.orElseSucceed(() => gitDir),
+        );
+        const configs = yield* Effect.forEach(
+          [path.join(commonDir, "config"), path.join(gitDir, "config.worktree")],
+          (config) =>
+            fileSystem.stat(config).pipe(
+              Effect.map(
+                ({ ino, size, mtime }) =>
+                  `${Option.getOrElse(ino, () => "")}:${size}:${Option.match(mtime, {
+                    onNone: () => "",
+                    onSome: (mtime) => mtime.getTime(),
+                  })}`,
+              ),
+              Effect.orElseSucceed(() => ""),
+            ),
+          { concurrency: "unbounded" },
+        );
+        return { directory, key: [directory, gitFile ?? "", ...configs].join("\0") };
       }
       const parent = path.dirname(directory);
       if (parent === directory) return null;
