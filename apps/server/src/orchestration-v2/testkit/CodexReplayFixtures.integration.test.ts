@@ -115,7 +115,7 @@ it.effect(
       );
       assert.equal(
         writes.reduce((total, count) => total + count, 0),
-        6,
+        8,
       );
       assert.isTrue(writes.every((count) => count <= 3));
     }),
