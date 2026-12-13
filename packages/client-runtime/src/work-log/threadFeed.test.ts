@@ -306,7 +306,7 @@ it.each(["Stopped by the user", "Stopped by the provider"])(
 
     expect(rows.find((entry) => entry.id === "run-fold:run-1")).toMatchObject({
       type: "run-fold",
-      label: "Stopped after 1s",
+      label: "Stopped after 3s",
     });
     expect(rows.find((entry) => entry.id === "run-fold:run-2")).toMatchObject({
       label: "Worked for 3s",
@@ -1571,7 +1571,10 @@ describe("buildThreadFeed", () => {
     });
     const startedAt = "2026-06-20T00:00:01.000Z";
     const latestRun = { runId, status: "running" as const, startedAt, completedAt: null };
-    const present = (tail: ReadonlyArray<OrchestrationV2TurnItem>) =>
+    const present = (
+      tail: ReadonlyArray<OrchestrationV2TurnItem>,
+      toolCallVisibility: "showAll" | "zen" = "showAll",
+    ) =>
       deriveThreadFeedPresentation(
         buildThreadFeed([
           projected(userMessage(), 0),
@@ -1584,11 +1587,16 @@ describe("buildThreadFeed", () => {
         new Set(),
         new Set(),
         startedAt,
+        false,
+        undefined,
+        { toolCallVisibility, revealedMessageId: null },
       );
     const waitingOnSubagents = (rows: ReadonlyArray<ThreadFeedEntry>) => {
       const row = rows.find((entry) => entry.type === "thinking");
       return row?.type === "thinking" ? row.waitingOnSubagents : undefined;
     };
+    expect(present([]).map((row) => row.type)).toEqual(["message", "activity-group", "run-fold"]);
+    expect(waitingOnSubagents(present([], "zen"))).toBe(2);
     expect(
       waitingOnSubagents(
         present([

@@ -68,7 +68,9 @@ const BOOTSTRAP: RelayEnvironmentConnectResponse = {
 
 type RecordedResponse = Response | ((init: RequestInit) => Response | Promise<Response>);
 
-type DescriptorFixture = typeof DESCRIPTOR | (() => Response | Promise<Response>);
+type DescriptorFixture =
+  | typeof DESCRIPTOR
+  | ((input: RequestInfo | URL) => Response | Promise<Response>);
 
 function recordedFetch(responses: ReadonlyArray<RecordedResponse>, descriptor?: DescriptorFixture) {
   const calls: Array<readonly [RequestInfo | URL, RequestInit]> = [];
@@ -77,7 +79,7 @@ function recordedFetch(responses: ReadonlyArray<RecordedResponse>, descriptor?: 
     calls.push([input, init ?? {}]);
     if (descriptor !== undefined && String(input).endsWith("/.well-known/t3/environment")) {
       return Promise.resolve(
-        typeof descriptor === "function" ? descriptor() : Response.json(descriptor),
+        typeof descriptor === "function" ? descriptor(input) : Response.json(descriptor),
       );
     }
     const response = responses[responseIndex++];
@@ -690,7 +692,9 @@ describe("RemoteEnvironmentAuthorization", () => {
   it.effect("gives up on a silent loopback or LAN address sooner than on a remote one", () =>
     Effect.gen(function* () {
       const silent = () => new Promise<Response>(() => {});
-      const harness = yield* makeHarness({ responses: [silent, silent, silent] });
+      const harness = yield* makeHarness({
+        responses: Array.from({ length: 6 }, () => silent),
+      });
 
       yield* Effect.gen(function* () {
         const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
@@ -1548,12 +1552,16 @@ describe("RemoteEnvironmentAuthorization", () => {
           initialToken: persistedToken(),
           bootstrap: { ...BOOTSTRAP, endpoint: newEndpoint },
           beforeBootstrap: sameAddress ? Effect.void : Effect.sleep("6 seconds"),
-          descriptor: () => {
-            if (retry === "successful ticket with a pending descriptor" && ++reads === 1)
+          descriptor: (input) => {
+            if (
+              retry === "successful ticket with a pending descriptor" &&
+              String(input).startsWith(ENDPOINT.httpBaseUrl)
+            ) {
               return oldDescriptor.promise;
-            if (retry === "stalled descriptor") {
+            }
+            if (retry === "stalled descriptor" && String(input).startsWith(ENDPOINT.httpBaseUrl)) {
               if (++reads === 1) return new Response(null, { status: 502 });
-              if (reads === 2) return stalled();
+              return stalled();
             }
             return Response.json(DESCRIPTOR);
           },
@@ -1807,7 +1815,7 @@ describe("RemoteEnvironmentAuthorization", () => {
             .pipe(Effect.result, Effect.timeoutOption("15 seconds"), Effect.forkChild);
           yield* Deferred.await(relayStarted);
           yield* TestClock.adjust("6 seconds");
-          expect(requestsTo(harness, "/.well-known/t3/environment")).toBe(1);
+          expect(requestsTo(harness, "/.well-known/t3/environment")).toBe(2);
           response.resolve(Response.json(DESCRIPTOR));
           expect(requestsTo(harness, "/api/auth/websocket-ticket/rpc")).toBe(0);
           yield* TestClock.adjust("4 seconds");
