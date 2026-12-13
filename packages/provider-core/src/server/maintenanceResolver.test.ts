@@ -1383,6 +1383,39 @@ it.layer(
       }),
   );
 
+  it.effect.skipIf(windowsHost)(
+    "finds a Homebrew release that local metadata has not fetched yet",
+    () =>
+      Effect.gen(function* () {
+        const tempDir = yield* makeTempDir("t3-homebrew-stale-metadata");
+        writeExecutable(NodePath.join(tempDir, "bin", "brew"));
+        const kegBinary = NodePath.join(tempDir, "Caskroom", "package-tool", "1.0.0", "tool");
+        writeExecutable(kegBinary);
+        // Like Homebrew, `brew info` reads cached metadata; only `brew update` refreshes it.
+        let metadataRefreshed = false;
+        const capabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(
+          packageToolUpdate,
+          { binaryPath: kegBinary, env: { PATH: "" } },
+        ).pipe(
+          Effect.provideService(HostProcess.Platform, "darwin"),
+          Effect.provideService(
+            ChildProcessSpawner.ChildProcessSpawner,
+            stdoutSpawner((_command, args) => {
+              if (args[0] === "--prefix") return `${tempDir}\n`;
+              if (args[0] === "update") {
+                metadataRefreshed = true;
+                return "";
+              }
+              const version = metadataRefreshed ? "1.1.0" : "1.0.0";
+              return JSON.stringify({ formulae: [], casks: [{ version }] });
+            }),
+          ),
+        );
+
+        expect(yield* capabilities.lookupLatestVersion!).toBe("1.1.0");
+      }),
+  );
+
   it.effect("resolves again after the first read is interrupted", () =>
     Effect.gen(function* () {
       const release = yield* Deferred.make<void>();
