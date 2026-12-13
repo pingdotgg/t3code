@@ -138,9 +138,10 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
   const balancedId = draftThread?.loadBalancedEnvironmentId;
   const needsLoadBalancing =
     automaticEnvironment &&
-    !composerHasAttachments &&
-    !draftThread?.promotedTo &&
-    (!balancedId || environmentById.get(balancedId)?.connection.phase !== "connected");
+    (!balancedId ||
+      (!composerHasAttachments &&
+        !draftThread?.promotedTo &&
+        environmentById.get(balancedId)?.connection.phase !== "connected"));
   const loadBalancingCandidates = automaticEnvironment
     ? logicalProjectEnvironments
         .filter((candidate) => {
