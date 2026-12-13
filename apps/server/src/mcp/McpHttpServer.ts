@@ -440,7 +440,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     return {
       ...limited,
       ...(limited.client?.linked === true && (stop === "thread" || stop === "run")
-        ? { linkedTaskStop: stop }
+        ? ({ linkedTaskStop: stop } as const)
         : {}),
       ...(limited.client?.linked === true && typeof known === "string"
         ? { linkedTaskWait: known }
