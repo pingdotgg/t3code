@@ -3,6 +3,7 @@ import type {
   EnvironmentId,
   PreviewUrlResolution,
 } from "@t3tools/contracts";
+import { parseUrl } from "@t3tools/shared/url";
 import { isLoopbackHost, normalizePreviewUrl } from "@t3tools/shared/preview";
 import {
   isLocalLoopbackHost,
@@ -123,3 +124,24 @@ export const resolveReachableExternalServerUrl = (
   environmentId: EnvironmentId,
   rawUrl: string,
 ): string => resolveLoopbackUrlOrThrow(environmentId, rawUrl, false);
+
+/** A Google rejection URL replays the failed embedded session in the system browser. */
+export function systemBrowserPreviewUrl(rawUrl: string): string {
+  const url = parseUrl(rawUrl);
+  if (url?.origin !== "https://accounts.google.com" || url.pathname !== "/v3/signin/rejected") {
+    return rawUrl;
+  }
+
+  // Start a fresh session only on explicit handoff. Never forward flow tokens or an arbitrary redirect.
+  const chooser = new URL("/AccountChooser", url.origin);
+  const destination = parseUrl(url.searchParams.get("continue") ?? "");
+  if (
+    destination?.protocol === "https:" &&
+    !destination.port &&
+    (destination.hostname === "www.youtube.com" ||
+      (destination.hostname.endsWith(".google.com") && destination.origin !== url.origin))
+  ) {
+    chooser.searchParams.set("continue", destination.origin);
+  }
+  return chooser.href;
+}

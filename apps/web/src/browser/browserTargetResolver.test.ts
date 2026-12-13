@@ -10,6 +10,25 @@ vi.mock("~/env", () => env);
 describe("browser target resolver", () => {
   beforeEach(() => readPreparedConnection.mockReset());
 
+  it("opens a fresh Google sign-in without replaying rejection state or arbitrary redirects", async () => {
+    const { systemBrowserPreviewUrl } = await import("./browserTargetResolver");
+    const rejected = "https://accounts.google.com/v3/signin/rejected";
+    const chooser = "https://accounts.google.com/AccountChooser";
+    const destination = "https://www.youtube.com/account?state=private";
+    expect(
+      systemBrowserPreviewUrl(
+        `${rejected}?dsh=private&continue=${encodeURIComponent(destination)}`,
+      ),
+    ).toBe(`${chooser}?continue=https%3A%2F%2Fwww.youtube.com`);
+    expect(
+      systemBrowserPreviewUrl(`${rejected}?continue=https://mail.google.com.evil.example`),
+    ).toBe(chooser);
+    const oauth = "https://accounts.google.com/o/oauth2/v2/auth?state=original";
+    expect(systemBrowserPreviewUrl(oauth)).toBe(oauth);
+    const unrelated = "https://example.org/v3/signin/rejected?state=original";
+    expect(systemBrowserPreviewUrl(unrelated)).toBe(unrelated);
+  });
+
   it("refuses public relay hosts until the authenticated gateway exists", async () => {
     readPreparedConnection.mockReturnValue({ httpBaseUrl: "https://relay.example.com" });
     const { resolveDiscoveredServerUrl } = await import("./browserTargetResolver");
