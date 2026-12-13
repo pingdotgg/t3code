@@ -7,6 +7,7 @@ import { beforeEach, vi } from "vite-plus/test";
 const mocks = vi.hoisted(() => ({
   canOperate: true,
   fileExists: true,
+  fileReadable: true,
   checkHttpOrigin: Symbol("check-http-origin"),
   documentUri: "file:///documents",
   createAssetUrl: vi.fn(),
@@ -111,6 +112,11 @@ vi.mock("expo-file-system", () => ({
     upload(url: string, options: unknown) {
       return mocks.upload(this.uri, url, options);
     }
+
+    open() {
+      if (!mocks.fileReadable) throw new Error("EACCES: permission denied");
+      return { close() {} };
+    }
   },
   Paths: {
     cache: "file:///cache",
@@ -118,6 +124,7 @@ vi.mock("expo-file-system", () => ({
       return { uri: mocks.documentUri };
     },
   },
+  FileMode: { ReadOnly: "r" },
   UploadType: { BINARY_CONTENT: 0 },
 }));
 
@@ -193,6 +200,7 @@ describe("prepareTurnAttachments", () => {
   beforeEach(() => {
     mocks.canOperate = true;
     mocks.fileExists = true;
+    mocks.fileReadable = true;
     mocks.documentUri = "file:///documents";
     mocks.createAssetUrl.mockReset();
     mocks.createAssetUrl.mockImplementation((target: unknown) => target);
@@ -523,16 +531,21 @@ describe("prepareTurnAttachments", () => {
       }),
   );
 
-  it.effect.each([true, false])(
-    "retries a native transfer failure only while the local file exists (exists: %s)",
-    (exists) =>
+  it.effect.each([
+    { exists: true, readable: true, retry: true },
+    { exists: true, readable: false, retry: false },
+    { exists: false, readable: false, retry: false },
+  ])(
+    "retries a native transfer failure only while the local file is readable (exists: $exists, readable: $readable)",
+    ({ exists, readable, retry }) =>
       Effect.gen(function* () {
         mocks.fileExists = exists;
+        mocks.fileReadable = readable;
         mocks.upload.mockRejectedValueOnce(new Error("Unable to upload a file: Connection reset"));
         const failure = yield* Effect.flip(
           prepare({ environmentId, attachments: [fileBackedImage], supportsImageUploads: true }),
         );
-        expect(shouldRetryThreadOutboxDelivery(failure)).toBe(exists);
+        expect(shouldRetryThreadOutboxDelivery(failure)).toBe(retry);
         expect(removeCallsFor(MINTED_ID)).toBe(1);
         expect(mocks.deleteFile).not.toHaveBeenCalled();
       }),

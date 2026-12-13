@@ -218,7 +218,7 @@ async function uploadFileBytes(
   onProgress?: (progress: number) => void,
   onTransportFailure?: () => void,
 ): Promise<void> {
-  const { File, Paths, UploadType } = await import("expo-file-system");
+  const { File, FileMode, Paths, UploadType } = await import("expo-file-system");
   if (signal.aborted) throw new Error("Upload cancelled.");
   if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) {
     throw new Error(m(msg("This connection cannot upload attachments.")));
@@ -265,6 +265,12 @@ async function uploadFileBytes(
       });
     } catch (cause) {
       if (signal.aborted || !file.exists) throw cause;
+      // A file that exists but cannot be read fails the same way on every attempt.
+      try {
+        file.open(FileMode.ReadOnly).close();
+      } catch {
+        throw cause;
+      }
       onTransportFailure?.();
       // Expo reports network failures in localized text. Keep the send at the head of the outbox.
       throw new ConnectionTransientError({
