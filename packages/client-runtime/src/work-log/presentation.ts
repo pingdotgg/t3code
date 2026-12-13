@@ -1066,14 +1066,27 @@ function stripBoldMarkers(text: string): string {
 
 export function liveThoughtLine(markdown: string): string {
   const heading = /^\s*\*\*([^*\r\n]+)\*\*[ \t]*\r?(?:\n|$)/.exec(markdown)?.[1];
+  // Code spans and bare URLs show their `*` and `_` as written, so they sit out the emphasis
+  // removal as private-use placeholders. A URL ends before CJK punctuation and its trailing marks.
+  const kept: string[] = [];
+  const keep = (span: string) => String.fromCharCode(0xe000 + kept.push(span) - 1);
   const text = stripBoldMarkers(
     (heading ?? markdown)
       .replace(/!?\[([^\]]*)\]\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*\)/g, "$1")
       .replace(/^[ \t]*(?:#{1,6}|[-*+]|\d+\.)[ \t]+/gm, ""),
   )
+    .replace(/(?<!`)(`+)(?!`)([^]*?)(?<!`)\1(?!`)/g, (_, _ticks, code: string) => keep(code))
+    .replace(
+      /(?:(?<![a-z])(?:https?|ftp):\/\/|(?<![\w.])www\.)[^\s<`\u3000-\u303f\uff00-\uffef]+/gi,
+      (url) => {
+        const tail = /[?!.,:;*_~'")\]]*$/.exec(url)![0];
+        return keep(url.slice(0, url.length - tail.length)) + tail;
+      },
+    )
     .replace(/`+|~~/g, "")
     .replace(/(^|[^\w*])\*(?!\s)([^*\n]+)(?<!\s)\*(?![\w*])/g, "$1$2")
     .replace(/(^|\W)_(?![\s_])((?:[^_\n]|(?<=\w)_(?=\w))+)(?<![\s_])_(?!\w)/g, "$1$2")
+    .replace(/[\ue000-\uf8ff]/g, (char) => kept[char.charCodeAt(0) - 0xe000] ?? char)
     .replace(/\s+/g, " ")
     .trim();
   if (heading !== undefined) return text;
