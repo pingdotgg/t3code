@@ -4753,10 +4753,16 @@ describe("AcpAdapterV2", () => {
       const mislabeledPath = host.resolveAttachmentPath(mislabeled);
       if (mislabeledPath === null) return assert.fail("expected a mislabeled file path");
       yield* fs.writeFile(mislabeledPath, Buffer.alloc(bytes.length));
-      const empty = { ...recording, id: "no-chunks", name: "empty.wav" };
+      // A WAV full of padding must leave the entire inline budget for the recording.
+      const padding = Buffer.alloc(10 * 1024 * 1024);
+      padding.write("RIFF");
+      padding.writeUInt32LE(padding.length - 8, 4);
+      padding.write("WAVEJUNK", 8);
+      padding.writeUInt32LE(padding.length - 20, 16);
+      const empty = { ...recording, id: "no-audio", name: "empty.wav", sizeBytes: padding.length };
       const emptyPath = host.resolveAttachmentPath(empty);
       if (emptyPath === null) return assert.fail("expected an empty WAV path");
-      yield* fs.writeFile(emptyPath, Buffer.from(bytes).fill(0, 12));
+      yield* fs.writeFile(emptyPath, padding);
       assert.equal(
         (yield* acp.thread.turn("What is in this screenshot?", {
           attachments: [screenshot, mislabeled, empty, recording],
