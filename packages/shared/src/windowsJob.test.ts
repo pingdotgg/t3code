@@ -417,7 +417,7 @@ class Fixture {
  static void Main() {
   uint entrySize=IntPtr.Size==8 ? 136u : 104u;
   IntPtr snapshot,marker,entry=Marshal.AllocHGlobal((int)entrySize),output=GetStdHandle(-11);
-  var handles=new System.Collections.Generic.List<IntPtr>();
+  var handles=new System.Collections.Generic.HashSet<IntPtr> { output };
   Check(PssCaptureSnapshot(new IntPtr(-1),4,0,out snapshot));
   Check(PssWalkMarkerCreate(IntPtr.Zero,out marker));
   for(;;) {
@@ -425,6 +425,8 @@ class Fixture {
    if(status==259)break;
    Check(status);
    IntPtr handle=Marshal.ReadIntPtr(entry);
+   // Replay the owned-raw stall where the snapshot yielded a duplicate but missed stdout itself.
+   if(handle==output) continue;
    if(CompareObjectHandles(handle,output)) handles.Add(handle);
   }
   PssWalkMarkerFree(marker); PssFreeSnapshot(new IntPtr(-1),snapshot); Marshal.FreeHGlobal(entry);
@@ -438,10 +440,20 @@ class Fixture {
         if (!owned) {
           const mergeHome = path.join(home, "merged-host");
           yield* fs.makeDirectory(mergeHome);
+          let source = yield* nativeSource();
+          if (mode === "run-raw") {
+            // The host must release inherited stdout even when only its runtime copies are listed.
+            const candidate = "IntPtr candidate=Marshal.ReadIntPtr(entry);";
+            assert.include(source, candidate);
+            source = source.replace(
+              candidate,
+              candidate + " if(candidate==startup.output) continue;",
+            );
+          }
           // Set the actual inherited standard handles to the same pipe before entering the host.
           mergedHost = yield* compileFixture(
             mergeHome,
-            (yield* nativeSource()).replace("public static int Main(", "public static int Run(") +
+            source.replace("public static int Main(", "public static int Run(") +
               `
 class TestEntry {
  [DllImport("kernel32.dll")] static extern IntPtr GetStdHandle(int number);

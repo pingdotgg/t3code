@@ -153,10 +153,10 @@ public static class CodeShipJobHost {
  static void ReleaseStreams(Startup startup, IntPtr control, IntPtr reply) {
   var handles=StreamHandles(startup);
   handles.Remove(control); handles.Remove(reply);
-  // Runtime-created copies are not necessarily present in STARTUPINFO's descriptor table.
+  // The snapshot can miss an inherited writer. Use it only to find additional runtime copies.
+  var toClose=new HashSet<IntPtr>(handles);
   uint entrySize=IntPtr.Size==8 ? 136u : 104u;
   IntPtr snapshot=IntPtr.Zero, marker=IntPtr.Zero, entry=Marshal.AllocHGlobal((int)entrySize);
-  var copies=new HashSet<IntPtr>();
   try {
    uint status=PssCaptureSnapshot(new IntPtr(-1),4,0,out snapshot);
    if(status!=0) throw new Win32Exception((int)status);
@@ -168,14 +168,14 @@ public static class CodeShipJobHost {
     if(status!=0) throw new Win32Exception((int)status);
     IntPtr candidate=Marshal.ReadIntPtr(entry);
     if(CompareObjectHandles(candidate,control) || CompareObjectHandles(candidate,reply)) continue;
-    foreach(var handle in handles) if(CompareObjectHandles(candidate,handle)) { copies.Add(candidate); break; }
+    foreach(var handle in handles) if(CompareObjectHandles(candidate,handle)) { toClose.Add(candidate); break; }
    }
   } finally {
    Marshal.FreeHGlobal(entry);
    if(marker!=IntPtr.Zero) PssWalkMarkerFree(marker);
    if(snapshot!=IntPtr.Zero) PssFreeSnapshot(new IntPtr(-1),snapshot);
   }
-  foreach(var handle in copies) CloseHandle(handle);
+  foreach(var handle in toClose) CloseHandle(handle);
  }
  static string Quote(string arg) {
   if(arg.IndexOf('\0') >= 0) throw new ArgumentException("A process argument contains NUL.");
