@@ -2,6 +2,7 @@ import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t3tools/cont
 import { useEffect, useEffectEvent, useRef } from "react";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import {
+  findStepFromShortcut,
   resolveChatShortcutCommand,
   resolveShortcutCommand,
   type ShortcutMatchContext,
@@ -93,6 +94,14 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
   };
   const handleShortcut = useEffectEvent((event: KeyboardEvent) => {
     if (event.target instanceof Element && event.target.closest("[data-keybinding-capture]")) {
+      return;
+    }
+    // The find input steps matches on Mod+(Shift+)G, which can collide with chat bindings.
+    if (
+      event.target instanceof Element &&
+      event.target.matches("[data-thread-find-bar] input") &&
+      findStepFromShortcut(event) !== null
+    ) {
       return;
     }
     const { keybindings } = input;
