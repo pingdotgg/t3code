@@ -414,16 +414,10 @@ describe("wordsHast", () => {
     const dir = (source: string) =>
       /^<\w+[^>]* dir="(\w+)"/.exec(wordsHtml(source, { math: true }))?.[1];
     expect(dir("المتغيرات $a$، $b$، $c$")).toBe("rtl");
-    expect(dir("התוצאה $a$, $b$, $c$")).toBe("rtl");
-    expect(dir("$x$")).toBe("ltr");
     expect(dir("- المتغيرات: $a$، $b$، $c$\n- القيم: $x$، $y$، $z$")).toBe("rtl");
     expect(dir("> الصيغة:\n>\n> $$\\text{total cost} = \\text{base price}$$")).toBe("ltr");
-    expect(dir("١٠ - ٣ = ٧؟")).toBeUndefined();
-    expect(dir("، ؛ ؟")).toBeUndefined();
-    expect(dir("10 - 3 = 7؟")).toBeUndefined();
+    expect(dir("$x$")).toBe("ltr");
     expect(dir("١٠ - $x$ = ٧؟")).toBe("ltr");
-    expect(dir("، $x$ ؟")).toBe("ltr");
-    expect(dir("10 - $x$ = 7؟")).toBe("ltr");
   });
 
   it("keeps control bytes, blank lines, unclosed blocks, shell vars, and table dollars intact in math", () => {

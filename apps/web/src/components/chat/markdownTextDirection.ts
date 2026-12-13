@@ -33,18 +33,14 @@ const BLOCK_TAGS = new Set([
   "ul",
 ]);
 
-type InlineMath = { skipped: boolean };
-
-function skipsInlineMath(node: HastNode, inlineMath?: InlineMath): boolean {
-  if (!inlineMath || node.properties?.dataMarkdownMath !== "inline") return false;
-  inlineMath.skipped = true;
-  return true;
+function isLeftOut(node: HastNode, skipMath: boolean): boolean {
+  return node.tagName === "code" || (skipMath && node.properties?.dataMarkdownMath === "inline");
 }
 
-function proseText(node: HastNode, inlineMath?: InlineMath): string {
+function proseText(node: HastNode, skipMath: boolean): string {
   if (node.type === "text") return node.value ?? "";
-  if (node.tagName === "code" || skipsInlineMath(node, inlineMath)) return " ";
-  const text = (node.children ?? []).map((child) => proseText(child, inlineMath)).join("");
+  if (isLeftOut(node, skipMath)) return " ";
+  const text = (node.children ?? []).map((child) => proseText(child, skipMath)).join("");
   return node.tagName && BLOCK_TAGS.has(node.tagName) ? ` ${text} ` : text;
 }
 
@@ -77,15 +73,13 @@ function blockTextDirections(tree: HastNode) {
     const authored = block.properties?.dir;
     if (typeof authored === "string" && /^(?:ltr|rtl)$/i.test(authored)) continue;
     // A block whose letters are all inside inline math, like `$x$`, takes the formula's direction.
-    const inlineMath = { skipped: false };
-    const dir =
-      directionOf(block, inlineMath) ?? (inlineMath.skipped ? directionOf(block) : undefined);
+    const dir = directionOf(block, true) ?? directionOf(block, false);
     if (dir) block.properties = { ...block.properties, dir };
   }
 }
 
 /** "rtl" when any prose letter is right-to-left; otherwise what textDirection would say. */
-function scriptOf(node: HastNode, inlineMath?: InlineMath): "rtl" | "ltr" | undefined {
+function scriptOf(node: HastNode, skipMath: boolean): "rtl" | "ltr" | undefined {
   let found: "ltr" | undefined;
   const visit = (current: HastNode): boolean => {
     if (current.type === "text") {
@@ -94,13 +88,13 @@ function scriptOf(node: HastNode, inlineMath?: InlineMath): "rtl" | "ltr" | unde
       if (!found && LETTER.test(value)) found = "ltr";
       return false;
     }
-    if (current.tagName === "code" || skipsInlineMath(current, inlineMath)) return false;
+    if (isLeftOut(current, skipMath)) return false;
     return (current.children ?? []).some(visit);
   };
   return visit(node) ? "rtl" : found;
 }
 
-function directionOf(block: HastNode, inlineMath?: InlineMath): "rtl" | "ltr" | undefined {
-  const script = scriptOf(block, inlineMath);
-  return script === "rtl" ? textDirection(proseText(block, inlineMath)) : script;
+function directionOf(block: HastNode, skipMath: boolean): "rtl" | "ltr" | undefined {
+  const script = scriptOf(block, skipMath);
+  return script === "rtl" ? textDirection(proseText(block, skipMath)) : script;
 }
