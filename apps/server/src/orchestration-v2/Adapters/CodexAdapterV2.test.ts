@@ -12314,6 +12314,130 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
     );
 
+    // regression: #54808 the goal-turn guard paused a wake goal the replacement wake never reactivated
+    it.effect("reactivates a wake goal Codex continues before the replacement wake starts", () =>
+      Effect.gen(function* () {
+        const text = "Child finished";
+        const transcript = makeCodexReplayTranscript({
+          scenario: "goal-orphan-between-wakes",
+          entries: [
+            ...sessionStart,
+            ...request(
+              3,
+              "thread/goal/get",
+              { threadId: nativeThreadId },
+              { goal: codexGoal("paused", 10) },
+            ),
+            ...withReplayRequestId(
+              codexReplayPreamble({
+                nativeThreadId,
+                nativeTurnId: "wake-turn",
+                prompt: text,
+              }).slice(5),
+              4,
+            ),
+            ...request(
+              5,
+              "thread/goal/set",
+              { threadId: nativeThreadId, status: "active" },
+              { goal: codexGoal("active", 10) },
+            ),
+            notification("goal resumed", "thread/goal/updated", {
+              threadId: nativeThreadId,
+              turnId: "wake-turn",
+              goal: codexGoal("active", 10),
+            }),
+            // The first wake is cancelled so T3 can replace it with one that carries both results.
+            notification("wake interrupted", "turn/completed", {
+              threadId: nativeThreadId,
+              turn: makeCodexReplayTurn({ id: "wake-turn", status: "interrupted" }),
+            }),
+            // Codex continues the active goal before the replacement wake's turn starts.
+            notification("goal continuation", "turn/started", {
+              threadId: nativeThreadId,
+              turn: makeCodexReplayTurn({ id: "goal-turn", status: "inProgress" }),
+            }),
+            ...request(
+              6,
+              "thread/goal/set",
+              { threadId: nativeThreadId, status: "paused" },
+              { goal: codexGoal("paused", 11) },
+            ),
+            notification("goal paused", "thread/goal/updated", {
+              threadId: nativeThreadId,
+              turnId: "goal-turn",
+              goal: codexGoal("paused", 11),
+            }),
+            ...request(7, "turn/interrupt", { threadId: nativeThreadId, turnId: "goal-turn" }, {}),
+            notification("continuation stopped", "turn/completed", {
+              threadId: nativeThreadId,
+              turn: makeCodexReplayTurn({ id: "goal-turn", status: "interrupted" }),
+            }),
+            ...withReplayRequestId(
+              codexReplayPreamble({
+                nativeThreadId,
+                nativeTurnId: "replacement-wake-turn",
+                prompt: text,
+              }).slice(5),
+              8,
+            ),
+            ...request(
+              9,
+              "thread/goal/set",
+              { threadId: nativeThreadId, status: "active" },
+              { goal: codexGoal("active", 11) },
+            ),
+            notification("goal resumed again", "thread/goal/updated", {
+              threadId: nativeThreadId,
+              turnId: "replacement-wake-turn",
+              goal: codexGoal("active", 11),
+            }),
+          ],
+        });
+        const harness = yield* makeCodexReplayHarness(transcript);
+        const pausedForWake = {
+          ...harness.providerThread,
+          goal: {
+            objective,
+            status: "paused" as const,
+            tokensUsed: 10,
+            tokenBudget: null,
+            timeUsedSeconds: 3,
+            resumeOnWake: true as const,
+          },
+        };
+        yield* harness.runtime.startTurn(
+          yield* goalTurnInput({ ...harness, providerThread: pausedForWake }, text),
+        );
+        yield* harness.firstTerminal;
+        yield* harness.until(() => providerGoals(harness.events).at(-1) === "paused");
+
+        // The replacement wake was queued while the goal was still active.
+        const stillActive = {
+          ...harness.providerThread,
+          goal: { ...pausedForWake.goal, status: "active" as const, resumeOnWake: undefined },
+        };
+        yield* harness.runtime.startTurn(
+          yield* goalTurnInput({ ...harness, providerThread: stillActive }, text),
+        );
+        const reactivated = yield* harness
+          .until(() => providerGoals(harness.events).at(-1) === "active")
+          .pipe(Effect.timeoutOption("1 minute"), Effect.forkChild({ startImmediately: true }));
+        yield* harness.until(
+          () =>
+            harness.events.filter(
+              (event) =>
+                event.type === "provider_turn.updated" && event.providerTurn.status === "running",
+            ).length === 2,
+        );
+        yield* TestClock.adjust("1 minute");
+        assert.isTrue(
+          Option.isSome(yield* Fiber.join(reactivated)),
+          "the replacement wake left the goal paused",
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+    );
+
     it.effect("pauses an active goal before Stop interrupts its turn", () =>
       Effect.gen(function* () {
         const prompt = "Keep going";
