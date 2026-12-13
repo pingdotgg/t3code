@@ -16,6 +16,9 @@ const state = vi.hoisted(() => ({
   pages: [] as Array<unknown>,
   calls: [] as Array<{ readonly kind: string; readonly input: unknown }>,
   fail: null as string | null,
+  /** A failure for one command alone, by kind. */
+  failKind: null as { readonly kind: string; readonly message: string } | null,
+  walCleared: true,
   canOperate: true,
   recording: true,
   canOperateTrue: null as unknown,
@@ -56,6 +59,9 @@ vi.mock(import("../../state/server"), async (original) => {
         __memoryCmd: "setRecording",
         permissionAtom: () => (state.canOperate ? state.canOperateTrue : state.canOperateFalse),
       } as never,
+      updateBotMemory: { __memoryCmd: "update" } as never,
+      deleteBotMemory: { __memoryCmd: "delete" } as never,
+      deleteAllBotMemory: { __memoryCmd: "deleteAll" } as never,
     },
   };
 });
@@ -68,6 +74,29 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
       state.calls.push({ kind, input: value.input });
       if (state.fail !== null) {
         return Promise.resolve(AsyncResult.failure(Cause.fail(new Error(state.fail))));
+      }
+      if (state.failKind?.kind === kind) {
+        return Promise.resolve(AsyncResult.failure(Cause.fail(new Error(state.failKind.message))));
+      }
+      if (kind === "update") {
+        const { key, text } = value.input as { readonly key: string; readonly text: string };
+        const was = (state.pages[0] as BotsMemoryListResult | undefined)?.items.find(
+          (one) => one.key === key,
+        );
+        return Promise.resolve(
+          AsyncResult.success({ item: { ...was!, text }, walCleared: state.walCleared }),
+        );
+      }
+      if (kind === "delete") {
+        return Promise.resolve(
+          AsyncResult.success({ removed: true, walCleared: state.walCleared }),
+        );
+      }
+      if (kind === "deleteAll") {
+        state.pages = [];
+        return Promise.resolve(
+          AsyncResult.success({ items: 3, botMemories: 2, walCleared: state.walCleared }),
+        );
       }
       if (kind === "setRecording") {
         state.recording = (value.input as { readonly enabled: boolean }).enabled;
@@ -105,6 +134,8 @@ function reset(pages: ReadonlyArray<BotsMemoryListResult>) {
   state.pages = [...pages];
   state.calls = [];
   state.fail = null;
+  state.failKind = null;
+  state.walCleared = true;
   state.canOperate = true;
   state.recording = true;
 }
@@ -169,7 +200,7 @@ describe("OwnerMemoryPanel", () => {
     );
   });
 
-  it("collapses a long item behind Show more, which Enter on the focused item also opens", async () => {
+  it("collapses a long item behind Show more, and Enter on a focused item edits it, Escape cancelling", async () => {
     await using _ = await desktop();
     const long = Array.from({ length: 12 }, (_, n) => `Line ${n + 1} of a long mail.`).join("\n");
     reset([
@@ -179,14 +210,24 @@ describe("OwnerMemoryPanel", () => {
 
     const more = screen.getByRole("button", { name: "Show more" });
     await expect.element(more).toHaveAttribute("aria-expanded", "false");
-    const row = screen.getByRole("list", { name: "Remembered items" }).getByRole("listitem");
-    (row.element() as HTMLElement).focus();
-    await userEvent.keyboard("{Enter}");
+    await more.click();
     await expect
       .element(screen.getByRole("button", { name: "Show less" }))
       .toHaveAttribute("aria-expanded", "true");
     await screen.getByRole("button", { name: "Show less" }).click();
     await expect.element(screen.getByRole("button", { name: "Show more" })).toBeVisible();
+
+    const row = screen.getByRole("list", { name: "Remembered items" }).getByRole("listitem");
+    (row.element() as HTMLElement).focus();
+    await userEvent.keyboard("{Enter}");
+    const editor = screen.getByRole("textbox", { name: "Edit item" });
+    await expect.element(editor).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    await expect
+      .element(screen.getByRole("textbox", { name: "Edit item" }))
+      .not.toBeInTheDocument();
+    await expect.element(row).toHaveFocus();
+    expect(state.calls.filter((call) => call.kind === "update")).toEqual([]);
   });
 
   it("searches on Enter, filters by bot, and loads more from where the page ended", async () => {
@@ -268,5 +309,94 @@ describe("OwnerMemoryPanel", () => {
     await using screen = await render(<OwnerMemoryPanel environmentId={environmentId} />);
     await expect.element(screen.getByText("The memory couldn't be read or changed")).toBeVisible();
     await expect.element(screen.getByText(/can't be read or changed on this server/)).toBeVisible();
+  });
+
+  it("saves an edit, shows a refusal beside it, and dates read as the app's do, with the notice above the list", async () => {
+    await using _ = await desktop();
+    reset([{ items: [item(2), item(1)], next: null, total: 2, cap: 20_000, recording: true }]);
+    await using screen = await render(<OwnerMemoryPanel environmentId={environmentId} />);
+
+    // The notice comes before the list, so a long list can't push it out of sight.
+    const notice = screen.getByText("What deleting can't reach").element();
+    const list = screen.getByRole("list", { name: "Remembered items" });
+    await expect.element(list).toBeVisible();
+    expect(
+      notice.compareDocumentPosition(list.element()) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    // No seconds: relative, the full time on hover.
+    for (const time of list.element().querySelectorAll("time")) {
+      expect(time.textContent ?? "").not.toMatch(/\d{1,2}:\d{2}:\d{2}/);
+    }
+
+    const first = list.getByRole("listitem").nth(0);
+    await first.getByRole("button", { name: "Edit item" }).click();
+    state.failKind = {
+      kind: "update",
+      message: "That text holds something shaped like a secret, which memory never stores.",
+    };
+    await screen
+      .getByRole("textbox", { name: "Edit item" })
+      .fill("key ghp_abcdefghijklmnopqrstuvwxyz0123456789");
+    await screen.getByRole("button", { name: "Save" }).click();
+    await expect
+      .element(screen.getByText(/shaped like a secret, which memory never stores/))
+      .toBeVisible();
+    await expect.element(screen.getByRole("textbox", { name: "Edit item" })).toBeVisible();
+
+    state.failKind = null;
+    await screen.getByRole("textbox", { name: "Edit item" }).fill("Item 2, corrected.");
+    await screen.getByRole("button", { name: "Save" }).click();
+    await expect
+      .element(screen.getByRole("textbox", { name: "Edit item" }))
+      .not.toBeInTheDocument();
+    expect(first.getByTestId("memory-text").element().textContent).toBe("Item 2, corrected.");
+    expect(state.calls.filter((call) => call.kind === "update").at(-1)?.input).toEqual({
+      key: item(2).key,
+      text: "Item 2, corrected.",
+    });
+  });
+
+  it("asks before deleting one, from the Delete key too, and says when the log clears later", async () => {
+    await using _ = await desktop();
+    reset([{ items: [item(2), item(1)], next: null, total: 2, cap: 20_000, recording: true }]);
+    state.walCleared = false;
+    await using screen = await render(<OwnerMemoryPanel environmentId={environmentId} />);
+
+    const rows = screen.getByRole("list", { name: "Remembered items" }).getByRole("listitem");
+    await expect.element(rows.nth(1)).toBeVisible();
+    (rows.nth(1).element() as HTMLElement).focus();
+    await userEvent.keyboard("{Delete}");
+    await expect.element(screen.getByText("Delete this item?")).toBeVisible();
+    expect(state.calls.filter((call) => call.kind === "delete")).toEqual([]);
+    await screen.getByRole("button", { name: "Delete item", exact: true }).click();
+    await expect.poll(() => rows.elements().length).toBe(1);
+    expect(state.calls.filter((call) => call.kind === "delete").map((call) => call.input)).toEqual([
+      { key: item(1).key },
+    ]);
+    await expect.element(screen.getByTestId("memory-count")).toHaveTextContent("1 of 20,000 kept");
+    await expect
+      .element(screen.getByText(/log still holds it until its next checkpoint/))
+      .toBeVisible();
+  });
+
+  it("deletes all only once the phrase is typed exactly", async () => {
+    await using _ = await desktop();
+    reset([{ items: [item(2), item(1)], next: null, total: 3, cap: 20_000, recording: true }]);
+    await using screen = await render(<OwnerMemoryPanel environmentId={environmentId} />);
+
+    await screen.getByRole("button", { name: "Delete all memory…" }).click();
+    const confirm = screen.getByRole("button", { name: "Delete all memory", exact: true });
+    const typed = screen.getByRole("textbox", { name: "Type delete all memory to confirm" });
+    await expect.element(confirm).toBeDisabled();
+    await typed.fill("Delete all memory");
+    await expect.element(confirm).toBeDisabled();
+    await typed.fill("delete all memory");
+    await expect.element(confirm).toBeEnabled();
+    await confirm.click();
+    expect(
+      state.calls.filter((call) => call.kind === "deleteAll").map((call) => call.input),
+    ).toEqual([{ confirm: "delete all memory" }]);
+    await expect.element(screen.getByText(/Deleted 3 items and 2 bots' own notes/)).toBeVisible();
+    await expect.element(screen.getByText("Nothing remembered yet")).toBeVisible();
   });
 });

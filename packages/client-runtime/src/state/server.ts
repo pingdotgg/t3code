@@ -2657,6 +2657,27 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.botsMemorySetRecording,
       concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
     }),
+    updateBotMemory: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bots:memory:update",
+      tag: WS_METHODS.botsMemoryUpdate,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.key]),
+      },
+    }),
+    deleteBotMemory: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bots:memory:delete",
+      tag: WS_METHODS.botsMemoryDelete,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.key]),
+      },
+    }),
+    deleteAllBotMemory: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bots:memory:delete-all",
+      tag: WS_METHODS.botsMemoryDeleteAll,
+      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
+    }),
     createGuestShare: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:guest-share:create",
       tag: WS_METHODS.guestShareCreate,
