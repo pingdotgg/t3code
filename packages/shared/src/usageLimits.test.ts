@@ -573,6 +573,28 @@ describe("pools", () => {
       "env-a:hub:claude.json",
     ]);
 
+    // A failed hub read is hidden only when a shown row is certainly the same account.
+    const failedHub = new Map([
+      [
+        EnvironmentId.make("env-a"),
+        environment(
+          [login("org-a", reading)],
+          [
+            {
+              id: "claude.json",
+              driver: claude,
+              email: "same@example.com",
+              usageLimits: { checkedAt, windows: [], unavailable: { reason: "probeFailed" } },
+            },
+          ],
+        ),
+      ],
+    ]);
+    expect(unshownFailedHubAccounts(failedHub).size).toBe(0);
+    expect([
+      ...unshownFailedHubAccounts(failedHub, new Map([...selection, ...failedHub])).values(),
+    ]).toEqual(["same@example.com"]);
+
     const both = new Map([
       ...shown,
       [EnvironmentId.make("env-b"), environment([login("org-a", reading)])],

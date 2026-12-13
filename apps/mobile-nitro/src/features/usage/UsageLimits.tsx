@@ -408,7 +408,7 @@ export function UsageLimitsSection(props: {
   const live = liveUsageLimitEnvironments(selected);
   const pools = collectLimitPools(collectLimitAccounts(live, selected), now);
   const quotaSources = collectHttpQuotaSources(live);
-  const notices = collectLimitNotices(live, m);
+  const notices = collectLimitNotices(live, m, selected);
   const externalLinks = collectExternalUsageLinks(live, m);
   const empty =
     pools.length === 0 &&
