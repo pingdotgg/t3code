@@ -1193,15 +1193,59 @@ it.effect(
         const providerSessionId = idAllocator.derive.providerSession({
           providerInstanceId: modelSelection.instanceId,
         });
+        const runId = idAllocator.derive.run({ threadId: working, ordinal: 1 });
+        const messageId = yield* idAllocator.allocate.message({ threadId: working, ordinal: 1 });
+        const writeRun = (status: "starting" | "completed") =>
+          Effect.gen(function* () {
+            yield* eventSink.write({
+              events: [
+                {
+                  id: yield* idAllocator.allocate.event({ threadId: working }),
+                  type: status === "starting" ? "run.created" : "run.updated",
+                  threadId: working,
+                  runId,
+                  providerInstanceId: modelSelection.instanceId,
+                  occurredAt: now,
+                  payload: {
+                    id: runId,
+                    threadId: working,
+                    ordinal: 1,
+                    providerInstanceId: modelSelection.instanceId,
+                    modelSelection,
+                    providerThreadId: null,
+                    userMessageId: messageId,
+                    rootNodeId: null,
+                    activeAttemptId: null,
+                    status,
+                    queuePosition: null,
+                    requestedAt: now,
+                    startedAt: now,
+                    completedAt: status === "completed" ? now : null,
+                    checkpointId: null,
+                    contextHandoffId: null,
+                  },
+                },
+              ],
+            });
+          });
         yield* eventSink.write({
           events: [
             yield* makeThreadCreatedEvent({ idAllocator, threadId: working, now }),
             yield* makeThreadCreatedEvent({ idAllocator, threadId: sibling, now }),
           ],
         });
+        // Turn start records its run as starting before it opens the session.
+        yield* writeRun("starting");
         const open = (threadId: ThreadId) =>
           manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
         const runtime = yield* open(working);
+
+        // The update may have deleted the files this runtime was started from. A thread opening
+        // before the working thread's turn reaches the provider must not retire its runtime.
+        yield* gate.update([modelSelection.instanceId], Effect.void);
+        assert.strictEqual(yield* open(sibling), runtime);
+        assert.equal((yield* Ref.get(state)).closeCount, 0);
+
         const subscriber = yield* runtime.subscribeEvents!();
         const terminal = yield* subscriber.events.pipe(
           Stream.filter((event) => event.type === "turn.terminal"),
@@ -1215,7 +1259,6 @@ it.effect(
           now,
           nativeThreadId: `native-${working}`,
         });
-        const runId = idAllocator.derive.run({ threadId: working, ordinal: 1 });
         yield* runtime.startTurn({
           appThread: (yield* projectionStore.getThreadProjection(working)).thread,
           threadId: working,
@@ -1228,16 +1271,13 @@ it.effect(
           message: {
             createdBy: "user",
             creationSource: "web",
-            messageId: yield* idAllocator.allocate.message({ threadId: working, ordinal: 1 }),
+            messageId,
             text: "turn",
             attachments: [],
           },
           modelSelection,
           runtimePolicy,
         });
-
-        // The update may have deleted the files this runtime was started from.
-        yield* gate.update([modelSelection.instanceId], Effect.void);
 
         // A turn still running on the old runtime keeps it.
         assert.strictEqual(yield* open(sibling), runtime);
@@ -1260,118 +1300,12 @@ it.effect(
         });
         // The event pump marks the run idle before it publishes the event.
         yield* Fiber.join(terminal);
+        yield* writeRun("completed");
 
         const reopened = yield* open(sibling);
         assert.notStrictEqual(reopened, runtime);
         assert.deepInclude(yield* Ref.get(state), { openCount: 2, closeCount: 1 });
         assert.strictEqual(yield* open(working), reopened);
-      }).pipe(
-        Effect.provide(
-          layerTest({
-            state,
-            idleTimeoutMs: 60_000,
-            installationGateLayer: Layer.succeed(
-              ProviderInstallationGate.ProviderInstallationGate,
-              gate,
-            ),
-          }),
-        ),
-      );
-    }),
-);
-
-it.effect(
-  "ProviderSessionManagerV2 keeps an outdated session that another thread is starting a turn on",
-  () =>
-    Effect.gen(function* () {
-      const state = yield* Ref.make(emptyState);
-      const gate = yield* ProviderInstallationGate.ProviderInstallationGate.pipe(
-        Effect.provide(ProviderInstallationGate.layer),
-      );
-      yield* Effect.gen(function* () {
-        const eventSink = yield* EventSink.EventSinkV2;
-        const idAllocator = yield* IdAllocator.IdAllocatorV2;
-        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
-        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
-        const now = yield* DateTime.now;
-        const starting = ThreadId.make("thread-provider-session-manager-update-starting");
-        const sibling = ThreadId.make("thread-provider-session-manager-update-joining");
-        const providerSessionId = idAllocator.derive.providerSession({
-          providerInstanceId: modelSelection.instanceId,
-        });
-        const runId = idAllocator.derive.run({ threadId: starting, ordinal: 1 });
-        const messageId = yield* idAllocator.allocate.message({ threadId: starting, ordinal: 1 });
-        yield* eventSink.write({
-          events: [
-            yield* makeThreadCreatedEvent({ idAllocator, threadId: starting, now }),
-            yield* makeThreadCreatedEvent({ idAllocator, threadId: sibling, now }),
-          ],
-        });
-        // Turn start records its run as starting before it opens the session.
-        yield* eventSink.write({
-          events: [
-            {
-              id: yield* idAllocator.allocate.event({ threadId: starting }),
-              type: "run.created",
-              threadId: starting,
-              runId,
-              providerInstanceId: modelSelection.instanceId,
-              occurredAt: now,
-              payload: {
-                id: runId,
-                threadId: starting,
-                ordinal: 1,
-                providerInstanceId: modelSelection.instanceId,
-                modelSelection,
-                providerThreadId: null,
-                userMessageId: messageId,
-                rootNodeId: null,
-                activeAttemptId: null,
-                status: "starting",
-                queuePosition: null,
-                requestedAt: now,
-                startedAt: now,
-                completedAt: null,
-                checkpointId: null,
-                contextHandoffId: null,
-              },
-            },
-          ],
-        });
-        const open = (threadId: ThreadId) =>
-          manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
-        const runtime = yield* open(starting);
-
-        // The update lands, and another thread opens, before the first thread's turn starts.
-        yield* gate.update([modelSelection.instanceId], Effect.void);
-        assert.strictEqual(yield* open(sibling), runtime);
-        assert.equal((yield* Ref.get(state)).closeCount, 0);
-
-        yield* runtime.startTurn({
-          appThread: (yield* projectionStore.getThreadProjection(starting)).thread,
-          threadId: starting,
-          runId,
-          runOrdinal: 1,
-          providerTurnOrdinal: 1,
-          attemptId: idAllocator.derive.runAttempt({ runId, attemptOrdinal: 1 }),
-          rootNodeId: idAllocator.derive.rootNode({ runId }),
-          providerThread: makeProviderThread({
-            idAllocator,
-            threadId: starting,
-            providerSessionId,
-            now,
-            nativeThreadId: `native-${starting}`,
-          }),
-          message: {
-            createdBy: "user",
-            creationSource: "web",
-            messageId,
-            text: "turn",
-            attachments: [],
-          },
-          modelSelection,
-          runtimePolicy,
-        });
       }).pipe(
         Effect.provide(
           layerTest({
