@@ -1498,19 +1498,27 @@ const make = Effect.gen(function* () {
         cause,
       });
     }
-    const persistFailure = threads.dispatch({
-      type: "prepared-run.fail",
-      ...(input.workspaceSetup ? { workspaceSetup: input.workspaceSetup } : {}),
-      commandId: CommandId.make(`${input.commandId}:fail`),
-      threadId,
-      runId,
-      failure: makeProviderFailure({
-        cause,
-        message: failureDetail(cause),
-        class: "validation_error",
-        retryable: false,
-      }),
-    });
+    const persistFailure = threads
+      .dispatch({
+        type: "prepared-run.fail",
+        ...(input.workspaceSetup ? { workspaceSetup: input.workspaceSetup } : {}),
+        commandId: CommandId.make(`${input.commandId}:fail`),
+        threadId,
+        runId,
+        failure: makeProviderFailure({
+          cause,
+          message: failureDetail(cause),
+          class: "validation_error",
+          retryable: false,
+        }),
+      })
+      .pipe(
+        // Another attempt now owns this run. Retrying the old failure cannot settle it.
+        Effect.catchTags({
+          OrchestratorCommandRejectedError: (error) =>
+            EventSink.isWorkspaceSetupChangedError(error.cause) ? Effect.void : Effect.fail(error),
+        }),
+      );
     const runIsPreparing = threads.getThreadRecords(threadId, ["runs"], { runIds: [runId] }).pipe(
       Effect.map((current) =>
         current.runs.some((run) => run.id === runId && run.status === "preparing"),

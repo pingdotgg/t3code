@@ -78,6 +78,16 @@ export class LaunchDraftChangedError extends Schema.TaggedError<LaunchDraftChang
 }
 export const isLaunchDraftChangedError = Schema.is(LaunchDraftChangedError);
 
+class WorkspaceSetupChangedError extends Schema.TaggedError<WorkspaceSetupChangedError>()(
+  "WorkspaceSetupChangedError",
+  { runId: RunId, commandType: Schema.String },
+) {
+  override get message(): string {
+    return "Workspace preparation changed. Retry after cleanup finishes.";
+  }
+}
+export const isWorkspaceSetupChangedError = Schema.is(WorkspaceSetupChangedError);
+
 export class EventSinkWriteError extends Schema.TaggedError<EventSinkWriteError>()(
   "EventSinkWriteError",
   {
@@ -1216,9 +1226,10 @@ const layerBase: Layer.Layer<
                   RETURNING run_id
                 `;
             if (changed.length === 0)
-              return yield* Effect.fail(
-                "Workspace preparation changed. Retry after cleanup finishes.",
-              );
+              return yield* new WorkspaceSetupChangedError({
+                runId: input.preparedRunId,
+                commandType: input.commandType,
+              });
           }
 
           // Existing commands replay above. Another server may still be setting up
