@@ -109,9 +109,18 @@ describe("composer list indentation", () => {
     ["10. a\n- b\n  - c", "10. a\n    - b\n      - c"],
     ["- a\n  - b\n- c", "- a\n    - b\n  - c"],
     ["1. a\n2. b\n   1. c\n   2. d\n3. e", "1. a\n   1. b\n      1. c\n   2. d\n2. e"],
+    // Tab padding after a moved child's marker widens its content column past its indent.
+    ["- a\n- b\n  -\td\n    - c", "- a\n  - b\n    -\td\n        - c"],
   ])("keeps the nesting of the selected lines of %j", (value, expected) => {
     const edit = listIndentForTab(value, value.indexOf("b"), value.indexOf("c") + 1)!;
     expect(applyEdit(value, edit)).toBe(expected);
+  });
+
+  // regression: children follow their parent's content column when renumbering widens it
+  it("keeps the selected children nested when Shift+Tab renumbers their parent to 10", () => {
+    const value = "9. a\n   1. b\n      - c";
+    const edit = listOutdentForTab(value, value.indexOf("b"), value.length)!;
+    expect(applyEdit(value, edit)).toBe("9. a\n10. b\n    - c");
   });
 
   it("keeps the caret off a renumbered marker when the selection ends at a line start", () => {
