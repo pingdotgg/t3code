@@ -110,8 +110,14 @@ const makeLayerFromPath = <E, R>(makeSetup: (dbPath: string) => Layer.Layer<neve
     const path = yield* Path.Path;
     yield* fs.makeDirectory(path.dirname(dbPath), { recursive: true });
 
+    const openError = <A>(error: A) =>
+      SqlError.isSqlError(error) && isDamagedDatabase(error)
+        ? damagedDatabaseError(dbPath, error)
+        : error;
     const resolved = yield* fs.realPath(dbPath).pipe(Effect.orElseSucceed(() => dbPath));
-    if (yield* fs.exists(`${resolved}-wal`)) yield* checkDatabaseFile(dbPath);
+    if (yield* fs.exists(`${resolved}-wal`)) {
+      yield* checkDatabaseFile(dbPath).pipe(Effect.mapError(openError));
+    }
     return Layer.provideMerge(
       makeSetup(dbPath),
       NodeSqliteClient.layer({
@@ -126,14 +132,7 @@ const makeLayerFromPath = <E, R>(makeSetup: (dbPath: string) => Layer.Layer<neve
       }),
     ).pipe(
       Layer.catchTag("SqlError", (error) =>
-        Layer.effect(
-          SqlClient.SqlClient,
-          Effect.fail(
-            SqlError.isSqlError(error) && isDamagedDatabase(error)
-              ? damagedDatabaseError(dbPath, error)
-              : error,
-          ),
-        ),
+        Layer.effect(SqlClient.SqlClient, Effect.fail(openError(error))),
       ),
     );
   }, Layer.unwrap);

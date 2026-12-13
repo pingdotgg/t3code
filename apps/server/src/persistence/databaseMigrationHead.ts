@@ -1,10 +1,11 @@
 // oxlint-disable effecttsgo/node-builtin-import -- read synchronously by the preflight subprocess and at startup.
 import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 
 import { BUILD_MIGRATION_HEAD } from "./Migrations.ts";
 
-/** Migrations the database records, read-only. A missing or new database records none; one that
+/** Migrations startup will see, read-only. A missing or new database records none; one that
  * exists but cannot be read is null, since its history is unknown. */
 export function recordedMigrations(
   databasePath: string,
@@ -13,7 +14,11 @@ export function recordedMigrations(
   try {
     db = new NodeSqlite.DatabaseSync(databasePath, { readOnly: true });
   } catch {
-    return NodeFS.existsSync(databasePath) ? null : [];
+    if (NodeFS.existsSync(databasePath)) return null;
+    // The first V2 start imports this file before running migrations.
+    return NodePath.basename(databasePath) === "statev2.sqlite"
+      ? recordedMigrations(NodePath.join(NodePath.dirname(databasePath), "state.sqlite"))
+      : [];
   }
   try {
     const hasTable = db
