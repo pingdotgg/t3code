@@ -35,8 +35,9 @@ export type ServiceReconcileResult =
       readonly plan: BootService.BootServicePlan;
     };
 
-// Node accepts dots and dashes in keys; their quoted values can span lines too.
-const SERVICE_ENV_KEY = /^\s*(?:export\s+)?([A-Za-z0-9_.-]+)\s*=/u;
+// util.parseEnv takes any text before `=` as the key, so match it the same way
+// or a quoted multiline value under an unusual key is read as separate lines.
+const SERVICE_ENV_KEY = /^\s*(?:export\s+)?([^\s#=][^=]*?)\s*=/u;
 
 /**
  * Sets or removes (`undefined`) entries in `service.env` text and keeps every

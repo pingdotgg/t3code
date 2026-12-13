@@ -192,14 +192,14 @@ it.layer(
       envAfter: "T3CODE_LAN=true\n",
     },
     {
-      label: "preserves multiline values with dotted and dashed keys",
+      label: "preserves multiline values under keys with punctuation",
       installed: false,
-      env: 'build.profile="local\nT3CODE_LAN=false\n"\nconfig-mode="dev\nT3CODE_LAN=false\n"\n',
+      env: 'build.profile="local\nT3CODE_LAN=false\n"\napp:mode="dev\nT3CODE_LAN=false\n"\n',
       args: ["--lan"],
       installs: 1,
       restarts: 0,
       envAfter:
-        'build.profile="local\nT3CODE_LAN=false\n"\nconfig-mode="dev\nT3CODE_LAN=false\n"\nT3CODE_LAN=true\n',
+        'build.profile="local\nT3CODE_LAN=false\n"\napp:mode="dev\nT3CODE_LAN=false\n"\nT3CODE_LAN=true\n',
     },
     {
       label: "a failed update keeps service.env matching the old service",
