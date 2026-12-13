@@ -4,6 +4,7 @@ import { ChevronDownIcon, ChevronUpIcon, XIcon } from "lucide-react";
 import { Button } from "./ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "./ui/input-group";
 import { cn } from "~/lib/utils";
+import { useFindStepShortcutRef } from "~/shortcuts/findStepShortcut";
 
 interface FindBarProps {
   readonly label: string;
@@ -16,6 +17,7 @@ interface FindBarProps {
   readonly onQueryChange: (query: string) => void;
   readonly onStep: (forward: boolean) => void;
   readonly onClose: () => void;
+  readonly stepShortcutEnabled?: boolean;
   readonly className?: string;
 }
 
@@ -29,10 +31,12 @@ export function FindBar({
   onQueryChange,
   onStep,
   onClose,
+  stepShortcutEnabled = false,
   className,
 }: FindBarProps) {
   const gt = useGT();
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const findStepRef = useFindStepShortcutRef(stepShortcutEnabled, (delta) => onStep(delta === 1));
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses and selects the input DOM node when the bar opens or a find shortcut fires
   useEffect(() => {
@@ -57,6 +61,7 @@ export function FindBar({
 
   return (
     <div
+      ref={findStepRef}
       className={cn(
         "pointer-events-auto absolute top-3 right-3 z-40 w-[min(22rem,calc(100%-1.5rem))]",
         className,

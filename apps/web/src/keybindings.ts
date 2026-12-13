@@ -675,3 +675,15 @@ export function terminalNavigationShortcutData(
 
   return null;
 }
+
+/** Mod+G and Mod+Shift+G, the browser chords for the next and previous find match. */
+export function findStepFromShortcut(
+  event: ShortcutEventLike,
+  platform = navigator.platform,
+): 1 | -1 | null {
+  const mod = isMacPlatform(platform)
+    ? event.metaKey && !event.ctrlKey
+    : event.ctrlKey && !event.metaKey;
+  if (!mod || event.altKey || !resolveEventKeys(event).has("g")) return null;
+  return event.shiftKey ? -1 : 1;
+}

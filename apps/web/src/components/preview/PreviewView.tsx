@@ -985,6 +985,7 @@ export function PreviewView({
           key={find.tabId}
           tabId={find.tabId}
           focusRequestId={find.requestId}
+          visible={visible}
           onClose={closeFind}
         />
       ) : null}
