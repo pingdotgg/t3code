@@ -13,7 +13,10 @@ import { T, useGT, useMessages } from "gt-react";
 import { use, useState } from "react";
 import { type ChatMessage } from "../../types";
 import ChatMarkdown from "../ChatMarkdown";
-import { GitForkIcon, ReplyIcon } from "lucide-react";
+import { ExternalLinkIcon, GitForkIcon, ReplyIcon } from "lucide-react";
+import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
+import { resolveModelPickerSelectedModel } from "./ModelPickerContent";
+import { getTriggerDisplayModelName } from "./providerIconUtils";
 import { captureAssistantMessageOpening } from "~/lib/assistantTextSelection";
 import { responseContextRecord } from "~/lib/composerContextRecords";
 import { Button } from "../ui/button";
@@ -47,10 +50,97 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
       ? gt`(empty response)`
       : text;
 
+  const teamPeer =
+    row.projectedItem?.item.type === "assistant_message"
+      ? row.projectedItem.item.teamPeer
+      : undefined;
+  const teamPeerEntry = teamPeer
+    ? ctx.providerInstanceEntries?.find(
+        (candidate) => candidate.instanceId === teamPeer.modelSelection.instanceId,
+      )
+    : undefined;
+  const teamPeerModel = teamPeer
+    ? resolveModelPickerSelectedModel({
+        driverKind: teamPeerEntry?.driverKind,
+        model: teamPeer.modelSelection.model,
+        options: teamPeerEntry?.models ?? [],
+      })
+    : undefined;
+  const teamPeerLabel = teamPeer
+    ? teamPeerModel
+      ? getTriggerDisplayModelName(teamPeerModel, teamPeerEntry?.driverKind)
+      : teamPeer.modelSelection.model
+    : null;
+  const teamPeerStatus = row.projectedItem?.item.status;
+
   return (
     <>
+      {row.showPeerReviewDivider ? (
+        <div
+          data-team-peer-review-divider="true"
+          className="my-3 flex items-center gap-2 px-1 text-2xs font-medium uppercase tracking-wider text-muted-foreground/75"
+        >
+          <span className="h-px flex-1 bg-border/60" aria-hidden="true" />
+          <span>{gt`Peer review`}</span>
+          <span className="h-px flex-1 bg-border/60" aria-hidden="true" />
+        </div>
+      ) : null}
       <div className="relative min-w-0 px-1 py-0.5">
-        <MessageAuthorHeading>T3 Code</MessageAuthorHeading>
+        <MessageAuthorHeading>{teamPeerLabel ?? "T3 Code"}</MessageAuthorHeading>
+        {teamPeer ? (
+          <div className="mb-1.5 flex items-center gap-2">
+            <button
+              type="button"
+              data-team-peer-speaker={teamPeer.childThreadId}
+              onClick={() => ctx.onOpenThread(teamPeer.childThreadId)}
+              className="group/peer-speaker inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-md border border-border/70 bg-muted/45 px-2 py-0.5 text-xs font-medium text-foreground transition-colors hover:border-border hover:bg-accent/70"
+            >
+              {teamPeerEntry ? (
+                <ProviderInstanceIcon
+                  driverKind={teamPeerEntry.driverKind}
+                  displayName={teamPeerEntry.displayName}
+                  accentColor={teamPeerEntry.accentColor}
+                  acpRegistryAgentId={teamPeerEntry.acpRegistryAgentId}
+                  acpRegistryIconUrl={teamPeerEntry.acpRegistryIconUrl}
+                  className="size-3.5 shrink-0"
+                  iconClassName="size-3.5"
+                />
+              ) : null}
+              <span className="truncate">{teamPeerLabel}</span>
+              <span
+                className={cn(
+                  "inline-flex items-center gap-1 text-2xs font-normal",
+                  row.message.streaming
+                    ? "text-primary"
+                    : teamPeerStatus === "failed"
+                      ? "text-destructive"
+                      : "text-muted-foreground",
+                )}
+              >
+                <span
+                  className={cn(
+                    "size-1.5 rounded-full",
+                    row.message.streaming
+                      ? "animate-pulse bg-primary"
+                      : teamPeerStatus === "failed"
+                        ? "bg-destructive"
+                        : "bg-success",
+                  )}
+                  aria-hidden="true"
+                />
+                {row.message.streaming
+                  ? gt`Working`
+                  : teamPeerStatus === "failed"
+                    ? gt`Failed`
+                    : gt`Done`}
+              </span>
+              <ExternalLinkIcon
+                className="size-3 text-muted-foreground/60 transition-opacity group-hover/peer-speaker:text-foreground"
+                aria-hidden="true"
+              />
+            </button>
+          </div>
+        ) : null}
         <div
           data-thread-find-text="true"
           ref={readAloudHighlightRoot(readAloudId)}

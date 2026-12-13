@@ -1,3 +1,4 @@
+import { PeerCreation, type PeerLineage } from "./PeerRoomDispatch.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
@@ -118,6 +119,8 @@ export interface ThreadLaunchInput {
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;
   readonly toolOverrides?: ThreadToolOverrides;
+  readonly lineage?: PeerLineage;
+  readonly teamMembers?: ReadonlyArray<ModelSelection>;
   /** The group a new thread starts in. */
   readonly group?: ThreadGroup;
   readonly workspaceStrategy: ThreadLaunchWorkspaceStrategy;
@@ -1566,6 +1569,14 @@ const make = Effect.gen(function* () {
         )("Reusing an existing thread requires a thread id.");
       }
 
+      // Reuse claims an empty thread with a metadata update that cannot atomically set a team.
+      if (input.reuseExistingThread === true && input.teamMembers?.length) {
+        return yield* mapError(
+          input,
+          "update-thread",
+        )("Cannot set teammates when reusing an existing thread. Use thread.team.set instead.");
+      }
+
       const launchReceipt = yield* readReceipt(input, input.commandId);
       yield* threads.assertProviderInstanceEnabled({
         projectId: input.projectId,
@@ -1672,6 +1683,9 @@ const make = Effect.gen(function* () {
               branch: initialBranch,
               worktreePath: initialWorktreePath,
               ...(input.toolOverrides === undefined ? {} : { toolOverrides: input.toolOverrides }),
+              ...(input.teamMembers === undefined || input.teamMembers.length === 0
+                ? {}
+                : { teamMembers: input.teamMembers }),
               ...(input.group === undefined ? {} : { group: input.group }),
               ...(input.importedNativeThread === undefined
                 ? {}
@@ -1686,6 +1700,7 @@ const make = Effect.gen(function* () {
                 : { initialMessage: { ...initialMessage, workspaceStrategy } }),
             });
       const claimed = yield* claimDispatch.pipe(
+        Effect.provideService(PeerCreation, input.lineage),
         Effect.mapError(
           mapError(
             input,

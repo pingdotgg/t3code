@@ -1,0 +1,266 @@
+import { assert, it } from "@effect/vitest";
+import {
+  CommandId,
+  EventId,
+  MessageId,
+  ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts";
+import type { ProviderAdapterV2 } from "@t3tools/provider-core/server/ProviderAdapter";
+import * as Effect from "effect/Effect";
+import * as DateTime from "effect/DateTime";
+import * as TestClock from "effect/testing/TestClock";
+import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import { OrchestrationEffectWorkerV2 } from "./EffectWorker.ts";
+import { EventSinkV2 } from "./EventSink.ts";
+import { OrchestratorV2 } from "./Orchestrator.ts";
+import { PeerCreation } from "./PeerRoomDispatch.ts";
+import { layerFromAdapters } from "./ProviderAdapterRegistry.ts";
+import { layerWithRegistry } from "./testkit/ProviderReplayHarness.ts";
+import type { ThreadLaunchInput } from "./ThreadLaunchService.ts";
+
+const instanceId = ProviderInstanceId.make("codex");
+const adapter = {
+  instanceId,
+  driver: ProviderDriverKind.make("codex"),
+  getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+  planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
+  openSession: () => Effect.die("Room must never start a provider"),
+} as ProviderAdapterV2["Service"];
+const threadId = ThreadId.make("room");
+const projectId = ProjectId.make("project:room");
+const teamMembers = ["a", "b"].map((model) => ({ model, instanceId }));
+it.effect.each(["review", "stop", "partial", "failure"] as const)("peer room %s", (scenario) => {
+  let server: OrchestratorV2["Service"];
+  const launches: ThreadLaunchInput[] = [];
+  const layer = layerWithRegistry({ name: "peer-room" }, layerFromAdapters([adapter]), {
+    runEffectWorker: false,
+    peerLaunch: (input) =>
+      Effect.gen(function* () {
+        launches.push(input);
+        const child = input.threadId!;
+        const message = input.initialMessage!;
+        yield* server
+          .dispatch({
+            type: "thread.create",
+            commandId: input.commandId,
+            threadId: child,
+            projectId,
+            title: input.title,
+            modelSelection: input.modelSelection,
+            branch: null,
+            worktreePath: input.workspaceStrategy.type === "worktree" ? `/tmp/${child}` : null,
+            runtimeMode: input.runtimeMode,
+            interactionMode: input.interactionMode,
+            createdBy: "agent",
+            creationSource: "server",
+          })
+          .pipe(Effect.provideService(PeerCreation, input.lineage));
+        yield* server.dispatch({
+          type: "message.dispatch",
+          threadId: child,
+          commandId: CommandId.make(input.commandId + ":msg"),
+          messageId: message.messageId!,
+          text: message.text,
+          attachments: [],
+          dispatchMode: { type: "defer_start" },
+          createdBy: "agent",
+          creationSource: "server",
+        });
+        return {
+          threadId: child,
+          projection: yield* server.getThreadProjection(child),
+          resumed: false,
+        };
+      }).pipe(Effect.orDie),
+  });
+  return Effect.gen(function* () {
+    server = yield* OrchestratorV2;
+    const worker = yield* OrchestrationEffectWorkerV2;
+    const sink = yield* EventSinkV2;
+    const branch = scenario === "review" ? "main" : null;
+    yield* server.dispatch({
+      type: "thread.create",
+      threadId,
+      projectId,
+      commandId: CommandId.make("room:create"),
+      title: "Peers",
+      modelSelection: teamMembers[0]!,
+      teamMembers,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* server.dispatch({
+      type: "message.dispatch",
+      threadId,
+      commandId: CommandId.make("room:send"),
+      messageId: MessageId.make("prompt"),
+      text: "question",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const read = server.getThreadProjection(threadId);
+    yield* worker.runOnce();
+    yield* TestClock.adjust("1 second");
+    for (let i = 0; i < 30 && (yield* read).thread.teamPeers?.length !== 2; i++)
+      yield* TestClock.adjust("200 millis");
+    const running = yield* read;
+    assert.equal(running.runs[0]?.status, "running");
+    assert.isNull(running.thread.activeProviderThreadId);
+    assert.isEmpty(running.providerSessions);
+    assert.lengthOf(launches, 2);
+    for (const launch of launches) {
+      assert.deepEqual(
+        launch.workspaceStrategy,
+        branch ? { type: "worktree", baseRef: branch } : { type: "root" },
+      );
+      assert.include(launch.initialMessage!.text, 'round="1"');
+    }
+    const peers = running.thread.teamPeers!;
+    assert.lengthOf(peers, 2);
+    assert.deepEqual((yield* server.getThreadShell(threadId))?.teamPeers, peers);
+    const items = running.turnItems.filter((i) => i.type === "assistant_message");
+    assert.lengthOf(items, 2);
+    assert.isTrue(items.every((i) => i.streaming && i.teamPeer?.round === 1));
+    if (scenario === "stop") {
+      yield* server.dispatch({
+        type: "run.interrupt",
+        threadId,
+        runId: running.runs[0]!.id,
+        commandId: CommandId.make("stop"),
+      });
+      yield* worker.drain();
+      yield* TestClock.adjust("1 second");
+      const stopped = yield* read;
+      assert.equal(stopped.runs[0]?.status, "interrupted");
+      assert.isFalse(stopped.turnItems.some((i) => i.type === "assistant_message" && i.streaming));
+      for (const peer of peers)
+        assert.equal(
+          (yield* server.getThreadProjection(peer.threadId)).runs[0]?.status,
+          "interrupted",
+        );
+      return;
+    }
+    const reply = Effect.fn("test.reply")(function* (
+      child: ThreadId,
+      text: string,
+      status: "completed" | "failed" | "running",
+    ) {
+      const projection = yield* server.getThreadProjection(child);
+      assert.equal(projection.thread.lineage.relationshipToParent, "peer");
+      const run = projection.runs.at(-1)!;
+      const now = yield* DateTime.now;
+      const base = { threadId: child, runId: run.id, occurredAt: now };
+      const completedAt = status === "running" ? null : now;
+      yield* sink.write({
+        events: [
+          {
+            ...base,
+            id: EventId.make(run.id + status + "item"),
+            type: "turn-item.updated",
+            payload: {
+              type: "assistant_message",
+              id: TurnItemId.make(run.id + "reply"),
+              threadId: child,
+              runId: run.id,
+              messageId: MessageId.make(run.id + "reply"),
+              text,
+              streaming: !completedAt,
+              nodeId: run.rootNodeId,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 1,
+              status,
+              title: null,
+              startedAt: now,
+              updatedAt: now,
+              completedAt,
+            },
+          },
+          {
+            ...base,
+            id: EventId.make(run.id + status),
+            type: "run.updated",
+            payload: { ...run, status, startedAt: now, completedAt },
+          },
+        ],
+      });
+    });
+    yield* reply(peers[0]!.threadId, "partial text", "running");
+    yield* TestClock.adjust("400 millis");
+    assert.isTrue(
+      (yield* read).turnItems.some(
+        (i) => i.type === "assistant_message" && i.text === "partial text" && i.streaming,
+      ),
+    );
+    yield* reply(peers[0]!.threadId, "first", scenario === "failure" ? "failed" : "completed");
+    yield* reply(peers[1]!.threadId, "second", scenario === "review" ? "completed" : "failed");
+    yield* TestClock.adjust("1 second");
+    if (scenario === "review") {
+      for (const [index, peer] of peers.entries()) {
+        const projection = yield* server.getThreadProjection(peer.threadId);
+        assert.lengthOf(projection.runs, 2);
+        const prompt = projection.messages.at(-1)!.text;
+        assert.include(prompt, 'round="2"');
+        assert.include(prompt, "first");
+        assert.include(prompt, "second");
+        yield* reply(peer.threadId, index ? "[NO_ADDITION]" : "refined", "completed");
+      }
+      yield* TestClock.adjust("1 second");
+    }
+    const final = yield* read;
+    const expected = scenario === "failure" ? "failed" : "completed";
+    assert.equal(final.runs[0]?.status, expected);
+    assert.equal(final.nodes[0]?.status, expected);
+    assert.equal(final.attempts[0]?.status, expected);
+    const answers = final.turnItems.filter((i) => i.type === "assistant_message");
+    assert.lengthOf(answers, scenario === "review" ? 3 : 2);
+    assert.isTrue(answers.every((i) => !i.streaming && i.text !== "[NO_ADDITION]"));
+    assert.lengthOf(launches, 2);
+    if (scenario === "review")
+      assert.equal(answers.find((i) => i.teamPeer?.round === 2)?.text, "refined");
+    else assert.isTrue(answers.some((i) => i.text.startsWith("Peer failed:")));
+    if (scenario === "partial") {
+      yield* server.dispatch({
+        type: "message.dispatch",
+        threadId,
+        commandId: CommandId.make("followup"),
+        messageId: MessageId.make("followup"),
+        text: "follow-up",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* worker.runOnce();
+      for (let i = 0; i < 30; i++) {
+        yield* TestClock.adjust("200 millis");
+        if (
+          (yield* server.getThreadProjection(peers[0]!.threadId)).runs.length === 2 &&
+          (yield* server.getThreadProjection(peers[1]!.threadId)).runs.length === 2
+        )
+          break;
+      }
+      for (const peer of peers) {
+        const projection = yield* server.getThreadProjection(peer.threadId);
+        assert.lengthOf(projection.runs, 2);
+        assert.include(projection.messages.at(-1)!.text, "follow-up");
+        yield* reply(peer.threadId, "", "completed");
+      }
+      yield* TestClock.adjust("1 second");
+      assert.equal((yield* read).runs.at(-1)?.status, "completed");
+      assert.lengthOf(launches, 2);
+    }
+  }).pipe(Effect.provide(layer));
+});

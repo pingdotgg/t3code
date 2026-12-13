@@ -152,6 +152,7 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 import {
   draftFanoutSelectionsAtom,
+  draftMultiModelModeAtom,
   draftSendState,
   type MultipleModelTarget,
   resolveMultipleModelTargets,
@@ -786,18 +787,26 @@ export function useComposerSend(input: ComposerSendInput) {
       return;
     }
     const multipleModelSelections = sendCtx.multipleModelSelections;
+    const multiModelMode = sendCtx.multiModelMode ?? "team";
+    const isCompareFanout = multipleModelSelections !== null && multiModelMode === "compare";
+    const isTeamSend =
+      multipleModelSelections !== null &&
+      multiModelMode === "team" &&
+      multipleModelSelections.length > 1;
     const approvalFeedbackTarget = pendingApprovalsRef.current.find(
       (approval) =>
         approval.supportsFeedback && approval.requestId === sendCtx.shownPendingApprovalIds[0],
     );
+    const serverCapabilities = readEnvironmentPresentation(activeThread.environmentId)?.serverConfig
+      ?.environment.capabilities;
     const multipleModelBlock =
       multipleModelSelections === null
         ? null
         : multipleModelSendBlock({
+            mode: multiModelMode,
             selectionCount: multipleModelSelections.length,
-            serverSupportsWorktreeBootstrap:
-              readEnvironmentPresentation(activeThread.environmentId)?.serverConfig?.environment
-                .capabilities.requiredWorktreeBootstrap === true,
+            serverSupportsThreadTeams: serverCapabilities?.threadTeams === true,
+            serverSupportsWorktreeBootstrap: serverCapabilities?.requiredWorktreeBootstrap === true,
             isLocalDraftThread,
             isGitRepo,
             branch: activeThreadBranch,
@@ -806,6 +815,16 @@ export function useComposerSend(input: ComposerSendInput) {
       setThreadError(
         activeThread.id,
         m(msg("Update this server before starting multiple models.")),
+      );
+      return;
+    }
+    if (multipleModelBlock === "needs-team-draft") {
+      toastManager.add(
+        stackedThreadToast({
+          type: "warning",
+          title: m(msg("Choose at least two models")),
+          description: m(msg("Team mode starts a new thread with two or more equal peers.")),
+        }),
       );
       return;
     }
@@ -1108,7 +1127,7 @@ export function useComposerSend(input: ComposerSendInput) {
     // A project may set its worktrees up with its own commands, which run only once a person
     // has approved their text. Asking takes as long as the user does, so the draft is compared
     // across it like any other wait before a send.
-    if (prepareWorktree || multipleModelSelections !== null) {
+    if (prepareWorktree || isCompareFanout) {
       const draftBeforeApproval = useComposerDraftStore
         .getState()
         .getComposerDraft(composerDraftTarget);
@@ -1189,22 +1208,30 @@ export function useComposerSend(input: ComposerSendInput) {
       liveAttachmentCapabilities(environmentId, composerFilesSnapshot);
 
     const multipleTargets: MultipleModelTarget[] = [];
-    for (const resolved of resolveMultipleModelTargets({
-      selections: multipleModelSelections ?? [],
-      providerInstanceEntries,
-      messageText: messageTextForSend,
-    })) {
-      if ("error" in resolved) {
-        setThreadError(threadIdForSend, resolved.error);
-        return;
+    if (isCompareFanout || isTeamSend) {
+      for (const resolved of resolveMultipleModelTargets({
+        selections: multipleModelSelections ?? [],
+        providerInstanceEntries,
+        messageText: messageTextForSend,
+      })) {
+        if ("error" in resolved) {
+          setThreadError(threadIdForSend, resolved.error);
+          return;
+        }
+        if (
+          isCurrentRouteThread() &&
+          composerRef.current?.validateProviderInput(resolved.text) === false
+        )
+          return;
+        multipleTargets.push(resolved);
       }
-      if (
-        isCurrentRouteThread() &&
-        composerRef.current?.validateProviderInput(resolved.text) === false
-      )
-        return;
-      multipleTargets.push(resolved);
     }
+    const teamMembersForCreate = isTeamSend
+      ? multipleTargets.map((target) => target.selection)
+      : undefined;
+    // Room threads keep modelSelection only as schema compatibility metadata, with no Lead role.
+    const teamCompatSelection = teamMembersForCreate?.[0];
+    const effectiveOutgoingMessageText = outgoingMessageText;
 
     const draftBeforePreparation = useComposerDraftStore
       .getState()
@@ -1449,17 +1476,15 @@ export function useComposerSend(input: ComposerSendInput) {
       setSetupQueueSendThreadKey(activeThreadKey);
     } else if (isCurrentRouteThread()) {
       beginLocalDispatch({
-        providerInstanceId: ctxSelectedModelSelection.instanceId,
-        preparingWorktree: multipleModelSelections !== null || prepareWorktree,
+        providerInstanceId: (teamCompatSelection ?? ctxSelectedModelSelection).instanceId,
+        preparingWorktree: isCompareFanout || prepareWorktree,
         submissionIntent:
           submissionIntent === "background" && !isLocalDraftThread
             ? "foreground"
             : submissionIntent,
       });
       beginWorktreeSetup(
-        multipleModelSelections === null && prepareWorktree
-          ? { environmentId, threadId: threadIdForSend }
-          : null,
+        !isCompareFanout && prepareWorktree ? { environmentId, threadId: threadIdForSend } : null,
       );
     }
 
@@ -1469,7 +1494,7 @@ export function useComposerSend(input: ComposerSendInput) {
       usesAttachmentUploads: turnUsesAttachmentUploads,
       draftTarget: composerDraftTarget,
     });
-    if (multipleModelSelections !== null) {
+    if (isCompareFanout) {
       await sendToMultipleModels({
         threadId: threadIdForSend,
         project: activeProject,
@@ -1497,7 +1522,7 @@ export function useComposerSend(input: ComposerSendInput) {
     const optimisticMessage: ChatMessage = {
       id: messageIdForSend,
       role: "user",
-      text: outgoingMessageText,
+      text: effectiveOutgoingMessageText,
       ...(optimisticAttachments.length > 0 ? { attachments: optimisticAttachments } : {}),
       ...(outgoingMessageContext !== undefined ? { context: outgoingMessageContext } : {}),
       runId: null,
@@ -1620,13 +1645,16 @@ export function useComposerSend(input: ComposerSendInput) {
                     createThread: {
                       projectId: activeProject.id,
                       title,
-                      modelSelection: threadCreateModelSelection,
+                      modelSelection: teamCompatSelection ?? threadCreateModelSelection,
                       runtimeMode,
                       interactionMode: DEFAULT_INTERACTION_MODE,
                       branch: activeThreadBranch,
                       worktreePath: activeThread.worktreePath,
                       createdAt: activeThread.createdAt,
                       ...(sendGroup ? { group: sendGroup } : {}),
+                      ...(teamMembersForCreate && teamMembersForCreate.length >= 2
+                        ? { teamMembers: teamMembersForCreate }
+                        : {}),
                     },
                   }
                 : {
@@ -1675,13 +1703,13 @@ export function useComposerSend(input: ComposerSendInput) {
             role: "user",
             attachments: turnAttachmentsResult.value,
             ...withMessageContext({
-              text: outgoingMessageText,
+              text: effectiveOutgoingMessageText,
               context: buildOutgoingMessageContext(
                 boundAttachmentIds(turnAttachmentsResult.value, composerAttachmentsSnapshot),
               ),
             }),
           },
-          modelSelection: ctxSelectedModelSelection,
+          modelSelection: teamCompatSelection ?? ctxSelectedModelSelection,
           titleSeed: title,
           runtimeMode,
           interactionMode: DEFAULT_INTERACTION_MODE,
@@ -1773,6 +1801,9 @@ export function useComposerSend(input: ComposerSendInput) {
           else advanceToNextThread?.();
         }
         void recordPromptSent(environmentId);
+        if (teamMembersForCreate !== undefined) {
+          appAtomRegistry.set(draftFanoutSelectionsAtom(routeThreadKey), null);
+        }
       }
     }
 
@@ -1971,6 +2002,8 @@ export function useComposerSend(input: ComposerSendInput) {
     const finishWatching = watchComposerSendEdits(composerDraftTarget);
     const fanoutSelectionsAtom = draftFanoutSelectionsAtom(routeThreadKey);
     const fanoutSelections = appAtomRegistry.get(fanoutSelectionsAtom);
+    const multiModelModeAtom = draftMultiModelModeAtom(routeThreadKey);
+    const multiModelModeBeforeWait = appAtomRegistry.get(multiModelModeAtom);
     sendInFlightRef.current = true;
     const result = await pending
       .catch((error: unknown) => {
@@ -1983,7 +2016,8 @@ export function useComposerSend(input: ComposerSendInput) {
     const watchedStatus = finishWatching();
     const draftStatus =
       watchedStatus === "ready" &&
-      !Equal.equals(fanoutSelections, appAtomRegistry.get(fanoutSelectionsAtom))
+      (!Equal.equals(fanoutSelections, appAtomRegistry.get(fanoutSelectionsAtom)) ||
+        multiModelModeBeforeWait !== appAtomRegistry.get(multiModelModeAtom))
         ? "edited"
         : watchedStatus;
     const sameRoute = currentRouteThreadKeyRef.current === routeThreadKey;

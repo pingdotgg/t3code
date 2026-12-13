@@ -1,3 +1,4 @@
+import { isPeerRoom } from "./teamCollaborationContext.ts";
 import type { ProjectThreadAwarenessV2Input } from "@t3tools/shared/agentAwareness";
 import {
   isIntermediateCheckpointBaseline,
@@ -1432,6 +1433,7 @@ export function applyToProjection(
         ...base,
         thread:
           event.payload.appThreadId === base.thread.id &&
+          !isPeerRoom(base.thread) &&
           !isQueuedProviderThreadPlaceholder(event.payload)
             ? {
                 ...base.thread,
@@ -1621,7 +1623,9 @@ const shellIndexLineage = (row: {
 }): OrchestrationV2ThreadShell["lineage"] => ({
   parentThreadId: row.parent_thread_id === null ? null : ThreadId.make(row.parent_thread_id),
   relationshipToParent:
-    row.relationship_to_parent === "fork" || row.relationship_to_parent === "subagent"
+    row.relationship_to_parent === "peer" ||
+    row.relationship_to_parent === "fork" ||
+    row.relationship_to_parent === "subagent"
       ? row.relationship_to_parent
       : null,
   rootThreadId: ThreadId.make(row.root_thread_id),
@@ -2372,6 +2376,10 @@ export function threadShellFromProjection(
     ...(projection.thread.toolOverrides === undefined
       ? {}
       : { toolOverrides: projection.thread.toolOverrides }),
+    ...(projection.thread.teamPeers?.length ? { teamPeers: projection.thread.teamPeers } : {}),
+    ...(projection.thread.teamMembers?.length
+      ? { teamMembers: projection.thread.teamMembers }
+      : {}),
     lastVisitedAt: projection.thread.lastVisitedAt,
     opens: projection.thread.opens ?? null,
     titleRegeneration: projection.thread.titleRegeneration ?? null,
@@ -2599,6 +2607,10 @@ function shellFromState(input: {
     ...(input.state.thread.toolOverrides === undefined
       ? {}
       : { toolOverrides: input.state.thread.toolOverrides }),
+    ...(input.state.thread.teamPeers?.length ? { teamPeers: input.state.thread.teamPeers } : {}),
+    ...(input.state.thread.teamMembers?.length
+      ? { teamMembers: input.state.thread.teamMembers }
+      : {}),
     lastVisitedAt: input.state.thread.lastVisitedAt,
     opens: input.state.thread.opens ?? null,
     titleRegeneration: input.state.thread.titleRegeneration ?? null,
@@ -3388,14 +3400,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   const thread = yield* decodeThreadPayload(threadRow.payload_json);
                   const updatedThread = {
                     ...thread,
-                    activeProviderThreadId: event.payload.id,
+                    activeProviderThreadId: isPeerRoom(thread) ? null : event.payload.id,
                     updatedAt: event.cleanup === true ? thread.updatedAt : event.payload.updatedAt,
                   };
                   const updatedThreadPayloadJson = yield* encodeThreadPayload(updatedThread);
                   writes.push(sql`
                   UPDATE orchestration_v2_projection_threads
                   SET
-                    active_provider_thread_id = ${event.payload.id},
+                    active_provider_thread_id = ${updatedThread.activeProviderThreadId},
                     updated_at = ${stringField(parseEncodedPayload(updatedThreadPayloadJson), "updatedAt")},
                     payload_json = ${updatedThreadPayloadJson}
                   WHERE thread_id = ${event.payload.appThreadId}
@@ -11021,7 +11033,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ) AND blocked.status = 'failed'
             WHERE t.deleted_at IS NULL${
               listedOnly
-                ? sql` AND json_extract(t.payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
+                ? sql` AND json_extract(t.payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent' AND json_extract(t.payload_json, '$.lineage.relationshipToParent') IS NOT 'peer'
                     AND json_extract(t.payload_json, '$.lineage.sideChat') IS NOT 1`
                 : sql``
             }${threadId === undefined ? sql`` : sql` AND t.thread_id = ${threadId}`}${
@@ -11352,7 +11364,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               AND json_extract(t.payload_json, '$.pinnedAt') IS NULL
               AND json_extract(t.payload_json, '$.autoSettleDisabledAt') IS NULL
               AND (
-                json_extract(t.payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
+                json_extract(t.payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent' AND json_extract(t.payload_json, '$.lineage.relationshipToParent') IS NOT 'peer'
                 OR NOT EXISTS (
                   SELECT 1 FROM orchestration_v2_projection_threads parent
                   WHERE parent.thread_id = json_extract(t.payload_json, '$.lineage.parentThreadId')
@@ -11913,7 +11925,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               : sql` AND t.thread_id = ${threadId}`
           }${
             threadId === undefined && excludeSubagents
-              ? sql` AND ${indexedField("$.lineage.relationshipToParent")} IS NOT 'subagent'`
+              ? sql` AND ${indexedField("$.lineage.relationshipToParent")} IS NOT 'subagent' AND ${indexedField("$.lineage.relationshipToParent")} IS NOT 'peer'`
               : sql``
           }${
             unsettledOnly
@@ -12025,7 +12037,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 FROM orchestration_v2_projection_threads t
                 WHERE t.deleted_at IS NULL
                   AND t.archived_at IS NULL
-                  AND ${indexedField("$.lineage.relationshipToParent")} IS NOT 'subagent'
+                  AND ${indexedField("$.lineage.relationshipToParent")} IS NOT 'subagent' AND ${indexedField("$.lineage.relationshipToParent")} IS NOT 'peer'
                   AND ${indexedField("$.lineage.sideChat")} IS NOT 1
                   AND (
                     ${mayBeLiveSql}
@@ -12054,7 +12066,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 FROM orchestration_v2_projection_threads t
                 WHERE t.deleted_at IS NULL
                   AND t.archived_at IS NULL
-                  AND ${indexedField("$.lineage.relationshipToParent")} IS NOT 'subagent'
+                  AND ${indexedField("$.lineage.relationshipToParent")} IS NOT 'subagent' AND ${indexedField("$.lineage.relationshipToParent")} IS NOT 'peer'
                   AND ${indexedField("$.lineage.sideChat")} = 1
                   AND t.thread_id IN (
                     SELECT provider_thread.thread_id
@@ -12398,7 +12410,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         FROM orchestration_v2_projection_threads t ${index}
         WHERE t.deleted_at IS NULL
           AND t.archived_at IS NULL
-          AND ${field("$.lineage.relationshipToParent")} IS NOT 'subagent'
+          AND ${field("$.lineage.relationshipToParent")} IS NOT 'subagent' AND ${field("$.lineage.relationshipToParent")} IS NOT 'peer'
           AND ${field("$.lineage.sideChat")} IS NOT 1
           AND ${field("$.settledOverride")} = 'settled'
           ${projectIds === undefined ? sql`` : sql`AND t.project_id IN ${sql.in(projectIds)}`}

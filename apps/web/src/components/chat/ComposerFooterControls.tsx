@@ -10,6 +10,7 @@ import { ComposerControl, ComposerControlIcon } from "./ComposerControl";
 import { focusRequestedPermission, useComposerMenuProps } from "./composerEventScope";
 import { ComposerPrimaryActions } from "./ComposerPrimaryActions";
 import { resolveModelPickerSelectedModel } from "./ModelPickerContent";
+import type { MultiModelSendMode } from "./chatViewSend";
 import { ProviderModelPicker } from "./ProviderModelPicker";
 import { resolveRuntimeModeOption } from "./runtimeModeConfig";
 import { useComposerMenuState } from "./useComposerMenuState";
@@ -275,18 +276,32 @@ export function ComposerModelPicker({
   multipleModelsEnabled,
   multipleModelSelections,
   onMultipleModelSelectionsChange,
+  multiModelMode,
+  onMultiModelModeChange,
+  teamDisabledReason,
+  compareDisabledReason,
   selectedModelSelection,
   onProviderModelSelect,
   ...pickerProps
 }: Omit<
   ComponentProps<typeof ProviderModelPicker>,
-  "selectedModels" | "onToggleModel" | "onInstanceModelChange"
+  | "selectedModels"
+  | "onToggleModel"
+  | "onInstanceModelChange"
+  | "multiModelMode"
+  | "onMultiModelModeChange"
+  | "teamDisabledReason"
+  | "compareDisabledReason"
 > & {
   readonly multipleModelsEnabled: boolean;
   readonly multipleModelSelections: ReadonlyArray<ModelSelection> | null;
   readonly onMultipleModelSelectionsChange: (
     selections: ReadonlyArray<ModelSelection> | null,
   ) => void;
+  readonly multiModelMode?: MultiModelSendMode;
+  readonly onMultiModelModeChange?: (mode: MultiModelSendMode) => void;
+  readonly teamDisabledReason?: string | null;
+  readonly compareDisabledReason?: string | null;
   readonly selectedModelSelection: ModelSelection;
   readonly onProviderModelSelect: (
     instanceId: ProviderInstanceId,
@@ -295,21 +310,27 @@ export function ComposerModelPicker({
   ) => void;
 }) {
   const { instanceEntries, modelOptionsByInstance } = pickerProps;
+  const matchesSelection = (
+    selection: ModelSelection,
+    instanceId: ProviderInstanceId,
+    model: string,
+  ) => {
+    if (selection.instanceId !== instanceId) return false;
+    const entry = instanceEntries.find(
+      (candidate) => candidate.instanceId === selection.instanceId,
+    );
+    const resolvedModel = resolveModelPickerSelectedModel({
+      driverKind: entry?.driverKind,
+      model: selection.model,
+      options: modelOptionsByInstance?.get(selection.instanceId) ?? [],
+    });
+    return (resolvedModel?.slug ?? selection.model) === model;
+  };
   const toggleModel = (instanceId: ProviderInstanceId, model: string) => {
     const current = multipleModelSelections ?? [selectedModelSelection];
-    const matchesModel = (selection: ModelSelection) => {
-      if (selection.instanceId !== instanceId) return false;
-      const entry = instanceEntries.find((entry) => entry.instanceId === selection.instanceId);
-      const resolvedModel = resolveModelPickerSelectedModel({
-        driverKind: entry?.driverKind,
-        model: selection.model,
-        options: modelOptionsByInstance?.get(selection.instanceId) ?? [],
-      });
-      return (resolvedModel?.slug ?? selection.model) === model;
-    };
-    const exists = current.some(matchesModel);
+    const exists = current.some((selection) => matchesSelection(selection, instanceId, model));
     const next = exists
-      ? current.filter((selection) => !matchesModel(selection))
+      ? current.filter((selection) => !matchesSelection(selection, instanceId, model))
       : [...current, createModelSelection(instanceId, model)];
     if (next.length > 1) {
       onMultipleModelSelectionsChange(next);
@@ -330,6 +351,10 @@ export function ComposerModelPicker({
               ? { selectedModels: multipleModelSelections }
               : {}),
             onToggleModel: toggleModel,
+            ...(multiModelMode !== undefined ? { multiModelMode } : {}),
+            ...(onMultiModelModeChange ? { onMultiModelModeChange } : {}),
+            ...(teamDisabledReason !== undefined ? { teamDisabledReason } : {}),
+            ...(compareDisabledReason !== undefined ? { compareDisabledReason } : {}),
           }
         : {})}
       onInstanceModelChange={(instanceId, model) => {

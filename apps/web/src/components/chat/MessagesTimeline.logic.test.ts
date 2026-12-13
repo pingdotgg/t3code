@@ -3951,4 +3951,143 @@ describe("deferredTurn anchors under toolCallVisibility", () => {
       expect(legacyCollapsed.some((row) => row.kind === "turn-fold")).toBe(false);
     },
   );
+
+  it("keeps all equal-peer team responses unfolded, keeps failed peers visible, and shows one peer-review divider per run", () => {
+    const runId = RunId.make("team-run-1");
+    const createdAt = DateTime.makeUnsafe("2026-01-01T00:00:00Z");
+    const peerA = {
+      modelSelection: {
+        instanceId: ProviderInstanceId.make("codex"),
+        model: "gpt-6.3-astra",
+      },
+      childThreadId: ThreadId.make("peer-codex"),
+    };
+    const peerB = {
+      modelSelection: {
+        instanceId: ProviderInstanceId.make("claudeAgent"),
+        model: "claude-opus-5.5",
+      },
+      childThreadId: ThreadId.make("peer-claude"),
+    };
+
+    const makePeerEntry = (input: {
+      id: string;
+      text: string;
+      round: 1 | 2;
+      peer: typeof peerA;
+      status: "completed" | "failed";
+      ordinal: number;
+    }): TimelineEntry => {
+      const item: OrchestrationV2TurnItem = {
+        id: TurnItemId.make(input.id),
+        threadId: ThreadId.make("room-1"),
+        runId,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: input.ordinal,
+        status: input.status,
+        title: null,
+        startedAt: createdAt,
+        completedAt: createdAt,
+        updatedAt: createdAt,
+        type: "assistant_message",
+        messageId: MessageId.make(input.id),
+        text: input.text,
+        streaming: false,
+        teamPeer: {
+          modelSelection: input.peer.modelSelection,
+          childThreadId: input.peer.childThreadId,
+          round: input.round,
+        },
+      };
+      return {
+        id: input.id,
+        kind: "message",
+        createdAt: DateTime.formatIso(createdAt),
+        message: {
+          id: MessageId.make(input.id),
+          role: "assistant",
+          text: input.text,
+          runId,
+          createdAt: DateTime.formatIso(createdAt),
+          updatedAt: DateTime.formatIso(createdAt),
+          streaming: false,
+        },
+        projectedItem: {
+          item,
+          position: input.ordinal,
+          sourceThreadId: ThreadId.make("room-1"),
+          sourceItemId: TurnItemId.make(input.id),
+          visibility: "local",
+        },
+      };
+    };
+
+    const rows = deriveMessagesTimelineRows({
+      timelineEntries: [
+        makePeerEntry({
+          id: "r1-codex",
+          text: "Codex round 1 findings",
+          round: 1,
+          peer: peerA,
+          status: "completed",
+          ordinal: 1,
+        }),
+        makePeerEntry({
+          id: "r1-claude-failed",
+          text: "",
+          round: 1,
+          peer: peerB,
+          status: "failed",
+          ordinal: 2,
+        }),
+        makePeerEntry({
+          id: "r2-codex",
+          text: "Codex peer review",
+          round: 2,
+          peer: peerA,
+          status: "completed",
+          ordinal: 3,
+        }),
+        makePeerEntry({
+          id: "r2-claude",
+          text: "Claude peer review",
+          round: 2,
+          peer: peerB,
+          status: "completed",
+          ordinal: 4,
+        }),
+      ],
+      latestRun: {
+        runId,
+        status: "completed",
+        startedAt: "2026-01-01T00:00:00Z",
+        completedAt: "2026-01-01T00:00:10Z",
+      },
+      isWorking: false,
+      activeTurnStartedAt: null,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+    });
+
+    const messageRows = rows.filter(
+      (row): row is Extract<MessagesTimelineRow, { kind: "message" }> => row.kind === "message",
+    );
+    expect(messageRows.map((row) => row.id)).toEqual([
+      "r1-codex",
+      "r1-claude-failed",
+      "r2-codex",
+      "r2-claude",
+    ]);
+    expect(messageRows.map((row) => Boolean(row.showPeerReviewDivider))).toEqual([
+      false,
+      false,
+      true,
+      false,
+    ]);
+    expect(rows.some((row) => row.kind === "turn-fold")).toBe(false);
+  });
 });

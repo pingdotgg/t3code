@@ -63,6 +63,7 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     type: Schema.Literal("provider-turn.start"),
     runId: RunId,
   }),
+  Schema.Struct({ type: Schema.Literal("team-room.interrupt"), runId: RunId }),
   Schema.Struct({
     type: Schema.Literal("provider-turn.interrupt"),
     providerSessionId: ProviderSessionId,
@@ -165,6 +166,7 @@ export const PROCESS_BOUND_EFFECT_TYPES = [
   "provider-session.apply-model-selection",
   "provider-session.apply-thread-title",
   "provider-turn.start",
+  "team-room.interrupt",
   "provider-turn.interrupt",
   "provider-turn.steer",
   "provider-turn.restart",

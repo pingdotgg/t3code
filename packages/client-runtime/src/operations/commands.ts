@@ -177,6 +177,10 @@ export interface SetThreadToolOverridesInput extends ThreadCommandInput {
   readonly toolOverrides: ThreadToolOverrides;
 }
 
+export interface SetThreadTeamInput extends ThreadCommandInput {
+  readonly teamMembers: ReadonlyArray<ModelSelection>;
+}
+
 export interface SetThreadGroupInput extends ThreadCommandInput {
   readonly group: ThreadGroup | null;
   /** The group the caller saw. A thread that changed group since then rejects the edit. */
@@ -195,6 +199,8 @@ interface StartThreadBootstrap {
     readonly createdAt: string;
     /** The group the new thread starts in. */
     readonly group?: ThreadGroup;
+    /** Collaborating teammate models working together with the lead `modelSelection`. */
+    readonly teamMembers?: ReadonlyArray<ModelSelection>;
   };
   /**
    * Avoids a round trip to fetch thread metadata when preparing a worktree for a loaded thread.
@@ -852,6 +858,17 @@ export const setThreadToolOverrides = Effect.fn("EnvironmentCommands.setThreadTo
   },
 );
 
+export const setThreadTeam = Effect.fn("EnvironmentCommands.setThreadTeam")(function* (
+  input: SetThreadTeamInput,
+) {
+  return yield* dispatch({
+    type: "thread.team.set",
+    commandId: yield* allocateCommandId(input),
+    threadId: input.threadId,
+    teamMembers: input.teamMembers,
+  });
+});
+
 export const setThreadGroup = Effect.fn("EnvironmentCommands.setThreadGroup")(function* (
   input: SetThreadGroupInput,
 ) {
@@ -936,6 +953,9 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
       interactionMode: input.interactionMode,
       workspaceStrategy,
       ...(bootstrap?.group === undefined ? {} : { group: bootstrap.group }),
+      ...(bootstrap?.teamMembers && bootstrap.teamMembers.length > 0
+        ? { teamMembers: bootstrap.teamMembers }
+        : {}),
       initialMessage: {
         messageId: input.message.messageId,
         text: input.message.text,

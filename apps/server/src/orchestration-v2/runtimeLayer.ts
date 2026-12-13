@@ -1,3 +1,4 @@
+import { TeamRoomServiceLive } from "./TeamRoomService.ts";
 import * as WorktreeBranchSync from "./WorktreeBranchSync.ts";
 import * as GuestShareService from "../guest/GuestShareService.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
@@ -344,6 +345,13 @@ const layerThreadTitleRegenerationProvided = ThreadTitleRegenerationService.laye
 );
 const layerEffectExecutorProvided = EffectWorker.layerExecutor.pipe(
   Layer.provide(
+    TeamRoomServiceLive.pipe(
+      Layer.provide(
+        Layer.mergeAll(layerThreadManagementProvided, layerEventSink, IdAllocator.layer),
+      ),
+    ),
+  ),
+  Layer.provide(
     Layer.mergeAll(
       layerRunFinalizationServiceProvided,
       layerCheckpointRollbackServiceProvided,
@@ -427,7 +435,7 @@ export const layerScheduledTask = layerScheduledTaskProvided.pipe(Layer.provide(
 
 export const layerProduction = Layer.mergeAll(
   WorktreeBranchSync.layer.pipe(Layer.provide(layerThreadManagementProvided)),
-  layerCore,
+  layerCore.pipe(Layer.provide(layerThreadLaunchProvided)),
   layerManagedProjectFoldersProvided,
   layerThreadLaunchProvided,
   layerThreadImportProvided,

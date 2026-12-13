@@ -7631,7 +7631,11 @@
           [
             "term",
             "select",
-            { "cr": "change request", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "change request",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ]
       }
@@ -12567,7 +12571,17 @@
   "ec4bf0bce12d6b9c": "正在关联…",
   "3e42814d5a07cf27": "关联",
   "2fa87a620c5db1e0": "关联 PR",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " 想要合并到 ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " 想要合并到 ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "无法保存维护者权限",
   "0132728080519974": [
     "复制 ",
@@ -14115,7 +14129,14 @@
   "90084d8fffa782d8": "由你关联",
   "d7ed527e069220cf": "从本会话创建",
   "8f6d43742110dd63": "由智能体关联",
-  "a3d03da7c8b9912e": ["关联于", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "关联于",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "在堆叠中发现",
   "edd5611a96a67013": "已忽略",
   "3d6039f3e56f6448": "等待托管平台状态",
@@ -14141,8 +14162,24 @@
   "4b45e056cfaefaf6": "从会话中忽略",
   "5f029a6440de2840": "已关联项不可用",
   "f4c3f09d10b451b3": "此会话的环境不可用。",
-  "d2645d42c8609ac7": [["count", "plural", { "other": ["已关联 ", ["count"], " 个"] }]],
-  "5b244ccb8a5d771e": [["count", "plural", { "other": [["count"], " 个开放"] }]],
+  "d2645d42c8609ac7": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["已关联 ", ["count"], " 个"]
+      }
+    ]
+  ],
+  "5b244ccb8a5d771e": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " 个开放"]
+      }
+    ]
+  ],
   "106c1bf3308a8c33": "关注中：检查完成、有人评论或分支出现冲突时，智能体会被唤醒",
   "15a560968264b0ed": "打开",
   "a4e0e1e0bad3dcd8": "没有已关联的 PR",
@@ -14777,7 +14814,15 @@
   "e05df18a60c4310e": "共享策略",
   "1a242d5421628927": "控制后台任务达到设定间隔后是否允许运行。",
   "77fdf9a4e5c0285d": "在后台刷新远程分支状态。",
-  "f611fca39aa67e8f": [["count", "plural", { "other": "秒" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "other": "秒"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "提供方状态检查间隔",
   "bae66b38e31db722": "刷新提供方的可用状态、版本和认证状态。模型目录是否更新取决于“提供方更新检查”设置。",
   "4105164e21ea3baf": "主机电源监测",
@@ -21820,7 +21865,15 @@
   "1d0c0c1419decff5": "置顶",
   "aefb74928bd5de6a": "搞定",
   "4412f47232ce48f8": "移交",
-  "079c938b15263152": [["count", "plural", { "other": [["shown"], "个包含拉取请求的线程"] }]],
+  "079c938b15263152": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["shown"], "个包含拉取请求的线程"]
+      }
+    ]
+  ],
   "41c31c6ea26aba37": "整理",
   "cdba86ce40c29852": "交接",
   "1957ad8996a70911": [
@@ -21852,5 +21905,28 @@
   "66825eec862c9c1c": "只开启你想尝试的功能。之后可以随时在这里关闭。",
   "454bb336dd9f898e": "返回",
   "0cba1f5dd57f69fe": "我明白了",
-  "7fb7ec3e37bcad13": "无法保存，请重试。"
+  "7fb7ec3e37bcad13": "无法保存，请重试。",
+  "f863c4bfc0ca0aec": "Update this server to collaborate with a team of models.",
+  "024d5355bf507366": "Compare needs a new draft thread in a Git project.",
+  "98f049078256055a": "Update this server to compare models in separate worktrees.",
+  "fc6ae0efb8acfb2e": "Compare needs a Git project with a base branch.",
+  "ed3b6e0e73d43ef4": ["Remove ", ["model"], " from team"],
+  "c3ab8ca77f9ba993": ["Add ", ["model"], " to team"],
+  "9e3b754f005910f2": "Remove from team",
+  "44235f0556d646be": "Add another agent (Shift+Click)",
+  "77dbdb1f4b8a0e94": ["Remove ", ["model"]],
+  "57894645ffddb76e": "Multi-agent mode",
+  "dc01d2a51410e405": "Collaborate together in one thread",
+  "bf1eaad21319e24e": "Team",
+  "b2911e48b673cfb9": "Run each model in its own worktree",
+  "ebe2fff8a6e26f9b": "Compare",
+  "19d12874db72ce10": [["model"], " · ", ["status"], ": click to inspect thread"],
+  "79270c92ed8d2b44": [["model"], " · ", ["status"]],
+  "91d92e19fec99f48": "Add peer",
+  "9b8fbab3b913a294": "Collapse team details",
+  "9781c41bbbb1ba63": "Expand team details",
+  "4f96026db3791f10": "Clear team",
+  "556786dfadcc8883": "Peer review",
+  "03485526a88e2d7e": "Choose at least two models",
+  "1b31f7e521ec2945": "Team mode starts a new thread with two or more equal peers."
 }
