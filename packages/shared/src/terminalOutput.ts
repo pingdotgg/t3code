@@ -1251,6 +1251,12 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
     col = next;
   };
 
+  const restoreColumn = () => {
+    if (savedCol === undefined) return;
+    if (savedCol !== col) plainParts = undefined;
+    moveTo(savedCol);
+  };
+
   const clearBoundary = (at: number) => {
     if (columns[at] !== 1) return;
     suffixes.delete(at - 1);
@@ -1328,7 +1334,7 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
         if (command === "K" && (first === 0 || first === 1 || first === 2)) {
           if (!erase(first)) return undefined;
         } else if (command === "s") savedCol = col;
-        else if (command === "u" && savedCol !== undefined) moveTo(savedCol);
+        else if (command === "u") restoreColumn();
         else if (command === "E" || command === "F") moveTo(0);
         else if ("CDGHf".includes(command!)) {
           if ("CDG".includes(command!)) plainParts = undefined;
@@ -1366,7 +1372,7 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
           terminator?.[0] === ESC ? terminator.index : terminator ? end.lastIndex : line.length;
       } else if (esc) {
         if (replayEdits && introducer === "7") savedCol = col;
-        else if (replayEdits && introducer === "8" && savedCol !== undefined) moveTo(savedCol);
+        else if (replayEdits && introducer === "8") restoreColumn();
         const escapeStart = introducerIndex - 1;
         const size = escapeLength(line, escapeStart);
         index = size === -1 ? line.length : escapeStart + size;
