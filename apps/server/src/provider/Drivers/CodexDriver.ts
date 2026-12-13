@@ -78,6 +78,7 @@ import * as CodexManagedTokenBroker from "../CodexManagedTokenBroker.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { withCodexDataHomePackageUpdate } from "../../fork/codexDataHomePackage.ts";
 const decodeCodexSettings = Schema.decodeSync(CodexSettings);
 
 const DRIVER_KIND = ProviderDriverKind.make("codex");
@@ -246,7 +247,10 @@ export const CodexDriver: ProviderDriver<
     } satisfies CodexSettings;
     const resolveInstallation = yield* makeCachedProviderMaintenanceResolution(
       resolveProviderMaintenanceCapabilitiesEffect(
-        makeCodexMaintenanceResolver(homeLayout.sharedHomePath),
+        withCodexDataHomePackageUpdate(makeCodexMaintenanceResolver(homeLayout.sharedHomePath), {
+          sharedHomePath: homeLayout.sharedHomePath,
+          homeDirectory: yield* HostProcess.HomeDirectory,
+        }),
         {
           binaryPath: effectiveConfig.binaryPath,
           env: processEnv,
