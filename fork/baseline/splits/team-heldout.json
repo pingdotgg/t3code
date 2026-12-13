@@ -1,0 +1,253 @@
+{
+  "version": 1,
+  "split": "heldout",
+  "date": "2026-12-10",
+  "rules": "fork/baseline/ADR-team-benchmark.md, decision 1: windows of 2-4 contiguous source PRs in one area, 150-1500 changed source lines, no excluded PR, no shared PR, each source PR making a test pass step by step; split label by the 85% rule; the whole pool drawn when it is under 24.",
+  "seed": {
+    "source": "drand quicknet (chain 52db9ba70e0cc0f6eaf7803dd07447a1f5477735fd3f661792ba94600c84e971)",
+    "round": 34688972,
+    "due": "2026-12-10T02:38:00Z",
+    "text": "drand quicknet round 34688972 randomness ab5629e02098195ac91cec0e8ec8c0fd92cefe3a52efe348a673771f62e0bc22",
+    "sha256": "172048ac0996b270044d1628e598a2094f7a04d78f174f6fcc9c35b146cf5521",
+    "signature": "83534d86d07f72aca912b20fa21b0b23826c3827e07a86d457c2404d13244c16a9e28a504e91c458d407ef7c4bb5985c"
+  },
+  "strata": {
+    "files": 13,
+    "shared": 8
+  },
+  "candidates": [
+    {
+      "id": "ho-ia-11-12",
+      "split": "shared",
+      "repo": "invincible-agent",
+      "prs": "11,12",
+      "sourceLines": 513,
+      "top2": 0.922
+    },
+    {
+      "id": "ho-ia-13-15",
+      "split": "files",
+      "repo": "invincible-agent",
+      "prs": "13,15",
+      "sourceLines": 746,
+      "top2": 0.619
+    },
+    {
+      "id": "ho-ia-38-37",
+      "split": "files",
+      "repo": "invincible-agent",
+      "prs": "38,39,36,37",
+      "sourceLines": 510,
+      "top2": 0.735
+    },
+    {
+      "id": "ho-ia-40-42",
+      "split": "files",
+      "repo": "invincible-agent",
+      "prs": "40,42",
+      "sourceLines": 308,
+      "top2": 0.76
+    },
+    {
+      "id": "ho-ia-48-47",
+      "split": "files",
+      "repo": "invincible-agent",
+      "prs": "48,44,49,47",
+      "sourceLines": 1068,
+      "top2": 0.772
+    },
+    {
+      "id": "ho-ia-60-61",
+      "split": "shared",
+      "repo": "invincible-agent",
+      "prs": "60,61",
+      "sourceLines": 181,
+      "top2": 0.878
+    },
+    {
+      "id": "ho-ia-76-82",
+      "split": "files",
+      "repo": "invincible-agent",
+      "prs": "76,77r,79r,78r,80r,81r,82",
+      "sourceLines": 414,
+      "top2": 0.483
+    },
+    {
+      "id": "ho-ia-87-97",
+      "split": "files",
+      "repo": "invincible-agent",
+      "prs": "87,90,92r,93r,94,96r,97",
+      "sourceLines": 1019,
+      "top2": 0.437
+    },
+    {
+      "id": "ho-ia-95-101",
+      "split": "files",
+      "repo": "invincible-agent",
+      "prs": "95,99,100,101",
+      "sourceLines": 531,
+      "top2": 0.723
+    },
+    {
+      "id": "ho-ia-102-108",
+      "split": "files",
+      "repo": "invincible-agent",
+      "prs": "102,103,104r,105,106r,107r,108",
+      "sourceLines": 522,
+      "top2": 0.213
+    },
+    {
+      "id": "ho-fork-18-19",
+      "split": "files",
+      "repo": "invincible",
+      "prs": "18,24,22,19",
+      "sourceLines": 1111,
+      "top2": 0.294
+    },
+    {
+      "id": "ho-fork-26-30",
+      "split": "files",
+      "repo": "invincible",
+      "prs": "26,27,28,29r,30",
+      "sourceLines": 600,
+      "top2": 0.775
+    },
+    {
+      "id": "ho-fork-32-36",
+      "split": "files",
+      "repo": "invincible",
+      "prs": "32,31,36",
+      "sourceLines": 549,
+      "top2": 0.299
+    },
+    {
+      "id": "ho-fork-60-61",
+      "split": "shared",
+      "repo": "invincible",
+      "prs": "60,61",
+      "sourceLines": 639,
+      "top2": 0.961
+    },
+    {
+      "id": "ho-fork-71-75",
+      "split": "shared",
+      "repo": "invincible",
+      "prs": "71,75",
+      "sourceLines": 751,
+      "top2": 0.867
+    },
+    {
+      "id": "ho-fork-82-85",
+      "split": "shared",
+      "repo": "invincible",
+      "prs": "82,83,84,85",
+      "sourceLines": 1409,
+      "top2": 0.898
+    },
+    {
+      "id": "ho-fork-118-121",
+      "split": "files",
+      "repo": "invincible",
+      "prs": "118,121",
+      "sourceLines": 181,
+      "top2": 0.608
+    },
+    {
+      "id": "ho-fork-131-134",
+      "split": "shared",
+      "repo": "invincible",
+      "prs": "131,132r,134",
+      "sourceLines": 957,
+      "top2": 0.955
+    },
+    {
+      "id": "ho-fork-135-136",
+      "split": "files",
+      "repo": "invincible",
+      "prs": "135,136",
+      "sourceLines": 637,
+      "top2": 0.819
+    },
+    {
+      "id": "ho-fork-138-140",
+      "split": "shared",
+      "repo": "invincible",
+      "prs": "138,139,140",
+      "sourceLines": 530,
+      "top2": 0.991
+    },
+    {
+      "id": "ho-fork-141-142",
+      "split": "shared",
+      "repo": "invincible",
+      "prs": "141,142",
+      "sourceLines": 974,
+      "top2": 0.986
+    }
+  ],
+  "excluded": {
+    "ho-ia-76-82": "1 of its tests fail on the reference, walled: test/traps.test.ts > the trap runner, end to end > runs an arm from a git ref as a worktree sharing node_modules, removed afterwards",
+    "ho-ia-102-108": "1 of its tests fail on the reference, walled: test/traps.test.ts > the trap runner, end to end > runs an arm from a git ref as a worktree sharing node_modules, removed afterwards",
+    "ho-fork-26-30": "#27: its change makes none of its own versions of the window's tests pass",
+    "ho-fork-32-36": "1 of its tests fail on the reference, walled: fork/rebrand.test.ts > the home link the brand makes is called by the name as it is shown, in English and in every catalog",
+    "ho-fork-131-134": "#134: its change makes none of its own versions of the window's tests pass",
+    "ho-fork-138-140": "1 of its tests fail on the reference, walled: fork/rebrand.test.ts > the home link the brand makes is called by the name as it is shown, in English and in every catalog"
+  },
+  "excludedPrs": [
+    "invincible#41",
+    "invincible#42",
+    "invincible#44",
+    "invincible#50",
+    "invincible#51",
+    "invincible#53",
+    "invincible#54",
+    "invincible#55",
+    "invincible#57",
+    "invincible#59",
+    "invincible#64",
+    "invincible#67",
+    "invincible#69",
+    "invincible#70",
+    "invincible#72",
+    "invincible#8",
+    "invincible#9",
+    "invincible-agent#10",
+    "invincible-agent#14",
+    "invincible-agent#16",
+    "invincible-agent#17",
+    "invincible-agent#21",
+    "invincible-agent#22",
+    "invincible-agent#23",
+    "invincible-agent#24",
+    "invincible-agent#26",
+    "invincible-agent#29",
+    "invincible-agent#3",
+    "invincible-agent#30",
+    "invincible-agent#32",
+    "invincible-agent#34",
+    "invincible-agent#43",
+    "invincible-agent#45",
+    "invincible-agent#5",
+    "invincible-agent#6",
+    "invincible-agent#7",
+    "invincible-agent#8",
+    "invincible-agent#9"
+  ],
+  "tasks": [
+    "ho-fork-118-121",
+    "ho-fork-135-136",
+    "ho-fork-141-142",
+    "ho-fork-18-19",
+    "ho-fork-60-61",
+    "ho-fork-71-75",
+    "ho-fork-82-85",
+    "ho-ia-11-12",
+    "ho-ia-13-15",
+    "ho-ia-38-37",
+    "ho-ia-40-42",
+    "ho-ia-48-47",
+    "ho-ia-60-61",
+    "ho-ia-87-97",
+    "ho-ia-95-101"
+  ]
+}

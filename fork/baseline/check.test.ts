@@ -63,6 +63,7 @@ import {
   stage,
   taskProblems,
   referenceOf,
+  windowSteps,
   addedCode,
   openWindow,
   ownTranscript,
@@ -383,6 +384,216 @@ NodeTest.test(
     NodeAssert.deepEqual(Object.fromEntries(checked.results), {
       "lib/add.test.mjs > adds the fixture's numbers": "pass",
     });
+  },
+);
+
+NodeTest.test(
+  "a window leaves the set when a source pull request makes none of its tests pass, and a ride-along's tests aren't asked",
+  (t) => {
+    const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "baseline-steps-"));
+    t.after(() => NodeFS.rmSync(root, { recursive: true, force: true }));
+    const work = NodePath.join(root, "work");
+    NodeFS.mkdirSync(NodePath.join(work, "lib"), { recursive: true });
+    sh(work, "git", "init", "--quiet", "--initial-branch=main");
+    const commit = (files, message) => {
+      for (const [file, text] of Object.entries(files))
+        NodeFS.writeFileSync(NodePath.join(work, file), text);
+      sh(work, "git", "add", "-A");
+      sh(work, "git", "commit", "--quiet", "-m", message);
+      return sh(work, "git", "rev-parse", "HEAD");
+    };
+    const test = (name, body) =>
+      `import assert from "node:assert/strict";\nimport { test } from "node:test";\n${body}\n` +
+      `test(${JSON.stringify(name)}, () => check());\n`;
+    const parent = commit(
+      {
+        "lib/add.mjs": ADD_BROKEN,
+        "lib/twice.mjs": "export const twice = (a) => a;\n",
+        "lib/add.test.mjs": TEST_BEFORE,
+      },
+      "parent",
+    );
+    // #1 fixes add, and its test passes from it on.
+    const first = commit(
+      {
+        "lib/add.mjs": ADD_FIXED,
+        "lib/add.test.mjs": test(
+          "adds",
+          'import { add } from "./add.mjs";\nconst check = () => assert.equal(add(2, 3), 5);',
+        ),
+      },
+      "#1",
+    );
+    // #2 changes source no test of the window needs: it fixes nothing.
+    const second = commit({ "lib/note.mjs": "export const note = 1;\n" }, "#2");
+    // #3 rides along (docs, with a test of its own), and #4 fixes twice, its test passing from it on.
+    const third = commit(
+      {
+        "README.md": "words\n",
+        "lib/doc.test.mjs": test(
+          "reads the docs",
+          'import * as NodeFS from "node:fs";\nconst check = () => assert.ok(NodeFS.existsSync("README.md"));',
+        ),
+      },
+      "#3",
+    );
+    const fourth = commit(
+      {
+        "lib/twice.mjs": "export const twice = (a) => 2 * a;\n",
+        "lib/twice.test.mjs": test(
+          "twice",
+          'import { twice } from "./twice.mjs";\nconst check = () => assert.equal(twice(2), 4);',
+        ),
+      },
+      "#4",
+    );
+    const source = NodePath.join(root, "source.git");
+    sh(root, "git", "clone", "--quiet", "--bare", work, source);
+    const task = {
+      id: "ho-window",
+      repo: "invincible-agent",
+      window: true,
+      parent,
+      prs: [
+        { pr: 1, merge: first },
+        { pr: 2, merge: second },
+        { pr: 3, merge: third, rideAlong: true },
+        { pr: 4, merge: fourth },
+      ],
+      tests: {
+        files: ["lib/add.test.mjs", "lib/doc.test.mjs", "lib/twice.test.mjs"],
+        failToPass: [],
+        passToPass: [],
+      },
+    };
+    const reference = referenceOf(source, task);
+    NodeAssert.deepEqual(
+      reference.steps.map((step) => step.pr),
+      [1, 2, 3, 4],
+    );
+    NodeAssert.equal(reference.steps.at(-1).commit, reference.commit);
+    const failToPass = [
+      "lib/add.test.mjs > adds",
+      "lib/doc.test.mjs > reads the docs",
+      "lib/twice.test.mjs > twice",
+    ];
+    const options = {
+      node: NODE,
+      packages: null,
+      wall: [],
+      index: NodePath.join(root, "steps.index"),
+    };
+    // #2 is the one source change with no test passing after it; #3's own test is the ride-along's, kept apart.
+    NodeAssert.deepEqual(windowSteps(source, task, reference, failToPass, options), {
+      without: [2],
+      rideAlong: ["lib/doc.test.mjs > reads the docs"],
+    });
+    // A ride-along's tests are set apart only from the window's failToPass.
+    NodeAssert.deepEqual(
+      windowSteps(
+        source,
+        task,
+        reference,
+        failToPass.filter((id) => !id.startsWith("lib/doc")),
+        options,
+      ),
+      { without: [2], rideAlong: [] },
+    );
+    // Without #2, every source pull request makes a test pass.
+    const fixed = { ...task, prs: task.prs.filter((one) => one.pr !== 2) };
+    NodeAssert.deepEqual(
+      windowSteps(source, fixed, referenceOf(source, fixed), failToPass, options),
+      {
+        without: [],
+        rideAlong: ["lib/doc.test.mjs > reads the docs"],
+      },
+    );
+  },
+);
+
+// ADR-team-benchmark.md, amendment 1: a PR's own test file passes after it, but the window's last version imports what
+// a later PR adds, so that version can't load at the first PR's step; each PR is judged by its own versions.
+NodeTest.test(
+  "a pull request counts by its own test file, though the window's last version of it only loads once a later one lands",
+  (t) => {
+    const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "baseline-own-"));
+    t.after(() => NodeFS.rmSync(root, { recursive: true, force: true }));
+    const work = NodePath.join(root, "work");
+    NodeFS.mkdirSync(NodePath.join(work, "lib"), { recursive: true });
+    sh(work, "git", "init", "--quiet", "--initial-branch=main");
+    const commit = (files, message) => {
+      for (const [file, text] of Object.entries(files))
+        NodeFS.writeFileSync(NodePath.join(work, file), text);
+      sh(work, "git", "add", "-A");
+      sh(work, "git", "commit", "--quiet", "-m", message);
+      return sh(work, "git", "rev-parse", "HEAD");
+    };
+    const head = 'import assert from "node:assert/strict";\nimport { test } from "node:test";\n';
+    const stops = 'test("stops", () => assert.equal(stop(), "stopped"));\n';
+    const parent = commit(
+      { "lib/bot.mjs": "export const start = () => 1;\n", "lib/bot.test.mjs": TEST_BEFORE },
+      "parent",
+    );
+    const first = commit(
+      {
+        "lib/bot.mjs": 'export const start = () => 1;\nexport const stop = () => "stopped";\n',
+        "lib/bot.test.mjs": `${head}import { stop } from "./bot.mjs";\n${stops}`,
+      },
+      "#1",
+    );
+    // #2 adds handoff, and the file's last version imports it: that version can't load at #1's step.
+    const second = commit(
+      {
+        "lib/bot.mjs":
+          'export const start = () => 1;\nexport const stop = () => "stopped";\nexport const handoff = () => 2;\n',
+        "lib/bot.test.mjs":
+          `${head}import { handoff, stop } from "./bot.mjs";\n${stops}` +
+          'test("hands off", () => assert.equal(handoff(), 2));\n',
+      },
+      "#2",
+    );
+    // The third changes source, and no test flips: it still leaves the set.
+    const third = commit(
+      {
+        "lib/bot.mjs":
+          'export const start = () => 1; // tidied\nexport const stop = () => "stopped";\nexport const handoff = () => 2;\n',
+      },
+      "#3",
+    );
+    const source = NodePath.join(root, "source.git");
+    sh(root, "git", "clone", "--quiet", "--bare", work, source);
+    const task = {
+      id: "ho-own",
+      repo: "invincible-agent",
+      window: true,
+      parent,
+      prs: [
+        { pr: 1, merge: first },
+        { pr: 2, merge: second },
+        { pr: 3, merge: third },
+      ],
+      tests: { files: ["lib/bot.test.mjs"], failToPass: [], passToPass: [] },
+    };
+    const reference = referenceOf(source, task);
+    const failToPass = ["lib/bot.test.mjs > stops", "lib/bot.test.mjs > hands off"];
+    const options = {
+      node: NODE,
+      packages: null,
+      wall: [],
+      index: NodePath.join(root, "own.index"),
+    };
+    NodeAssert.deepEqual(windowSteps(source, task, reference, failToPass, options), {
+      without: [3],
+      rideAlong: [],
+    });
+    // A test validation found flaky counts for no PR.
+    NodeAssert.deepEqual(
+      windowSteps(source, task, reference, failToPass, {
+        ...options,
+        flaky: ["lib/bot.test.mjs > stops"],
+      }),
+      { without: [1, 3], rideAlong: [] },
+    );
   },
 );
 
