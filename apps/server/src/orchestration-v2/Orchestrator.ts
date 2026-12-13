@@ -14941,6 +14941,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     runId: RunId,
   ) => projectionStore.hasRunInterruptRequest(threadId, runId).pipe(mapDispatchError(command));
 
+  // Interrupt request reads and Stop hold updates share the span of dispatchOnce or its handler.
   const runInterruptRequest = Effect.fnUntraced(function* (
     command: OrchestrationV2ServerCommand & { readonly threadId: ThreadId },
     runId: RunId,
