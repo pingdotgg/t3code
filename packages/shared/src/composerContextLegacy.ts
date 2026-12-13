@@ -280,6 +280,8 @@ function replaceReviewBlocks(
   for (let opening = openings.exec(text); opening; opening = openings.exec(text)) {
     // Other context blocks own their payload, including any review-shaped source text.
     if (opening[2]) continue;
+    // Prose that mentions the tag must not swallow a later real block.
+    if (!isReviewCommentContextRecord(reviewRecord(opening[1]!, "", 0))) continue;
     const bodyStart = openings.lastIndex;
     const boundaries = /^(`{3,})([^\n]*)$|<\/review_comment>/gm;
     boundaries.lastIndex = bodyStart;
