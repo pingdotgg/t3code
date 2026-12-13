@@ -656,7 +656,7 @@ export function AssistantSelectionToolbar({
                     aria-label={gt`More actions`}
                     className="flex h-full w-[25px] items-center justify-center"
                   >
-                    <EllipsisIcon className="size-3.5" />
+                    <EllipsisIcon className="size-3.5 text-muted-foreground" />
                   </MenuTrigger>
                   <MenuPopup
                     width="content"
