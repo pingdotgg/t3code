@@ -1252,9 +1252,10 @@ it.effect.each(["supplied", "generated", "another session"] as const)(
             ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
           >([]);
           const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+          const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
           const retries = yield* steppedRetries;
           const sql = Context.get(database, SqlClient.SqlClient);
-          const a = yield* makeLaptop(database, offers).pipe(
+          const a = yield* makeLaptop(database, offers, linking).pipe(
             Effect.provideService(RemoteDelegation.FollowRetrySchedule, retries.schedule),
           );
           yield* linkTo(a.links, b, "full-access");
@@ -1307,6 +1308,21 @@ it.effect.each(["supplied", "generated", "another session"] as const)(
 
           // The follower asks again by itself; that reply is lost too.
           yield* Queue.take(retries.failed);
+          if (key === "another session") {
+            // An older build cannot decode a newer receipt. Its retry must leave the key
+            // claimed so the build that understands the receipt can still attach the child.
+            const store = Context.get(linking, SqlClient.SqlClient);
+            const [row] = yield* store<{ payload_json: string }>`
+              SELECT payload_json FROM peer_delegation_launches WHERE task_id = ${task.taskId}
+            `;
+            const sent = launches.state.keys.length;
+            yield* store`UPDATE peer_delegation_launches SET payload_json = '{}'`;
+            const retry = yield* a.call("delegate_task", input, anotherSession);
+            expect(retry.isError).toBe(true);
+            expect(launches.state.keys).toHaveLength(sent);
+            expect(yield* a.unsettledLaunches).toBe(1);
+            yield* store`UPDATE peer_delegation_launches SET payload_json = ${row!.payload_json}`;
+          }
           if (key !== "generated") {
             // A caller that retries meanwhile joins the same launch, from a new session too.
             const retried = yield* a.call(

@@ -363,19 +363,10 @@ const make = Effect.gen(function* () {
 
   type LaunchRow = { readonly task_id: string; readonly payload_json: string };
 
-  // A row another version wrote that this one cannot read is a launch that was lost: it is
-  // forgotten, so that it does not hold its key.
-  const readLaunches = (rows: ReadonlyArray<LaunchRow>) =>
-    Effect.forEach(rows, (row) =>
-      decodeLaunch(row.payload_json).pipe(
-        Effect.tapError((cause) =>
-          Effect.logWarning("remote-delegation.launch-unreadable", { cause }).pipe(
-            Effect.andThen(forgetLaunch(NodeId.make(row.task_id))),
-          ),
-        ),
-        Effect.option,
-      ),
-    ).pipe(Effect.map((launches) => launches.flatMap(Option.toArray)));
+  // Another version may be able to read the launch. Keep its key reserved and never log
+  // the decode error, which can include the task prompt.
+  const readLaunch = (row: LaunchRow) =>
+    decodeLaunch(row.payload_json).pipe(Effect.mapError(() => notRecorded));
 
   /** The kept launch of `taskId`, or else the one that holds `key` for its thread and environment. */
   const storedLaunch = (
@@ -394,14 +385,24 @@ const make = Effect.gen(function* () {
         AND client_request_id = ${key?.clientRequestId ?? null}
       )
       ORDER BY task_id = ${taskId} DESC
-    `.pipe(
-      Effect.flatMap(readLaunches),
-      Effect.map((launches) => launches[0]),
-    );
+      LIMIT 1
+    `.pipe(Effect.flatMap(([row]) => (row === undefined ? Effect.undefined : readLaunch(row))));
 
   const storedLaunches = sql<LaunchRow>`
     SELECT task_id, payload_json FROM peer_delegation_launches ORDER BY created_at ASC
-  `.pipe(Effect.flatMap(readLaunches));
+  `.pipe(
+    Effect.flatMap((rows) =>
+      Effect.forEach(rows, (row) =>
+        readLaunch(row).pipe(
+          Effect.tapError(() =>
+            Effect.logWarning("remote-delegation.launch-unreadable", { taskId: row.task_id }),
+          ),
+          Effect.option,
+        ),
+      ),
+    ),
+    Effect.map((launches) => launches.flatMap(Option.toArray)),
+  );
 
   // One follower runs per open task and holds what it read across a wait of
   // up to FOLLOW_WAIT_MS, so it reads its own task, never the parent's whole
