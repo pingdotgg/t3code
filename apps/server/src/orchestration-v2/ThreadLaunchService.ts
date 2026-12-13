@@ -2,7 +2,6 @@ import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import { resolveProjectScripts, setupProjectScript } from "@t3tools/shared/projectScripts";
 import {
   CommandId,
   WORKTREE_SETUP_STAGE_ORDER,
@@ -1864,7 +1863,7 @@ const make = Effect.gen(function* () {
         (setup !== undefined ||
           (legacyEmpty &&
             (yield* eventSink
-              .isUnboundLegacyMcpLaunch(threadId, input.projectId)
+              .isPendingLegacyMcpLaunch(threadId, input.projectId)
               .pipe(Effect.mapError(mapError(input, "read-receipt", threadId))))))
       ) {
         return yield* new ThreadLaunchRefusedError({ threadId, reason: "preparing" });
@@ -1881,20 +1880,10 @@ const make = Effect.gen(function* () {
           const messageCommandId = initialMessageCommandId(input.commandId);
           // A pre-upgrade claim alone cannot prove the workspace is ready.
           if (
-            (claimed.launchResult === undefined || legacyEmpty) &&
+            (claimed.launchResult === undefined || unboundLegacyWorktree) &&
             Option.isNone(yield* readReceipt(input, messageCommandId))
           ) {
-            if (claimed.launchResult === undefined || unboundLegacyWorktree)
-              return yield* new ThreadLaunchRefusedError({ threadId, reason: "unknown-result" });
-            // A legacy binding was written before setup. Replaying an arbitrary
-            // script could repeat its side effects even if it finished successfully.
-            if (committedThread.worktreePath !== null) {
-              const settings = yield* serverSettings.getSettings.pipe(
-                Effect.mapError(mapError(input, "check-legacy-setup", threadId)),
-              );
-              if (setupProjectScript(resolveProjectScripts(settings, project))?.async === false)
-                return yield* new ThreadLaunchRefusedError({ threadId, reason: "unknown-setup" });
-            }
+            return yield* new ThreadLaunchRefusedError({ threadId, reason: "unknown-result" });
           }
           accepted = yield* threads
             .dispatch({

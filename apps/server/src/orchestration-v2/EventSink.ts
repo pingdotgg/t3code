@@ -64,6 +64,7 @@ export type LaunchDraft = Pick<
 > & {
   /** Only an explicit launch requires a fully empty history. A normal first run can follow an import. */
   readonly allowExistingMessages: boolean;
+  readonly requireVerifiedSetup?: boolean;
 };
 
 export const unknownWorkspaceSetupMessage =
@@ -275,12 +276,9 @@ export interface EventSinkV2Shape {
     expected: RunSetup | null,
     next: RunSetup,
   ) => Effect.Effect<boolean, EventSinkV2Error>;
-  readonly isUnboundLegacyMcpLaunch: (
+  readonly isPendingLegacyMcpLaunch: (
     threadId: ThreadId,
     projectId: ProjectId,
-  ) => Effect.Effect<boolean, EventSinkStreamError>;
-  readonly hasLegacyWorkspaceBinding: (
-    threadId: ThreadId,
   ) => Effect.Effect<boolean, EventSinkStreamError>;
   readonly recoverUnboundLaunch: (
     commandId: CommandId,
@@ -1145,7 +1143,7 @@ const layerBase: Layer.Layer<
 
     // Older launches recorded even a root binding as a :workspace command.
     // A title edit is also a metadata update, but leaves the binding undecided.
-    const workspaceBindings = (threadId: ThreadId) => sql<{ readonly legacy: number }>`
+    const latestWorkspaceBinding = (threadId: ThreadId) => sql<{ readonly legacy: number }>`
       SELECT command_type = 'thread.metadata.update' AND launch_result = '' AS legacy
       FROM orchestration_command_receipts
       WHERE aggregate_kind = 'thread' AND aggregate_id = ${threadId} AND status = 'accepted'
@@ -1156,12 +1154,11 @@ const layerBase: Layer.Layer<
           )))
       ORDER BY result_sequence DESC LIMIT 1
     `;
-    const unboundDraft = (threadId: ThreadId, projectId: ProjectId) => sql`
+    const draftWithoutBindingReceipt = (threadId: ThreadId, projectId: ProjectId) => sql`
       SELECT payload_json FROM orchestration_v2_projection_threads
       WHERE thread_id = ${threadId} AND project_id = ${projectId}
         AND archived_at IS NULL AND deleted_at IS NULL
-        AND json_extract(payload_json, '$.worktreePath') IS NULL
-        AND NOT EXISTS (${workspaceBindings(threadId)})
+        AND NOT EXISTS (${latestWorkspaceBinding(threadId)})
         AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs WHERE thread_id = ${threadId})
         AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_messages WHERE thread_id = ${threadId})
     `;
@@ -1171,12 +1168,12 @@ const layerBase: Layer.Layer<
     const legacyMcpLaunchId =
       /^mcp:(?:launch:[a-f0-9]{64}|[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12})$/;
 
-    const isUnboundLegacyMcpLaunch: EventSinkV2Shape["isUnboundLegacyMcpLaunch"] = Effect.fn(
-      "orchestrationV2.EventSink.isUnboundLegacyMcpLaunch",
+    const isPendingLegacyMcpLaunch: EventSinkV2Shape["isPendingLegacyMcpLaunch"] = Effect.fn(
+      "orchestrationV2.EventSink.isPendingLegacyMcpLaunch",
     )((threadId, projectId) =>
       legacyMcpLaunchId.test(threadId)
         ? sql`
-            SELECT 1 FROM (${unboundDraft(threadId, projectId)})
+            SELECT 1 FROM (${draftWithoutBindingReceipt(threadId, projectId)})
             WHERE json_extract(payload_json, '$.createdBy') = 'agent'
               AND json_extract(payload_json, '$.creationSource') = 'mcp'
               AND EXISTS (
@@ -1269,16 +1266,20 @@ const layerBase: Layer.Layer<
                 reason: draft?.preparing ? "preparing" : "invalid-draft",
               });
             }
+            // Legacy launches wrote the binding before setup. Current script settings cannot
+            // prove completion. Only a direct send after inspection may start there.
+            const bound = input.expectedDraft.worktreePath !== null;
             if (
-              input.expectedDraft.worktreePath === null &&
+              (!bound || input.expectedDraft.requireVerifiedSetup) &&
               input.events.some(
                 (event) => event.type === "run.created" && event.threadId === input.threadId,
               ) &&
-              (yield* isUnboundLegacyMcpLaunch(input.threadId, input.expectedDraft.projectId))
+              ((bound && (yield* latestWorkspaceBinding(input.threadId))[0]?.legacy === 1) ||
+                (yield* isPendingLegacyMcpLaunch(input.threadId, input.expectedDraft.projectId)))
             ) {
               return yield* new LaunchDraftChangedError({
                 threadId: input.threadId,
-                reason: "preparing",
+                reason: bound ? "unknown-setup" : "preparing",
               });
             }
           }
@@ -1701,14 +1702,7 @@ const layerBase: Layer.Layer<
     );
 
     return EventSinkV2.of({
-      isUnboundLegacyMcpLaunch,
-      hasLegacyWorkspaceBinding: Effect.fn("orchestrationV2.EventSink.hasLegacyWorkspaceBinding")(
-        (threadId) =>
-          workspaceBindings(threadId).pipe(
-            Effect.map(([row]) => row?.legacy === 1),
-            Effect.mapError((cause) => new EventSinkStreamError({ threadId, cause })),
-          ),
-      ),
+      isPendingLegacyMcpLaunch,
       getRunSetup: Effect.fn("orchestrationV2.EventSink.getRunSetup")((runId) =>
         sql<{ readonly workspace_setup: string | null }>`
           SELECT workspace_setup FROM orchestration_v2_projection_runs WHERE run_id = ${runId}
@@ -1744,8 +1738,9 @@ const layerBase: Layer.Layer<
             WHERE command_id = ${commandId} AND launch_result IN ('', ${unclaimedSetup}) AND command_type = 'thread.create'
               AND aggregate_kind = 'thread' AND aggregate_id = ${threadId} AND status = 'accepted'
               AND EXISTS (
-                SELECT 1 FROM (${unboundDraft(threadId, projectId)})
-                WHERE json_extract(payload_json, '$.branch') IS ${originalBranch}
+                SELECT 1 FROM (${draftWithoutBindingReceipt(threadId, projectId)})
+                WHERE json_extract(payload_json, '$.worktreePath') IS NULL
+                  AND json_extract(payload_json, '$.branch') IS ${originalBranch}
               )
             RETURNING command_id
           `.pipe(

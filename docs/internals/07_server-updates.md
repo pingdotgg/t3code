@@ -38,8 +38,11 @@ because a missing run event after cleanup does not prove the original launch was
 Retry on the upgraded server with the original command ID. If the outcome of a pre-upgrade launch
 is unknown, inspect the thread and its runs before sending another prompt. A new ID requests new work.
 
-An older server could record a worktree before its setup script finished. Check that workspace
-before sending directly. Repeating the script automatically could repeat its side effects.
+An older server recorded the checkout before setup and never recorded completion. Current script
+settings cannot prove what ran. If that checkout is still bound to a launch with no run, check it
+and send the first prompt directly in the thread. Automated messages and a new prompt added to
+the old launch must wait. An explicit workspace move replaces the old binding.
+
 If the server stopped after Git created a worktree but before the database recorded it, inspect
 the unused checkout. Its path and branch alone cannot prove which launch owns it.
 

@@ -353,7 +353,7 @@ export const launchThread = Effect.fn("ThreadMessageIntake.launchThread")(functi
         ) {
           return AttachmentClaims.releaseClaimedAttachments(claimed.claimedPaths);
         }
-        // Legacy setup checks precede the first message. Setup itself can fail after the files commit.
+        // An unbound legacy claim is recovered before dispatch. Setup itself can fail after the files commit.
         const notAccepted =
           error.operation === "resolve-project" ||
           error.operation === "read-receipt" ||
