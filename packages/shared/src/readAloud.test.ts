@@ -334,6 +334,31 @@ it("finds the block and word being read in text a renderer shows", () => {
   expect(elsewhere && tail(elsewhere)).toEqual({ block: null, word: null });
 });
 
+it("finds each flag a renderer shows while its name is read", () => {
+  const flag = (tags: string) =>
+    `🏴${Array.from(tags, (tag) => String.fromCodePoint(0xe0000 + tag.charCodeAt(0))).join("")}\u{E007F}`;
+  const flags = [flag("gbeng"), flag("gbsct"), flag("gbwls")];
+  const names = ["flag england", "flag scotland", "flag wales"];
+  const markdown = flags.join(", ");
+  const speech = readAloudSpeech(markdown, true, {
+    emoji: (emoji) => names[flags.indexOf(emoji)],
+  });
+  const locate = readAloudShownText(markdown, markdown);
+  for (const [index, name] of names.entries()) {
+    for (const word of name.split(" ")) {
+      const start = speech.text.indexOf(word, speech.text.indexOf(name));
+      const position = readAloudPosition(speech, start, start + word.length);
+      const found = position && locate(position);
+      const shown = flags[index]!;
+      expect(found?.block).toEqual({ start: 0, end: markdown.length });
+      expect(found?.word).toEqual({
+        start: markdown.indexOf(shown),
+        end: markdown.indexOf(shown) + shown.length + (index < 2 ? 1 : 0),
+      });
+    }
+  }
+});
+
 it("finds words a renderer shows some other way between the words around them", () => {
   const markdown = [
     "Einstein wrote $E = mc^2$ in 1905.",

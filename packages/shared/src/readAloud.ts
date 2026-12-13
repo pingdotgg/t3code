@@ -609,11 +609,16 @@ type ComparedWord = ReadAloudTextRange & { readonly key: string };
 const ALIGN_WINDOW = 8;
 const RESYNC_RUN = 3;
 
-/** Words of `text` compared by letters and digits only, so markup and punctuation do not count. */
+/**
+ * Words of `text` compared by letters and digits only, so markup and punctuation do not count. A
+ * word of only emoji, such as a flag, is compared by its emoji.
+ */
 function comparedWords(text: string): ComparedWord[] {
   const words: ComparedWord[] = [];
   for (const match of text.matchAll(/\S+/g)) {
-    const key = match[0].toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+    const key =
+      match[0].toLowerCase().replace(/[^\p{L}\p{N}]/gu, "") ||
+      Array.from(match[0].matchAll(EMOJI), (emoji) => emoji[0]).join("");
     if (key) words.push({ key, start: match.index, end: match.index + match[0].length });
   }
   return words;
