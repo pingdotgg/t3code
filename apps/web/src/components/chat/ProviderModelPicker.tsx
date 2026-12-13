@@ -490,11 +490,11 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       >
         {props.effortColumn ? (
           <DockedPickerContext value={{ modelLabel: triggerTitle }}>
-            <div className="flex h-[24rem] max-h-[calc(var(--available-height)-2px)] w-[36rem] max-w-[calc(var(--available-width)-2px)] flex-col overflow-y-auto overscroll-contain bg-picker-surface max-sm:h-[33rem]">
+            <div className="flex h-[24rem] max-h-[calc(var(--available-height)-2px)] w-[36rem] max-w-[calc(var(--available-width)-2px)] flex-col overflow-y-auto overscroll-contain max-sm:h-[33rem]">
               {picker}
               <div
                 data-model-picker-effort
-                className="flex max-h-[38%] shrink-0 flex-col overflow-y-auto overscroll-contain border-t border-border/70 bg-background/15 dark:bg-muted/30"
+                className="flex max-h-[38%] shrink-0 flex-col overflow-y-auto overscroll-contain border-t border-border/70 bg-background/15"
                 onKeyDown={(event) => {
                   if (event.key !== "ArrowLeft" || event.altKey || event.ctrlKey || event.metaKey)
                     return;
@@ -511,7 +511,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
         ) : (
           <div
             className={cn(
-              "flex h-[19.5rem] max-h-[calc(var(--available-height)-2px)] max-w-[calc(var(--available-width)-2px)] flex-col bg-picker-surface max-sm:h-[25rem]",
+              "flex h-[19.5rem] max-h-[calc(var(--available-height)-2px)] max-w-[calc(var(--available-width)-2px)] flex-col max-sm:h-[25rem]",
               props.instanceEntries.length > 1 ? "w-[36rem]" : "w-[23.5rem]",
             )}
           >

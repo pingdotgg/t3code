@@ -290,7 +290,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --color-picker-accent: var(--update);
   --color-picker-accent-foreground: var(--update-foreground);
   --color-picker-accent-contrast: oklch(from var(--update) clamp(0, (0.62 - l) * 1000, 1) 0 0);
-  --color-picker-surface: color-mix(in srgb, var(--popover) 94%, var(--color-picker-accent));
   --color-card-foreground: var(--contrast-card-foreground);
   --color-card: var(--card);
   --color-code: var(--code-background);

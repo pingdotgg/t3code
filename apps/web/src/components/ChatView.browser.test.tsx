@@ -818,3 +818,164 @@ it("a delegated thread names its source by the environment's current name in bot
     .element(page.getByText(/^From /), { timeout: 5_000 })
     .toHaveTextContent("From Render scenarios");
 });
+
+it("a new draft offers /audit and launches a thread to run a full audit", async () => {
+  using _environment = installFakeEnvironment([], {
+    capabilities: { crossReview: true, fullAudit: true },
+  });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const draftId = DraftId.make("draft-full-audit");
+  const threadId = ThreadId.make("thread-full-audit");
+  useComposerDraftStore
+    .getState()
+    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, { threadId });
+
+  const launchCalls: Array<Record<string, unknown>> = [];
+  const auditCalls: Array<Record<string, unknown>> = [];
+  using _vcs = answerRpc(WS_METHODS.vcsRefreshStatus, () =>
+    Effect.succeed({
+      kind: "git",
+      isRepo: true,
+      hasOriginRemote: false,
+      isDefaultBranch: true,
+      refName: "main",
+      hasWorkingTreeChanges: false,
+      workingTree: { files: [], insertions: 0, deletions: 0 },
+      hasUpstream: false,
+      aheadCount: 0,
+      behindCount: 0,
+      pr: null,
+      recentCommits: [],
+      refsRevision: 1,
+    }),
+  );
+  using _launch = answerRpc(
+    ORCHESTRATION_V2_WS_METHODS.launchThread,
+    (input: Record<string, unknown>) => {
+      launchCalls.push(input);
+      const now = "2026-03-17T19:12:28.000Z";
+      return Effect.succeed({
+        threadId,
+        resumed: false,
+        projection: {
+          thread: {
+            id: threadId,
+            projectId: PROJECT_ID,
+            title: input.title,
+            modelSelection: input.modelSelection,
+            runtimeMode: input.runtimeMode,
+            interactionMode: input.interactionMode,
+            branch: null,
+            worktreePath: null,
+            lineage: { kind: "root" },
+            source: { kind: "user", creationSource: "web" },
+            createdBy: "user",
+            createdAt: now,
+            updatedAt: now,
+            deletedAt: null,
+            archivedAt: null,
+            pinnedAt: null,
+            pinOrderKey: null,
+            activeOrderKey: null,
+            activeOrderAt: null,
+            settledAt: null,
+            unsettledAt: null,
+            settledOverride: null,
+            autoSettleDisabledAt: null,
+            snoozedUntil: null,
+            snoozedAt: null,
+            lastVisitedAt: null,
+            latestUserMessageAt: null,
+            latestRunId: null,
+            lastError: null,
+            lastErrorCode: null,
+            usageLimitResetAt: null,
+            limitRecovery: null,
+            activeProviderThreadId: null,
+            guestShare: null,
+            group: null,
+            team: null,
+            toolOverrides: null,
+            linkedPullRequest: null,
+            linkedIssue: null,
+          },
+          runs: [],
+          attempts: [],
+          nodes: [],
+          subagents: [],
+          providerSessions: [],
+          providerThreads: [],
+          providerTurns: [],
+          runtimeRequests: [],
+          messages: [],
+          plans: [],
+          turnItems: [],
+          checkpointScopes: [],
+          checkpoints: [],
+          contextHandoffs: [],
+        },
+      });
+    },
+  );
+  using _audit = answerRpc(WS_METHODS.crossReviewStart, (input: Record<string, unknown>) => {
+    auditCalls.push(input);
+    return Effect.succeed({
+      id: "loop-draft-audit",
+      threadId,
+      projectId: PROJECT_ID,
+      implementer: { modelSelection: { instanceId: "codex", model: "gpt-5.4" }, label: "Codex" },
+      config: {
+        reviewers: [{ instanceId: "codex", model: "gpt-5.4" }],
+        maxRounds: 3,
+        askEachStep: false,
+        files: "local",
+        folder: "docs/reviews",
+        scope: "project",
+        focus: "auth flow",
+      },
+      phase: "reviewing",
+      rounds: [],
+      createdAt: "2026-03-17T19:12:28.000Z",
+      updatedAt: "2026-03-17T19:12:28.000Z",
+    });
+  });
+
+  const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+
+  const editor = page.getByTestId("composer-editor");
+  await expect.element(editor).toBeVisible();
+  await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
+
+  await userEvent.click(editor);
+  await insertText("/");
+  const auditOption = page.getByText("/audit", { exact: true });
+  await expect.element(auditOption).toBeVisible();
+  await auditOption.click();
+  await insertText("auth flow");
+  await userEvent.keyboard("{Enter}");
+
+  await vi.waitFor(() => {
+    expect(auditCalls).toHaveLength(1);
+    expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${threadId}`);
+  });
+  expect(launchCalls).toHaveLength(1);
+  expect(launchCalls[0]).toMatchObject({
+    threadId,
+    projectId: PROJECT_ID,
+    title: "Full audit: auth flow",
+  });
+  expect(launchCalls[0]?.initialMessage).toBeUndefined();
+  expect(auditCalls[0]).toEqual({
+    threadId,
+    scope: "project",
+    focus: "auth flow",
+  });
+});

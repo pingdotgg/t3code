@@ -1,6 +1,7 @@
 import * as Equal from "effect/Equal";
 import { msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import { m } from "~/i18n/messages";
 import {
   isClearComposerCommand,
@@ -116,6 +117,7 @@ import {
 import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { threadEnvironment } from "../../state/threads";
+import { startCrossReview } from "../../state/crossReview";
 import { draftTeamAtom } from "../../state/threadTeam";
 import { vcsEnvironment } from "../../state/vcs";
 import { runMobileComposerTransition } from "./draftHeroTransition";
@@ -425,6 +427,9 @@ export function useComposerSend(input: ComposerSendInput) {
   const handleNewThread = useNewThreadHandler();
   const navigate = useNavigate();
   const clientSettingsHydrated = useClientSettingsHydrated();
+  const launchThread = useOrchestrationCommand(threadEnvironment.launch, {
+    reportFailure: false,
+  });
   const startThreadTurn = useOrchestrationCommand(threadEnvironment.startTurn, {
     reportFailure: false,
   });
@@ -1032,12 +1037,274 @@ export function useComposerSend(input: ComposerSendInput) {
         );
         return;
       }
-      onFullAudit(fullAudit.focus);
+      if (!isLocalDraftThread) {
+        onFullAudit(fullAudit.focus);
+        clearComposerDraftContent(composerDraftTarget);
+        if (currentRouteThreadKeyRef.current === routeThreadKey) {
+          promptRef.current = "";
+          composerRef.current?.resetCursorState();
+        }
+        return;
+      }
+      if (!activeProject) {
+        toastManager.add(
+          stackedThreadToast({
+            type: "warning",
+            title: m(msg("Choose a project first")),
+            description: m(msg("This draft no longer points to an available project.")),
+          }),
+        );
+        return;
+      }
+      let projectIsGitRepo = activeProjectIsScratch ? false : (knownIsGitRepo ?? true);
+      if (!activeProjectIsScratch && knownIsGitRepo === undefined) {
+        const draftBeforeStatus = useComposerDraftStore
+          .getState()
+          .getComposerDraft(composerDraftTarget);
+        sendInFlightRef.current = true;
+        const status = await refreshLocalStatus({
+          environmentId,
+          input: { cwd: activeProject.workspaceRoot, omitResult: false },
+        }).finally(() => {
+          sendInFlightRef.current = false;
+        });
+        if (status._tag === "Success" && !("omitted" in status.value) && !status.value.isRepo) {
+          projectIsGitRepo = false;
+        }
+        if (
+          composerDraftContentChanged(
+            draftBeforeStatus,
+            useComposerDraftStore.getState().getComposerDraft(composerDraftTarget),
+          )
+        ) {
+          setThreadError(
+            activeThread.id,
+            m(msg("Draft changed while preparing this message. Review it and send again.")),
+          );
+          return;
+        }
+      }
+      if (!projectIsGitRepo) {
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: m(msg("Could not start the full audit")),
+            description: m(msg("Not a Git repository")),
+          }),
+        );
+        return;
+      }
+      const { missingWorktreeBaseBranch, baseBranchForWorktree } = planComposerTurn({
+        messageText: trimmed,
+        sendQueuesBehindSetup,
+        isServerThread: false,
+        activeMessageCount: 0,
+        sendEnvMode,
+        worktreePath: activeThread.worktreePath,
+        activeThreadBranch,
+        projectIsGitRepo,
+        plainProjectBaseBranch: readWorktreeBaseBranch(activeProject),
+        isScratchProject: activeProjectIsScratch,
+        resumeCompactionTokens: null,
+        keepFullHistory: false,
+        phase,
+        dispatchMode: "auto",
+        freshContext: false,
+      });
+      if (missingWorktreeBaseBranch) {
+        setThreadError(
+          activeThread.id,
+          m(msg("Select a base branch before sending in New worktree mode.")),
+        );
+        return;
+      }
+      if (baseBranchForWorktree) {
+        const draftBeforeApproval = useComposerDraftStore
+          .getState()
+          .getComposerDraft(composerDraftTarget);
+        sendInFlightRef.current = true;
+        const showsWait = isCurrentRouteThread();
+        if (showsWait) {
+          beginLocalDispatch({
+            preparingWorktree: true,
+            submissionIntent: "foreground",
+          });
+        }
+        const layoutApproval = await ensureWorktreeLayoutApproved({
+          environmentId,
+          projectId: activeProject.id,
+          projectTitle: activeProject.title,
+        }).finally(() => {
+          sendInFlightRef.current = false;
+          if (showsWait && isCurrentRouteThread()) resetLocalDispatch();
+        });
+        if (layoutApproval.status === "cancelled") return;
+        if (layoutApproval.status === "blocked") {
+          setThreadError(activeThread.id, layoutApproval.message);
+          return;
+        }
+        if (
+          composerDraftContentChanged(
+            draftBeforeApproval,
+            useComposerDraftStore.getState().getComposerDraft(composerDraftTarget),
+          )
+        ) {
+          setThreadError(
+            activeThread.id,
+            m(msg("Draft changed while preparing this message. Review it and send again.")),
+          );
+          return;
+        }
+      }
+      const threadIdForAudit = activeThread.id;
+      const auditThreadRef = scopeThreadRef(environmentId, threadIdForAudit);
+      const draftBeforeLaunch = useComposerDraftStore
+        .getState()
+        .getComposerDraft(composerDraftTarget);
+      sendInFlightRef.current = true;
+      if (
+        isCurrentRouteThread() &&
+        shouldDockDraftHeroForSubmission({
+          isDraftHeroState,
+          activeThreadKey,
+          submissionIntent: "foreground",
+        }) &&
+        activeThreadKey
+      ) {
+        const docking = runMobileComposerTransition(
+          () => {
+            captureDraftHeroComposerRect();
+            setDockedDraftHeroThreadKey(activeThreadKey);
+          },
+          {
+            active: panelAnimationsActive,
+            durationMs: panelAnimationDurationMs,
+          },
+        );
+        if (docking) await docking;
+      }
+      if (
+        composerDraftContentChanged(
+          draftBeforeLaunch,
+          useComposerDraftStore.getState().getComposerDraft(composerDraftTarget),
+        )
+      ) {
+        sendInFlightRef.current = false;
+        setThreadError(
+          threadIdForAudit,
+          m(msg("Draft changed while preparing this message. Review it and send again.")),
+        );
+        setDockedDraftHeroThreadKey((currentThreadKey) =>
+          currentThreadKey === activeThreadKey ? null : currentThreadKey,
+        );
+        return;
+      }
+      if (isCurrentRouteThread()) {
+        beginLocalDispatch({
+          providerInstanceId: ctxSelectedModelSelection.instanceId,
+          preparingWorktree: Boolean(baseBranchForWorktree),
+          submissionIntent: "foreground",
+        });
+        beginWorktreeSetup(baseBranchForWorktree ? auditThreadRef : null);
+      }
+      setThreadError(threadIdForAudit, null);
+      markPromotedDraftThreadByRef(auditThreadRef);
       clearComposerDraftContent(composerDraftTarget);
       if (currentRouteThreadKeyRef.current === routeThreadKey) {
         promptRef.current = "";
         composerRef.current?.resetCursorState();
       }
+      const sendGroup = draftSendGroup(draftThread?.group, environmentId);
+      const draftTeam = appAtomRegistry.get(draftTeamAtom(routeThreadKey));
+      const checkoutPullRequestUrl = checkoutPullRequestUrlToLink(
+        draftId === null ? null : useComposerDraftStore.getState().getDraftSession(draftId),
+      );
+      const title = fullAudit.focus
+        ? deriveThreadTitleSeed(
+            { text: `${m(msg("Full audit"))}: ${fullAudit.focus}`, attachments: [] },
+            m,
+          )
+        : m(msg("Full audit"));
+      const threadCreateModelSelection = createModelSelection(
+        ctxSelectedModelSelection.instanceId,
+        ctxSelectedModel || activeProjectDefaultModelSelection?.model || DEFAULT_MODEL,
+        ctxSelectedModelSelection.options,
+      );
+      const launchResult = await launchThread({
+        environmentId,
+        input: {
+          threadId: threadIdForAudit,
+          projectId: activeProject.id,
+          title,
+          modelSelection: threadCreateModelSelection,
+          runtimeMode,
+          interactionMode: DEFAULT_INTERACTION_MODE,
+          branch: activeThreadBranch,
+          worktreePath: activeThread.worktreePath,
+          ...(sendGroup ? { group: sendGroup } : {}),
+          ...(draftTeam.length > 0 ? { team: draftTeam } : {}),
+          ...(baseBranchForWorktree
+            ? {
+                prepareWorktree: {
+                  projectCwd: activeProject.workspaceRoot,
+                  baseBranch: baseBranchForWorktree,
+                  ...(startFromOrigin ? { startFromOrigin: true } : {}),
+                  ...(worktreeRepositories ? { repositories: worktreeRepositories } : {}),
+                },
+              }
+            : {}),
+        },
+      });
+      if (launchResult._tag === "Failure") {
+        if (draftId && draftThread) {
+          const failureError = squashAtomCommandFailure(launchResult);
+          restoreFailedDraftThread(
+            draftId,
+            draftThread,
+            wasBootstrapThreadDeleted(failureError) || wasLaunchThreadIdTaken(failureError)
+              ? newThreadId()
+              : threadIdForAudit,
+          );
+        }
+        if (
+          !composerDraftHasUserContent(
+            useComposerDraftStore.getState().getComposerDraft(composerDraftTarget),
+          )
+        ) {
+          setComposerDraftPrompt(composerDraftTarget, promptForSend);
+          if (currentRouteThreadKeyRef.current === routeThreadKey) {
+            promptRef.current = promptForSend;
+            composerRef.current?.resetCursorState({
+              cursor: collapseExpandedComposerCursor(promptForSend, promptForSend.length),
+              prompt: promptForSend,
+              detectTrigger: true,
+            });
+          }
+        }
+        if (!isAtomCommandInterrupted(launchResult)) {
+          const error = squashAtomCommandFailure(launchResult);
+          setThreadError(
+            threadIdForAudit,
+            thrownErrorMessage(error, m) ?? m(msg("Could not start the full audit")),
+          );
+        }
+        setDockedDraftHeroThreadKey((currentThreadKey) =>
+          currentThreadKey === activeThreadKey ? null : currentThreadKey,
+        );
+        if (isCurrentRouteThread()) resetLocalDispatch();
+        sendInFlightRef.current = false;
+        return;
+      }
+      if (checkoutPullRequestUrl) {
+        linkCheckoutPullRequest(auditThreadRef, checkoutPullRequestUrl);
+      }
+      await startCrossReview(auditThreadRef, {
+        scope: "project",
+        ...(fullAudit.focus === undefined ? {} : { focus: fullAudit.focus }),
+      });
+      finalizePromotedDraftThreadByRef(auditThreadRef);
+      if (isCurrentRouteThread()) resetLocalDispatch();
+      sendInFlightRef.current = false;
       return;
     }
     if (onCrossReview && composerHoldsOnlyText && isCrossReviewComposerCommand(trimmed)) {

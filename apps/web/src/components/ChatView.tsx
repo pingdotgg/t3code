@@ -3015,7 +3015,17 @@ export default function ChatView(props: ChatViewProps) {
   const startCrossReviewStable = useStableCallback(() => {
     if (activeThreadRef !== null) void startCrossReview(activeThreadRef);
   });
-  const fullAuditCommandAvailable = crossReviewCommandAvailable && canFullAuditHere;
+  const fullAuditCommandAvailable =
+    canFullAuditHere &&
+    activePendingApproval === null &&
+    pendingUserInputs.length === 0 &&
+    !queuedRunEdit.isEditing &&
+    ((isServerThread && activeThreadShell != null && crossReviewable(activeThreadShell)) ||
+      (isLocalDraftThread &&
+        activeProject !== null &&
+        !activeProjectIsScratch &&
+        isGitRepo &&
+        multipleModelSelections === null));
   const startFullAuditStable = useStableCallback((focus: string | undefined) => {
     if (activeThreadRef === null) return;
     void startCrossReview(activeThreadRef, {
@@ -4214,7 +4224,9 @@ export default function ChatView(props: ChatViewProps) {
                   onIsAtEndChange={onIsAtEndChangeStable}
                   onViewportAttach={attachTimelineViewport}
                   onFooterGrow={onTimelineFooterGrowStable}
-                  hideEmptyPlaceholder={isDraftHeroState || threadDetailLoading}
+                  hideEmptyPlaceholder={
+                    isDraftHeroState || threadDetailLoading || crossReviewBannerItem !== null
+                  }
                   emptyPlaceholderInset={composerReservedHeight}
                   topFadeEnabled={!hasTimelineTopBanner}
                   {...(threadHistoryControls === undefined

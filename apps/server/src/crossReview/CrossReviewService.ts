@@ -52,6 +52,7 @@ import * as Stream from "effect/Stream";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { jsonSchemaOf } from "../workflows/workflow.ts";
@@ -210,6 +211,7 @@ const make = Effect.gen(function* () {
   const store = yield* CrossReviewStore.CrossReviewStore;
   const threads = yield* ThreadManagement.ThreadManagementService;
   const launches = yield* ThreadLaunch.ThreadLaunchService;
+  const setupTracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
   const providers = yield* ProviderRegistry.ProviderRegistry;
   const adapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
   const settings = yield* ServerSettings.ServerSettingsService;
@@ -457,7 +459,18 @@ const make = Effect.gen(function* () {
   });
 
   const beginRound = Effect.fn("CrossReviewService.beginRound")(function* (loop: CrossReviewLoop) {
+    // A full audit launched from a worktree draft waits for that worktree before snapshotting.
+    yield* setupTracker.awaitWorkspaceRelease(loop.threadId);
     const shell = yield* liveShell(loop.threadId);
+    if (shell.worktreePath === null) {
+      const setup = yield* setupTracker.get(loop.threadId);
+      if (setup?.phase === "cancelled") return yield* finish(loop.id, "stopped");
+      if (setup?.phase === "failed") {
+        return yield* new CrossReviewError({
+          problem: setup.error ?? "Worktree setup failed.",
+        });
+      }
+    }
     yield* waitUntilIdle(shell);
     const checkout = yield* checkoutOf(loop, shell);
     const folder = reviewFolder(loop);
