@@ -61,3 +61,17 @@ it("reads sharing codes from structured errors and exact turn details", () => {
     assert.deepInclude(classifyCodexManagedError(value), { code, usageLimit: true });
   }
 });
+
+it("names the input types ChatGPT sharing accepts when it rejects unsupported content", () => {
+  const failure = classifyCodexManagedError({
+    error: {
+      code: "subscription_sharing_unsupported_capability",
+      message:
+        "User subscription sharing supports text, image, and file input. Remove unsupported content or use an API key instead.",
+      param: "input",
+      type: "invalid_request_error",
+    },
+  });
+  assert.equal(failure?.code, "subscription_sharing_unsupported_capability");
+  assert.include(failure!.message, "text, image, and file");
+});
