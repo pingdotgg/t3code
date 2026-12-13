@@ -6,6 +6,7 @@ import {
   type ProviderInstanceConfigMap,
   type ProviderInstanceEnvironment,
   type ProviderDriverKind,
+  resolveProviderInstanceEnabled,
   type ResolvedProviderInstanceEnvironment,
   type SecretReference,
   secretReferencesInSettings,
@@ -297,6 +298,7 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
         displayName: entry.displayName,
         accentColor: entry.accentColor,
         reason: blocked,
+        status: resolveProviderInstanceEnabled(entry) ? "error" : "disabled",
       }),
     };
   }
@@ -313,6 +315,7 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
           entry.driver === "grok"
             ? "The legacy Grok Build ACP integration was retired. You can read existing threads and start new work with Grok Build."
             : `Driver '${entry.driver}' is not registered in this build.`,
+        status: resolveProviderInstanceEnabled(entry) ? "error" : "disabled",
       }),
     };
   }
@@ -335,6 +338,7 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
         displayName: entry.displayName,
         accentColor: entry.accentColor,
         reason: `Invalid config for instance '${rawInstanceId}': ${detail}`,
+        status: resolveProviderInstanceEnabled(entry) ? "error" : "disabled",
       }),
     };
   }
@@ -350,6 +354,8 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
         displayName: entry.displayName,
         accentColor: entry.accentColor,
         reason: "Reading secrets…",
+        // Deferred startup secret reads are transient; non-error status avoids flashing an error banner.
+        status: "warning",
       }),
     };
   }
@@ -373,6 +379,7 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
         displayName: entry.displayName,
         accentColor: entry.accentColor,
         reason: `Could not read ${unreadable.join(", ")} from its secret provider. Unlock it, then refresh.`,
+        status: "error",
       }),
     };
   }
@@ -409,6 +416,7 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
         displayName: entry.displayName,
         accentColor: entry.accentColor,
         reason: `Driver '${entry.driver}' failed to create instance: ${createResult.failure.detail}`,
+        status: enabled ? "error" : "disabled",
       }),
     };
   }

@@ -56,6 +56,7 @@ import { makeThreadFixture, makeThreadProjectionFixture } from "../test-fixtures
 import {
   getAntigravitySendBlockReason,
   resolveComposerProviderSelection,
+  resolveProviderStatusBannerSnapshot,
   peekRememberedThreadTimeline,
   rememberReadyThreadTimeline,
   resetHeldThreadTimeline,
@@ -381,6 +382,44 @@ describe("resolveComposerProviderSelection", () => {
 
     expect(selection.selectedProviderEntry).toBeUndefined();
     expect(selection.unavailableProviderInstanceId).toBe(missingInstanceId);
+  });
+
+  it("surfaces a banner snapshot for a pinned enabled unavailable provider but not a disabled one", () => {
+    const failedEntry = {
+      ...entry("codex", "codex_2", {
+        enabled: false,
+        installed: false,
+        status: "error",
+        auth: { status: "unknown" },
+        availability: "unavailable",
+        unavailableReason: "Driver 'codex' failed to create instance: shadow home conflict.",
+        message: "Driver 'codex' failed to create instance: shadow home conflict.",
+      }),
+      enabled: true,
+    };
+    const selection = resolveComposerProviderSelection({
+      entries: [failedEntry],
+      candidateInstanceIds: [failedEntry.instanceId],
+      lockedProvider: ProviderDriverKind.make("codex"),
+      lockedInstanceId: failedEntry.instanceId,
+    });
+
+    expect(selection.selectedProviderEntry).toBeUndefined();
+    expect(selection.unavailableProviderInstanceId).toBe(failedEntry.instanceId);
+    expect(
+      resolveProviderStatusBannerSnapshot({
+        entries: [failedEntry],
+        selectedProviderEntry: selection.selectedProviderEntry,
+        unavailableProviderInstanceId: selection.unavailableProviderInstanceId,
+      }),
+    ).toBe(failedEntry.snapshot);
+    expect(
+      resolveProviderStatusBannerSnapshot({
+        entries: [{ ...failedEntry, enabled: false }],
+        selectedProviderEntry: undefined,
+        unavailableProviderInstanceId: failedEntry.instanceId,
+      }),
+    ).toBeNull();
   });
 });
 

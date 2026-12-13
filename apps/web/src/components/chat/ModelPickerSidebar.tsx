@@ -18,27 +18,28 @@ function describeUnavailableInstance(
   resolve: MessageResolver,
 ): string {
   const label = entry.displayName;
-  // An unavailable instance (a driver this build lacks or the policy leaves out) says why instead.
-  if ((!entry.enabled && entry.isAvailable) || entry.status === "disabled") {
+  if (!entry.enabled || entry.status === "disabled") {
     return resolve(msg`${{ label }}: Disabled in settings.`);
   }
   if (entry.status === "ready" && entry.isAvailable) {
     return label;
   }
+  const effectiveStatus =
+    !entry.isAvailable && entry.status === "warning" ? "pending" : entry.status;
   const message = entry.snapshot.message?.trim();
   if (message) {
     return resolve(
-      entry.status === "error"
+      effectiveStatus === "error"
         ? msg`${{ label }}: Unavailable. ${{ message }}`
-        : entry.status === "warning"
+        : effectiveStatus === "warning"
           ? msg`${{ label }}: Limited. ${{ message }}`
           : msg`${{ label }}: Not ready. ${{ message }}`,
     );
   }
   return resolve(
-    entry.status === "error"
+    effectiveStatus === "error"
       ? msg`${{ label }}: Unavailable.`
-      : entry.status === "warning"
+      : effectiveStatus === "warning"
         ? msg`${{ label }}: Limited.`
         : msg`${{ label }}: Not ready.`,
   );

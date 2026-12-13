@@ -34,6 +34,7 @@ function getIncompatibleVersion(status: ServerProvider) {
 
 export function getProviderStatusBannerKey(status: ServerProvider | null): string | null {
   if (!status || status.status === "disabled") return null;
+  if (status.availability === "unavailable" && status.status !== "error") return null;
   const incompatible = getIncompatibleVersion(status);
   if (incompatible) {
     return [
@@ -100,6 +101,7 @@ export function useProviderStatusBannerDismissed(bannerKey: string | null): bool
 }
 
 export function hasProviderSetup(status: ServerProvider): boolean {
+  if (status.availability === "unavailable") return false;
   return (
     status.driver === "antigravity" ||
     status.setup?.canAuthenticate === true ||
@@ -182,7 +184,11 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
     setIsRefreshing(true);
     await refreshProviders({
       environmentId,
-      input: { instanceId: status.instanceId, refreshModels: true },
+      input: {
+        instanceId: status.instanceId,
+        refreshModels: true,
+        reloadSecrets: status.availability === "unavailable",
+      },
     });
     refreshingRef.current = false;
     setIsRefreshing(false);

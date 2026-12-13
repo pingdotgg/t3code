@@ -363,19 +363,43 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
 
   it.effect("lists a blocked driver's instances as unavailable without running them", () =>
     Effect.gen(function* () {
-      const instanceId = ProviderInstanceId.make("codex");
+      const codexId = ProviderInstanceId.make("codex");
+      const cursorId = ProviderInstanceId.make("cursor");
+      const grokId = ProviderInstanceId.make("grok");
       const reason = "Example Corp's policy does not allow the Codex provider.";
       const { registry } = yield* makeProviderInstanceRegistry({
         drivers: [CodexDriver],
-        configMap: { [instanceId]: { driver: ProviderDriverKind.make("codex") } },
-        blockedReason: (driver) => (driver === "codex" ? reason : undefined),
+        configMap: {
+          [codexId]: { driver: ProviderDriverKind.make("codex") },
+          [cursorId]: { driver: ProviderDriverKind.make("cursor") },
+          [grokId]: { driver: ProviderDriverKind.make("grok"), enabled: true },
+        },
+        blockedReason: (driver) => (driver === "codex" || driver === "cursor" ? reason : undefined),
       });
 
-      expect(yield* registry.getInstance(instanceId)).toBeUndefined();
-      const [unavailable] = yield* registry.listUnavailable;
-      expect(unavailable?.instanceId).toBe(instanceId);
-      expect(unavailable?.availability).toBe("unavailable");
-      expect(unavailable?.unavailableReason).toBe(reason);
+      expect(yield* registry.getInstance(codexId)).toBeUndefined();
+      const unavailableById = new Map(
+        (yield* registry.listUnavailable).map((entry) => [entry.instanceId, entry]),
+      );
+      expect(unavailableById.get(codexId)).toMatchObject({
+        instanceId: codexId,
+        enabled: false,
+        status: "error",
+        availability: "unavailable",
+        unavailableReason: reason,
+      });
+      // Default-off and retired drivers stay disabled instead of surfacing as startup errors.
+      expect(unavailableById.get(cursorId)).toMatchObject({
+        enabled: false,
+        status: "disabled",
+        availability: "unavailable",
+        unavailableReason: reason,
+      });
+      expect(unavailableById.get(grokId)).toMatchObject({
+        enabled: false,
+        status: "disabled",
+        availability: "unavailable",
+      });
     }).pipe(Effect.provide(layerTest)),
   );
 
@@ -837,8 +861,81 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         const ghost = unavailable[0]!;
         expect(ghost.instanceId).toBe(ghostId);
         expect(ghost.driver).toBe("ghostDriver");
+        expect(ghost.enabled).toBe(false);
+        expect(ghost.status).toBe("disabled");
         expect(ghost.availability).toBe("unavailable");
         expect(ghost.unavailableReason).toMatch(/ghostDriver/);
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "marks enabled driver creation and config failures as error while keeping disabled failures disabled",
+    () =>
+      Effect.gen(function* () {
+        const failingDriver: typeof CodexDriver = {
+          ...CodexDriver,
+          create: (input) =>
+            Effect.fail(
+              new ProviderDriverError({
+                driver: CodexDriver.driverKind,
+                instanceId: input.instanceId,
+                detail: "shadow home conflict",
+              }),
+            ),
+        };
+        const enabledFailedId = ProviderInstanceId.make("codex_enabled_fail");
+        const disabledFailedId = ProviderInstanceId.make("codex_disabled_fail");
+        const invalidEnabledId = ProviderInstanceId.make("codex_invalid_enabled");
+        const invalidDisabledId = ProviderInstanceId.make("codex_invalid_disabled");
+        const { registry } = yield* makeProviderInstanceRegistry({
+          drivers: [failingDriver],
+          configMap: {
+            [enabledFailedId]: {
+              driver: CodexDriver.driverKind,
+              enabled: true,
+              config: makeCodexConfig({ enabled: true }),
+            },
+            [disabledFailedId]: {
+              driver: CodexDriver.driverKind,
+              enabled: false,
+              config: makeCodexConfig({ enabled: false }),
+            },
+            [invalidEnabledId]: {
+              driver: CodexDriver.driverKind,
+              enabled: true,
+              config: { enabled: true, customModels: "not-an-array" },
+            },
+            [invalidDisabledId]: {
+              driver: CodexDriver.driverKind,
+              enabled: false,
+              config: { enabled: false, customModels: "not-an-array" },
+            },
+          },
+        });
+
+        const byId = new Map(
+          (yield* registry.listUnavailable).map((entry) => [entry.instanceId, entry]),
+        );
+        expect(byId.get(enabledFailedId)).toMatchObject({
+          enabled: false,
+          status: "error",
+          availability: "unavailable",
+        });
+        expect(byId.get(disabledFailedId)).toMatchObject({
+          enabled: false,
+          status: "disabled",
+          availability: "unavailable",
+        });
+        expect(byId.get(invalidEnabledId)).toMatchObject({
+          enabled: false,
+          status: "error",
+          availability: "unavailable",
+        });
+        expect(byId.get(invalidDisabledId)).toMatchObject({
+          enabled: false,
+          status: "disabled",
+          availability: "unavailable",
+        });
       }).pipe(Effect.provide(layerTest)),
   );
 });
@@ -943,6 +1040,8 @@ describe("ProviderInstanceRegistry secret environment", () => {
       expect(fixture.created).toEqual([]);
       const [unavailable] = yield* registry.listUnavailable;
       expect(unavailable?.instanceId).toBe(instanceId);
+      expect(unavailable?.enabled).toBe(false);
+      expect(unavailable?.status).toBe("error");
       expect(unavailable?.unavailableReason).toContain("OPENAI_API_KEY");
 
       // A settings save that leaves it alone does not read the vault again.
@@ -1017,6 +1116,8 @@ describe("ProviderInstanceRegistry secret environment", () => {
 
       expect(yield* registry.getInstance(instanceId)).toBeUndefined();
       const [pending] = yield* registry.listUnavailable;
+      expect(pending?.enabled).toBe(false);
+      expect(pending?.status).toBe("warning");
       expect(pending?.unavailableReason).toBe("Reading secrets…");
 
       yield* Deferred.succeed(fixture.gate, undefined);

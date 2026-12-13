@@ -1,7 +1,11 @@
 import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { getProviderSummary, getProviderVersionAdvisoryPresentation } from "./providerStatus";
+import {
+  getProviderStatusKey,
+  getProviderSummary,
+  getProviderVersionAdvisoryPresentation,
+} from "./providerStatus";
 
 const provider: ServerProvider = {
   instanceId: ProviderInstanceId.make("codex"),
@@ -43,6 +47,44 @@ describe("getProviderSummary", () => {
       headline: "Not authenticated",
       detail: "Run codex login.",
     });
+  });
+
+  it("reports unavailable startup failures instead of masking them as disabled or not found", () => {
+    const failed: ServerProvider = {
+      ...provider,
+      enabled: false,
+      installed: false,
+      version: null,
+      status: "error",
+      auth: { status: "unknown" },
+      availability: "unavailable",
+      unavailableReason: "Driver 'codex' failed to create instance: shadow home conflict.",
+      message: "Driver 'codex' failed to create instance: shadow home conflict.",
+    };
+    expect(getProviderStatusKey(failed)).toBe("error");
+    expect(getProviderSummary(failed)).toEqual({
+      headline: "Unavailable",
+      detail: "Driver 'codex' failed to create instance: shadow home conflict.",
+    });
+
+    const readingSecrets: ServerProvider = {
+      ...failed,
+      status: "warning",
+      unavailableReason: "Reading secrets…",
+      message: "Reading secrets…",
+    };
+    expect(getProviderStatusKey(readingSecrets)).toBe("neutral");
+    expect(getProviderSummary(readingSecrets)).toEqual({
+      headline: "Checking provider status",
+      detail: "Reading secrets…",
+    });
+
+    const disabled: ServerProvider = {
+      ...failed,
+      status: "disabled",
+    };
+    expect(getProviderStatusKey(disabled)).toBe("disabled");
+    expect(getProviderSummary(disabled).headline).toBe("Disabled");
   });
 });
 

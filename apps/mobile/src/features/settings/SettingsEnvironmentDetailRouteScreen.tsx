@@ -383,7 +383,11 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                     }}
                   />
                   {config.providers
-                    .filter((provider) => provider.enabled)
+                    .filter(
+                      (provider) =>
+                        provider.enabled ||
+                        (provider.availability === "unavailable" && provider.status !== "disabled"),
+                    )
                     .map((provider) => (
                       <View key={provider.instanceId}>
                         <View className="gap-1 p-4">
@@ -398,15 +402,19 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                             </Text>
                           </View>
                           <Text className="text-sm text-foreground-muted">
-                            {provider.versionAdvisory?.latestVersion
-                              ? gt`${{
-                                  version: provider.installed
-                                    ? (provider.version ?? gt`Version unknown`)
-                                    : gt`Not installed`,
-                                }} · Latest ${{ latest: provider.versionAdvisory.latestVersion }}`
-                              : provider.installed
-                                ? (provider.version ?? gt`Version unknown`)
-                                : gt`Not installed`}
+                            {provider.availability === "unavailable"
+                              ? provider.status === "warning"
+                                ? gt`Checking status`
+                                : gt({ context: "provider status" })`Unavailable`
+                              : provider.versionAdvisory?.latestVersion
+                                ? gt`${{
+                                    version: provider.installed
+                                      ? (provider.version ?? gt`Version unknown`)
+                                      : gt`Not installed`,
+                                  }} · Latest ${{ latest: provider.versionAdvisory.latestVersion }}`
+                                : provider.installed
+                                  ? (provider.version ?? gt`Version unknown`)
+                                  : gt`Not installed`}
                           </Text>
                           {provider.updateState && provider.updateState.status !== "idle" ? (
                             <Text

@@ -444,12 +444,21 @@ export function ProvidersSection(props: { readonly environmentId: EnvironmentId 
         onPress={() => void runRefresh()}
       />
       {config.providers
-        .filter((provider) => provider.enabled)
+        .filter(
+          (provider) =>
+            provider.enabled ||
+            (provider.availability === "unavailable" && provider.status !== "disabled"),
+        )
         .map((provider) => {
           const name = provider.displayName ?? provider.driver;
-          const installed = provider.installed
-            ? (provider.version ?? m(msg("Version unknown")))
-            : m(msg("Not installed"));
+          const isUnavailable = provider.availability === "unavailable";
+          const installed = isUnavailable
+            ? provider.status === "warning"
+              ? m(msg("Checking status"))
+              : m(msg({ context: "provider status" })`Unavailable`)
+            : provider.installed
+              ? (provider.version ?? m(msg("Version unknown")))
+              : m(msg("Not installed"));
           const latest = provider.versionAdvisory?.latestVersion;
           const update = provider.updateState;
           const providerUpdating = updatingProviders.has(provider.instanceId);
@@ -458,7 +467,7 @@ export function ProvidersSection(props: { readonly environmentId: EnvironmentId 
               <TextBlock
                 title={name}
                 lines={[
-                  latest == null
+                  isUnavailable || latest == null
                     ? installed
                     : m(msg`${{ version: installed }} · Latest ${{ latest }}`),
                   update === undefined || update.status === "idle"

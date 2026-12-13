@@ -4,6 +4,7 @@ import {
   dismissProviderStatusBannerForSession,
   getProviderStatusBannerKey,
   getProviderStatusDismissalKey,
+  hasProviderSetup,
   isProviderStatusBannerDismissedForSession,
   shouldShowProviderStatusBanner,
   welcomeSetupFor,
@@ -99,5 +100,37 @@ describe("welcomeSetupFor", () => {
     expect(welcomeSetupFor({ ...provider, ...missing })).toBe(null);
     expect(welcomeSetupFor({ ...provider, ...signedOut })).toBe(null);
     expect(welcomeSetupFor({ ...provider, setup: canSetUp })).toBe(null);
+  });
+});
+
+describe("unavailable providers", () => {
+  it("shows error banners for unavailable startup failures without setup links, and stays quiet while reading secrets", () => {
+    const { compatibilityAdvisory: _advisory, ...base } = provider;
+    const failed: ServerProvider = {
+      ...base,
+      driver: ProviderDriverKind.make("antigravity"),
+      enabled: false,
+      installed: false,
+      version: null,
+      status: "error",
+      auth: { status: "unknown" },
+      availability: "unavailable",
+      unavailableReason: "Driver 'antigravity' failed to create instance.",
+      message: "Driver 'antigravity' failed to create instance.",
+    };
+    expect(shouldShowProviderStatusBanner(failed, false)).toBe(true);
+    expect(welcomeSetupFor(failed)).toBeNull();
+    expect(hasProviderSetup(failed)).toBe(false);
+    expect(
+      shouldShowProviderStatusBanner(
+        {
+          ...failed,
+          status: "warning",
+          unavailableReason: "Reading secrets…",
+          message: "Reading secrets…",
+        },
+        false,
+      ),
+    ).toBe(false);
   });
 });

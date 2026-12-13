@@ -2,6 +2,7 @@ import {
   ProviderDriverKind,
   type ProviderInstanceId,
   type ServerProvider,
+  type ServerProviderState,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -14,6 +15,7 @@ export interface UnavailableProviderSnapshotInput {
   readonly displayName?: string | undefined;
   readonly accentColor?: string | undefined;
   readonly reason: string;
+  readonly status?: Exclude<ServerProviderState, "ready"> | undefined;
   readonly checkedAt?: string;
 }
 
@@ -24,6 +26,7 @@ export const buildUnavailableProviderSnapshot = Effect.fn(
 )(function* (input: UnavailableProviderSnapshotInput): Effect.fn.Return<ServerProvider> {
   const checkedAt = input.checkedAt ?? (yield* nowIso);
   const displayName = input.displayName?.trim() || (input.driverKind as string);
+  const status = input.status ?? "error";
 
   // No driver ran, so its setup capabilities are still unknown.
   const { setup: _setup, ...base } = buildServerProvider({
@@ -35,7 +38,7 @@ export const buildUnavailableProviderSnapshot = Effect.fn(
     probe: {
       installed: false,
       version: null,
-      status: "error",
+      status: status === "disabled" ? "error" : status,
       auth: { status: "unknown" },
       message: input.reason,
     },
@@ -43,6 +46,8 @@ export const buildUnavailableProviderSnapshot = Effect.fn(
 
   return {
     ...base,
+    // Keep enabled false so pickers and dispatch skip the instance, while status reflects why it stopped.
+    status,
     instanceId: input.instanceId,
     ...(input.accentColor ? { accentColor: input.accentColor } : {}),
     driver:
