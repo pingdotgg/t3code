@@ -160,7 +160,7 @@ function useThreadActionItems(input: {
             project={projectByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null}
             projectTitle={projectTitle ?? null}
             environmentLabel={
-              projectEnvironmentLocationById.get(thread.environmentId)?.label ??
+              projectEnvironmentLocationById.get(thread.environmentId)?.displayLabel ??
               gt({ context: "machine location" })`Remote`
             }
             branch={thread.branch}

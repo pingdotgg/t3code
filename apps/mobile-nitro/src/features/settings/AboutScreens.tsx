@@ -14,7 +14,11 @@ import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { environmentCacheSize } from "../../connection/cache.ts";
 import { openUrl, t3Platform } from "../../platform/native.ts";
 import { clearEnvironmentCaches } from "../../state/clientCache.ts";
-import { environmentCatalog, environmentPresentations } from "../../state/environments.ts";
+import {
+  environmentCatalog,
+  environmentDisplayLabelsAtom,
+  environmentPresentations,
+} from "../../state/environments.ts";
 import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
@@ -36,6 +40,7 @@ import { filterNitroLicenses, findNitroLicense, NITRO_LICENSES } from "./license
 export function AboutScreen() {
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
+  const displayLabels = useAtomValue(environmentDisplayLabelsAtom);
   const m = useMessages();
   const isAndroid = Platform.OS === "android";
   return (
@@ -100,7 +105,7 @@ export function AboutScreen() {
             <GroupedRow
               key={environmentId}
               icon="server.rack"
-              title={presentation.entry.target.label}
+              title={displayLabels.get(environmentId) ?? presentation.entry.target.label}
               detail={
                 presentation.serverConfig === null
                   ? m(msg("Not connected"))
@@ -146,6 +151,7 @@ export function ClientStorageScreen() {
   const m = useMessages();
   const isAndroid = Platform.OS === "android";
   const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
+  const displayLabels = useAtomValue(environmentDisplayLabelsAtom);
   const [state, setState] = useState<{ readonly busy: boolean; readonly message: string | null }>({
     busy: false,
     message: null,
@@ -188,11 +194,15 @@ export function ClientStorageScreen() {
           <ConfirmRow
             key={environmentId}
             icon="internaldrive"
-            title={m(msg`Clear ${{ environment: entry.target.label }}`)}
+            title={m(
+              msg`Clear ${{ environment: displayLabels.get(environmentId) ?? entry.target.label }}`,
+            )}
             {...(sizes?.has(environmentId)
               ? { detail: formatBytes(sizes.get(environmentId) ?? 0) }
               : {})}
-            confirmTitle={m(msg`Tap again to clear ${{ environment: entry.target.label }}'s cache`)}
+            confirmTitle={m(
+              msg`Tap again to clear ${{ environment: displayLabels.get(environmentId) ?? entry.target.label }}'s cache`,
+            )}
             destructive
             disabled={state.busy}
             onConfirm={() => clear([environmentId])}

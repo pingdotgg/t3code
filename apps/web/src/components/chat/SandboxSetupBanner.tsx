@@ -1,6 +1,7 @@
 import { msg, part, plural, T } from "gt-react";
 import { AlertCircleIcon, LoaderCircleIcon } from "lucide-react";
 
+import { displaySandboxName, type SandboxNameScript } from "@t3tools/shared/sandbox/sandboxNames";
 import { m, type MessageResolver } from "../../i18n/messages";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -20,8 +21,11 @@ export {
   type SandboxDispatchState,
 };
 
-function resolveSandboxBannerTitle(state: SandboxDispatchState, resolve: MessageResolver): string {
-  const sandbox = state.sandboxName;
+function resolveSandboxBannerTitle(
+  state: SandboxDispatchState,
+  sandbox: string | null,
+  resolve: MessageResolver,
+): string {
   switch (state.phase) {
     case "ensuring":
       if (state.mode === "new") {
@@ -66,11 +70,16 @@ export function sandboxSetupBannerItem(
     readonly onEditQueuedPrompt?: (() => void) | undefined;
     readonly onOpenSignIn?: (() => void) | undefined;
   },
+  sandboxNameScript: SandboxNameScript,
   resolve: MessageResolver = m,
 ): ComposerBannerStackItem | null {
   if (state.phase === "idle") {
     return null;
   }
+
+  const sandboxDisplayName = state.sandboxName
+    ? displaySandboxName(state.sandboxName, sandboxNameScript)
+    : null;
 
   const isError = state.phase === "error";
   const showQueuedPromptRow = !isError && state.hasQueuedPrompt;
@@ -138,8 +147,8 @@ export function sandboxSetupBannerItem(
       group: "environment",
       variant: "error",
       icon: <AlertCircleIcon />,
-      title: state.sandboxName
-        ? resolve(msg`Sandbox failed (${{ sandbox: state.sandboxName }})`)
+      title: sandboxDisplayName
+        ? resolve(msg`Sandbox failed (${{ sandbox: sandboxDisplayName }})`)
         : resolve(msg("Sandbox setup failed")),
       description: state.error ?? resolve(msg("Could not start or connect to the sandbox.")),
       ...(bodyChild ? { children: bodyChild } : {}),
@@ -155,7 +164,7 @@ export function sandboxSetupBannerItem(
     group: "environment",
     variant: "info",
     icon: <LoaderCircleIcon className="animate-spin" />,
-    title: resolveSandboxBannerTitle(state, resolve),
+    title: resolveSandboxBannerTitle(state, sandboxDisplayName, resolve),
     description: stageDescription,
     ...(bodyChild ? { children: bodyChild } : {}),
     actions: (

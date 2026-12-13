@@ -155,6 +155,7 @@ describe("decodePreferences", () => {
         selectedEnvironmentIds: [EnvironmentId.make("env-1")],
         breakdown: "time",
       },
+      sandboxNameScript: "latin",
     } as const;
     expect(decodePreferences(encodePreferences(preferences))).toEqual(preferences);
   });

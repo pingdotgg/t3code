@@ -29,6 +29,8 @@ import {
   useSandboxSleepStates,
 } from "../state/sandbox";
 import { formatSandboxDisplayLabel } from "../state/sandbox.logic";
+import { useClientSettings } from "../hooks/useSettings";
+import { displaySandboxName } from "@t3tools/shared/sandbox/sandboxNames";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { useProject } from "../state/entities";
 import {
@@ -1326,11 +1328,13 @@ export function ThreadRowTrailingStatus({ thread }: { thread: SidebarThreadSumma
     ? (sandboxSleepStates.byEnvironmentId.get(thread.environmentId) ?? null)
     : null;
   const isRemoteThread = thread.environmentId !== primaryEnvironmentId;
-  const remoteEnvLabel = environment?.label ?? null;
-  const sandboxName = isSandboxThread
+  const remoteEnvLabel = environment?.displayLabel ?? null;
+  const sandboxNameScript = useClientSettings((settings) => settings.sandboxNameScript);
+  const rawSandboxName = isSandboxThread
     ? (sandboxSleepStates.sandboxNameByEnvironmentId.get(thread.environmentId) ??
-      formatSandboxDisplayLabel(remoteEnvLabel))
+      formatSandboxDisplayLabel(environment?.label))
     : null;
+  const sandboxName = rawSandboxName ? displaySandboxName(rawSandboxName, sandboxNameScript) : null;
   const threadEnvironmentLabel = isSandboxThread
     ? sandboxSleepState === "asleep"
       ? sandboxName

@@ -13,6 +13,7 @@ import {
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { Discovery, relayOfflineReasonMessage } from "@t3tools/client-runtime/relay";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { catalogEntryDisplayLabel } from "@t3tools/client-runtime/state/sandbox-logic";
 import {
   type EnvironmentId,
   type EnvironmentMachineKind,
@@ -34,6 +35,7 @@ import {
 import {
   environmentCatalog,
   environmentPresentations,
+  sandboxNameScriptAtom,
   updateBearerConnection,
 } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -105,7 +107,10 @@ export async function removeEnvironment(environmentId: EnvironmentId): Promise<b
     environmentPresentations.presentationAtom(environmentId),
   );
   if (presentation === null) return false;
-  const name = presentation.entry.target.label;
+  const name = catalogEntryDisplayLabel(
+    presentation.entry,
+    appAtomRegistry.get(sandboxNameScriptAtom),
+  );
   let removeIndex = 1;
   let choice: number;
   if (hasRelayRoute(presentation.entry)) {
@@ -295,6 +300,7 @@ function useConnectionStatus(presentation: EnvironmentPresentation) {
   const environmentId = presentation.entry.target.environmentId;
   const m = useMessages();
   const state = connectionState(useAtomValue(environmentCatalog.stateAtom(environmentId)));
+  const script = useAtomValue(sandboxNameScriptAtom);
   const phase = presentation.connection.phase;
   const unsupported = phase === "unsupported";
   const enabled = presentation.entry.enabled && !unsupported;
@@ -302,7 +308,7 @@ function useConnectionStatus(presentation: EnvironmentPresentation) {
     state,
     unsupported,
     enabled,
-    diagnosis: connectionDiagnosis(presentation, state, m),
+    diagnosis: connectionDiagnosis(presentation, state, script, m),
     canRetry: hasSavedBearerRoute(presentation.entry),
     dotPhase: enabled || unsupported ? phase : ("available" as const),
   };
@@ -325,7 +331,7 @@ export function ConnectionEnvironmentRow(props: {
   const { presentation } = props;
   const entry = presentation.entry;
   const environmentId = entry.target.environmentId;
-  const label = entry.target.label;
+  const label = catalogEntryDisplayLabel(entry, useAtomValue(sandboxNameScriptAtom));
   const displayUrl = connectionCatalogDisplayUrl(entry) ?? "";
   const relay = hasRelayRoute(entry);
   const [urlInput, setUrlInput] = useState(displayUrl);
@@ -610,6 +616,7 @@ function ConnectedCloudRow(props: {
   readonly presentation: EnvironmentPresentation;
   readonly onOpen?: (environmentId: EnvironmentId) => void;
 }) {
+  const script = useAtomValue(sandboxNameScriptAtom);
   const m = useMessages();
   const { presentation } = props;
   const environmentId = presentation.entry.target.environmentId;
@@ -631,7 +638,7 @@ function ConnectedCloudRow(props: {
   const open = props.onOpen;
   return (
     <CloudRowShell
-      label={presentation.entry.target.label}
+      label={catalogEntryDisplayLabel(presentation.entry, script)}
       machine={resolveEnvironmentMachineKind(presentation.serverConfig)}
       phase={live ? connection.phase : "available"}
       statusText={statusText}

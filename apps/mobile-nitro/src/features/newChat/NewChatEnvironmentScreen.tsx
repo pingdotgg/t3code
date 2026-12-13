@@ -7,7 +7,11 @@ import { useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
-import { environmentCatalog, environmentPresentations } from "../../state/environments.ts";
+import {
+  environmentCatalog,
+  environmentPresentations,
+  sandboxNameScriptAtom,
+} from "../../state/environments.ts";
 import { type NewChatDraft, newChatDraftAtom, updateNewChat } from "../../state/newChat.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
@@ -44,7 +48,8 @@ function EnvironmentRow(props: {
   const [expanded, setExpanded] = useState(false);
   const presentation = useAtomValue(environmentPresentations.presentationAtom(props.environmentId));
   const state = connectionState(useAtomValue(environmentCatalog.stateAtom(props.environmentId)));
-  const diagnosis = connectionDiagnosis(presentation, state, m);
+  const script = useAtomValue(sandboxNameScriptAtom);
+  const diagnosis = connectionDiagnosis(presentation, state, script, m);
   const connection = presentation?.connection;
   const status =
     diagnosis?.headline ??

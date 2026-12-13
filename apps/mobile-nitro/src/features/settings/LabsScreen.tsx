@@ -12,7 +12,10 @@ import {
 import { msg } from "gt-i18n";
 
 import { useMessages } from "../../i18n/messages.ts";
-import { environmentPresentations } from "../../state/environments.ts";
+import {
+  environmentDisplayLabelsAtom,
+  environmentPresentations,
+} from "../../state/environments.ts";
 import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
@@ -56,6 +59,7 @@ const updateSettings = (environmentId: EnvironmentId, patch: ServerSettingsPatch
 
 function useConnectedEnvironments(): ReadonlyArray<LabsEnvironment> {
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
+  const displayLabels = useAtomValue(environmentDisplayLabelsAtom);
   const environments: LabsEnvironment[] = [];
   for (const [environmentId, presentation] of presentations) {
     if (presentation.connection.phase !== "connected" || presentation.serverConfig === null) {
@@ -63,7 +67,7 @@ function useConnectedEnvironments(): ReadonlyArray<LabsEnvironment> {
     }
     environments.push({
       environmentId,
-      label: presentation.entry.target.label,
+      label: displayLabels.get(environmentId) ?? presentation.entry.target.label,
       config: presentation.serverConfig,
     });
   }

@@ -59,6 +59,7 @@ import {
   tryReuseConnectedSandboxWorkspace,
   waitForSandboxProvidersSettled,
   wakeExistingSandboxEnvironment,
+  shownSandboxName,
 } from "../../state/sandbox";
 import { readEnvironmentScope } from "../../state/session";
 import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
@@ -533,7 +534,9 @@ async function dispatchPreparedPromptToSandbox(input: {
     updateSandboxDispatchState(ownerKey, (previous) => ({
       ...previous,
       phase: "connecting",
-      stageLabel: m(msg`Checking providers in ${{ sandbox: prepared.sandboxName }}…`),
+      stageLabel: m(
+        msg`Checking providers in ${{ sandbox: shownSandboxName(prepared.sandboxName) }}…`,
+      ),
       sandboxName: prepared.sandboxName,
       error: null,
     }));
@@ -564,7 +567,7 @@ async function dispatchPreparedPromptToSandbox(input: {
       ...previous,
       phase: "waiting_auth",
       stageLabel: m(
-        msg`Waiting for ${{ provider: providerLabel }} sign-in in ${{ sandbox: prepared.sandboxName }}…`,
+        msg`Waiting for ${{ provider: providerLabel }} sign-in in ${{ sandbox: shownSandboxName(prepared.sandboxName) }}…`,
       ),
       sandboxName: prepared.sandboxName,
       hasQueuedPrompt: true,
@@ -606,7 +609,7 @@ async function dispatchPreparedPromptToSandbox(input: {
   updateSandboxDispatchState(ownerKey, (previous) => ({
     ...previous,
     phase: "dispatching",
-    stageLabel: m(msg`Starting thread in ${{ sandbox: prepared.sandboxName }}…`),
+    stageLabel: m(msg`Starting thread in ${{ sandbox: shownSandboxName(prepared.sandboxName) }}…`),
     sandboxName: prepared.sandboxName,
     hasQueuedPrompt: true,
     error: null,
@@ -690,7 +693,9 @@ async function dispatchPreparedPromptToSandbox(input: {
     updateSandboxDispatchState(ownerKey, (previous) => ({
       ...previous,
       phase: "dispatching",
-      stageLabel: m(msg`Preparing worktree in ${{ sandbox: prepared.sandboxName }}…`),
+      stageLabel: m(
+        msg`Preparing worktree in ${{ sandbox: shownSandboxName(prepared.sandboxName) }}…`,
+      ),
       sandboxName: prepared.sandboxName,
       hasQueuedPrompt: true,
       error: null,
@@ -796,7 +801,7 @@ async function dispatchPreparedPromptToSandbox(input: {
     if (resolvedModel.fallbackNotice) {
       toastManager.add({
         type: "info",
-        title: m(msg`Started in ${{ sandbox: prepared.sandboxName }}`),
+        title: m(msg`Started in ${{ sandbox: shownSandboxName(prepared.sandboxName) }}`),
         description: resolvedModel.fallbackNotice,
       });
     }
@@ -809,7 +814,7 @@ async function dispatchPreparedPromptToSandbox(input: {
     toastManager.add(
       stackedThreadToast({
         type: "success",
-        title: m(msg`Started in ${{ sandbox: prepared.sandboxName }}`),
+        title: m(msg`Started in ${{ sandbox: shownSandboxName(prepared.sandboxName) }}`),
         ...(resolvedModel.fallbackNotice ? { description: resolvedModel.fallbackNotice } : {}),
         ...(entry.liveNavigate
           ? {
@@ -939,7 +944,7 @@ async function applyPreparedSandboxToDraft(input: {
   updateSandboxDispatchState(ownerKey, IDLE_SANDBOX_DISPATCH_STATE);
   toastManager.add({
     type: "success",
-    title: m(msg`Sandbox ${{ sandbox: prepared.sandboxName }} is ready`),
+    title: m(msg`Sandbox ${{ sandbox: shownSandboxName(prepared.sandboxName) }} is ready`),
     description: m(msg("Prompts sent from this draft will run in this sandbox.")),
   });
   return true;
@@ -1372,7 +1377,7 @@ async function dispatchWakePromptToExistingThread(input: {
       ...previous,
       phase: "waiting_auth",
       stageLabel: m(
-        msg`Waiting for ${{ provider: providerLabel }} sign-in in ${{ sandbox: sandboxName }}…`,
+        msg`Waiting for ${{ provider: providerLabel }} sign-in in ${{ sandbox: shownSandboxName(sandboxName) }}…`,
       ),
       sandboxName,
       hasQueuedPrompt: true,
@@ -1571,7 +1576,7 @@ async function executeWakeExistingSandbox(input: {
     ...IDLE_SANDBOX_DISPATCH_STATE,
     phase: "ensuring",
     mode: "wake",
-    stageLabel: m(msg`Waking sandbox ${{ sandbox: input.sandboxName }}…`),
+    stageLabel: m(msg`Waking sandbox ${{ sandbox: shownSandboxName(input.sandboxName) }}…`),
     sandboxName: input.sandboxName,
     hasQueuedPrompt: Boolean(payload),
     queuedPromptPreview: payload

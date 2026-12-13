@@ -4,13 +4,14 @@ import type {
   EnvironmentServerConfig,
 } from "@t3tools/client-runtime/connection";
 import { buildProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
+import { catalogEntryDisplayLabel } from "@t3tools/client-runtime/state/sandbox-logic";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useMemo } from "react";
 
 import { useLocale, useMessages } from "../../i18n/messages.ts";
-import { environmentPresentations } from "../../state/environments.ts";
+import { environmentPresentations, sandboxNameScriptAtom } from "../../state/environments.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentProjects } from "../../state/threads.ts";
@@ -29,13 +30,14 @@ export interface SettingsTarget {
 /** Connected environments whose server config has arrived, the ones server settings can show. */
 export const settingsTargetsAtom = Atom.make((get): ReadonlyArray<SettingsTarget> => {
   const targets: SettingsTarget[] = [];
+  const script = get(sandboxNameScriptAtom);
   for (const [environmentId, presentation] of get(environmentPresentations.presentationsAtom)) {
     if (presentation.connection.phase !== "connected" || presentation.serverConfig === null) {
       continue;
     }
     targets.push({
       environmentId,
-      label: presentation.entry.target.label,
+      label: catalogEntryDisplayLabel(presentation.entry, script),
       connection: presentation.connection,
       serverConfig: presentation.serverConfig,
     });

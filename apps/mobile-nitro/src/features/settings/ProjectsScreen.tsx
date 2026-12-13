@@ -19,7 +19,10 @@ import type { StackNavigationProp } from "nitro-ui-navigation";
 
 import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import type { AddProjectRoutes, SettingsRoutes } from "../../routes.ts";
-import { environmentPresentations } from "../../state/environments.ts";
+import {
+  environmentDisplayLabelsAtom,
+  environmentPresentations,
+} from "../../state/environments.ts";
 import { projectEnvironment, projectGroupsAtom } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentThreadShells } from "../../state/threads.ts";
@@ -124,8 +127,11 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
   const [name, setName] = useState(displayName);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const displayLabels = useAtomValue(environmentDisplayLabelsAtom);
   const labelOf = (project: EnvironmentProject) =>
-    presentations.get(project.environmentId)?.entry.target.label ?? null;
+    displayLabels.get(project.environmentId) ??
+    presentations.get(project.environmentId)?.entry.target.label ??
+    null;
   const connected = (project: EnvironmentProject) =>
     presentations.get(project.environmentId)?.connection.phase === "connected";
   const canOrganize = members.every(

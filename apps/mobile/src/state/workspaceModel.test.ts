@@ -20,6 +20,7 @@ function environment(
   return {
     environmentId: ENVIRONMENT_ID,
     label: "Julius's MacBook Pro",
+    displayLabel: "Julius's MacBook Pro",
     displayUrl: "https://environment.example.test",
     relayManaged: false,
     pinned: false,

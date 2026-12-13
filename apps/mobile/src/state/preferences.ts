@@ -1,6 +1,7 @@
 import { createRuntimeCommand } from "@t3tools/client-runtime/state/runtime";
 import * as Effect from "effect/Effect";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
+import { displaySandboxName, type SandboxNameScript } from "@t3tools/shared/sandbox/sandboxNames";
 
 import * as MobilePreferences from "../persistence/mobile-preferences";
 import * as Runtime from "../lib/runtime";
@@ -129,6 +130,18 @@ export const usageLimitsShowUsedAtom = Atom.make((get): boolean | null => {
   if (!AsyncResult.isSuccess(preferences) || preferences.waiting) return null;
   return preferences.value.usageLimitsShowUsed === true;
 });
+
+export const sandboxNameScriptAtom = Atom.make((get): SandboxNameScript => {
+  const preferences = get(mobilePreferencesAtom);
+  return AsyncResult.isSuccess(preferences)
+    ? (preferences.value.sandboxNameScript ?? "runes")
+    : "runes";
+}).pipe(Atom.withLabel("mobile:preferences:sandbox-name-script"));
+
+/** A sandbox's name as shown right now, for alerts and toasts outside React. */
+export function sandboxDisplayName(name: string): string {
+  return displaySandboxName(name, appAtomRegistry.get(sandboxNameScriptAtom));
+}
 
 export function resizeImageAttachmentsFromPreferences(
   preferences: MobilePreferences.Preferences | undefined,

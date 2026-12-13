@@ -2,6 +2,7 @@ import type { EnvironmentId, EnvironmentMachineKind } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 
 import type { SidebarProjectSnapshot } from "~/sidebarProjectGrouping";
+import { useEnvironmentDisplayLabels } from "~/state/environments";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
@@ -11,6 +12,7 @@ export function ProjectEnvironmentBadge(props: {
   readonly machineByEnvironmentId: ReadonlyMap<EnvironmentId, EnvironmentMachineKind>;
 }) {
   const gt = useGT();
+  const environmentDisplayLabels = useEnvironmentDisplayLabels();
   const remoteMembers = props.group.memberProjects
     .filter((member) => member.environmentId !== props.primaryEnvironmentId)
     .map((member) => ({
@@ -21,7 +23,7 @@ export function ProjectEnvironmentBadge(props: {
   const first = remoteMembers[0];
   if (!first) return null;
   const labels = remoteMembers
-    .map((member) => member.environmentLabel)
+    .map((member) => environmentDisplayLabels.get(member.environmentId) ?? member.environmentLabel)
     .filter((label, index, all) => all.indexOf(label) === index)
     .join(", ");
   const alsoHere = remoteMembers.length < props.group.memberProjects.length;

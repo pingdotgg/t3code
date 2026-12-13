@@ -19,6 +19,7 @@ import { scopedThreadKey } from "../../lib/scopedEntities";
 import { refreshArchivedThreadsForEnvironment } from "../archive/useArchivedThreadSnapshots";
 import { pinOrderKeyBetween } from "@t3tools/client-runtime/state/thread-sort";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { sandboxDisplayName } from "../../state/preferences";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { connectedEnvironmentIdsAtom } from "../../state/presentation";
 import { forgetDeletedSandboxEnvironment, isDeletedSandboxEnvironment } from "../../state/sandbox";
@@ -256,7 +257,7 @@ function useThreadActionExecutor(
           : null;
       if (initialWake?.status === "failed") {
         Dialog.alert(
-          m(msg`Could not wake ${{ sandbox: initialWake.sandboxName }}`),
+          m(msg`Could not wake ${{ sandbox: sandboxDisplayName(initialWake.sandboxName) }}`),
           initialWake.message,
         );
         return false;
@@ -358,7 +359,9 @@ function useThreadActionExecutor(
       if (result._tag === "Failure") {
         if (retryWakeFailure.current !== null) {
           Dialog.alert(
-            m(msg`Could not wake ${{ sandbox: retryWakeFailure.current.sandboxName }}`),
+            m(
+              msg`Could not wake ${{ sandbox: sandboxDisplayName(retryWakeFailure.current.sandboxName) }}`,
+            ),
             retryWakeFailure.current.message,
           );
         } else {

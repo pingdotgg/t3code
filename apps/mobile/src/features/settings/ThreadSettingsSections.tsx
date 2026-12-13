@@ -146,7 +146,7 @@ export function AutoSettleSettingsRows(props: {
     displayTargets.map((target) => ({
       environmentId: target.environment.environmentId,
       projectId: target.projectId,
-      label: target.environment.label,
+      label: target.environment.displayLabel,
       settings: target.settings,
     })),
   );
@@ -334,7 +334,7 @@ function AgentFeedbackSection() {
             title={
               supported.length === 1
                 ? gt`Beta: Agent feedback`
-                : gt`Beta: Agent feedback · ${{ label: environment.label }}`
+                : gt`Beta: Agent feedback · ${{ label: environment.displayLabel }}`
             }
             {...(managed
               ? { footer: gt`Managed by ${{ organization: policy?.organization }}.` }
@@ -409,7 +409,7 @@ function MachineBetaSection({
             <SettingsSwitchRow
               key={environment.environmentId}
               icon={icon}
-              label={environment.label}
+              label={environment.displayLabel}
               {...(managed
                 ? {
                     subtitle: gt`Managed by ${{ organization: policy?.organization }}.`,

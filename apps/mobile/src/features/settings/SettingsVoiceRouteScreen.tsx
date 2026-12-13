@@ -156,7 +156,7 @@ function EnvironmentChoice({
   const usable = local || cloud;
   return (
     <ListChoiceRow
-      label={environment.label}
+      label={environment.displayLabel}
       selected={selected}
       disabled={!usable}
       description={
@@ -171,8 +171,8 @@ function EnvironmentChoice({
         if (selected) return;
         if (!local) return onCloudOnly();
         Dialog.confirm({
-          title: gt`Send microphone audio to ${{ environment: environment.label }}?`,
-          message: gt`Finished recordings will be sent to ${{ destination: environment.displayUrl ?? environment.label }} for transcription. You can switch back to This device at any time.`,
+          title: gt`Send microphone audio to ${{ environment: environment.displayLabel }}?`,
+          message: gt`Finished recordings will be sent to ${{ destination: environment.displayUrl ?? environment.displayLabel }} for transcription. You can switch back to This device at any time.`,
           confirmText: gt`Use environment`,
           onConfirm: () => saveDestination(environment.environmentId),
         });
@@ -201,7 +201,7 @@ function EnvironmentMethodSections({
       <SettingsSection title={gt`Models`}>
         <LocalModelChoice
           environmentId={id}
-          label={environment.label}
+          label={environment.displayLabel}
           selected={destination?.kind === "environment"}
           // The user already agreed to send audio to this environment.
           onSelect={() => saveDestination(id)}
@@ -268,7 +268,7 @@ export function SettingsVoiceRouteScreen() {
     <EnvironmentVoiceStatus
       key={grantEnvironment.environmentId}
       environmentId={grantEnvironment.environmentId}
-      label={grantEnvironment.label}
+      label={grantEnvironment.displayLabel}
     />
   );
 

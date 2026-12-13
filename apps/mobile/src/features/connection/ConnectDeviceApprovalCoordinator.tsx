@@ -49,12 +49,12 @@ export function ConnectDeviceApprovalCoordinator() {
               {approvalRequired ? (
                 <EnvironmentApprovalWatcher
                   environmentId={environment.environmentId}
-                  environmentLabel={environment.label}
+                  environmentLabel={environment.displayLabel}
                 />
               ) : null}
               <NewConnectDeviceWatcher
                 environmentId={environment.environmentId}
-                environmentLabel={environment.label}
+                environmentLabel={environment.displayLabel}
                 announce={!approvalRequired}
               />
             </Fragment>

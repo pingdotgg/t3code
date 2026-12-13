@@ -111,7 +111,7 @@ export function ClaudeAccount({
   function remove() {
     Dialog.alert(
       gt`Remove ${{ account: name }}?`,
-      gt`It leaves the model picker on ${{ environment: environment.label }}. The config folder and its sign-in stay on the server.`,
+      gt`It leaves the model picker on ${{ environment: environment.displayLabel }}. The config folder and its sign-in stay on the server.`,
       [
         { text: gt`Cancel`, style: "cancel" },
         {
@@ -246,7 +246,7 @@ function ClaudeAccountForm({
   return (
     <View className="gap-2 px-4 py-3">
       <Text textRole="footnote" className="text-foreground-muted">
-        {gt`Point at a ${{ variable: "CLAUDE_CONFIG_DIR" }} folder on ${{ environment: environment.label }} where ${{ product: "Claude Code" }} is already signed in. Sign in there with the ${{ cli: "Claude CLI" }} first.`}
+        {gt`Point at a ${{ variable: "CLAUDE_CONFIG_DIR" }} folder on ${{ environment: environment.displayLabel }} where ${{ product: "Claude Code" }} is already signed in. Sign in there with the ${{ cli: "Claude CLI" }} first.`}
       </Text>
       {field("name", gt`Account name`, gt`Name, e.g. Work`)}
       {field(

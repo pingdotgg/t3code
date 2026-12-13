@@ -452,6 +452,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("reasoning effort thinking bars graph word label level composer")],
   },
   {
+    id: "sandbox-names",
+    title: msg("Sandbox names"),
+    to: "/settings/appearance",
+    searchTerms: [msg("sandbox runes futhark names latin letters script")],
+  },
+  {
     id: "math-rendering",
     title: msg("Render math"),
     to: "/settings/appearance",

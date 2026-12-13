@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { createOrchestrationEnvironmentAtoms } from "@t3tools/client-runtime/state/orchestration";
 import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { catalogEntryDisplayLabel } from "@t3tools/client-runtime/state/sandbox-logic";
 import {
   scopeProject,
   scopeThreadShell,
@@ -35,6 +36,7 @@ import {
   forgetDeletedSandboxEnvironment,
   isDeletedSandboxEnvironment,
   isDeletedSandboxEnvironmentAtom,
+  sandboxNameScriptAtom,
 } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { readEnvironmentScope } from "../../state/server.ts";
@@ -292,6 +294,7 @@ export function ArchiveScreen() {
   const theme = useTheme();
   const m = useMessages();
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
+  const script = useAtomValue(sandboxNameScriptAtom);
   const operateScopes = useAtomValue(environmentOperateScopesAtom);
   const [query, setQuery] = useState("");
   const [environmentId, setEnvironmentId] = useState<EnvironmentId | null>(null);
@@ -307,6 +310,7 @@ export function ArchiveScreen() {
         .map((item) => ({
           environmentId: item.entry.target.environmentId,
           label: item.entry.target.label,
+          displayLabel: catalogEntryDisplayLabel(item.entry, script),
           pinned: item.entry.pinned === true,
         })),
       Order.mapInput(Order.String, (entry: { readonly label: string }) =>
@@ -322,6 +326,9 @@ export function ArchiveScreen() {
   const environmentKey = makeArchivedThreadsEnvironmentKey(environmentIds);
   const archive = useAtomValue(archivedSnapshotsAtom(environmentKey));
   const labels = new Map(environments.map((entry) => [entry.environmentId, entry.label]));
+  const displayLabels = new Map(
+    environments.map((entry) => [entry.environmentId, entry.displayLabel]),
+  );
   const groups = archivedGroups({
     snapshots: archive.snapshots,
     labels,
@@ -353,7 +360,10 @@ export function ArchiveScreen() {
       m(msg({ context: "filter menu heading" })`Environment`),
       [
         { value: "all", label: m(msg("All environments")) },
-        ...environments.map((entry) => ({ value: entry.environmentId, label: entry.label })),
+        ...environments.map((entry) => ({
+          value: entry.environmentId,
+          label: entry.displayLabel,
+        })),
       ],
       activeEnvironmentId ?? "all",
       (value) => setEnvironmentId(value === "all" ? null : (value as EnvironmentId)),
@@ -403,7 +413,7 @@ export function ArchiveScreen() {
           )
         ) : (
           groups.map((group) => {
-            const environmentLabel = labels.get(group.project.environmentId);
+            const environmentLabel = displayLabels.get(group.project.environmentId);
             return (
               <GroupedSection
                 key={group.key}

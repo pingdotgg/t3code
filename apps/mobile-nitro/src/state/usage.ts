@@ -14,7 +14,7 @@ import { mFallback, msg } from "gt-i18n";
 import { useMemo } from "react";
 
 import { useMessages } from "../i18n/messages.ts";
-import { environmentPresentations } from "./environments.ts";
+import { environmentDisplayLabelsAtom, environmentPresentations } from "./environments.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { environmentSession, readEnvironmentScope, serverEnvironment } from "./server.ts";
 
@@ -32,8 +32,9 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
   Atom.make((get): readonly EnvironmentUsageStatus[] => {
     const input = JSON.parse(windowKey) as UsageSummaryInput;
     const statuses: EnvironmentUsageStatus[] = [];
+    const displayLabels = get(environmentDisplayLabelsAtom);
     for (const [environmentId, presentation] of get(environmentPresentations.presentationsAtom)) {
-      const label = presentation.entry.target.label;
+      const label = displayLabels.get(environmentId) ?? presentation.entry.target.label;
       const isConnected = presentation.connection.phase === "connected";
       const sessionResult = get(environmentSession.sessionStateAtom(environmentId));
       const access = resolveUsageAccess(

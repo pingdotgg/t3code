@@ -39,6 +39,7 @@ import { SettingsScreenContent } from "../settings/components/SettingsScreen";
 export interface ArchivedThreadsHeaderEnvironment {
   readonly environmentId: EnvironmentId;
   readonly label: string;
+  readonly displayLabel: string;
 }
 
 function ArchivedThreadsHeader(props: {
@@ -86,7 +87,7 @@ function ArchivedThreadsHeader(props: {
                 },
                 ...props.environments.map((environment) => ({
                   id: `environment:${environment.environmentId}`,
-                  title: environment.label,
+                  title: environment.displayLabel,
                   selected: props.selectedEnvironmentId === environment.environmentId,
                   onPress: () => props.onEnvironmentChange(environment.environmentId),
                 })),
@@ -316,7 +317,10 @@ export function ArchivedThreadsScreen(props: {
   const environmentLabelsById = useMemo(
     () =>
       new Map(
-        props.environments.map((environment) => [environment.environmentId, environment.label]),
+        props.environments.map((environment) => [
+          environment.environmentId,
+          environment.displayLabel,
+        ]),
       ),
     [props.environments],
   );

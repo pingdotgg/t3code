@@ -9,7 +9,10 @@ import {
   presentConnectionDiagnosis,
   type EnvironmentPresentation,
 } from "@t3tools/client-runtime/connection";
-import { isSandboxCatalogEntry } from "@t3tools/client-runtime/state/sandbox-logic";
+import {
+  catalogEntryDisplayLabel,
+  isSandboxCatalogEntry,
+} from "@t3tools/client-runtime/state/sandbox-logic";
 import type { EnvironmentId } from "@t3tools/contracts";
 import Constants from "expo-constants";
 import { AsyncResult } from "effect/reactivity";
@@ -21,7 +24,7 @@ import { Button } from "../../components/ui/Button";
 import { environmentCatalog } from "../../connection/catalog";
 import { cn } from "../../lib/cn";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
-import { mobilePreferencesAtom } from "../../state/preferences";
+import { mobilePreferencesAtom, sandboxNameScriptAtom } from "../../state/preferences";
 
 const HOP_MARK = { ok: "✓", failed: "✕", unchecked: "–" } as const;
 
@@ -36,6 +39,7 @@ export function useConnectionDiagnosis(
     () => AVAILABLE_CONNECTION_STATE,
   );
   const preferences = useAtomValue(mobilePreferencesAtom);
+  const sandboxNameScript = useAtomValue(sandboxNameScriptAtom);
   if (presentation === null || !presentation.entry.enabled) return { diagnosis: null, state };
   const phase = presentation.connection.phase;
   if (phase === "connected" || phase === "unsupported") return { diagnosis: null, state };
@@ -48,7 +52,7 @@ export function useConnectionDiagnosis(
     );
   const diagnosis = presentConnectionDiagnosis(
     {
-      hostLabel: presentation.entry.target.label,
+      hostLabel: catalogEntryDisplayLabel(presentation.entry, sandboxNameScript),
       state,
       via: relayOnly ? "relay" : "direct",
       clientVersion: Constants.expoConfig?.version,

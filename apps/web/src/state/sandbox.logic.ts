@@ -46,6 +46,7 @@ import {
   type SandboxSleepState,
   type SandboxUsageSummary,
 } from "@t3tools/client-runtime/state/sandbox-logic";
+import { displaySandboxName, type SandboxNameScript } from "@t3tools/shared/sandbox/sandboxNames";
 import { msg } from "gt-react";
 
 import type { DraftSandboxTarget } from "../composerDraftStore";
@@ -85,6 +86,19 @@ export const LAST_USED_NON_SANDBOX_ENVIRONMENT_STORAGE_KEY =
   "t3code:last-used-non-sandbox-environment:v1";
 
 const EMPTY_SANDBOX_ENVIRONMENT_IDS: ReadonlySet<EnvironmentId> = new Set();
+
+export function displaySandboxLabel(label: string, script: SandboxNameScript): string {
+  if (script === "latin") return label;
+  return displaySandboxName(formatSandboxDisplayLabel(label) ?? label, script);
+}
+
+export function displaySandboxEnvironmentName(
+  label: string | null | undefined,
+  script: SandboxNameScript,
+): string | null {
+  const name = formatSandboxDisplayLabel(label);
+  return name === null ? null : displaySandboxName(name, script);
+}
 
 function safeRepositoryGroupingKey(
   repositoryIdentity: EnvironmentProject["repositoryIdentity"],

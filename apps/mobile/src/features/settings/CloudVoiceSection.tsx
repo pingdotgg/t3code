@@ -96,7 +96,7 @@ export function CloudVoiceStatus({ environment, active }: Props & { active: Clou
       label={`${CLOUD_SPEECH_LABELS[active.provider]}${active.provider === "openrouter" ? ` · ${active.model}` : ""}`}
       description={
         usable
-          ? gt`Audio is sent through ${{ environment: environment.label }} using its API key.`
+          ? gt`Audio is sent through ${{ environment: environment.displayLabel }} using its API key.`
           : gt`Not connected`
       }
     />
@@ -255,7 +255,7 @@ export function CloudVoiceSheet({ environment, active, onClose }: Props & { onCl
       return (
         <>
           <ListSection
-            footer={gt`Audio is sent through ${{ environment: environment.label }} using its API key.`}
+            footer={gt`Audio is sent through ${{ environment: environment.displayLabel }} using its API key.`}
           >
             {CloudSpeechProvider.literals.map((provider, index) => {
               const label = CLOUD_SPEECH_LABELS[provider];
@@ -291,7 +291,7 @@ export function CloudVoiceSheet({ environment, active, onClose }: Props & { onCl
                     }
                     Dialog.confirm({
                       title: gt`Use ${{ provider: label }} for dictation?`,
-                      message: gt`${{ disclosure: cloudSpeechDisclosure(provider, environment.label, messages) }} Select This device to stop sharing.`,
+                      message: gt`${{ disclosure: cloudSpeechDisclosure(provider, environment.displayLabel, messages) }} Select This device to stop sharing.`,
                       confirmText: gt`Use ${{ provider: label }}`,
                       onConfirm: () =>
                         enable(
@@ -335,7 +335,7 @@ export function CloudVoiceSheet({ environment, active, onClose }: Props & { onCl
     const label = CLOUD_SPEECH_LABELS[provider];
     const company = CLOUD_SPEECH_PROVIDER_NAMES[provider];
     const routed = provider === "openrouter";
-    const disclosure = cloudSpeechDisclosure(provider, environment.label, messages);
+    const disclosure = cloudSpeechDisclosure(provider, environment.displayLabel, messages);
     const key = saved[provider];
     const isActive = active?.provider === provider;
     const original = environment.serverConfig?.settings.cloudSpeechCredentials?.[provider];
@@ -369,7 +369,7 @@ export function CloudVoiceSheet({ environment, active, onClose }: Props & { onCl
             : undefined
           : editing.enable
             ? undefined
-            : gt`Updates the ${{ company }} key on ${{ environment: environment.label }}. Your dictation destination stays the same.`;
+            : gt`Updates the ${{ company }} key on ${{ environment: environment.displayLabel }}. Your dictation destination stays the same.`;
     return (
       <>
         <Text className="px-2 text-sm text-foreground-muted">{disclosure}</Text>
@@ -474,7 +474,7 @@ export function CloudVoiceSheet({ environment, active, onClose }: Props & { onCl
                   disabled={saving}
                   onPress={() =>
                     Dialog.confirm({
-                      title: gt`Remove the ${{ provider: label }} key from ${{ environment: environment.label }}?`,
+                      title: gt`Remove the ${{ provider: label }} key from ${{ environment: environment.displayLabel }}?`,
                       message: gt`Everyone using it for dictation will lose access.`,
                       confirmText: gt`Remove key`,
                       destructive: true,

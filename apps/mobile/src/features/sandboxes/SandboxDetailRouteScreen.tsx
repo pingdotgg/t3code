@@ -1,8 +1,10 @@
+import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import {
   formatSandboxUrlDisplayHost,
   normalizeSandboxPublishedUrls,
 } from "@t3tools/shared/sandbox/controlPlane";
+import { displaySandboxName } from "@t3tools/shared/sandbox/sandboxNames";
 import { T, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -15,6 +17,7 @@ import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScroll
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { relativeTime } from "../../lib/time";
 import { useThreadShells } from "../../state/entities";
+import { sandboxNameScriptAtom } from "../../state/preferences";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { workspaceHasColumns } from "../layout/workspace/workspace-selection-store";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
@@ -42,6 +45,7 @@ export function SandboxDetailRouteScreen({ route }: StaticScreenProps<{ readonly
   const threadShells = useThreadShells();
   const [now] = useState(Date.now);
   const name = route.params.name;
+  const sandboxNameScript = useAtomValue(sandboxNameScriptAtom);
   const sandbox = status.data?.sandboxes.find((candidate) => candidate.name === name) ?? null;
   const connection = connectionOf({
     name,
@@ -59,7 +63,7 @@ export function SandboxDetailRouteScreen({ route }: StaticScreenProps<{ readonly
   const urls = normalizeSandboxPublishedUrls(sandbox?.urls);
 
   return (
-    <SettingsScreen title={name}>
+    <SettingsScreen title={displaySandboxName(name, sandboxNameScript)}>
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}

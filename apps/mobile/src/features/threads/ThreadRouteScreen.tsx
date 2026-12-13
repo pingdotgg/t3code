@@ -73,7 +73,12 @@ import { connectionTone } from "../connection/connectionTone";
 import { runtimeConnectionErrorText } from "../connection/environmentStatusText";
 import { useRetryEnvironment } from "../connection/useRetryEnvironment";
 import { useEnvironmentPresentation } from "../../state/presentation";
-import { useRemoteEnvironmentRuntime } from "../../state/use-remote-environment-registry";
+import {
+  useEnvironmentDisplayLabel,
+  useRemoteEnvironmentRuntime,
+} from "../../state/use-remote-environment-registry";
+import { sandboxNameScriptAtom } from "../../state/preferences";
+import { catalogEntryDisplayLabel } from "@t3tools/client-runtime/state/sandbox-logic";
 import { useKnownTerminalSessions } from "../../state/use-terminal-session";
 import { uuidv4 } from "../../lib/uuid";
 import {
@@ -482,6 +487,7 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
   const threadIdRaw = firstRouteParam(params.threadId);
   const environmentId = environmentIdRaw ? EnvironmentId.make(environmentIdRaw) : null;
   const { presentation: routeEnvironmentPresentation } = useEnvironmentPresentation(environmentId);
+  const sandboxNameScript = useAtomValue(sandboxNameScriptAtom);
   const routeEnvironmentRuntime = useRemoteEnvironmentRuntime(environmentId);
   const routeEnvironmentShellState = useEnvironmentShellReadiness(environmentId);
   const onReconnectEnvironment = useRetryEnvironment();
@@ -633,7 +639,11 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
   if (connectionWait === "unreachable" || (connectionWait === "connecting" && waitedBefore)) {
     return withInspectorHeader(
       <ThreadConnectionWaitScreen
-        environment={routeEnvironmentPresentation?.entry.target.label ?? environmentId}
+        environment={
+          routeEnvironmentPresentation
+            ? catalogEntryDisplayLabel(routeEnvironmentPresentation.entry, sandboxNameScript)
+            : environmentId
+        }
         connecting={connectionWait === "connecting"}
         onRetry={() => onReconnectEnvironment(environmentId)}
         onOpenConnections={() => {
@@ -665,7 +675,11 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
         environmentEnabled: routeEnvironmentPresentation?.entry.enabled !== false,
         connectionState: routeConnectionState,
       })}
-      environment={routeEnvironmentPresentation?.entry.target.label ?? environmentId}
+      environment={
+        routeEnvironmentPresentation
+          ? catalogEntryDisplayLabel(routeEnvironmentPresentation.entry, sandboxNameScript)
+          : environmentId
+      }
       onReconnect={() => onReconnectEnvironment(environmentId)}
       onOpenConnections={() => {
         void navigation.navigate("Connections");
@@ -720,6 +734,10 @@ function ThreadRouteContent(
     selectedThreadProject,
     selectedEnvironmentConnection,
   } = useThreadSelection();
+  const selectedEnvironmentLabel = useEnvironmentDisplayLabel(
+    selectedEnvironmentConnection?.environmentId ?? null,
+    selectedEnvironmentConnection?.environmentLabel ?? null,
+  );
   useRememberThreadProject(selectedThreadProject);
   const canOperateThread = useEnvironmentScope(
     selectedThread?.environmentId ?? null,
@@ -1517,7 +1535,7 @@ function ThreadRouteContent(
               project={selectedThreadProject}
               statusLabel={threadStatusLabel}
               statusAccent={syncingMessages}
-              environmentLabel={selectedEnvironmentConnection?.environmentLabel ?? null}
+              environmentLabel={selectedEnvironmentLabel}
               originLabel={headerOriginLabel}
               gitControls={threadGitControlProps}
               hasThreadCwd={selectedThreadCwd !== null}
@@ -1540,7 +1558,7 @@ function ThreadRouteContent(
           m,
         )}
         connectionError={routeConnectionError}
-        environmentLabel={selectedEnvironmentConnection?.environmentLabel ?? null}
+        environmentLabel={selectedEnvironmentLabel}
         feedbackSubmissions={composer.feedbackSubmissions}
         onDismissFeedback={composer.dismissFeedback}
         selectedThreadFeed={composer.selectedThreadFeed}

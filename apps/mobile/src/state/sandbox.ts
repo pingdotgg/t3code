@@ -67,7 +67,7 @@ import { m } from "../i18n/messages";
 import { uuidv4 } from "../lib/uuid";
 import { appAtomRegistry } from "./atom-registry";
 import { waitForProject } from "./entities";
-import { mobilePreferencesAtom, saveMobilePreferences } from "./preferences";
+import { mobilePreferencesAtom, sandboxDisplayName, saveMobilePreferences } from "./preferences";
 import { tryOpenExternalUrl } from "../lib/openExternalUrl";
 import { createSandboxOperations, sandboxOperationAtom } from "./sandbox-operation";
 import { controlPlaneSignIns } from "./sandboxControlPlaneSignIn";
@@ -945,7 +945,11 @@ async function runWakeExistingSandboxEnvironment(input: {
     waitForAtom(readyAtom, SANDBOX_ENV_READY_TIMEOUT_MS),
   ]);
   if (!readyOk) {
-    throw new Error(m(msg`Timed out waiting for ${{ sandbox: sandboxName }} to finish syncing.`));
+    throw new Error(
+      m(
+        msg`Timed out waiting for ${{ sandbox: sandboxDisplayName(sandboxName) }} to finish syncing.`,
+      ),
+    );
   }
 
   if (didRelayWake) {
@@ -1013,7 +1017,7 @@ async function connectAndPrepareSandboxEnvironment(input: {
 }): Promise<PreparedSandboxWorkspace> {
   const { connection, sandboxName, signal } = input;
   throwIfAborted(signal);
-  input.onStage?.(m(msg`Connecting to ${{ sandbox: sandboxName }}…`));
+  input.onStage?.(m(msg`Connecting to ${{ sandbox: sandboxDisplayName(sandboxName) }}…`));
 
   const entries = appAtomRegistry.get(environmentCatalog.catalogValueAtom).entries;
   let environmentId = findCatalogEnvironmentForSandboxConnection({
@@ -1081,7 +1085,11 @@ async function connectAndPrepareSandboxEnvironment(input: {
     raceWithAbort(waitForAtom(readyAtom, SANDBOX_ENV_READY_TIMEOUT_MS), signal),
   ]);
   if (!readyOk) {
-    throw new Error(m(msg`Timed out waiting for ${{ sandbox: sandboxName }} to finish syncing.`));
+    throw new Error(
+      m(
+        msg`Timed out waiting for ${{ sandbox: sandboxDisplayName(sandboxName) }} to finish syncing.`,
+      ),
+    );
   }
   if (didRelayConnect) {
     void runAtomCommand(appAtomRegistry, relayEnvironmentDiscovery.refresh, undefined, {
@@ -1091,7 +1099,9 @@ async function connectAndPrepareSandboxEnvironment(input: {
     }).catch(() => undefined);
   }
 
-  input.onStage?.(m(msg`Opening the workspace in ${{ sandbox: sandboxName }}…`));
+  input.onStage?.(
+    m(msg`Opening the workspace in ${{ sandbox: sandboxDisplayName(sandboxName) }}…`),
+  );
   const workdir = normalizeWorkspaceRoot(connection.sandboxWorkdir);
   const findProject = () =>
     appAtomRegistry
@@ -1216,7 +1226,9 @@ export async function openSandbox(input: {
   const operation = sandboxOperations.begin({
     kind: creating ? "create" : "open",
     sandboxName: name,
-    message: creating ? m(msg("Creating sandbox…")) : m(msg`Waking ${{ sandbox: name ?? "" }}…`),
+    message: creating
+      ? m(msg("Creating sandbox…"))
+      : m(msg`Waking ${{ sandbox: name === null ? "" : sandboxDisplayName(name) }}…`),
   });
   if (operation === null) return null;
   try {
@@ -1276,13 +1288,13 @@ export async function connectAllSandboxes(input: {
           sandboxName: sandbox.name,
           signal: operation.signal,
         });
-        operation.log(m(msg`[${{ sandbox: sandbox.name }}] Connected`));
+        operation.log(m(msg`[${{ sandbox: sandboxDisplayName(sandbox.name) }}] Connected`));
       } catch (error) {
         if (isSandboxCancelled(error)) return;
         failed += 1;
         operation.log(
           m(
-            msg`[${{ sandbox: sandbox.name }}] Failed: ${{ message: failureText(error, m(msg("unknown error"))) }}`,
+            msg`[${{ sandbox: sandboxDisplayName(sandbox.name) }}] Failed: ${{ message: failureText(error, m(msg("unknown error"))) }}`,
           ),
         );
       }

@@ -48,6 +48,7 @@ import {
   useSetEnvironmentPinned,
 } from "../hooks/useEnvironmentPin";
 import { useClientSettings } from "../hooks/useSettings";
+import { displaySandboxName } from "@t3tools/shared/sandbox/sandboxNames";
 import { useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
 import { shortcutLabelForCommand } from "../keybindings";
 import { primaryServerKeybindingsAtom } from "../state/server";
@@ -258,6 +259,7 @@ const RunContextSelector = memo(function RunContextSelector({
   activeThreadMoveMenu,
 }: RunContextSelectorProps) {
   const gt = useGT();
+  const sandboxNameScript = useClientSettings((settings) => settings.sandboxNameScript);
   const m = useMessages();
   const [menuOpen, setMenuOpen] = useState(false);
   const setEnvironmentPinned = useSetEnvironmentPinned();
@@ -332,7 +334,10 @@ const RunContextSelector = memo(function RunContextSelector({
             : null;
   const activeEnvironmentLabel =
     isSandbox && activeEnvironment?.label
-      ? (formatSandboxDisplayLabel(activeEnvironment.label) ?? activeEnvironment.label)
+      ? displaySandboxName(
+          formatSandboxDisplayLabel(activeEnvironment.label) ?? activeEnvironment.label,
+          sandboxNameScript,
+        )
       : activeEnvironment?.label;
   const environmentTooltipBase = autoEnvironmentLabel ?? activeEnvironmentLabel ?? gt`Run on`;
   const environmentIcon = (

@@ -8,6 +8,7 @@ import { m } from "../../i18n/messages";
 import { whenProtectedDataAvailable } from "../../lib/protectedData";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { projectEnvironmentPresentation } from "../../state/environments";
+import { sandboxNameScriptAtom } from "../../state/preferences";
 import { environmentPresentations } from "../../state/presentation";
 import { environmentSession } from "../../state/session";
 
@@ -20,7 +21,7 @@ const legacyPermissionEnvironmentsAtom = Atom.make((get) =>
       return session._tag === "Success" &&
         !session.waiting &&
         sessionHasLegacyPermissions(session.value)
-        ? [projectEnvironmentPresentation(environmentId, presentation)]
+        ? [projectEnvironmentPresentation(environmentId, presentation, get(sandboxNameScriptAtom))]
         : [];
     },
   ),
@@ -67,7 +68,7 @@ export function installPermissionUpdateNotice(): () => void {
       presentNext();
     };
     Dialog.alert(
-      m(msg`Permissions have changed for ${{ environment: environment.label }}`),
+      m(msg`Permissions have changed for ${{ environment: environment.displayLabel }}`),
       m(
         msg(
           "This connection still uses the old permissions, so some actions may no longer be available. Pair again using a new link with the permissions you need.",

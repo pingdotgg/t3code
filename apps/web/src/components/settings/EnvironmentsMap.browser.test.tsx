@@ -26,6 +26,7 @@ vi.mock(import("../../state/environments"), async (original) => ({
       {
         environmentId: EnvironmentId.make("desk"),
         label: "Desk",
+        displayLabel: "Desk",
         displayUrl: "http://localhost:12345",
         relayManaged: false,
         pinned: false,

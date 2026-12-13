@@ -16,6 +16,7 @@ import {
   formatSandboxUrlDisplayHost,
   normalizeSandboxPublishedUrls,
 } from "@t3tools/shared/sandbox/controlPlane";
+import { displaySandboxName } from "@t3tools/shared/sandbox/sandboxNames";
 import { useNavigate } from "@tanstack/react-router";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
@@ -52,7 +53,7 @@ import { isElectron } from "~/env";
 import { namedClipboardTarget, useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { m } from "~/i18n/messages";
-import { updateClientSettings, useClientSettings } from "~/hooks/useSettings";
+import { getClientSettings, updateClientSettings, useClientSettings } from "~/hooks/useSettings";
 import { cn } from "~/lib/utils";
 import { readLocalApi } from "~/localApi";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
@@ -178,6 +179,8 @@ function SandboxCard({
   readonly onOpenExisting: (sandbox: SandboxEntry) => void;
 }) {
   const gt = useGT();
+  const sandboxNameScript = useClientSettings((settings) => settings.sandboxNameScript);
+  const displayName = displaySandboxName(sandbox.name, sandboxNameScript);
   const sshCommand = sandbox.sshHost ? `ssh ${sandbox.sshHost}` : null;
   const urls = normalizeSandboxPublishedUrls(sandbox.urls);
   const visibleChats = isExpandedChats
@@ -205,7 +208,7 @@ function SandboxCard({
                 sandbox.status === "awake" ? "bg-success" : "bg-warning",
               )}
             />
-            <span className="truncate font-medium text-foreground text-sm">{sandbox.name}</span>
+            <span className="truncate font-medium text-foreground text-sm">{displayName}</span>
           </div>
           <div className="flex shrink-0 items-center gap-1">
             {isRecentlyCreated ? (
@@ -414,7 +417,7 @@ function SandboxCard({
               size="icon-xs"
               variant="ghost-muted"
               disabled={isMutating || isBusyOpening}
-              aria-label={gt`Sleep ${{ sandbox: sandbox.name }}`}
+              aria-label={gt`Sleep ${{ sandbox: displayName }}`}
               title={gt`Sleep sandbox`}
               onClick={() => onSleep(sandbox)}
             >
@@ -425,7 +428,7 @@ function SandboxCard({
             size="icon-xs"
             variant="ghost-destructive"
             disabled={isMutating || isBusyOpening}
-            aria-label={gt`Remove ${{ sandbox: sandbox.name }}`}
+            aria-label={gt`Remove ${{ sandbox: displayName }}`}
             title={gt`Remove sandbox`}
             onClick={() => onRemove(sandbox)}
           >
@@ -535,6 +538,7 @@ function SandboxCardGrid({
 async function executeOpenSandboxFlow(input: {
   readonly hostEnvironmentId: EnvironmentId;
   readonly targetLabel: string;
+  readonly displayLabel: string;
   readonly mode: "new" | "existing";
   readonly name?: string;
   readonly profile?: string;
@@ -553,7 +557,7 @@ async function executeOpenSandboxFlow(input: {
   const controller = new AbortController();
   abortControllerRef.current = controller;
   setOperation({
-    targetLabel: input.targetLabel,
+    targetLabel: input.displayLabel,
     stageLabel: input.mode === "new" ? input.creatingLabel : input.startingLabel,
     logs: [],
     error: null,
@@ -575,7 +579,9 @@ async function executeOpenSandboxFlow(input: {
       onEvent: (event) => {
         if (controller.signal.aborted) return;
         setOperation((previous) => ({
-          targetLabel: event.sandboxName ?? previous?.targetLabel ?? input.targetLabel,
+          targetLabel: event.sandboxName
+            ? displaySandboxName(event.sandboxName, getClientSettings().sandboxNameScript)
+            : (previous?.targetLabel ?? input.displayLabel),
           stageLabel: event.message,
           logs: appendLogLine(previous?.logs ?? [], event.logLine),
           error: event.stage === "error" ? (event.error ?? event.message) : null,
@@ -621,7 +627,7 @@ async function executeOpenSandboxFlow(input: {
     const message =
       error instanceof Error ? error.message : m(msg("Could not open sandbox in S3 Code."));
     setOperation((previous) => ({
-      targetLabel: previous?.targetLabel ?? input.targetLabel,
+      targetLabel: previous?.targetLabel ?? input.displayLabel,
       stageLabel: input.failedLabel,
       logs: previous?.logs ?? [],
       error: message,
@@ -664,6 +670,7 @@ async function executeConnectAllSandboxesFlow(input: {
   let completed = 0;
   let connectedCount = 0;
   const failures: Array<{ readonly name: string; readonly message: string }> = [];
+  const sandboxNameScript = getClientSettings().sandboxNameScript;
 
   const appendProgress = (line: string) => {
     setOperation((previous) => ({
@@ -681,6 +688,7 @@ async function executeConnectAllSandboxesFlow(input: {
       nextIndex += 1;
       if (index >= sandboxes.length) return;
       const sandbox = sandboxes[index]!;
+      const displayName = displaySandboxName(sandbox.name, sandboxNameScript);
       let lastStageMessage = "";
       try {
         const ensureEvent = await streamSandboxEnsure({
@@ -695,7 +703,7 @@ async function executeConnectAllSandboxesFlow(input: {
             if (controller.signal.aborted) return;
             if (event.message && event.message !== lastStageMessage) {
               lastStageMessage = event.message;
-              appendProgress(`[${sandbox.name}] ${event.message}`);
+              appendProgress(`[${displayName}] ${event.message}`);
             }
           },
         });
@@ -708,21 +716,21 @@ async function executeConnectAllSandboxesFlow(input: {
             if (controller.signal.aborted) return;
             if (message && message !== lastStageMessage) {
               lastStageMessage = message;
-              appendProgress(`[${sandbox.name}] ${message}`);
+              appendProgress(`[${displayName}] ${message}`);
             }
           },
         });
         connectedCount += 1;
         completed += 1;
-        appendProgress(m(msg`[${{ sandbox: sandbox.name }}] Connected`));
+        appendProgress(m(msg`[${{ sandbox: displayName }}] Connected`));
       } catch (error) {
         if (isSandboxCancelledError(error) || controller.signal.aborted) {
           return;
         }
         const message = error instanceof Error ? error.message : input.fallbackErrorLabel;
-        failures.push({ name: sandbox.name, message });
+        failures.push({ name: displayName, message });
         completed += 1;
-        appendProgress(m(msg`[${{ sandbox: sandbox.name }}] Failed: ${{ message }}`));
+        appendProgress(m(msg`[${{ sandbox: displayName }}] Failed: ${{ message }}`));
       }
     }
   };
@@ -796,6 +804,7 @@ export function SandboxesPage({
         })
       : NO_SANDBOX_STATUS_ATOM,
   );
+  const sandboxNameScript = useClientSettings((settings) => settings.sandboxNameScript);
   const controlPlaneUrl = useClientSettings((settings) =>
     settings.sandboxControlPlaneUrl.trim().replace(/\/+$/, ""),
   );
@@ -1020,9 +1029,13 @@ export function SandboxesPage({
     readonly branch?: string;
   }) => {
     if (!hostEnvironmentId || isBusyOpening) return;
+    const displayLabel = input.name
+      ? displaySandboxName(input.name, sandboxNameScript)
+      : input.targetLabel;
     await executeOpenSandboxFlow({
       hostEnvironmentId,
       targetLabel: input.targetLabel,
+      displayLabel,
       mode: input.mode,
       ...(input.name ? { name: input.name } : {}),
       ...(input.profile ? { profile: input.profile } : {}),
@@ -1030,7 +1043,7 @@ export function SandboxesPage({
       ...(input.repo ? { repo: input.repo } : {}),
       ...(input.branch ? { branch: input.branch } : {}),
       creatingLabel: gt`Creating sandbox…`,
-      startingLabel: gt`Starting and connecting to ${{ sandbox: input.targetLabel }}…`,
+      startingLabel: gt`Starting and connecting to ${{ sandbox: displayLabel }}…`,
       failedLabel: gt`Operation failed`,
       abortControllerRef,
       setOperation,
@@ -1121,7 +1134,7 @@ export function SandboxesPage({
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: gt`Could not sleep ${{ sandbox: sandbox.name }}`,
+          title: gt`Could not sleep ${{ sandbox: displaySandboxName(sandbox.name, sandboxNameScript) }}`,
           description: thrownErrorMessage(squashAtomCommandFailure(result), messages) ?? undefined,
         }),
       );
@@ -1132,7 +1145,7 @@ export function SandboxesPage({
     if (!hostEnvironmentId) return;
     const confirmed = await readLocalApi()?.dialogs.confirm(
       m(
-        msg`Remove sandbox "${{ sandbox: sandbox.name }}"? Any unpushed workspace changes inside the sandbox may be lost.`,
+        msg`Remove sandbox "${{ sandbox: displaySandboxName(sandbox.name, sandboxNameScript) }}"? Any unpushed workspace changes inside the sandbox may be lost.`,
       ),
       { variant: "destructive" },
     );
@@ -1152,7 +1165,7 @@ export function SandboxesPage({
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: gt`Could not remove ${{ sandbox: sandbox.name }}`,
+          title: gt`Could not remove ${{ sandbox: displaySandboxName(sandbox.name, sandboxNameScript) }}`,
           description: thrownErrorMessage(squashAtomCommandFailure(result), messages) ?? undefined,
         }),
       );

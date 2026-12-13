@@ -759,6 +759,19 @@ export function AppearanceScreen() {
           onChange={(usageLimitsShowUsed) => void savePreferences({ usageLimitsShowUsed })}
         />
       </GroupedSection>
+
+      <GroupedSection key="sandbox-names" title={m(msg("Sandbox names"))}>
+        <ChoiceRow
+          title={m(msg({ context: "sandbox names are written in Elder Futhark runes" })`Runes`)}
+          selected={preferencesLoaded && preferences.sandboxNameScript === "runes"}
+          onPress={() => void savePreferences({ sandboxNameScript: "runes" })}
+        />
+        <ChoiceRow
+          title={m(msg("Latin letters"))}
+          selected={preferencesLoaded && preferences.sandboxNameScript === "latin"}
+          onPress={() => void savePreferences({ sandboxNameScript: "latin" })}
+        />
+      </GroupedSection>
     </ScrollPage>
   );
 }

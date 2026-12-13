@@ -15,7 +15,9 @@ import { T, useGT, useMessages } from "gt-react";
 import { BoxIcon, CheckIcon, CopyIcon, GlobeIcon, MoonIcon, SunIcon } from "lucide-react";
 import { useState } from "react";
 
+import { displaySandboxName } from "@t3tools/shared/sandbox/sandboxNames";
 import { namedClipboardTarget, useCopyToClipboard } from "../../hooks/useCopyToClipboard";
+import { useClientSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
 import { sandboxEnvironment } from "../../state/sandbox";
 import type { SandboxSleepState } from "../../state/sandbox.logic";
@@ -105,6 +107,8 @@ export function ThreadDetailsSandbox(props: {
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const sandboxNameScript = useClientSettings((settings) => settings.sandboxNameScript);
+  const displayName = displaySandboxName(props.sandboxName, sandboxNameScript);
   const navigate = useNavigate();
   const sleepSandbox = useAtomCommand(sandboxEnvironment.sleep, { reportFailure: false });
   const [sleeping, setSleeping] = useState(false);
@@ -134,7 +138,7 @@ export function ThreadDetailsSandbox(props: {
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: gt`Could not sleep ${{ sandbox: props.sandboxName }}`,
+          title: gt`Could not sleep ${{ sandbox: displayName }}`,
           description: thrownErrorMessage(squashAtomCommandFailure(result), messages) ?? undefined,
         }),
       );
@@ -164,7 +168,7 @@ export function ThreadDetailsSandbox(props: {
         size="xs"
         variant="ghost"
         part="meta"
-        aria-label={gt`Wake ${{ sandbox: props.sandboxName }}`}
+        aria-label={gt`Wake ${{ sandbox: displayName }}`}
         onClick={props.onWake}
       >
         <SunIcon aria-hidden className="size-3.5" />
@@ -175,7 +179,7 @@ export function ThreadDetailsSandbox(props: {
         size="xs"
         variant="ghost"
         part="meta"
-        aria-label={gt`Sleep ${{ sandbox: props.sandboxName }}`}
+        aria-label={gt`Sleep ${{ sandbox: displayName }}`}
         onClick={() => void handleSleep()}
       >
         <MoonIcon aria-hidden className="size-3.5" />
@@ -213,7 +217,7 @@ export function ThreadDetailsSandbox(props: {
           )}
           <span className="flex min-w-0 flex-1 items-center gap-1.5">
             <span className={cn("min-w-0 truncate", THREAD_DETAILS_PANEL_LABEL_CLASS)}>
-              {props.sandboxName}
+              {displayName}
             </span>
             {state === "awake" ? (
               <span aria-hidden className="size-2 shrink-0 rounded-full bg-success" />

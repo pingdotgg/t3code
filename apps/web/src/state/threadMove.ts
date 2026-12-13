@@ -63,6 +63,7 @@ import {
   streamSandboxEnsure,
   waitForSandboxProvidersSettled,
   wakeExistingSandboxEnvironment,
+  shownSandboxName,
 } from "./sandbox";
 import {
   readEnvironmentScope,
@@ -264,6 +265,7 @@ async function runTransferPipeline(input: {
   readonly threadRef: ScopedThreadRef;
   readonly targetEnvironmentId: EnvironmentId;
   readonly targetLabel: string;
+  readonly targetDisplayLabel: string;
   readonly targetProjectId: ProjectId;
   readonly targetModelSelection: ModelSelection;
   readonly modelFellBack: boolean;
@@ -274,6 +276,7 @@ async function runTransferPipeline(input: {
     threadRef,
     targetEnvironmentId,
     targetLabel,
+    targetDisplayLabel,
     targetProjectId,
     targetModelSelection,
     modelFellBack,
@@ -290,7 +293,7 @@ async function runTransferPipeline(input: {
   try {
     throwIfAborted(signal);
     assertEnvironmentSupportsThreadMove(threadRef.environmentId);
-    assertEnvironmentSupportsThreadMove(targetEnvironmentId, targetLabel);
+    assertEnvironmentSupportsThreadMove(targetEnvironmentId, targetDisplayLabel);
     updateThreadMoveState(threadKey, (previous) => ({
       ...previous,
       phase: "exporting",
@@ -391,7 +394,7 @@ async function runTransferPipeline(input: {
     updateThreadMoveState(threadKey, (previous) => ({
       ...previous,
       phase: "importing",
-      stageDetail: m(msg`Creating thread on ${{ target: targetLabel }}…`),
+      stageDetail: m(msg`Creating thread on ${{ target: targetDisplayLabel }}…`),
       canCancel: false,
     }));
 
@@ -478,7 +481,7 @@ async function runTransferPipeline(input: {
       toastManager.add(
         stackedThreadToast({
           type: "success",
-          title: m(msg`Moved thread to ${{ target: targetLabel }}`),
+          title: m(msg`Moved thread to ${{ target: targetDisplayLabel }}`),
           actionProps: {
             children: m(msg("Open")),
             onClick: () => openTargetThread(newThreadRef, onOpenThread),
@@ -504,14 +507,16 @@ async function runTransferPipeline(input: {
         type: "info",
         title: m(msg`Created branch ${{ branch: landedBranch }}`),
         description: m(
-          msg`${{ original: sourceBranch }} was already checked out or diverged on ${{ target: targetLabel }}.`,
+          msg`${{ original: sourceBranch }} was already checked out or diverged on ${{ target: targetDisplayLabel }}.`,
         ),
       });
     } else if (modelFellBack) {
       toastManager.add({
         type: "info",
         title: m(msg`Switched model to ${{ model: targetModelSelection.model }}`),
-        description: m(msg`The original model was unavailable on ${{ target: targetLabel }}.`),
+        description: m(
+          msg`The original model was unavailable on ${{ target: targetDisplayLabel }}.`,
+        ),
       });
     }
     return true;
@@ -607,9 +612,10 @@ async function runNewSandboxMove(
   }
 
   const sandboxLabel = ensured.sandboxName;
+  const sandboxDisplayLabel = shownSandboxName(sandboxLabel);
   updateThreadMoveState(threadKey, (previous) => ({
     ...previous,
-    targetLabel: sandboxLabel,
+    targetLabel: sandboxDisplayLabel,
     sandboxName: sandboxLabel,
   }));
 
@@ -651,6 +657,7 @@ async function runNewSandboxMove(
     threadRef,
     targetEnvironmentId: prepared.environmentId,
     targetLabel: sandboxLabel,
+    targetDisplayLabel: sandboxDisplayLabel,
     targetProjectId: prepared.project.id,
     targetModelSelection,
     modelFellBack,
@@ -708,7 +715,7 @@ async function runEnvironmentMove(
   if (wakeable !== null && sourceEnv?.connection.phase !== "connected") {
     updateThreadMoveState(threadKey, (previous) => ({
       ...previous,
-      stageDetail: m(msg`Waking ${{ sandbox: wakeable.sandboxName }}…`),
+      stageDetail: m(msg`Waking ${{ sandbox: shownSandboxName(wakeable.sandboxName) }}…`),
       sandboxName: wakeable.sandboxName,
     }));
     await wakeExistingSandboxEnvironment({
@@ -749,6 +756,7 @@ async function runEnvironmentMove(
     threadRef,
     targetEnvironmentId,
     targetLabel,
+    targetDisplayLabel: targetLabel,
     targetProjectId,
     targetModelSelection,
     modelFellBack,

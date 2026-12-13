@@ -19,6 +19,7 @@ import { COMMAND_PALETTE_META_ICON_CLASS, CommandPaletteMetaDot } from "./Thread
 export interface CommandPaletteProjectLocation {
   readonly kind: "local" | "remote";
   readonly label: string;
+  readonly displayLabel: string;
   readonly machine: EnvironmentMachineKind;
 }
 
@@ -123,9 +124,11 @@ function ProjectLocationDescription(props: {
   readonly current?: boolean;
 }) {
   const gt = useGT();
+  const remoteLabel = gt({ context: "machine location" })`Remote`;
   const location: CommandPaletteProjectLocation = props.location ?? {
     kind: "remote",
-    label: gt({ context: "machine location" })`Remote`,
+    label: remoteLabel,
+    displayLabel: remoteLabel,
     machine: "server",
   };
   return (
@@ -146,7 +149,7 @@ function ProjectLocationDescription(props: {
             className={COMMAND_PALETTE_META_ICON_CLASS}
           />
         ) : null}
-        <span className="truncate">{location.label}</span>
+        <span className="truncate">{location.displayLabel}</span>
       </span>
       <CommandPaletteMetaDot />
       <span className="min-w-0 flex-1 truncate">{props.workspaceRoot}</span>

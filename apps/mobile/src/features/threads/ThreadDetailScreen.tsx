@@ -19,7 +19,7 @@ import {
 import { AsyncResult, Atom } from "effect/reactivity";
 import * as Dialog from "../../components/ui/Dialog";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
-import { mobilePreferencesAtom } from "../../state/preferences";
+import { mobilePreferencesAtom, sandboxDisplayName } from "../../state/preferences";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import { createThreadVisitTracker } from "@t3tools/client-runtime/state/thread-visits";
 import {
@@ -787,7 +787,7 @@ function ThreadDetailBody(
       if (initialWake.status === "failed") {
         clearStatusRequest();
         Dialog.alert(
-          gt`Could not wake ${{ sandbox: initialWake.sandboxName }}`,
+          gt`Could not wake ${{ sandbox: sandboxDisplayName(initialWake.sandboxName) }}`,
           initialWake.message,
         );
         return;
@@ -838,7 +838,10 @@ function ThreadDetailBody(
       });
       if (retryWake.status === "failed") {
         clearStatusRequest();
-        Dialog.alert(gt`Could not wake ${{ sandbox: retryWake.sandboxName }}`, retryWake.message);
+        Dialog.alert(
+          gt`Could not wake ${{ sandbox: sandboxDisplayName(retryWake.sandboxName) }}`,
+          retryWake.message,
+        );
         return;
       }
       if (retryWake.status === "woken") {

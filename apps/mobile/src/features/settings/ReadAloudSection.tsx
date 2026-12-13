@@ -220,13 +220,13 @@ export function ReadAloudSection() {
   const keyWarning =
     keyProvider && keySaved === false
       ? canManage
-        ? gt`${{ environment: providerEnvironment?.label ?? gt`This environment` }} has no ${{ company: CLOUD_SPEECH_PROVIDER_NAMES[keyProvider] }} API key. Add one under Speech API key.`
-        : gt`${{ environment: providerEnvironment?.label ?? gt`This environment` }} has no ${{ company: CLOUD_SPEECH_PROVIDER_NAMES[keyProvider] }} API key. Ask an administrator there to add one.`
+        ? gt`${{ environment: providerEnvironment?.displayLabel ?? gt`This environment` }} has no ${{ company: CLOUD_SPEECH_PROVIDER_NAMES[keyProvider] }} API key. Add one under Speech API key.`
+        : gt`${{ environment: providerEnvironment?.displayLabel ?? gt`This environment` }} has no ${{ company: CLOUD_SPEECH_PROVIDER_NAMES[keyProvider] }} API key. Ask an administrator there to add one.`
       : "";
   // Only the preview's failure belongs here; a reply's shows where it was read.
   const previewError = state.id === "preview" ? state.error : undefined;
   const chooseCloud = (provider: CloudSpeechSynthesisProvider, environmentId: EnvironmentId) => {
-    const label = environments.find((entry) => entry.environmentId === environmentId)?.label;
+    const label = environments.find((entry) => entry.environmentId === environmentId)?.displayLabel;
     setSheet(null);
     if (settings.provider === provider && settings.environmentId === environmentId) return;
     Dialog.confirm({
@@ -263,12 +263,12 @@ export function ReadAloudSection() {
           label={gt`Speech provider`}
           detail={
             settings.provider === "local"
-              ? (providerEnvironment?.label ?? gt`Unavailable environment`)
+              ? (providerEnvironment?.displayLabel ?? gt`Unavailable environment`)
               : settings.provider === "off"
                 ? gt({ context: "read aloud disabled" })`Off`
                 : settings.provider === "system"
                   ? gt`System voices`
-                  : gt`${{ provider: READ_ALOUD_LABELS[settings.provider] }} via ${{ environment: providerEnvironment?.label ?? gt`unavailable environment` }}`
+                  : gt`${{ provider: READ_ALOUD_LABELS[settings.provider] }} via ${{ environment: providerEnvironment?.displayLabel ?? gt`unavailable environment` }}`
           }
           onPress={() => {
             setSheet("source");
@@ -469,7 +469,7 @@ export function ReadAloudSection() {
                 onPress={() =>
                   Dialog.confirm({
                     title: gt`Remove the ${{ company: CLOUD_SPEECH_PROVIDER_NAMES[keyProvider] }} key?`,
-                    message: gt`Everyone using ${{ company: CLOUD_SPEECH_PROVIDER_NAMES[keyProvider] }} for dictation or read aloud on ${{ environment: providerEnvironment?.label ?? gt`this environment` }} will lose access.`,
+                    message: gt`Everyone using ${{ company: CLOUD_SPEECH_PROVIDER_NAMES[keyProvider] }} for dictation or read aloud on ${{ environment: providerEnvironment?.displayLabel ?? gt`this environment` }} will lose access.`,
                     confirmText: gt`Remove key`,
                     destructive: true,
                     onConfirm: removeKey,
@@ -527,7 +527,7 @@ export function ReadAloudSection() {
                     {environments.map((environment) => (
                       <ListChoiceRow
                         key={environment.environmentId}
-                        label={environment.label}
+                        label={environment.displayLabel}
                         selected={
                           settings.provider === "local" &&
                           settings.environmentId === environment.environmentId
@@ -548,7 +548,7 @@ export function ReadAloudSection() {
                 {environments.map((environment) => (
                   <ListSection
                     key={environment.environmentId}
-                    title={gt`Cloud via ${{ environment: environment.label }}`}
+                    title={gt`Cloud via ${{ environment: environment.displayLabel }}`}
                   >
                     {CloudSpeechSynthesisProvider.literals.map((provider) => (
                       <ListChoiceRow

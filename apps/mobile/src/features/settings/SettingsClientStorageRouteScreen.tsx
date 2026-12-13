@@ -18,7 +18,10 @@ import {
   type EnvironmentClientCacheSummary,
 } from "../../state/client-cache-state";
 import { useServerConfigs } from "../../state/entities";
-import { useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
+import {
+  useSavedEnvironmentLabels,
+  useSavedRemoteConnections,
+} from "../../state/use-remote-environment-registry";
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsScreen } from "./components/SettingsScreen";
@@ -31,6 +34,7 @@ export function SettingsClientStorageRouteScreen() {
   const clearResult = useAtomValue(clearClientCacheAtom);
   const clearCache = useAtomSet(clearClientCacheAtom);
   const { savedConnectionsById } = useSavedRemoteConnections();
+  const environmentDisplayLabels = useSavedEnvironmentLabels();
   const serverConfigs = useServerConfigs();
   const isClearing = clearResult.waiting;
   const summary = AsyncResult.isSuccess(summaryResult) ? summaryResult.value : null;
@@ -46,6 +50,7 @@ export function SettingsClientStorageRouteScreen() {
 
   const confirmClearEnvironment = (environment: EnvironmentClientCacheSummary) => {
     const label =
+      environmentDisplayLabels.get(environment.environmentId) ??
       savedConnectionsById[environment.environmentId]?.environmentLabel ??
       environment.environmentId;
     Dialog.confirm({
@@ -107,6 +112,7 @@ export function SettingsClientStorageRouteScreen() {
                 key={environment.environmentId}
                 environment={environment}
                 environmentLabel={
+                  environmentDisplayLabels.get(environment.environmentId) ??
                   savedConnectionsById[environment.environmentId]?.environmentLabel ??
                   environment.environmentId
                 }

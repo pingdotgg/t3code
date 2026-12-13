@@ -3,6 +3,8 @@ import { T, msg, useGT, useMessages } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
 import { useStableCallback } from "../../hooks/useStableCallback";
+import { useClientSettings } from "../../hooks/useSettings";
+import { displaySandboxName } from "@t3tools/shared/sandbox/sandboxNames";
 import { type EnvironmentId } from "@t3tools/contracts";
 import { type EnvironmentConnectionPresentation } from "@t3tools/client-runtime/connection";
 import { useAtomValue } from "@effect/atom-react";
@@ -81,6 +83,10 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
   } = input;
   const gt = useGT();
   const messages = useMessages();
+  const sandboxNameScript = useClientSettings((settings) => settings.sandboxNameScript);
+  const activeSandboxDisplayName = activeSandboxName
+    ? displaySandboxName(activeSandboxName, sandboxNameScript)
+    : null;
   const navigate = useNavigate();
   const router = useRouter();
   const onRoute = useOwnerWindow() === window;
@@ -159,7 +165,9 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
   const versionMismatch = resolveServerConfigVersionMismatch(serverConfig, messages);
   const versionMismatchServerName =
     hasMultipleRegisteredEnvironments && activeThreadEnvironmentId !== null
-      ? (activeEnvironment?.label ?? serverConfig?.environment.label ?? activeThreadEnvironmentId)
+      ? (activeEnvironment?.displayLabel ??
+        serverConfig?.environment.label ??
+        activeThreadEnvironmentId)
       : null;
   const versionMismatchServerLabel =
     versionMismatchServerName !== null
@@ -222,8 +230,8 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
         variant: "default",
         group: "environment",
         icon: <MoonIcon className="text-warning-foreground" />,
-        title: activeSandboxName
-          ? gt`Sandbox ${{ sandbox: activeSandboxName }} is asleep`
+        title: activeSandboxDisplayName
+          ? gt`Sandbox ${{ sandbox: activeSandboxDisplayName }} is asleep`
           : gt`Sandbox is asleep`,
         description: gt`Send a message to wake it automatically, or wake it now.`,
         actions:
@@ -248,8 +256,8 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
         variant: "default",
         group: "environment",
         icon: <LoaderCircleIcon className="animate-spin text-primary" />,
-        title: activeSandboxName
-          ? gt`Waking sandbox ${{ sandbox: activeSandboxName }}…`
+        title: activeSandboxDisplayName
+          ? gt`Waking sandbox ${{ sandbox: activeSandboxDisplayName }}…`
           : gt`Waking sandbox…`,
       });
     } else if (
@@ -262,8 +270,8 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
         variant: "error",
         group: "environment",
         icon: <BoxIcon className="text-error-foreground" />,
-        title: activeSandboxName
-          ? gt`Sandbox ${{ sandbox: activeSandboxName }} was deleted`
+        title: activeSandboxDisplayName
+          ? gt`Sandbox ${{ sandbox: activeSandboxDisplayName }} was deleted`
           : gt`Sandbox was deleted`,
         description: gt`This chat is read-only because its sandbox no longer exists.`,
         actions: disconnectAction,

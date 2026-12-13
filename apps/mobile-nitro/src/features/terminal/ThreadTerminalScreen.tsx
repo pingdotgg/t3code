@@ -19,7 +19,11 @@ import { Text, View } from "nitro-ui-renderer";
 import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { randomUUID, t3Platform } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { environmentCatalog, environmentPresentations } from "../../state/environments.ts";
+import {
+  environmentCatalog,
+  environmentDisplayLabelsAtom,
+  environmentPresentations,
+} from "../../state/environments.ts";
 import {
   MAX_TERMINAL_FONT_SIZE,
   MIN_TERMINAL_FONT_SIZE,
@@ -249,7 +253,9 @@ function ThreadTerminal(props: {
   const terminalTheme = getMobileTerminalTheme(activeThemeId, appearance);
   const presentation = useAtomValue(environmentPresentations.presentationAtom(environmentId));
   const isEnvironmentReady = presentation?.connection.phase === "connected";
-  const environmentLabel = presentation?.entry.target.label ?? m(msg("Environment"));
+  const environmentLabel =
+    useAtomValue(environmentDisplayLabelsAtom, (labels) => labels.get(environmentId)) ??
+    m(msg("Environment"));
   const { project, threadShellWorktreePath, threadDetailWorktreePath } = useTerminalThread({
     environmentId,
     threadId,

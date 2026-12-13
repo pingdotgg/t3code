@@ -46,7 +46,7 @@ export function useSettingsEnvironmentMenu(): AppBarMenu {
           },
           ...availableTargets.map((entry) => ({
             id: `environment:${entry.environmentId}`,
-            title: entry.label,
+            title: entry.displayLabel,
             icon: ENVIRONMENT_MACHINE_SYMBOLS[resolveEnvironmentMachineKind(entry.serverConfig)],
             subtitle: entry.displayUrl ?? undefined,
             selected: selectedIds === null || selectedIds.has(entry.environmentId),

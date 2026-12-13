@@ -90,7 +90,7 @@ export function SandboxNewRouteScreen() {
         <SettingsSection
           footer={
             host
-              ? gt`Created through ${{ host: host.label }}. Leave the name blank to have one made up.`
+              ? gt`Created through ${{ host: host.displayLabel }}. Leave the name blank to have one made up.`
               : gt`Connect an environment to create sandboxes.`
           }
         >

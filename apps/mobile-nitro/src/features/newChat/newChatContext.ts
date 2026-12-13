@@ -12,7 +12,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { useMemo } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
-import { environmentCatalog } from "../../state/environments.ts";
+import { environmentCatalog, environmentDisplayLabelsAtom } from "../../state/environments.ts";
 import { filesystemEnvironment } from "../../state/filesystem.ts";
 import { defaultWorkspaceMode, type NewChatDraft, projectSettingsOf } from "../../state/newChat.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
@@ -27,20 +27,21 @@ const NO_RESULT = Atom.make(AsyncResult.initial<never>()).pipe(
 );
 
 /** Every enabled environment, as apps/mobile's new task offers; an offline one queues the thread. */
-export const newChatTargetsAtom = Atom.make((get) =>
-  get(workspaceConnections.environmentsAtom).flatMap((environment) =>
+export const newChatTargetsAtom = Atom.make((get) => {
+  const displayLabels = get(environmentDisplayLabelsAtom);
+  return get(workspaceConnections.environmentsAtom).flatMap((environment) =>
     environment.isEnabled
       ? [
           {
             environmentId: environment.environmentId,
-            label: environment.environmentLabel,
+            label: displayLabels.get(environment.environmentId) ?? environment.environmentLabel,
             connected: environment.connectionState === "connected",
             pinned: environment.isPinned,
           },
         ]
       : [],
-  ),
-).pipe(Atom.withLabel("nitro:new-chat-targets"));
+  );
+}).pipe(Atom.withLabel("nitro:new-chat-targets"));
 
 /** The project a draft opens on: the one with the latest thread, else the first listed. */
 function useDefaultProject(

@@ -86,7 +86,7 @@ export function useScheduledTaskEditor() {
       defaultTarget
         ? {
             environmentId: defaultTarget.environmentId,
-            environmentLabel: defaultTarget.label,
+            environmentLabel: defaultTarget.displayLabel,
             draft: draftForEnvironment(defaultTarget.environmentId),
           }
         : null,

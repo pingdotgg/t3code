@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { displaySandboxName } from "@t3tools/shared/sandbox/sandboxNames";
 import { useGT } from "gt-react-native";
 import { View } from "react-native";
 
@@ -6,6 +7,7 @@ import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
+import { sandboxNameScriptAtom } from "../../state/preferences";
 import {
   cancelSandboxOperation,
   dismissSandboxOperation,
@@ -19,9 +21,13 @@ const VISIBLE_LOG_LINES = 8;
 export function SandboxOperationCard() {
   const gt = useGT();
   const operation = useAtomValue(sandboxOperationAtom);
+  const sandboxNameScript = useAtomValue(sandboxNameScriptAtom);
   if (!operation) return null;
   const failed = operation.phase === "failed";
-  const name = operation.sandboxName;
+  const name =
+    operation.sandboxName === null
+      ? null
+      : displaySandboxName(operation.sandboxName, sandboxNameScript);
   const lastLine = operation.logs.at(-1);
   // A failure usually is the last lines of the log; do not print them twice.
   const logs =

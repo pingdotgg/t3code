@@ -22,6 +22,7 @@ import { cn } from "../../lib/cn";
 import type { ConnectedEnvironmentSummary } from "../../state/remote-runtime-types";
 import { serverEnvironment } from "../../state/server";
 import { environmentPresentations } from "../../state/presentation";
+import { useEnvironmentDisplayLabel } from "../../state/use-remote-environment-registry";
 import { ConnectionDiagnosisDetails, useConnectionDiagnosis } from "./ConnectionDiagnosisDetails";
 import { ConnectionFormField } from "./ConnectionFormField";
 import { ConnectionStatusDot } from "./ConnectionStatusDot";
@@ -84,12 +85,16 @@ export function ConnectionEnvironmentRow(props: {
     props.environment.environmentId,
     presentation,
   );
+  const environmentLabel = useEnvironmentDisplayLabel(
+    props.environment.environmentId,
+    props.environment.environmentLabel,
+  );
   const enabled = props.environment.isEnabled && !unsupported;
   const statusLabel = connectionStatusLabel(props.environment, m);
   const statusTraceId = enabled ? props.environment.connectionErrorTraceId : null;
   const hasConnectionFailure = enabled && props.environment.connectionError !== null;
   const freeze = enabled
-    ? hostFreezeNotice(props.environment.environmentLabel, serverConfig?.lastEventLoopStall, m)
+    ? hostFreezeNotice(environmentLabel, serverConfig?.lastEventLoopStall, m)
     : null;
   const isRetrying =
     enabled &&
@@ -116,10 +121,10 @@ export function ConnectionEnvironmentRow(props: {
   };
 
   const toggleLabel = props.opensDetails
-    ? gt`Manage ${{ environment: props.environment.environmentLabel }}`
+    ? gt`Manage ${{ environment: environmentLabel }}`
     : props.expanded
-      ? gt`Collapse details for ${{ environment: props.environment.environmentLabel }}`
-      : gt`Expand details for ${{ environment: props.environment.environmentLabel }}`;
+      ? gt`Collapse details for ${{ environment: environmentLabel }}`
+      : gt`Expand details for ${{ environment: environmentLabel }}`;
 
   return (
     <View className="bg-grouped-card">
@@ -145,7 +150,7 @@ export function ConnectionEnvironmentRow(props: {
               className="min-w-0 flex-shrink text-base font-t3-bold leading-snug text-foreground"
               numberOfLines={1}
             >
-              {props.environment.environmentLabel}
+              {environmentLabel}
             </Text>
           </View>
           {!props.environment.isRelayManaged && props.environment.displayUrl.trim() ? (
@@ -196,8 +201,8 @@ export function ConnectionEnvironmentRow(props: {
             accessibilityRole="button"
             accessibilityLabel={
               props.environment.isPinned
-                ? gt`Unpin ${{ environment: props.environment.environmentLabel }}`
-                : gt`Pin ${{ environment: props.environment.environmentLabel }}`
+                ? gt`Unpin ${{ environment: environmentLabel }}`
+                : gt`Pin ${{ environment: environmentLabel }}`
             }
             accessibilityState={{ selected: props.environment.isPinned }}
             onPress={() =>
@@ -219,7 +224,7 @@ export function ConnectionEnvironmentRow(props: {
 
         {props.opensDetails ? <View className="h-6 w-px bg-border-subtle" /> : null}
         <ThemedSwitch
-          accessibilityLabel={gt`Enable ${{ environment: props.environment.environmentLabel }}`}
+          accessibilityLabel={gt`Enable ${{ environment: environmentLabel }}`}
           style={{ alignSelf: "center" }}
           disabled={unsupported && !canRetry}
           onValueChange={(next) => props.onSetEnabled(props.environment.environmentId, next)}
@@ -254,10 +259,7 @@ export function ConnectionEnvironmentRow(props: {
       {props.expanded ? (
         <View className="gap-3 px-4 pb-4">
           {diagnosis ? (
-            <ConnectionDiagnosisDetails
-              hostLabel={props.environment.environmentLabel}
-              diagnosis={diagnosis}
-            />
+            <ConnectionDiagnosisDetails hostLabel={environmentLabel} diagnosis={diagnosis} />
           ) : null}
           {props.environment.isRelayManaged ? (
             <Text className="text-sm text-foreground-muted">

@@ -33,7 +33,7 @@ export function useSettingsWriter() {
         if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return null;
         const label =
           targets.find((target) => target.environment.environmentId === entry.environmentId)
-            ?.environment.label ?? entry.environmentId;
+            ?.environment.displayLabel ?? entry.environmentId;
         const error = squashAtomCommandFailure(result);
         return gt`${{ environment: label }}: ${{ error: error instanceof Error ? error.message : String(error) }}`;
       }),

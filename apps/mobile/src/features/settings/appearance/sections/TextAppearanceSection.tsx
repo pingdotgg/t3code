@@ -1,4 +1,6 @@
+import { sandboxNameInRunes, type SandboxNameScript } from "@t3tools/shared/sandbox/sandboxNames";
 import { msg, useGT, useMessages, type Msg } from "gt-react-native";
+import type { ComponentProps } from "react";
 import { Platform } from "react-native";
 
 import { Menu } from "../../../../components/ui/Menu";
@@ -18,14 +20,14 @@ import {
 import { FontSizeSliderRow } from "../components/FontSizeSliderRow";
 import { SettingsSwitchRow } from "../../components/SettingsSwitchRow";
 
-interface FontChoice<Id extends string> {
+interface MenuChoice<Id extends string> {
   readonly id: Id;
   readonly label: string | Msg;
-  /** A typeface name, or a message for detail copy. */
+  /** A typeface name or sample, or a message for detail copy. */
   readonly detail?: string | Msg;
 }
 
-const FONT_CHOICES: ReadonlyArray<FontChoice<MobileFontId>> = [
+const FONT_CHOICES: ReadonlyArray<MenuChoice<MobileFontId>> = [
   {
     id: "system",
     label: msg({ context: "font choice: the device's own system font" })`System`,
@@ -35,7 +37,7 @@ const FONT_CHOICES: ReadonlyArray<FontChoice<MobileFontId>> = [
   { id: "dm-sans", label: msg({ context: "font choice: the DM Sans typeface name" })`DM Sans` },
 ];
 
-const MONO_FONT_CHOICES: ReadonlyArray<FontChoice<MobileMonoFontId>> = [
+const MONO_FONT_CHOICES: ReadonlyArray<MenuChoice<MobileMonoFontId>> = [
   {
     id: "system",
     label: msg({ context: "font choice: the device's own system font" })`System`,
@@ -50,11 +52,26 @@ const MONO_FONT_CHOICES: ReadonlyArray<FontChoice<MobileMonoFontId>> = [
   },
 ];
 
-function FontMenuRow<Id extends string>(props: {
+const SAMPLE_SANDBOX_NAME = "grim-wulf";
+
+const SANDBOX_NAME_SCRIPT_CHOICES: ReadonlyArray<MenuChoice<SandboxNameScript>> = [
+  {
+    id: "runes",
+    label: msg({ context: "choice: show sandbox names in Elder Futhark runes" })`Runes`,
+    detail: sandboxNameInRunes(SAMPLE_SANDBOX_NAME),
+  },
+  {
+    id: "latin",
+    label: msg({ context: "choice: show sandbox names in the Latin alphabet" })`Latin letters`,
+    detail: SAMPLE_SANDBOX_NAME,
+  },
+];
+
+function MenuChoiceRow<Id extends string>(props: {
   readonly disabled: boolean;
-  readonly icon: "textformat" | "chevron.left.forwardslash.chevron.right";
+  readonly icon: ComponentProps<typeof SettingsRow>["icon"];
   readonly label: string;
-  readonly choices: ReadonlyArray<FontChoice<Id>>;
+  readonly choices: ReadonlyArray<MenuChoice<Id>>;
   readonly selected: Id;
   readonly onSelect: (id: Id) => void;
 }) {
@@ -97,6 +114,8 @@ export function TextAppearanceSection() {
     setMonoFontId,
     mathRenderingEnabled,
     setMathRenderingEnabled,
+    sandboxNameScript,
+    setSandboxNameScript,
   } = useAppearancePreferences();
 
   return (
@@ -114,7 +133,7 @@ export function TextAppearanceSection() {
         value={appearance.baseFontSize}
         valueLabel={gt`${{ size: appearance.baseFontSize }} pt`}
       />
-      <FontMenuRow
+      <MenuChoiceRow
         disabled={!isReady}
         icon="textformat"
         label={gt({ context: "settings row for the app typeface" })`Font`}
@@ -122,7 +141,7 @@ export function TextAppearanceSection() {
         selected={fontId}
         onSelect={setFontId}
       />
-      <FontMenuRow
+      <MenuChoiceRow
         disabled={!isReady}
         icon="chevron.left.forwardslash.chevron.right"
         label={gt({
@@ -138,6 +157,14 @@ export function TextAppearanceSection() {
         label={gt`Render math`}
         value={mathRenderingEnabled}
         onValueChange={setMathRenderingEnabled}
+      />
+      <MenuChoiceRow
+        disabled={!isReady}
+        icon="cube"
+        label={gt`Sandbox names`}
+        choices={SANDBOX_NAME_SCRIPT_CHOICES}
+        selected={sandboxNameScript}
+        onSelect={setSandboxNameScript}
       />
     </SettingsSection>
   );

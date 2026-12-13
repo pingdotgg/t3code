@@ -69,7 +69,7 @@ export function IssueTrackerSection(props: { readonly environments: readonly Set
             environment={environment}
             title={
               props.environments.length > 1
-                ? gt`Issue trackers · ${{ environment: environment.label }}`
+                ? gt`Issue trackers · ${{ environment: environment.displayLabel }}`
                 : gt`Issue trackers`
             }
           />

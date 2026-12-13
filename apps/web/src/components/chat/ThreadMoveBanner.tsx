@@ -1,8 +1,10 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
+import { displaySandboxName } from "@t3tools/shared/sandbox/sandboxNames";
 import { T, useGT } from "gt-react";
 import { AlertCircleIcon } from "lucide-react";
 import { useState } from "react";
 
+import { useClientSettings } from "../../hooks/useSettings";
 import { cancelThreadMove, dismissThreadMoveError, retryThreadMove } from "../../state/threadMove";
 import type { ThreadMoveState } from "../../state/threadMove.logic";
 import { Button } from "../ui/button";
@@ -18,6 +20,7 @@ export function useThreadMoveBannerItem(
   onOpenThread?: (threadRef: ScopedThreadRef) => void,
 ): ComposerBannerStackItem | null {
   const gt = useGT();
+  const sandboxNameScript = useClientSettings((settings) => settings.sandboxNameScript);
   const [showLogs, setShowLogs] = useState(false);
 
   if (threadRef === null || moveState.phase === "idle") {
@@ -83,7 +86,9 @@ export function useThreadMoveBannerItem(
         ? gt`Moving thread to ${{ target: moveState.targetLabel }}…`
         : gt`Moving thread…`),
     ...(moveState.sandboxName
-      ? { description: gt`Sandbox: ${{ name: moveState.sandboxName }}` }
+      ? {
+          description: gt`Sandbox: ${{ name: displaySandboxName(moveState.sandboxName, sandboxNameScript) }}`,
+        }
       : {}),
     ...(logBody ? { children: logBody } : {}),
     actions: (

@@ -62,6 +62,7 @@ describe("resolveSandboxHost", () => {
       expect(result.host).toEqual({
         environmentId: CONTROL_PLANE_SANDBOX_HOST,
         label: "sbx.example.com",
+        displayLabel: "sbx.example.com",
         displayUrl: "https://sbx.example.com",
         controlPlane: true,
       });

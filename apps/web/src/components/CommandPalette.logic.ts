@@ -392,7 +392,10 @@ export type CommandPaletteProject = Project & { readonly displayName: string };
 export function buildCommandPaletteProjectMetadata(
   input: {
     readonly projects: ReadonlyArray<Pick<Project, "environmentId" | "title" | "workspaceRoot">>;
-    readonly locationByEnvironmentId: ReadonlyMap<EnvironmentId, { readonly label: string }>;
+    readonly locationByEnvironmentId: ReadonlyMap<
+      EnvironmentId,
+      { readonly label: string; readonly displayLabel: string }
+    >;
   },
   resolve: MessageResolver = m,
 ) {
@@ -400,12 +403,15 @@ export function buildCommandPaletteProjectMetadata(
   const environmentLabels = new Set<string>();
 
   for (const project of input.projects) {
-    const label =
-      input.locationByEnvironmentId.get(project.environmentId)?.label ??
-      resolve(msg({ context: "machine location" })`Remote`);
+    const location = input.locationByEnvironmentId.get(project.environmentId);
+    const remoteLabel = resolve(msg({ context: "machine location" })`Remote`);
     const pathTerm = projectSearchPathTerm(project.workspaceRoot);
-    searchTerms.push(project.title, ...(pathTerm ? [pathTerm] : []), label);
-    environmentLabels.add(label);
+    searchTerms.push(
+      project.title,
+      ...(pathTerm ? [pathTerm] : []),
+      location?.label ?? remoteLabel,
+    );
+    environmentLabels.add(location?.displayLabel ?? remoteLabel);
   }
 
   return { searchTerms, environmentLabels: [...environmentLabels] };

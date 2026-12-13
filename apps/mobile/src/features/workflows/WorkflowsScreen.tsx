@@ -292,7 +292,7 @@ export function WorkflowsScreen() {
                 key={`error:${environment.environmentId}`}
                 className="px-5 py-3 text-sm text-danger-foreground"
               >
-                {environments.length > 1 ? `${environment.label}: ${error}` : error}
+                {environments.length > 1 ? `${environment.displayLabel}: ${error}` : error}
               </Text>,
             ]
           : [],
@@ -343,7 +343,7 @@ export function WorkflowsScreen() {
             <EnvironmentRuns
               key={environment.environmentId}
               environmentId={environment.environmentId}
-              label={environments.length > 1 ? environment.label : null}
+              label={environments.length > 1 ? environment.displayLabel : null}
               snapshot={snapshot}
               tab={shown}
               kind={kind}
