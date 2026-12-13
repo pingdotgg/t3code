@@ -414,6 +414,8 @@ export const PullRequestListInput = Schema.Struct({
   projectIds: Schema.optional(
     Schema.Array(ProjectId).check(Schema.isMaxLength(PULL_REQUEST_LIST_PROJECT_LIMIT)),
   ),
+  /** Skips the repositories a multi-repository project tracks; older servers list them all. */
+  rootRepositoryOnly: Schema.optional(Schema.Boolean),
   host: Schema.optional(TrimmedNonEmptyString),
   limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 500 }))),
   cursors: Schema.optional(PullRequestListCursors),

@@ -359,6 +359,70 @@ it.effect(
     }),
 );
 
+it.effect("lists only a multi-repository project's root repository when asked", () =>
+  Effect.gen(function* () {
+    const identityOf = (repository: string) =>
+      project({ id: "x", title: "x", workspaceRoot: "/x", repository }).repositoryIdentity!;
+    const identities: Record<string, ReturnType<typeof identityOf>> = {
+      "/ws/web": identityOf("acme/web"),
+      "/ws/api": identityOf("acme/api"),
+    };
+    const resolved: Array<string> = [];
+    const listed: Array<string> = [];
+    const service = yield* makeService({
+      projects: [
+        {
+          ...project({ id: "p1", title: "workspace", workspaceRoot: "/ws", repository: "acme/ws" }),
+          trackedFolders: [
+            { name: "web", path: "/ws/web", discovered: true },
+            { name: "api", path: "/ws/api", discovered: true },
+          ],
+        },
+      ],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          listChangeRequests: ({ repository }) =>
+            Effect.sync(() => {
+              listed.push(repository);
+              return {
+                items: [changeRequest(1, "2026-07-02T00:00:00Z")],
+                truncated: false,
+                continues: false,
+              };
+            }),
+        }),
+      ],
+      resolveRepositoryIdentity: (cwd) =>
+        Effect.sync(() => {
+          resolved.push(cwd);
+          return identities[cwd] ?? null;
+        }),
+    });
+    const repositoriesOf = (result: { readonly entries: ReadonlyArray<{ repository: string }> }) =>
+      result.entries.map(({ repository }) => repository).toSorted();
+
+    const rootOnly = yield* service.list({
+      state: "all",
+      projectId: "p1" as ProjectId,
+      rootRepositoryOnly: true,
+    });
+    const rootOnlySearch = yield* service.list({
+      state: "all",
+      projectId: "p1" as ProjectId,
+      rootRepositoryOnly: true,
+      query: "fix",
+    });
+    assert.deepStrictEqual(repositoriesOf(rootOnly), ["acme/ws"]);
+    assert.deepStrictEqual(repositoriesOf(rootOnlySearch), ["acme/ws"]);
+    assert.deepStrictEqual(listed, ["acme/ws", "acme/ws"]);
+    assert.deepStrictEqual(resolved, []);
+
+    // The same project listed in full is not served the root-only answer.
+    const full = yield* service.list({ state: "all", projectId: "p1" as ProjectId });
+    assert.deepStrictEqual(repositoriesOf(full), ["acme/api", "acme/web", "acme/ws"]);
+  }),
+);
+
 it.effect("lists GitHub Enterprise PRs for a stored unknown repository after host discovery", () =>
   Effect.gen(function* () {
     const service = yield* makeService({

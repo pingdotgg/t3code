@@ -998,11 +998,16 @@ export const make = Effect.gen(function* () {
   });
 
   const listWorkspaceProjects = (
-    filter: Pick<PullRequestListInput, "projectId" | "projectIds" | "host">,
+    filter: Pick<PullRequestListInput, "projectId" | "projectIds" | "host" | "rootRepositoryOnly">,
   ): Effect.Effect<WorkspaceProjects, PullRequestError> =>
     Effect.flatMap(sharedProjectReads, (shared) => {
       if (shared === null || !shared.open) return readWorkspaceProjects(filter);
-      const key = JSON.stringify([filter.projectId, filter.projectIds, filter.host]);
+      const key = JSON.stringify([
+        filter.projectId,
+        filter.projectIds,
+        filter.host,
+        filter.rootRepositoryOnly === true,
+      ]);
       const existing = shared.reads.get(key);
       if (existing !== undefined) return existing;
       return Effect.cached(readWorkspaceProjects(filter)).pipe(
@@ -1092,7 +1097,7 @@ export const make = Effect.gen(function* () {
   });
 
   const readWorkspaceProjects = Effect.fn("PullRequestService.readWorkspaceProjects")(function* (
-    filter: Pick<PullRequestListInput, "projectId" | "projectIds" | "host">,
+    filter: Pick<PullRequestListInput, "projectId" | "projectIds" | "host" | "rootRepositoryOnly">,
   ): Effect.fn.Return<WorkspaceProjects, PullRequestError> {
     const topologyBefore = yield* projects.topologyRevision;
     syncTopologyRevision(topologyBefore);
@@ -1128,7 +1133,7 @@ export const make = Effect.gen(function* () {
       withIdentities,
       (project) =>
         Effect.forEach(
-          project.trackedFolders ?? [],
+          filter.rootRepositoryOnly === true ? [] : (project.trackedFolders ?? []),
           (folder) =>
             repositoryIdentities
               .resolve(folder.path)
@@ -1233,7 +1238,9 @@ export const make = Effect.gen(function* () {
           : indexed.filter((repo) => repo.host.toLowerCase() === normalizedFilterHost);
       return sameIndexedRepos(expected, reposByProjectId.get(projectId) ?? []);
     };
-    if (filter.projectId === undefined && filter.projectIds === undefined) {
+    if (filter.rootRepositoryOnly === true) {
+      // A partial view of each project: it can neither fill the repository index nor contradict it.
+    } else if (filter.projectId === undefined && filter.projectIds === undefined) {
       if (filter.host === undefined) {
         if (topologyStable) {
           const observedAt = yield* Clock.currentTimeMillis;
@@ -3685,6 +3692,7 @@ export const make = Effect.gen(function* () {
         host,
         limit,
         query,
+        rootRepositoryOnly,
         cursorEntries,
       ] = JSON.parse(key) as [
         number,
@@ -3696,6 +3704,7 @@ export const make = Effect.gen(function* () {
         string | null,
         number | null,
         string | null,
+        boolean,
         ReadonlyArray<[string, string]> | null,
       ];
       return listUncached({
@@ -3707,6 +3716,7 @@ export const make = Effect.gen(function* () {
         ...(host === null ? {} : { host }),
         ...(limit === null ? {} : { limit }),
         ...(query === null ? {} : { query }),
+        ...(rootRepositoryOnly ? { rootRepositoryOnly } : {}),
         ...(cursorEntries === null ? {} : { cursors: Object.fromEntries(cursorEntries) }),
       } as PullRequestListInput);
     },
@@ -3742,6 +3752,7 @@ export const make = Effect.gen(function* () {
       input.limit ?? null,
       // Hosts' search answers canonically equivalent text differently (GitHub: "café" vs NFD).
       input.query?.normalize("NFC") ?? null,
+      input.rootRepositoryOnly === true,
       input.cursors === undefined
         ? null
         : Object.entries(input.cursors).toSorted(([left], [right]) => left.localeCompare(right)),
