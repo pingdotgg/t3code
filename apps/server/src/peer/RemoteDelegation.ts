@@ -1402,13 +1402,13 @@ const make = Effect.gen(function* () {
             const first = IdAllocator.derive.run({ threadId: remote.threadId, ordinal: 1 });
             return read.thread.activeRunId !== runId && (source === "cancel" || runId !== first);
           }
-          // A completed run may still own delegates. Stop them too unless the thread
-          // now carries another run that this cancellation must leave alone.
-          return (
-            run.status === "queued" ||
-            (source === "cancel" &&
-              (read.recentRuns.some((other) => other.ordinal > run.ordinal) ||
-                (read.thread.activeRunId !== null && read.thread.activeRunId !== runId)))
+          if (run.status === "queued") return true;
+          if (source === "parent") return false;
+          // A completed run may still own delegates. A later message that never
+          // started does not take ownership of the thread away from that run.
+          if (read.thread.activeRunId !== null) return read.thread.activeRunId !== runId;
+          return read.recentRuns.some(
+            (other) => other.ordinal > run.ordinal && other.startedAt !== null,
           );
         }),
         Effect.flatMap((runScoped) =>
