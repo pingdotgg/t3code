@@ -945,6 +945,46 @@ describe("MessagesTimeline work rows", () => {
     await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
     expect(consoleError).not.toHaveBeenCalled();
   });
+
+  it("shows empty answers to a question in the row and its details", async () => {
+    setup();
+    await using screen = await renderTimeline(
+      deriveTimelineEntriesFromVisibleTurnItems({
+        visibleTurnItems: [
+          v2Item("user_input_request", {
+            updatedAt: DateTime.makeUnsafe(CREATED_AT),
+            requestId: "question",
+            questions: [
+              {
+                id: "target",
+                header: "Target",
+                question: "Which target?",
+                options: [{ label: "Submit empty value", description: "", value: "" }],
+              },
+              {
+                id: "extras",
+                header: "Extras",
+                question: "Which extras?",
+                options: [],
+                multiSelect: true,
+              },
+            ],
+            questionAnswer: {
+              requestId: "question",
+              answers: { target: "", extras: [] },
+              attachmentsByQuestionId: {},
+              questionTextById: { target: "Which target?", extras: "Which extras?" },
+            },
+          }),
+        ],
+        optimisticMessages: [],
+      }),
+    );
+    const row = screen.button(/Which target\?/);
+    expect(row.textContent).toContain("Submit empty value · None selected");
+    await click(row);
+    await vi.waitFor(() => expect(screen.text()).toContain("Which extras?None selected"));
+  });
 });
 
 describe("MessagesTimeline messages", () => {
