@@ -290,6 +290,17 @@ export function SettingsVoiceRouteScreen() {
             disabled={!AsyncResult.isSuccess(preferences) || preferences.waiting}
             onValueChange={(dictationEnabled) => void savePreferences({ dictationEnabled })}
           />
+          {hasEnvironmentVoiceCapture ? (
+            <SettingsSwitchRow
+              label={gt`Raw audio`}
+              subtitle={gt`Attach a recording instead of transcribing it when the model supports audio.`}
+              value={
+                AsyncResult.isSuccess(preferences) && preferences.value.rawAudioEnabled === true
+              }
+              disabled={!AsyncResult.isSuccess(preferences) || preferences.waiting}
+              onValueChange={(rawAudioEnabled) => void savePreferences({ rawAudioEnabled })}
+            />
+          ) : null}
         </SettingsSection>
         <SettingsSection title={gt`Transcribe on`}>
           <ListChoiceRow

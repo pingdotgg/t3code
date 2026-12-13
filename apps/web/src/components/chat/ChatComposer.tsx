@@ -2252,7 +2252,20 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             }),
         })
       : undefined;
+  const acceptsAudio =
+    !activePendingProgress &&
+    fileStagingLimit !== null &&
+    multipleModelSelections === null &&
+    selectedProviderStatus !== null &&
+    selectedProviderStatus.models.some(
+      (model) => model.slug === selectedModel && model.supportsAudioInput === true,
+    );
   const speechInput = useEnvironmentSpeechInput({
+    attachAudio: acceptsAudio
+      ? async (file) => {
+          await stageComposerAttachments([file]);
+        }
+      : undefined,
     environmentId,
     projectId: activeProjectId,
     projectName,
@@ -2261,7 +2274,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     label: activeThread?.title ?? null,
     presented: !hiddenThread,
     readsActivity: false,
-    offerSetup: false,
+    offerSetup: acceptsAudio,
     inlineSetup: true,
     persistentDraft: questionAttachmentTarget
       ? questionVoicePersistentDraft
@@ -2434,6 +2447,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           download={speechDownload}
           state={speechInput.state}
           shortcutLabel={dictationShortcutLabel}
+          rawAudio={speechInput.rawAudio}
           disabled={dictationDisabled || speechInput.busyElsewhere}
           onStart={() => void speechInput.start()}
           onPrewarm={speechInput.prewarm}

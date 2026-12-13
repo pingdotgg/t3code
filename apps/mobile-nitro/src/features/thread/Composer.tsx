@@ -61,6 +61,7 @@ import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useIsSplitExpanded } from "../../navigation/splitView.ts";
+import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { useIOSChromePosture, usesLargeIOSComposerControls } from "../../ui/chromePosture.ts";
 
 import { openModelPicker, useModelSummary, useThreadPicks } from "../modelPicker/ModelPicker.tsx";
@@ -71,6 +72,7 @@ import type { DetailRoutes } from "../../routes.ts";
 import {
   addPastedImages,
   addPastedTextAttachment,
+  addVoiceRecording,
   attachmentSendBlockReason,
   clearDraftAttachments,
   type DraftAttachment,
@@ -96,7 +98,8 @@ import {
   useComposerDraftsReady,
 } from "../../state/composerDrafts.ts";
 import { environmentPresentations } from "../../state/environments.ts";
-import { preferencesAtom } from "../../state/preferences.ts";
+import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
+import { getNativeVoice } from "../../state/voice.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { declineForSend } from "../../state/threadRequests.ts";
@@ -620,7 +623,8 @@ export function Composer(props: {
   // The handed-off text stays visible; this keeps it from being sent again or edited into the
   // stored draft, which the opened thread's composer reads.
   const [handingOff, setHandingOff] = useState(false);
-  const { followUpBehavior, composerEnterBehavior } = useAtomValue(preferencesAtom);
+  const { followUpBehavior, composerEnterBehavior, rawAudioEnabled, dictationEnabled } =
+    useAtomValue(preferencesAtom);
   // The draft's fitted text height, whether it has its own row above the controls (apps/mobile's
   // expanded editor), and the width it had inline, so a draft that fits there collapses again.
   const [textSize, setTextSize] = useState({
@@ -752,8 +756,24 @@ export function Composer(props: {
     (config) => config !== null,
   );
 
+  const keptAttachments = queuedEdit?.existingAttachments ?? [];
+  const maxAudioBytes = picks.config?.environment.capabilities.fileAttachments?.maxUploadBytes;
+  const acceptsAudio =
+    dictationEnabled && maxAudioBytes !== undefined && picks.current?.supportsAudioInput === true;
   const dictation = useDictation({
     ownerKey: composerKey,
+    recordingHandler:
+      acceptsAudio && rawAudioEnabled
+        ? async (path, { signal }) =>
+            addVoiceRecording({
+              key: composerKey,
+              environmentId,
+              pcm: await getNativeVoice().decodeRecording(path),
+              signal,
+              maxBytes: maxAudioBytes,
+              existingCount: keptAttachments.length,
+            })
+        : null,
     label: props.run !== undefined ? m(msg("Thread")) : m(msg("New thread")),
     read: () => {
       const text = draftRef.current;
@@ -772,6 +792,21 @@ export function Composer(props: {
       }
     },
   });
+  const startVoiceInput = async () => {
+    if (!acceptsAudio || rawAudioEnabled !== null) return dictation.start();
+    void savePreferences({ rawAudioEnabled: false }).catch(() => {});
+    const choice = await showAlert(
+      m(msg("Raw audio")),
+      m(msg("This model accepts audio. You can turn on raw audio in Voice settings.")),
+      [
+        { title: m(msg("Cancel")), style: "cancel" },
+        { title: m(msg("Voice settings")) },
+        { title: m(msg("Start dictation")) },
+      ],
+    );
+    if (choice === 1) openAppLink({ kind: "settings", screen: { name: "Voice" } });
+    if (choice === 2) dictation.start();
+  };
   const phase = dictation.state.phase;
   const recording = phase === "recording";
   const transcribing = phase === "transcribing" || phase === "post-processing";
@@ -781,7 +816,6 @@ export function Composer(props: {
   const coversDraft = !dictation.draftHadText && (recording || transcribing);
   const levelFloats = dictation.draftHadText && (recording || phase === "transcribing");
   const dictationBusy = phase === "preparing" || transcribing;
-  const keptAttachments = queuedEdit?.existingAttachments ?? [];
   const attachmentBlock = attachmentSendBlockReason(
     environmentId,
     [...keptAttachments.map(({ id }) => ({ id })), ...attachments],
@@ -807,7 +841,10 @@ export function Composer(props: {
   const canSend = hasContent && sendOpen && !dictating;
   // Dictation's send finishes the recording; the draft's content is checked once the transcript lands.
   const canSendDictation =
-    sendOpen && (phase === "recording" || transcribing) && !dictation.sendQueued;
+    sendOpen &&
+    !dictation.rawAudio &&
+    (phase === "recording" || transcribing) &&
+    !dictation.sendQueued;
   const controls = props.run?.controls;
   const redirectsApproval = (props.run?.approvals.length ?? 0) > 0;
   // `/side`, `/clear`, `/usage` and Codex's `/feedback` run here, so they never queue or steer.
@@ -1261,11 +1298,10 @@ export function Composer(props: {
       {/* The expanded row spells out the model, as apps/mobile's expanded toolbar does. */}
       <ModelChip threadRef={props.threadRef} compact={!expanded} />
       {expanded ? <View layout={{ flex: 1 }} /> : null}
-      {/* apps/mobile hides dictation where no transcriber is available. */}
       {dictation.isAvailable || dictating ? (
         <RoundButton
           icon={phase === "recording" ? "stop.fill" : "mic"}
-          onPress={phase === "recording" ? dictation.stop : dictation.start}
+          onPress={phase === "recording" ? dictation.stop : () => void startVoiceInput()}
           filled={false}
           large={usesLargeControls}
           enabled={!dictation.sendQueued && !handingOff}

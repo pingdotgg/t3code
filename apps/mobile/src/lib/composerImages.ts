@@ -64,11 +64,30 @@ export async function createPastedTextComposerAttachment(input: {
   readonly name: string;
   readonly maxBytes: number;
 }): Promise<DraftComposerFileAttachment> {
-  const bytes = new TextEncoder().encode(input.text).byteLength;
-  if (bytes <= 0) {
+  if (!input.text) {
     throw new Error(m(msg("Clipboard is empty.")));
   }
-  if (bytes > input.maxBytes) {
+  return createGeneratedComposerAttachment({
+    name: input.name,
+    maxBytes: input.maxBytes,
+    contents: input.text,
+    mimeType: "text/plain;charset=utf-8",
+    source: { _tag: "pasted-text" },
+  });
+}
+
+export async function createGeneratedComposerAttachment(input: {
+  readonly name: string;
+  readonly contents: string | Uint8Array;
+  readonly mimeType: string;
+  readonly maxBytes: number;
+  readonly source?: PastedTextAttachmentSource;
+}): Promise<DraftComposerFileAttachment> {
+  const sizeBytes =
+    typeof input.contents === "string"
+      ? new TextEncoder().encode(input.contents).byteLength
+      : input.contents.byteLength;
+  if (sizeBytes > input.maxBytes) {
     throw new Error(fileAttachmentTooLargeMessage(input.name, input.maxBytes, m));
   }
 
@@ -76,15 +95,15 @@ export async function createPastedTextComposerAttachment(input: {
   const directory = new Directory(Paths.document, COMPOSER_ATTACHMENT_DIRECTORY);
   directory.create({ idempotent: true, intermediates: true });
   const file = new File(directory, `${uuidv4()}-${input.name}`);
-  await writeFileAtomically(file, input.text);
+  await writeFileAtomically(file, input.contents);
   return {
     id: uuidv4(),
     type: "file",
     name: input.name,
-    mimeType: "text/plain;charset=utf-8",
-    sizeBytes: bytes,
+    mimeType: input.mimeType,
+    sizeBytes,
     fileUri: file.uri,
-    source: { _tag: "pasted-text" },
+    ...(input.source ? { source: input.source } : {}),
   };
 }
 

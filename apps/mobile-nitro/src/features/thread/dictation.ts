@@ -9,7 +9,11 @@ import { useEffect, useLayoutEffect, useRef } from "react";
 import { useIsFocused } from "../../lib/screenState.ts";
 import { resolvePendingVoiceSend } from "../voice/voiceInputPresentation.ts";
 import { prewarmVoiceDestination, voicePrewarmConnectionAtom } from "../../state/voice.ts";
-import { globalVoiceSession, useGlobalVoiceInput } from "../voice/voiceSession.ts";
+import {
+  globalVoiceSession,
+  useGlobalVoiceInput,
+  type VoiceInputTarget,
+} from "../voice/voiceSession.ts";
 
 const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: null };
 const EMPTY_LEVELS: ReadonlyArray<number> = [];
@@ -17,6 +21,7 @@ const EMPTY_LEVELS: ReadonlyArray<number> = [];
 export type Dictation = {
   readonly state: VoiceInputState;
   readonly isAvailable: boolean;
+  readonly rawAudio: boolean;
   readonly levels: ReadonlyArray<number>;
   /** The draft already had text when this recording began. */
   readonly draftHadText: boolean;
@@ -40,6 +45,7 @@ export type Dictation = {
 export function useDictation(draft: {
   readonly ownerKey: string;
   readonly label: string;
+  readonly recordingHandler: VoiceInputTarget["recordingHandler"];
   readonly read: () => VoiceDraftSnapshot;
   readonly commit: (text: string, selection: VoiceDraftSnapshot["selection"]) => void;
 }): Dictation {
@@ -58,8 +64,9 @@ export function useDictation(draft: {
 
   const isOwner = global.ownerKey === draft.ownerKey;
   const state = isOwner ? global.state : IDLE_STATE;
-  const isAvailable = global.isAvailable && (!global.isBusy || isOwner);
-  const micVisible = global.isAvailable && isFocused;
+  const isAvailable =
+    (global.isAvailable || !!draft.recordingHandler) && (!global.isBusy || isOwner);
+  const micVisible = global.isAvailable && isFocused && !draft.recordingHandler;
   const prewarmConnection = useAtomValue(voicePrewarmConnectionAtom);
   useEffect(() => {
     if (micVisible && prewarmConnection) prewarmVoiceDestination(prewarmConnection);
@@ -69,6 +76,7 @@ export function useDictation(draft: {
   return {
     state,
     isAvailable,
+    rawAudio: isOwner && global.rawAudio,
     levels: isOwner ? global.levels : EMPTY_LEVELS,
     draftHadText: isOwner && global.draftHadText,
     start: () => {
@@ -78,6 +86,7 @@ export function useDictation(draft: {
       void globalVoiceSession.start({
         ownerKey: captured.ownerKey,
         label: captured.label,
+        recordingHandler: captured.recordingHandler,
         readDraft: () => ({
           ownerKey: captured.ownerKey,
           text:

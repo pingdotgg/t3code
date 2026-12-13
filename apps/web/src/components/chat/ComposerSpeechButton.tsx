@@ -78,6 +78,7 @@ export function StopGlyph() {
 
 type SpeechControlsProps = {
   state: VoiceInputState;
+  rawAudio?: boolean | undefined;
   shortcutLabel?: string | null | undefined;
   disabled?: boolean | undefined;
   /** Compact matches the `xs` buttons beside text-field editors. */
@@ -113,7 +114,9 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
   const label = idle
     ? retries
       ? gt`Retry transcription`
-      : gt`Start voice input`
+      : props.rawAudio
+        ? gt`Record audio`
+        : gt`Start voice input`
     : recording
       ? gt`Stop voice input`
       : (resolveSpeechPresentation(

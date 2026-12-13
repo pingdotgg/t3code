@@ -4,6 +4,7 @@ import {
   voiceInputBlocksSubmission,
   type VoiceDraftSnapshot,
   type VoiceInputControllerDependencies,
+  type VoiceRecordingHandler,
   type VoiceInputErrorCode,
   type VoiceInputState,
 } from "@t3tools/client-runtime/voice-input";
@@ -31,7 +32,7 @@ import {
   createBrowserVoiceInputPlatform,
 } from "./browserVoiceInput";
 import { runEnvironmentSpeech } from "./runEnvironmentSpeech";
-import { bindAudioGrant, readCleanupGrant } from "./voiceConsent";
+import { bindAudioGrant, readCleanupGrant, useRawAudioChoice } from "./voiceConsent";
 import { msg } from "gt-react";
 import { m } from "../i18n/messages";
 
@@ -57,6 +58,7 @@ export type VoiceRecordingContext = {
 };
 
 export type VoiceInputTarget = {
+  readonly attachRecording?: VoiceRecordingHandler | null;
   readonly ownerKey: string;
   /** Names the draft in the indicator shown while its editor is off screen. */
   readonly label: string | null;
@@ -85,9 +87,9 @@ export type VoiceInputSessionActivity = {
 };
 
 type SessionKey = {
-  /** Null is Apple Speech, which transcribes on this Mac without an environment. */
+  /** Apple Speech and attachment-only sessions don't need an environment. */
   readonly prepared: PreparedConnection | null;
-  readonly grantId: string;
+  readonly grantId: string | null;
   readonly cloudProvider: CloudSpeechProvider | undefined;
   readonly cloudModel: CloudSpeechModelId | undefined;
 };
@@ -138,7 +140,7 @@ export class VoiceInputSession {
 
   constructor(key: SessionKey) {
     this.key = key;
-    const hasAudioConsent = bindAudioGrant(key.grantId);
+    const hasAudioConsent = key.grantId ? bindAudioGrant(key.grantId) : () => false;
     let recordingPreferences:
       | {
           readonly cleanup: SpeechPostProcessingOptions | null;
@@ -238,7 +240,8 @@ export class VoiceInputSession {
       resolve: m,
       retryFailedRecording: true,
       recorder: platform.recorder,
-      getTranscriber: () => platform.transcriber,
+      getRecordingHandler: () => this.target?.attachRecording ?? null,
+      getTranscriber: () => (key.grantId ? platform.transcriber : null),
       requestPermission: async () => ({ granted: true, canAskAgain: true }),
       configureRecording: async () => undefined,
       releaseRecording: async () => platform.cancelRecording(),
@@ -469,16 +472,18 @@ export function useRetainedVoiceInputSession(input: {
   readonly cloudProvider?: CloudSpeechProvider | undefined;
   readonly cloudModel?: CloudSpeechModelId | undefined;
 }): VoiceInputSession | null {
-  const { grantId, cloudProvider, cloudModel } = input;
+  const [rawAudio] = useRawAudioChoice();
+  const { cloudProvider, cloudModel } = input;
   const prepared = input.onDevice ? null : input.prepared;
-  const ready = (input.onDevice === true || prepared !== null) && grantId !== null;
+  const grantId = input.onDevice || prepared ? input.grantId : null;
+  const ready = grantId !== null || rawAudio === true;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- retains the shared recording session for this destination while mounted
   useEffect(() => {
-    if (!ready || !grantId || typeof navigator === "undefined") return;
+    if (!ready || typeof navigator === "undefined") return;
     return retainVoiceInputSession({ prepared, grantId, cloudProvider, cloudModel });
   }, [ready, prepared, grantId, cloudProvider, cloudModel]);
   return useSyncExternalStore(subscribeRegistry, () =>
-    ready && grantId ? findSession({ prepared, grantId, cloudProvider, cloudModel }) : null,
+    ready ? findSession({ prepared, grantId, cloudProvider, cloudModel }) : null,
   );
 }
 

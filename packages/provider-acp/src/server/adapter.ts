@@ -534,7 +534,7 @@ export interface AcpAdapterV2Flavor {
     configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption>,
     modeState: AcpSessionModeState | undefined,
     modelState: EffectAcpSchema.SessionModelState | null | undefined,
-    options?: { readonly lastCatalogKey?: string | null },
+    options?: { readonly lastCatalogKey?: string | null; readonly supportsAudioInput?: boolean },
   ) => Effect.Effect<string | null | void>;
   readonly onUrlElicitation?: (input: {
     readonly elicitationId: string;
@@ -3078,12 +3078,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               const { epoch, key } = yield* Ref.get(lastPublishedCatalogKey);
               const configOptions = yield* targetRuntime.getConfigOptions;
               const modeState = yield* targetRuntime.getModeState;
-              const modelState = (yield* Ref.get(activeSessionSetup))?.sessionSetupResult.models;
+              const setup = yield* Ref.get(activeSessionSetup);
               const nextKey = yield* onSessionConfigurationUpdate(
                 configOptions,
                 modeState,
-                modelState,
-                { lastCatalogKey: key },
+                setup?.sessionSetupResult.models,
+                {
+                  lastCatalogKey: key,
+                  supportsAudioInput:
+                    setup?.initializeResult.agentCapabilities?.promptCapabilities?.audio === true,
+                },
               );
               if (nextKey === null || typeof nextKey === "string") {
                 yield* Ref.update(lastPublishedCatalogKey, (current) =>
@@ -11720,6 +11724,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 attachment.type !== "file" ||
                 ("source" in attachment && attachment.source?._tag === "pasted-text") ||
                 !attachment.name.toLowerCase().endsWith(".wav") ||
+                attachment.sizeBytes <= 44 ||
                 attachment.sizeBytes > remaining
               )
                 continue;

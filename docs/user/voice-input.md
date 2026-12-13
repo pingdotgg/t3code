@@ -4,7 +4,9 @@ Dictate into the composer, citation comments, diff/file annotations, PR comments
 
 ## Send a recording
 
-To let the model hear a recording, attach a `.wav` file to your message. The recording stays in the thread. For an editable draft, use the microphone.
+Turn on **Settings → Voice → Raw audio** on this device to record a message for a model that accepts audio. Stop the microphone to attach a WAV file to the draft. You can remove it or add text before sending. The recording skips transcription and transcript cleanup. Once sent, it stays in the thread for playback.
+
+Dictation is the default. It still applies to other editors and models that don’t advertise audio support. You can also attach an existing `.wav` file.
 
 - Codex sends audio to models that advertise audio input.
 - [Antigravity](./providers-antigravity.md#skills-and-attachments) supports WAV and other audio formats up to 20 MiB per file.

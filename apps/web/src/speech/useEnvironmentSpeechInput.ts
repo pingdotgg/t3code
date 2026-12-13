@@ -18,7 +18,7 @@ import type {
   SpeechBenchmarkTier,
 } from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import { chooseSetupSpeechModel } from "@t3tools/shared/speech";
+import { chooseSetupSpeechModel, encodeSpeechWav } from "@t3tools/shared/speech";
 import { useNavigate } from "@tanstack/react-router";
 import * as Option from "effect/Option";
 import { msg, useGT } from "gt-react";
@@ -38,7 +38,12 @@ import { useEnvironmentScope, usePreparedConnection } from "../state/session";
 import { useAppleSpeechLocales } from "./appleSpeech";
 import { preferredSpeechLanguages } from "./preferredSpeechLanguages";
 import { runEnvironmentSpeech } from "./runEnvironmentSpeech";
-import { bindAudioGrant, chooseAudioDestination, useAudioChoice } from "./voiceConsent";
+import {
+  bindAudioGrant,
+  chooseAudioDestination,
+  useAudioChoice,
+  useRawAudioChoice,
+} from "./voiceConsent";
 import {
   IDLE_VOICE_STATE,
   presentVoiceOwner,
@@ -91,6 +96,8 @@ export type VoiceInputPersistentDraft = {
 };
 
 type HookInput = {
+  /** Only set for a chat draft whose selected model accepts audio. */
+  readonly attachAudio?: ((file: File) => Promise<void>) | undefined;
   /** The draft's own environment. Optional transcript cleanup runs there, never on the audio destination. */
   readonly environmentId: EnvironmentId;
   /** The draft's project: its vocabulary on that environment and its name become recognition hints. */
@@ -181,6 +188,8 @@ export function useVoiceTranscriptionDestination() {
 
 export function useEnvironmentSpeechInput(input: HookInput) {
   const navigate = useNavigate();
+  const [rawAudioChoice, setRawAudioChoice] = useRawAudioChoice();
+  const rawAudio = rawAudioChoice === true && input.attachAudio !== undefined;
   const destination = useVoiceTranscriptionDestination();
   const prepared = destination.prepared;
   const onDevice = destination.onDevice === true;
@@ -274,7 +283,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- probes the chosen environment's speech status once its connection is available
   useEffect(() => {
-    if (!prepared || cloudProvider) return;
+    if (rawAudio || !prepared || cloudProvider) return;
     let disposed = false;
     void probeSpeechStatus(prepared)
       .then((value) => {
@@ -286,7 +295,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     return () => {
       disposed = true;
     };
-  }, [prepared, cloudProvider]);
+  }, [prepared, cloudProvider, rawAudio]);
   const currentStatus = !cloudProvider && status?.prepared === prepared ? status.value : null;
   const setupModelId = setup.model?.id;
 
@@ -360,8 +369,21 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     const live = () => mountedRef.current && latestRef.current.input.ownerKey === owner;
     return {
       ownerKey: owner,
+      attachRecording: rawAudio
+        ? async (uri, { signal }) => {
+            const response = await fetch(uri, { signal });
+            const samples = new Float32Array(await response.arrayBuffer());
+            signal.throwIfAborted();
+            const current = latestRef.current.input;
+            if (!live() || current.disabled || !current.attachAudio) {
+              throw new Error(m(msg("This draft is no longer available.")));
+            }
+            const file = new File([encodeSpeechWav(samples)], "Voice.wav", { type: "audio/wav" });
+            await current.attachAudio(file);
+          }
+        : null,
       label: latestRef.current.input.label ?? null,
-      persistent: persistent !== null,
+      persistent: !rawAudio && persistent !== null,
       open: persistent?.open ?? null,
       readDraft: () => {
         if (live()) return latestRef.current.input.readDraft();
@@ -514,6 +536,23 @@ export function useEnvironmentSpeechInput(input: HookInput) {
 
   const start = useStableCallback(async () => {
     if (latestRef.current.input.disabled) return;
+    if (rawAudio) {
+      if (session && !voiceInputBlocksSubmission(session.state))
+        await session.start(createTarget());
+      return;
+    }
+    if (rawAudioChoice === null && input.attachAudio) {
+      setRawAudioChoice(false);
+      toastManager.add({
+        type: "info",
+        title: m(msg("This model accepts audio. You can turn on raw audio in Voice settings.")),
+        timeout: 8000,
+        actionProps: {
+          children: m(msg("Voice settings")),
+          onClick: () => void navigate({ to: "/settings/voice", hash: "voice-raw-audio" }),
+        },
+      });
+    }
     if (setup.downloading) {
       // An inline download already reports beside the mic.
       if (!setup.inline) setSetup((current) => ({ ...current, open: true }));
@@ -616,7 +655,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   const { inline: inlineSetup, ...setupState } = setup;
   return {
     available:
-      destinationReady &&
+      (rawAudio || destinationReady) &&
       !busyElsewhere &&
       typeof navigator !== "undefined" &&
       Boolean(navigator.mediaDevices?.getUserMedia) &&
@@ -664,8 +703,10 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     blocksSubmission: voiceInputBlocksSubmission(state),
     freezesEditor: voiceInputBlocksSubmission(state),
     start,
+    rawAudio,
     prewarm: useStableCallback(() => {
-      if (!grantId || !prepared || cloudProvider || onDevice || state.phase !== "idle") return;
+      if (rawAudio || !grantId || !prepared || cloudProvider || onDevice || state.phase !== "idle")
+        return;
       // A cached missing-model status can predate a model selection; the environment decides.
       if (currentStatus?.supported === false) return;
       prewarmEnvironmentSpeech(prepared, runEnvironmentSpeech, bindAudioGrant(grantId));
