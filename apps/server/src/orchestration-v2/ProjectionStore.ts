@@ -9011,6 +9011,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         (yield* latestThreadEventSequence(threadId, cached.index.threadIds)) === cached.sequence
       )
         return null;
+      // Checked in SQL, so a fork that falls back loads no runs and no thread before the full index.
+      const [shape] = yield* sql<{ inherits: number }>`
+        SELECT ${inheritsShellHistory} AS inherits FROM orchestration_v2_projection_threads t
+        WHERE t.thread_id = ${threadId}`;
+      if (shape === undefined || (shape.inherits === 1 && cursorThreadId !== threadId)) return null;
       const records = yield* getThreadRecords(threadId, []);
       let inherited = 0;
       if (inheritedRunFork(records.thread) !== null) {
