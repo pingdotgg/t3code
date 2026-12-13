@@ -14,6 +14,7 @@ import {
   checkDatabaseFile,
   runMigrations,
 } from "./Migrations.ts";
+import { missingDatabaseError } from "./databaseMigrationHead.ts";
 import { initializeV2Database } from "./initializeV2Database.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
@@ -114,8 +115,16 @@ const makeLayerFromPath = <E, R>(makeSetup: (dbPath: string) => Layer.Layer<neve
       SqlError.isSqlError(error) && isDamagedDatabase(error)
         ? damagedDatabaseError(dbPath, error)
         : error;
-    const resolved = yield* fs.realPath(dbPath).pipe(Effect.orElseSucceed(() => dbPath));
-    if (yield* fs.exists(`${resolved}-wal`)) {
+    const resolved = yield* fs.realPath(dbPath).pipe(
+      Effect.catchIf(
+        (error) => error.reason._tag === "NotFound",
+        () => Effect.undefined,
+      ),
+    );
+    if (resolved === undefined) {
+      const error = missingDatabaseError(dbPath);
+      if (error) return yield* error;
+    } else if (yield* fs.exists(`${resolved}-wal`)) {
       yield* checkDatabaseFile(dbPath).pipe(Effect.mapError(openError));
     }
     return Layer.provideMerge(

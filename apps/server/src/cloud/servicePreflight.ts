@@ -66,6 +66,7 @@ export function runServicePreflight(input: {
       reason: `Could not read this database to confirm t3@${version} supports it.`,
     };
   }
+  if ("message" in recorded) return { status: "blocked", version, reason: recorded.message };
   const { reason } = checkMigrationHistory(recorded);
   if (reason) return { status: "blocked", version, reason };
 
