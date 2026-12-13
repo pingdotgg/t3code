@@ -40,6 +40,7 @@ import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as IpcChannels from "../ipc/channels.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopSshEnvironment from "../ssh/DesktopSshEnvironment.ts";
+import type { PreparedForkUpdate } from "./RemoteForkUpdate.ts";
 import * as DesktopUpdatePolicy from "./DesktopUpdatePolicy.ts";
 import {
   normalizeDesktopUpdateReleaseNotes,
@@ -230,8 +231,10 @@ export class DesktopUpdates extends Context.Service<
     ) => Effect.Effect<DesktopUpdateCheckResult>;
     readonly download: Effect.Effect<DesktopUpdateActionResult>;
     readonly install: Effect.Effect<DesktopUpdateActionResult>;
+    readonly usesCustomFeed?: boolean;
     readonly installPrepared: (
       expectedVersion: string,
+      fork?: PreparedForkUpdate,
     ) => Effect.Effect<DesktopPreparedUpdateInstallResult>;
   }
 >()("@t3tools/desktop/updates/DesktopUpdates") {}
@@ -961,7 +964,7 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  const installDownloadedUpdate = (expectedVersion?: string) =>
+  const installDownloadedUpdate = (expectedVersion?: string, fork?: PreparedForkUpdate) =>
     Effect.scoped(
       Effect.gen(function* () {
         const admission = yield* admitAfterCheck(
@@ -974,7 +977,9 @@ export const make = Effect.gen(function* () {
             if (
               (yield* Ref.get(desktopState.quitting)) ||
               !(yield* Ref.get(updaterConfiguredRef)) ||
-              !hasExpectedDownload
+              (fork
+                ? !state.enabled || state.channel !== "latest" || !(yield* fork.ready)
+                : !hasExpectedDownload)
             ) {
               return "refused" as const;
             }
@@ -987,7 +992,7 @@ export const make = Effect.gen(function* () {
               state.status === "downloaded" ||
               (state.status === "error" &&
                 (state.errorContext === null || state.errorContext === "install"));
-            if (!hasInstallableDownload) return "refused" as const;
+            if (!fork && !hasInstallableDownload) return "refused" as const;
             return (yield* tryStartUpdateAction("install"))
               ? ("admitted" as const)
               : ("refused" as const);
@@ -1003,7 +1008,8 @@ export const make = Effect.gen(function* () {
         return yield* Effect.gen(function* () {
           yield* writeUpdateRestartMarker;
           yield* writeUpdateInProgressMarker;
-          const { downloadedVersion } = yield* Ref.get(updateStateRef);
+          const downloadedVersion =
+            fork?.version ?? (yield* Ref.get(updateStateRef)).downloadedVersion;
           if (downloadedVersion !== null) yield* writeInstallRecord(downloadedVersion);
           // Stop pooled backends and SSH tunnels before quitAndInstall can outrun their scope finalizers.
           const instances = yield* pool.list;
@@ -1024,10 +1030,18 @@ export const make = Effect.gen(function* () {
             ],
             { concurrency: "unbounded" },
           );
-          yield* electronUpdater.quitAndInstall({
-            isSilent: true,
-            isForceRunAfter: true,
-          });
+          if (fork) {
+            const reason = yield* fork.install;
+            if (reason !== null) {
+              yield* recoverFailedInstall(reason);
+              return { accepted: true, completed: false, failed: true };
+            }
+          } else {
+            yield* electronUpdater.quitAndInstall({
+              isSilent: true,
+              isForceRunAfter: true,
+            });
+          }
           return { accepted: true, completed: false, failed: false };
         }).pipe(
           Effect.catchTags({
@@ -1595,8 +1609,12 @@ export const make = Effect.gen(function* () {
     install: installWithExpectedVersion().pipe(
       Effect.map(({ accepted, completed, state }) => ({ accepted, completed, state })),
     ),
-    installPrepared: Effect.fn("DesktopUpdates.installPrepared")(function (expectedVersion) {
-      return installWithExpectedVersion(expectedVersion);
+    usesCustomFeed: policy.feedUrl !== undefined,
+    installPrepared: Effect.fn("DesktopUpdates.installPrepared")(function (expectedVersion, fork) {
+      if (!fork) return installWithExpectedVersion(expectedVersion);
+      return installDownloadedUpdate(expectedVersion, fork).pipe(
+        Effect.zipWith(Ref.get(updateStateRef), (result, state) => ({ ...result, state })),
+      );
     }),
   });
 });

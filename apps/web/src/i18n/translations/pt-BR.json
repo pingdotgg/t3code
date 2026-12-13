@@ -17818,7 +17818,7 @@
   "6ec42e16c1f7a43b": "Type to cite",
   "3aa4fe322d7a774b": "With Type to cite on under Chat above, select text in a response and start typing: it cites the selection, the same as Cite, and what you type becomes the citation's comment.",
   "3e9d61a4f817456e": "Fork releases",
-  "47549ab18eb7b494": "Mac and Windows builds come from the fork's own releases. The sidebar's check-for-updates button checks for them, like Check now here. When a newer one is out, the sidebar button and the Release row here download it, then install it and restart T3 Code. If another release is detected before you install, the old download is discarded and the newer one downloads automatically. A download not installed within 24 hours is removed. If an install fails, the Release row says why and where its log is.",
+  "8a3c0fb18a0ae804": "Use a barra lateral ou a linha Versão desta página para baixar e instalar versões do fork no Mac e no Windows. Ao atualizar um computador vinculado que esteja executando esta versão ou uma mais recente, ele usará o mesmo instalador do fork e reiniciará o T3 Code após a confirmação.",
   "a4cb963d4a57890a": "Development build. Update checks run only in builds from the fork's release workflow.",
   "ec07cbdb92409301": ["Installing ", ["tag"], ". T3 Code will restart."],
   "008cf8d123f21e33": ["The last install of ", ["tag"], " failed. ", ["installFailure"]],
