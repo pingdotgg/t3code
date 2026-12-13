@@ -21,6 +21,9 @@ import type {
   PullRequestListState,
   PullRequestMergeCapabilities,
   PullRequestMergeMethod,
+  PullRequestCommitMessage,
+  PullRequestMergeMessage,
+  PullRequestMessageMergeMethod,
   PullRequestMergeQueueRemoval,
   PullRequestMergeQueueEntry,
   PullRequestMergeability,
@@ -557,6 +560,17 @@ export interface PullRequestProviderApi {
     input: ProviderRepositoryRef & { readonly number: number },
   ) => Effect.Effect<ProviderFilesViewed, PullRequestProviderError>;
 
+  /**
+   * The message the host would write for this method, with the head it was read for. Present
+   * exactly where `capabilities.mergeMessage` is, and `runAction` then honors `commitMessage`.
+   */
+  readonly getMergeMessage?: (
+    input: ProviderRepositoryRef & {
+      readonly number: number;
+      readonly mergeMethod: PullRequestMessageMergeMethod;
+    },
+  ) => Effect.Effect<PullRequestMergeMessage, PullRequestProviderError>;
+
   /** Line counts for every changed file. Optional: a host without one shows no breakdown. */
   readonly getFileStats?: (
     input: ProviderRepositoryRef & { readonly number: number },
@@ -591,6 +605,8 @@ export interface PullRequestProviderApi {
       /** Hosts that can pin a merge to a head commit do; the caller has already checked it. */
       readonly expectedHeadSha?: string;
       readonly removeAgentCreditsOnMerge?: boolean;
+      /** Replaces the host's message; the caller has checked the method, head pin and capability. */
+      readonly commitMessage?: PullRequestCommitMessage;
       readonly mergeMethod?: PullRequestMergeMethod;
       readonly updateMethod?: PullRequestUpdateMethod;
     },

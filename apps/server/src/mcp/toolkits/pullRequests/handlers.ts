@@ -1592,6 +1592,7 @@ const make = Effect.gen(function* () {
             action: input.auto === true ? "enable-auto-merge" : "merge",
             expectedHeadSha: input.expectedHeadSha,
             ...(input.method === undefined ? {} : { mergeMethod: input.method }),
+            ...(input.commitMessage === undefined ? {} : { commitMessage: input.commitMessage }),
             ...stack,
           })
           .pipe(Effect.mapError(forgeFailure));

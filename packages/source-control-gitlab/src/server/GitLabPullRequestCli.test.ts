@@ -615,9 +615,44 @@ layer("GitLabPullRequestCli.layer", (it) => {
         "Merge branch 'feature' into 'main'\n\nAdd thing\n\nCo-authored-by: Ada <ada@example.com>",
       ],
     },
+    {
+      // The edited message goes to the squash commit; the merge commit is still cleaned.
+      mergeMethod: "squash",
+      squashOnMerge: false,
+      squash: "Add thing\n\nCo-authored-by: Codex <noreply@openai.com>",
+      commitMessage: {
+        title: "Ship it",
+        body: "Why it ships.\n\nCo-authored-by: Claude <noreply@anthropic.com>",
+      },
+      flags: [
+        "--squash",
+        "--sha",
+        "head",
+        "--message",
+        "Merge branch 'feature' into 'main'\n\nAdd thing\n\nCo-authored-by: Ada <ada@example.com>",
+        "--squash-message",
+        "Ship it\n\nWhy it ships.\n\nCo-authored-by: Claude <noreply@anthropic.com>",
+      ],
+    },
+    {
+      // A project that always squashes writes the edited message to the squash commit.
+      mergeMethod: "merge",
+      squashOnMerge: true,
+      squash: null,
+      commitMessage: { title: "Ship it", body: "" },
+      flags: [
+        "--sha",
+        "head",
+        "--message",
+        "Merge branch 'feature' into 'main'\n\nAdd thing\n\nCo-authored-by: Ada <ada@example.com>",
+        "--squash",
+        "--squash-message",
+        "Ship it",
+      ],
+    },
   ] as const)(
-    "removes agent credits from GitLab's default messages for a $mergeMethod (squash on merge: $squashOnMerge)",
-    ({ mergeMethod, squashOnMerge, squash, flags }) =>
+    "writes GitLab's merge messages for a $mergeMethod (squash on merge: $squashOnMerge)",
+    ({ mergeMethod, squashOnMerge, squash, flags, ...rest }) =>
       Effect.gen(function* () {
         const credits =
           "Co-authored-by: Ada <ada@example.com>\nCo-authored-by: Claude <noreply@anthropic.com>";
@@ -654,6 +689,7 @@ layer("GitLabPullRequestCli.layer", (it) => {
           action: "merge",
           mergeMethod,
           removeAgentCreditsOnMerge: true,
+          ...("commitMessage" in rest ? { commitMessage: rest.commitMessage } : {}),
         });
 
         expect(mockedExecute.mock.calls.at(-1)?.[0].args).toEqual([
@@ -667,6 +703,47 @@ layer("GitLabPullRequestCli.layer", (it) => {
           ...flags,
         ]);
       }),
+  );
+
+  it.effect("prefills the message GitLab would write, split into a title and body", () =>
+    Effect.gen(function* () {
+      mockedExecute.mockReturnValue(
+        Effect.succeed(
+          output(
+            JSON.stringify({
+              data: {
+                project: {
+                  mergeRequest: {
+                    title: "Add thing",
+                    diffHeadSha: "head",
+                    squashOnMerge: false,
+                    defaultMergeCommitMessage:
+                      "Merge branch 'feature' into 'main'\r\n\r\nAdd thing",
+                    defaultSquashCommitMessage: null,
+                  },
+                },
+              },
+            }),
+          ),
+        ),
+      );
+      const cli = yield* GitLabPullRequestCli.GitLabPullRequestCli;
+      const read = (mergeMethod: "merge" | "squash") =>
+        cli.getMergeRequestMergeMessage({
+          cwd: "/w",
+          repository: "acme/web",
+          number: 7,
+          mergeMethod,
+        });
+
+      expect(yield* read("merge")).toEqual({
+        title: "Merge branch 'feature' into 'main'",
+        body: "Add thing",
+        headSha: "head",
+      });
+      // Without a squash template, GitLab squashes with the merge request's title.
+      expect(yield* read("squash")).toEqual({ title: "Add thing", body: "", headSha: "head" });
+    }),
   );
 
   it.effect("reverts a merged merge request onto a new branch and opens a merge request", () =>

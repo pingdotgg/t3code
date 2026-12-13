@@ -79,6 +79,7 @@ const CAPABILITIES: PullRequestCapabilities = {
   // after a push is CI that never started rather than a read that saw nothing.
   checksAlwaysReport: true,
   withheldFileDiff: true,
+  mergeMessage: true,
 };
 
 const UNAVAILABLE_REQUIREMENT = {
@@ -779,6 +780,9 @@ export const make = Effect.gen(function* () {
         })
         .pipe(Effect.mapError(fail("setLabels"))),
 
+    getMergeMessage: (input) =>
+      cli.getPullRequestMergeMessage(input).pipe(Effect.mapError(fail("getMergeMessage"))),
+
     runAction: (input) =>
       cli
         .runPullRequestAction({
@@ -788,6 +792,7 @@ export const make = Effect.gen(function* () {
           number: input.number,
           action: input.action,
           ...(input.removeAgentCreditsOnMerge === true ? { removeAgentCreditsOnMerge: true } : {}),
+          ...(input.commitMessage === undefined ? {} : { commitMessage: input.commitMessage }),
           ...(input.stackNumber === undefined ? {} : { stackNumber: input.stackNumber }),
           ...(input.expectedStackHeads === undefined
             ? {}

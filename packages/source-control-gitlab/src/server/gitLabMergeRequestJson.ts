@@ -1562,7 +1562,7 @@ export function decodeBranchJson(raw: string): Result.Result<
 
 export const MERGE_MESSAGES_GRAPHQL_QUERY = `query($fullPath: ID!, $iid: String!) {
   project(fullPath: $fullPath) {
-    mergeRequest(iid: $iid) { title squashOnMerge defaultMergeCommitMessage defaultSquashCommitMessage }
+    mergeRequest(iid: $iid) { title diffHeadSha squashOnMerge defaultMergeCommitMessage defaultSquashCommitMessage }
   }
 }`;
 
@@ -1575,6 +1575,7 @@ const RawMergeMessagesSchema = Schema.Struct({
         mergeRequest: Schema.NullOr(
           Schema.Struct({
             title: Schema.optional(Schema.NullOr(Schema.String)),
+            diffHeadSha: Schema.optional(Schema.NullOr(Schema.String)),
             squashOnMerge: Schema.optional(Schema.NullOr(Schema.Boolean)),
             defaultMergeCommitMessage: Schema.optional(Schema.NullOr(Schema.String)),
             defaultSquashCommitMessage: Schema.optional(Schema.NullOr(Schema.String)),
@@ -1589,6 +1590,7 @@ const decodeMergeMessages = decodeJsonResult(RawMergeMessagesSchema);
 
 export interface GitLabMergeMessages {
   readonly title: string | null;
+  readonly headSha: string | null;
   readonly merge: string | null;
   readonly squash: string | null;
   /** GitLab squashes when the project always does or the merge request asks to. */
@@ -1603,6 +1605,7 @@ export function decodeMergeMessagesJson(
     const mergeRequest = decoded.data.project?.mergeRequest;
     return {
       title: mergeRequest?.title ?? null,
+      headSha: mergeRequest?.diffHeadSha ?? null,
       merge: mergeRequest?.defaultMergeCommitMessage ?? null,
       squash: mergeRequest?.defaultSquashCommitMessage ?? null,
       squashOnMerge: mergeRequest?.squashOnMerge === true,

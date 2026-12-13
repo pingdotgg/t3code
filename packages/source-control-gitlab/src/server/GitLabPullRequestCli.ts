@@ -29,6 +29,9 @@ import type {
   PullRequestListState,
   PullRequestMergeCapabilities,
   PullRequestMergeMethod,
+  PullRequestCommitMessage,
+  PullRequestMergeMessage,
+  PullRequestMessageMergeMethod,
   PullRequestOmittedFileStat,
   PullRequestReaction,
   PullRequestReactionContent,
@@ -618,9 +621,19 @@ export class GitLabPullRequestCli extends Context.Service<
       readonly action: PullRequestAction;
       readonly mergeMethod?: PullRequestMergeMethod;
       readonly removeAgentCreditsOnMerge?: boolean;
+      /** Written to the squash commit when GitLab squashes, otherwise to the merge commit. */
+      readonly commitMessage?: PullRequestCommitMessage;
       /** The head the caller reviewed; a merge refuses any other. */
       readonly expectedHeadSha?: string;
     }) => Effect.Effect<ProviderChangeRequestSummary | void, GitLabPullRequestCliError>;
+
+    readonly getMergeRequestMergeMessage: (input: {
+      readonly cwd: string;
+      readonly host?: string | undefined;
+      readonly repository: string;
+      readonly number: number;
+      readonly mergeMethod: PullRequestMessageMergeMethod;
+    }) => Effect.Effect<PullRequestMergeMessage, GitLabPullRequestCliError>;
 
     readonly updateMergeRequest: (input: {
       readonly cwd: string;
@@ -1040,6 +1053,23 @@ function colourLabels(
   if (graphql === null) return rest;
   const byName = new Map(graphql.map((label) => [label.name, label]));
   return rest.map((label) => byName.get(label.name) ?? label);
+}
+
+/** GitLab keeps one message per commit, so the title is its first line and the body follows a blank line. */
+function joinCommitMessage(message: PullRequestCommitMessage): string {
+  const body = message.body.trim();
+  return body === "" ? message.title : `${message.title}\n\n${message.body.replace(/^\s*\n/, "")}`;
+}
+
+function splitCommitMessage(text: string): PullRequestCommitMessage {
+  const [title = "", ...rest] = text.replace(/\r\n/g, "\n").split("\n");
+  return {
+    title: title.trim(),
+    body: rest
+      .join("\n")
+      .replace(/^\s*\n/, "")
+      .trimEnd(),
+  };
 }
 
 function actionArgs(
@@ -1872,6 +1902,21 @@ export const make = Effect.gen(function* () {
             );
       }),
     );
+
+  const readMergeMessages = (input: {
+    readonly cwd: string;
+    readonly host?: string | undefined;
+    readonly repository: string;
+    readonly number: number;
+  }) =>
+    graphqlRead({
+      cwd: input.cwd,
+      host: input.host,
+      operation: "getMergeMessages",
+      query: MERGE_MESSAGES_GRAPHQL_QUERY,
+      variables: { fullPath: input.repository, iid: String(input.number) },
+      decode: decodeMergeMessagesJson,
+    });
 
   const graphqlRead = <A>(input: {
     readonly cwd: string;
@@ -2924,6 +2969,26 @@ export const make = Effect.gen(function* () {
       );
     }),
 
+    getMergeRequestMergeMessage: Effect.fn("GitLabPullRequestCli.getMergeRequestMergeMessage")(
+      function* (input) {
+        const messages = yield* readMergeMessages(input);
+        if (messages.headSha === null) {
+          return yield* new GitLabDiffRefsUnavailableError({
+            command: "glab",
+            cwd: input.cwd,
+            number: input.number,
+          });
+        }
+        const squashes = input.mergeMethod === "squash" || messages.squashOnMerge;
+        return {
+          ...splitCommitMessage(
+            (squashes ? messages.squash : messages.merge) ?? messages.title ?? "",
+          ),
+          headSha: messages.headSha,
+        };
+      },
+    ),
+
     runMergeRequestAction: Effect.fn("GitLabPullRequestCli.runMergeRequestAction")(
       function* (input) {
         // `glab mr merge` arms auto-merge and never disarms it, so the one direction the CLI has
@@ -2980,26 +3045,32 @@ export const make = Effect.gen(function* () {
             "--sha",
             input.mergeMethod === "rebase" ? refs.headSha : (input.expectedHeadSha ?? refs.headSha),
           );
-          if (input.removeAgentCreditsOnMerge === true) {
+          if (input.removeAgentCreditsOnMerge === true || input.commitMessage !== undefined) {
             // Read after the SHA guard, so a push since then fails the merge instead of
             // merging commits whose credits these messages don't cover.
-            const messages = yield* graphqlRead({
-              cwd: input.cwd,
-              host: input.host,
-              operation: "getMergeMessages",
-              query: MERGE_MESSAGES_GRAPHQL_QUERY,
-              variables: { fullPath: input.repository, iid: String(input.number) },
-              decode: decodeMergeMessagesJson,
-            });
+            const messages = yield* readMergeMessages(input);
+            const squashes = input.mergeMethod === "squash" || messages.squashOnMerge;
+            const custom =
+              input.commitMessage === undefined ? null : joinCommitMessage(input.commitMessage);
             // glab drops an empty message, which would bring the credits back.
             const clean = (message: string) => {
               const cleaned = removeAgentCredits(message);
               return cleaned.trim() === "" ? (messages.title ?? message) : cleaned;
             };
-            const merge = messages.merge === null ? null : clean(messages.merge);
+            const merge =
+              custom !== null && !squashes
+                ? custom
+                : messages.merge === null || input.removeAgentCreditsOnMerge !== true
+                  ? null
+                  : clean(messages.merge);
             if (merge !== null && merge !== messages.merge) flags.push("--message", merge);
-            const squashes = input.mergeMethod === "squash" || messages.squashOnMerge;
-            const squash = messages.squash === null || !squashes ? null : clean(messages.squash);
+            const squash = !squashes
+              ? null
+              : custom !== null
+                ? custom
+                : messages.squash === null || input.removeAgentCreditsOnMerge !== true
+                  ? null
+                  : clean(messages.squash);
             if (squash !== null && squash !== messages.squash) {
               // glab takes a squash message only alongside --squash, which changes nothing here.
               if (!flags.includes("--squash")) flags.push("--squash");

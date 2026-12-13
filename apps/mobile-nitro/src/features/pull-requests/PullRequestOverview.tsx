@@ -530,6 +530,7 @@ function BranchRow(props: { readonly pr: PullRequestDetail }) {
 function MergeControls(props: { readonly pr: PullRequestDetail }) {
   const theme = useTheme();
   const m = useMessages();
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const { params, permissions, action: stateAction, stack } = useOverview();
   const { pr } = props;
   const term = stateAction.term;
@@ -651,6 +652,19 @@ function MergeControls(props: { readonly pr: PullRequestDetail }) {
       (stack.stack ? stackAutoMerge && scope !== null && scope.reason === null : canMergeSingle)) &&
     permissions.canWrite &&
     canPerformPullRequestAction(pr, autoAction);
+
+  const messageMethod = method === "merge" || method === "squash" ? method : null;
+  const messageAction =
+    pr.capabilities.mergeMessage !== true ||
+    pr.mergeQueue ||
+    stack.stack !== null ||
+    messageMethod === null
+      ? null
+      : canMerge
+        ? "merge"
+        : canAutoMerge && autoAction === "enable-auto-merge"
+          ? "enable-auto-merge"
+          : null;
 
   const perform = async (
     action: "merge" | "enable-auto-merge" | "disable-auto-merge",
@@ -790,6 +804,18 @@ function MergeControls(props: { readonly pr: PullRequestDetail }) {
           on: id === method,
           disabled: !canMerge && !canAutoMerge,
         })),
+        ...(messageAction
+          ? [
+              {
+                id: "edit-commit-message",
+                title: m(msg("Edit commit message…")),
+                group: "",
+                on: false,
+                systemImage: "pencil",
+                disabled: false,
+              },
+            ]
+          : []),
         ...(canAutoMerge
           ? [
               {
@@ -879,6 +905,13 @@ function MergeControls(props: { readonly pr: PullRequestDetail }) {
                   if (selected) {
                     setSelectedMethod(selected);
                     void savePreferences({ pullRequestMergeMethod: selected });
+                  } else if (id === "edit-commit-message" && messageAction && messageMethod) {
+                    navigation.push("PullRequestMergeMessage", {
+                      ...params,
+                      action: messageAction,
+                      mergeMethod: messageMethod,
+                      ...(pr.headSha ? { shownHeadSha: pr.headSha } : {}),
+                    });
                   } else if (id === autoAction && canAutoMerge) confirm(autoAction);
                 }}
               />

@@ -325,6 +325,8 @@ export const PullRequestCapabilities = Schema.Struct({
   checksAlwaysReport: Schema.optional(Schema.Boolean),
   /** The diff can read one file the paged diff withheld as too large (`PullRequestDiffInput.path`). */
   withheldFileDiff: Schema.optional(Schema.Boolean),
+  /** Squash and merge commits take `PullRequestActionInput.commitMessage`, prefilled from `pullRequests.mergeMessage`. */
+  mergeMessage: Schema.optional(Schema.Boolean),
 });
 export type PullRequestCapabilities = typeof PullRequestCapabilities.Type;
 
@@ -861,6 +863,33 @@ export const PullRequestStackHead = Schema.Struct({
 });
 export type PullRequestStackHead = typeof PullRequestStackHead.Type;
 
+/** The methods that write a commit whose message can be chosen. */
+export const PullRequestMessageMergeMethod = Schema.Literals(["merge", "squash"]);
+export type PullRequestMessageMergeMethod = typeof PullRequestMessageMergeMethod.Type;
+
+export const PullRequestCommitMessage = Schema.Struct({
+  title: TrimmedNonEmptyString.check(Schema.isMaxLength(1024)).check(
+    Schema.isPattern(/^[^\r\n]*$/),
+  ),
+  // Preserve whitespace because it affects Markdown formatting; empty means no body.
+  body: Schema.String.check(Schema.isMaxLength(65_536)),
+});
+export type PullRequestCommitMessage = typeof PullRequestCommitMessage.Type;
+
+export const PullRequestMergeMessageInput = Schema.Struct({
+  ...PullRequestRef.fields,
+  mergeMethod: PullRequestMessageMergeMethod,
+});
+export type PullRequestMergeMessageInput = typeof PullRequestMergeMessageInput.Type;
+
+/** The host's default message, as `removeAgentCreditsOnMerge` would leave it, for the head it describes. */
+export const PullRequestMergeMessage = Schema.Struct({
+  title: Schema.String,
+  body: Schema.String,
+  headSha: TrimmedNonEmptyString,
+});
+export type PullRequestMergeMessage = typeof PullRequestMergeMessage.Type;
+
 export const PullRequestActionInput = Schema.Struct({
   /** Native stack scope; only send to environments advertising pullRequestStackActions. */
   stackNumber: Schema.optional(PositiveInt),
@@ -871,6 +900,11 @@ export const PullRequestActionInput = Schema.Struct({
   action: PullRequestAction,
   mergeMethod: Schema.optional(PullRequestMergeMethod),
   updateMethod: Schema.optional(PullRequestUpdateMethod),
+  /**
+   * Replaces the host's message for a `merge` or `enable-auto-merge` with a squash or merge method.
+   * Needs `capabilities.mergeMessage` and `expectedHeadSha`, so new commits cannot slip under it.
+   */
+  commitMessage: Schema.optional(PullRequestCommitMessage),
   /** Opt-in, because older clients decode the action's success as void and reject a summary. */
   replyWithSummary: Schema.optional(Schema.Literal(true)),
 });

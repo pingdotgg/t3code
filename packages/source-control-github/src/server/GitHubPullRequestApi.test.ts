@@ -1928,7 +1928,12 @@ layer("GitHubPullRequestApi.layer", (it) => {
   const mergeMessage = (body: string, isMergeQueueEnabled = false) => ({
     data: {
       repository: {
-        pullRequest: { isMergeQueueEnabled, headRefOid: "abc123", viewerMergeBodyText: body },
+        pullRequest: {
+          isMergeQueueEnabled,
+          headRefOid: "abc123",
+          viewerMergeHeadlineText: "Add thing (#7)",
+          viewerMergeBodyText: body,
+        },
       },
     },
   });
@@ -2354,6 +2359,75 @@ layer("GitHubPullRequestApi.layer", (it) => {
           },
         ]);
       }),
+  );
+
+  it.effect("writes an edited message as is and reads the default it replaces", () =>
+    Effect.gen(function* () {
+      route(
+        ["query PullRequestMergeMessage", mergeMessage("Details")],
+        ["query PullRequestActionState", actionState()],
+      );
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const target = { cwd: "/w", repository: "acme/web", host: "github.com", number: 7 };
+
+      expect(yield* cli.getPullRequestMergeMessage({ ...target, mergeMethod: "merge" })).toEqual({
+        title: "Add thing (#7)",
+        body: "Details",
+        headSha: "abc123",
+      });
+      expect(variablesOf("query PullRequestMergeMessage")[0]?.["method"]).toBe("MERGE");
+
+      // Credits the reader chose to keep stay, and GitHub's own message is not read again.
+      yield* cli.runPullRequestAction({
+        ...target,
+        action: "enable-auto-merge",
+        mergeMethod: "squash",
+        expectedHeadSha: "abc123",
+        removeAgentCreditsOnMerge: true,
+        commitMessage: { title: "Ship it", body: "Co-authored-by: Claude <noreply@anthropic.com>" },
+      });
+      expect(variablesOf("query PullRequestMergeMessage")).toHaveLength(1);
+      expect(variablesOf("enablePullRequestAutoMerge(")).toEqual([
+        {
+          input: {
+            pullRequestId: "PR_7",
+            mergeMethod: "SQUASH",
+            expectedHeadOid: "abc123",
+            commitHeadline: "Ship it",
+            commitBody: "Co-authored-by: Claude <noreply@anthropic.com>",
+          },
+        },
+      ]);
+    }),
+  );
+
+  it.effect("refuses an edited message where a merge queue writes its own", () =>
+    Effect.gen(function* () {
+      route(
+        ["query PullRequestMergeMessage", mergeMessage("Details", true)],
+        ["query PullRequestActionState", actionState({ isMergeQueueEnabled: true })],
+      );
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const target = { cwd: "/w", repository: "acme/web", host: "github.com", number: 7 };
+
+      const read = yield* Effect.flip(
+        cli.getPullRequestMergeMessage({ ...target, mergeMethod: "squash" }),
+      );
+      const merge = yield* Effect.flip(
+        cli.runPullRequestAction({
+          ...target,
+          action: "merge",
+          mergeMethod: "squash",
+          expectedHeadSha: "abc123",
+          commitMessage: { title: "Ship it", body: "" },
+        }),
+      );
+      expect([read._tag, merge._tag]).toEqual([
+        "GitHubMergeQueueMessageError",
+        "GitHubMergeQueueMessageError",
+      ]);
+      expect(variablesOf("enqueuePullRequest(")).toEqual([]);
+    }),
   );
 
   it.effect("merges at once when auto-merge is asked of a pull request that is ready now", () =>
