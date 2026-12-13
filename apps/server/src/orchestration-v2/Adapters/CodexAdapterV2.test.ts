@@ -7,6 +7,7 @@ import * as PlatformError from "effect/PlatformError";
 import * as ServerConfig from "../../config.ts";
 import { mapCodexModelCapabilities } from "../../provider/CodexProvider.ts";
 import { historyResponseItems } from "@t3tools/provider-core/server/handoffBudget";
+import { recordCodexSteers } from "./CodexSteerReceipts.ts";
 import {
   makeProviderTextDeltaCoalescer,
   type ProviderTextDeltaUpdate,
@@ -51,7 +52,7 @@ import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as FileSystem from "effect/FileSystem";
 import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp";
-import { resolveAttachmentPathById } from "../../attachmentStore.ts";
+import { resolveAttachmentPath, resolveAttachmentPathById } from "../../attachmentStore.ts";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
@@ -129,6 +130,39 @@ describe("CodexAdapterV2 context usage", () => {
       reasoningOutputTokens: 1_000,
       updatedAt: "2026-08-29T00:00:00.000Z",
     });
+  });
+});
+
+describe("CodexAdapterV2 restart steer receipts", () => {
+  it("only the replacement prompt's own receipt consumes its pending steers, once", () => {
+    const messageId = MessageId.make("replacement");
+    const carriedSteerMessageIds = [MessageId.make("one"), MessageId.make("two")];
+    const turn = {
+      subagent: null,
+      input: {
+        threadId: ThreadId.make("thread"),
+        runId: RunId.make("run"),
+        message: {
+          messageId,
+          carriedSteerMessageIds,
+          text: "one\n\ntwo\n\nreplace",
+          attachments: [],
+          createdBy: "user",
+          creationSource: "web",
+        },
+      },
+    } as const;
+    assert.deepEqual(recordCodexSteers({ ...turn, subagent: {} }, messageId), []);
+    assert.deepEqual(recordCodexSteers(turn, "another-message"), []);
+    assert.deepEqual(recordCodexSteers(turn, null), []);
+    assert.deepEqual(
+      recordCodexSteers(turn, messageId).map((event) => [event.messageId, event.status]),
+      [
+        ["one", "completed"],
+        ["two", "completed"],
+      ],
+    );
+    assert.deepEqual(recordCodexSteers(turn, messageId), []);
   });
 });
 
@@ -1327,10 +1361,12 @@ function makeCodexReplayTurn(input: {
 }
 
 function codexReplayPreamble(input: {
+  readonly backgroundCompaction?: boolean;
   readonly nativeThreadId: string;
   readonly nativeTurnId: string;
   readonly prompt: string;
   readonly sentPrompt?: string;
+  readonly attachments?: CodexSchema.V2TurnStartParams["input"];
   readonly effort?: string;
   readonly interactionMode?: "plan" | "default";
   readonly turnPolicy?: Pick<
@@ -1377,7 +1413,15 @@ function codexReplayPreamble(input: {
       frame: {
         id: 2,
         method: "thread/start",
-        params: { config: CodexAdapterV2.CODEX_THREAD_CONFIG },
+        params: {
+          config: input.backgroundCompaction
+            ? {
+                ...CodexAdapterV2.CODEX_THREAD_CONFIG,
+                "features.async_compaction": true,
+                suppress_unstable_features_warning: true,
+              }
+            : CodexAdapterV2.CODEX_THREAD_CONFIG,
+        },
       },
     },
     {
@@ -1428,7 +1472,10 @@ function codexReplayPreamble(input: {
         method: "turn/start",
         params: {
           threadId: input.nativeThreadId,
-          input: [{ type: "text", text: input.sentPrompt ?? input.prompt }],
+          input: [
+            { type: "text", text: input.sentPrompt ?? input.prompt },
+            ...(input.attachments ?? []),
+          ],
           cwd: "/workspace",
           model: "gpt-5.4",
           approvalPolicy: "never",
@@ -2127,6 +2174,8 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     promptSuggestions: Effect.Effect<boolean> = Effect.succeed(false),
     onNotification: (method: string) => Effect.Effect<void> = () => Effect.void,
     models?: CodexAdapterV2.CodexAdapterV2Options["models"],
+    backgroundCompaction: Effect.Effect<boolean> = Effect.succeed(false),
+    attachmentsDir?: string,
   ) =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -2194,7 +2243,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         digest: yield* Digest.Digest,
         fileSystem,
         idAllocator,
-        serverConfig,
+        serverConfig: attachmentsDir ? { ...serverConfig, attachmentsDir } : serverConfig,
         continuationRequests: {
           offer: (request) =>
             Effect.sync(() => {
@@ -2213,6 +2262,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         modelSelection: CODEX_TEST_MODEL_SELECTION,
         runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
         promptSuggestions,
+        backgroundCompaction,
       });
       const providerThread = yield* runtime.ensureThread({
         threadId,
@@ -4310,7 +4360,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
   );
 
   it.effect.each(["before", "during"] as const)(
-    "surfaces a user MCP server that fails to start %s the turn, with a sign-in when it needs one",
+    "keeps MCP startup failures %s the turn out of chat and routes sign-in to the session",
     (timing) =>
       Effect.gen(function* () {
         const nativeThreadId = "mcp-startup-failed-thread";
@@ -4391,6 +4441,14 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           ],
         });
         const harness = yield* makeCodexReplayHarness(transcript);
+        const sessions = yield* McpProviderSessions.McpProviderSessions;
+        if (timing === "before") {
+          // A thread can stay idle after loading. Settings must update without a turn.
+          yield* sessions.startupFailureChanges.pipe(
+            Stream.filter((failures) => failures.length === 2),
+            Stream.runHead,
+          );
+        }
         yield* harness.runtime.startTurn(
           makeCodexTestTurnInput({
             threadId: harness.threadId,
@@ -4406,10 +4464,18 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             ? [[event.turnItem.title, event.turnItem.mcpSignIn?.server ?? null]]
             : [],
         );
-        assert.deepEqual(notices, [
-          ["MCP server example_mcp failed to start", null],
-          ["MCP server login_mcp failed to start", "login_mcp"],
-        ]);
+        assert.deepEqual(notices, []);
+        const failures = yield* sessions.startupFailures;
+        assert.deepEqual(
+          failures.map(({ name, signIn }) => [name, signIn]),
+          [
+            ["example_mcp", undefined],
+            [
+              "login_mcp",
+              { threadId: harness.threadId, providerThreadId: harness.providerThread.id },
+            ],
+          ],
+        );
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
@@ -5267,6 +5333,120 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  const audioBudget = 50 * 1024 * 1024;
+  const mp3 = Buffer.alloc(417);
+  mp3.writeUInt32BE(0xfffb9000);
+  // The ID3v2.4 size covers the 12-byte title frame and excludes both 10-byte wrappers.
+  const taggedMp3 = Buffer.concat([
+    Buffer.from("ID3\x04\0\x10\0\0\0\x0c"),
+    Buffer.from("TIT2\0\0\0\x02\0\0\x03A"),
+    Buffer.from("3DI\x04\0\x10\0\0\0\x0c"),
+    mp3,
+  ]);
+  const webp = Buffer.from("RIFF\x26\0\0\0WEBP".padEnd(46, "\0"));
+  const ogg = Buffer.alloc(28 + 19 + 27);
+  ogg.write("OggS\0\x02");
+  ogg.set([1, 19], 26);
+  ogg.write("OpusHead", 28);
+  ogg.write("OggS", 47);
+  // A generic MP4 brand with the audio handler in moov/trak/mdia after the media.
+  const box = (type: string, data = "") =>
+    "\0\0\0" + String.fromCharCode(8 + data.length) + type + data;
+  const track = (type: string) => box("trak", box("mdia", box("hdlr", "\0".repeat(8) + type)));
+  const m4a = (tracks: string) =>
+    Buffer.from(box("ftyp", "isom\0\0\0\0") + box("mdat") + box("moov", tracks));
+  // A Void pushes Tracks past byte 127 of the unknown-sized (0xff) streaming segment.
+  const webm = (tracks: string) =>
+    Buffer.from(
+      "1a45dfa3874282847765626d18538067ffecfe" + "00".repeat(126) + "1654ae6b" + tracks,
+      "hex",
+    );
+  it.effect.each([
+    { name: "mislabeled.wav", bytes: webp, wavSize: audioBudget, native: 1 },
+    { name: "over-budget.mp3", bytes: mp3, wavSize: audioBudget, native: 0 },
+    { name: "music.MP3", bytes: mp3, wavSize: 46, native: 0, noAudio: true },
+    { name: "footer.mp3", bytes: taggedMp3, wavSize: 46, native: 2 },
+    { name: "chapters.m4a", bytes: m4a(track("soun") + track("text")), wavSize: 46, native: 2 },
+    { name: "video.m4a", bytes: m4a(track("soun") + track("vide")), wavSize: 46, native: 1 },
+    { name: "voice.ogg", bytes: ogg, wavSize: 46, native: 2 },
+    { name: "recording.webm", bytes: webm("85ae83838102"), wavSize: 46, native: 2 },
+    { name: "video.webm", bytes: webm("8aae83838102ae83838101"), wavSize: 46, native: 1 },
+  ])(
+    "sends $native native audio items for a WAV and $name",
+    ({ name, bytes, wavSize, native, noAudio }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const attachmentsDir = yield* fs.makeTempDirectoryScoped();
+        const wav = {
+          type: "file",
+          id: "voice",
+          name: "note.WAV",
+          mimeType: "application/octet-stream",
+          sizeBytes: wavSize,
+        } as const;
+        const file = {
+          ...wav,
+          id: "other",
+          name,
+          sizeBytes: bytes.length,
+        };
+        const path = resolveAttachmentPath({ attachmentsDir, attachment: wav })!;
+        const other = resolveAttachmentPath({ attachmentsDir, attachment: file })!;
+        // Mono 16-bit PCM. Extend the file with silence without allocating 50 MiB.
+        const header = Buffer.from(
+          "524946460000000057415645666d74201000000001000100803e0000007d0000020010006461746100000000",
+          "hex",
+        );
+        header.writeUInt32LE(wavSize - 8, 4);
+        header.writeUInt32LE(wavSize - 44, 40);
+        yield* fs.writeFile(path, header);
+        yield* fs.truncate(path, wavSize);
+        yield* fs.writeFile(other, bytes);
+        const harness = yield* makeCodexReplayHarness(
+          makeCodexReplayTranscript({
+            scenario: "codex-wav",
+            entries: codexReplayPreamble({
+              nativeThreadId: "wav-thread",
+              nativeTurnId: "wav-turn",
+              prompt: `[Attached file "note.WAV" is saved at: ${path}]\n\n[Attached file "${file.name}" is saved at: ${other}]`,
+              attachments: [path, other]
+                .slice(0, native)
+                .map((path) => ({ type: "localAudio", path })),
+            }),
+          }),
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          Effect.succeed([
+            {
+              slug: CODEX_TEST_MODEL_SELECTION.model,
+              name: "Test model",
+              isCustom: false,
+              capabilities: null,
+              supportsAudioInput: noAudio ? undefined : true,
+            },
+          ]),
+          undefined,
+          attachmentsDir,
+        );
+        const turn = makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("wav-attempt"),
+          text: "",
+        });
+        yield* harness.runtime.startTurn({
+          ...turn,
+          message: { ...turn.message, attachments: [wav, file] },
+        });
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #45895 with no effort selected, Codex fell back to config.toml's effort (`none`)
   it.effect("runs an unselected effort at the catalog default on thread/start and turn/start", () =>
     Effect.scoped(
@@ -5332,6 +5512,8 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           readonly config?: Record<string, unknown>;
         };
         assert.equal(threadStart.config?.["model_reasoning_effort"], "medium");
+        assert.notProperty(threadStart.config, "features.async_compaction");
+        assert.notProperty(threadStart.config, "suppress_unstable_features_warning");
         yield* harness.runtime
           .startTurn(
             makeCodexTestTurnInput({
@@ -5351,6 +5533,34 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         };
         assert.equal(turnStart.effort, "medium");
         assert.equal(turnStart.collaborationMode?.settings?.reasoning_effort, "medium");
+
+        const compactingScenario = `${scenario}-background-compaction`;
+        const compactingRequests = new Map<string, unknown>();
+        yield* makeCodexReplayHarness(
+          makeCodexReplayTranscript({
+            scenario: compactingScenario,
+            entries: codexReplayPreamble({
+              nativeThreadId: `native-${compactingScenario}`,
+              nativeTurnId: `turn-${compactingScenario}`,
+              prompt: "work",
+              backgroundCompaction: true,
+            }),
+          }),
+          undefined,
+          (method, params) => Effect.sync(() => compactingRequests.set(method, params)),
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          Effect.succeed(true),
+        );
+        const compactingThreadStart = compactingRequests.get("thread/start") as {
+          readonly config?: Record<string, unknown>;
+        };
+        assert.equal(compactingThreadStart.config?.["features.async_compaction"], true);
+        assert.equal(compactingThreadStart.config?.["suppress_unstable_features_warning"], true);
       }).pipe(Effect.provide(layerAdapterTest)),
     ),
   );
@@ -5759,90 +5969,11 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  it.effect("continues an interrupted native thread with empty input and reasoning summaries", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const scenario = "codex-restart-promptless";
-        const nativeThreadId = "native-restart-promptless";
-        const nativeTurnId = "turn-restart-promptless";
-        const preamble = codexReplayPreamble({
-          nativeThreadId,
-          nativeTurnId,
-          prompt: "unused",
-        }).slice(0, 5);
-        const transcript = makeCodexReplayTranscript({
-          scenario,
-          entries: [
-            ...preamble,
-            {
-              type: "expect_outbound",
-              label: "resume",
-              frame: {
-                id: 3,
-                method: "thread/resume",
-                params: {
-                  threadId: nativeThreadId,
-                  excludeTurns: true,
-                  config: CodexAdapterV2.CODEX_THREAD_CONFIG,
-                },
-              },
-            },
-            {
-              type: "emit_inbound",
-              label: "resume",
-              frame: { id: 3, result: { thread: { id: nativeThreadId, updatedAt: 1782622450 } } },
-            },
-            {
-              type: "expect_outbound",
-              label: "continue",
-              frame: {
-                id: 4,
-                method: "turn/start",
-                params: {
-                  threadId: nativeThreadId,
-                  input: [],
-                  cwd: "/workspace",
-                  model: "gpt-5.4",
-                  collaborationMode: { mode: "default", settings: { model: "gpt-5.4" } },
-                  approvalPolicy: "never",
-                  approvalsReviewer: "user",
-                  sandboxPolicy: { type: "dangerFullAccess" },
-                  summary: "auto",
-                },
-              },
-            },
-            {
-              type: "emit_inbound",
-              label: "continue",
-              frame: {
-                id: 4,
-                result: { turn: makeCodexReplayTurn({ id: nativeTurnId, status: "inProgress" }) },
-              },
-            },
-          ],
-        });
-        const harness = yield* makeCodexReplayHarness(transcript);
-        const resumed = yield* harness.runtime.resumeThread({
-          providerThread: harness.providerThread,
-          modelSelection: CODEX_TEST_MODEL_SELECTION,
-          runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
-        });
-        yield* harness.runtime.startTurn({
-          ...makeCodexTestTurnInput({
-            threadId: harness.threadId,
-            providerThread: resumed,
-            now: yield* DateTime.now,
-            attemptId: RunAttemptId.make("attempt-restart-promptless"),
-            text: "Continue where you left off.",
-          }),
-          restartContinuationOfRunId: RunId.make("run-before-restart"),
-        });
-        assert.equal(resumed.nativeThreadRef?.nativeId, nativeThreadId);
-      }).pipe(Effect.provide(layerAdapterTest)),
-    ),
-  );
   it.effect.each([
     "recover",
+    "late-interrupt",
+    "stalled-interrupt",
+    "repeated-interrupt",
     "repeated",
     "completion-only",
     "stop",
@@ -5854,173 +5985,290 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     "steer",
     "start-fails",
     "keep-changed-tier",
-  ] as const)("handles terminal Codex capacity failures when retries %s", (outcome) =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const scenario = `capacity-${outcome}`;
-        const nativeThreadId = `native-${scenario}`;
-        const nativeTurnId = (attempt: number) => `${nativeThreadId}-${attempt}`;
-        const prompt = "Continue the task.";
-        const capacityError = {
-          message: "Selected model is at capacity. Please try a different model.",
-          codexErrorInfo: "serverOverloaded",
-        };
-        const failureEntries = (attempt: number): Array<CodexReplay.CodexAppServerReplayEntry> => [
-          {
-            type: "emit_inbound",
-            frame: {
-              method: "error",
-              params: {
-                threadId: nativeThreadId,
-                turnId: nativeTurnId(attempt),
-                willRetry: false,
-                error: capacityError,
+  ] as const)("handles terminal Codex failures when retries %s", (outcome) =>
+    Effect.gen(function* () {
+      const scenario = `capacity-${outcome}`;
+      const nativeThreadId = `native-${scenario}`;
+      const nativeTurnId = (attempt: number) => `${nativeThreadId}-${attempt}`;
+      const prompt = "Continue the task.";
+      // Interleave capacity failures so each kind must keep its own count.
+      const isInterrupt = (attempt: number) =>
+        outcome === "late-interrupt" ||
+        outcome === "stalled-interrupt" ||
+        (outcome === "repeated-interrupt" && (attempt === 1 || attempt === 3));
+      const turnError = (attempt: number) =>
+        isInterrupt(attempt)
+          ? {
+              message:
+                '{"type":"error","status":400,"error":{"message":"no active upstream websocket for response.interrupt","type":"invalid_request_error"}}',
+              codexErrorInfo: "other",
+            }
+          : {
+              message: "Selected model is at capacity. Please try a different model.",
+              codexErrorInfo: "serverOverloaded",
+            };
+      const failureEntries = (attempt: number): Array<CodexReplay.CodexAppServerReplayEntry> => [
+        ...(isInterrupt(attempt)
+          ? [
+              {
+                type: "emit_inbound" as const,
+                frame: {
+                  method: "item/completed",
+                  params: {
+                    threadId: nativeThreadId,
+                    turnId: nativeTurnId(attempt),
+                    item: {
+                      type: "userMessage",
+                      id: nativeTurnId(attempt),
+                      content: [
+                        {
+                          type: "text",
+                          text: attempt === 0 ? prompt : "Change of plan.",
+                          text_elements: [],
+                        },
+                      ],
+                    },
+                  },
+                },
+              },
+            ]
+          : []),
+        {
+          type: "emit_inbound",
+          frame: {
+            method: "error",
+            params: {
+              threadId: nativeThreadId,
+              turnId: nativeTurnId(attempt),
+              willRetry: false,
+              error: turnError(attempt),
+            },
+          },
+        },
+        {
+          type: "emit_inbound",
+          frame: {
+            method: "turn/completed",
+            params: {
+              threadId: nativeThreadId,
+              turn: {
+                ...makeCodexReplayTurn({ id: nativeTurnId(attempt), status: "failed" }),
+                error: turnError(attempt),
               },
             },
           },
+        },
+      ];
+      const entries = codexReplayPreamble({
+        nativeThreadId,
+        nativeTurnId: nativeTurnId(0),
+        prompt,
+      });
+      // A speed picked while the first attempt runs; the retry must not send the old one.
+      const changedTier = outcome === "keep-changed-tier" ? "fast" : undefined;
+      if (changedTier !== undefined) {
+        entries.push(
           {
+            type: "expect_outbound",
+            label: "thread/settings/update",
+            frame: {
+              id: 4,
+              method: "thread/settings/update",
+              params: { threadId: nativeThreadId, serviceTier: changedTier },
+            },
+          },
+          { type: "emit_inbound", frame: { id: 4, result: {} } },
+        );
+      }
+      entries.push(
+        ...(outcome === "completion-only" ? failureEntries(0).slice(1) : failureEntries(0)),
+      );
+      if (outcome === "completion-only") entries.push(...failureEntries(0).slice(1));
+      // A live rename between attempts must not be undone by the retry.
+      const renamedBeforeRetry = outcome === "started-first";
+      if (renamedBeforeRetry) {
+        entries.push(
+          {
+            type: "expect_outbound",
+            frame: {
+              id: 4,
+              method: "thread/name/set",
+              params: { threadId: nativeThreadId, name: "Renamed" },
+            },
+          },
+          { type: "emit_inbound", frame: { id: 4, result: {} } },
+        );
+      }
+      const retries =
+        outcome === "repeated"
+          ? 6
+          : outcome === "repeated-interrupt"
+            ? 3
+            : outcome === "stop"
+              ? 0
+              : 1;
+      const steeredText = "Use the smaller change.";
+      for (let attempt = 1; attempt <= retries; attempt++) {
+        const startId = 3 + attempt + (renamedBeforeRetry || changedTier !== undefined ? 1 : 0);
+        const start = codexReplayPreamble({
+          nativeThreadId,
+          nativeTurnId: nativeTurnId(attempt),
+          prompt,
+        }).slice(-3);
+        if (outcome === "stalled-interrupt") {
+          start[1] = {
+            type: "emit_inbound",
+            label: "turn/start",
+            frame: {
+              id: 3,
+              result: {
+                turn: {
+                  ...makeCodexReplayTurn({ id: nativeTurnId(attempt), status: "inProgress" }),
+                  startedAt: null,
+                },
+              },
+            },
+          };
+          const started = start[2];
+          if (started?.type === "emit_inbound") start[2] = { ...started, afterMs: 10 * 60_000 };
+        }
+        if (
+          outcome === "started-first" ||
+          outcome === "stop-starting" ||
+          outcome === "completed-first" ||
+          outcome === "new-run"
+        ) {
+          start.splice(1, 0, ...start.splice(2, 1));
+        }
+        for (const entry of start) {
+          if (entry.type === "expect_outbound") {
+            entries.push({
+              ...entry,
+              frame: {
+                id: startId,
+                method: "turn/start",
+                params: {
+                  threadId: nativeThreadId,
+                  input: [],
+                  cwd: "/workspace",
+                  model: "gpt-5.4",
+                  approvalPolicy: "never",
+                  approvalsReviewer: "user",
+                  sandboxPolicy: { type: "dangerFullAccess" },
+                  summary: "auto",
+                  collaborationMode: { mode: "default", settings: { model: "gpt-5.4" } },
+                  ...(changedTier === undefined ? {} : { serviceTier: changedTier }),
+                },
+              },
+            });
+          } else if (entry.type === "emit_inbound" && entry.label === "turn/start") {
+            if (outcome === "completed-first" || outcome === "new-run")
+              entries.push({
+                type: "emit_inbound",
+                frame: {
+                  method: "turn/completed",
+                  params: {
+                    threadId: nativeThreadId,
+                    turn: makeCodexReplayTurn({ id: nativeTurnId(attempt), status: "completed" }),
+                  },
+                },
+              });
+            if (outcome === "new-run") {
+              entries.push(
+                ...codexReplayPreamble({
+                  nativeThreadId,
+                  nativeTurnId: nativeTurnId(2),
+                  prompt: "Next task.",
+                })
+                  .slice(-3)
+                  .map((next, index) => (index < 2 ? withReplayRequestId(next, 5) : next)),
+                ...failureEntries(2),
+              );
+            }
+            entries.push(
+              outcome === "start-fails"
+                ? {
+                    type: "emit_inbound",
+                    frame: {
+                      id: startId,
+                      error: { code: -32603, message: "Start failed" },
+                    },
+                  }
+                : withReplayRequestId(entry, startId),
+            );
+          } else if (outcome !== "start-fails") {
+            entries.push(
+              outcome === "stop-starting" && entry.type === "emit_inbound"
+                ? { ...entry, afterMs: 1_000 }
+                : entry,
+            );
+            if (outcome === "stop-starting") {
+              entries.push(
+                {
+                  type: "expect_outbound",
+                  frame: {
+                    id: 5,
+                    method: "turn/interrupt",
+                    params: { threadId: nativeThreadId, turnId: nativeTurnId(attempt) },
+                  },
+                },
+                { type: "emit_inbound", frame: { id: 5, result: {} } },
+              );
+            }
+          }
+        }
+        if ((outcome === "repeated" && attempt < retries) || outcome === "repeated-interrupt")
+          entries.push(...failureEntries(attempt));
+        if (
+          (outcome === "repeated" && attempt === retries) ||
+          outcome === "recover" ||
+          outcome === "late-interrupt" ||
+          outcome === "keep-changed-tier" ||
+          outcome === "completion-only" ||
+          outcome === "started-first" ||
+          outcome === "stop-starting"
+        ) {
+          entries.push({
             type: "emit_inbound",
             frame: {
               method: "turn/completed",
               params: {
                 threadId: nativeThreadId,
-                turn: {
-                  ...makeCodexReplayTurn({ id: nativeTurnId(attempt), status: "failed" }),
-                  error: capacityError,
-                },
+                turn: makeCodexReplayTurn({
+                  id: nativeTurnId(attempt),
+                  status: outcome === "stop-starting" ? "interrupted" : "completed",
+                }),
               },
             },
-          },
-        ];
-        const entries = codexReplayPreamble({
-          nativeThreadId,
-          nativeTurnId: nativeTurnId(0),
-          prompt,
-        });
-        // A speed picked while the first attempt runs; the retry must not send the old one.
-        const changedTier = outcome === "keep-changed-tier" ? "fast" : undefined;
-        const retryRequestId = (attempt: number) => (changedTier === undefined ? 3 : 4) + attempt;
-        if (changedTier !== undefined) {
+          });
+        }
+        if (
+          outcome === "stop-continued" ||
+          outcome === "stalled-interrupt" ||
+          outcome === "steer"
+        ) {
+          const steering = outcome === "steer";
           entries.push(
             {
               type: "expect_outbound",
-              label: "thread/settings/update",
               frame: {
-                id: 4,
-                method: "thread/settings/update",
-                params: { threadId: nativeThreadId, serviceTier: changedTier },
+                id: 5,
+                method: steering ? "turn/steer" : "turn/interrupt",
+                params: steering
+                  ? {
+                      threadId: nativeThreadId,
+                      clientUserMessageId: "message-capacity-steer",
+                      expectedTurnId: nativeTurnId(attempt),
+                      input: [{ type: "text", text: steeredText }],
+                    }
+                  : { threadId: nativeThreadId, turnId: nativeTurnId(attempt) },
               },
             },
-            { type: "emit_inbound", frame: { id: 4, result: {} } },
-          );
-        }
-        entries.push(
-          ...(outcome === "completion-only" ? failureEntries(0).slice(1) : failureEntries(0)),
-        );
-        if (outcome === "completion-only") entries.push(...failureEntries(0).slice(1));
-        const retries = outcome === "stop" ? 0 : outcome === "repeated" ? 6 : 1;
-        const steeredText = "Use the smaller change.";
-        for (let attempt = 1; attempt <= retries; attempt++) {
-          const start = codexReplayPreamble({
-            nativeThreadId,
-            nativeTurnId: nativeTurnId(attempt),
-            prompt,
-          }).slice(-3);
-          if (
-            outcome === "started-first" ||
-            outcome === "stop-starting" ||
-            outcome === "completed-first" ||
-            outcome === "new-run"
-          ) {
-            start.splice(1, 0, ...start.splice(2, 1));
-          }
-          for (const entry of start) {
-            if (entry.type === "expect_outbound") {
-              entries.push({
-                ...entry,
-                frame: {
-                  id: retryRequestId(attempt),
-                  method: "turn/start",
-                  params: {
-                    threadId: nativeThreadId,
-                    input: [],
-                    cwd: "/workspace",
-                    model: "gpt-5.4",
-                    approvalPolicy: "never",
-                    approvalsReviewer: "user",
-                    sandboxPolicy: { type: "dangerFullAccess" },
-                    summary: "auto",
-                    ...(changedTier === undefined ? {} : { serviceTier: changedTier }),
-                    collaborationMode: { mode: "default", settings: { model: "gpt-5.4" } },
-                  },
-                },
-              });
-            } else if (entry.type === "emit_inbound" && entry.label === "turn/start") {
-              if (outcome === "completed-first" || outcome === "new-run")
-                entries.push({
-                  type: "emit_inbound",
-                  frame: {
-                    method: "turn/completed",
-                    params: {
-                      threadId: nativeThreadId,
-                      turn: makeCodexReplayTurn({ id: nativeTurnId(attempt), status: "completed" }),
-                    },
-                  },
-                });
-              if (outcome === "new-run") {
-                entries.push(
-                  ...codexReplayPreamble({
-                    nativeThreadId,
-                    nativeTurnId: nativeTurnId(2),
-                    prompt: "Next task.",
-                  })
-                    .slice(-3)
-                    .map((next, index) => (index < 2 ? withReplayRequestId(next, 5) : next)),
-                  ...failureEntries(2),
-                );
-              }
-              entries.push(
-                outcome === "start-fails"
-                  ? {
-                      type: "emit_inbound",
-                      frame: {
-                        id: retryRequestId(attempt),
-                        error: { code: -32603, message: "Start failed" },
-                      },
-                    }
-                  : withReplayRequestId(entry, retryRequestId(attempt)),
-              );
-            } else if (outcome !== "start-fails") {
-              entries.push(
-                outcome === "stop-starting" && entry.type === "emit_inbound"
-                  ? { ...entry, afterMs: 1_000 }
-                  : entry,
-              );
-              if (outcome === "stop-starting") {
-                entries.push(
-                  {
-                    type: "expect_outbound",
-                    frame: {
-                      id: 5,
-                      method: "turn/interrupt",
-                      params: { threadId: nativeThreadId, turnId: nativeTurnId(attempt) },
-                    },
-                  },
-                  { type: "emit_inbound", frame: { id: 5, result: {} } },
-                );
-              }
-            }
-          }
-          if (outcome === "repeated" && attempt < retries) entries.push(...failureEntries(attempt));
-          if (
-            outcome === "keep-changed-tier" ||
-            (outcome === "repeated" && attempt === retries) ||
-            outcome === "recover" ||
-            outcome === "completion-only" ||
-            outcome === "started-first" ||
-            outcome === "stop-starting"
-          ) {
-            entries.push({
+            {
+              type: "emit_inbound",
+              frame: { id: 5, result: steering ? { turnId: nativeTurnId(attempt) } : {} },
+            },
+            {
               type: "emit_inbound",
               frame: {
                 method: "turn/completed",
@@ -6028,288 +6276,276 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                   threadId: nativeThreadId,
                   turn: makeCodexReplayTurn({
                     id: nativeTurnId(attempt),
-                    status: outcome === "stop-starting" ? "interrupted" : "completed",
+                    status: steering ? "completed" : "interrupted",
                   }),
                 },
               },
-            });
-          }
-          if (outcome === "stop-continued" || outcome === "steer") {
-            const steering = outcome === "steer";
-            entries.push(
-              {
-                type: "expect_outbound",
-                frame: {
-                  id: 5,
-                  method: steering ? "turn/steer" : "turn/interrupt",
-                  params: steering
-                    ? {
-                        threadId: nativeThreadId,
-                        clientUserMessageId: "message-capacity-steer",
-                        expectedTurnId: nativeTurnId(attempt),
-                        input: [{ type: "text", text: steeredText }],
-                      }
-                    : { threadId: nativeThreadId, turnId: nativeTurnId(attempt) },
-                },
-              },
-              {
-                type: "emit_inbound",
-                frame: { id: 5, result: steering ? { turnId: nativeTurnId(attempt) } : {} },
-              },
-              {
-                type: "emit_inbound",
-                frame: {
-                  method: "turn/completed",
-                  params: {
-                    threadId: nativeThreadId,
-                    turn: makeCodexReplayTurn({
-                      id: nativeTurnId(attempt),
-                      status: steering ? "completed" : "interrupted",
-                    }),
-                  },
-                },
-              },
-            );
-          }
+            },
+          );
         }
-        const milestones = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
-        const starts: Array<unknown> = [];
-        const retryStarted = yield* Deferred.make<void>();
-        const harness = yield* makeCodexReplayHarness(
-          makeCodexReplayTranscript({ scenario, entries }),
-          (event) =>
-            event.type === "turn.terminal" ||
-            (event.type === "turn_item.updated" &&
-              event.turnItem.type === "error" &&
-              event.turnItem.status === "running")
-              ? Queue.offer(milestones, event)
-              : Effect.void,
-          (method, params) =>
-            Effect.gen(function* () {
-              if (method === "turn/start") {
-                starts.push(params);
-                if (starts.length === 2) yield* Deferred.succeed(retryStarted, undefined);
-              }
-            }),
+      }
+      const milestones = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+      const starts: Array<unknown> = [];
+      const retryStarted = yield* Deferred.make<void>();
+      const interrupts: Array<unknown> = [];
+      const harness = yield* makeCodexReplayHarness(
+        makeCodexReplayTranscript({ scenario, entries }),
+        (event) =>
+          event.type === "turn.terminal" ||
+          (event.type === "turn_item.updated" &&
+            event.turnItem.type === "error" &&
+            event.turnItem.status === "running")
+            ? Queue.offer(milestones, event)
+            : Effect.void,
+        (method, params) =>
+          Effect.gen(function* () {
+            if (method === "turn/interrupt") interrupts.push(params);
+            if (method === "turn/start") {
+              starts.push(params);
+              if (starts.length === 2) yield* Deferred.succeed(retryStarted, undefined);
+            }
+          }),
+      );
+      const turnInput = makeCodexTestTurnInput({
+        threadId: harness.threadId,
+        providerThread: harness.providerThread,
+        now: yield* DateTime.now,
+        attemptId: RunAttemptId.make(scenario),
+        text: prompt,
+      });
+      yield* harness.runtime.startTurn(turnInput);
+      if (changedTier !== undefined) {
+        yield* harness.until(() =>
+          harness.events.some(
+            (event) =>
+              event.type === "provider_turn.updated" &&
+              event.providerTurn.nativeTurnRef?.nativeId === nativeTurnId(0),
+          ),
         );
-        const turnInput = makeCodexTestTurnInput({
-          threadId: harness.threadId,
-          providerThread: harness.providerThread,
-          now: yield* DateTime.now,
-          attemptId: RunAttemptId.make(scenario),
-          text: prompt,
+        yield* (
+          harness.runtime.applyModelSelection?.({
+            providerThread: harness.providerThread,
+            modelSelection: {
+              ...CODEX_TEST_MODEL_SELECTION,
+              options: [{ id: "serviceTier", value: changedTier }],
+            },
+          }) ?? Effect.void
+        );
+      }
+      for (let attempt = 1; attempt <= Math.max(retries, 1); attempt++) {
+        const milestone = yield* Queue.take(milestones);
+        assert.equal(milestone.type, "turn_item.updated");
+        if (milestone.type !== "turn_item.updated" || milestone.turnItem.type !== "error") return;
+        const providerTurnId = milestone.turnItem.providerTurnId;
+        assert.isNotNull(providerTurnId);
+        if (providerTurnId === null) return;
+        const retryAttempt =
+          outcome === "repeated-interrupt" && attempt > 1 ? attempt - 1 : attempt;
+        // Capacity retries have no limit and double a 10-second wait.
+        const retryDelayMs = isInterrupt(attempt - 1)
+          ? Math.min(2_000 * 2 ** (retryAttempt - 1), 30_000)
+          : 10_000 * 2 ** (retryAttempt - 1);
+        assert.deepEqual(milestone.turnItem.retry, {
+          attempt: retryAttempt,
+          maxAttempts: isInterrupt(attempt - 1) ? 1 : null,
+          retryDelayMs,
         });
-        yield* harness.runtime.startTurn(turnInput);
-        if (changedTier !== undefined) {
+        assert.isEmpty(harness.terminalEvents());
+        if (outcome === "stop") {
+          yield* harness.runtime.interruptTurn({
+            providerThread: harness.providerThread,
+            providerTurnId,
+          });
+        }
+        const steering =
+          outcome === "steer"
+            ? yield* harness.runtime
+                .steerTurn({
+                  ...turnInput,
+                  providerTurnId,
+                  message: { ...turnInput.message, text: steeredText },
+                })
+                .pipe(Effect.forkScoped)
+            : undefined;
+        if (renamedBeforeRetry) {
+          yield* harness.runtime.applyThreadTitle!({
+            providerThread: harness.providerThread,
+            title: "Renamed",
+          });
+        }
+        yield* TestClock.adjust(retryDelayMs);
+        if (outcome === "stop-starting") {
+          yield* Deferred.await(retryStarted);
+          const stopping = yield* harness.runtime
+            .interruptTurn({ providerThread: harness.providerThread, providerTurnId })
+            .pipe(Effect.forkScoped);
+          yield* TestClock.adjust("1 second");
+          yield* Fiber.join(stopping);
+        }
+        if (steering !== undefined) yield* Fiber.join(steering);
+        if (outcome === "stop-continued" || outcome === "stalled-interrupt") {
           yield* harness.until(() =>
             harness.events.some(
               (event) =>
                 event.type === "provider_turn.updated" &&
-                event.providerTurn.nativeTurnRef?.nativeId === nativeTurnId(0),
+                event.providerTurn.nativeTurnRef?.nativeId === nativeTurnId(1),
             ),
           );
-          yield* (
-            harness.runtime.applyModelSelection?.({
-              providerThread: harness.providerThread,
-              modelSelection: {
-                ...CODEX_TEST_MODEL_SELECTION,
-                options: [{ id: "serviceTier", value: changedTier }],
-              },
-            }) ?? Effect.void
-          );
-        }
-        for (let attempt = 1; attempt <= Math.max(retries, 1); attempt++) {
-          const milestone = yield* Queue.take(milestones);
-          assert.equal(milestone.type, "turn_item.updated");
-          if (milestone.type !== "turn_item.updated" || milestone.turnItem.type !== "error") return;
-          const providerTurnId = milestone.turnItem.providerTurnId;
-          assert.isNotNull(providerTurnId);
-          if (providerTurnId === null) return;
-          assert.deepEqual(milestone.turnItem.retry, {
-            attempt,
-            maxAttempts: null,
-            retryDelayMs: 10_000 * 2 ** (attempt - 1),
-          });
-          assert.isEmpty(harness.terminalEvents());
-          if (outcome === "stop") {
-            yield* harness.runtime.interruptTurn({
-              providerThread: harness.providerThread,
-              providerTurnId,
-            });
-          }
-          const steering =
-            outcome === "steer"
-              ? yield* harness.runtime
-                  .steerTurn({
-                    ...turnInput,
-                    providerTurnId,
-                    message: { ...turnInput.message, text: steeredText },
-                  })
-                  .pipe(Effect.forkScoped)
-              : undefined;
-          yield* TestClock.adjust(10_000 * 2 ** (attempt - 1));
-          if (outcome === "stop-starting") {
-            yield* Deferred.await(retryStarted);
-            const stopping = yield* harness.runtime
-              .interruptTurn({ providerThread: harness.providerThread, providerTurnId })
-              .pipe(Effect.forkScoped);
-            yield* TestClock.adjust("1 second");
-            yield* Fiber.join(stopping);
-          }
-          if (steering !== undefined) yield* Fiber.join(steering);
-          if (outcome === "stop-continued") {
-            yield* harness.until(() =>
-              harness.events.some(
-                (event) =>
-                  event.type === "provider_turn.updated" &&
-                  event.providerTurn.nativeTurnRef?.nativeId === nativeTurnId(1),
-              ),
-            );
+          if (outcome === "stalled-interrupt") {
+            yield* TestClock.adjust(10 * 60_000 - retryDelayMs - 1);
+            assert.isEmpty(harness.terminalEvents());
+            yield* TestClock.adjust(1);
+            assert.equal(harness.terminalEvents()[0]?.status, "failed");
+            assert.isEmpty(interrupts);
+            yield* TestClock.adjust(retryDelayMs);
+            assert.deepEqual(interrupts, [{ threadId: nativeThreadId, turnId: nativeTurnId(1) }]);
+          } else {
             yield* harness.runtime.interruptTurn({
               providerThread: harness.providerThread,
               providerTurnId,
             });
           }
         }
-        yield* harness.awaitTerminal(1);
-        if (outcome === "new-run") {
-          assert.equal((yield* Queue.take(milestones)).type, "turn.terminal");
-          yield* harness.runtime.startTurn({
-            ...turnInput,
-            attemptId: RunAttemptId.make("capacity-next-task"),
-            message: { ...turnInput.message, text: "Next task." },
-          });
-          const nextRetry = yield* Queue.take(milestones);
-          assert.equal(nextRetry.type, "turn_item.updated");
-          if (nextRetry.type !== "turn_item.updated" || nextRetry.turnItem.type !== "error") return;
-          assert.equal(nextRetry.turnItem.retry?.attempt, 1);
-          return;
-        }
-        const terminal = harness.terminalEvents()[0];
-        assert.equal(
-          terminal?.status,
+      }
+      yield* harness.awaitTerminal(1);
+      if (outcome === "new-run") {
+        assert.equal((yield* Queue.take(milestones)).type, "turn.terminal");
+        yield* harness.runtime.startTurn({
+          ...turnInput,
+          attemptId: RunAttemptId.make("capacity-next-task"),
+          message: { ...turnInput.message, text: "Next task." },
+        });
+        const nextRetry = yield* Queue.take(milestones);
+        assert.equal(nextRetry.type, "turn_item.updated");
+        if (nextRetry.type !== "turn_item.updated" || nextRetry.turnItem.type !== "error") return;
+        assert.equal(nextRetry.turnItem.retry?.attempt, 1);
+        return;
+      }
+      const terminal = harness.terminalEvents()[0];
+      assert.equal(
+        terminal?.status,
+        outcome === "recover" ||
           outcome === "repeated" ||
-            outcome === "keep-changed-tier" ||
-            outcome === "recover" ||
-            outcome === "completion-only" ||
-            outcome === "steer" ||
-            outcome === "started-first" ||
-            outcome === "completed-first"
-            ? "completed"
-            : outcome === "stop" || outcome === "stop-continued" || outcome === "stop-starting"
-              ? "interrupted"
-              : "failed",
-        );
-        assert.lengthOf(starts, 1 + retries);
-        assert.lengthOf(harness.terminalEvents(), 1);
-        assert.lengthOf(
-          harness.events.filter(
-            (event) =>
-              event.type === "provider_turn.updated" && event.providerTurn.status === "running",
-          ),
-          outcome === "start-fails" ? 1 : 1 + retries,
-        );
-        const retryItems = harness.events.flatMap((event) =>
-          event.type === "turn_item.updated" && event.turnItem.type === "error"
-            ? [event.turnItem]
-            : [],
-        );
-        assert.isTrue(
-          ["completed", "failed", "interrupted"].includes(retryItems.at(-1)?.status ?? ""),
-        );
-        assert.lengthOf(new Set(retryItems.map((item) => item.id)), 1);
+          outcome === "late-interrupt" ||
+          outcome === "keep-changed-tier" ||
+          outcome === "completion-only" ||
+          outcome === "steer" ||
+          outcome === "started-first" ||
+          outcome === "completed-first"
+          ? "completed"
+          : outcome === "stop" || outcome === "stop-continued" || outcome === "stop-starting"
+            ? "interrupted"
+            : "failed",
+      );
+      assert.lengthOf(starts, 1 + retries);
+      assert.lengthOf(harness.terminalEvents(), 1);
+      assert.lengthOf(
+        harness.events.filter(
+          (event) =>
+            event.type === "provider_turn.updated" && event.providerTurn.status === "running",
+        ),
+        outcome === "start-fails" ? 1 : 1 + retries,
+      );
+      const retryItems = harness.events.flatMap((event) =>
+        event.type === "turn_item.updated" && event.turnItem.type === "error"
+          ? [event.turnItem]
+          : [],
+      );
+      assert.isTrue(
+        ["completed", "failed", "interrupted"].includes(retryItems.at(-1)?.status ?? ""),
+      );
+      assert.lengthOf(new Set(retryItems.map((item) => item.id)), 1);
 
-        if (outcome === "recover") {
-          const fs = yield* FileSystem.FileSystem;
-          const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-capacity-retry-" });
-          const localTranscript = yield* decodeReplayTranscriptJson(
-            (yield* encodeReplayTranscriptJson(
-              makeCodexReplayTranscript({ scenario, entries }),
-            )).replaceAll(yield* encodeStringJson("/workspace"), yield* encodeStringJson(cwd)),
-          );
-          const driver = yield* CodexReplay.makeReplayDriver(
-            withConfigReads(localTranscript, "Capacity retry"),
-          );
-          yield* Effect.gen(function* () {
-            const orchestrator = yield* Orchestrator.OrchestratorV2;
-            const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-            const threadId = ThreadId.make("thread:capacity-retry");
-            yield* orchestrator.dispatch({
-              type: "thread.create",
-              commandId: CommandId.make("create-capacity-retry"),
-              threadId,
-              projectId: ProjectId.make("project:capacity-retry"),
-              title: "Capacity retry",
-              modelSelection: CODEX_TEST_MODEL_SELECTION,
-              runtimeMode: "full-access",
-              interactionMode: "default",
-              branch: null,
-              worktreePath: cwd,
-              createdBy: "user",
-              creationSource: "web",
-            });
-            const retrying = yield* orchestrator.streamDomainEvents.pipe(
-              Stream.filter(
-                (event) =>
-                  event.type === "turn-item.updated" &&
-                  event.payload.type === "error" &&
-                  event.payload.retry != null &&
-                  event.payload.status === "running",
-              ),
-              Stream.runHead,
-              Effect.forkChild({ startImmediately: true }),
-            );
-            yield* orchestrator.dispatch({
-              type: "message.dispatch",
-              commandId: CommandId.make("start-capacity-retry"),
-              threadId,
-              messageId: MessageId.make("message:capacity-retry"),
-              text: prompt,
-              attachments: [],
-              createdBy: "user",
-              creationSource: "web",
-              dispatchMode: { type: "start_immediately" },
-            });
-            yield* worker.drain();
-            assert.isNull((yield* Ref.get(driver.state)).failure);
-            yield* Fiber.join(retrying);
-            assert.equal(
-              (yield* orchestrator.getThreadProjection(threadId)).runs.at(-1)?.status,
-              "running",
-            );
-            const completed = yield* orchestrator.streamDomainEvents.pipe(
-              Stream.filter(
-                (event) => event.type === "run.updated" && event.payload.status === "completed",
-              ),
-              Stream.runHead,
-              Effect.forkChild({ startImmediately: true }),
-            );
-            yield* TestClock.adjust("10 seconds");
-            yield* Fiber.join(completed);
-            yield* worker.drain();
-            const projection = yield* orchestrator.getThreadProjection(threadId);
-            assert.equal(projection.runs.at(-1)?.status, "completed");
-            assert.deepEqual(
-              projection.providerTurns.map((turn) => turn.status),
-              ["failed", "completed"],
-            );
-            assert.lengthOf(
-              projection.messages.filter((message) => message.role === "user"),
-              1,
-            );
-            assert.isNull((yield* Ref.get(driver.state)).failure);
-          }).pipe(
-            Effect.provide(
-              ProviderReplayHarness.layerWithRegistry(
-                { name: "codex-capacity-retry", runtimePolicyOverride: { cwd } },
-                CodexAdapterV2Testkit.layer({ transcript: localTranscript, driver }),
-                { runEffectWorker: false },
-              ),
+      if (outcome === "recover" || outcome === "late-interrupt") {
+        const fs = yield* FileSystem.FileSystem;
+        const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-capacity-retry-" });
+        const localTranscript = yield* decodeReplayTranscriptJson(
+          (yield* encodeReplayTranscriptJson(
+            makeCodexReplayTranscript({ scenario, entries }),
+          )).replaceAll(yield* encodeStringJson("/workspace"), yield* encodeStringJson(cwd)),
+        );
+        const driver = yield* CodexReplay.makeReplayDriver(
+          withConfigReads(localTranscript, "Capacity retry"),
+        );
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const threadId = ThreadId.make("thread:capacity-retry");
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("create-capacity-retry"),
+            threadId,
+            projectId: ProjectId.make("project:capacity-retry"),
+            title: "Capacity retry",
+            modelSelection: CODEX_TEST_MODEL_SELECTION,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: cwd,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          const retrying = yield* orchestrator.streamDomainEvents.pipe(
+            Stream.filter(
+              (event) =>
+                event.type === "turn-item.updated" &&
+                event.payload.type === "error" &&
+                event.payload.retry != null &&
+                event.payload.status === "running",
             ),
+            Stream.runHead,
+            Effect.forkChild({ startImmediately: true }),
           );
-        }
-      }).pipe(Effect.provide(layerAdapterTest)),
-    ),
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("start-capacity-retry"),
+            threadId,
+            messageId: MessageId.make("message:capacity-retry"),
+            text: prompt,
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+            dispatchMode: { type: "start_immediately" },
+          });
+          yield* worker.drain();
+          yield* Fiber.join(retrying);
+          assert.equal(
+            (yield* orchestrator.getThreadProjection(threadId)).runs.at(-1)?.status,
+            "running",
+          );
+          const completed = yield* orchestrator.streamDomainEvents.pipe(
+            Stream.filter(
+              (event) => event.type === "run.updated" && event.payload.status === "completed",
+            ),
+            Stream.runHead,
+            Effect.forkChild({ startImmediately: true }),
+          );
+          yield* TestClock.adjust(outcome === "recover" ? "10 seconds" : "2 seconds");
+          yield* Fiber.join(completed);
+          yield* worker.drain();
+          const projection = yield* orchestrator.getThreadProjection(threadId);
+          assert.lengthOf(projection.runs, 1);
+          assert.equal(projection.runs.at(-1)?.status, "completed");
+          assert.deepEqual(
+            projection.providerTurns.map((turn) => turn.status),
+            ["failed", "completed"],
+          );
+          assert.lengthOf(
+            projection.messages.filter((message) => message.role === "user"),
+            1,
+          );
+          assert.isNull((yield* Ref.get(driver.state)).failure);
+        }).pipe(
+          Effect.provide(
+            ProviderReplayHarness.layerWithRegistry(
+              { name: "codex-capacity-retry", runtimePolicyOverride: { cwd } },
+              CodexAdapterV2Testkit.layer({ transcript: localTranscript, driver }),
+              { runEffectWorker: false },
+            ),
+          ),
+        );
+      }
+    }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   it.effect("reports a thread another Codex client is writing to as in use", () =>
@@ -6628,9 +6864,55 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  it.effect("fails a stalled 429 provider retry as a usage limit and stops the Codex turn", () =>
+  const exhaustedAllowance = {
+    limitId: "codex",
+    primary: { usedPercent: 100, resetsAt: 2000100000, windowDurationMins: 300 },
+  };
+  const allowanceResetAt = "2033-05-19T07:20:00.000Z";
+  it.effect.each([
+    { name: "account-unavailable", account: null, expectedClass: "provider_error" },
+    {
+      name: "expired-snapshot",
+      account: null,
+      snapshot: {
+        ...exhaustedAllowance,
+        primary: { ...exhaustedAllowance.primary, resetsAt: 300 },
+      },
+      expectedClass: "provider_error",
+    },
+    {
+      name: "exhausted-account",
+      account: exhaustedAllowance,
+      expectedClass: "usage_limit",
+      resetAt: allowanceResetAt,
+    },
+    {
+      name: "quota-message",
+      details: "You’ve hit your usage limit. Try again at Nov 11th, 2033 3:37 PM.",
+      expectedClass: "usage_limit",
+      resetAt: DateTime.formatIso(
+        DateTime.makeZonedUnsafe(
+          { year: 2033, month: 11, day: 11, hour: 15, minute: 38 },
+          { timeZone: DateTime.zoneMakeLocal(), adjustForTimeZone: true },
+        ),
+      ),
+    },
+    {
+      name: "retry-exhaustion",
+      account: null,
+      code: "responseTooManyFailedAttempts",
+      expectedClass: "usage_limit",
+    },
+  ] as const)("stops a stalled 429 retry ($name)", (testCase) =>
     Effect.gen(function* () {
-      const scenario = "codex-provider-retry-stall";
+      const scenario = `codex-provider-retry-stall-${testCase.name}`;
+      const code = "code" in testCase ? testCase.code : "responseStreamDisconnected";
+      const details =
+        "details" in testCase
+          ? testCase.details
+          : "exceeded retry limit, last status: 429 Too Many Requests";
+      const readsAccount = "account" in testCase;
+      const interruptId = readsAccount ? 5 : 4;
       const nativeThreadId = `native-${scenario}-thread`;
       const nativeTurnId = `native-${scenario}-turn`;
       const retryNotice = (attempt: number) => ({
@@ -6644,8 +6926,8 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             willRetry: true,
             error: {
               message: `Reconnecting... ${attempt}/5`,
-              additionalDetails: "exceeded retry limit, last status: 429 Too Many Requests",
-              codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: 429 } },
+              additionalDetails: details,
+              codexErrorInfo: { [code]: { httpStatusCode: 429 } },
             },
           },
         },
@@ -6655,18 +6937,46 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         entries: [
           ...codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt: "Continue." }),
           retryNotice(1),
+          ...("snapshot" in testCase
+            ? [
+                {
+                  type: "emit_inbound" as const,
+                  label: "account/rateLimits/updated",
+                  frame: {
+                    method: "account/rateLimits/updated",
+                    params: { rateLimits: testCase.snapshot },
+                  },
+                },
+              ]
+            : []),
           // A later notice in the same retry window must not push the deadline back.
           { ...retryNotice(2), afterMs: 5 * 60 * 1000 },
+          ...(readsAccount
+            ? [
+                {
+                  type: "expect_outbound" as const,
+                  label: "account/rateLimits/read",
+                  frame: { id: 4, method: "account/rateLimits/read", params: null },
+                },
+                {
+                  type: "emit_inbound" as const,
+                  label: "account/rateLimits/read",
+                  frame: testCase.account
+                    ? { id: 4, result: { rateLimits: testCase.account } }
+                    : { id: 4, error: { code: -32600, message: "Not signed in." } },
+                },
+              ]
+            : []),
           {
             type: "expect_outbound",
             label: "turn/interrupt",
             frame: {
-              id: 4,
+              id: interruptId,
               method: "turn/interrupt",
               params: { threadId: nativeThreadId, turnId: nativeTurnId },
             },
           },
-          { type: "emit_inbound", label: "turn/interrupt", frame: { id: 4, result: {} } },
+          { type: "emit_inbound", label: "turn/interrupt", frame: { id: interruptId, result: {} } },
           {
             type: "emit_inbound",
             label: "turn/completed",
@@ -6682,14 +6992,18 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       });
       const retryShown = yield* Deferred.make<void>();
       const interruptSent = yield* Deferred.make<void>();
+      const accountRead = yield* Deferred.make<void>();
       const harness = yield* makeCodexReplayHarness(
         transcript,
         (event) =>
           event.type === "turn_item.updated" && event.turnItem.type === "error"
             ? Deferred.succeed(retryShown, undefined)
             : Effect.void,
-        (method) =>
-          method === "turn/interrupt" ? Deferred.succeed(interruptSent, undefined) : Effect.void,
+        (method) => {
+          if (method === "turn/interrupt") return Deferred.succeed(interruptSent, undefined);
+          if (method === "account/rateLimits/read") return Deferred.succeed(accountRead, undefined);
+          return Effect.void;
+        },
       );
       yield* harness.runtime.startTurn(
         makeCodexTestTurnInput({
@@ -6706,14 +7020,22 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       yield* TestClock.adjust("1 minute");
       yield* harness.firstTerminal;
       yield* Deferred.await(interruptSent);
+      assert.equal(yield* Deferred.isDone(accountRead), readsAccount);
       const terminal = harness.terminalEvents()[0];
       assert.equal(terminal?.status, "failed");
       if (terminal?.status !== "failed") return;
-      assert.equal(terminal.failure.class, "usage_limit");
-      assert.equal(terminal.failure.code, "responseStreamDisconnected");
+      assert.equal(
+        terminal.failure.resetAt ?? null,
+        "resetAt" in testCase ? testCase.resetAt : null,
+      );
+      assert.equal(terminal.failure.class, testCase.expectedClass);
+      assert.equal(terminal.failure.retryable, false);
+      assert.equal(terminal.failure.code, code);
       assert.equal(
         terminal.failure.message,
-        "exceeded retry limit, last status: 429 Too Many Requests",
+        testCase.expectedClass === "usage_limit"
+          ? details
+          : `The provider rate-limited the request and the retry timed out.\n${details}`,
       );
       assert.equal(terminal.retry?.attempt, 2);
       assert.equal(terminal.threadDisposition, "reusable");

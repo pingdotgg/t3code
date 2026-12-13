@@ -81,6 +81,7 @@ function setup() {
 }
 
 const baseProps = {
+  canOperateThread: true,
   environmentId: "environment:test" as never,
   optimisticMessages: [],
   threadId: "thread:test" as never,
@@ -500,6 +501,10 @@ it("keeps the send shortcut without sending while editing the first queued messa
     expect(ref.current?.steerNext(false)).toBe(true);
   });
   expect(state.commandCalls).toBe(1);
+  const moveDown = page.getByRole("button", { name: "Move down" });
+  await expect.element(moveDown).toBeEnabled();
+  await screen.rerender(<QueuedRunsControl {...baseProps} canOperateThread={false} />);
+  await expect.element(moveDown).not.toBeInTheDocument();
 });
 
 it("shows a queued code fragment with its first line's indentation", async () => {

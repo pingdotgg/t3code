@@ -11,6 +11,7 @@ This is my fork of [T3 Code](https://github.com/pingdotgg/t3code). It stays in s
 - **Send while uploads run.** On web and desktop, you can send before uploads or an earlier send finish. Messages wait on your device and go out in order. Keep the tab or window open until they're sent.
 - **New threads start in the background.** On web and desktop, sending from a new-thread draft starts the thread and gives you a fresh draft, and Ctrl+Enter opens the thread instead. Turn off Settings → General → Start threads in background to swap the two.
 - **Interrupt feedback.** The interrupt button shows a spinner until the interrupt goes through.
+- **Colored attachment names.** Files and images named in the composer or a sent message keep their colored chip with a file-type icon, size, and thumbnail.
 
 ## Images
 

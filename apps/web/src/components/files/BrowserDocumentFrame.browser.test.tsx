@@ -157,6 +157,48 @@ describe("HtmlRenderDocument", () => {
 
     await vi.waitFor(() => expect(forwarded).toHaveBeenCalledWith("}"));
   });
+
+  it("opens the visible image beneath opacity-zero stacked images", async () => {
+    const swatch = (color: string) =>
+      `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80"><rect width="80" height="80" fill="${color}"/></svg>`)}`;
+    const html = injectHtmlRenderBootstrap(`<!doctype html><html><head><style>
+      .stage { position: relative; width: 80px; height: 80px; }
+      .stage > img, .stage > div { position: absolute; inset: 0; width: 80px; height: 80px; }
+      .slide { opacity: 0; }
+      .slide.on { opacity: 1; }
+      .slide img { width: 80px; height: 80px; }
+    </style></head><body>
+      <div id="wrapped" class="stage">
+        <div class="slide on"><img alt="Riviera" src="${swatch("#1b7a8c")}"></div>
+        <div class="slide"><img alt="Hidden" src="${swatch("#333333")}"></div>
+      </div>
+      <div id="mutating" class="stage">
+        <img alt="Underneath" src="${swatch("#2d6a4f")}">
+        <img id="fader" alt="Top" src="${swatch("#d97706")}">
+      </div>
+      <script>
+        document.getElementById("fader").addEventListener("click", (event) => {
+          event.currentTarget.style.opacity = "0";
+        });
+      </script>
+    </body></html>`);
+    const src = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+    using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
+    await using screen = await render(
+      <HtmlRenderDocument src={src} title="Gallery" className="h-72 w-60" />,
+    );
+
+    const frame = page.frameLocator(screen.getByTitle("Gallery"));
+    await frame.getByAltText("Hidden").click();
+    await expect
+      .element(page.getByRole("dialog").getByRole("img", { name: "Riviera" }))
+      .toBeVisible();
+    await page.getByRole("button", { name: "Close image preview" }).click();
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+
+    await frame.getByAltText("Top").click();
+    await expect.element(page.getByRole("dialog").getByRole("img", { name: "Top" })).toBeVisible();
+  });
 });
 
 const scrollIntoViewPage = injectHtmlRenderBootstrap(`<!doctype html><html><head><style>

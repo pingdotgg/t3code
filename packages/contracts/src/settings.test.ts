@@ -10,7 +10,6 @@ import {
 } from "./providerInstance.ts";
 import {
   ClientSettingsSchema,
-  ClientSettingsPatch,
   ClaudeSettings,
   DEFAULT_SERVER_SETTINGS,
   requiredScopesForProjectMutation,
@@ -23,7 +22,6 @@ import {
 } from "./settings.ts";
 
 const decodeClientSettings = Schema.decodeUnknownSync(ClientSettingsSchema);
-const decodeClientSettingsPatch = Schema.decodeUnknownSync(ClientSettingsPatch);
 const encodeClientSettings = Schema.encodeSync(ClientSettingsSchema);
 const decodeServerSettings = Schema.decodeUnknownSync(ServerSettings);
 const encodeProviderInstanceEnvironment = Schema.encodeSync(ProviderInstanceEnvironment);
@@ -89,9 +87,8 @@ describe("ClientSettings pull request links", () => {
     expect(decodeClientSettings({}).pullRequestLinkTarget).toBe("system");
   });
 
-  it("round-trips the in-app preference through patches and persistence", () => {
+  it("round-trips the in-app preference through persistence", () => {
     const preference = { pullRequestLinkTarget: "app" as const };
-    expect(decodeClientSettingsPatch(preference)).toEqual(preference);
     expect(encodeClientSettings(decodeClientSettings(preference))).toMatchObject(preference);
   });
 });
@@ -209,17 +206,14 @@ describe("ClientSettings sidebar", () => {
       false,
     );
     const unpinOptOut = { skipThreadUnpinConfirmation: true };
-    expect(decodeClientSettingsPatch(unpinOptOut)).toEqual(unpinOptOut);
     expect(encodeClientSettings(decodeClientSettings(unpinOptOut))).toMatchObject(unpinOptOut);
     expect(decodeClientSettings({}).confirmTerminalClose).toBe(false);
     expect(decodeClientSettings({}).startThreadsInBackground).toBe(true);
     expect(decodeClientSettings({}).defaultScratchEnvironmentId).toBeNull();
     const settings = { confirmTerminalClose: true, startThreadsInBackground: false };
-    expect(decodeClientSettingsPatch(settings)).toEqual(settings);
     expect(decodeClientSettings(settings)).toMatchObject(settings);
     for (const defaultScratchEnvironmentId of ["desktop", null]) {
       const preference = { defaultScratchEnvironmentId };
-      expect(decodeClientSettingsPatch(preference)).toEqual(preference);
       expect(encodeClientSettings(decodeClientSettings(preference))).toMatchObject(preference);
     }
   });
@@ -230,11 +224,7 @@ describe("ClientSettings follow-up behavior", () => {
     expect(decodeClientSettings({}).followUpBehavior).toBe("next-tool");
     for (const followUpBehavior of ["queue", "next-tool", "steer"]) {
       expect(decodeClientSettings({ followUpBehavior }).followUpBehavior).toBe(followUpBehavior);
-      expect(decodeClientSettingsPatch({ followUpBehavior }).followUpBehavior).toBe(
-        followUpBehavior,
-      );
     }
-    expect(() => decodeClientSettingsPatch({ followUpBehavior: "invalid" })).toThrow();
   });
 });
 

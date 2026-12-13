@@ -24,6 +24,7 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import { unquoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
 import { resolveWorktreeT3Home } from "@t3tools/shared/devHome";
 import { builtInSourceControlDefinitions } from "@t3tools/source-control-definitions/registry";
@@ -36,6 +37,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -58,7 +60,7 @@ import { checkpointRefForScopeOrdinal } from "./orchestration-v2/CheckpointServi
 import { providerThreadLogPath } from "./provider/EventNdjsonLogger.ts";
 import * as PendingSettleScripts from "./orchestration-v2/PendingSettleScripts.ts";
 import { threadHasQueuedTurnStart } from "./orchestration-v2/ThreadSettlementService.ts";
-import { MAX_OVERDUE_ARM_MS } from "./orchestration-v2/UsageLimitRecoveryWorker.ts";
+import { MAX_OVERDUE_ARM_MS } from "./orchestration-v2/usageLimitRecovery.ts";
 import { forkParked } from "./serverActivation.ts";
 import * as Settings from "./serverSettings.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
@@ -66,7 +68,11 @@ import { isFilesystemRoot, managedWorktreesDirectories } from "./worktreesDirect
 import * as CheckpointCaptureIndex from "./vcs/checkpointCaptureIndex.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import { isNonRepositoryGitStderr } from "./vcs/GitVcsDriverCore.ts";
-import { isLinkedWorktree, removeLinkedWorktree } from "./vcs/worktreeRemoval.ts";
+import {
+  isLinkedWorktree,
+  removeLinkedWorktree,
+  WORKTREE_REMOVE_TIMEOUT_MS,
+} from "./vcs/worktreeRemoval.ts";
 import * as TaskFolders from "./workspace/TaskFolders.ts";
 import { withWorkspaceLease } from "./workspace/workspaceLease.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -119,6 +125,7 @@ const ORPHAN_WORKTREE_GRACE_MS = 60 * 60 * 1_000;
 
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const REPORT_ENTRY_LIMIT = 200;
+const WORKTREE_BYTES_ENTRY_LIMIT = 2_000_000;
 const isGitCommandError = Schema.is(GitCommandError);
 const errorCode = (error: PlatformError) =>
   error.cause instanceof Error && "code" in error.cause ? error.cause.code : undefined;
@@ -127,6 +134,15 @@ function cleanupFailureReason(error: { readonly message: string }) {
   return isGitCommandError(error)
     ? `${error.command}: ${error.detail.split(/\r?\n/)[0]}${error.reason ? ` (${error.reason})` : ""}`
     : (error.message.split(/\r?\n/)[0] ?? error.message);
+}
+
+function reclaimableFileBytes(stat: FileSystem.File.Info) {
+  // Removing a shared hardlink leaves its blocks allocated.
+  if (Option.getOrElse(stat.nlink, () => 1n) !== 1n) return 0;
+  return Option.match(stat.blocks, {
+    onNone: () => Number(stat.size),
+    onSome: (blocks) => Number(blocks * 512n),
+  });
 }
 
 const worktreeCleanupEnabled = (rules: WorktreeCleanupRules) =>
@@ -439,6 +455,7 @@ const make = Effect.gen(function* () {
             'printf "%s\\0" "$toplevel/$sm_path"',
           ],
           maxOutputBytes: 64 * 1024,
+          appendTruncationMarker: true,
         });
         if (submodules.stdoutTruncated || submodules.stderrTruncated) return incomplete;
         for (const submodule of submodules.stdout.split("\0").filter(Boolean)) {
@@ -480,42 +497,43 @@ const make = Effect.gen(function* () {
       );
       const pending = [root];
       let entries = 1;
+      let directories = 1;
       let bytes = 0;
+      let bytesExceeded = false;
+      const readDirectoriesOnly = (target: string) =>
+        Effect.tryPromise({
+          try: () => NodeFSP.readdir(target, { withFileTypes: true }),
+          catch: (cause) => new WorktreeDirectoryReadError({ cause }),
+        }).pipe(
+          Effect.map((dirents) => ({
+            target,
+            bytes: 0,
+            names: dirents.map((entry) => entry.name),
+            children: dirents.filter((entry) => entry.isDirectory()).map((entry) => entry.name),
+            directoriesOnly: true,
+          })),
+        );
       while (pending.length > 0) {
         const inspected = yield* Effect.forEach(
           pending.splice(-8),
           // Untraced: this runs once per entry, and a worktree can hold millions.
           Effect.fnUntraced(function* (target) {
-            const empty = { target, bytes: 0, names: [], children: [] };
+            const empty = { target, bytes: 0, names: [], children: [], directoriesOnly: false };
             const inStore = skipped !== null && (target === skipped || inside(skipped, target));
             if (inStore && !inspectRepositories) return empty;
             const stat = yield* fs.lstat(target);
             if (stat.type === "SymbolicLink") return empty;
             if ((yield* fs.realPath(target)) !== target) return null;
             if (stat.type === "Directory") {
-              if (!inStore) {
+              if (!inStore && !bytesExceeded) {
                 const names = yield* fs.readDirectory(target);
-                return { target, bytes: 0, names, children: names };
+                return { target, bytes: 0, names, children: names, directoriesOnly: false };
               }
-              // The store is excluded from reclaimed bytes; only walk its directories.
-              const dirents = yield* Effect.tryPromise({
-                try: () => NodeFSP.readdir(target, { withFileTypes: true }),
-                catch: (cause) => new WorktreeDirectoryReadError({ cause }),
-              });
-              return {
-                target,
-                bytes: 0,
-                names: dirents.map((entry) => entry.name),
-                children: dirents.filter((entry) => entry.isDirectory()).map((entry) => entry.name),
-              };
+              // Excluded from reclaimed bytes; only walk its directories for nested-repo safety.
+              return yield* readDirectoriesOnly(target);
             }
-            // Removing a shared hardlink leaves its blocks allocated.
-            if (stat.type !== "File" || Option.getOrElse(stat.nlink, () => 1n) !== 1n) return empty;
-            const bytes = Option.match(stat.blocks, {
-              onNone: () => Number(stat.size),
-              onSome: (blocks) => Number(blocks * 512n),
-            });
-            return { ...empty, bytes };
+            if (bytesExceeded || stat.type !== "File") return empty;
+            return { ...empty, bytes: reclaimableFileBytes(stat) };
           }),
           { concurrency: "unbounded" },
         );
@@ -530,17 +548,30 @@ const make = Effect.gen(function* () {
             if (isNestedRepository(result.target, names))
               return { bytes: null, reason: "contains a nested Git repository" };
           }
-          bytes += result.bytes;
-          entries += result.names.length;
-          if (entries > 2_000_000) return incomplete;
-          for (const name of result.children) {
+          let children = result.children;
+          if (!bytesExceeded) {
+            bytes += result.bytes;
+            entries += result.names.length;
+            if (entries > WORKTREE_BYTES_ENTRY_LIMIT) {
+              bytesExceeded = true;
+              if (!inspectRepositories) return { bytes: null, reason: null };
+            }
+          }
+          if (bytesExceeded) {
+            if (!result.directoriesOnly && children.length > 0) {
+              children = (yield* readDirectoriesOnly(result.target)).children;
+            }
+            directories += children.length;
+            if (directories > WORKTREE_BYTES_ENTRY_LIMIT) return incomplete;
+          }
+          for (const name of children) {
             const child = path.join(result.target, name);
             if (!inside(root, child)) return incomplete;
             if (ownCheckouts.size === 0 || !ownCheckouts.has(pathKey(child))) pending.push(child);
           }
         }
       }
-      return { bytes, reason: null };
+      return { bytes: bytesExceeded ? null : bytes, reason: null };
     },
     // No time limit: the entry cap bounds the walk, and a removal that timed out would
     // repeat the whole walk on every sweep without ever deleting the worktree.
@@ -817,35 +848,33 @@ const make = Effect.gen(function* () {
         result.stderr.trim().split(/\r?\n/)[0]?.slice(0, 1000) || "command failed",
       );
     });
-    const index = yield* read(["rev-parse", "--git-path", "index"]);
-    if (index === null) return null;
-    if (yield* fs.exists(`${path.resolve(cwd, index.stdout.trim())}.lock`))
+    const operations = [
+      "rebase-merge",
+      "rebase-apply",
+      "MERGE_HEAD",
+      "MERGE_AUTOSTASH",
+      "BISECT_LOG",
+    ];
+    const paths = yield* read([
+      "rev-parse",
+      "--git-path",
+      "index",
+      ...operations.flatMap((name) => ["--git-path", name]),
+    ]);
+    if (paths === null) return null;
+    const [index, ...states] = paths.stdout.trimEnd().split(/\r?\n/);
+    if (!index || states.length !== operations.length) return null;
+    if (yield* fs.exists(`${path.resolve(cwd, index)}.lock`))
       return yield* failure(
         "Git index is locked. Status will resume when the index lock is removed.",
       );
+    // Even on a branch, a paused merge can have clean status and hold edits only in its autostash.
+    for (const state of states) {
+      if (yield* fs.exists(path.resolve(cwd, state))) return { branch: null, operation: true };
+    }
     // Detached HEAD exits 1; full refs avoid shortening when a tag shares the branch name.
     const head = yield* read(["symbolic-ref", "--quiet", "HEAD"], 1);
     if (head === null) return null;
-    if (head.exitCode !== 0) {
-      // A paused rebase, merge or bisect would lose its progress (and any autostash) on removal.
-      const operations = yield* read([
-        "rev-parse",
-        "--git-path",
-        "rebase-merge",
-        "--git-path",
-        "rebase-apply",
-        "--git-path",
-        "MERGE_HEAD",
-        "--git-path",
-        "MERGE_AUTOSTASH",
-        "--git-path",
-        "BISECT_LOG",
-      ]);
-      if (operations === null) return null;
-      for (const state of operations.stdout.trim().split(/\r?\n/)) {
-        if (yield* fs.exists(path.resolve(cwd, state))) return { branch: null, operation: true };
-      }
-    }
     const ref = head.exitCode === 0 ? trimAsciiWhitespace(head.stdout) : "";
     const name = ref.startsWith("refs/heads/") ? ref.slice("refs/heads/".length) : null;
     return { branch: name, operation: false };
@@ -873,9 +902,12 @@ const make = Effect.gen(function* () {
     return unreachable.exitCode !== 0 || (detachedHead !== "" && detachedHead !== mergedHead);
   });
 
+  type Gitlink = { readonly repository: string; readonly file: string };
+
   // Git status and non-forced worktree removal both skip assume-unchanged and skip-worktree files.
   const hiddenTrackedChange = Effect.fn("StorageCleanup.hiddenTrackedChange")(function* (
     cwd: string,
+    gitlinks?: Gitlink[],
   ) {
     const inspect = (args: string[], stdin?: string) =>
       git.execute({
@@ -895,7 +927,7 @@ const make = Effect.gen(function* () {
     const hiddenTag = sparse.stdout.trim() === "true" ? /^[a-z]$/ : /^(?:S|[a-z])$/;
     const flagged: Array<{ readonly mode: string; readonly id: string; readonly file: string }> =
       [];
-    let overflow = false;
+    let overflow: string | null = null;
     yield* git.execute({
       operation: "StorageCleanup.hiddenTrackedChanges",
       cwd,
@@ -907,14 +939,26 @@ const make = Effect.gen(function* () {
         onStdoutLine: (line) =>
           Effect.sync(() => {
             const match = /^(\S) (\d+) ([0-9a-f]+) \d\t(.*)$/s.exec(line);
-            if (match === null || !hiddenTag.test(match[1]!) || match[2] === "160000") return;
+            if (match === null) return;
+            if (match[2] === "160000") {
+              if (!gitlinks) return;
+              const file = match[4]!;
+              if (gitlinks.length >= 10_000) overflow = "submodule inspection exceeded the limit";
+              else
+                gitlinks.push({
+                  repository: cwd,
+                  file: file.startsWith('"') ? unquoteGitPatchPath(file) : file,
+                });
+              return;
+            }
+            if (!hiddenTag.test(match[1]!)) return;
             if (flagged.length < 10_000)
               flagged.push({ mode: match[2]!, id: match[3]!, file: match[4]! });
-            else overflow = true;
+            else overflow = "hidden tracked files exceed the inspection limit";
           }),
       },
     });
-    if (overflow) return "hidden tracked files exceed the inspection limit";
+    if (overflow !== null) return overflow;
     const reason = (file: string) => `has uncommitted changes hidden from git status (${file})`;
     // Quoted names (control characters, quotes, backslashes) and names that are not valid UTF-8
     // decode to text that is not the path on disk.
@@ -986,6 +1030,8 @@ const make = Effect.gen(function* () {
     rules: WorktreeCleanupRules,
     /** Paths of checkouts inspected on their own; a gitlink there may differ only on disk. */
     nestedCheckouts: ReadonlySet<string> = new Set(),
+    /** Reuse the streamed index listing when submodule inspection follows. */
+    gitlinks?: Gitlink[],
   ) {
     const status = yield* git.execute({
       operation: "StorageCleanup.localChanges",
@@ -997,7 +1043,7 @@ const make = Effect.gen(function* () {
         "--ignore-submodules=none",
         rules.worktreeKeepWhen === "tracked-changes"
           ? "--untracked-files=no"
-          : "--untracked-files=all",
+          : "--untracked-files=normal",
       ],
       maxOutputBytes: 64 * 1024,
       appendTruncationMarker: true,
@@ -1012,21 +1058,54 @@ const make = Effect.gen(function* () {
       if (/^[RC]|^.[RC]/.test(record)) i++;
     }
     if (count > 0) return `has uncommitted changes (${count} ${count === 1 ? "file" : "files"})`;
-    const hidden = yield* hiddenTrackedChange(cwd);
+    const hidden = yield* hiddenTrackedChange(
+      cwd,
+      rules.worktreeKeepWhen === "tracked-changes" ? undefined : gitlinks,
+    );
     if (hidden !== null) return hidden;
     if (rules.worktreeKeepWhen !== "any-local-files") return null;
-    const ignored = yield* git.execute({
-      operation: "StorageCleanup.ignoredFiles",
-      cwd,
-      args: ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"],
-      maxOutputBytes: 64 * 1024,
-      appendTruncationMarker: true,
-    });
-    if (ignored.stdoutTruncated) return "ignored files exceed the inspection limit";
-    const file = ignored.stdout
-      .split("\0")
-      .find((entry) => entry !== "" && !/(^|\/)node_modules\/$/.test(entry));
-    return file === undefined ? null : `has ignored files (${file})`;
+    const file = yield* Effect.scoped(
+      Effect.gen(function* () {
+        const found = yield* Deferred.make<string | null, GitCommandError>();
+        const fiber = yield* git
+          .execute({
+            operation: "StorageCleanup.ignoredFiles",
+            cwd,
+            args: [
+              "-c",
+              "core.quotePath=false",
+              "ls-files",
+              "--others",
+              "--ignored",
+              "--exclude-standard",
+              "--directory",
+            ],
+            maxOutputBytes: 64 * 1024,
+            appendTruncationMarker: true,
+            keepLineCallbacksAfterTruncation: true,
+            progress: {
+              onStdoutLine: (line) => {
+                const entry = line.startsWith('"') ? unquoteGitPatchPath(line) : line;
+                return entry === "" || /(^|\/)node_modules\/$/.test(entry)
+                  ? Effect.void
+                  : Deferred.succeed(found, entry).pipe(Effect.asVoid);
+              },
+            },
+          })
+          .pipe(
+            Effect.onExit((exit) =>
+              Exit.isSuccess(exit)
+                ? Deferred.succeed(found, null)
+                : Deferred.failCause(found, exit.cause),
+            ),
+            Effect.forkScoped,
+          );
+        const firstIgnored = yield* Deferred.await(found);
+        yield* Fiber.interrupt(fiber);
+        return firstIgnored;
+      }),
+    );
+    return file === null ? null : `has ignored files (${file})`;
   });
 
   // Git removes a worktree whose nested checkout's gitlink is gone only with force. Force only
@@ -1041,6 +1120,7 @@ const make = Effect.gen(function* () {
       cwd,
       args: ["ls-files", "--stage", "-z"],
       maxOutputBytes: 16 * 1024 * 1024,
+      appendTruncationMarker: true,
     });
     if (index.stdoutTruncated) return false;
     let nested = false;
@@ -1054,48 +1134,50 @@ const make = Effect.gen(function* () {
   });
 
   const submoduleRemoval = Effect.fn("StorageCleanup.submoduleRemoval")(
-    function* (cwd: string, rules: WorktreeCleanupRules, nestedCheckouts?: ReadonlySet<string>) {
-      const inspect = (args: string[], maxOutputBytes = 64 * 1024) =>
+    function* (
+      cwd: string,
+      rules: WorktreeCleanupRules,
+      gitlinks: Gitlink[],
+      nestedCheckouts?: ReadonlySet<string>,
+    ) {
+      const inspect = (args: string[]) =>
         git.execute({
           operation: "StorageCleanup.submodules",
           cwd,
           args,
-          maxOutputBytes,
+          maxOutputBytes: 64 * 1024,
+          appendTruncationMarker: true,
         });
       const admin = yield* inspect(["rev-parse", "--absolute-git-dir"]);
       if (admin.stdoutTruncated || admin.stderrTruncated)
         return { force: false, reason: "submodule inspection exceeded the limit" };
       const modules = path.join(admin.stdout.replace(/\n$/, ""), "modules");
       const stored = yield* fs.exists(modules);
+      let paths: string[] = [];
+      if (stored || (yield* fs.exists(path.join(cwd, ".gitmodules")))) {
+        const populated = yield* inspect([
+          "submodule",
+          "foreach",
+          "--recursive",
+          "--quiet",
+          'printf "%s\\0" "$toplevel/$sm_path"',
+        ]);
+        if (populated.stdoutTruncated || populated.stderrTruncated)
+          return { force: false, reason: "submodule inspection exceeded the limit" };
+        paths = populated.stdout.split("\0").filter(Boolean);
+      } else if (gitlinks.length === 0) {
+        return { force: false, reason: null };
+      }
       const root = yield* fs.realPath(cwd);
-      const paths: string[] = [];
-      const unchecked: string[] = [];
-      const repositories = [root];
-      for (let i = 0; i < repositories.length; i++) {
-        if (repositories.length + unchecked.length > 10_000)
-          return { force: false, reason: "submodule inspection exceeded the limit" };
-        const repository = repositories[i]!;
-        const index = yield* inspect(
-          ["-C", repository, "ls-files", "--stage", "-z"],
-          16 * 1024 * 1024,
-        );
-        if (index.stdoutTruncated || index.stderrTruncated)
-          return { force: false, reason: "submodule inspection exceeded the limit" };
-        for (const entry of index.stdout.split("\0")) {
-          if (!entry.startsWith("160000 ")) continue;
-          const filename = entry.slice(entry.indexOf("\t") + 1);
-          if (repository === root && nestedCheckouts?.has(filename) === true) continue;
-          const submodule = path.resolve(repository, filename);
-          if (!inside(repository, submodule) || !inside(root, submodule))
-            return { force: false, reason: "submodules could not be inspected" };
-          if (!(yield* fs.exists(submodule))) continue;
-          if ((yield* fs.realPath(submodule)) !== submodule)
-            return { force: false, reason: "submodule is a symbolic link" };
-          if (yield* fs.exists(path.join(submodule, ".git"))) {
-            paths.push(submodule);
-            repositories.push(submodule);
-          } else unchecked.push(submodule);
-        }
+      const populatedPaths = new Set(paths.map(pathKey));
+      // A checkout committed as a gitlink without .gitmodules is a repository foreach skips.
+      for (const { repository, file } of gitlinks) {
+        if (repository === cwd && nestedCheckouts?.has(file)) continue;
+        const submodule = path.resolve(repository === cwd ? root : repository, file);
+        if (populatedPaths.has(pathKey(submodule)) || !inside(root, submodule)) continue;
+        if (!(yield* fs.exists(path.join(submodule, ".git")))) continue;
+        paths.push(submodule);
+        populatedPaths.add(pathKey(submodule));
       }
       const pending = [modules];
       for (const submodule of paths) {
@@ -1143,18 +1225,33 @@ const make = Effect.gen(function* () {
       }
       // Check files after walking stored history to shorten the gap before forced removal.
       for (const submodule of paths) {
-        const changes = yield* localChangesReason(submodule, {
-          ...rules,
-          worktreeKeepWhen:
-            rules.worktreeKeepWhen === "tracked-changes"
-              ? "uncommitted-changes"
-              : rules.worktreeKeepWhen,
-        });
+        // Forced removal deletes a submodule's untracked files even when the rules ignore them.
+        const changes = yield* localChangesReason(
+          submodule,
+          {
+            ...rules,
+            worktreeKeepWhen:
+              rules.worktreeKeepWhen === "tracked-changes"
+                ? "uncommitted-changes"
+                : rules.worktreeKeepWhen,
+          },
+          undefined,
+          gitlinks,
+        );
         if (changes !== null) return { force: false, reason: `submodule ${changes}` };
       }
       const force = stored || paths.length > 0;
-      if (rules.worktreeKeepWhen !== "tracked-changes") {
-        // Git status and foreach omit files inside deinitialized gitlink directories.
+      if (gitlinks.length > 0) {
+        // Status and foreach omit files in gitlinks that were never initialized or were deinitialized.
+        const unchecked: string[] = [];
+        for (const { repository, file } of gitlinks) {
+          const submodule = path.resolve(repository === cwd ? root : repository, file);
+          if (file.includes("\uFFFD") || !inside(root, submodule))
+            return { force: false, reason: "submodules could not be inspected" };
+          if (repository === cwd && nestedCheckouts?.has(file)) continue;
+          if (!populatedPaths.has(pathKey(submodule)) && (yield* fs.exists(submodule)))
+            unchecked.push(submodule);
+        }
         let inspected = unchecked.length;
         while (unchecked.length > 0) {
           if (inspected > 10_000)
@@ -1177,9 +1274,8 @@ const make = Effect.gen(function* () {
   );
 
   const cleanupGit = Effect.fn("StorageCleanup.cleanupGit")(function* (
+    args: ReadonlyArray<string>,
     cwd: string,
-    args: string[],
-    command: string,
   ) {
     const result = yield* git.execute({
       operation: "StorageCleanup.cleanupGit",
@@ -1187,12 +1283,13 @@ const make = Effect.gen(function* () {
       args,
       env: { LC_ALL: "C" },
       allowNonZeroExit: true,
-      timeoutMs: 300_000,
+      timeoutMs: WORKTREE_REMOVE_TIMEOUT_MS,
+      appendTruncationMarker: true,
     });
     if (result.exitCode !== 0)
       return yield* new GitCommandError({
         operation: "StorageCleanup.cleanupGit",
-        command,
+        command: "git worktree remove",
         cwd,
         detail: result.stderr.trim().split(/\r?\n/)[0]?.slice(0, 1000) || "command failed",
       });
@@ -1412,12 +1509,13 @@ const make = Effect.gen(function* () {
         nestedCheckouts: ReadonlySet<string> = new Set(),
         mergedHead?: string,
       ) {
+        const gitlinks: Gitlink[] = [];
         const reason =
           (yield* worktreePathReason(checkoutPath)) ??
           ((yield* branchChanged(checkoutPath, undefined, mergedHead))
             ? "repository or branch changed"
             : null) ??
-          (yield* localChangesReason(checkoutPath, rules, nestedCheckouts)) ??
+          (yield* localChangesReason(checkoutPath, rules, nestedCheckouts, gitlinks)) ??
           (yield* unshippedReason);
         if (reason !== null) return { keep: reason, force: false, bytes: null };
         const { bytes, reason: measureReason } = yield* measureWorktreeBounded(
@@ -1430,16 +1528,20 @@ const make = Effect.gen(function* () {
         if (yield* settingsChanged)
           return { keep: "settings changed since check", force: false, bytes };
         // Before anything is deleted: a submodule may be the reason this checkout stays whole.
-        const submodules = yield* submoduleRemoval(checkoutPath, rules, nestedCheckouts);
+        const submodules = yield* submoduleRemoval(
+          checkoutPath,
+          rules,
+          gitlinks,
+          phase === "teardown" ? nestedCheckouts : undefined,
+        );
         if (submodules.reason !== null)
           return { keep: submodules.reason, force: submodules.force, bytes };
         const force =
           submodules.force || (yield* nestedGitlinksOnly(checkoutPath, nestedCheckouts));
-        if (phase === "remove" && rules.worktreeKeepWhen === "tracked-changes" && !force)
-          yield* cleanupGit(checkoutPath, ["clean", "-ffdx"], "git clean");
         return {
           keep: force ? yield* localChangesReason(checkoutPath, rules, nestedCheckouts) : null,
           force,
+          allowUntracked: rules.worktreeKeepWhen === "tracked-changes",
           bytes,
         };
       },
@@ -2020,10 +2122,14 @@ const make = Effect.gen(function* () {
                   `${base.commitSha}...${head.commitSha}`,
                 ],
                 allowNonZeroExit: true,
+                appendTruncationMarker: true,
               })
               .pipe(
                 Effect.map(
-                  (result) => result.exitCode === 0 && trimAsciiWhitespace(result.stdout) === "",
+                  (result) =>
+                    result.exitCode === 0 &&
+                    !result.stdoutTruncated &&
+                    trimAsciiWhitespace(result.stdout) === "",
                 ),
               ));
           eligible = integrated && unchangedApplies;
@@ -2176,12 +2282,18 @@ const make = Effect.gen(function* () {
           return yield* removeTaskFolder(taskFolder, head.commitSha, mergedHead);
         }
         // A full status walks the whole checkout, so only a removable worktree pays for it.
-        const changes = yield* localChangesReason(worktreePath, settings);
+        const checkedGitlinks: Gitlink[] = [];
+        const changes = yield* localChangesReason(
+          worktreePath,
+          settings,
+          undefined,
+          checkedGitlinks,
+        );
         if (changes !== null) return keep(changes);
         const blocked = yield* blockedSinceCheck();
         if (blocked !== null) return keep(blocked);
         // Inspect before the lease; provider startup must not wait for directory traversal.
-        const checkedSubmodules = yield* submoduleRemoval(worktreePath, settings);
+        const checkedSubmodules = yield* submoduleRemoval(worktreePath, settings, checkedGitlinks);
         if (checkedSubmodules.reason !== null) return keep(checkedSubmodules.reason);
         const inspection = yield* measureWorktree(
           worktreePath,
@@ -2210,26 +2322,29 @@ const make = Effect.gen(function* () {
               head.commitSha
             )
               return keep("commit changed since check");
-            const finalChanges = yield* localChangesReason(worktreePath, settings);
+            const gitlinks: Gitlink[] = [];
+            const finalChanges = yield* localChangesReason(
+              worktreePath,
+              settings,
+              undefined,
+              gitlinks,
+            );
             if (finalChanges !== null) return keep(finalChanges);
             if (yield* settingsChangedSinceCheck) return keep("settings changed since check");
-            const submodules = yield* submoduleRemoval(worktreePath, settings);
+            const submodules = yield* submoduleRemoval(worktreePath, settings, gitlinks);
             if (submodules.reason !== null) return keep(submodules.reason);
             if (submodules.force) {
               const changes = yield* localChangesReason(worktreePath, settings);
               if (changes !== null) return keep(changes);
             }
             const repository = yield* worktreeRepository(worktreePath);
-            // Forced removal already discards local files; do not widen its final-check window.
-            if (settings.worktreeKeepWhen === "tracked-changes" && !submodules.force)
-              yield* cleanupGit(worktreePath, ["clean", "-ffdx"], "git clean");
             const changedBranches = group.filter(
               (member) => checkout.branch === null || member.branch !== checkout.branch,
             );
             if (changedBranches.length > 0) {
               const branch = checkout.branch ?? `t3/${yield* randomUuidV4}`;
               if (checkout.branch === null)
-                yield* cleanupGit(worktreePath, ["branch", branch, head.commitSha], "git branch");
+                yield* cleanupGit(["branch", branch, head.commitSha], worktreePath);
               for (const member of changedBranches)
                 yield* engine.dispatch({
                   type: "thread.metadata.update",
@@ -2247,8 +2362,9 @@ const make = Effect.gen(function* () {
               worktreePath,
               // Git requires force for submodules; recursive checks above cannot make removal atomic.
               force: submodules.force,
+              allowUntracked: settings.worktreeKeepWhen === "tracked-changes",
               execute: git.execute,
-              run: (args, cwd) => cleanupGit(cwd, [...args], "git worktree remove"),
+              run: cleanupGit,
             }).pipe(Effect.tapError(() => noteLeftover(adminDir, entry)));
             entries.push({ ...entry, outcome: "removed", reason: sentence(removalReason), bytes });
             removalFailures.delete(worktreePath);
@@ -2354,7 +2470,7 @@ const make = Effect.gen(function* () {
               return;
             yield* fs.remove(target);
             removed.files++;
-            removed.bytes += Number(stat.size);
+            removed.bytes += reclaimableFileBytes(stat);
           }
         }
       }

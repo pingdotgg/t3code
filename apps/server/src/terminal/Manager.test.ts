@@ -1488,7 +1488,11 @@ it.layer(
           return yield* Effect.die("setup did not start an observed run");
         }
         const shell = ptyAdapter.processes[0]!;
-        shell.onKill = () => shell.emitExit({ exitCode: 0, signal: 0 });
+        const killed = yield* Deferred.make<void>();
+        shell.onKill = () => {
+          shell.emitExit({ exitCode: 0, signal: 0 });
+          Deferred.doneUnsafe(killed, Effect.void);
+        };
         shell.emitData(`${firstWrite}${lastWrite}`);
         yield* Deferred.await(written);
         const sentinel = String(shell.writes[0]).match(/__T3_SETUP_DONE___[a-f0-9]+:/)?.[0];
@@ -1505,11 +1509,9 @@ it.layer(
         const done = yield* result.completion.pipe(Effect.forkChild({ startImmediately: true }));
         yield* TestClock.adjust("500 millis");
         yield* endRedraw;
-        // Closing flushes history, which waits out its debounce; this stays inside the 1 s prompt wait.
-        yield* TestClock.adjust("250 millis");
 
         expect(yield* Fiber.join(done)).toMatchObject({ exitCode: 0 });
-        expect(shell.killed).toBe(true);
+        yield* Deferred.await(killed);
       }).pipe(Effect.provide(TestClock.layer())),
   );
 
@@ -2738,7 +2740,7 @@ it.layer(
       yield* Deferred.await(exited);
       unsubExit();
 
-      // Opening another thread's terminal evicts the exited session while its debounced save is pending.
+      // The exited session was evicted. Its last save may still be in flight.
       yield* manager.open(openInput({ threadId: "thread-other", terminalId: "term-other" }));
 
       // Close thread-1 with deleteHistory; the evicted terminal's pending save must drain before erase.

@@ -21,6 +21,7 @@ import {
   IssueInvolvement,
   IssueListSort,
   IssueListState,
+  ProjectId,
   type BrowserLinkTarget,
   ScopedProjectRef,
   type ProviderInstanceId,
@@ -33,6 +34,7 @@ import type { AndroidNavigationStyle } from "../lib/androidNavigationStyle";
 import type { MobileFontId, MobileMonoFontId } from "../lib/fontFamilies";
 import type { ComposerEnterBehavior } from "../lib/composerEnterBehavior";
 import type { FollowUpBehavior } from "../lib/followUpBehavior";
+import type { ReviewDefaultSection } from "../features/review/reviewModel";
 import { isMicrophoneKind, type MicrophoneEntry } from "../lib/microphonePriority";
 import { MOBILE_THEME_IDS, type MobileThemeId, type MobileThemeMode } from "../lib/mobileTheme";
 import * as MobileDatabase from "./mobile-database";
@@ -56,6 +58,8 @@ export const IssueSavedView = Schema.Struct({
   assignee: Schema.NullOr(
     Schema.Struct({ login: Schema.String, name: Schema.NullOr(Schema.String) }),
   ),
+  projectId: Schema.optional(ProjectId),
+  projectEnvironmentId: Schema.optional(EnvironmentId),
 });
 export type IssueSavedView = typeof IssueSavedView.Type;
 const isIssueSavedView = Schema.is(IssueSavedView);
@@ -144,6 +148,8 @@ export interface Preferences {
   readonly pullRequestActivityVisibility?: PullRequestActivityVisibility;
   readonly pullRequestMergeMethod?: PullRequestMergeMethod;
   readonly liveActivitiesEnabled?: boolean;
+  /** Push only approvals, questions and failures; finished turns stay quiet. */
+  readonly notificationsOnlyWhenNeeded?: boolean;
   readonly themeId?: MobileThemeId;
   readonly lightThemeId?: MobileThemeId;
   readonly darkThemeId?: MobileThemeId;
@@ -176,12 +182,16 @@ export interface Preferences {
    * message sent during a running turn queues behind it or steers it.
    */
   readonly followUpBehavior?: FollowUpBehavior;
+  readonly reviewDefaultSection?: ReviewDefaultSection;
   /** Unset means off: haptic ticks stay silent until opted in. */
   readonly streamingHapticsEnabled?: boolean;
+  /** Unset means on: attached images scale down to 2000px on the longest edge unless turned off. */
+  readonly resizeImageAttachments?: boolean;
   /** The client `language` setting: a locale code or "system". Unset means English. */
   readonly language?: string;
   /** Microphone kinds and remembered devices, most preferred first. iOS only. */
   readonly microphones?: ReadonlyArray<MicrophoneEntry>;
+  readonly dictationEnabled?: boolean;
   /** @deprecated Kept temporarily so older OTA bundles retain the selected mode. */
   readonly projectGroupingEnabled?: boolean;
   readonly projectGroupingMode?: SidebarProjectGroupingMode;
@@ -207,6 +217,8 @@ export interface Preferences {
   readonly threadListSnoozedShelfExpanded?: boolean;
   readonly threadListWorkingShelfExpanded?: boolean;
   readonly threadListCollapsedProjectFolders?: readonly string[];
+  /** Thread groups collapsed or expanded away from how their section starts. */
+  readonly threadListToggledGroups?: readonly string[];
   readonly threadListWatchingShelfExpanded?: boolean;
   readonly threadListPinnedShelfExpanded?: boolean;
   readonly threadListActiveShelfExpanded?: boolean;
@@ -274,6 +286,7 @@ export function sanitizePreferences(parsed: Preferences): Preferences {
     pullRequestActivityVisibility?: PullRequestActivityVisibility;
     pullRequestMergeMethod?: PullRequestMergeMethod;
     liveActivitiesEnabled?: boolean;
+    notificationsOnlyWhenNeeded?: boolean;
     themeId?: MobileThemeId;
     lightThemeId?: MobileThemeId;
     darkThemeId?: MobileThemeId;
@@ -298,9 +311,12 @@ export function sanitizePreferences(parsed: Preferences): Preferences {
     hostPressureDismissals?: HostPressureDismissals;
     composerEnterBehavior?: ComposerEnterBehavior;
     followUpBehavior?: FollowUpBehavior;
+    reviewDefaultSection?: ReviewDefaultSection;
     streamingHapticsEnabled?: boolean;
+    resizeImageAttachments?: boolean;
     language?: string;
     microphones?: ReadonlyArray<MicrophoneEntry>;
+    dictationEnabled?: boolean;
     projectGroupingEnabled?: boolean;
     projectGroupingMode?: SidebarProjectGroupingMode;
     planModeEnabled?: boolean;
@@ -317,6 +333,7 @@ export function sanitizePreferences(parsed: Preferences): Preferences {
     threadListSnoozedShelfExpanded?: boolean;
     threadListWorkingShelfExpanded?: boolean;
     threadListCollapsedProjectFolders?: readonly string[];
+    threadListToggledGroups?: readonly string[];
     threadListWatchingShelfExpanded?: boolean;
     threadListPinnedShelfExpanded?: boolean;
     threadListActiveShelfExpanded?: boolean;
@@ -368,6 +385,9 @@ export function sanitizePreferences(parsed: Preferences): Preferences {
 
   if (typeof parsed.liveActivitiesEnabled === "boolean") {
     preferences.liveActivitiesEnabled = parsed.liveActivitiesEnabled;
+  }
+  if (typeof parsed.notificationsOnlyWhenNeeded === "boolean") {
+    preferences.notificationsOnlyWhenNeeded = parsed.notificationsOnlyWhenNeeded;
   }
   if (
     parsed.environmentIdentificationMode === "artwork" ||
@@ -468,10 +488,23 @@ export function sanitizePreferences(parsed: Preferences): Preferences {
   ) {
     preferences.followUpBehavior = parsed.followUpBehavior;
   }
+  if (
+    parsed.reviewDefaultSection === "branch-range" ||
+    parsed.reviewDefaultSection === "working-tree" ||
+    parsed.reviewDefaultSection === "latest-turn"
+  ) {
+    preferences.reviewDefaultSection = parsed.reviewDefaultSection;
+  }
   if (typeof parsed.streamingHapticsEnabled === "boolean") {
     preferences.streamingHapticsEnabled = parsed.streamingHapticsEnabled;
   }
+  if (typeof parsed.resizeImageAttachments === "boolean") {
+    preferences.resizeImageAttachments = parsed.resizeImageAttachments;
+  }
   if (typeof parsed.language === "string") preferences.language = parsed.language;
+  if (typeof parsed.dictationEnabled === "boolean") {
+    preferences.dictationEnabled = parsed.dictationEnabled;
+  }
   if (Array.isArray(parsed.microphones)) {
     preferences.microphones = parsed.microphones.flatMap((entry): MicrophoneEntry[] => {
       if (typeof entry !== "object" || entry === null || !isMicrophoneKind(entry.kind)) return [];
@@ -542,14 +575,16 @@ export function sanitizePreferences(parsed: Preferences): Preferences {
   if (typeof parsed.threadListWorkingShelfExpanded === "boolean") {
     preferences.threadListWorkingShelfExpanded = parsed.threadListWorkingShelfExpanded;
   }
+  const uniqueKeys = (keys: readonly unknown[]) => [
+    ...new Set(keys.filter((key): key is string => typeof key === "string" && key.length > 0)),
+  ];
   if (Array.isArray(parsed.threadListCollapsedProjectFolders)) {
-    preferences.threadListCollapsedProjectFolders = [
-      ...new Set(
-        parsed.threadListCollapsedProjectFolders.filter(
-          (key): key is string => typeof key === "string" && key.length > 0,
-        ),
-      ),
-    ];
+    preferences.threadListCollapsedProjectFolders = uniqueKeys(
+      parsed.threadListCollapsedProjectFolders,
+    );
+  }
+  if (Array.isArray(parsed.threadListToggledGroups)) {
+    preferences.threadListToggledGroups = uniqueKeys(parsed.threadListToggledGroups);
   }
   if (typeof parsed.threadListWatchingShelfExpanded === "boolean") {
     preferences.threadListWatchingShelfExpanded = parsed.threadListWatchingShelfExpanded;

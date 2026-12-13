@@ -69,6 +69,20 @@ query PullRequestSummaryWithStacks($owner: String!, $name: String!, $number: Int
   }
 }
 
+# Recheck a cold listing in one read without reviews, checks or diff stats.
+query PullRequestMergeability($ids: [ID!]!) {
+  nodes(ids: $ids) {
+    ... on PullRequest {
+      id
+      state
+      mergeable
+      updatedAt
+      headRefName
+      baseRefName
+    }
+  }
+}
+
 query PullRequestStats($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {

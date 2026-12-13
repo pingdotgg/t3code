@@ -728,7 +728,10 @@ const make = Effect.gen(function* () {
               ),
             );
             return next;
-          }),
+            // A caller that stops must not abandon a refresh between the issuer rotating the
+            // grant and its save. Waiting for the lock stays interruptible, and each request
+            // still ends at its own timeout.
+          }).pipe(Effect.uninterruptible),
         ),
       ),
     );

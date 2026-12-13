@@ -17,7 +17,9 @@ import * as Schema from "effect/Schema";
 
 import { CLI_RELEASE_BASE_URL_ENV } from "@t3tools/shared/cliRelease";
 
+import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import { runStagedServicePreflight } from "./servicePreflight.ts";
 import { acquireServiceSelectionLock } from "./serviceSelectionLock.ts";
 import { RESTORE_OOMD_WATCH_SCRIPT } from "./userManagerOom.ts";
 import {
@@ -29,10 +31,10 @@ import {
 import {
   ensurePinnedRuntimeInstalled,
   launcherOwnsVersionsDir,
-  pinnedRuntimeCommand,
   pinnedRuntimePaths,
   pinnedRuntimeVersionsDir,
   PinnedRuntimeInstallError,
+  type PinnedRuntimePreflightBlockedError,
 } from "./pinnedRuntime.ts";
 import {
   SERVICE_LAUNCHER_PROTOCOL,
@@ -770,7 +772,8 @@ export type BootServiceError =
   | BootServiceInstallError
   | BootServicePrerequisiteError
   | BootServiceUpdatePendingError
-  | BootServiceDowngradeRefusedError;
+  | BootServiceDowngradeRefusedError
+  | PinnedRuntimePreflightBlockedError;
 
 export interface BootServiceStatus {
   readonly supported: boolean;
@@ -878,6 +881,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       ? cliPath.trim() || path.join(input.baseDir, "bin", "t3")
       : undefined;
   const runtimePaths = pinnedRuntimePaths(path, input.baseDir, input.cliVersion, platform);
+  const { dbPath } = yield* ServerConfig.deriveServerPaths(input.baseDir, undefined);
   const versionsDir = pinnedRuntimeVersionsDir(path, input.baseDir);
   const workingDirectory = yield* HostProcess.WorkingDirectory;
   const isInside = (parent: string, child: string) => {
@@ -1378,11 +1382,12 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       }
     }
 
-    const validateRuntime = (command: string, args: ReadonlyArray<string>) =>
+    // The desktop launcher runs this same build, so its version check stands in for the preflight.
+    const validateLauncher = (command: string) =>
       runner
         .run({
           command,
-          args: [...args, "--version"],
+          args: ["--version"],
           timeout: Duration.seconds(30),
         })
         .pipe(
@@ -1406,12 +1411,16 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
         );
     yield* Effect.gen(function* () {
       if (desktopLauncher !== undefined) {
-        if (!(yield* fs.exists(desktopLauncher))) {
+        if (
+          !(yield* fs
+            .exists(desktopLauncher)
+            .pipe(Effect.mapError((cause) => new BootServiceInstallError({ cause }))))
+        ) {
           return yield* new BootServiceCommandError({
             step: "finding the desktop CLI launcher; open the desktop app once to restore it",
           });
         }
-        return yield* validateRuntime(desktopLauncher, []);
+        return yield* validateLauncher(desktopLauncher);
       }
       yield* ensurePinnedRuntimeInstalled({
         baseDir: input.baseDir,
@@ -1424,24 +1433,24 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
         arch,
         releaseBaseUrl,
         validate: (runtime) =>
-          validateRuntime(
-            pinnedRuntimeCommand(runtime).command,
-            pinnedRuntimeCommand(runtime).args,
-          ),
+          runStagedServicePreflight({
+            runner,
+            runtime,
+            targetVersion: input.cliVersion,
+            databasePath: dbPath,
+          }),
       });
     }).pipe(
       Effect.mapError((error) =>
-        error._tag === "BootServiceCommandError"
-          ? error
-          : error._tag === "PinnedRuntimeInstallError"
-            ? new BootServiceCommandError({
-                step: error.step,
-                exitCode: error.exitCode,
-                stdoutLength: error.stdoutLength,
-                stderrLength: error.stderrLength,
-                cause: error,
-              })
-            : new BootServiceInstallError({ cause: error }),
+        error._tag === "PinnedRuntimeInstallError"
+          ? new BootServiceCommandError({
+              step: error.step,
+              exitCode: error.exitCode,
+              stdoutLength: error.stdoutLength,
+              stderrLength: error.stderrLength,
+              cause: error,
+            })
+          : error,
       ),
     );
     const installed = yield* fs
