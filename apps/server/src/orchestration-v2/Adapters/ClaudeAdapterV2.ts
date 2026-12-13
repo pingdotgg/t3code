@@ -7440,7 +7440,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ),
           }));
         // A wake's result names the run whose notice it answered. That notice then labels no later
-        // wake, and its summary is the text of none.
+        // wake, and its summary is the text of none. A resumed task's report names its newest run,
+        // so a buffered notice the root got is matched by its own run, and only that run's report
+        // is removed.
         const forgetAnsweredWakeReport = Effect.fnUntraced(function* (
           nativeThreadId: string,
           nativeRunId: string,
@@ -7460,20 +7462,21 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               ] as const;
             },
           );
-          if (answeredTaskId === undefined) return;
+          const nestedTaskIds = yield* Ref.get(nestedSubagentOwnerTaskIds);
           yield* Ref.update(wakeBuffers, (current) => {
             const buffered = current.get(nativeThreadId);
-            if (buffered === undefined) return current;
-            for (const entry of buffered.messages) {
-              if (
+            const answered = (buffered?.messages ?? []).filter(
+              (entry) =>
                 entry.type === "system" &&
                 entry.subtype === "task_notification" &&
-                entry.task_id === answeredTaskId &&
-                entry.run_id === nativeRunId
-              ) {
-                answeredNotices.add(entry);
-              }
+                entry.run_id === nativeRunId &&
+                nestedTaskIds.has(entry.task_id) &&
+                !ownerOnlyNotices.has(entry),
+            );
+            if (buffered === undefined || (answeredTaskId === undefined && answered.length === 0)) {
+              return current;
             }
+            for (const entry of answered) answeredNotices.add(entry);
             return new Map(current).set(nativeThreadId, {
               ...buffered,
               detail: claudeWakeBufferDetail(buffered.messages, answeredNotices),
