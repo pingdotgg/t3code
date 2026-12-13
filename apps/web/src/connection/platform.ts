@@ -444,7 +444,13 @@ const layerCapabilities = Layer.effectContext(
     });
     const primaryAuth = ClientCapabilities.PrimaryEnvironmentAuth.of({
       bearerToken: Effect.tryPromise({
-        try: readDesktopPrimaryBearerToken,
+        try: async () => {
+          if (!(await readDesktopPrimaryBearerToken())) return null;
+          const primary = readPrimaryEnvironmentTarget();
+          return primary?.source === "desktop-managed"
+            ? PrimaryEnvironmentHttpLayer.bindDesktopPrimaryBearerHandle(primary.target.httpBaseUrl)
+            : null;
+        },
         catch: (cause) =>
           new ConnectionTransientError({
             reason: "remote-unavailable",

@@ -2,7 +2,7 @@ import type { DesktopBridge } from "@t3tools/contracts";
 import { afterEach, describe, expect, it, vi } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import { HttpClient } from "effect/http";
+import { Headers, HttpClient, HttpClientRequest, UrlParams } from "effect/http";
 
 import * as PrimaryEnvironmentHttpLayer from "./httpLayer";
 
@@ -112,5 +112,61 @@ describe("primary environment HTTP layer", { concurrent: false }, () => {
       expect(rejections).toEqual(["desktop-bearer-token-1"]);
       expect(fetchMock).toHaveBeenCalledTimes(2);
     }).pipe(Effect.provide(PrimaryEnvironmentHttpLayer.layerForCurrentOrigin()));
+  });
+
+  it.effect("preserves credential redaction for the wrapped HTTP client", () =>
+    Effect.gen(function* () {
+      expect(yield* Headers.CurrentRedactedNames).toEqual(
+        expect.arrayContaining(["dpop", "expo-session"]),
+      );
+      expect(yield* UrlParams.CurrentRedactedNames).toEqual(
+        expect.arrayContaining(["token", "access_token"]),
+      );
+    }).pipe(Effect.provide(PrimaryEnvironmentHttpLayer.layerWithDesktopPrimaryBearerHandle(fetch))),
+  );
+
+  it.effect("expands the desktop primary handle only for its bound origin", () => {
+    const sent: Array<string | null> = [];
+    const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const authorization = new Request(input, init).headers.get("authorization");
+      sent.push(authorization);
+      return Promise.resolve(
+        Response.json({ authenticated: authorization === "Bearer desktop-bearer-token-2" }),
+      );
+    });
+    Object.defineProperty(globalThis, "window", {
+      configurable: true,
+      value: {
+        desktopBridge: {
+          getLocalEnvironmentBearerToken: (options?: { readonly rejectedToken?: string }) =>
+            Promise.resolve(
+              options?.rejectedToken ? "desktop-bearer-token-2" : "desktop-bearer-token-1",
+            ),
+        } as unknown as DesktopBridge,
+      },
+    });
+    const handle =
+      PrimaryEnvironmentHttpLayer.bindDesktopPrimaryBearerHandle("http://127.0.0.1:3773/");
+    const getSession = (origin: string) =>
+      Effect.flatMap(HttpClient.HttpClient, (client) =>
+        client.execute(
+          HttpClientRequest.get(`${origin}/api/auth/session`).pipe(
+            HttpClientRequest.bearerToken(handle),
+          ),
+        ),
+      );
+
+    return Effect.gen(function* () {
+      yield* getSession("http://127.0.0.1:3774");
+      const response = yield* getSession("http://127.0.0.1:3773");
+      expect(yield* response.json).toEqual({ authenticated: true });
+      expect(sent).toEqual([
+        null,
+        "Bearer desktop-bearer-token-1",
+        "Bearer desktop-bearer-token-2",
+      ]);
+    }).pipe(
+      Effect.provide(PrimaryEnvironmentHttpLayer.layerWithDesktopPrimaryBearerHandle(fetchMock)),
+    );
   });
 });
