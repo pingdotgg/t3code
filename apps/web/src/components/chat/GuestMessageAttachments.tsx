@@ -5,6 +5,7 @@ import { useFormattingLocale } from "~/i18n/I18nProvider";
 
 import { useTheme } from "~/hooks/useTheme";
 import { cn } from "~/lib/utils";
+import { textDirection } from "~/textDirection";
 import { type ChatFileAttachment, isFileAttachment, isImageAttachment } from "../../types";
 import { AttachmentImage } from "../media/AttachmentImage";
 import { PierreEntryIcon } from "./PierreEntryIcon";
@@ -72,7 +73,9 @@ export function GuestMessageAttachments(props: {
         const identity = (
           <>
             <PierreEntryIcon pathValue={file.name} kind="file" theme={resolvedTheme} />
-            <span className="min-w-0 truncate">{file.name}</span>
+            <span dir={textDirection(file.name)} className="min-w-0 truncate">
+              {file.name}
+            </span>
             <span className="shrink-0 text-xs text-muted-foreground">
               {formatAttachmentSize(file.sizeBytes, messages, locale)}
             </span>

@@ -137,7 +137,7 @@ function UserFileCard({
       <span className="min-w-0 flex-1">
         <span
           dir={textDirection(label)}
-          className="block truncate text-sm font-medium group-hover/file:underline"
+          className="block truncate text-left text-sm font-medium group-hover/file:underline"
         >
           {label}
         </span>
@@ -1172,7 +1172,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
                         theme={ctx.resolvedTheme}
                       />
                       <span className="min-w-0 flex-1">
-                        <span dir={textDirection(label)} className="block truncate">
+                        <span dir={textDirection(label)} className="block truncate text-left">
                           {label}
                         </span>
                         {file.downloadable === false || pastedText ? (
