@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
 import { IMAGE_ATTACHMENT_MAX_EDGE } from "@t3tools/client-runtime/image-attachment-size";
 import {
   attachmentUploadError,
@@ -31,13 +32,14 @@ import {
 import { T3UIKit, type PickedAttachment } from "app-t3uikit";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { type MessageResolver, m as mNow } from "../i18n/messages.ts";
 import { randomUUID, t3Platform } from "../platform/native.ts";
-import { showAlert } from "../ui/uikit.ts";
+import { showAlert, showCameraError } from "../ui/uikit.ts";
 import { assetEnvironment } from "./assets.ts";
 import { environmentPresentations } from "./environments.ts";
 import { readPreferences } from "./preferences.ts";
@@ -137,6 +139,8 @@ function attachmentReference(
 }
 
 const UPLOAD_STALL_CHECK_MS = 10_000;
+const RETRYABLE_UPLOAD_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
+const isConnectionTransientError = Schema.is(ConnectionTransientError);
 
 /** Streams the cached file to the upload URL natively; aborting the signal cancels it. */
 async function transfer(
@@ -184,7 +188,10 @@ async function transfer(
     signal.removeEventListener("abort", cancel);
   }
   if (status < 200 || status >= 300) {
-    throw new Error(`Upload failed for '${attachment.name}' (${status}).`);
+    const detail = `Upload failed for '${attachment.name}' (${status}).`;
+    throw RETRYABLE_UPLOAD_STATUSES.has(status)
+      ? new ConnectionTransientError({ reason: "remote-unavailable", httpStatus: status, detail })
+      : new Error(detail);
   }
 }
 
@@ -433,7 +440,7 @@ export async function uploadAttachmentsForSend(
       readonly _tag: "Ready";
       readonly references: ReadonlyArray<ChatImageAttachment | ChatFileAttachment>;
     }
-  | { readonly _tag: "Failed"; readonly message: string }
+  | { readonly _tag: "Failed"; readonly message: string; readonly temporary: boolean }
 > {
   if (attachments.length === 0) return { _tag: "Ready", references: [] };
   const config = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
@@ -441,6 +448,7 @@ export async function uploadAttachmentsForSend(
   if (unsupported !== undefined) {
     return {
       _tag: "Failed",
+      temporary: false,
       message:
         unsupported.kind === "image"
           ? mNow(msg("This server does not support image uploads."))
@@ -455,7 +463,12 @@ export async function uploadAttachmentsForSend(
     ).pipe(
       Effect.match({
         onSuccess: (references) => ({ _tag: "Ready" as const, references }),
-        onFailure: (error) => ({ _tag: "Failed" as const, message: error.message }),
+        onFailure: (error) => ({
+          _tag: "Failed" as const,
+          message: error.message,
+          // Only a typed transient failure: native file errors carry the filename in their text.
+          temporary: isConnectionTransientError(error.cause),
+        }),
       }),
     ),
   );
@@ -476,6 +489,7 @@ function pickerOptions(selectionLimit: number, includeVideos: boolean) {
       ? IMAGE_ATTACHMENT_MAX_EDGE
       : UNBOUNDED_IMAGE_ATTACHMENT_MAX_EDGE,
     imageMimeTypes: [...PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES],
+    shutterLabel: mNow(msg("Take Photo")),
   };
 }
 
@@ -639,13 +653,12 @@ export async function pickDraftAttachments(input: {
           ? await picker.takePhoto(options)
           : await picker.pickDocuments(options);
   } catch {
+    if (source === "camera") return showCameraError(title);
     void showAlert(
       title,
       source === "media"
         ? mNow(msg("Could not open the photo library."))
-        : source === "camera"
-          ? mNow(msg("Could not open the camera."))
-          : mNow(msg("Could not open the file picker.")),
+        : mNow(msg("Could not open the file picker.")),
     );
     return;
   }

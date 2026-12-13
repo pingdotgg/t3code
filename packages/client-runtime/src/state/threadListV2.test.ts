@@ -6,7 +6,9 @@ import { previewThreads } from "../threadRowPreviewThreads.ts";
 import {
   buildThreadListV2Items,
   buildThreadListV2ListItems,
-  resolveThreadListV2SwipeActions,
+  changeThreadSwipe,
+  DEFAULT_THREAD_SWIPES,
+  resolveThreadSwipeButtons,
 } from "./threadList.ts";
 
 const NOW = "2026-06-02T00:00:00.000Z";
@@ -16,6 +18,37 @@ const [pinned, active, working, settledOpen, settledOther] = previewThreads({
   now: Date.parse(NOW),
   random: null,
 }).map((sample) => ({ ...sample.thread, pinnedAt: null, settledOverride: null }));
+
+it("swaps Snooze into full swipe without promoting the second button when snooze is gated", () => {
+  const swipes = changeThreadSwipe(DEFAULT_THREAD_SWIPES, "full", "snooze");
+  expect(swipes).toEqual({ full: "snooze", secondary: "settle" });
+  const defaults = { primary: "settle", secondary: "snooze" } as const;
+  const idle = { ...active!, runtime: null };
+  expect(resolveThreadSwipeButtons(defaults, swipes, idle, true, true)).toEqual({
+    primary: "snooze",
+    secondary: "settle",
+  });
+  expect(resolveThreadSwipeButtons(defaults, DEFAULT_THREAD_SWIPES, active!, true, true)).toEqual({
+    primary: null,
+    secondary: "snooze",
+  });
+  expect(resolveThreadSwipeButtons(defaults, swipes, active!, true, true)).toEqual({
+    primary: "snooze",
+    secondary: null,
+  });
+  const copy = changeThreadSwipe(swipes, "secondary", "copy-thread");
+  const gated = { primary: "settle", secondary: null } as const;
+  expect(resolveThreadSwipeButtons(gated, copy, active!, true, true)).toEqual({
+    primary: null,
+    secondary: "copy-thread",
+  });
+  expect(resolveThreadSwipeButtons(gated, copy, active!, false, true)).toEqual({
+    primary: null,
+    secondary: null,
+  });
+  const wake = { primary: "unsnooze", secondary: null } as const;
+  expect(resolveThreadSwipeButtons(wake, swipes, active!, true, true)).toEqual(wake);
+});
 
 describe("buildThreadListV2Items", () => {
   it("starts each shelf where its rows begin and keeps the open thread under a collapsed one", () => {
@@ -66,34 +99,5 @@ describe("buildThreadListV2Items", () => {
       "v2-settled-shelf",
       settledOpen!.id,
     ]);
-  });
-});
-
-describe("resolveThreadListV2SwipeActions", () => {
-  // The server rejects settling a thread whose own run is active.
-  it("offers no Settle swipe while the thread's own run is active", () => {
-    const input = {
-      variant: "card" as const,
-      settlementSupported: true,
-      snoozeSupported: true,
-      snoozable: true,
-    };
-    const idle = { ...active!, runtime: null };
-    expect(resolveThreadListV2SwipeActions({ ...input, thread: idle }).primary).toBe("settle");
-    const running = {
-      ...idle,
-      runtime: {
-        status: "running" as const,
-        activeRunId: null,
-        providerInstanceId: idle.providerInstanceId,
-        providerName: null,
-        lastError: null,
-        updatedAt: NOW,
-      },
-    };
-    expect(resolveThreadListV2SwipeActions({ ...input, thread: running })).toEqual({
-      primary: null,
-      secondary: "snooze",
-    });
   });
 });

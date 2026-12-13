@@ -132,7 +132,10 @@ final class SwipeActionsHostView: UIView, UIGestureRecognizerDelegate {
   private weak var scrollPan: UIPanGestureRecognizer?
 
   private var actionsWidth: CGFloat { Metrics.slotWidth * CGFloat(actions.count) }
-  private var canCommitFullSwipe: Bool { actions.first?.menu.isEmpty == true }
+  private var canCommitFullSwipe: Bool {
+    guard let action = actions.first else { return false }
+    return action.fullSwipe != "none" && action.menu.isEmpty
+  }
   private var fullSwipeThreshold: CGFloat {
     max(actionsWidth + 44, bounds.width * 0.58)
   }
@@ -409,7 +412,8 @@ final class SwipeActionsHostView: UIView, UIGestureRecognizerDelegate {
       haptics.prepare()
     case .changed:
       guard let panStartReveal else { return }
-      reveal = min(max(panStartReveal - recognizer.translation(in: self).x, 0), bounds.width)
+      let limit = canCommitFullSwipe ? bounds.width : actionsWidth
+      reveal = min(max(panStartReveal - recognizer.translation(in: self).x, 0), limit)
       let nowArmed = canCommitFullSwipe && reveal >= fullSwipeThreshold
       if nowArmed, !armed { haptics.impactOccurred() }
       armed = nowArmed
@@ -476,9 +480,13 @@ final class SwipeActionsHostView: UIView, UIGestureRecognizerDelegate {
     animator.startAnimation()
   }
 
-  /// Slides the content off the leading edge while the actions fade, then fires the first action.
   private func commitFullSwipe() {
-    guard let action = actions.first else { return }
+    guard let action = actions.first, action.fullSwipe != "none" else { return }
+    if action.fullSwipe == "close" {
+      close()
+      onAction?.callAndForget(action.id)
+      return
+    }
     animator?.stopAnimation(true)
     dismissed = true
     if Self.openRow === self { Self.openRow = nil }

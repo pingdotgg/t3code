@@ -6,6 +6,7 @@ import {
   formatWorkingDurationLabel,
   resolveThreadWorkingStartedAt,
   threadRuntimeCanArchive,
+  threadRuntimeIsActive,
   workingDurationShownMs,
 } from "@t3tools/client-runtime/state/models";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
@@ -22,6 +23,9 @@ import {
   resolveThreadListV2SnoozePresets,
   resolveThreadListV2Status,
   resolveThreadListV2SwipeActions,
+  resolveThreadSwipeButtons,
+  hasDefaultThreadSwipes,
+  type ThreadSwipePreferences,
   threadHasUnseenCompletion,
   threadListV2ListItemsAreEqual,
   type ThreadListMenuAction,
@@ -73,7 +77,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { type SwipeActionSpec, SwipeActions } from "../../ui/SwipeActions.tsx";
 import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
-import { alert, copyText } from "../../ui/uikit.ts";
+import { alert, chooseOption, copyText } from "../../ui/uikit.ts";
 import { ProviderIcon, ProviderInstanceIcon } from "../modelPicker/ProviderIcon.tsx";
 import {
   ThreadHostPressureIcon,
@@ -316,6 +320,7 @@ export interface ThreadRowContext {
   readonly searchMatch: EnvironmentThreadSearchMatch | undefined;
   readonly searchQuery: string;
   readonly rowLayout: SidebarRowLayout;
+  readonly threadSwipes: ThreadSwipePreferences;
   readonly selected: boolean;
   readonly selectionMode: boolean;
   readonly multiSelected: boolean;
@@ -1162,7 +1167,6 @@ function ThreadListRowView(props: ThreadRowData) {
     return {
       snoozeGateNow,
       actions: resolveThreadListV2SwipeActions({
-        thread,
         variant,
         settlementSupported: context.settlementSupported,
         snoozeSupported: context.snoozeSupported,
@@ -1271,6 +1275,22 @@ function ThreadListRowView(props: ThreadRowData) {
       case "turn-into-project":
         void Actions.turnThreadIntoProject(thread);
         return;
+      case "snooze": {
+        const { actions, snoozeGateNow } = resolveSwipeActions();
+        const menu = resolveSnoozeMenu(actions, snoozeGateNow);
+        if (!menu) return;
+        void chooseOption(
+          m(msg("Snooze until")),
+          menu.entries.map((entry) => ({
+            title: [entry.title, entry.subtitle].filter(Boolean).join(" · "),
+            selected: false,
+          })),
+        ).then((index) => {
+          const entry = menu.entries[index];
+          if (entry) void handleAction(entry.id);
+        });
+        return;
+      }
       case "snooze:custom":
         return Actions.chooseCustomSnooze().then((snoozedUntil) =>
           snoozedUntil === undefined ? false : Actions.snoozeThread(thread, snoozedUntil),
@@ -1342,39 +1362,55 @@ function ThreadListRowView(props: ThreadRowData) {
     return triageOnly ? filterMenu(menu, (id) => TRIAGE_ACTION_IDS.has(id)) : menu;
   };
 
-  const { primary: primarySwipe, secondary: secondarySwipe } = resolveSwipeActions().actions;
+  const useDefaults =
+    hasDefaultThreadSwipes(context.threadSwipes) && !threadRuntimeIsActive(thread.runtime);
+  const resolvedButtons = useDefaults
+    ? null
+    : resolveThreadSwipeButtons(
+        resolveSwipeActions().actions,
+        context.threadSwipes,
+        thread,
+        canOperate,
+        context.pinningSupported,
+      );
   const canSwipe =
-    (canOperate || triageOnly) &&
-    (primarySwipe === null
-      ? secondarySwipe !== null
-      : canOperate || TRIAGE_ACTION_IDS.has(primarySwipe));
+    (resolvedButtons === null ||
+      resolvedButtons.primary !== null ||
+      resolvedButtons.secondary !== null) &&
+    (canOperate || (triageOnly && TRIAGE_ACTION_IDS.has(resolveSwipeActions().actions.primary)));
   const swipeActionSpecs = (): SwipeActionSpec[] => {
     if (!canSwipe) return [];
-    const { actions: swipeActions, snoozeGateNow } = resolveSwipeActions();
+    const { actions: defaults, snoozeGateNow } = resolveSwipeActions();
+    const buttons = resolvedButtons ?? defaults;
+    const action = (
+      id: keyof typeof SWIPE_BUTTONS,
+      tone: SwipeActionSpec["tone"],
+    ): SwipeActionSpec => {
+      const spec = SWIPE_BUTTONS[id];
+      const title = m(spec.label);
+      return {
+        id,
+        title: "shortLabel" in spec ? m(spec.shortLabel) : title,
+        tone,
+        fullSwipe: tone === "secondary" ? "none" : id === "snooze" ? "close" : "dismiss",
+        ...(id === "snooze" && tone === "secondary"
+          ? {
+              menu: {
+                title: m(msg("Snooze until")),
+                items: resolveSnoozeMenu(defaults, snoozeGateNow)?.entries ?? [],
+              },
+            }
+          : {}),
+        accessibilityLabel:
+          "accessibilityLabel" in spec
+            ? m(spec.accessibilityLabel(thread.title))
+            : `${title}, ${thread.title}`,
+        systemImage: spec.icon,
+      };
+    };
     const actions: SwipeActionSpec[] = [];
-    if (swipeActions.primary !== null) {
-      const primary = PRIMARY_SWIPE[swipeActions.primary];
-      actions.push({
-        id: swipeActions.primary,
-        title: m(primary.label),
-        accessibilityLabel: m(primary.accessibilityLabel(thread.title)),
-        systemImage: primary.icon,
-        tone: "primary",
-      });
-    }
-    if (swipeActions.secondary === "snooze") {
-      actions.push({
-        id: "snooze",
-        title: m(msg({ context: "verb, thread action" })`Snooze`),
-        accessibilityLabel: m(msg`Choose when to snooze ${{ title: thread.title }}`),
-        systemImage: "clock",
-        tone: "secondary",
-        menu: {
-          title: m(msg("Snooze until")),
-          items: resolveSnoozeMenu(swipeActions, snoozeGateNow)?.entries ?? [],
-        },
-      });
-    }
+    if (buttons.primary !== null) actions.push(action(buttons.primary, "primary"));
+    if (buttons.secondary !== null) actions.push(action(buttons.secondary, "secondary"));
     return actions;
   };
 
@@ -1672,12 +1708,15 @@ function ThreadListRowView(props: ThreadRowData) {
       actions={swipeActionSpecs}
       hasActions={canSwipe}
       compact={variant !== "card"}
-      resetKey={`${thread.environmentId}:${thread.id}:${variant}:${primarySwipe}:${thread.settledAt}:${thread.unsettledAt}:${thread.snoozedUntil}:${thread.pinnedAt}:${canSwipe}`}
+      resetKey={`${thread.environmentId}:${thread.id}:${variant}:${snoozedRow}:${thread.settledAt}:${thread.unsettledAt}:${thread.snoozedUntil}:${thread.pinnedAt}:${canSwipe}:${resolvedButtons?.primary}:${resolvedButtons?.secondary}`}
       background={
         sidebarPane ? theme.drawer : context.selected ? theme.splitSelection : theme.screen
       }
       {...(sidebarPane ? { layout: SIDEBAR_ROW_LAYOUT, style: rowStyles.sidebarSwipe } : {})}
-      onAction={handleAction}
+      onAction={(id) => {
+        // A full swipe slides the row offscreen. Only the triage actions remove it.
+        return handleAction(id) ?? Promise.resolve(false);
+      }}
     >
       <ContextMenu items={menuItems} onSelect={(id) => void handleAction(id)}>
         {row}
@@ -1688,7 +1727,20 @@ function ThreadListRowView(props: ThreadRowData) {
 
 export const ThreadListRow = memo(ThreadListRowView, threadRowsEqual);
 
-const PRIMARY_SWIPE = {
+const SWIPE_BUTTONS = {
+  snooze: {
+    label: msg({ context: "verb, thread action" })`Snooze`,
+    icon: "clock",
+    accessibilityLabel: (title: string) => msg`Choose when to snooze ${{ title }}`,
+  },
+  pin: { label: msg({ context: "verb, thread action" })`Pin`, icon: "pin" },
+  unpin: { label: msg({ context: "verb, thread action" })`Unpin`, icon: "pin.slash" },
+  "copy-thread": { label: msg("Copy thread"), shortLabel: msg("Copy"), icon: "text.bubble" },
+  "mark-unread": {
+    label: msg("Mark unread"),
+    shortLabel: msg({ context: "short swipe button to mark a thread unread" })`Unread`,
+    icon: "envelope.badge",
+  },
   archive: {
     label: msg({ context: "verb, thread action" })`Archive`,
     icon: "archivebox",
