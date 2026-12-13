@@ -4016,6 +4016,19 @@ describe("AcpAdapterV2", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it("keeps a zero-timeout Copilot subagent running after its launch completes", () => {
+    const subagent = extractCopilotSubagentUpdate({
+      toolCallId: "task-bg",
+      status: "completed",
+      data: {
+        rawInput: { agent_type: "explore", prompt: "List directory", timeout: 0 },
+        rawOutput: { content: "Agent started in background" },
+      },
+    });
+    assert.equal(subagent?.status, "running");
+    assert.isNull(subagent?.result);
+  });
+
   it.effect("routes interleaved Copilot subagent output into subagent threads", () =>
     Effect.gen(function* () {
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -4095,14 +4108,14 @@ describe("AcpAdapterV2", () => {
                         description,
                         prompt: `${description}.`,
                         agent_type: "explore",
-                        ...(mode === "timeout" ? { timeout: 0 } : { mode }),
+                        mode,
                       },
                     });
                   yield* raw("assistant.turn_start", {});
                   yield* chunk("Launching ");
                   yield* launch("task-a", "Describe a.txt", "sync");
                   yield* launch("task-b", "Describe b.txt", "sync");
-                  yield* launch("task-bg", "List directory", "timeout");
+                  yield* launch("task-bg", "List directory", "background");
                   yield* raw("subagent.started", { toolCallId: "task-a" }, "agent-a");
                   yield* raw("subagent.started", { toolCallId: "task-b" }, "agent-b");
                   yield* raw("subagent.started", { toolCallId: "task-bg" }, "agent-bg");
