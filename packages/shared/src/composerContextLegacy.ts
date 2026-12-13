@@ -276,10 +276,13 @@ function replaceReviewBlocks(
 ): string {
   const parts: string[] = [];
   const openings = new RegExp(REVIEW_OR_CONTEXT_BLOCK);
+  const lastClose = text.lastIndexOf("</review_comment>");
   let consumed = 0;
   for (let opening = openings.exec(text); opening; opening = openings.exec(text)) {
     // Other context blocks own their payload, including any review-shaped source text.
     if (opening[2]) continue;
+    // Nothing past the last close can be a block, so unfinished tags are never validated.
+    if (openings.lastIndex > lastClose) break;
     // A tag that could never upgrade is prose; pairing it with a close would swallow a later block.
     if (!isReviewCommentContextRecord(reviewRecord(opening[1]!, "", 0))) continue;
     const bodyStart = openings.lastIndex;

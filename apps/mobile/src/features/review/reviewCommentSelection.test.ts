@@ -122,14 +122,17 @@ describe("review comment serialization", () => {
   });
 
   it("parses a review block after prose that mentions the tag", () => {
-    const text =
-      'Handle <review_comment> tags:\n\n<review_comment sectionId="s" filePath="f.ts" startIndex="1" endIndex="1">note</review_comment>';
-
-    expect(parseReviewCommentMessageSegments(text)).toMatchObject([
-      { kind: "text", text: "Handle <review_comment> tags:\n\n" },
-      { kind: "review-comment", comment: { filePath: "f.ts", text: "note" } },
-    ]);
-    expect(parseReviewInlineComments(text)).toMatchObject([{ filePath: "f.ts", text: "note" }]);
+    const review =
+      '<review_comment sectionId="s" filePath="f.ts" startIndex="1" endIndex="1">note</review_comment>';
+    const longPath = `<review_comment sectionId="s" filePath="${"x".repeat(2049)}" startIndex="1" endIndex="1">`;
+    for (const mention of ["<review_comment>", longPath]) {
+      const text = `Handle ${mention} tags:\n\n${review}`;
+      expect(parseReviewCommentMessageSegments(text)).toMatchObject([
+        { kind: "text", text: `Handle ${mention} tags:\n\n` },
+        { kind: "review-comment", comment: { filePath: "f.ts", text: "note" } },
+      ]);
+      expect(parseReviewInlineComments(text)).toMatchObject([{ filePath: "f.ts", text: "note" }]);
+    }
   });
 
   it("parses source-language review comments created by the web file viewer", () => {

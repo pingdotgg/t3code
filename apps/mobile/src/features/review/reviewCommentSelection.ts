@@ -80,6 +80,8 @@ let selection = EMPTY_SELECTION;
 const listeners = new Set<() => void>();
 const REVIEW_COMMENT_OPENING_PATTERN = /<review_comment\b([^>]*)>/g;
 const REVIEW_COMMENT_CLOSE = "</review_comment>";
+// Mirrors `ReviewCommentContextRecord.filePath`; a longer path never upgrades anywhere.
+const REVIEW_COMMENT_FILE_PATH_MAX_CHARS = 2_048;
 const REVIEW_COMMENT_ATTRIBUTE_PATTERN = /([a-zA-Z][a-zA-Z0-9_-]*)="([^"]*)"/g;
 const REVIEW_COMMENT_FENCE_PATTERN = /(`{3,})([^\s`]*)[^\n]*\n([\s\S]*?)\n\1/g;
 
@@ -287,8 +289,11 @@ function parseReviewCommentBlocks(
 ): ReviewCommentBlock[] {
   const blocks: ReviewCommentBlock[] = [];
   const openings = new RegExp(REVIEW_COMMENT_OPENING_PATTERN);
+  const lastClose = masked.lastIndexOf(REVIEW_COMMENT_CLOSE);
   for (let opening = openings.exec(masked); opening; opening = openings.exec(masked)) {
     const bodyStart = openings.lastIndex;
+    // Nothing past the last close can be a block, so unfinished tags are never validated.
+    if (bodyStart > lastClose) break;
     const attributes = readReviewCommentAttributes(
       value.slice(opening.index + "<review_comment".length, bodyStart - 1),
     );
@@ -296,10 +301,17 @@ function parseReviewCommentBlocks(
     const endIndex = readNonNegativeInteger(attributes.endIndex);
     const filePath = attributes.filePath;
     const sectionId = attributes.sectionId;
-    // A tag without a target is prose; pairing it with a close would swallow a later block.
-    if (!filePath || !sectionId || startIndex === null || endIndex === null) continue;
+    // A tag without a usable target is prose; pairing it with a close would swallow a later block.
+    if (
+      !filePath ||
+      filePath.length > REVIEW_COMMENT_FILE_PATH_MAX_CHARS ||
+      !sectionId ||
+      startIndex === null ||
+      endIndex === null
+    ) {
+      continue;
+    }
     const bodyEnd = masked.indexOf(REVIEW_COMMENT_CLOSE, bodyStart);
-    if (bodyEnd === -1) break;
     const end = bodyEnd + REVIEW_COMMENT_CLOSE.length;
     const body = extractReviewCommentBody(value.slice(bodyStart, bodyEnd));
     blocks.push({
