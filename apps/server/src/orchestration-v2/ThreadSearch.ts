@@ -89,7 +89,7 @@ const SearchRequest = Schema.Struct({
       Schema.Struct({
         token: Schema.String,
         accentInsensitive: Schema.String,
-        accented: Schema.Boolean,
+        needsGlob: Schema.Boolean,
       }),
     ),
   ),
@@ -170,8 +170,8 @@ const accentedForms = Map.groupBy(
 const ACCENTED_LATIN = new Set([...accentedForms.values()].flat());
 const isLatinSubstringToken = (token: string) =>
   Array.from(token).every((char) => !NON_ASCII.test(char) || ACCENTED_LATIN.has(char));
-// Only an accented token, or text that may hold one of those letters (by UTF-8
-// lead byte), needs the GLOB: lower() already folds ASCII case.
+// For ASCII tokens, only text that may hold an accented letter (by UTF-8
+// lead byte) needs the GLOB: lower() already folds ASCII case.
 const MESSAGE_HOLDS_ACCENTED_LATIN = [
   ...new Set(Array.from(ACCENTED_LATIN, (char) => Buffer.from(char).toString("hex", 0, 1))),
 ]
@@ -185,6 +185,9 @@ function accentInsensitiveGlob(token: string): string {
     if (/^[a-z]$/.test(letter)) {
       return `[${letter}${letter.toUpperCase()}${accentedForms.get(letter)?.join("") ?? ""}]`;
     }
+    if (char === "σ" || char === "ς") return "[σςΣ]";
+    const upper = char.toUpperCase();
+    if (upper !== char && upper.length === char.length) return `[${char}${upper}]`;
     return /[*?[]/.test(char) ? `[${char}]` : char;
   });
   return `*${pattern.join("")}*`;
@@ -220,7 +223,9 @@ function buildMessageSearch(
     substrings: (indexed ? narrowing : [...long, ...narrowing]).map((token) => ({
       token,
       accentInsensitive: accentInsensitiveGlob(token),
-      accented: Array.from(token).some((char) => ACCENTED_LATIN.has(char)),
+      needsGlob: Array.from(token).some(
+        (char) => ACCENTED_LATIN.has(char) || (NON_ASCII.test(char) && char.toUpperCase() !== char),
+      ),
     })),
     shortSpellings: short.filter((token) => !isLatinSubstringToken(token)).map(shortTokenSpellings),
   };
@@ -466,7 +471,7 @@ export const messageHitsQuery = (
                 json_each(${substrings}) AS substring
               WHERE instr(lower(message.text), json_extract(substring.value, '$.token')) = 0
                 AND NOT (
-                  (json_extract(substring.value, '$.accented') OR ${sql.literal(MESSAGE_HOLDS_ACCENTED_LATIN)})
+                  (json_extract(substring.value, '$.needsGlob') OR ${sql.literal(MESSAGE_HOLDS_ACCENTED_LATIN)})
                   AND message.text GLOB json_extract(substring.value, '$.accentInsensitive')
                 )
             )
