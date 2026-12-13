@@ -900,9 +900,9 @@ describe("Regressions: Settling a Thread With an Open Question or Approval", () 
       }),
   );
 
-  it.effect(
-    "recovers pending settlement across a fresh Orchestrator restart via command replay without repeating Stop",
-    () =>
+  it.effect.each(["startup discovery", "command replay"] as const)(
+    "recovers pending settlement across a fresh Orchestrator restart via %s without repeating Stop",
+    (trigger) =>
       Effect.gen(function* () {
         const dbScope = yield* Scope.make();
         const dbRuntime = yield* Layer.buildWithScope(SqlitePersistence.layerMemory, dbScope);
@@ -1003,7 +1003,6 @@ describe("Regressions: Settling a Thread With an Open Question or Approval", () 
           yield* Scope.close(scope1, Exit.void);
 
           // Process 2: fresh Orchestrator on the same database.
-          // Reconcile process loss WITHOUT calling recoverDelegatedTasks yet, then replay the original command.
           const scope2 = yield* Scope.make();
           try {
             const process2 = yield* makeHarnessRuntime(
@@ -1019,22 +1018,25 @@ describe("Regressions: Settling a Thread With an Open Question or Approval", () 
             const outbox2 = Context.get(process2.runtime, EffectOutbox.EffectOutboxV2);
 
             yield* recovery2.reconcile("startup");
-            const beforeReplay = yield* orchestrator2.getThreadProjection(threadId);
-            assert.isNull(beforeReplay.thread.settledAt);
-            assert.equal(beforeReplay.thread.pendingSettlement?.commandId, settleCommandId);
+            const before = yield* orchestrator2.getThreadProjection(threadId);
+            assert.isNull(before.thread.settledAt);
+            assert.equal(before.thread.pendingSettlement?.commandId, settleCommandId);
 
-            const replayed = yield* orchestrator2.dispatch({
-              type: "thread.settle",
-              commandId: settleCommandId,
-              threadId,
-            });
-            assert.isTrue(replayed.replayed);
+            if (trigger === "startup discovery") {
+              yield* orchestrator2.recoverDelegatedTasks;
+            } else {
+              const replayed = yield* orchestrator2.dispatch({
+                type: "thread.settle",
+                commandId: settleCommandId,
+                threadId,
+              });
+              assert.isTrue(replayed.replayed);
+            }
 
-            const afterReplay = yield* orchestrator2.getThreadProjection(threadId);
-            assert.equal(afterReplay.thread.settledOverride, "settled");
-            assert.isNotNull(afterReplay.thread.settledAt);
-            assert.isNull(afterReplay.thread.pendingSettlement ?? null);
-            // No second Stop / provider-turn.interrupt effect was enqueued on replay.
+            const after = yield* orchestrator2.getThreadProjection(threadId);
+            assert.equal(after.thread.settledOverride, "settled");
+            assert.isNotNull(after.thread.settledAt);
+            assert.isNull(after.thread.pendingSettlement ?? null);
             assert.lengthOf(
               (yield* outbox2.listByCommandId(settleCommandId)).filter(
                 (e) => e.request.type === "provider-turn.interrupt",
