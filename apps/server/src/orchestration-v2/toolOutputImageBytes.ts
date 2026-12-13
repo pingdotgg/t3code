@@ -107,17 +107,22 @@ const MAX_COMMAND_IMAGE_CHARS = 256 * 1024;
 const COMMAND_WEBP = /(?<![A-Za-z0-9+/])UklGR[A-Za-z0-9+/]*={0,2}/g;
 
 function boundCommandWebp(encoded: string): string {
-  if (encoded.length <= MAX_COMMAND_IMAGE_CHARS) return encoded;
-  const header = Buffer.from(encoded.slice(0, 40), "base64");
-  const dimensions = readImageDimensions(header);
-  if (!dimensions) return encoded;
+  let offset = 0;
+  let output = "";
+  while (encoded.length - offset > MAX_COMMAND_IMAGE_CHARS && encoded.startsWith("UklGR", offset)) {
+    const header = Buffer.from(encoded.slice(offset, offset + 40), "base64");
+    const dimensions = readImageDimensions(header);
+    if (!dimensions) break;
 
-  // A provider can truncate stdout mid-image, or diagnostics can follow unpadded base64 without a newline.
-  const fileBytes = header.readUInt32LE(4) + 8;
-  let length = Math.min(encoded.length, Math.ceil((fileBytes * 4) / 3));
-  if (length <= MAX_COMMAND_IMAGE_CHARS) return encoded;
-  while (length % 4 !== 0 && encoded[length] === "=") length++;
-  return `[WebP ${dimensions.width}x${dimensions.height}, ${length} base64 characters omitted]${encoded.slice(length)}`;
+    // A provider can truncate stdout, or another image or diagnostic can follow without a newline.
+    const fileBytes = header.readUInt32LE(4) + 8;
+    let length = Math.min(encoded.length - offset, Math.ceil((fileBytes * 4) / 3));
+    if (length <= MAX_COMMAND_IMAGE_CHARS) break;
+    while (length % 4 !== 0 && encoded[offset + length] === "=") length++;
+    output += `[WebP ${dimensions.width}x${dimensions.height}, ${length} base64 characters omitted]`;
+    offset += length;
+  }
+  return output + encoded.slice(offset);
 }
 
 /** Image bytes are stored twice; retain only size-limited toolOutputImageBlocks that are served.

@@ -60,13 +60,13 @@ describe("stripUnservedToolOutputImageBytes", () => {
       ...itemBase,
       type: "command_execution",
       input: "inspect",
-      output: `${image}ERROR: failed\n${audio}\n${image}==`,
+      output: `${image}${image}ERROR: failed\n${audio}\n${image}==`,
       exitCode: 1,
     } as const;
     const marker = "[WebP 1x1, 280000 base64 characters omitted]";
     expect(stripUnservedToolOutputImageBytes(item)).toEqual({
       ...item,
-      output: `${marker}ERROR: failed\n${audio}\n${marker}==`,
+      output: `${marker}${marker}ERROR: failed\n${audio}\n${marker}==`,
     });
   });
 
