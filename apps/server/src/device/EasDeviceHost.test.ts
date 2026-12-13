@@ -53,6 +53,7 @@ const fakeExpo = (
     readonly sessionGate?: () => Gate | undefined;
     readonly activeIncludesCreated?: boolean;
     readonly failPreview?: boolean;
+    readonly starterPlan?: boolean;
     readonly omitCreatedFromActive?: boolean;
     /** The session's agent-device daemon answers with a server error. */
     readonly failAgent?: () => boolean;
@@ -60,6 +61,7 @@ const fakeExpo = (
 ) => {
   const calls: Array<{ operation: string; variables: Record<string, unknown> }> = [];
   const releases: Array<unknown> = [];
+  let agentSession: string | undefined;
   let created = 0;
   let createdName = "";
   const previews: string[] = [];
@@ -93,10 +95,26 @@ const fakeExpo = (
       }
       if (url.origin === "https://agent.test") {
         expect(request.headers.authorization).toBe("Bearer agent-token");
+        if (url.pathname === "/artifacts/capture-1" && request.method === "GET") {
+          return HttpClientResponse.fromWeb(request, new Response(Uint8Array.of(137, 80, 78, 71)));
+        }
         if (request.body._tag === "Uint8Array") {
           const rpc = JSON.parse(new TextDecoder().decode(request.body.body)) as {
             params: { command: string; session: string };
           };
+          if (rpc.params.command === "open") agentSession = rpc.params.session;
+          if (url.pathname === "/rpc" && rpc.params.command === "screenshot") {
+            expect(rpc.params.session).toBe(agentSession);
+            return HttpClientResponse.fromWeb(
+              request,
+              Response.json({
+                result: {
+                  ok: true,
+                  data: { artifacts: [{ field: "path", artifactId: "capture-1" }] },
+                },
+              }),
+            );
+          }
           if (rpc.params.command === "close") releases.push(rpc.params.session);
         }
         if (options.failAgent?.())
@@ -121,13 +139,17 @@ const fakeExpo = (
         }
         if (createFails)
           return HttpClientResponse.fromWeb(request, new Response("bad gateway", { status: 502 }));
-        if (options.rejectCreate)
+        const previewRefused =
+          options.starterPlan && body.variables.input?.corsOrigins !== undefined;
+        if (options.rejectCreate || previewRefused)
           return HttpClientResponse.fromWeb(
             request,
             Response.json({
               errors: [
                 {
-                  message: "Device run sessions are not enabled for this account.",
+                  message: previewRefused
+                    ? "frameAncestors and corsOrigins are supported on Production and Enterprise plans. This account currently has a subscription to the Starter plan."
+                    : "Device run sessions are not enabled for this account.",
                   extensions: { errorType: "USER" },
                 },
               ],
@@ -212,8 +234,10 @@ const fakeExpo = (
                         __typename: "AgentDeviceRunSessionRemoteConfig",
                         agentDeviceRemoteSessionUrl: "https://agent.test",
                         agentDeviceRemoteSessionToken: "agent-token",
-                        webPreviewToken: "preview-token",
-                        previewApiUrl: "https://preview.test?token=preview-token",
+                        webPreviewToken: options.starterPlan ? null : "preview-token",
+                        previewApiUrl: options.starterPlan
+                          ? null
+                          : "https://preview.test?token=preview-token",
                       },
                     },
                   },
@@ -322,6 +346,55 @@ describe("Expo Simulators host", () => {
       expect(expo.named("T3StopEasSimulatorSession").map((call) => call.variables.id)).toEqual([
         "session-1",
       ]);
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  it.effect.each(["ios", "android"] as const)(
+    "keeps %s control and screenshots on Starter",
+    (platform) =>
+      Effect.gen(function* () {
+        const expo = fakeExpo({ starterPlan: true });
+        const host = yield* makeHost(expo, config(), yield* Scope.make());
+        const ready = yield* host.ensureReady(() => Effect.void);
+        const catalog = (yield* ready.devices.list).devices.find(
+          (device) => device.platform === platform,
+        );
+        expect(yield* ready.devices.boot(catalog!)).toBe("session-1");
+        const creates = expo.named("T3CreateEasSimulatorSession");
+        expect(creates).toHaveLength(2);
+        const { corsOrigins, ...control } = creates[0]!.variables.input as Record<string, unknown>;
+        expect(corsOrigins).toEqual(["http://localhost"]);
+        expect(creates[1]!.variables.input).toEqual(control);
+        const running = (yield* ready.devices.list).devices.find(
+          (device) => device.id === "session-1",
+        );
+        expect(running).toMatchObject({ platform, booted: true, previewUnavailable: true });
+        expect(yield* ready.devices.agentEndpoint!("session-1")).toEqual({
+          baseUrl: "https://agent.test",
+          token: "agent-token",
+          agentDeviceId: null,
+          session: "t3-eas-session-1",
+        });
+        const prefix = platform === "ios" ? "serve-sim" : "serve-emu";
+        expect(
+          yield* ready.upstream!(`/vendor/${prefix}/api`, new URLSearchParams("device=session-1")),
+        ).toBeNull();
+        expect(Array.from(yield* ready.devices.screenshot(running!))).toEqual([137, 80, 78, 71]);
+        expect(expo.previews).toEqual([]);
+        yield* ready.devices.shutdown(running!);
+        expect(expo.stopped()).toEqual(["session-1"]);
+      }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  it.effect("stops the billed session if control cannot start without a preview", () =>
+    Effect.gen(function* () {
+      const expo = fakeExpo({ starterPlan: true, failAgent: () => true });
+      const host = yield* makeHost(expo, config(), yield* Scope.make());
+      const ready = yield* host.ensureReady(() => Effect.void);
+      const [device] = (yield* ready.devices.list).devices;
+      const failure = yield* ready.devices.boot(device!).pipe(Effect.flip);
+      expect(failure._tag).toBe("DeviceBootError");
+      expect(expo.stopped()).toEqual(["session-1"]);
     }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 

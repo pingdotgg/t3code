@@ -40,6 +40,18 @@ import * as DeviceHost from "./DeviceHost.ts";
 import { findEasProjectId } from "./easProjectId.ts";
 import { type ExpoApi, makeExpoApi, resolveExpoCredential } from "./ExpoApi.ts";
 
+const AgentOpenResult = Schema.Struct({ result: Schema.Struct({ ok: Schema.Literal(true) }) });
+const AgentScreenshotResult = Schema.Struct({
+  result: Schema.Struct({
+    ok: Schema.Literal(true),
+    data: Schema.Struct({
+      artifacts: Schema.Array(
+        Schema.Struct({ field: Schema.String, artifactId: Schema.NonEmptyString }),
+      ),
+    }),
+  }),
+});
+
 const POLL_INTERVAL = Duration.seconds(5);
 // How stale a running session's status may get before listing rechecks it.
 const STATUS_TTL_MS = 15_000;
@@ -98,8 +110,11 @@ interface RunningSession {
   readonly sessionId: string;
   readonly name: string;
   readonly platform: DevicePlatform;
-  readonly remoteDeviceId: string;
-  readonly preview: { readonly origin: string; readonly token: Redacted.Redacted<string> };
+  readonly preview: {
+    readonly origin: string;
+    readonly token: Redacted.Redacted<string>;
+    readonly remoteDeviceId: string;
+  } | null;
   readonly agent: DeviceHost.AgentDaemonEndpoint;
   /** Set once a stop has been asked for but Expo has not confirmed it. */
   stopping: boolean;
@@ -516,7 +531,7 @@ export const make = Effect.fn("EasDeviceHost.make")(function* (config: EasDevice
             yield* forgetEntry(name);
             return yield* unavailable(`${config.label} was stopped while the session started.`);
           }
-          // Create runs uninterrupted (Expo's API answers within 30 seconds) and
+          // Create runs uninterrupted (each Expo request has a 30-second timeout) and
           // the stop below is in place before anything can interrupt the start,
           // so a session Expo made is always either tracked or stopped.
           return yield* Effect.uninterruptibleMask((restore) =>
@@ -573,6 +588,33 @@ export const make = Effect.fn("EasDeviceHost.make")(function* (config: EasDevice
     );
   });
 
+  // Without a preview host, screenshots and control must use the same agent-device
+  // session. A second session cannot claim a device already held by the first.
+  const agentSession = (session: RunningSession) => `t3-eas-${session.sessionId}`;
+  const agentCommand = (session: RunningSession, command: "open" | "screenshot") =>
+    HttpClientRequest.post(`${session.agent.baseUrl}/rpc`).pipe(
+      HttpClientRequest.bearerToken(session.agent.token),
+      HttpClientRequest.bodyJson({
+        jsonrpc: "2.0",
+        id: session.sessionId,
+        method: "agent_device.command",
+        params: {
+          command,
+          session: agentSession(session),
+          positionals: [],
+          flags: {
+            platform: session.platform,
+            ...(session.platform === "android" && { testIme: false }),
+          },
+          ...(command === "screenshot" && {
+            meta: { clientArtifactPaths: { path: "screenshot.png" } },
+          }),
+        },
+      }),
+      Effect.flatMap(http.execute),
+      Effect.flatMap(HttpClientResponse.filterStatusOk),
+    );
+
   /** Waits for a created session and starts tracking it. */
   const trackSession = Effect.fn("EasDeviceHost.trackSession")(function* (
     expo: ExpoApi,
@@ -582,41 +624,44 @@ export const make = Effect.fn("EasDeviceHost.make")(function* (config: EasDevice
     startedIn: number,
   ) {
     const endpoints = yield* awaitRunning(expo, sessionId);
-    if (!endpoints.preview) {
-      return yield* new DeviceBootError({
-        hostId,
-        deviceId: sessionId,
-        reason: "launch_failed",
-        cause: new Error("Expo Simulators returned no preview endpoint"),
-      });
+    let preview: RunningSession["preview"] = null;
+    if (endpoints.preview) {
+      const origin = new URL(endpoints.preview.url).origin;
+      const { token } = endpoints.preview;
+      const remoteDeviceId = yield* previewDevice(origin, token, platform).pipe(
+        Effect.mapError(
+          (cause) =>
+            new DeviceBootError({ hostId, deviceId: sessionId, reason: "launch_failed", cause }),
+        ),
+      );
+      preview = { origin, token, remoteDeviceId };
     }
-    const origin = new URL(endpoints.preview.url).origin;
-    const remoteDeviceId = yield* previewDevice(origin, endpoints.preview.token, platform).pipe(
-      Effect.mapError(
-        (cause) =>
-          new DeviceBootError({
-            hostId,
-            deviceId: sessionId,
-            reason: "launch_failed",
-            cause,
-          }),
-      ),
-    );
-    if (epoch !== startedIn) {
-      return yield* unavailable(`${config.label} was stopped while the session started.`);
-    }
-    sessions.set(sessionId, {
+    const session: RunningSession = {
       sessionId,
       name,
       platform,
-      remoteDeviceId,
-      preview: { origin, token: endpoints.preview.token },
+      preview,
       agent: {
         baseUrl: endpoints.agentDevice.url,
         token: Redacted.value(endpoints.agentDevice.token),
       },
       stopping: false,
-    });
+    };
+    if (!preview) {
+      yield* agentCommand(session, "open").pipe(
+        Effect.flatMap(HttpClientResponse.schemaBodyJson(AgentOpenResult)),
+        Effect.scoped,
+        Effect.timeout("2 minutes"),
+        Effect.mapError(
+          (cause) =>
+            new DeviceBootError({ hostId, deviceId: sessionId, reason: "launch_failed", cause }),
+        ),
+      );
+    }
+    if (epoch !== startedIn) {
+      return yield* unavailable(`${config.label} was stopped while the session started.`);
+    }
+    sessions.set(sessionId, session);
     return sessionId;
   });
 
@@ -702,6 +747,23 @@ export const make = Effect.fn("EasDeviceHost.make")(function* (config: EasDevice
       return stopSession(expo, session.sessionId, session.name);
     }).pipe(Effect.andThen(forget(session)));
 
+  const agentScreenshot = Effect.fn("EasDeviceHost.agentScreenshot")(function* (
+    session: RunningSession,
+  ) {
+    const { baseUrl, token } = session.agent;
+    const { result } = yield* agentCommand(session, "screenshot").pipe(
+      Effect.flatMap(HttpClientResponse.schemaBodyJson(AgentScreenshotResult)),
+    );
+    const artifact = yield* Effect.fromOption(
+      Option.fromNullishOr(result.data.artifacts.find((entry) => entry.field === "path")),
+    );
+    return yield* http.execute(
+      HttpClientRequest.get(`${baseUrl}/artifacts/${encodeURIComponent(artifact.artifactId)}`).pipe(
+        HttpClientRequest.bearerToken(token),
+      ),
+    );
+  });
+
   const devices: DeviceHost.DeviceOperations = {
     list: dropEnded.pipe(
       Effect.andThen(
@@ -715,6 +777,7 @@ export const make = Effect.fn("EasDeviceHost.make")(function* (config: EasDevice
               version: "Cloud",
               booted: true,
               physical: false,
+              ...(!session.preview && { previewUnavailable: true }),
             })),
           ],
           detail: undefined,
@@ -765,33 +828,38 @@ export const make = Effect.fn("EasDeviceHost.make")(function* (config: EasDevice
             }),
           ),
         onSome: (session) =>
-          http
-            .execute(
-              HttpClientRequest.post(
-                `${session.preview.origin}${PLATFORMS[session.platform].previewPrefix}/api/screenshot?device=${encodeURIComponent(session.remoteDeviceId)}`,
-              ).pipe(HttpClientRequest.bearerToken(Redacted.value(session.preview.token))),
-            )
-            .pipe(
-              Effect.flatMap(HttpClientResponse.filterStatusOk),
-              Effect.flatMap((response) => response.arrayBuffer),
-              Effect.map((buffer) => new Uint8Array(buffer)),
-              Effect.scoped,
-              Effect.timeout(PREVIEW_TIMEOUT),
-              Effect.mapError(
-                (cause) =>
-                  new DeviceOperationError({
-                    operation: "screenshot",
-                    reason: "request_failed",
-                    cause,
-                  }),
-              ),
+          (session.preview
+            ? http.execute(
+                HttpClientRequest.post(
+                  `${session.preview.origin}${PLATFORMS[session.platform].previewPrefix}/api/screenshot?device=${encodeURIComponent(session.preview.remoteDeviceId)}`,
+                ).pipe(HttpClientRequest.bearerToken(Redacted.value(session.preview.token))),
+              )
+            : agentScreenshot(session)
+          ).pipe(
+            Effect.flatMap(HttpClientResponse.filterStatusOk),
+            Effect.flatMap((response) => response.arrayBuffer),
+            Effect.map((buffer) => new Uint8Array(buffer)),
+            Effect.scoped,
+            Effect.timeout(PREVIEW_TIMEOUT),
+            Effect.mapError(
+              (cause) =>
+                new DeviceOperationError({
+                  operation: "screenshot",
+                  reason: "request_failed",
+                  cause,
+                }),
             ),
+          ),
       }),
     agentEndpoint: (deviceId) =>
       Option.match(sessionFor(deviceId), {
         onNone: () => Effect.fail(unavailable("This Expo Simulator is no longer running.")),
         onSome: (session) =>
-          Effect.succeed({ ...session.agent, agentDeviceId: session.remoteDeviceId }),
+          Effect.succeed({
+            ...session.agent,
+            agentDeviceId: session.preview?.remoteDeviceId ?? null,
+            ...(!session.preview && { session: agentSession(session) }),
+          }),
       }),
     endsDevices: true,
   };
@@ -816,13 +884,13 @@ export const make = Effect.fn("EasDeviceHost.make")(function* (config: EasDevice
           : sessions.size === 1
             ? [...sessions.values()][0]
             : undefined;
-      if (session?.platform !== platform) return null;
+      if (session?.platform !== platform || !session.preview) return null;
       const { hubPrefix, previewPrefix, protocol } = PLATFORMS[platform];
       const path = helper
-        ? `/helper/${encodeURIComponent(session.remoteDeviceId)}${hubPath.slice(helper[0].length - 1)}`
+        ? `/helper/${encodeURIComponent(session.preview.remoteDeviceId)}${hubPath.slice(helper[0].length - 1)}`
         : `${previewPrefix}${hubPath.slice(hubPrefix.length)}`;
       const params = new URLSearchParams(search);
-      if (params.has("device")) params.set("device", session.remoteDeviceId);
+      if (params.has("device")) params.set("device", session.preview.remoteDeviceId);
       const query = params.size > 0 ? `?${params.toString()}` : "";
       const token = Redacted.value(session.preview.token);
       return {
@@ -850,7 +918,8 @@ export const make = Effect.fn("EasDeviceHost.make")(function* (config: EasDevice
       releaseAgentSession: (session, deviceId) =>
         Option.match(sessionFor(deviceId), {
           onNone: () => Effect.void,
-          onSome: (running) => releaseAgentDeviceSession(http, running.agent)(session),
+          onSome: (running) =>
+            running.preview ? releaseAgentDeviceSession(http, running.agent)(session) : Effect.void,
         }),
       // Device settings run simctl on the simulator's own machine, which Expo does not expose.
       run: () =>

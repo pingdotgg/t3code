@@ -180,6 +180,8 @@ export const DeviceSummary = Schema.Struct({
   version: Schema.String,
   booted: Schema.Boolean,
   physical: Schema.Boolean,
+  /** The host offers agent control and screenshots without a live stream. */
+  previewUnavailable: Schema.optional(Schema.Boolean),
 });
 export type DeviceSummary = typeof DeviceSummary.Type;
 

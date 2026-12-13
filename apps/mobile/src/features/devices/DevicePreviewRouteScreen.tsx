@@ -206,7 +206,7 @@ export function DevicePreviewScreen({
       id: "reload",
       title: gt`Reload stream`,
       icon: "arrow.clockwise" as const,
-      disabled: !preview || shuttingDown,
+      disabled: !preview || preview.previewUnavailable || shuttingDown,
       onPress: () => {
         setInputConnected(false);
         setStreamAttempt((attempt) => attempt + 1);
@@ -293,7 +293,7 @@ export function DevicePreviewScreen({
           <View style={{ height: barOverlap }} />
         </>
       ) : null}
-      {preview && focused && foreground ? (
+      {preview && !preview.previewUnavailable && focused && foreground ? (
         <OpenDevicePreview
           key={`${preview.key}:${streamAttempt}`}
           environmentId={environmentId}
@@ -312,6 +312,10 @@ export function DevicePreviewScreen({
                 <Button label={gt`Retry`} tone="secondary" onPress={state.refresh} />
               </View>
             </>
+          ) : preview?.previewUnavailable ? (
+            <AppText className="text-center text-sm text-foreground-muted">
+              {gt`Preview unavailable`}
+            </AppText>
           ) : focused && foreground ? (
             <AppActivityIndicator color={themeVariables["--color-icon"]} />
           ) : null}

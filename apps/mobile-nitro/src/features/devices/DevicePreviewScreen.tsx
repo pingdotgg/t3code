@@ -172,7 +172,7 @@ export function DevicePreviewScreen(props?: { readonly inspector?: DevicePreview
       icon: "arrow.clockwise",
       group: "",
       on: false,
-      disabled: !preview || shuttingDown,
+      disabled: !preview || preview.previewUnavailable || shuttingDown,
     },
     ...(preview?.session.platform === "android"
       ? [
@@ -274,7 +274,7 @@ export function DevicePreviewScreen(props?: { readonly inspector?: DevicePreview
 
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.sheet }}>
-      {preview && focused && foreground ? (
+      {preview && !preview.previewUnavailable && focused && foreground ? (
         <OpenDevicePreview
           key={`${preview.key}:${streamAttempt}`}
           environmentId={environmentId}
@@ -300,6 +300,10 @@ export function DevicePreviewScreen(props?: { readonly inspector?: DevicePreview
               </Text>
               <Button label={m(msg("Retry"))} tone="secondary" onPress={refreshState} />
             </>
+          ) : preview?.previewUnavailable ? (
+            <Text fontSize={14} color={theme.muted} textAlign="center" numberOfLines={0}>
+              {m(msg("Preview unavailable"))}
+            </Text>
           ) : focused && foreground ? (
             <ActivityIndicator />
           ) : null}

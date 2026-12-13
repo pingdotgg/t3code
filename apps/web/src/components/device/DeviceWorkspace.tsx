@@ -2,13 +2,15 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
 import * as Schema from "effect/Schema";
 import type { DeviceHostSummary, DeviceSummary, EnvironmentId } from "@t3tools/contracts";
-import { useGT } from "gt-react";
+import { T, useGT } from "gt-react";
 import { useRef, useState } from "react";
 import {
   captureDeviceScreenshot,
   DeviceScreenshotError,
 } from "@t3tools/client-runtime/device/screenshot";
 import { refreshDeviceHubAccess, useDeviceHubAccess } from "~/state/device";
+import { Button } from "~/components/ui/button";
+import { DeviceLoadingView } from "./DeviceLoadingView";
 import { DeviceControlsRail } from "./DeviceControlsRail";
 import { DeviceStreamView } from "./DeviceStreamView";
 import { DeviceToolsPanel } from "./DeviceToolsPanel";
@@ -77,6 +79,33 @@ export function DeviceWorkspace(props: {
         setScreenshotPending(false);
       });
   };
+  if (props.device.previewUnavailable) {
+    return (
+      <DeviceLoadingView
+        name={props.device.name}
+        description={`${props.hostLabel} · ${props.device.version}`}
+        stage="stream"
+        message={screenshotError ?? gt`Video preview unavailable`}
+        error
+      >
+        <div className="flex flex-wrap justify-center gap-2">
+          <Button
+            size="sm"
+            disabled={!access || screenshotPending}
+            onClick={() => void saveScreenshot()}
+          >
+            {screenshotPending ? gt`Capturing screenshot` : gt`Save screenshot`}
+          </Button>
+          <Button size="sm" variant="outline" onClick={props.onPowerOff}>
+            {gt`Power off device`}
+          </Button>
+          <Button size="sm" variant="ghost" onClick={props.onClose}>
+            <T>Close device panel</T>
+          </Button>
+        </div>
+      </DeviceLoadingView>
+    );
+  }
   return (
     <>
       <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
