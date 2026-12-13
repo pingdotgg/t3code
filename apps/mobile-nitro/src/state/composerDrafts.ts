@@ -1,8 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   COMPOSER_CONTEXT_MAX_RECORDS,
-  type ComposerContextRecord,
-  OrchestrationMessageContext,
+  ComposerContextRecord,
+  ForwardCompatibleArray,
 } from "@t3tools/contracts";
 import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { Atom } from "effect/reactivity";
@@ -26,11 +26,16 @@ export interface ComposerDraft {
 
 const EMPTY_DRAFT: ComposerDraft = { text: "", records: [] };
 
+// Recovery can exceed send limits; keep payloads persisted and reloadable without blocking saves.
+const PersistedDraftContext = Schema.Struct({
+  version: Schema.Literal(1),
+  records: ForwardCompatibleArray(ComposerContextRecord),
+});
 const DraftsDocument = Schema.Struct({
   version: Schema.Literal(1),
   drafts: Schema.Record(
     Schema.String,
-    Schema.Struct({ text: Schema.String, context: Schema.optional(OrchestrationMessageContext) }),
+    Schema.Struct({ text: Schema.String, context: Schema.optional(PersistedDraftContext) }),
   ),
 });
 const decodeDocument = Schema.decodeUnknownOption(Schema.fromJsonString(DraftsDocument));
