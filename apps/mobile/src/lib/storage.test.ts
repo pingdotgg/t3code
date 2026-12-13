@@ -136,6 +136,11 @@ describe("mobile connection storage", () => {
     },
   );
 
+  it("keeps the lock closed when SQLite cannot be read and nothing else is stored", async () => {
+    mocks.setDatabaseFailures(true, false);
+    await expect(loadPreferences()).rejects.toMatchObject({ _tag: "MobilePreferencesLoadError" });
+  });
+
   it("preserves the lock when SQLite fails to read or save preferences", async () => {
     mocks.setPreferencesJson(JSON.stringify({ appLockEnabled: true }), 1);
     mocks.setDatabaseFailures(true, true);
