@@ -1382,6 +1382,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
     Effect.gen(function* () {
       const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
       const now = yield* DateTime.now;
+      const projectId = ProjectId.make(`project:${name}`);
       const repositoryThreadId = ThreadId.make(`thread:${name}`);
       const repositoryProviderThreadId = ProviderThreadId.make(`provider-thread:${name}`);
       const folders = yield* Ref.make<ReadonlyArray<WorkspaceFolders.ThreadFolder>>([]);
@@ -1413,9 +1414,12 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
             layerNode,
             layerCheckpointStore,
             Layer.mock(WorkspaceFolders.WorkspaceFolders)({
-              forThread: () =>
+              forThread: ({ worktreePath }) =>
                 Ref.get(folders).pipe(
-                  Effect.map((current) => ({ folders: current, extraRoots: [] })),
+                  Effect.map((current) => ({
+                    folders: worktreePath === null ? current : [],
+                    extraRoots: [],
+                  })),
                 ),
               submodules: () => Effect.succeed([]),
             }),
@@ -1470,6 +1474,11 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
         const checkpoints = yield* CheckpointService.CheckpointServiceV2;
         const capture = yield* CheckpointCaptureService.CheckpointCaptureServiceV2;
         const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: `${name}-` });
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`
+          INSERT INTO projection_projects (project_id, title, workspace_root, scripts_json, created_at, updated_at)
+          VALUES (${projectId}, ${name}, ${root}, '[]', '2026-01-01', '2026-01-01')
+        `;
         const git = (cwd: string, ...args: ReadonlyArray<string>) =>
           vcsProcess.run({ operation: "test.git", command: "git", cwd, args }).pipe(
             Effect.map((result) => result.stdout.trim()),
@@ -1680,7 +1689,34 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
       }).pipe(Effect.provide(layer), Effect.scoped);
     });
 
-  it.effect("diffs the first turn in a linked worktree against that checkout", () =>
+  it.effect("skips project repositories when capture finishes after leaving a worktree", () =>
+    withTrackedRepositories("capture-late", (thread) =>
+      Effect.gen(function* () {
+        const { root, write } = thread;
+        const source = `${root}/source`;
+        const nested = `${root}/nested`;
+        yield* thread.initRepository(source);
+        yield* thread.initRepository(nested);
+        const captured = yield* thread.turn(
+          1,
+          Effect.gen(function* () {
+            yield* write(`${source}/turn.txt`, "departing turn");
+            yield* Ref.set(thread.folders, [
+              { name: "nested", path: nested, isGitRepository: true },
+            ]);
+            yield* write(`${nested}/notes.txt`, "someone else's work");
+          }),
+          source,
+        );
+        assert.deepEqual(
+          captured.map((entry) => entry.label),
+          ["root", "root"],
+        );
+      }),
+    ),
+  );
+
+  it.effect("diffs each visit to a linked worktree against its own baseline", () =>
     withTrackedRepositories("capture-move", (thread) =>
       Effect.gen(function* () {
         const { root, git, write, threadId } = thread;
@@ -1708,6 +1744,14 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           toTurnCount: 2,
         });
         assert.deepEqual(diff.match(/^diff --git .+$/gm), ["diff --git a/second.txt b/second.txt"]);
+        yield* write(`${a}/while-away.txt`, "uncommitted");
+        yield* thread.turn(3, write(`${a}/third.txt`, "third"), a);
+        const full = yield* thread.diffs.getFullThreadDiff({ threadId, toTurnCount: 3 });
+        assert.deepEqual(full.diff.match(/^diff --git .+$/gm), [
+          "diff --git a/first.txt b/first.txt",
+          "diff --git a/second.txt b/second.txt",
+          "diff --git a/third.txt b/third.txt",
+        ]);
       }),
     ),
   );
@@ -1860,6 +1904,8 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
               threadId: thread.threadId,
               name: `repository:${root}/${name}`,
               cwd: `${root}/${name}`,
+              parentScopeId: context.checkpointScopes.find((scope) => scope.kind === "root_run")!
+                .id,
             }),
           ),
         );

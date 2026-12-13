@@ -109,6 +109,7 @@ export interface IdAllocatorV2Allocate {
     readonly threadId: ThreadId;
     readonly name: string;
     readonly cwd?: string;
+    readonly parentScopeId?: CheckpointScopeId;
   }) => Effect.Effect<CheckpointScopeId, IdAllocatorV2Error>;
   readonly checkpoint: (input: {
     readonly checkpointScopeId: CheckpointScopeId;
@@ -215,7 +216,16 @@ export function deriveCheckpointScopeId(
   const checkout =
     input.cwd === undefined
       ? []
-      : [NodeCrypto.createHash("sha256").update(input.cwd).digest("hex").slice(0, 32)];
+      : [
+          NodeCrypto.createHash("sha256")
+            .update(
+              input.parentScopeId === undefined
+                ? input.cwd
+                : `${input.parentScopeId}\0${input.cwd}`,
+            )
+            .digest("hex")
+            .slice(0, 32),
+        ];
   return CheckpointScopeId.make(
     joinId("checkpoint-scope", "thread", input.threadId, "name", input.name, ...checkout),
   );

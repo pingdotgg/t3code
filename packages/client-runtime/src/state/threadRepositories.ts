@@ -103,7 +103,7 @@ export function repositoryCheckpointScopeIds(
 export function rewindFileRestore(input: {
   readonly projection: Pick<OrchestrationV2ThreadProjection, "checkpoints" | "checkpointScopes">;
   readonly checkpoint:
-    | Pick<OrchestrationV2Checkpoint, "status" | "appRunOrdinal" | "conversationOnly">
+    | Pick<OrchestrationV2Checkpoint, "scopeId" | "status" | "appRunOrdinal" | "conversationOnly">
     | undefined;
   readonly taskFolder: Pick<TaskFolder, "projectIsWorktree"> | null | undefined;
 }): "files" | "repositories" | null {
@@ -114,6 +114,7 @@ export function rewindFileRestore(input: {
   const targetOrdinal = checkpoint.appRunOrdinal ?? 0;
   return projection.checkpointScopes.some(
     (scope) =>
+      scope.parentScopeId === checkpoint.scopeId &&
       isRepositoryCheckpointScope(scope) &&
       repositoryRewindCheckpoint(
         projection.checkpoints.filter((candidate) => candidate.scopeId === scope.id),

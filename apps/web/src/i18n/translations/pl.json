@@ -10504,6 +10504,7 @@
   "2ce5b965862599cc": "Masz niezcommitowane zmiany. Przeniosą się na drugą gałąź albo zablokują przełączenie w razie konfliktu.",
   "c4280e2f9ff0e319": "Przełącz gałąź",
   "2369e92930d2d529": "Edytować od tego miejsca?",
+  "6e5faa724afe399b": "W tym miejscu możesz cofnąć tylko rozmowę. Wiadomość i załączniki wrócą do pola edycji. Pliki pozostaną bez zmian.",
   "987f9aa263ef7cfd": "Przewiń czat do miejsca przed tą wiadomością. Twój prompt i załączniki wracają do kompozytora. Opcja “Przywróć też repozytoria” cofa również Twoje własne edycje w worktree repozytoriów tego wątku. Pliki w samym folderze projektu pozostają bez zmian.",
   "2028c02df18f2ccd": "Przewiń czat do miejsca przed tą wiadomością. Twój prompt i załączniki wracają do kompozytora. Opcja “Przywróć też pliki” cofa również Twoje własne edycje.",
   "cf29d70fe35f9529": "Przywróć też repozytoria",

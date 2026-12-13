@@ -655,13 +655,29 @@ export const layer: Layer.Layer<
       // After the rewind commits: these wait on the folder's lock, which a turn-end capture can
       // hold until its Git timeout. Still before this effect ends, so the next turn's baseline
       // is taken after them.
-      const staleByScope = Map.groupBy(
-        staleCheckpoints.filter((stale) => stale.status === "ready"),
-        (stale) => stale.scopeId,
+      const staleByScope = Map.groupBy(staleCheckpoints, (stale) => stale.scopeId);
+      const ordinals = runsToRollback.map((run) => run.ordinal);
+      const workspaceRoot = yield* projects.get(context.thread.projectId).pipe(
+        Effect.map((project) => Option.getOrNull(project)?.workspaceRoot),
+        Effect.orElseSucceed(() => undefined),
       );
       for (const root of context.scopes) {
-        const discarded = staleByScope.get(root.id);
-        if (root.kind !== "root_run" || discarded === undefined) continue;
+        if (root.kind !== "root_run" || (root.id !== scope.id && !staleByScope.has(root.id)))
+          continue;
+        yield* checkpoints.discardRepositorySnapshots({
+          rootScope: root,
+          thread: {
+            projectId: context.thread.projectId,
+            worktreePath: root.cwd === workspaceRoot ? null : root.cwd,
+          },
+          recorded: context.scopes.filter(
+            (candidate) =>
+              candidate.parentScopeId === root.id && candidate.repositoryPath !== undefined,
+          ),
+          ordinals,
+        });
+        const discarded = staleByScope.get(root.id)?.filter((stale) => stale.status === "ready");
+        if (discarded === undefined || discarded.length === 0) continue;
         // Worktrees share refs even after storage cleanup removes the original checkout.
         const cwd = (yield* fileSystem.exists(root.cwd).pipe(Effect.orElseSucceed(() => false)))
           ? root.cwd
@@ -677,11 +693,6 @@ export const layer: Layer.Layer<
             ),
           );
       }
-      yield* checkpoints.discardRepositorySnapshots({
-        rootScope: scope,
-        thread: context.thread,
-        ordinals: runsToRollback.map((run) => run.ordinal),
-      });
     }, Effect.scoped);
 
     return CheckpointRollbackServiceV2.of({

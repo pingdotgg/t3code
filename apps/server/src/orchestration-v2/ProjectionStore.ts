@@ -325,15 +325,18 @@ const ProjectionCheckpointContext = Schema.Struct({
     OrchestrationV2RunJsonSchema.mapFields(({ id, ordinal, status }) => ({ id, ordinal, status })),
   ),
   checkpointScopes: Schema.Array(
-    OrchestrationV2CheckpointScopeJsonSchema.mapFields(({ id, runId, kind, cwd }) => ({
-      id,
-      runId,
-      kind,
-      cwd,
-      // SQLite reads an absent JSON key as null.
-      label: Schema.optionalKey(Schema.NullOr(Schema.String)),
-      repositoryPath: Schema.optionalKey(Schema.NullOr(Schema.String)),
-    })),
+    OrchestrationV2CheckpointScopeJsonSchema.mapFields(
+      ({ id, runId, kind, cwd, parentScopeId }) => ({
+        id,
+        parentScopeId: Schema.optionalKey(parentScopeId),
+        runId,
+        kind,
+        cwd,
+        // SQLite reads an absent JSON key as null.
+        label: Schema.optionalKey(Schema.NullOr(Schema.String)),
+        repositoryPath: Schema.optionalKey(Schema.NullOr(Schema.String)),
+      }),
+    ),
   ),
   checkpoints: Schema.Array(
     OrchestrationV2CheckpointJsonSchema.mapFields(
@@ -412,7 +415,8 @@ export interface ProjectionCheckpointCaptureContext {
   /** Side chats share their parent's worktree and never snapshot it. */
   readonly sideChat: boolean;
   /** What resolves the tracked folders the thread reaches. */
-  readonly thread: Pick<OrchestrationV2AppThread, "projectId" | "worktreePath"> | undefined;
+  readonly projectId: ProjectId;
+  readonly workspaceRoot: string | null;
   /** Every repository scope the thread has recorded so far. */
   readonly repositoryScopes: ReadonlyArray<OrchestrationV2CheckpointScope>;
   /** Repository scopes whose baseline for this run a runless baseline must not overwrite. */
@@ -7951,6 +7955,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             `,
               sql`
               SELECT scope_id AS id, run_id AS "runId", kind,
+                json_extract(payload_json, '$.parentScopeId') AS "parentScopeId",
                 json_extract(payload_json, '$.cwd') AS cwd,
                 json_extract(payload_json, '$.label') AS label,
                 json_extract(payload_json, '$.repositoryPath') AS "repositoryPath"
@@ -8053,12 +8058,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             const threadRows = yield* sql<{
               readonly side_chat: number | null;
               readonly project_id: ProjectId;
-              readonly worktree_path: string | null;
+              readonly workspace_root: string | null;
             }>`
-          SELECT json_extract(payload_json, '$.lineage.sideChat') AS side_chat,
-            json_extract(payload_json, '$.projectId') AS project_id,
-            json_extract(payload_json, '$.worktreePath') AS worktree_path
-          FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId} LIMIT 1`;
+          SELECT json_extract(t.payload_json, '$.lineage.sideChat') AS side_chat,
+            t.project_id, p.workspace_root
+          FROM orchestration_v2_projection_threads t
+          LEFT JOIN projection_projects p ON p.project_id = t.project_id
+          WHERE t.thread_id = ${threadId} LIMIT 1`;
             if (threadRows[0] === undefined) {
               return yield* new ProjectionStoreThreadNotFoundError({ threadId });
             }
@@ -8127,10 +8133,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   : yield* decodeProviderThreadPayload(providerRows[0].payload_json),
               preservedCheckpointOrdinals: preservedRows.map(({ ordinal }) => ordinal),
               sideChat: threadRows[0].side_chat === 1,
-              thread: {
-                projectId: threadRows[0].project_id,
-                worktreePath: threadRows[0].worktree_path,
-              },
+              projectId: threadRows[0].project_id,
+              workspaceRoot: threadRows[0].workspace_root,
               repositoryScopes: yield* decodeRows(
                 decodeCheckpointScopePayload,
                 threadId,
@@ -8158,7 +8162,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_checkpoints
             WHERE thread_id = ${threadId} AND checkpoint_id = ${target.checkpointId}`,
               sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_checkpoint_scopes
-            WHERE thread_id = ${threadId} AND (scope_id = ${target.scopeId} OR kind = 'root_run')`,
+            WHERE thread_id = ${threadId} AND (scope_id = ${target.scopeId} OR kind IN ('root_run', 'manual'))`,
             ]);
             const providerThread =
               providerRows[0] === undefined

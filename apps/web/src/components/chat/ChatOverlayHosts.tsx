@@ -238,8 +238,10 @@ export function RevertConfirmHost(props: {
       : null,
   );
   const fileRestore =
-    // The server refuses file restore outside an isolated worktree.
-    props.projection === null || props.worktreePath === null
+    props.projection === null ||
+    props.worktreePath === null ||
+    props.projection.checkpointScopes.find((scope) => scope.id === checkpoint?.scopeId)?.cwd !==
+      props.worktreePath
       ? null
       : rewindFileRestore({
           projection: props.projection,
@@ -264,7 +266,12 @@ export function RevertConfirmHost(props: {
             <T>Edit from here?</T>
           </AlertDialogTitle>
           <AlertDialogDescription>
-            {fileRestore === "repositories" ? (
+            {fileRestore === null ? (
+              <T>
+                Only the conversation can be rewound here. Your prompt and attachments return to the
+                composer. Your files stay as they are.
+              </T>
+            ) : fileRestore === "repositories" ? (
               <T>
                 Rewind chat to before this message. Your prompt and attachments return to the
                 composer. “Revert repositories too” also undoes your own edits in this thread’s
@@ -282,17 +289,15 @@ export function RevertConfirmHost(props: {
           <AlertDialogClose render={<Button variant="outline" />}>
             <T>Cancel</T>
           </AlertDialogClose>
-          <Button
-            variant="destructive-outline"
-            disabled={fileRestore === null}
-            onClick={() => confirm(true)}
-          >
-            {fileRestore === "repositories" ? (
-              <T>Revert repositories too</T>
-            ) : (
-              <T>Revert files too</T>
-            )}
-          </Button>
+          {fileRestore !== null && (
+            <Button variant="destructive-outline" onClick={() => confirm(true)}>
+              {fileRestore === "repositories" ? (
+                <T>Revert repositories too</T>
+              ) : (
+                <T>Revert files too</T>
+              )}
+            </Button>
+          )}
           <Button onClick={() => confirm(false)}>
             <T>Revert and keep changes</T>
           </Button>

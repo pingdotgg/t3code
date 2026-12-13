@@ -175,9 +175,8 @@ export interface CheckpointServiceV2Shape {
     readonly createdAt: DateTime.Utc;
   }) => Effect.Effect<OrchestrationV2CheckpointScope, CheckpointServiceV2Error>;
   /**
-   * One scope per tracked Git folder the thread reaches now, under its root scope. Ids depend only
-   * on the thread, tracked path and checkout. Empty when the folders
-   * cannot be read: the thread then runs with its root scope alone.
+   * One scope per tracked Git checkout under this root. Two projects can track the same
+   * external repository. Empty if the folders cannot be read.
    */
   readonly repositoryScopes: (input: {
     readonly rootScope: OrchestrationV2CheckpointScope;
@@ -275,6 +274,7 @@ export interface CheckpointServiceV2Shape {
   readonly discardRepositorySnapshots: (input: {
     readonly rootScope: OrchestrationV2CheckpointScope;
     readonly thread: Pick<OrchestrationV2AppThread, "projectId" | "worktreePath">;
+    readonly recorded: ReadonlyArray<OrchestrationV2CheckpointScope>;
     readonly ordinals: ReadonlyArray<number>;
   }) => Effect.Effect<void>;
 }
@@ -1009,6 +1009,7 @@ export const layer: Layer.Layer<
                   threadId: input.rootScope.threadId,
                   name: `repository:${folder.repositoryPath ?? folder.path}`,
                   cwd: folder.path,
+                  parentScopeId: input.rootScope.id,
                 })
                 .pipe(
                   Effect.map(
@@ -1182,19 +1183,27 @@ export const layer: Layer.Layer<
     const discardRepositorySnapshots: CheckpointServiceV2Shape["discardRepositorySnapshots"] =
       Effect.fn("CheckpointService.discardRepositorySnapshots")(function* (input) {
         if (input.ordinals.length === 0) return;
-        const repositories = yield* repositoryScopes({
-          rootScope: input.rootScope,
-          ...input.thread,
-        });
+        // Unchanged repositories can hold a ref without a record. Removed worktrees
+        // can leave a record and a shared ref without a folder.
+        const reachable = yield* repositoryScopes({ rootScope: input.rootScope, ...input.thread });
+        const repositories = new Map(
+          [...input.recorded, ...reachable].map((scope) => [scope.id, scope]),
+        );
         yield* Effect.forEach(
-          repositories,
+          repositories.values(),
           (scope) =>
             withWorkspaceLock(
               scope.cwd,
               Effect.gen(function* () {
                 repositoryStates.delete(scope.id);
+                const cwd =
+                  scope.repositoryPath !== undefined &&
+                  scope.repositoryPath !== scope.cwd &&
+                  !(yield* fileSystem.exists(scope.cwd).pipe(Effect.orElseSucceed(() => true)))
+                    ? scope.repositoryPath
+                    : scope.cwd;
                 yield* checkpointStore.deleteCheckpointRefs({
-                  cwd: scope.cwd,
+                  cwd,
                   checkpointRefs: yield* Effect.forEach(input.ordinals, (ordinalWithinScope) =>
                     checkpointRefFor({ scopeId: scope.id, ordinalWithinScope }),
                   ),

@@ -9618,6 +9618,7 @@
   "2ce5b965862599cc": "Du hast nicht committete Änderungen. Sie werden in den anderen Branch übernommen oder blockieren den Wechsel, wenn sie kollidieren.",
   "c4280e2f9ff0e319": "Branch wechseln",
   "2369e92930d2d529": "Ab hier bearbeiten?",
+  "6e5faa724afe399b": "Hier kannst du nur den Chat zurücksetzen. Deine Eingabe und Anhänge werden wieder ins Eingabefeld übernommen. Deine Dateien bleiben unverändert.",
   "987f9aa263ef7cfd": "Chat auf den Stand vor dieser Nachricht zurückspulen. Dein Prompt und deine Anhänge kehren ins Eingabefeld zurück. „Auch Repositorys zurücksetzen“ macht auch deine eigenen Änderungen in den Repository-Worktrees dieses Threads rückgängig. Dateien im Projektordner selbst bleiben unverändert.",
   "2028c02df18f2ccd": "Chat auf den Stand vor dieser Nachricht zurückspulen. Dein Prompt und deine Anhänge kehren ins Eingabefeld zurück. „Auch Dateien zurücksetzen“ macht auch deine eigenen Änderungen rückgängig.",
   "cf29d70fe35f9529": "Auch Repositorys zurücksetzen",

@@ -125,14 +125,15 @@ export const layer: Layer.Layer<
           capturedAt: run.requestedAt,
           forceMissing: sideChat,
         });
-      // A worktree handoff can change the thread before its caller finishes.
-      // Never take the destination's repository snapshots for the departing run.
-      const repositoryScopes =
-        sideChat ||
-        context.thread === undefined ||
-        (context.thread.worktreePath !== null && context.thread.worktreePath !== scope.cwd)
-          ? []
-          : yield* checkpoints.repositoryScopes({ rootScope: scope, ...context.thread });
+      // A handoff may already have moved the thread. Resolve the caller's task folder,
+      // using the project's tracked repositories only when the caller ran at its root.
+      const repositoryScopes = sideChat
+        ? []
+        : yield* checkpoints.repositoryScopes({
+            rootScope: scope,
+            projectId: context.projectId,
+            worktreePath: scope.cwd === context.workspaceRoot ? null : scope.cwd,
+          });
       const nested =
         repositoryScopes.length === 0
           ? undefined
