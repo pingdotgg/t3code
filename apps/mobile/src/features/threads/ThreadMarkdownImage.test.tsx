@@ -97,7 +97,7 @@ vi.mock("../../components/ui/NativePresentation", () => ({
   },
 }));
 vi.mock("../../state/mediaActions", () => ({ useMediaActions: () => ({ actions: [] }) }));
-vi.mock("../../state/assets", () => ({ useAssetUrlState: vi.fn() }));
+vi.mock("../../state/assets", () => ({ useImageAssetUrlState: vi.fn() }));
 import { RegistryContext } from "@effect/atom-react";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { AtomRegistry } from "effect/reactivity";
@@ -107,7 +107,7 @@ import { parse } from "react-native-svg";
 import { FilePreviewGallery } from "../../components/ui/FilePreviewGallery";
 import type { FilePreviewSource } from "../../components/ui/FilePreviewModal.types";
 import { filePreviewSourceIdentifier } from "../../lib/filePreviewGallery";
-import { useAssetUrlState } from "../../state/assets";
+import { useImageAssetUrlState } from "../../state/assets";
 import {
   MarkdownImageAvailableWidthContext,
   ThreadMarkdownImage,
@@ -126,7 +126,7 @@ it("keeps the tapped workspace image fragment on its gallery page", async () => 
     resource: { ...resource, path: "/repo/./blue.png" },
   } as const;
   const openPreview = vi.fn<(source: FilePreviewSource) => void>();
-  vi.mocked(useAssetUrlState).mockReturnValueOnce({
+  vi.mocked(useImageAssetUrlState).mockReturnValueOnce({
     _tag: "Success",
     url: "https://example.test/red.png",
     expiresAt: 0,
@@ -457,10 +457,10 @@ it("zooms the inline image around the pinch and keeps it until the source or fra
 
 it("gives each occurrence of a repeated image its own presentation source", async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  vi.mocked(useAssetUrlState).mockReturnValue({
+  vi.mocked(useImageAssetUrlState).mockReturnValue({
     _tag: "Success",
     url: "https://example.test/photo.png",
-  } as ReturnType<typeof useAssetUrlState>);
+  } as ReturnType<typeof useImageAssetUrlState>);
   harness.presentationSources = [];
   const root = createRoot(document.createElement("div"));
   const onPressPreview = vi.fn();
@@ -499,10 +499,10 @@ it("gives each occurrence of a repeated image its own presentation source", asyn
 
 it("opens a repeated message image from the tapped copy, inside the message gallery", async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  vi.mocked(useAssetUrlState).mockReturnValue({
+  vi.mocked(useImageAssetUrlState).mockReturnValue({
     _tag: "Success",
     url: "https://example.test/photo.png",
-  } as ReturnType<typeof useAssetUrlState>);
+  } as ReturnType<typeof useImageAssetUrlState>);
   harness.presentationSources = [];
   harness.pressablesByLabel = {};
   const root = createRoot(document.createElement("div"));
