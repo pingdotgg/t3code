@@ -1674,6 +1674,14 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             ...Array.from({ length: 20_000 }, () => toolResult),
             record({ type: "user", message: { role: "user", content: "Latest prompt" } }),
             record({
+              type: "attachment",
+              attachment: {
+                type: "queued_command",
+                prompt: "Sent mid-turn",
+                commandMode: "prompt",
+              },
+            }),
+            record({
               type: "assistant",
               message: {
                 role: "assistant",
@@ -1703,6 +1711,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
               { role: "user", text: "First prompt" },
               { role: "assistant", text: "First reply" },
               { role: "user", text: "Latest prompt" },
+              { role: "user", text: "Sent mid-turn" },
             ],
           },
         ]);
@@ -1836,13 +1845,14 @@ describe("parseAgentSessionTranscript", () => {
     });
   });
 
-  it("derives a Claude project import title from the prompt rather than its metadata", () => {
+  it("derives a Claude import title from the prompt rather than the context injected ahead of it", () => {
     const tag = '<project id="chan_fixture" type="project">';
     const context = `${tag}\nSynthetic project context\n</project>`;
-    const prompt = `${context}\nReview the fixture.`;
+    const reminder = "<system-reminder>\nSynthetic worktree notice\n</system-reminder>";
+    const prompt = `${reminder}\n${context}\nReview the fixture.`;
     const thread = AgentSessionScanner.parseAgentSessionTranscript({
       contents: [
-        ...[tag, context, prompt].map((content) =>
+        ...[tag, context, reminder, prompt].map((content) =>
           encodeTranscriptRecord({
             type: "user",
             sessionId: "claude-session",
@@ -1861,6 +1871,7 @@ describe("parseAgentSessionTranscript", () => {
       messages: [
         { role: "user", text: tag },
         { role: "user", text: context },
+        { role: "user", text: reminder },
         { role: "user", text: prompt },
         { role: "assistant", text: "Fixture answer" },
       ],
@@ -1946,6 +1957,55 @@ describe("parseAgentSessionTranscript", () => {
         { role: "assistant", text: "The provider request failed" },
       ],
     });
+  });
+
+  it("keeps a Claude prompt sent mid-turn, which Claude stores as a queued_command attachment", () => {
+    const thread = AgentSessionScanner.parseAgentSessionTranscript({
+      contents: [
+        JSON.stringify({
+          type: "user",
+          sessionId: "claude-session",
+          message: { role: "user", content: "Run the tests" },
+        }),
+        JSON.stringify({
+          type: "attachment",
+          sessionId: "claude-session",
+          attachment: {
+            type: "queued_command",
+            prompt: "Also fix the lint errors",
+            commandMode: "prompt",
+          },
+        }),
+        JSON.stringify({
+          type: "attachment",
+          sessionId: "claude-session",
+          attachment: {
+            type: "queued_command",
+            prompt: "<task-notification>done</task-notification>",
+            commandMode: "task-notification",
+          },
+        }),
+        JSON.stringify({
+          type: "assistant",
+          sessionId: "claude-session",
+          message: {
+            role: "assistant",
+            model: "claude-sonnet-5",
+            content: [{ type: "text", text: "Tests pass and lint is fixed" }],
+          },
+        }),
+      ].join("\n"),
+      source: "claudeAgent",
+      providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+      fallbackSessionId: "fallback",
+      lastActiveAtMs: Date.parse("2026-08-24T12:00:00.000Z"),
+    });
+
+    expect(thread?.messages.map(({ role, text }) => ({ role, text }))).toEqual([
+      { role: "user", text: "Run the tests" },
+      { role: "user", text: "Also fix the lint errors" },
+      { role: "assistant", text: "Tests pass and lint is fixed" },
+    ]);
   });
 
   it("uses the canonical Codex event when its turn has generated response context", () => {

@@ -1178,7 +1178,7 @@ export const resolveHomebrewProviderMaintenance = Effect.fn("resolveHomebrewProv
 );
 
 /** The command's text when it is small enough to be a wrapper script, else "". */
-const readWrapperScript = Effect.fn("readWrapperScript")(function* (commandPath: string) {
+export const readWrapperScript = Effect.fn("readWrapperScript")(function* (commandPath: string) {
   const fileSystem = yield* FileSystem.FileSystem;
   const size = yield* fileSystem.stat(commandPath).pipe(
     Effect.map((info) => Number(info.size)),

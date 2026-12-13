@@ -408,12 +408,7 @@ const launchesThread = McpToolAccess.startsThreads(
           message: "A launch retry must use the original project.",
         });
       const project =
-        replaying &&
-        input.workspaceStrategy?.type !== "existing_worktree" &&
-        !(
-          input.workspaceStrategy?.type === "worktree" &&
-          input.workspaceStrategy.baseRef === undefined
-        )
+        replaying && input.workspaceStrategy?.type !== "existing_worktree"
           ? undefined
           : yield* Project.ProjectService.pipe(
               Effect.flatMap((projects) => projects.getById(projectId)),
@@ -445,6 +440,11 @@ const launchesThread = McpToolAccess.startsThreads(
           workspaceStrategy = {
             ...input.workspaceStrategy,
             baseRef: input.workspaceStrategy.baseRef,
+          };
+        } else if (replaying) {
+          workspaceStrategy = {
+            ...input.workspaceStrategy,
+            baseRef: GitRefName.make("HEAD"),
           };
         } else if (project !== undefined) {
           const git = yield* GitVcsDriver.GitVcsDriver;

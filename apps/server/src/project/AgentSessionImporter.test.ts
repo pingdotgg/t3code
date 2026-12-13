@@ -60,7 +60,7 @@ const persistence = Layer.mergeAll(
   ProviderSessionRuntime.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
   IdAllocator.layer,
   ProjectionMaintenance.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
-);
+).pipe(Layer.provideMerge(NodeCrypto.layerSecureRandom));
 
 function candidate(
   modelSelection: typeof CODEX_MODEL_SELECTION,

@@ -4,6 +4,8 @@ import {
   DEFAULT_SERVER_SETTINGS,
   ProjectId,
   ProviderInstanceId,
+  type ScheduledTask,
+  ScheduledTaskId,
   type ServerConfig,
   ThreadId,
 } from "@t3tools/contracts";
@@ -12,6 +14,7 @@ import { m } from "../../i18n/messages.ts";
 import {
   changeDraftProject,
   createDraft,
+  editDraft,
   hasScheduledTaskDraftChanges,
   moveDraftToThread,
   resolveWorktreeBranchLabel,
@@ -64,6 +67,42 @@ describe("scheduledTaskDraft", () => {
     expect(changed.threadId).toBeNull();
     expect(changed.baseRef).toBe("");
     expect(changed.checkoutPath).toBe("");
+  });
+
+  it("restores the saved thread and checkout when the project changes back", () => {
+    const task = {
+      id: ScheduledTaskId.make("task"),
+      title: "Review issues",
+      prompt: "Review open issues",
+      enabled: true,
+      schedule: { type: "interval", everyMs: 60_000 },
+      projectId: projectA,
+      threadId: thread1,
+      threadMode: "continue",
+      workspaceStrategy: { type: "existing_worktree", worktreePath: "/repo/wt" },
+      modelSelection: selection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      createdBy: "user",
+      creationSource: "mobile",
+      createdAt: "2026-09-17T00:00:00.000Z",
+      updatedAt: "2026-09-17T00:00:00.000Z",
+      nextRunAt: null,
+      lastRunAt: null,
+      lastRunStatus: "never",
+      lastRunError: null,
+      runCount: 0,
+    } satisfies ScheduledTask;
+    const moved = changeDraftProject(editDraft(task), projectB);
+    expect(moved).toMatchObject({ threadId: null, checkoutPath: "" });
+    expect(changeDraftProject(moved, projectA)).toMatchObject({
+      threadId: thread1,
+      checkoutPath: "/repo/wt",
+    });
+    expect(changeDraftProject({ ...moved, threadMode: "new_thread" }, projectA)).toMatchObject({
+      threadId: null,
+      checkoutPath: "/repo/wt",
+    });
   });
 
   it("keeps a default model saved as the alias of the provider's default", () => {

@@ -10,6 +10,7 @@ import { GITHUB_ALERT_MARKER } from "@t3tools/shared/markdownGithubAlerts";
 import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
 
 import { markdownHtmlComments, markdownTree } from "~/markdown/wordsHast";
+import { PREVIEW_BLOCK_TAGS } from "./pullRequestMarkdown.logic";
 import {
   sourceControlClients,
   type ChangeRequestTerminology,
@@ -553,14 +554,14 @@ export function groupPullRequestTimelineConversations(
   return rows;
 }
 
-/**
- * Marker-only bodies are empty; otherwise retain text, including fenced HTML comments. Leading
- * spaces stay: four of them open an indented code block, as on the host.
- */
+/** Drops surrounding blank lines but keeps leading spaces: four of them open an indented code block on the host. */
+export function trimCommentBody(body: string): string {
+  return body.replace(/^\s*\n/u, "").trimEnd();
+}
+
+/** Marker-only bodies are empty; otherwise retain text, including fenced HTML comments. */
 export function visibleBody(body: string): string | null {
-  return body.replace(/<!--[\s\S]*?-->/gu, "").trim().length === 0
-    ? null
-    : body.replace(/^\s*\n/u, "").trimEnd();
+  return body.replace(/<!--[\s\S]*?-->/gu, "").trim().length === 0 ? null : trimCommentBody(body);
 }
 
 function commentTimelineEvent(comment: PullRequestComment): PullRequestTimelineEvent {
@@ -743,22 +744,32 @@ export type PullRequestLinkSubject =
 
 const LINK_EXCERPT_LENGTH = 280;
 
-/** The words of a markdown body, without markup, HTML or images, for a short preview. */
+/** The words of a markdown body, without markup, HTML tags or images, for a short preview. */
 function markdownExcerpt(body: string, githubEmoji: boolean): string | null {
   const words: string[] = [];
-  const visit = (node: Nodes, inCode = false) => {
+  // Raw HTML stays in the tree, so a `<br>`, `<img>` or block tag between words still parts them.
+  // A loop, not recursion: raw HTML can nest deeper than the call stack. A string is a separator.
+  const pending: Array<{ node: Nodes; inCode: boolean } | string> = [
+    { node: markdownTree(body), inCode: false },
+  ];
+  for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+    if (typeof next === "string") {
+      words.push(next);
+      continue;
+    }
+    const { node, inCode } = next;
     if (node.type === "text") {
       words.push(githubEmoji && !inCode ? expandGithubEmojiAliases(node.value) : node.value);
     }
-    if (node.type === "element" && (node.tagName === "br" || node.tagName === "img"))
-      words.push(" ");
-    if (node.type === "element" && node.tagName === "pre") return;
+    const block = node.type === "element" && PREVIEW_BLOCK_TAGS.has(node.tagName);
+    if (block || (node.type === "element" && node.tagName === "img")) words.push(" ");
+    if (node.type === "element" && node.tagName === "pre") continue;
     // Footnote markers and the footnote list are not part of the comment's prose.
     if (
       node.type === "element" &&
       (node.properties.dataFootnotes !== undefined || node.properties.dataFootnoteRef !== undefined)
     )
-      return;
+      continue;
     if (node.type === "element" && node.tagName === "blockquote") {
       const paragraph = node.children.find((child) => child.type === "element");
       const first = paragraph?.tagName === "p" ? paragraph.children[0] : undefined;
@@ -770,9 +781,13 @@ function markdownExcerpt(body: string, githubEmoji: boolean): string | null {
       }
     }
     const code = inCode || (node.type === "element" && node.tagName === "code");
-    if ("children" in node) for (const child of node.children) visit(child, code);
-  };
-  visit(markdownTree(body, { skipHtml: true }));
+    if (block) pending.push(" ");
+    if ("children" in node) {
+      for (let index = node.children.length - 1; index >= 0; index--) {
+        pending.push({ node: node.children[index]!, inCode: code });
+      }
+    }
+  }
   const text = words.join("").replace(/\s+/gu, " ").trim();
   if (text === "") return null;
   if (text.length <= LINK_EXCERPT_LENGTH) return text;

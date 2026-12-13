@@ -407,7 +407,9 @@ export async function pickComposerFiles(input: {
         }
         let fileUri = attachment.fileUri;
         try {
-          const candidate = await fitComposerImageFile({ uri: fileUri, mimeType });
+          const candidate = await fitComposerImageFile({ uri: fileUri, mimeType }).catch(() => {
+            throw new Error(m(msg`'${{ name }}' is empty or could not be read.`));
+          });
           const fitted =
             candidate !== null && candidate.sizeBytes <= PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
               ? candidate
