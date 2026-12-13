@@ -155,3 +155,7 @@ Read the matching doc before changing code in that area; code review enforces th
 - No continuously repainting animations; they peg the GPU on high-refresh displays.
 - Security matters, but do not over-index on dev-mode or maintainer-only features. Read [SECURITY.md](SECURITY.md) before auditing or triaging reports.
 - If a rule here fights the task in front of you, say so loudly and get a human sign-off before breaking it.
+
+## Fork releases
+
+This checkout is the `LaMarCab76/t3code` fork. Its GitHub release notes follow upstream's format and reuse what upstream wrote, not a hand-written summary: before `gh release create -R LaMarCab76/t3code`, run `node .github/fork/release-notes.mjs --version <version> --ref <full sha> --output <file>` and publish with `--notes-file <file>`. It copies, verbatim and in English, the highlights from the `pingdotgg/t3code` nightly releases that the release brings in. Pass the fork's own new features with `--fork-highlights` (`- **Label.** One sentence.` lines, English) and platform, signing, and "Built from" lines with `--appendix`; the desktop update popover shows only what comes before `<details>`.
