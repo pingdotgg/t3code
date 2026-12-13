@@ -12510,7 +12510,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             SELECT subagent.thread_id FROM orchestration_v2_projection_subagents subagent
             WHERE subagent.origin = 'app_owned'
               AND subagent.child_thread_id IS NULL
-              AND json_type(subagent.payload_json, '$.remoteChild') = 'object'
+              AND (
+                json_type(subagent.payload_json, '$.remoteChild') = 'object'
+                OR json_type(subagent.payload_json, '$.remoteLaunch') = 'object'
+              )
           ) AS has_remote_tasks
         FROM orchestration_v2_projection_threads t
         WHERE t.deleted_at IS NULL

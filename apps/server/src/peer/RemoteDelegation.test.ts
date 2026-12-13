@@ -268,8 +268,10 @@ const boxToolkitLayer = (thread: BoxThread) => {
     Effect.gen(function* () {
       if ((yield* Ref.get(thread.launched)) !== threadId) return null;
       const linkOrigin = yield* Ref.get(thread.linkOrigin);
+      // The run at work there: the later one once a message was sent to the thread.
+      const activeRunId = (yield* Ref.get(thread.sent)).length === 0 ? runId : boxLaterRunId;
       return {
-        ...liveThreadShell(threadId, { runtimeMode: "full-access" }),
+        ...liveThreadShell(threadId, { runtimeMode: "full-access", activeRunId }),
         projectId: boxProject,
         ...(linkOrigin === null ? {} : { linkOrigin }),
       };
@@ -1305,6 +1307,8 @@ it.effect.each(["supplied", "generated", "another session"] as const)(
             expect(beside.structuredContent).toMatchObject({ taskId: task.taskId });
           }
           expect(task.remoteChild).toBeUndefined();
+          const index = yield* a.projections.listActiveShellIndex();
+          expect(index.find((entry) => entry.id === parentThreadId)?.hasRemoteTasks).toBe(true);
           const started = yield* Ref.get(thread.launched);
           expect(started).not.toBeNull();
 
@@ -3150,7 +3154,7 @@ it.effect("stopping the parent stops follow-up work on a task there that has its
       });
       // The thread there is stopped as Stop does, for each task, and the first keeps its result.
       const task = yield* stoppedThere(a, delegated.taskId);
-      expect(yield* stoppedThere(a, followUpId, null)).toMatchObject({ status: "interrupted" });
+      expect(yield* stoppedThere(a, followUpId, 0)).toMatchObject({ status: "interrupted" });
       expect((yield* Ref.get(thread.stops)).toSorted()).toEqual([
         "delegated-tasks",
         "delegated-tasks",

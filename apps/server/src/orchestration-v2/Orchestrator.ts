@@ -11985,10 +11985,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Delegated task ${command.taskId} is not a remote task of thread ${command.parentThreadId}.`,
       });
     }
-    if (
-      command.stoppedThere === "stopped" &&
-      (command.stopCount ?? 0) !== (task.remoteChild?.stopCount ?? 0)
-    )
+    if (command.stoppedThere === "stopped" && command.stopCount !== task.remoteChild?.stopCount)
       return;
     // A task still launching has no thread there to mark stopped: it only takes its result.
     const remoteChild =
@@ -12031,9 +12028,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return;
     }
     const now = yield* DateTime.now;
+    // Stop may overtake an in-flight task_cancel. Give it a separate receipt so
+    // neither the cancel's run-only choice nor its late reply can settle this Stop.
+    const parentStop = command.status === "interrupted" && command.stoppedThere === undefined;
     const updatedTask: OrchestrationV2Subagent = {
       ...task,
-      ...(remoteChild === undefined ? {} : { remoteChild }),
+      ...(remoteChild === undefined
+        ? {}
+        : { remoteChild: parentStop ? { ...remoteChild, stopCount: 0 } : remoteChild }),
       status: command.status,
       result: command.result,
       ...(command.executedModel === undefined ? {} : { executedModel: command.executedModel }),

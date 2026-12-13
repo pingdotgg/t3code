@@ -1,6 +1,7 @@
 import {
   CommandId,
   EnvironmentId,
+  MessageId,
   ModelSelection,
   NodeId,
   OrchestratorMcpCapabilitiesInput,
@@ -1019,21 +1020,31 @@ const make = Effect.gen(function* () {
       .readThread(
         there,
         launch.environmentId,
-        { threadId: launch.threadId, limit: 1, runLimit: 50 },
+        {
+          threadId: launch.threadId,
+          beforePosition: 1,
+          limit: 1,
+          maxCharsPerItem: 1,
+          runLimit: 50,
+        },
         launchBinding(launch),
       )
       .pipe(
-        Effect.map((read): OrchestrationV2RemoteTaskChild | false | undefined => {
-          // The run its message started, which is the task's; a thread with too many runs
-          // to list it is followed by its latest.
-          const runId = read.recentRuns.find((run) => run.ordinal === 1)?.runId;
-          return {
+        Effect.flatMap((read) => {
+          // On a long thread the first run has left the recent page. The launch command
+          // names both the thread and its initial message. Never follow a later run instead.
+          const first = read.items[0];
+          const runId =
+            read.recentRuns.find((run) => run.ordinal === 1)?.runId ??
+            (first?.messageId === MessageId.make(launch.threadId) ? first.runId : null);
+          if (runId === null) return Effect.fail(notSettledYet);
+          return Effect.succeed({
             environmentId: launch.environmentId,
             threadId: launch.threadId,
             label: launch.label,
             title: launch.title,
-            ...(runId === undefined ? {} : { runId }),
-          };
+            runId,
+          } satisfies OrchestrationV2RemoteTaskChild);
         }),
         // Only the tool there can say the thread is missing: the same code from this side is
         // about the parent here.
@@ -1386,8 +1397,19 @@ const make = Effect.gen(function* () {
       .pipe(
         Effect.map((read) => {
           const run = read.recentRuns.find((candidate) => candidate.runId === runId);
-          if (run === undefined) return read.thread.activeRunId !== runId;
-          return run.status === "queued" || (source === "cancel" && isTerminal(run.status));
+          if (run === undefined) {
+            // A parent Stop still owns the launched thread after its first run ages out.
+            const first = IdAllocator.derive.run({ threadId: remote.threadId, ordinal: 1 });
+            return read.thread.activeRunId !== runId && (source === "cancel" || runId !== first);
+          }
+          // A completed run may still own delegates. Stop them too unless the thread
+          // now carries another run that this cancellation must leave alone.
+          return (
+            run.status === "queued" ||
+            (source === "cancel" &&
+              (read.recentRuns.some((other) => other.ordinal > run.ordinal) ||
+                (read.thread.activeRunId !== null && read.thread.activeRunId !== runId)))
+          );
         }),
         Effect.flatMap((runScoped) =>
           runScoped ? Effect.andThen(runOnly.keep, stopRun) : stopThere(scope, remote, key, reason),

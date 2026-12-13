@@ -1129,8 +1129,8 @@ export const OrchestrationV2RemoteTaskChild = Schema.Struct({
    */
   stoppedThere: Schema.optional(Schema.Boolean),
   /**
-   * Stops asked for here once the task had its result. The count names the
-   * one owed, so each reaches the thread there once however often it is sent.
+   * Parent Stop uses zero when it ends an attached task and increments the count
+   * after a result. A task cancellation has no count and keeps its own receipt.
    */
   stopCount: Schema.optional(NonNegativeInt),
 });
