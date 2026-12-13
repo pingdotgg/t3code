@@ -57,12 +57,12 @@ const TRIAGE_AGENTS: ReadonlyArray<TriageAgent> = [
   },
 ];
 
-const anchorAgentStateDir = (cwd: string, directory: string): string => {
-  if (NodePath.isAbsolute(directory)) return directory;
-  // On POSIX, keep literal components: a symlink followed by `..` must reach the filesystem.
-  return NodePath.sep === "/"
-    ? `${cwd.replace(/\/$/u, "")}/${directory}`
-    : NodePath.resolve(cwd, directory);
+const resolveAgentStateDir = (agent: TriageAgent, env: NodeJS.ProcessEnv, cwd: string) => {
+  const configured = env[agent.stateDirEnv]?.trim();
+  // The agent starts in the session directory, so a relative path must be anchored to the caller.
+  return configured
+    ? NodePath.resolve(cwd, configured)
+    : NodePath.join(NodeOS.homedir(), agent.defaultStateDir);
 };
 
 export class TriageAgentUnavailableError extends Schema.TaggedError<TriageAgentUnavailableError>()(
@@ -142,14 +142,14 @@ const runInteractiveSession = Effect.fn("triage.runInteractiveSession")(function
   readonly args: ReadonlyArray<string>;
   readonly shell: boolean;
   readonly cwd: string;
-  readonly env?: NodeJS.ProcessEnv;
+  readonly env: NodeJS.ProcessEnv;
 }) {
   const platform = yield* HostProcess.Platform;
-  const env = yield* HostProcess.Environment;
+  const env = input.env;
   return yield* Effect.callback<number, TriageAgentSpawnError>((resume) => {
     const child = NodeChildProcess.spawn(input.command, [...input.args], {
       cwd: input.cwd,
-      ...(input.env === undefined ? {} : { env: input.env }),
+      env,
       // The Windows desktop launcher supplies terminal input through the reopened console.
       stdio: [interactiveStdin(), "inherit", "inherit"],
       shell: input.shell,
@@ -297,16 +297,17 @@ export const triageCommand = Command.make("triage", {
       ]);
       yield* Console.log(`Starting ${selected.label}. It will ask what went wrong.\n`);
       const environment = yield* HostProcess.Environment;
-      const configuredStateDir = environment[selected.stateDirEnv];
-      const stateDir = configuredStateDir
-        ? anchorAgentStateDir(yield* HostProcess.WorkingDirectory, configuredStateDir)
-        : undefined;
+      const stateDir = resolveAgentStateDir(
+        selected,
+        environment,
+        yield* HostProcess.WorkingDirectory,
+      );
       const exitCode = yield* runInteractiveSession({
         ...spawnSpec,
         cwd: sessionDir,
-        ...(stateDir !== undefined && stateDir !== configuredStateDir
-          ? { env: { ...environment, [selected.stateDirEnv]: stateDir } }
-          : {}),
+        env: environment[selected.stateDirEnv]?.trim()
+          ? { ...environment, [selected.stateDirEnv]: stateDir }
+          : environment,
       });
       if (exitCode !== 0) {
         process.exitCode = exitCode;
@@ -315,7 +316,7 @@ export const triageCommand = Command.make("triage", {
             "",
             `${selected.label} exited with code ${String(exitCode)}.`,
             "",
-            `${selected.label} keeps its state in ${stateDir ?? NodePath.join(NodeOS.homedir(), selected.defaultStateDir)}.`,
+            `${selected.label} keeps its state in ${stateDir}.`,
             `If that drive is out of space, free some up or set ${selected.stateDirEnv} to a folder on another drive.`,
             "",
             ...describeTriageFiles(session),

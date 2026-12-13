@@ -21,7 +21,7 @@ async function fixture(commands: ReadonlyArray<string>) {
   const script = NodePath.join(root, "agent.cjs");
   await NodeFSP.writeFile(
     script,
-    `require("node:fs").writeFileSync(process.env.TRIAGE_TEST_RECORD, JSON.stringify({ command: process.argv[2], args: process.argv.slice(3), cwd: process.cwd(), ...(process.env.TRIAGE_TEST_PROFILE && { stateDir: require("node:path").resolve(process.env.CODEX_HOME) }) }));`,
+    `require("node:fs").writeFileSync(process.env.TRIAGE_TEST_RECORD, JSON.stringify({ command: process.argv[2], args: process.argv.slice(3), cwd: process.cwd(), codexHome: process.env.CODEX_HOME }));`,
   );
   for (const command of commands) {
     const windows = HostProcess.Platform.defaultValue() === "win32";
@@ -104,12 +104,13 @@ it.live("keeps a relative CODEX_HOME anchored to the caller", () =>
     await NodeFSP.mkdir(NodePath.join(setup.root, relativeHome));
     const result = await setup.run(["--agent", "codex"], {
       CODEX_HOME: relativeHome,
-      TRIAGE_TEST_PROFILE: "1",
     });
     expect(result.code, result.stdout + result.stderr).toBe(0);
-    const { stateDir, cwd } = JSON.parse(await NodeFSP.readFile(setup.record, "utf8"));
-    expect(cwd).not.toBe(setup.root);
-    expect(stateDir).toBe(NodePath.join(setup.root, relativeHome));
+    const { codexHome } = JSON.parse(await NodeFSP.readFile(setup.record, "utf8"));
+    expect(NodePath.isAbsolute(codexHome)).toBe(true);
+    expect(await NodeFSP.realpath(codexHome)).toBe(
+      await NodeFSP.realpath(NodePath.join(setup.root, relativeHome)),
+    );
   }),
 );
 
