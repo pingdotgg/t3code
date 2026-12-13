@@ -884,3 +884,23 @@ it.each([true])(
     await vi.waitFor(() => expect(editor.getText()).toBe("DrXaft"));
   },
 );
+
+// regression: #55105 pasting a list into an empty item kept only the first pasted item in the list
+it("pastes a Markdown list into an empty list item as separate items", async () => {
+  await using screen = await mountEditor("- test\n- test\n- \n- test");
+  const { editor } = screen;
+  let emptyItemAt = -1;
+  editor.state.doc.descendants((node, pos) => {
+    if (emptyItemAt === -1 && node.type.name === "paragraph" && node.content.size === 0) {
+      emptyItemAt = pos + 1;
+    }
+  });
+  expect(emptyItemAt).toBeGreaterThan(0);
+  await act(async () => {
+    editor.commands.setTextSelection(emptyItemAt);
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", "- a\n- b\n- c");
+    editor.view.dom.dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true }));
+  });
+  expect(serializeEditorDoc(editor.state.doc).value).toBe("- test\n- test\n- a\n- b\n- c\n- test");
+});
