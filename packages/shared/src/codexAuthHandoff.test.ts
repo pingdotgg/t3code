@@ -8,6 +8,7 @@ import {
   readCodexAuthDelivery,
   readCodexAuthHandoff,
 } from "./codexAuthHandoff.ts";
+import { oauthCallbackUrl } from "./oauthCallback.ts";
 
 const authorizationUrl = () => {
   const url = new URL("https://auth.openai.com/api/accounts/authorize");
@@ -77,6 +78,14 @@ describe("Codex desktop handoff", () => {
     expect(() => codexAuthorizationRequest(url.toString())).toThrow();
     expect(() => codexAuthDeliveryUrl(input, callbackUrl + "&state=another")).toThrow();
   });
+});
+
+it("strips only Meta's empty fragment from a matching MCP callback", () => {
+  const redirect = "http://127.0.0.1:50123/callback/abc";
+  const callback = `${redirect}?code=c1&state=s1`;
+  expect(oauthCallbackUrl(`${callback}#_=_`, redirect, "s1").href).toBe(callback);
+  expect(() => oauthCallbackUrl(`${callback}#_=_&extra`, redirect, "s1")).toThrow();
+  expect(() => oauthCallbackUrl(`${callback}#_=_`, redirect, "other")).toThrow();
 });
 
 describe("pasted Codex callback", () => {
