@@ -10,6 +10,7 @@ import type {
   ToolPart,
 } from "@opencode-ai/sdk/v2";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { getModelSelectionStringOptionValue, trimMessageText } from "@t3tools/shared/model";
 import { causeErrorTag } from "@t3tools/shared/observability";
 import {
@@ -4082,12 +4083,16 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
         type OwnedCopy = {
           snapshot: string;
           source?: OpenCodeThreadState;
-          retryAbort?: Effect.Effect<
-            ReadonlyArray<OpenCodeMessageWithParts> | undefined,
-            OpenCodeRuntime.OpenCodeRuntimeError
-          >;
+          retryAbort?: {
+            readonly summaryId: string | undefined;
+            readonly stop: Effect.Effect<
+              ReadonlyArray<OpenCodeMessageWithParts> | undefined,
+              OpenCodeRuntime.OpenCodeRuntimeError
+            >;
+          };
         };
         const cleanup = Semaphore.makeUnsafe(1);
+        const copyLock = yield* KeyedLock.make<Prepared>();
         const copies = new Map<Prepared, OwnedCopy>();
         // Turn start owns a claimed copy until commit or rollback. A committed fork is live
         // history and must never be collected when the provider connection closes.
@@ -4132,15 +4137,32 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             )
               return;
           }
-          const before = tail === undefined ? messages : messages.slice(0, -1);
+          let before = tail === undefined ? messages : messages.slice(0, -1);
+          if (owned.retryAbort) {
+            // The native summary can keep streaming after a failed abort. Only its
+            // response can advance. The prefix and compaction request must still match.
+            const last = messages.at(-1)?.info;
+            const { summaryId } = owned.retryAbort;
+            if (last?.role === "assistant") {
+              if (
+                !last.summary ||
+                last.parentID !== messages.at(-2)?.info.id ||
+                (summaryId !== undefined && last.id !== summaryId)
+              )
+                return;
+              before = messages.slice(0, -1);
+            } else if (summaryId !== undefined) return;
+          }
           if ((yield* openCodeSnapshot(before)) !== owned.snapshot) return;
           if (tail !== undefined) owned.snapshot = yield* openCodeSnapshot(messages);
           return { session, messages, owned };
         });
         const discardCopy = Effect.fn("OpencodeAdapter.discardPreparedCompaction")(
-          function* (prepared: ProviderAdapter.ProviderAdapterV2PreparedCompaction) {
+          function* (prepared: Prepared, reason: "discard" | "shutdown") {
             if (prepared.nativeThreadId === prepared.sourceNativeThreadId) return;
-            const owned = copies.get(prepared) ?? claimed.get(prepared);
+            // A turn can claim a later fork while shutdown waits for an earlier abort.
+            const owned =
+              copies.get(prepared) ?? (reason === "discard" ? claimed.get(prepared) : undefined);
             if (owned === undefined) return;
             copies.delete(prepared);
             claimed.delete(prepared);
@@ -4152,8 +4174,9 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             yield* Effect.gen(function* () {
               if (!(yield* readOwnedCopy(prepared, owned))) return;
               if (owned.retryAbort) {
-                const stopped = yield* owned.retryAbort;
+                const stopped = yield* owned.retryAbort.stop;
                 if (!stopped) return;
+                delete owned.retryAbort;
                 owned.snapshot = yield* openCodeSnapshot(stopped);
                 if (!(yield* readOwnedCopy(prepared, owned))) return;
               }
@@ -4164,7 +4187,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             }).pipe(Effect.interruptible, Effect.timeout("10 seconds"));
           },
           (effect, prepared) =>
-            effect.pipe(
+            copyLock.withLock(prepared, effect).pipe(
               Effect.catchCause((cause) =>
                 Effect.logWarning("OpenCode could not delete a background compaction copy.", {
                   nativeSessionId: prepared.nativeThreadId,
@@ -4174,7 +4197,8 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             ),
         );
 
-        const discardPreparedCompaction = (copy: Prepared) => cleanup.withPermit(discardCopy(copy));
+        const discardPreparedCompaction = (copy: Prepared) =>
+          cleanup.withPermit(discardCopy(copy, "discard"));
 
         // Explicit detach can already be deleting a copy. Wait for that operation, then
         // collect any remaining unused forks before the local server exits on idle expiry.
@@ -4182,7 +4206,9 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           scope,
           cleanup.withPermit(
             Effect.suspend(() =>
-              Effect.forEach([...copies.keys()], discardCopy, { discard: true }),
+              Effect.forEach([...copies.keys()], (copy) => discardCopy(copy, "shutdown"), {
+                discard: true,
+              }),
             ),
           ),
         );
@@ -4286,8 +4312,8 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                     ).pipe(Effect.andThen(readAbandoned));
                     // If abort fails or times out, close can retry only this exact fork.
                     copies.set(copy, {
-                      snapshot: yield* openCodeSnapshot(messages),
-                      retryAbort: abortAndRead,
+                      snapshot: yield* openCodeSnapshot(messages.slice(0, prefix.length + 1)),
+                      retryAbort: { summaryId: summary?.info.id, stop: abortAndRead },
                     });
                     messages = yield* abortAndRead;
                     copies.delete(copy);
@@ -4362,8 +4388,6 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             const { providerThread, prepared, modelSelection } = applyInput;
             const owned = copies.get(prepared);
             if (owned === undefined || owned.retryAbort) return null;
-            copies.delete(prepared);
-            claimed.set(prepared, owned);
             const sourceRef = providerThread.nativeThreadRef;
             const sourceId = sourceRef?.nativeId;
             const model = OpenCodeRuntime.parseOpenCodeModelSlug(modelSelection.model);
@@ -4505,6 +4529,8 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             } satisfies OrchestrationV2ProviderThread;
             if (sourceBusy() || threads.get(sourceId) !== state) return null;
             const copyState = registerThread(copy.session, moved, state.appThread);
+            copies.delete(prepared);
+            claimed.set(prepared, owned);
             copy.owned.source = state;
             threads.delete(sourceId);
             // Its event may still be on the way; a known message starts no wake.
@@ -4517,6 +4543,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           (effect, applyInput) =>
             effect.pipe(
               Effect.timeout("10 seconds"),
+              (apply) => copyLock.withLock(applyInput.prepared, apply),
               Effect.mapError(
                 (cause) =>
                   new ProviderAdapter.ProviderAdapterProtocolError({
