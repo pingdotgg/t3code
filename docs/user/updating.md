@@ -55,3 +55,7 @@ For a server you started by hand, stop it and start it again afterwards with you
 
 - **Android (`arm64-v8a` APK):** Open **Settings → About → Updates** to check `release-manifest.json`, download and SHA-256-verify the signed APK, and launch Android's package installer (you will be guided to grant **Install unknown apps** once if needed). You can also configure a custom **Update mirror** there. Android background checks never download APKs automatically.
 - **iOS:** Checks compare the installed app version with the project’s stable release. A newer version prompts you to rebuild the iOS app and opens the release notes; it does not offer an iOS download or enable Expo OTA. Update from your local Xcode build environment. From **Settings → Environments**, both Android and iOS can check and trigger remote server and provider updates on connected hosts.
+
+## Troubleshooting
+
+- **Desktop won't start?** If the recovery window reports an incompatible migration history, use the AgentVela build that last wrote to the database or install a compatible update. Select **Update** if available or **Copy details** for a bug report.
