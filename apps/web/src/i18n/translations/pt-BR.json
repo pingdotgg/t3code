@@ -11485,6 +11485,7 @@
   "e9be2b28ba668425": ["Skill ", ["scope"]],
   "574819fc38a37ad1": "Executar skill do provedor",
   "aa0675d23935cd93": "Pull requests não estão disponíveis para este projeto.",
+  "610ce77f05bd78b8": "Não foi possível ler os pull requests deste projeto.",
   "a43cf2a1a5360b1d": ["Nenhum pull request corresponde a ", ["query"], "."],
   "44de1e00d6788061": "Nenhum pull request encontrado neste repositório.",
   "3dfea5720723bed0": "Não foi possível retomar a thread.",

@@ -5,7 +5,7 @@ import { expect, it, vi } from "vite-plus/test";
 vi.mock("react-native", () => ({ Alert: { alert: vi.fn() } }));
 vi.mock("../../state/queries", () => ({
   useComposerPathSearch: () => ({ entries: [], isPending: false }),
-  useComposerPullRequestSearch: () => ({ entries: [] }),
+  useComposerPullRequestSearch: () => ({ entries: [], isPending: false, error: null }),
   useThreadSearch: () => undefined,
 }));
 vi.mock("../../state/use-composer-drafts", () => ({

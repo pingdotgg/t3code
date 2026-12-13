@@ -10562,6 +10562,7 @@
   "e9be2b28ba668425": [["scope"], " 技能"],
   "574819fc38a37ad1": "运行提供方技能",
   "aa0675d23935cd93": "这个项目无法使用 pull request。",
+  "610ce77f05bd78b8": "无法读取这个项目的 pull request。",
   "a43cf2a1a5360b1d": ["没有匹配 ", ["query"], " 的 pull request。"],
   "44de1e00d6788061": "这个仓库中没有 pull request。",
   "3dfea5720723bed0": "无法继续会话。",

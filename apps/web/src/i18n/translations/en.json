@@ -11278,6 +11278,7 @@
   "e9be2b28ba668425": [["scope"], " skill"],
   "574819fc38a37ad1": "Run provider skill",
   "aa0675d23935cd93": "Pull requests are not available for this project.",
+  "610ce77f05bd78b8": "Pull requests could not be read for this project.",
   "a43cf2a1a5360b1d": ["No pull request matches ", ["query"], "."],
   "44de1e00d6788061": "No pull requests found in this repository.",
   "3dfea5720723bed0": "Could not resume thread.",

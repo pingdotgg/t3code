@@ -1663,12 +1663,13 @@ export const make = Effect.gen(function* () {
     const involvement = input.involvement ?? "all";
     const epochAtStart = epochCounter;
     const continuation = yield* decodeCursors(input.cursors);
-    const {
-      supported: projects,
-      unimplemented,
-      viewerRoots,
-      refinedProjectIdsByHost,
-    } = yield* listWorkspaceProjects(input);
+    const { supported, unimplemented, viewerRoots, refinedProjectIdsByHost } =
+      yield* listWorkspaceProjects(input);
+    const onlyRepository = input.repository?.toLowerCase();
+    const projects =
+      onlyRepository === undefined
+        ? supported
+        : supported.filter(({ repository }) => repository.toLowerCase() === onlyRepository);
     const projectCounts = new Map<string, number>();
     for (const { host } of projects) {
       projectCounts.set(host, (projectCounts.get(host) ?? 0) + 1);
@@ -3683,6 +3684,7 @@ export const make = Effect.gen(function* () {
         projectId,
         projectIds,
         host,
+        repository,
         limit,
         query,
         cursorEntries,
@@ -3693,6 +3695,7 @@ export const make = Effect.gen(function* () {
         ReadonlyArray<string | ReadonlyArray<string> | null> | null,
         string | null,
         ReadonlyArray<string> | null,
+        string | null,
         string | null,
         number | null,
         string | null,
@@ -3705,6 +3708,7 @@ export const make = Effect.gen(function* () {
         ...(projectId === null ? {} : { projectId }),
         ...(projectIds === null ? {} : { projectIds }),
         ...(host === null ? {} : { host }),
+        ...(repository === null ? {} : { repository }),
         ...(limit === null ? {} : { limit }),
         ...(query === null ? {} : { query }),
         ...(cursorEntries === null ? {} : { cursors: Object.fromEntries(cursorEntries) }),
@@ -3739,6 +3743,7 @@ export const make = Effect.gen(function* () {
       input.projectId ?? null,
       input.projectIds === undefined ? null : [...input.projectIds].sort(),
       input.host ?? null,
+      input.repository?.toLowerCase() ?? null,
       input.limit ?? null,
       // Hosts' search answers canonically equivalent text differently (GitHub: "café" vs NFD).
       input.query?.normalize("NFC") ?? null,

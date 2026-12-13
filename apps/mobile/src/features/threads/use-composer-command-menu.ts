@@ -382,8 +382,18 @@ export function useComposerCommandMenu({
   const pullRequestSearch = useComposerPullRequestSearch({
     environmentId,
     projectId: pullRequestProjectId,
-    threadId: currentThreadId,
+    repository: pullRequestRepository,
     threadPullRequests,
+    projectPullRequests:
+      trigger?.kind === "pull-request"
+        ? threadShells.flatMap((shell) =>
+            shell.environmentId === environmentId &&
+            shell.projectId === pullRequestProjectId &&
+            shell.id !== currentThreadId
+              ? (shell.pullRequests ?? [])
+              : [],
+          )
+        : undefined,
     query: trigger?.kind === "pull-request" ? trigger.query : null,
   });
 
@@ -722,11 +732,13 @@ export function useComposerCommandMenu({
     trigger,
     items,
     skills,
-    isLoading: trigger?.kind !== "pull-request" && pathSearch.isPending,
+    isLoading:
+      trigger?.kind === "pull-request" ? pullRequestSearch.isPending : pathSearch.isPending,
     error:
-      trigger?.kind === "pull-request" &&
-      (pullRequestProjectId === null || pullRequestRepository === null)
-        ? gt`Pull requests are unavailable for this project.`
+      trigger?.kind === "pull-request"
+        ? pullRequestProjectId === null || pullRequestRepository === null
+          ? gt`Pull requests are unavailable for this project.`
+          : pullRequestSearch.error
         : null,
     onSelect,
   };

@@ -12480,6 +12480,7 @@
   "e9be2b28ba668425": ["umiejętność ", ["scope"]],
   "574819fc38a37ad1": "Uruchom umiejętność dostawcy",
   "aa0675d23935cd93": "Pull requesty nie są dostępne dla tego projektu.",
+  "610ce77f05bd78b8": "Nie udało się odczytać pull requestów dla tego projektu.",
   "a43cf2a1a5360b1d": ["Żaden pull request nie pasuje do ", ["query"], "."],
   "44de1e00d6788061": "Nie znaleziono pull requestów w tym repozytorium.",
   "3dfea5720723bed0": "Nie udało się wznowić wątku.",

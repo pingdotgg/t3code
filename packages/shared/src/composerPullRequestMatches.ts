@@ -33,6 +33,31 @@ export function composerPullRequestsFromLinks(
   );
 }
 
+/**
+ * The pull requests `#` can offer without reading the host: the thread's own first, then those
+ * linked to the project's other threads, newest first, in any repository the project tracks.
+ */
+export function composerLinkedPullRequests(input: {
+  readonly threadLinks: ReadonlyArray<ThreadPullRequestLink>;
+  readonly projectLinks: ReadonlyArray<ThreadPullRequestLink>;
+  readonly projectId: string;
+  readonly keyOf: (entry: ThreadPullRequestKey) => string;
+}) {
+  const updatedAtMs = (entry: ComposerPullRequestMatch) => Date.parse(entry.updatedAt) || 0;
+  const unique = new Map<string, ReturnType<typeof composerPullRequestsFromLinks>[number]>();
+  for (const entry of [
+    ...composerPullRequestsFromLinks(input.threadLinks, input.projectId),
+    // Hermes has no ES2023 array methods, so sort a fresh array.
+    ...[...composerPullRequestsFromLinks(input.projectLinks, input.projectId)].sort(
+      (left, right) => updatedAtMs(right) - updatedAtMs(left),
+    ),
+  ]) {
+    const key = input.keyOf(entry);
+    if (!unique.has(key)) unique.set(key, entry);
+  }
+  return [...unique.values()];
+}
+
 export function filterComposerPullRequestMatches<
   Entry extends ComposerPullRequestMatch,
   Linked extends ComposerPullRequestMatch = never,
@@ -40,10 +65,12 @@ export function filterComposerPullRequestMatches<
   readonly entries: ReadonlyArray<Entry>;
   readonly linked?: ReadonlyArray<Linked>;
   readonly projectId: string;
+  readonly repository: string;
   readonly query: string;
   readonly limit: number;
   readonly keyOf: (entry: Entry | Linked) => string;
 }): ReadonlyArray<Entry | Linked> {
+  const repository = input.repository.trim().toLowerCase();
   const { keyOf } = input;
   // Compare numerically so a zero-padded query like "0042" still finds #42.
   const queryNumber = /^\d+$/u.test(input.query) ? Number(input.query) : Number.NaN;
@@ -53,7 +80,10 @@ export function filterComposerPullRequestMatches<
   const linked = (input.linked ?? []).filter(matchesQuery);
   const linkedKeys = new Set(linked.map(keyOf));
   const matchingEntries = input.entries.filter(
-    (entry) => entry.projectId === input.projectId && matchesQuery(entry),
+    (entry) =>
+      entry.projectId === input.projectId &&
+      entry.repository.trim().toLowerCase() === repository &&
+      matchesQuery(entry),
   );
   const uniqueEntries = new Map<string, Entry | Linked>();
   for (const entry of [...matchingEntries, ...linked]) {
@@ -104,47 +134,4 @@ export function withLinkedComposerPullRequestsFirst<
     0,
     input.limit,
   );
-}
-
-/**
- * `#` suggestions from the links the client already holds, so typing never reads the host: the
- * thread's own pull requests first, then those linked to the project's other threads.
- */
-export function composerPullRequestSuggestions(input: {
-  readonly threadLinks: ReadonlyArray<ThreadPullRequestLink>;
-  readonly projectLinks: ReadonlyArray<ThreadPullRequestLink>;
-  readonly projectId: string;
-  readonly query: string;
-  readonly limit: number;
-  readonly keyOf: (entry: ThreadPullRequestKey) => string;
-}) {
-  const { keyOf, projectId, query, limit } = input;
-  const own = composerPullRequestsFromLinks(input.threadLinks, projectId);
-  const others = composerPullRequestsFromLinks(input.projectLinks, projectId);
-  if (/^\d*$/u.test(query)) {
-    return filterComposerPullRequestMatches({
-      keyOf,
-      entries: others,
-      linked: own,
-      projectId,
-      query,
-      limit,
-    });
-  }
-  const updatedAtMs = (entry: ComposerPullRequestMatch) => Date.parse(entry.updatedAt) || 0;
-  const unique = new Map<string, (typeof own)[number]>();
-  // Hermes has no ES2023 array methods, so sort a fresh array.
-  for (const entry of [
-    ...own,
-    ...[...others].sort((left, right) => updatedAtMs(right) - updatedAtMs(left)),
-  ]) {
-    if (!unique.has(keyOf(entry))) unique.set(keyOf(entry), entry);
-  }
-  return withLinkedComposerPullRequestsFirst({
-    keyOf,
-    matches: [],
-    linked: [...unique.values()],
-    query,
-    limit,
-  });
 }

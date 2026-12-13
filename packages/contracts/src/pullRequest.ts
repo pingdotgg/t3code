@@ -415,6 +415,8 @@ export const PullRequestListInput = Schema.Struct({
     Schema.Array(ProjectId).check(Schema.isMaxLength(PULL_REQUEST_LIST_PROJECT_LIMIT)),
   ),
   host: Schema.optional(TrimmedNonEmptyString),
+  /** Reads only this repository of the listed projects, not every repository they track. */
+  repository: Schema.optional(TrimmedNonEmptyString),
   limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 500 }))),
   cursors: Schema.optional(PullRequestListCursors),
   query: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(200))),

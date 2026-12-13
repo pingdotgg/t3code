@@ -277,6 +277,53 @@ function makeService(input: {
   );
 }
 
+it.effect("reads one repository of a multi-repository project when the listing names it", () =>
+  Effect.gen(function* () {
+    const identityOf = (repository: string) =>
+      project({ id: "x", title: "x", workspaceRoot: "/x", repository }).repositoryIdentity!;
+    const identities: Record<string, ReturnType<typeof identityOf>> = {
+      "/ws/web": identityOf("acme/web"),
+      "/ws/api": identityOf("acme/api"),
+    };
+    const read: Array<string> = [];
+    const service = yield* makeService({
+      projects: [
+        {
+          ...project({ id: "p1", title: "workspace", workspaceRoot: "/ws" }),
+          trackedFolders: [
+            { name: "web", path: "/ws/web", discovered: true },
+            { name: "api", path: "/ws/api", discovered: true },
+          ],
+        },
+      ],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          listChangeRequests: ({ repository }) => {
+            read.push(repository);
+            return Effect.succeed({
+              items: [changeRequest(repository === "acme/web" ? 1 : 2, "2026-07-02T00:00:00Z")],
+              truncated: false,
+              continues: false,
+            });
+          },
+        }),
+      ],
+      resolveRepositoryIdentity: (cwd) => Effect.succeed(identities[cwd] ?? null),
+    });
+
+    const result = yield* service.list({
+      state: "all",
+      projectId: "p1" as ProjectId,
+      repository: "Acme/Web",
+    });
+
+    assert.deepStrictEqual(read, ["acme/web"]);
+    assert.deepStrictEqual(
+      result.entries.map(({ repository, number }) => `${repository}#${number}`),
+      ["acme/web#1"],
+    );
+  }),
+);
 it.effect(
   "lists and reads pull requests of every repository a multi-repository project tracks",
   () =>
