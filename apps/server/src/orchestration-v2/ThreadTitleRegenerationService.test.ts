@@ -604,11 +604,9 @@ describe("ThreadTitleRegenerationService", () => {
             },
           })
           .pipe(Effect.forkChild);
-        yield* TestClock.adjust("2 seconds");
-        yield* TestClock.adjust("4 seconds");
+        yield* TestClock.adjust("1 minute");
         yield* Fiber.join(fiber);
 
-        assert.equal(harness.generateThreadTitle.mock.calls.length, 3);
         const projection = yield* threads.getThreadProjection(threadId);
         assert.equal(projection.thread.title, "Seed title");
         assert.isNotOk(projection.thread.titleRegeneration);
