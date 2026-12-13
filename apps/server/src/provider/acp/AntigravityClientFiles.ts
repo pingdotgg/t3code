@@ -54,7 +54,7 @@ const realPath = Effect.fn("AntigravityClientFiles.realPath")(function* (
   });
 });
 
-const statIdentity = Effect.fnUntraced(function* (
+const statIdentity = Effect.fn("AntigravityClientFiles.statIdentity")(function* (
   fileSystem: FileSystem.FileSystem,
   filePath: string,
   type: "File" | "Directory",
@@ -63,7 +63,7 @@ const statIdentity = Effect.fnUntraced(function* (
   return info.type === type ? extractFileIdentity(info) : undefined;
 });
 
-// Windows has no O_NOFOLLOW, so there the callers' identity checks bind the opened file.
+// Windows has no O_NOFOLLOW, so there this follows links and callers must bind the opened file.
 const openNoFollow = (fileSystem: FileSystem.FileSystem, filePath: string) =>
   fileSystem.open(filePath, { flag: "r", noFollow: true }).pipe(
     Effect.catchIf(
@@ -183,11 +183,6 @@ const resolveGitWorktreeDirectory = Effect.fn("AntigravityClientFiles.resolveGit
       const gitdir = lineValue(parseGitfileTarget(pointer?.contents ?? ""));
       if (pointer === undefined || gitdir === undefined) return undefined;
 
-      // `dir` is canonical, so only a swap of `.git` itself can break the pointer's identity.
-      if (!sameFileIdentity(pointer.identity, yield* statIdentity(fileSystem, dotGit, "File"))) {
-        return undefined;
-      }
-
       const gitDirectory = yield* realPath(fileSystem, path.resolve(dir, gitdir));
       const gitDirIdentity = yield* statIdentity(fileSystem, gitDirectory, "Directory");
       if (gitDirIdentity === undefined) return undefined;
@@ -195,12 +190,7 @@ const resolveGitWorktreeDirectory = Effect.fn("AntigravityClientFiles.resolveGit
       const commonDir = yield* readMetadataLine(fileSystem, path.join(gitDirectory, "commondir"));
       if (!commonDir) return undefined;
       const realCommonDir = yield* realPath(fileSystem, path.resolve(gitDirectory, commonDir));
-      if (
-        (yield* fileSystem.lstat(realCommonDir)).type !== "Directory" ||
-        path.dirname(gitDirectory) !== path.join(realCommonDir, "worktrees")
-      ) {
-        return undefined;
-      }
+      if (path.dirname(gitDirectory) !== path.join(realCommonDir, "worktrees")) return undefined;
 
       const backlink = yield* readMetadataLine(fileSystem, path.join(gitDirectory, "gitdir"));
       if (!backlink) return undefined;
@@ -339,10 +329,7 @@ export const readAntigravityClientTextFile = Effect.fn("AntigravityClientFiles.r
             if (fdIdentity === undefined) return false;
             if (!(yield* isVerifiedRootIntact(fileSystem, verifiedRoot))) return false;
             if ((yield* realPath(fileSystem, filePath)) !== filePath) return false;
-            return sameFileIdentity(
-              fdIdentity,
-              extractFileIdentity(yield* fileSystem.lstat(filePath)),
-            );
+            return sameFileIdentity(fdIdentity, yield* statIdentity(fileSystem, filePath, "File"));
           }).pipe(Effect.orElseSucceed(() => false));
           if (!stillInside) return yield* outsideWorkspace(input.request.path);
         }
