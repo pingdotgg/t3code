@@ -5,7 +5,6 @@ import {
   classifyEnsureLogLine,
   controlPlaneBase,
   controlPlaneError,
-  generateSandboxName,
   inferRepoDirname,
   parseProfileHistory,
   parseProfileListOutput,
@@ -270,10 +269,6 @@ describe("SandboxControlPlane", () => {
     assert.equal(validateSandboxName("api-dev-1"), "api-dev-1");
     assert.equal(validateSandboxName("Bad Name"), null);
     assert.equal(validateSandboxName("-leading"), null);
-    assert.equal(
-      generateSandboxName("https://github.com/acme/my_app.git", "deadbeef"),
-      "my-app-dead",
-    );
     assert.equal(inferRepoDirname("git@github.com:acme/sbxctl.git"), "sbxctl");
     assert.equal(inferRepoDirname("acme/web"), "web");
 

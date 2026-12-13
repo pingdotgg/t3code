@@ -26,6 +26,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import { setPairingTokenOnUrl } from "@t3tools/shared/remote";
 import * as ControlPlaneSandboxes from "@t3tools/shared/sandbox/controlPlaneSandboxes";
+import { generateSandboxName } from "@t3tools/shared/sandbox/sandboxNames";
 import {
   lastMeaningfulLines,
   optionalSandboxProfile,
@@ -57,7 +58,6 @@ import {
   extractPairingUrl,
   extractWorkdirFromUpOutput,
   fromControlPlanePromise,
-  generateSandboxName,
   inferRepoDirname,
   parseProfileListOutput,
   parseSandboxListOutput,
@@ -462,10 +462,9 @@ const make = Effect.gen(function* () {
             }
             sandboxName = validated;
           } else {
-            const hex = (yield* random.uuidV4()).replace(/-/g, "").slice(0, 4);
             sandboxName = generateSandboxName(
-              knownRepo ?? (cwd ? path.basename(cwd) : undefined),
-              hex,
+              yield* random.uuidV4(),
+              new Set(initialStatus.sandboxes.map((entry) => entry.name)),
             );
           }
           targetProfile = requestedProfile ?? (initialStatus.defaultProfile || undefined);

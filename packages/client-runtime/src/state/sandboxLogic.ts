@@ -11,6 +11,7 @@ import {
   mergeSandboxProviders,
   validateSandboxProviderName,
 } from "@t3tools/shared/sandbox/controlPlane";
+import { displaySandboxName, type SandboxNameScript } from "@t3tools/shared/sandbox/sandboxNames";
 import * as Option from "effect/Option";
 
 import type { ConnectionCatalogEntry } from "../connection/catalog.ts";
@@ -537,6 +538,20 @@ export function extractSandboxNameFromCatalogEntry(entry: ConnectionCatalogEntry
  */
 export function isSandboxCatalogEntry(entry: ConnectionCatalogEntry): boolean {
   return extractSandboxNameFromCatalogEntry(entry) !== null;
+}
+
+/**
+ * The label to show for a connection: a sandbox's name in the person's chosen script, else the
+ * label as it is. `sandboxName` names the sandbox when the caller knows it from elsewhere.
+ */
+export function catalogEntryDisplayLabel(
+  entry: ConnectionCatalogEntry,
+  script: SandboxNameScript,
+  sandboxName?: string | null,
+): string {
+  if (script === "latin") return entry.target.label;
+  const name = sandboxName ?? extractSandboxNameFromCatalogEntry(entry);
+  return name === null ? entry.target.label : displaySandboxName(name, script);
 }
 
 export function findMatchingSandboxEnvironmentIds(input: {
