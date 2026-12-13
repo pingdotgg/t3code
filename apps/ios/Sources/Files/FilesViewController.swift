@@ -186,6 +186,11 @@ final class FilesViewController: UITableViewController, UISearchBarDelegate {
         self.init(files: WorkspaceFiles(rpc: rpc, environment: environment, cwd: cwd), directory: "")
     }
 
+    convenience init(searching name: String, in files: WorkspaceFiles) {
+        self.init(files: files, directory: "")
+        search.text = name
+    }
+
     private init(files: WorkspaceFiles, directory: String) {
         self.files = files
         self.directory = directory
@@ -254,6 +259,7 @@ final class FilesViewController: UITableViewController, UISearchBarDelegate {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         if search.text?.isEmpty != false { showFolder() }
+        else if !appeared, files.environment.permissions.contains("filesystem:read") { load(debounce: false) }
     }
 
     override func viewWillDisappear(_ animated: Bool) {

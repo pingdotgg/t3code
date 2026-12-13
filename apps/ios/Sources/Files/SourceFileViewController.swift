@@ -42,6 +42,8 @@ struct WorkspaceDocument {
     var canFormat: Bool { text.utf8.count <= Self.formattingLimit }
 
     init(_ json: JSON) throws {
+        // A missing file comes back with the same bytes as an empty one.
+        if json["exists"] == false { throw CocoaError(.fileReadNoSuchFile) }
         if json["invalidUtf8Base64"] != .null { throw try DamagedFile(json) }
         guard let text = json["contents"].string else { throw CocoaError(.fileReadCorruptFile) }
         self.text = text
@@ -156,7 +158,10 @@ enum FileEditConflict {
 extension WorkspaceFiles {
     func read(_ path: String, forDraft: Bool = false, watching: Bool = false) async throws -> WorkspaceDocument {
         var input: JSON = ["cwd": .string(cwd), "relativePath": .string(path)]
-        if watching { input["includeWatchVersion"] = true }
+        if watching {
+            input["includeWatchVersion"] = true
+            input["allowMissing"] = true
+        }
         if forDraft { input["includeInvalidUtf8"] = true }
         if !Self.isAbsolute(path), environment.permissions.contains("filesystem:write") {
             input["includeCheckout"] = true
@@ -684,7 +689,12 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                         showUnavailableFile(rpc.message)
                         return
                     }
-                    showNotice(String(localized: "Couldn’t check the server file."), action: UIAction(
+                    let message: String
+                    if (error as? CocoaError)?.code == .fileReadNoSuchFile {
+                        message = edit == nil ? String(localized: "File not found. Showing the last copy.")
+                            : String(localized: "File not found. Your edits are still here.")
+                    } else { message = String(localized: "Couldn’t check the server file.") }
+                    showNotice(message, action: UIAction(
                         title: String(localized: "Try Again"), image: UIImage(systemName: "arrow.clockwise")
                     ) { [weak self] _ in self?.checkForChanges() })
                 } else { return }
@@ -829,10 +839,21 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             var message = UIContentUnavailableConfiguration.empty()
             readingStatus.text = nil
             message.image = UIImage(systemName: "doc")
-            message.text = String(localized: "Couldn’t open as text")
-            message.secondaryText = error.localizedDescription
-            message.button.title = String(localized: "Open in File Viewer")
-            message.buttonProperties.primaryAction = UIAction { [weak self] _ in self?.preview() }
+            if (error as? CocoaError)?.code == .fileReadNoSuchFile {
+                let name = CheckoutPath.folderName(path)
+                message.text = String(localized: "File not found")
+                message.secondaryText = String(localized: "Check the branch or search for \(visibleApprovalText(name)) in \(visibleApprovalText(checkoutTitle)).")
+                message.button.title = String(localized: "Search Files")
+                message.buttonProperties.primaryAction = UIAction { [weak self] _ in
+                    guard let self, navigationController?.topViewController === self, document == nil, request == nil else { return }
+                    navigationController?.pushViewController(FilesViewController(searching: name, in: files), animated: true)
+                }
+            } else {
+                message.text = String(localized: "Couldn’t open as text")
+                message.secondaryText = error.localizedDescription
+                message.button.title = String(localized: "Open in File Viewer")
+                message.buttonProperties.primaryAction = UIAction { [weak self] _ in self?.preview() }
+            }
             message.secondaryButton.title = String(localized: "Try Again")
             message.secondaryButtonProperties.primaryAction = UIAction { [weak self] _ in self?.read() }
             contentUnavailableConfiguration = message
