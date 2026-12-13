@@ -152,7 +152,6 @@ export const NAMES: Readonly<Record<string, ReadonlyArray<keyof typeof GROUPS>>>
   "apps/server/src/cloud/bootService.test.ts": ["HOME", "UNIT"],
   "apps/server/src/cloud/selfUpdate.test.ts": ["UNIT"],
   "apps/server/src/device/sshDeviceScript.test.ts": ["HOME"],
-  "apps/server/src/orchestration-v2/ThreadLaunchService.test.ts": ["BRANCHES"],
   "apps/server/src/policy/policyTemplates.test.ts": ["POLICY"],
   "apps/server/src/serverRuntimeState.test.ts": ["HOME", "UNIT"],
   "packages/contracts/src/server.test.ts": ["UPDATE_CHECKS"],
