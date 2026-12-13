@@ -510,3 +510,37 @@ it.each([
     });
   }
 });
+
+it("lays a right-to-left sheet name out right to left in the ODS sheet picker", async () => {
+  const name = "المبيعات (الربع الأول)";
+  const { default: JSZip } = await import("jszip");
+  const archive = new JSZip();
+  archive.file("mimetype", "application/vnd.oasis.opendocument.spreadsheet");
+  archive.file(
+    "content.xml",
+    `<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:body><office:spreadsheet>${[
+      name,
+      "Summary",
+    ]
+      .map(
+        (sheet) =>
+          `<table:table table:name="${sheet}"><table:table-row><table:table-cell><text:p>1</text:p></table:table-cell></table:table-row></table:table>`,
+      )
+      .join("")}</office:spreadsheet></office:body></office:document-content>`,
+  );
+  const file = await archive.generateAsync({ type: "blob" });
+  await using screen = await render(
+    <AttachmentFilePreview
+      name="sales.ods"
+      mimeType="application/vnd.oasis.opendocument.spreadsheet"
+      file={file}
+      sizeBytes={file.size}
+    />,
+  );
+  const picker = screen.getByRole("combobox", { name: "Sheet" });
+  await vi.waitFor(() => expect(picker.element().textContent).toContain(name), {
+    timeout: 10_000,
+  });
+  const value = picker.element().querySelector<HTMLElement>('[data-slot="select-value"]')!;
+  expect(getComputedStyle(value).direction).toBe("rtl");
+});
