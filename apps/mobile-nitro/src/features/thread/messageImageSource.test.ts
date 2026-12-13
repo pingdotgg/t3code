@@ -143,6 +143,19 @@ describe("resolveMessageMedia", () => {
       href: "./report.pdf",
       label: "Report",
     });
+
+    expect(
+      resolveMessageMedia("https://example.com/clip.MP3?token=1#t=2", "", baseContext),
+    ).toEqual({
+      kind: "file-link",
+      href: "https://example.com/clip.MP3?token=1#t=2",
+      label: "clip.MP3",
+    });
+    expect(resolveMessageMedia("//example.com/clip.wav", "Clip", baseContext)).toEqual({
+      kind: "file-link",
+      href: "https://example.com/clip.wav",
+      label: "Clip",
+    });
   });
 });
 
@@ -153,6 +166,7 @@ describe("buildMessageImageGallery", () => {
         { alt: "Before", url: "/Users/julius/before.png" },
         { alt: "After", url: "https://example.com/after.png" },
         { alt: "Duplicate", url: "/Users/julius/before.png" },
+        { alt: "Clip", url: "https://example.com/clip.mp3" },
       ],
       baseContext,
     );
