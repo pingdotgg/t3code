@@ -82,7 +82,7 @@ export interface ReviewCommentSelection {
 const EMPTY_SELECTION: ReviewCommentSelection = { scope: null, target: null, pending: null };
 let selection = EMPTY_SELECTION;
 const listeners = new Set<() => void>();
-const REVIEW_COMMENT_ATTRIBUTE_PATTERN = /([a-zA-Z][a-zA-Z0-9_-]*)="([^"]*)"/g;
+const REVIEW_COMMENT_ATTRIBUTE_PATTERN = /(?<![a-zA-Z0-9_-])([a-zA-Z][a-zA-Z0-9_-]*)="([^"]*)"/g;
 const REVIEW_COMMENT_FENCE_PATTERN = /(`{3,})([^\s`]*)[^\n]*\n([\s\S]*?)\n\1/g;
 
 function setSelection(next: ReviewCommentSelection) {
