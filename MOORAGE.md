@@ -67,7 +67,8 @@ unpacks it into a new release folder, points the unit at it and restarts only
 `moorage-next.service`. It keeps the three newest releases; installing an older commit switches back
 to it. The unit runs `t3 serve` directly, not T3's service launcher, because the launcher updates
 itself from T3 Code's official releases. It sets `DO_NOT_TRACK=1`, so the fork sends no usage data
-to T3's servers.
+to T3's servers. Without the launcher, `t3 serve` also writes a five-minute pairing
+link to the service log on every start, so the log is readable only by its owner.
 
 The tailnet route was added once with
 `tailscale serve --bg --https=9450 http://127.0.0.1:3790`. Never use port 443 for it: a serve route

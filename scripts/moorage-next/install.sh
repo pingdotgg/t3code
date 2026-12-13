@@ -64,6 +64,11 @@ fi
 # Follows T3 Code's renderBootServiceUnit, but runs `t3 serve` without T3's service launcher: the
 # launcher updates itself from T3 Code's official releases, which would replace this fork.
 mkdir -p "$(dirname "$unit_path")" "$root/home" "$root/logs"
+# Without the launcher, `t3 serve` prints a five-minute pairing link on every start, so only this
+# user may read the log.
+touch "$root/logs/service.log"
+chmod 700 "$root/logs"
+chmod 600 "$root/logs/service.log"
 cat >"$unit_path" <<EOF
 [Unit]
 Description=Moorage Next server
