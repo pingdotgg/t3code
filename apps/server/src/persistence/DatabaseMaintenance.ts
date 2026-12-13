@@ -237,13 +237,13 @@ const checkBeforeMaintenance = Effect.fn("DatabaseMaintenance.checkBeforeMainten
   yield* checkDatabaseFile(path).pipe(Effect.mapError(lockError(path)));
 });
 
+// Node can report ctime as birthtime, so a checkpoint can change it on the same inode.
 export const sameDatabase = (a: FileSystem.File.Info, b: FileSystem.File.Info) =>
   a.type === "File" &&
   b.type === "File" &&
   a.dev === b.dev &&
   Option.isSome(a.ino) &&
   Equal.equals(a.ino, b.ino) &&
-  Equal.equals(a.birthtime, b.birthtime) &&
   Equal.equals(a.uid, b.uid);
 
 /**
