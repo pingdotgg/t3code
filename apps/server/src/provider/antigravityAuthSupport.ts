@@ -311,7 +311,7 @@ const antigravityUserConfigFiles = [
   ["config", "mcp_config.json"],
 ] as const;
 
-/** Private GEMINI_HOME isolates credentials and hooks; link global skills, rules, MCP servers and their OAuth tokens from the real ~/.gemini. */
+/** Private GEMINI_HOME isolates credentials and hooks; link global skills, rules and MCP servers from the real ~/.gemini. */
 const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(function* (input: {
   readonly profileDirectory: string;
   readonly userHome: string;
@@ -329,22 +329,14 @@ const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(functio
     // File symlinks need elevation or Developer Mode on Windows, so config files are copied there.
     ...(input.platform === "win32"
       ? []
-      : [
-          ...antigravityUserConfigFiles.map(
-            (segments) =>
-              [
-                path.join(input.profileDirectory, ...segments),
-                path.join(userGemini, ...segments),
-                "file",
-              ] as const,
-          ),
-          // `agy acp` reads MCP OAuth tokens from its app data dir, which the standalone CLI names `antigravity-cli`.
-          [
-            path.join(input.profileDirectory, "antigravity-acp", "mcp_oauth_tokens.json"),
-            path.join(userGemini, "antigravity-cli", "mcp_oauth_tokens.json"),
-            "file",
-          ] as const,
-        ]),
+      : antigravityUserConfigFiles.map(
+          (segments) =>
+            [
+              path.join(input.profileDirectory, ...segments),
+              path.join(userGemini, ...segments),
+              "file",
+            ] as const,
+        )),
   ] as const) {
     yield* Effect.gen(function* () {
       // The harness creates these folders itself, and mkdir fails on a dangling link.
@@ -453,6 +445,40 @@ const copyAntigravityUserConfigFiles = Effect.fn("copyAntigravityUserConfigFiles
       );
   },
 );
+
+/**
+ * Credentials stay with the provider instance, so the standalone CLI's MCP OAuth tokens seed a
+ * profile that has none and are never linked. `agy acp` reads them from its app data dir.
+ */
+const seedAntigravityMcpOAuthTokens = Effect.fn("seedAntigravityMcpOAuthTokens")(function* (input: {
+  readonly profileDirectory: string;
+  readonly userHome: string;
+}): Effect.fn.Return<void, never, FileSystem.FileSystem | Path.Path> {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const profileTokens = path.join(
+    input.profileDirectory,
+    "antigravity-acp",
+    "mcp_oauth_tokens.json",
+  );
+  const userTokens = path.join(
+    input.userHome,
+    ".gemini",
+    "antigravity-cli",
+    "mcp_oauth_tokens.json",
+  );
+  yield* Effect.gen(function* () {
+    if ((yield* fs.exists(profileTokens)) || !(yield* fs.exists(userTokens))) return;
+    yield* fs.makeDirectory(path.dirname(profileTokens), { recursive: true });
+    yield* fs.copyFile(userTokens, profileTokens);
+  }).pipe(
+    Effect.catch((error) =>
+      Effect.logWarning("Antigravity MCP OAuth tokens are not copied into the profile.", {
+        error,
+      }),
+    ),
+  );
+});
 
 export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(function* (input: {
   readonly profileDirectory: string;
@@ -578,6 +604,7 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
       ),
     );
   yield* linkAntigravityUserConfig({ profileDirectory: geminiHome, userHome, platform });
+  yield* seedAntigravityMcpOAuthTokens({ profileDirectory: geminiHome, userHome });
   if (platform === "win32") {
     yield* copyAntigravityUserConfigFiles({ profileDirectory: geminiHome, userHome });
   }
