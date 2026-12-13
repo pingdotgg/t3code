@@ -3,6 +3,12 @@
 import type * as NodeHttp from "node:http";
 import type * as NodeStream from "node:stream";
 import type { DatabaseMigrationProgress, ServerStartupStatus } from "@t3tools/contracts";
+import {
+  browserApiCorsAllowedHeaders,
+  browserApiCorsAllowedMethods,
+  browserApiCorsExposedHeaders,
+  MCP_HTTP_PATH,
+} from "./httpCors.ts";
 
 export function guardHttpResponseWriteErrors<T extends NodeHttp.Server>(
   server: T,
@@ -95,6 +101,28 @@ export function rejectRequestsUntilServing<T extends NodeHttp.Server>(
   migrationProgress: () => DatabaseMigrationProgress | null = () => null,
 ): T {
   const rejectRequest = (request: NodeHttp.IncomingMessage, response: NodeHttp.ServerResponse) => {
+    // Matches layerBrowserApiCors so the hosted web app can read the status and keep retrying.
+    const path = request.url?.split("?", 1)[0];
+    const isMcp = path === MCP_HTTP_PATH || path?.startsWith(`${MCP_HTTP_PATH}/up/`) === true;
+    const cors = isMcp
+      ? {}
+      : {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": [...browserApiCorsExposedHeaders, "retry-after"].join(
+            ",",
+          ),
+        };
+    if (request.method === "OPTIONS" && !isMcp) {
+      response
+        .writeHead(204, {
+          ...cors,
+          "access-control-allow-methods": browserApiCorsAllowedMethods.join(","),
+          "access-control-allow-headers": browserApiCorsAllowedHeaders.join(","),
+          connection: "close",
+        })
+        .end();
+      return;
+    }
     const migration = migrationProgress();
     const html = request.headers.accept?.includes("text/html") === true;
     const status: ServerStartupStatus = { status: "starting", migration };
@@ -106,6 +134,7 @@ export function rejectRequestsUntilServing<T extends NodeHttp.Server>(
       : JSON.stringify(status);
     response
       .writeHead(503, {
+        ...cors,
         "retry-after": "1",
         connection: "close",
         "cache-control": "no-store",
