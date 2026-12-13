@@ -2147,17 +2147,12 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         label: gt({ context: "verb, thread action" })`Snooze`,
         menu: { actions: snoozePresetActions, onPressAction: handleMenuAction, title },
         onPress: () =>
-          Dialog.alert(
+          Dialog.choose(
             title,
-            undefined,
-            [
-              ...snoozePresetActions.map((item) => ({
-                text: [item.title, item.subtitle].filter(Boolean).join(" · "),
-                onPress: () => handleMenuAction({ nativeEvent: { event: item.id } }),
-              })),
-              { text: gt`Cancel`, style: "cancel" },
-            ],
-            { cancelable: true },
+            snoozePresetActions.map((item) => ({
+              text: [item.title, item.subtitle].filter(Boolean).join(" · "),
+              onPress: () => handleMenuAction({ nativeEvent: { event: item.id } }),
+            })),
           ),
       };
     }
