@@ -986,6 +986,15 @@ const program = Effect.gen(function* () {
         writeJsonRpcNotification("session/update", {
           sessionId: requestedSessionId,
           update: {
+            sessionUpdate: "terminal_update",
+            terminalId: "idle-error-terminal",
+            command: "sleep 30",
+            output: { data: Buffer.from("waiting\n").toString("base64") },
+          },
+        });
+        writeJsonRpcNotification("session/update", {
+          sessionId: requestedSessionId,
+          update: {
             sessionUpdate: "state_update",
             state: "idle",
             stopReason: "error",
@@ -1236,6 +1245,55 @@ const program = Effect.gen(function* () {
             sessionUpdate: "terminal_update",
             terminalId: "standalone-terminal",
             exitStatus: { exitCode: 0 },
+          },
+          {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "terminal-first-after-open",
+            title: "Bash",
+            kind: "execute",
+            status: "in_progress",
+            rawInput: { command: "printf 'line-1\\nline-2'" },
+          },
+          {
+            sessionUpdate: "terminal_update",
+            terminalId: "terminal-first-after-open",
+            output: { data: "" },
+          },
+          {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "terminal-first-after-open",
+            content: [{ type: "terminal", terminalId: "terminal-first-after-open" }],
+          },
+          {
+            sessionUpdate: "terminal_update",
+            terminalId: "terminal-first-after-open",
+            output: { data: Buffer.from("line-1\n").toString("base64") },
+          },
+          {
+            sessionUpdate: "terminal_update",
+            terminalId: "terminal-first-after-open",
+            output: { data: Buffer.from("line-1\nline-2").toString("base64") },
+            exitStatus: { exitCode: 0 },
+          },
+          {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "terminal-first-after-open",
+            status: "completed",
+          },
+          {
+            sessionUpdate: "terminal_update",
+            terminalId: "early-terminal-id",
+            command: "printf early",
+            output: { data: Buffer.from("early-output\n").toString("base64") },
+            exitStatus: { exitCode: 0 },
+          },
+          {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "terminal-first-before-open",
+            title: "Bash",
+            kind: "execute",
+            status: "completed",
+            content: [{ type: "terminal", terminalId: "early-terminal-id" }],
           },
           { sessionUpdate: "state_update", state: "requires_action" },
           { sessionUpdate: "state_update", state: "running" },
