@@ -2464,6 +2464,7 @@ export const layerWsRpc = (
         "server.scanLocalUsage": (input) => localUsage.scan(input),
         "server.localUsagePrices": (input) => localUsage.prices(input),
         [WS_METHODS.issuesList]: (input) => issues.list(input),
+        [WS_METHODS.issuesSummaries]: (input) => issues.summaries(input),
         [WS_METHODS.issuesDetail]: (input) => issues.detail(input),
         [WS_METHODS.issuesComments]: (input) => issues.comments(input),
         [WS_METHODS.issuesTemplates]: (input) => issues.templates(input),
