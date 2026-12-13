@@ -1965,19 +1965,24 @@ it.effect(
 
       expect((yield* requestExport("missing-thread")).status).toBe(404);
       const sql = Context.get(services, SqlClient.SqlClient);
+      // Schema-invalid tool output proves message-only export skips decoding tool payloads.
+      yield* sql`
+        UPDATE orchestration_v2_projection_turn_items
+        SET payload_json = json_set(payload_json, '$.output', 123)
+        WHERE turn_item_id = ${commandItem.id}
+      `;
+      const msgOnlyWithInvalidTool = yield* requestExport(thread.id, "?format=md");
+      expect(msgOnlyWithInvalidTool.status).toBe(200);
+      const msgOnlyExport = yield* decodeThreadExport(
+        yield* Effect.promise(() => msgOnlyWithInvalidTool.json()),
+      );
+      expect(msgOnlyExport.content).toContain("Hello export");
+
       yield* sql`
         UPDATE orchestration_v2_projection_turn_items
         SET payload_json = json_set(payload_json, '$.output', printf('%.*c', ${PROVIDER_SEND_TURN_MAX_FILE_BYTES + 1}, 'x'))
         WHERE turn_item_id = ${commandItem.id}
       `;
-      // Message-only export ignores oversized tool payloads without decoding them.
-      const msgOnlyWithHugeTool = yield* requestExport(thread.id, "?format=md");
-      expect(msgOnlyWithHugeTool.status).toBe(200);
-      const msgOnlyExport = yield* decodeThreadExport(
-        yield* Effect.promise(() => msgOnlyWithHugeTool.json()),
-      );
-      expect(msgOnlyExport.content).toContain("Hello export");
-
       const oversizedResponse = yield* requestExport(thread.id, "?format=json&includeTools=1");
       expect(oversizedResponse.status).toBe(400);
       expect(yield* Effect.promise(() => oversizedResponse.json())).toMatchObject({
