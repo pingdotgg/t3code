@@ -134,6 +134,21 @@ export function threadRuntimeIsActive(runtime: ThreadStructureRuntime | null | u
   return runtime !== null && runtime !== undefined && threadRunStatusIsActive(runtime.status);
 }
 
+export function hasReadyPlan(
+  thread: Pick<
+    EnvironmentThreadShell,
+    "interactionMode" | "hasActionableProposedPlan" | "latestRun" | "runtime"
+  >,
+): boolean {
+  return (
+    thread.interactionMode === "plan" &&
+    thread.hasActionableProposedPlan &&
+    thread.latestRun !== null &&
+    !threadRunStatusIsActive(thread.latestRun.status) &&
+    thread.runtime?.activeRunId !== thread.latestRun.runId
+  );
+}
+
 export function resolveThreadConnectionStatus(
   thread: Pick<EnvironmentThreadShell, "connectionPhase" | "runtime"> & {
     readonly pendingBackgroundTasks?: EnvironmentThreadShell["pendingBackgroundTasks"] | undefined;
