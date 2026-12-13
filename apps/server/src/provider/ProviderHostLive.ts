@@ -58,7 +58,7 @@ export const layer = Layer.effect(
       shouldRunBackgroundWork: backgroundPolicy.shouldRunScopeWork,
       ...Option.match(lifecycleEvents, {
         onNone: () => ({}),
-        onSome: (events) => ({ awaitServerReady: events.awaitReady }),
+        onSome: (events) => ({ awaitServerReady: events.awaitProviderStartup }),
       }),
       ...Option.match(portDiscovery, {
         onNone: () => ({}),

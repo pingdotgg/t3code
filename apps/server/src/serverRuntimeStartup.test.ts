@@ -18,6 +18,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Ref from "effect/Ref";
+import * as TestClock from "effect/testing/TestClock";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
@@ -47,6 +48,42 @@ import * as ServerSettings from "./serverSettings.ts";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
 
+const startupConfig = Effect.fnUntraced(function* (desktop: boolean) {
+  return Layer.mock(ServerConfig.ServerConfig)({
+    ...(yield* ServerConfig.deriveServerPaths("/bootstrap-project", undefined).pipe(
+      Effect.provide(Path.layer),
+    )),
+    baseDir: "/bootstrap-project",
+    logLevel: "Error",
+    traceMinLevel: "Info",
+    traceTimingEnabled: false,
+    traceBatchWindowMs: 200,
+    traceMaxBytes: 1024,
+    traceMaxFiles: 1,
+    otlpTracesUrl: undefined,
+    otlpMetricsUrl: undefined,
+    otlpLogsUrl: undefined,
+    otlpTracesExport: DEFAULT_SIGNAL_EXPORT,
+    otlpMetricsExport: DEFAULT_SIGNAL_EXPORT,
+    otlpLogsExport: DEFAULT_SIGNAL_EXPORT,
+    otelEnvironment: OtelEnvironment.none,
+    staticDir: undefined,
+    devAllowedOrigins: [],
+    desktopBootstrapToken: desktop ? "test" : undefined,
+    logWebSocketEvents: false,
+    tailscaleServeEnabled: false,
+    tailscaleServePort: 443,
+    mode: desktop ? "desktop" : "web",
+    cwd: "/bootstrap-project",
+    host: "localhost",
+    port: 3773,
+    devUrl: undefined,
+    noBrowser: true,
+    startupPresentation: "browser",
+    autoBootstrapProjectFromCwd: true,
+  });
+});
+
 it.effect.each([
   "disabled-codex",
   "disabled-default",
@@ -71,39 +108,7 @@ it.effect.each([
     const dependencies = Layer.mergeAll(
       NodeCrypto.layer,
       Path.layer,
-      Layer.mock(ServerConfig.ServerConfig)({
-        ...(yield* ServerConfig.deriveServerPaths("/bootstrap-project", undefined).pipe(
-          Effect.provide(Path.layer),
-        )),
-        baseDir: "/bootstrap-project",
-        logLevel: "Error",
-        traceMinLevel: "Info",
-        traceTimingEnabled: false,
-        traceBatchWindowMs: 200,
-        traceMaxBytes: 1024,
-        traceMaxFiles: 1,
-        otlpTracesUrl: undefined,
-        otlpMetricsUrl: undefined,
-        otlpLogsUrl: undefined,
-        otlpTracesExport: DEFAULT_SIGNAL_EXPORT,
-        otlpMetricsExport: DEFAULT_SIGNAL_EXPORT,
-        otlpLogsExport: DEFAULT_SIGNAL_EXPORT,
-        otelEnvironment: OtelEnvironment.none,
-        staticDir: undefined,
-        devAllowedOrigins: [],
-        desktopBootstrapToken: undefined,
-        logWebSocketEvents: false,
-        tailscaleServeEnabled: false,
-        tailscaleServePort: 443,
-        mode: "web",
-        cwd: "/bootstrap-project",
-        host: "localhost",
-        port: 3773,
-        devUrl: undefined,
-        noBrowser: true,
-        startupPresentation: "browser",
-        autoBootstrapProjectFromCwd: true,
-      }),
+      yield* startupConfig(false),
       Layer.mock(Keybindings.Keybindings)({ start: Effect.void }),
       Layer.mock(LegacyV1ThreadImporter.LegacyV1ThreadImporter)({
         pendingThreadCount: Effect.succeed(0),
@@ -248,6 +253,49 @@ it.effect.each([
       Effect.provideService(ServerActivation, Effect.never),
     );
   }),
+);
+
+it.effect.each(["desktop", "disconnected", "web"] as const)(
+  "starts automatic provider checks after readiness and desktop shell delivery (%s)",
+  (mode) =>
+    Effect.gen(function* () {
+      const events = yield* ServerLifecycleEvents.ServerLifecycleEvents;
+      const started = yield* Ref.make(false);
+      const waiter = yield* events.awaitProviderStartup.pipe(
+        Effect.andThen(Ref.set(started, true)),
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      assert.isFalse(yield* Ref.get(started));
+      yield* events.publish({
+        version: 1,
+        type: "ready",
+        payload: {
+          at: "2026-01-01T00:00:00.000Z",
+          environment: {
+            environmentId: EnvironmentId.make("startup-test"),
+            label: "Test",
+            platform: { os: "darwin", arch: "arm64" },
+            serverVersion: "0.0.0-test",
+            capabilities: { repositoryIdentity: true },
+          },
+        },
+      });
+      if (mode !== "web") {
+        yield* TestClock.adjust("1 second");
+        assert.isFalse(yield* Ref.get(started));
+        if (mode === "desktop") yield* events.initialShellSent;
+        else yield* TestClock.adjust("1 second");
+      }
+      yield* Fiber.join(waiter);
+      yield* events.awaitProviderStartup;
+      assert.isTrue(yield* Ref.get(started));
+    }).pipe(
+      Effect.provide(
+        ServerLifecycleEvents.layer.pipe(
+          Layer.provide(Layer.unwrap(startupConfig(mode !== "web"))),
+        ),
+      ),
+    ),
 );
 
 it.effect("queues commands until startup signals readiness", () =>

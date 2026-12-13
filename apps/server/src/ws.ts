@@ -1648,18 +1648,21 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
 );
 
 export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subscribeShell")(
-  function* (input: {
-    readonly afterSequence?: number;
-    readonly httpSnapshotFallback?: true;
-    readonly knownProjectIdentities?: string;
-    readonly requestCompletionMarker?: boolean;
-    readonly omitIdleSubagents?: boolean;
-    readonly omitOlderSettled?: boolean;
-    readonly omitIdleHidden?: boolean;
-    readonly compactShell?: boolean;
-    readonly compactIds?: boolean;
-    readonly acceptShellDeltas?: boolean;
-  }) {
+  function* (
+    input: {
+      readonly afterSequence?: number;
+      readonly httpSnapshotFallback?: true;
+      readonly knownProjectIdentities?: string;
+      readonly requestCompletionMarker?: boolean;
+      readonly omitIdleSubagents?: boolean;
+      readonly omitOlderSettled?: boolean;
+      readonly omitIdleHidden?: boolean;
+      readonly compactShell?: boolean;
+      readonly compactIds?: boolean;
+      readonly acceptShellDeltas?: boolean;
+    },
+    initialShellSent: Effect.Effect<void> = Effect.void,
+  ) {
     const sql = yield* SqlClient.SqlClient;
     const threadManagement = yield* ThreadManagementService.ThreadManagementService;
     const applicationEvents = yield* OrchestrationEventStore.OrchestrationEventStore;
@@ -1863,7 +1866,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
     ) => {
       // A verified replay advances the cursor even when every event was filtered out.
       const marker = completionMarker(replayed === undefined ? undefined : afterSequence);
-      const live = liveFrom(afterSequence);
+      const live = liveFrom(afterSequence).pipe(Stream.onStart(initialShellSent));
       if (!replayed?.length) return Stream.concat(marker, live);
 
       // Batch only the finite replay and its marker. Waiting for a live event would stall sync.
@@ -3130,7 +3133,7 @@ export const layerWsRpc = (
             ),
           ),
         [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: (input) =>
-          Stream.unwrap(subscribeOrchestrationV2Shell(input)),
+          Stream.unwrap(subscribeOrchestrationV2Shell(input, lifecycleEvents.initialShellSent)),
         [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: (input) =>
           Stream.unwrap(
             Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(

@@ -85,6 +85,7 @@ import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import { makeManualOnlyProviderMaintenanceCapabilities } from "@t3tools/provider-core/server/maintenanceResolver";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+import { ServerLifecycleEvents } from "../serverLifecycleEvents.ts";
 import * as ProviderHostPathWatcher from "./ProviderHostPathWatcher.ts";
 import * as DesktopTelemetryReceiver from "../resourceTelemetry/DesktopTelemetryReceiver.ts";
 import { providerHostEnvironment } from "../policy/managedProviders.ts";
@@ -1501,6 +1502,11 @@ it.layer(
           if (replay) {
             yield* Layer.build(
               ProviderHostPathWatcher.layer.pipe(
+                Layer.provide(
+                  Layer.mock(ServerLifecycleEvents)({
+                    awaitProviderStartup: Deferred.await(release),
+                  }),
+                ),
                 Layer.provide(
                   DesktopTelemetryReceiver.layerTest({ pathChanges: updates.pathChanges }),
                 ),

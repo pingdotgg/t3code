@@ -7,6 +7,8 @@ import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 
+import { ServerConfig } from "./config.ts";
+
 type LifecycleEventInput =
   | Omit<Extract<ServerLifecycleStreamEvent, { type: "welcome" }>, "sequence">
   | Omit<Extract<ServerLifecycleStreamEvent, { type: "ready" }>, "sequence">
@@ -23,14 +25,26 @@ export class ServerLifecycleEvents extends Context.Service<
     readonly publish: (event: LifecycleEventInput) => Effect.Effect<ServerLifecycleStreamEvent>;
     readonly snapshot: Effect.Effect<SnapshotState>;
     readonly stream: Stream.Stream<ServerLifecycleStreamEvent>;
-    /** Completes once the first ready event is published. */
-    readonly awaitReady: Effect.Effect<void>;
+    readonly awaitProviderStartup: Effect.Effect<void>;
+    readonly initialShellSent: Effect.Effect<void>;
   }
 >()("t3/serverLifecycleEvents") {}
 
 const make = Effect.gen(function* () {
   const pubsub = yield* PubSub.unbounded<ServerLifecycleStreamEvent>();
+  const config = yield* ServerConfig;
   const ready = yield* Deferred.make<void>();
+  const shell = yield* Deferred.make<void>();
+  // CLI discovery competes with the desktop connection and initial thread list.
+  // A headless or disconnected desktop must still discover providers.
+  const awaitProviderStartup = yield* Effect.cached(
+    config.mode === "desktop" && config.desktopBootstrapToken !== undefined
+      ? Deferred.await(ready).pipe(
+          Effect.andThen(Deferred.await(shell).pipe(Effect.timeoutOption("2 seconds"))),
+          Effect.asVoid,
+        )
+      : Deferred.await(ready),
+  );
   const state = yield* Ref.make<SnapshotState>({
     sequence: 0,
     events: [],
@@ -56,7 +70,8 @@ const make = Effect.gen(function* () {
         ),
       ),
     snapshot: Ref.get(state),
-    awaitReady: Deferred.await(ready),
+    awaitProviderStartup,
+    initialShellSent: Deferred.succeed(shell, undefined).pipe(Effect.asVoid),
     get stream() {
       return Stream.fromPubSub(pubsub);
     },
