@@ -237,26 +237,22 @@ function McpSignIn(props: {
         disabled={busy}
         onPress={() => void openSignInPage()}
       />
-      {url !== null ? (
-        <RequestField
-          placeholder="http://127.0.0.1:…/callback?code=…"
-          editable={!busy}
-          onChange={(text) => {
-            callbackUrl.current = text;
-            setHasCallback(text.trim().length > 0);
-          }}
-        />
-      ) : null}
+      <RequestField
+        placeholder="http://127.0.0.1:…/callback?code=…"
+        editable={!busy}
+        onChange={(text) => {
+          callbackUrl.current = text;
+          setHasCallback(text.trim().length > 0);
+        }}
+      />
       <RequestError message={error} />
-      {url !== null ? (
-        <Button
-          label={m(msg("Finish sign-in"))}
-          tone="primary"
-          fullWidth
-          disabled={busy || !hasCallback}
-          onPress={() => void finish()}
-        />
-      ) : null}
+      <Button
+        label={m(msg("Finish sign-in"))}
+        tone="primary"
+        fullWidth
+        disabled={busy || !hasCallback}
+        onPress={() => void finish()}
+      />
       {canDismiss && settings != null && ownServer ? (
         <Button
           label={m(msg("Turn off"))}
