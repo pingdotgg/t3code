@@ -107,6 +107,10 @@ on its own; to share a folder like that one, list it in `~/.gemini/config/skills
 (or a project's `.agents/skills.json`), and T3 Code shows the skills it declares,
 honoring `inherits`, `include_only`, and `exclude`.
 
+Hooks in `~/.gemini/config/hooks.json` run in Antigravity threads too; new sessions
+pick up edits to that file. While it lists hooks, Antigravity does not write titles
+or commit messages, so T3 Code uses another provider for them when one is ready.
+
 Antigravity receives images and audio directly, and reads PDFs and text files as
 documents. Other attachments, including videos, are passed as a saved file path for
 the agent to inspect with its tools.
