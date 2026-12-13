@@ -236,7 +236,7 @@ function TimelineEvent(props: {
             size={15}
             color={
               props.tone === "success"
-                ? theme.done
+                ? theme.online
                 : props.tone === "danger"
                   ? theme.danger
                   : theme.iconMuted

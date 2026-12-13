@@ -59,7 +59,7 @@ const mocks = vi.hoisted(() => ({
   committed: vi.fn(),
   draft: "",
   appleSpeech: false,
-  storedDraft: "",
+  storedDraft: "" as string | null,
 }));
 
 vi.mock("../components/sidebar/mainAppLocation", () => ({
@@ -77,6 +77,7 @@ vi.mock("../state/session", () => ({
     return Option.some(prepared);
   },
 }));
+vi.mock("../state/clientHostEnvironment", () => ({ useIsClientHostEnvironment: () => false }));
 vi.mock("../state/environments", () => ({
   usePrimaryEnvironmentId: () => mocks.primaryEnvironmentId,
   useEnvironment: (environmentId: string | null) =>
@@ -434,20 +435,20 @@ it.each([["a stored thread draft keeps recording into it", true, false]])(
     await act(() => mocks.voice.start());
     expect(mocks.voice.state.phase).toBe("recording");
     // The indicator stays away while the recording's own editor is on screen.
-    expect(page.getByRole("button", { name: "Finish voice input" }).query()).toBeNull();
+    expect(page.getByRole("button", { name: "Stop voice input" }).query()).toBeNull();
 
     await screen.rerender(view("thread-b"));
     // One microphone: thread-b cannot start its own recording while thread-a's runs.
     expect(mocks.voice.available).toBe(!persistent);
     if (!persistent) {
       await expect
-        .element(page.getByRole("button", { name: "Finish voice input" }))
+        .element(page.getByRole("button", { name: "Stop voice input" }))
         .not.toBeInTheDocument();
       expect(mocks.transcribeCalls).toEqual([]);
       expect(mocks.storedDraft).toBe("Earlier text");
       return;
     }
-    await page.getByRole("button", { name: "Finish voice input" }).click();
+    await page.getByRole("button", { name: "Stop voice input" }).click();
 
     await vi.waitFor(() => expect(mocks.storedDraft).toBe("Earlier text dictated"));
     expect(mocks.transcribeCalls).toEqual([onDevice ? "apple-speech" : "env-a"]);
@@ -677,14 +678,28 @@ it("cleans text on a cloud-only draft environment only while cleanup is separate
 
 it("delivers a queued submission for a persistent draft after switching owners", async () => {
   setup({ destination: "env-a" });
+  const staleSubmit = vi.fn();
   const submit = vi.fn();
   await using screen = await render(<Probe ownerKey="thread-a" persistent />);
   await act(() => mocks.voice.start());
   expect(mocks.voice.state.phase).toBe("recording");
   await act(async () => {
+    mocks.voice.submitAfterDictation(staleSubmit);
     mocks.voice.submitAfterDictation(submit);
     await screen.rerender(<Probe ownerKey="thread-b" persistent />);
   });
   await vi.waitFor(() => expect(submit).toHaveBeenCalledExactlyOnceWith("dictated"));
+  expect(staleSubmit).not.toHaveBeenCalled();
   expect(mocks.storedDraft).toBe("dictated");
+});
+
+it("cancels a persistent recording immediately on owner switch when the stored draft is gone", async () => {
+  setup({ destination: "env-a" });
+  await using screen = await render(<Probe ownerKey="thread-a" persistent />);
+  await act(() => mocks.voice.start());
+  expect(mocks.voice.state.phase).toBe("recording");
+  mocks.storedDraft = null;
+  await screen.rerender(<Probe ownerKey="thread-b" persistent />);
+  await vi.waitFor(() => expect(mocks.voice.state.phase).toBe("idle"));
+  expect(mocks.transcribeCalls).toEqual([]);
 });

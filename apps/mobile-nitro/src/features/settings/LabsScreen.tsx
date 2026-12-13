@@ -1,3 +1,4 @@
+import { backgroundCompactionDescription } from "@t3tools/client-runtime/contract-labels";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -12,10 +13,21 @@ import { msg } from "gt-i18n";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { environmentPresentations } from "../../state/environments.ts";
-import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
+import { Text, View } from "nitro-ui-renderer";
+
+import {
+  preferencesAtom,
+  preferencesLoadedAtom,
+  savePreferences,
+} from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
+import { Button } from "../../ui/Button.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
+import { Icon } from "../../ui/Icon.tsx";
+import { useSafeArea } from "../../ui/safeArea.ts";
+import { ScrollPage } from "../../ui/ScrollPage.tsx";
+import { useTheme } from "../../ui/theme.ts";
 import { ChoiceRow, Note, SettingsPage, ToggleRow } from "./controls.tsx";
 
 interface LabsEnvironment {
@@ -25,9 +37,9 @@ interface LabsEnvironment {
 }
 
 type MachineBetaSetting =
-  | "linkedEnvironmentsEnabled"
   | "fastWorktreeCheckout"
-  | "threadGroupsEnabled";
+  | "threadGroupsEnabled"
+  | "backgroundCompactionEnabled";
 
 const AGENT_FEEDBACK_CHOICES: ReadonlyArray<{
   readonly mode: AgentFeedbackMode;
@@ -71,10 +83,95 @@ function useConnectedEnvironments(): ReadonlyArray<LabsEnvironment> {
 
 /** apps/mobile's Labs page: per-machine betas, each machine's own setting deciding. */
 export function LabsScreen() {
+  const loaded = useAtomValue(preferencesLoadedAtom);
+  const accepted = useAtomValue(preferencesAtom, (prefs) => prefs.labsWarningAccepted);
+  return loaded && !accepted ? <LabsWarning /> : <LabsSettings />;
+}
+
+/** Shown until accepted once, so nobody turns on a Labs feature without knowing it is unfinished. */
+function LabsWarning() {
+  const m = useMessages();
+  const theme = useTheme();
+  const insets = useSafeArea("bottom");
+  return (
+    <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
+      <ScrollPage gap={36} paddingTop={32} paddingBottom={24} paddingHorizontal={32}>
+        <View key="header" layout={{ alignItems: "center", gap: 20 }}>
+          <Icon name="flask" size={44} color={theme.warningForeground} />
+          <Text
+            fontSize={24}
+            fontWeight="bold"
+            color={theme.foreground}
+            textAlign="center"
+            numberOfLines={0}
+          >
+            {m(msg("Labs features are not stable"))}
+          </Text>
+        </View>
+        <View key="points" layout={{ gap: 24 }}>
+          <LabsWarningPoint
+            icon="hammer"
+            title={m(msg("Still being built"))}
+            body={m(msg("Features here can change or go away in any update."))}
+          />
+          <LabsWarningPoint
+            icon="exclamationmark.triangle"
+            title={m(msg("Things can break"))}
+            body={m(msg("Some act on your threads and machines, so expect rough edges."))}
+          />
+          <LabsWarningPoint
+            icon="slider.horizontal.3"
+            title={m(msg("You stay in control"))}
+            body={m(
+              msg("Turn on only what you want to try. You can turn any of them off here later."),
+            )}
+          />
+        </View>
+      </ScrollPage>
+      <View
+        layout={{
+          paddingTop: 12,
+          paddingLeft: 24,
+          paddingRight: 24,
+          paddingBottom: Math.max(insets.bottom, 18) + 6,
+        }}
+      >
+        <Button
+          tone="primary"
+          fullWidth
+          label={m(msg("I understand"))}
+          onPress={() => void savePreferences({ labsWarningAccepted: true })}
+        />
+      </View>
+    </View>
+  );
+}
+
+function LabsWarningPoint(props: {
+  readonly icon: string;
+  readonly title: string;
+  readonly body: string;
+}) {
+  const theme = useTheme();
+  return (
+    <View layout={{ flexDirection: "row", gap: 16 }}>
+      <Icon name={props.icon} size={26} color={theme.primaryText} />
+      <View layout={{ flex: 1, gap: 2 }}>
+        <Text fontSize={16} fontWeight="medium" color={theme.foreground} numberOfLines={0}>
+          {props.title}
+        </Text>
+        <Text fontSize={16} color={theme.secondary} numberOfLines={0}>
+          {props.body}
+        </Text>
+      </View>
+    </View>
+  );
+}
+
+function LabsSettings() {
   const m = useMessages();
   const boringSidebarEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.boringSidebarEnabled);
   const environments = useConnectedEnvironments();
-  const peerLinks = environments.filter((entry) => entry.config.environment.capabilities.peerLinks);
   const threadGroups = environments.filter(
     (entry) => entry.config.environment.capabilities.threadGroups,
   );
@@ -120,25 +217,6 @@ export function LabsScreen() {
           ))}
         </GroupedSection>
       )}
-      {peerLinks.length === 0 ? null : (
-        <GroupedSection
-          key="links"
-          title={m(msg`Beta: ${{ feature: m(msg("Linked environments")) }}`)}
-          footer={m(
-            msg(
-              "Let agents on a machine work on your other machines, and theirs on it. Turn it on for each machine. While off, nothing new starts over a link; running tasks finish.",
-            ),
-          )}
-        >
-          {peerLinks.map((entry) => (
-            <MachineBetaRow
-              key={entry.environmentId}
-              environment={entry}
-              setting="linkedEnvironmentsEnabled"
-            />
-          ))}
-        </GroupedSection>
-      )}
       {fastCheckout.length === 0 ? null : (
         <GroupedSection
           key="checkout"
@@ -154,6 +232,21 @@ export function LabsScreen() {
               key={entry.environmentId}
               environment={entry}
               setting="fastWorktreeCheckout"
+            />
+          ))}
+        </GroupedSection>
+      )}
+      {environments.length === 0 ? null : (
+        <GroupedSection
+          key="compaction"
+          title={m(msg`Beta: ${{ feature: m(msg("Background compaction")) }}`)}
+          footer={m(backgroundCompactionDescription)}
+        >
+          {environments.map((entry) => (
+            <MachineBetaRow
+              key={entry.environmentId}
+              environment={entry}
+              setting="backgroundCompactionEnabled"
             />
           ))}
         </GroupedSection>
@@ -174,7 +267,7 @@ export function LabsScreen() {
           )}
         </Note>
       )}
-      {peerLinks.length + threadGroups.length + fastCheckout.length + feedback.length === 0 ? (
+      {environments.length === 0 ? (
         <Note key="empty">{m(msg("Connect an environment to try its betas."))}</Note>
       ) : null}
     </SettingsPage>
