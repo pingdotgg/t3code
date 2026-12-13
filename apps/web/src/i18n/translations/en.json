@@ -451,6 +451,8 @@
     ["number"],
     " needs a path under body, headers or query, and a value."
   ],
+  "ae5217891f33d8de": "Agent access for 24h",
+  "e2e8254c030c566c": "Hidden from agent",
   "56bee13ecd65205d": "Stored securely, never shown to the agent",
   "8e204ff0a93b163a": "Kept out of chat, in a private file this agent's commands can read for 24 hours",
   "a378af4be3c2c500": "Kept out of chat, in private files this agent's commands can read for 24 hours",
@@ -8039,29 +8041,6 @@
   "6392f9e0f61ae70c": "No projects yet",
   "19df05d390e2c3ae": "Show all projects",
   "84fa7d3765db7e84": "No threads yet",
-  "57f6a7a84e965183": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " request"],
-        "other": [["count"], " requests"]
-      }
-    ],
-    " waiting longer than ",
-    ["thresholdSeconds"],
-    "s."
-  ],
-  "f9bc0acb1ca61d7a": "Hide requests",
-  "6e31427d97fded16": "Show requests",
-  "c53fad41bd81565b": "Some requests are slow",
-  "66a2c5194e53910c": [
-    "Started ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "5a1318ba39deca58": [
     {
       "i": 1,
@@ -8460,6 +8439,40 @@
       }
     ]
   ],
+  "0c48e9d021669ff5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "change request",
+              "mr": "merge request",
+              "other": "pull request"
+            }
+          ]
+        ],
+        "other": [
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "change requests",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
+          ]
+        ]
+      }
+    ]
+  ],
   "156e2b42b0b5133e": [
     [
       "count",
@@ -8496,8 +8509,7 @@
     },
     " more in Linked items"
   ],
-  "56f37ff8ca568059": "stack",
-  "6831e9a46cbd8939": "chain",
+  "4d6f7abb7c73b034": "Stack",
   "3326a14ee3ac5341": "Add to chat",
   "54346cbaeca965aa": "Copy",
   "e210444d674a40d1": "Paste",
@@ -8729,7 +8741,6 @@
   "f5abe37d221769d7": "New group…",
   "78b96e6088c4cb45": "Remove from group",
   "53f81ff92ff07943": "Thread ID",
-  "5d17cc8341b19ee1": "Thread link",
   "f9849d33b5718e2e": "Unpin",
   "1d0c0c1419decff5": "Pin",
   "7e902de2e09b5afc": "Wake",
@@ -8748,6 +8759,8 @@
   "4e4aef4304d3d46b": "Return to main window",
   "fdce7a834dd0dc4e": "Pop out into window",
   "4412f47232ce48f8": "Hand off",
+  "3e8600bbd366d3b6": "Copy link",
+  "dbffeb94bb6f66bb": "Copy other",
   "232e5d23fb153493": "Archive",
   "3929694003d683ca": "Delete…",
   "22cdd22bba830acc": "Delete",
@@ -9948,6 +9961,9 @@
   "a8175464e9a87042": "More approval options",
   "6c11f1262e9345cf": "Show the question and its options",
   "8d81f55316b149aa": "Hide the question and its options",
+  "4664bc74668eba7f": "Question",
+  "495fcf43280549d1": [["provider"], " needs an answer"],
+  "f2491d1cd8ba6272": "The agent needs an answer",
   "2b5e43938bc6c7cf": "Dismiss question without answering",
   "22fd06b218d9da8a": "Submitting...",
   "90fb00d7799dd2a1": "Submit",
@@ -10105,12 +10121,12 @@
   "51e0f242bd644054": "Expanded video preview",
   "3ec8b826fe5d5456": "Expanded image preview",
   "d9a3a57899d29e65": "Cancel drawing",
+  "5e042a9c692125e7": "Previous media",
+  "99a118d99dd0626c": "Draw on image",
   "10f12314e3757c24": "Close video preview",
   "1b151e9e571d226f": "Close image preview",
-  "5e042a9c692125e7": "Previous media",
   "ee904ce2d9eb12e8": "This image could not be loaded.",
   "66641d0669ac2b37": "Image unavailable. The file may have been moved or deleted.",
-  "99a118d99dd0626c": "Draw on image",
   "2b36dc7c5be8ad4e": "Next media",
   "49e543f73bb88d18": "Reconnect to this environment and open the media again.",
   "d6b607cda6d4b09c": "The environment returned an invalid media URL.",
@@ -10118,8 +10134,8 @@
   "87d0ae0723ba75d1": "This is everything that leaves your machine. Nothing is sent unless you press Send.",
   "bf19826f81484328": "Include the conversation",
   "ddb7e6f8ce99e657": "Only someone who can run agents on this machine can send or decline it.",
-  "03c1eb603c112f47": "Don't send",
   "653405e4ed498d9f": "Send",
+  "03c1eb603c112f47": "Don't send",
   "f983c86e40757526": ["Line ", ["lineStart"]],
   "a2d36524ccd2b5fb": ["Lines ", ["lineStart"], "–", ["lineEnd"]],
   "f63fb71a692af97e": "File contents",
@@ -10177,9 +10193,9 @@
   "f857fb59247dda45": "Move this thread to another machine?",
   "1ad453f8658db1fe": "It moves with its conversation and its code, uncommitted changes included. This copy becomes read-only.",
   "6b2743e5e1d65c18": "Only someone who can run agents on this machine can move it or decline.",
-  "21d0ab2cb7685f9c": "Not now",
   "599ad83173ef7607": "Move",
   "8d565e4ae2a09706": "Link and move",
+  "21d0ab2cb7685f9c": "Not now",
   "7a8be2a02eeeb420": ["Expanded ", ["title"], " preview"],
   "d14a69aabac45068": "Zoom out",
   "f4dee37d2c7da429": "Reset zoom",
@@ -11084,6 +11100,8 @@
   "552e139c0166cffe": "On pace",
   "e9a32d3bc6c4b17d": "Under pace",
   "0424f7ef1bbd30f8": "Limits",
+  "1d28859f957f9a4b": "Used",
+  "b542cf2e60ab1a0a": "Left",
   "4dd4656ecbf1e048": "Set up",
   "f70dcd91536eb023": "Context window",
   "000eb0d8ff801e9b": "Context",
@@ -11095,16 +11113,16 @@
   "f706aecb14cff5d5": ["Input: ", ["tokens"], ", ", ["cached"], " cached"],
   "4dfea773d58f15a8": ["Input: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Output: ", ["tokens"]],
-  "95937b8d260b6a03": [["timeLeft"], "% of the window left"],
-  "faee49a94a7f52f7": ["Resets in ", ["duration"], " · ", ["time"]],
-  "97e259062514b692": [["left"], "% left"],
-  "ce5c14971ba74aae": [["label"], ": ", ["used"], "% used"],
-  "b2623d5adf5b4887": [["label"], ": ", ["left"], "% left"],
   "8e3bdf76bd97ef90": "Signed-in accounts",
+  "95937b8d260b6a03": [["timeLeft"], "% of the window left"],
   "f6729ad1815600e9": ["+", ["percent"], "% in ", ["duration"], " · ", ["time"]],
+  "faee49a94a7f52f7": ["Resets in ", ["duration"], " · ", ["time"]],
   "cc79e9adf707d227": ["From ", ["sources"]],
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], "% used across ", ["accounts"], " accounts"],
+  "ce5c14971ba74aae": [["label"], ": ", ["used"], "% used"],
   "bdcef6cf8a531442": [["label"], ": ", ["left"], "% left across ", ["accounts"], " accounts"],
+  "b2623d5adf5b4887": [["label"], ": ", ["left"], "% left"],
+  "97e259062514b692": [["left"], "% left"],
   "fb9a968239b0bfc2": [["label"], ": ", ["value"]],
   "3484ce88f43275a5": "Clipboard API is unavailable while copying admin request.",
   "2009fe299751c846": "Failed to copy admin request to the clipboard.",
@@ -14029,8 +14047,18 @@
   "f0e72f780902f355": "Pull request URL or #42",
   "ec4bf0bce12d6b9c": "Linking...",
   "3e42814d5a07cf27": "Link",
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " wants to merge into ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "2fa87a620c5db1e0": "Link pull request",
-  "49c4ec00e1d9271b": "Attach a pull request to this thread by its URL, or by its number for this thread's repository.",
   "0c29d9cc83d6b7a4": "Could not save maintainer access",
   "df7748381aa2e73b": [
     "Failed to copy ",
@@ -15117,6 +15145,12 @@
   "4b06ecc433d44388": "Nobody with access matches that.",
   "5b111d965d62ac52": "The people with access could not be read.",
   "6f3a7b3922cc79e5": "Already asked",
+  "f123603fdca4349c": "Checks failing",
+  "f73f0112ae73e143": "Your review",
+  "a96d64f451f486ff": "Checks running",
+  "c4da46c1c7f9360f": "Review required",
+  "8bab2d861adc005b": "Ready to merge",
+  "6b283ade3bc91978": "Checks passing",
   "3625557b4fc8ba68": "Matched in the description",
   "ad822604a0059e71": "matched in the description",
   "e11c623ba869d152": "No merge method is available for this repository.",
@@ -15725,24 +15759,33 @@
   "4b45e056cfaefaf6": "Dismiss from thread",
   "5f029a6440de2840": "Linked items unavailable",
   "f4c3f09d10b451b3": "The thread's environment is not available.",
-  "7079fde621bea037": [
+  "d2645d42c8609ac7": [
     [
-      "openCount",
+      "count",
       "plural",
       {
-        "one": [["openCount"], " open"],
-        "other": [["openCount"], " open"]
-      }
-    ],
-    " · ",
-    [
-      "linkCount",
-      "plural",
-      {
-        "one": [["linkCount"], " linked"],
-        "other": [["linkCount"], " linked"]
+        "one": [["count"], " linked"],
+        "other": [["count"], " linked"]
       }
     ]
+  ],
+  "5b244ccb8a5d771e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " open"],
+        "other": [["count"], " open"]
+      }
+    ]
+  ],
+  "a3d03da7c8b9912e": [
+    "linked",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
   ],
   "106c1bf3308a8c33": "Watching: the agent wakes when checks finish, someone comments, or the branch conflicts",
   "15a560968264b0ed": "Open",
@@ -15828,7 +15871,6 @@
   "a47b852425d1385a": "Merged",
   "1b604ba15b1939c0": "Open on host",
   "90affb45e8855742": ["Open on ", ["host"]],
-  "3e8600bbd366d3b6": "Copy link",
   "6a3ad942ccef649c": "Could not copy the link",
   "aa33f1bf18961089": "Review requested",
   "01ae2533bad86ff9": "Authored",
@@ -18160,7 +18202,7 @@
   "9d32746c0e493ffb": "Beta",
   "305873990baf4738": "Group sidebar threads into project folders. Pinned threads stay on top, and Snoozed and Settled stay below the folders.",
   "ccc1e5c173b087a2": "Boring sidebar (group by project)",
-  "450a2adc716f74ab": "Keep this machine's related threads together in the sidebar, with threads from other projects and machines. Its agents can read and change groups. Turn it on for each machine. While off, its threads keep their groups but nothing shows them.",
+  "163de303cac06994": "In the sidebar, choose Add to group… or Move to group… (under Organize if shown). Forks and agent-started threads join automatically. Subagents stay separate.",
   "2f50aa20dc2b1bf0": "Thread groups",
   "d15c3375b72fa1de": "Show folder threads on two lines: the title, then the items you place on the sidebar thread card in Appearance.",
   "6601877529f4e924": "Two-line folder rows",
@@ -22051,7 +22093,7 @@
   "97159b8f9c3349a4": "usage quota rate limit reset recover continue",
   "cac7d70a0cd22347": "hide fold running monitoring threads inbox sidebar shelf",
   "743dda5e37bdd614": "beta folders project tree classic sidebar",
-  "cb6e8342b756a092": "beta group related threads sidebar machines",
+  "5e44213d3518a6cd": "beta group related threads sidebar machines add to group move to group organize by topic projects forks subagents",
   "43eeee8c6cc810b8": "beta boring sidebar folder rows multiline branch pull request details",
   "0419a86dcbff1088": "beta popout pop out detach floating standalone thread window",
   "87826b0c9c56666e": "hide tool calls commands edits searches work log activity quiet chat zen final answers only",
@@ -22302,7 +22344,6 @@
   "975137f883225ea8": "Only folders can be added as projects",
   "b1334089f58d4000": "Drop files on a thread to attach them.",
   "ba96aa0a018ba351": "Drop folders to add projects",
-  "48fd5559566d388a": "Dismiss notice",
   "8331636ba4228be0": [["agent"], " (shared)"],
   "c153f5c952ec25fd": [["count"], " machines need attention"],
   "dbf65348c52b51c2": [["count"], " machines are low on memory"],
@@ -22354,6 +22395,17 @@
     ]
   ],
   "0d3c18666db35887": ["Group actions for ", ["name"]],
+  "9440a93941cd8f94": "Setting up",
+  "9d97a7f9e1151ede": "Goal",
+  "a64bf8a49e0b84ca": "Working",
+  "9842880493c5d4b3": "Waiting",
+  "4e36ecfa529e06a6": "Approval",
+  "853f8ef3cf7eddc8": "Input",
+  "6a2627f2d443b9d1": "Request",
+  "4e2cda7e59c8b279": "Limited",
+  "f2c2d92538d121a6": "Failed",
+  "615d2fdc0a93bb24": "Woke",
+  "3289313a9cc92802": "Done",
   "fff4e0dabbb7668d": "New thread in group",
   "e63f39d2dec63ede": "Unpin group",
   "9f574222c0dc9b59": "Pin group",
@@ -22391,17 +22443,6 @@
   ],
   "5b43574dce682f85": "Error occurred",
   "f923e3ed6cf7fd31": "Snooze thread",
-  "9440a93941cd8f94": "Setting up",
-  "9d97a7f9e1151ede": "Goal",
-  "a64bf8a49e0b84ca": "Working",
-  "9842880493c5d4b3": "Waiting",
-  "4e36ecfa529e06a6": "Approval",
-  "853f8ef3cf7eddc8": "Input",
-  "6a2627f2d443b9d1": "Request",
-  "4e2cda7e59c8b279": "Limited",
-  "f2c2d92538d121a6": "Failed",
-  "615d2fdc0a93bb24": "Woke",
-  "3289313a9cc92802": "Done",
   "915c92ecde05b381": "Pending",
   "5d951bbad16901a1": "Pinned",
   "c44f94c59e5d5430": [
@@ -22973,8 +23014,6 @@
   "41f3328940bf1211": ["Account ", ["initials"]],
   "21fbd82ecb2862c7": "Plan",
   "542b6cc324265cb6": "Via",
-  "1d28859f957f9a4b": "Used",
-  "b542cf2e60ab1a0a": "Left",
   "d842db45f35ec58e": "Resets",
   "e686e0ac1986b577": "Even pace",
   "4817dcff4ca87b3a": [["elapsed"], "% used by now"],
@@ -23201,6 +23240,7 @@
   "28b61d66af6934a2": "Cache read",
   "8a51da6d48b38844": "Cache write",
   "0d0ebe731397aaf5": "Output",
+  "df402692553d8fd4": "Other output",
   "d1d1a52cef61e4ec": "Standard",
   "713e62905a105d79": "Fast",
   "b451c62a2d45932a": "Ultrafast",

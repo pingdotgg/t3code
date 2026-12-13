@@ -1745,6 +1745,8 @@ export const OrchestrationV2PlanArtifact = Schema.Union([
     kind: Schema.Literal("todo_list"),
     steps: Schema.Array(OrchestrationV2PlanStep),
     explanation: Schema.optional(Schema.String),
+    /** The run that sent the latest update; a later turn can update a list another run wrote. */
+    reportedByRunId: Schema.optional(RunId),
   }),
 ]);
 export type OrchestrationV2PlanArtifact = typeof OrchestrationV2PlanArtifact.Type;

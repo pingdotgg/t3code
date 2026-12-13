@@ -2011,6 +2011,11 @@ code {
   -webkit-app-region: no-drag;
 }
 
+/* Inert controls are hidden and unclickable, so they must not punch no-drag holes. */
+.drag-region [inert] * {
+  -webkit-app-region: initial;
+}
+
 /* A no-drag scroll strip already covers its own visible box. Resetting its
    descendants stops Electron 44 from inheriting or collecting unclipped no-drag
    rects for scrolled tabs over adjacent drag regions. */

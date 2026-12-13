@@ -303,8 +303,8 @@ function editSelectedLines(
 ): ComposerListEdit | null {
   const tokens = inlineTokenRanges(value);
   const roots: Array<{ index: number; width: number }> = [];
-  const children: Array<{ index: number; width: number; parent: number }> = [];
-  const open: Array<{ index: number; width: number }> = [];
+  const children: Array<{ index: number; width: number; parent: number; root: number }> = [];
+  const open: Array<{ index: number; width: number; root: number }> = [];
   let endLine = 0;
   let endFromLineEnd = 0;
   let endAtLineStart = false;
@@ -325,9 +325,9 @@ function editSelectedLines(
         const width = indentWidth(parsed.marker.indent);
         while (open.length > 0 && open[open.length - 1]!.width >= width) open.pop();
         const parent = open[open.length - 1];
-        if (parent) children.push({ index, width, parent: parent.index });
+        if (parent) children.push({ index, width, parent: parent.index, root: parent.root });
         else roots.push({ index, width });
-        open.push({ index, width });
+        open.push({ index, width, root: parent?.root ?? index });
       }
     }
     if (nextBreak === -1 || lineStart > end) break;
@@ -342,13 +342,11 @@ function editSelectedLines(
     next = next.slice(0, edit.start) + edit.replacement + next.slice(edit.end);
     shifts.set(index, indentWidth(next.slice(lineStart)) - width);
   };
-  roots.sort((left, right) => left.width - right.width || left.index - right.index);
-  for (const root of roots) editAt(root.index, root.width);
-  for (const child of children) {
+  const moveChild = (child: (typeof children)[number]) => {
     const shift = shifts.get(child.parent) ?? 0;
     if (shift === 0) {
       editAt(child.index, child.width);
-      continue;
+      return;
     }
     const lineStart = lineStartAt(next, child.index);
     const indentEnd = lineStart + (next.slice(lineStart).match(/^[ \t]*/)?.[0].length ?? 0);
@@ -357,7 +355,17 @@ function editSelectedLines(
       " ".repeat(Math.max(0, child.width + shift)) +
       next.slice(indentEnd);
     shifts.set(child.index, shift);
+  };
+  // Children follow a root moved deeper at once, so a later sibling does not take one for
+  // its previous sibling; after a root moves shallower they wait, so none looks like a parent.
+  const movedDeeper = (root: number) => (shifts.get(root) ?? 0) > 0;
+  roots.sort((left, right) => left.width - right.width || left.index - right.index);
+  for (const root of roots) {
+    editAt(root.index, root.width);
+    if (!movedDeeper(root.index)) continue;
+    for (const child of children) if (child.root === root.index) moveChild(child);
   }
+  for (const child of children) if (!movedDeeper(child.root)) moveChild(child);
   if (next === value) return null;
   let prefix = 0;
   while (prefix < value.length && value[prefix] === next[prefix]) prefix += 1;

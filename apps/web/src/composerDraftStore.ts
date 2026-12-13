@@ -1377,9 +1377,27 @@ export function deriveEffectiveComposerModelState(input: {
   settings: UnifiedSettings;
 }): EffectiveComposerModelState {
   const draft = draftModelSelectionApplies(input.draft, input.threadStarted) ? input.draft : null;
+  const { requestedInstanceId, selectedInstanceId } = input;
+  const instanceSelection = selectedInstanceId
+    ? draft?.modelSelectionByProvider?.[selectedInstanceId]
+    : undefined;
+  const fallbackSource =
+    requestedInstanceId &&
+    selectedInstanceId &&
+    requestedInstanceId !== selectedInstanceId &&
+    !instanceSelection &&
+    input.providers.find((provider) => provider.instanceId === requestedInstanceId)?.driver ===
+      input.selectedProvider
+      ? requestedInstanceId
+      : null;
+  const requestedDraft =
+    fallbackSource && draft?.activeProvider === fallbackSource
+      ? draft.modelSelectionByProvider[fallbackSource]
+      : undefined;
   const baseSelection = input.threadModelSelection ?? input.projectModelSelection;
-  const baseModelCandidate = baseSelection?.model ?? null;
+  const baseModelCandidate = requestedDraft?.model ?? baseSelection?.model ?? null;
   const preserveThreadModel =
+    !requestedDraft &&
     input.selectedInstanceId !== null &&
     input.selectedInstanceId !== undefined &&
     input.threadModelSelection?.instanceId === input.selectedInstanceId;
@@ -1406,9 +1424,6 @@ export function deriveEffectiveComposerModelState(input: {
     ) ??
     normalizeModelSlug(baseModelCandidate, input.selectedProvider) ??
     getDefaultServerModel(input.providers, input.selectedProvider);
-  const instanceSelection = input.selectedInstanceId
-    ? draft?.modelSelectionByProvider?.[input.selectedInstanceId]
-    : undefined;
   // Legacy driver-keyed drafts belong to the default instance.
   const legacySelection =
     input.selectedInstanceId &&
@@ -1436,24 +1451,24 @@ export function deriveEffectiveComposerModelState(input: {
       ))
     : baseModel;
   // Base options belong to the base model, so a draft pick of another model gets none of them.
+  const draftPick = activeSelection ?? requestedDraft;
   const draftPicksOtherModel =
-    !!activeSelection?.model &&
-    composerModelIdentity(input, activeSelectionInstanceId, activeSelection.model) !==
-      composerModelIdentity(
-        input,
-        baseSelection?.instanceId ?? activeSelectionInstanceId,
-        baseSelection?.model,
-      );
+    !!draftPick?.model && !!baseSelection && !isSameModel(input, draftPick, baseSelection);
   // An existing thread's options, even none, outrank the project's. Next to draft options, they
   // fill in only for the model they were stored with. Each source keeps its selections so a
   // fallback instance can check which model its options belong to.
-  const optionsFrom = (optionSelections: Partial<Record<string, ModelSelection>> | null) =>
-    withFallbackInstanceOptions({
-      ...input,
-      modelOptions: modelSelectionByProviderToOptions(optionSelections),
-      optionSelections,
-      selectedModel,
-    });
+  const optionsFrom = (selections: Partial<Record<string, ModelSelection>> | null) => {
+    const options = modelSelectionByProviderToOptions(selections);
+    const source = fallbackSource && selections?.[fallbackSource];
+    if (
+      selectedInstanceId &&
+      source?.options?.length &&
+      isSameModel(input, source, { instanceId: selectedInstanceId, model: selectedModel })
+    ) {
+      return { ...options, [selectedInstanceId]: source.options };
+    }
+    return options;
+  };
   const draftOptions = optionsFrom(draft?.modelSelectionByProvider ?? null);
   const storedIsShownModel =
     baseSelection != null &&
@@ -1471,49 +1486,6 @@ export function deriveEffectiveComposerModelState(input: {
     selectedModel,
     modelOptions: draftOptions || storedOptions ? { ...storedOptions, ...draftOptions } : null,
   };
-}
-
-/**
- * When the requested instance is disabled or unavailable, the composer shows another instance of
- * the same driver. When that instance has no options of its own and shows the model the requested
- * instance's options were picked with, it takes those options instead of the model's defaults.
- */
-function withFallbackInstanceOptions(input: {
-  readonly modelOptions: ProviderOptionSelectionsByProvider | null;
-  readonly optionSelections: Partial<Record<string, ModelSelection>> | null;
-  readonly selectedModel: string;
-  readonly providers: ReadonlyArray<ServerProvider>;
-  readonly selectedProvider: ProviderDriverKind;
-  readonly selectedInstanceId?: ProviderInstanceId | null | undefined;
-  readonly requestedInstanceId?: ProviderInstanceId | null | undefined;
-  readonly settings: UnifiedSettings;
-}): ProviderOptionSelectionsByProvider | null {
-  const { modelOptions, selectedInstanceId, requestedInstanceId } = input;
-  if (
-    !modelOptions ||
-    !selectedInstanceId ||
-    !requestedInstanceId ||
-    selectedInstanceId === requestedInstanceId ||
-    modelOptions[selectedInstanceId] !== undefined
-  ) {
-    return modelOptions;
-  }
-  const requestedOptions = modelOptions[requestedInstanceId];
-  const requestedProvider = input.providers.find(
-    (provider) => provider.instanceId === requestedInstanceId,
-  );
-  const sameModel = isSameModel(
-    input,
-    {
-      instanceId: requestedInstanceId,
-      model: input.optionSelections?.[requestedInstanceId]?.model,
-    },
-    { instanceId: selectedInstanceId, model: input.selectedModel },
-  );
-  if (!requestedOptions || requestedProvider?.driver !== input.selectedProvider || !sameModel) {
-    return modelOptions;
-  }
-  return { ...modelOptions, [selectedInstanceId]: requestedOptions };
 }
 
 interface InstanceModel {

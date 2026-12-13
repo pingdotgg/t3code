@@ -8,7 +8,6 @@ import { useMemo } from "react";
 import { AppText as Text } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
 import { buildModelOptions, groupByProvider } from "../../lib/modelOptions";
-import { resolveProviderOptionDescriptors } from "../../lib/providerOptions";
 import { useEnvironmentServerConfig } from "../../state/entities";
 import { readEnvironmentScope } from "../../state/session";
 import { ThreadSettingsPickerScreen } from "../threads/ThreadSettingsSheet";
@@ -50,29 +49,6 @@ export function SideChatModelPickerRouteScreen() {
     [config, selectedModel, projectId],
   );
   const providerGroups = useMemo(() => groupByProvider(models), [models]);
-  const selectedOption = models.find(
-    (option) =>
-      option.selection.instanceId === selectedModel?.instanceId &&
-      option.selection.model === selectedModel.model,
-  );
-  const optionDescriptors = useMemo(
-    () =>
-      resolveProviderOptionDescriptors({
-        capabilities: selectedOption?.capabilities,
-        selections: selectedModel?.options,
-      }).map((descriptor) => {
-        if (descriptor.type !== "select" || !descriptor.promptInjectedValues?.length) {
-          return descriptor;
-        }
-        const injected = new Set(descriptor.promptInjectedValues);
-        const { promptInjectedValues: _ignored, ...rest } = descriptor;
-        return {
-          ...rest,
-          options: descriptor.options.filter((option) => !injected.has(option.id)),
-        };
-      }),
-    [selectedOption?.capabilities, selectedModel?.options],
-  );
   const writeSettings = useSettingsWriter();
 
   if (reference === null) {
@@ -119,11 +95,9 @@ export function SideChatModelPickerRouteScreen() {
       environmentId={reference.environment.environmentId}
       projectId={projectId}
       cwd={null}
-      {...(selectedModel ? { providerInstanceId: selectedModel.instanceId } : {})}
       providerGroups={providerGroups}
       selectedModel={selectedModel}
       onSelectModel={(option) => saveModelSelection(option.selection)}
-      optionDescriptors={optionDescriptors}
       onUpdateOptionSelections={(options) => {
         if (selectedModel) {
           saveModelSelection(

@@ -208,7 +208,7 @@ function LabsSettings() {
           title={m(msg`Beta: ${{ feature: m(msg("Thread groups")) }}`)}
           footer={m(
             msg(
-              "Keep a machine's related threads together in the thread list, with threads from other projects and machines. Its agents can read and change groups. Turn it on for each machine. Create and edit groups on web or desktop.",
+              "In the web or desktop sidebar, choose Add to group… or Move to group… (under Organize if shown). Forks and agent-started threads join automatically. Subagents stay separate.",
             ),
           )}
         >
