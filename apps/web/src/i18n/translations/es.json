@@ -3536,6 +3536,8 @@
   "40672ba298cf084b": ["Reanudando la sesión de ", ["provider"]],
   "8d197b81c6f5e184": ["Conectando con ", ["provider"]],
   "050c92d7ab3abe95": ["Iniciando ", ["provider"]],
+  "2484058289d27745": "Esperando la actualización del proveedor",
+  "e306997664ef1623": ["Esperando la actualización de ", ["provider"]],
   "f000b56920d8deae": "Iniciando",
   "552052a11ae4c14c": "Inactivo",
   "522d9cf03359e241": "Esperando",

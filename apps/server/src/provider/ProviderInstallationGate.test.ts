@@ -37,13 +37,21 @@ it.effect("queues work that starts while an update waits for in-flight work", ()
       .execute(
         INSTANCE_ID,
         Effect.sync(() => log.push("later work ran")),
+        (waiting) => Effect.sync(() => log.push(waiting ? "waiting" : "released")),
       )
       .pipe(Effect.forkScoped({ startImmediately: true }));
+    assert.deepStrictEqual(log, ["waiting"]);
     yield* Deferred.succeed(releaseInFlight, undefined);
     yield* Fiber.join(inFlight);
     yield* Fiber.join(update);
     yield* Fiber.join(later);
 
-    assert.deepStrictEqual(log, ["in-flight work finished", "update ran", "later work ran"]);
+    assert.deepStrictEqual(log, [
+      "waiting",
+      "in-flight work finished",
+      "update ran",
+      "released",
+      "later work ran",
+    ]);
   }).pipe(Effect.provide(ProviderInstallationGate.layer)),
 );

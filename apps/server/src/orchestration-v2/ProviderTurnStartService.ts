@@ -1502,10 +1502,34 @@ export const layer: Layer.Layer<
         brokenNativeThread &&
         providerThread.nativeThreadRef !== null &&
         !(yield* providerSessions.isLive(providerSessionId));
+      const onUpdateWait = Effect.fn("orchestrationV2.providerTurnStart.onUpdateWait")(
+        function* (waiting: boolean) {
+          yield* eventSink.writeIfRunCurrent({
+            threadId,
+            runId,
+            activeAttemptId: attempt.id,
+            expectedStatus: "starting",
+            events: [
+              {
+                id: yield* idAllocator.allocate.event({ threadId }),
+                type: "run-attempt.updated",
+                threadId,
+                runId,
+                nodeId: rootNode.id,
+                providerInstanceId: run.providerInstanceId,
+                occurredAt: yield* DateTime.now,
+                payload: { ...attempt, waitingForProviderUpdate: waiting || undefined },
+              },
+            ],
+          });
+        },
+        Effect.ignore({ log: true }),
+      );
       const sessionResult = yield* Effect.result(
         providerSessions.open({
           threadId: projection.thread.id,
           providerSessionId,
+          onUpdateWait,
           modelSelection: run.modelSelection,
           runtimePolicy: resolvedRuntimePolicy,
           expectedDriver: providerThread.nativeThreadRef?.driver ?? providerThread.driver,

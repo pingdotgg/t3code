@@ -271,6 +271,7 @@ export interface ProviderSessionManagerV2Shape {
     readonly resumeFromSession?: OrchestrationV2ProviderSession;
     readonly initialNativeThreadId?: string;
     readonly initialProviderItemIdentityVersion?: 2;
+    readonly onUpdateWait?: (waiting: boolean) => Effect.Effect<void>;
   }) => Effect.Effect<
     ProviderAdapter.ProviderAdapterV2SessionRuntime,
     ProviderSessionManagerV2Error
@@ -3620,6 +3621,7 @@ export const layerWithOptions = (
                             input.initialProviderItemIdentityVersion,
                         }),
                   }),
+                  input.onUpdateWait,
                 )
                 .pipe(
                   Effect.provideService(Scope.Scope, sessionScope),

@@ -15772,7 +15772,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         nodeId: rootNode.id,
         providerInstanceId: run.providerInstanceId,
         occurredAt: now,
-        payload: { ...attempt, status: "interrupted", completedAt: now },
+        payload: {
+          ...attempt,
+          waitingForProviderUpdate: undefined,
+          status: "interrupted",
+          completedAt: now,
+        },
       });
       yield* emitEvent({
         type: "node.updated",

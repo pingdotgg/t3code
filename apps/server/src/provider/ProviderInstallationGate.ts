@@ -9,6 +9,7 @@ import * as Semaphore from "effect/Semaphore";
 interface InstanceGate {
   readonly turnstile: Semaphore.Semaphore;
   readonly room: Semaphore.Semaphore;
+  updating: boolean;
 }
 
 const ROOM_PERMITS = Number.MAX_SAFE_INTEGER;
@@ -20,6 +21,7 @@ export class ProviderInstallationGate extends Context.Service<
     readonly execute: <A, E, R>(
       instanceId: ProviderInstanceId,
       effect: Effect.Effect<A, E, R>,
+      onUpdateWait?: (waiting: boolean) => Effect.Effect<void>,
     ) => Effect.Effect<A, E, R>;
     /** Runs an installation update after the instances' in-flight work, excluding new work. */
     readonly update: <A, E, R>(
@@ -39,6 +41,7 @@ export const layer = Layer.sync(ProviderInstallationGate, () => {
       const gate = {
         turnstile: Semaphore.makeUnsafe(1),
         room: Semaphore.makeUnsafe(ROOM_PERMITS),
+        updating: false,
       };
       gates.set(instanceId, gate);
       return gate;
@@ -47,9 +50,19 @@ export const layer = Layer.sync(ProviderInstallationGate, () => {
   const execute = Effect.fn("ProviderInstallationGate.execute")(function* <A, E, R>(
     instanceId: ProviderInstanceId,
     effect: Effect.Effect<A, E, R>,
+    onUpdateWait?: (waiting: boolean) => Effect.Effect<void>,
   ) {
     const gate = yield* gateFor(instanceId);
-    yield* gate.turnstile.withPermits(1)(Effect.void);
+    const enter = gate.turnstile.withPermits(1)(Effect.void);
+    if (gate.updating && onUpdateWait !== undefined) {
+      yield* Effect.acquireUseRelease(
+        onUpdateWait(true),
+        () => enter,
+        () => onUpdateWait(false),
+      );
+    } else {
+      yield* enter;
+    }
     return yield* gate.room.withPermits(1)(effect);
   });
 
@@ -64,7 +77,19 @@ export const layer = Layer.sync(ProviderInstallationGate, () => {
       effect,
     );
     return yield* instanceGates.reduceRight(
-      (inner, gate) => gate.turnstile.withPermits(1)(inner),
+      (inner, gate) =>
+        gate.turnstile.withPermits(1)(
+          Effect.acquireUseRelease(
+            Effect.sync(() => {
+              gate.updating = true;
+            }),
+            () => inner,
+            () =>
+              Effect.sync(() => {
+                gate.updating = false;
+              }),
+          ),
+        ),
       drained,
     );
   });

@@ -515,7 +515,9 @@ export const make = Effect.gen(function* () {
       const keptRuns = [...retryableRuns, ...resentRuns];
       for (const run of keptRuns) {
         for (const attempt of projection.attempts.filter(
-          (candidate) => candidate.id === run.activeAttemptId && candidate.status === "running",
+          (candidate) =>
+            candidate.id === run.activeAttemptId &&
+            (candidate.status === "running" || candidate.waitingForProviderUpdate),
         )) {
           events.push({
             id: yield* allocateEventId(),
@@ -525,7 +527,12 @@ export const make = Effect.gen(function* () {
             nodeId: attempt.rootNodeId,
             providerInstanceId: run.providerInstanceId,
             occurredAt: now,
-            payload: { ...attempt, status: "pending", startedAt: null },
+            payload: {
+              ...attempt,
+              waitingForProviderUpdate: undefined,
+              status: "pending",
+              startedAt: null,
+            },
           });
         }
         for (const node of projection.nodes.filter(
@@ -714,7 +721,12 @@ export const make = Effect.gen(function* () {
             nodeId: attempt.rootNodeId,
             providerInstanceId: run.providerInstanceId,
             occurredAt: now,
-            payload: { ...attempt, status: "cancelled", completedAt: now },
+            payload: {
+              ...attempt,
+              waitingForProviderUpdate: undefined,
+              status: "cancelled",
+              completedAt: now,
+            },
           });
         }
         for (const node of projection.nodes.filter(
