@@ -18,6 +18,41 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+it.live("keeps leading file filters in case-insensitive regex searches", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-search-regex-filters-" });
+    yield* fileSystem.makeDirectory(path.join(cwd, "src"));
+    yield* fileSystem.makeDirectory(path.join(cwd, "other"));
+    yield* fileSystem.writeFileString(path.join(cwd, "src/app.ts"), "HELLO\n");
+    yield* fileSystem.writeFileString(path.join(cwd, "src/api.ts"), "fetch('/API/Users')\n");
+    yield* fileSystem.writeFileString(path.join(cwd, "other/app.ts"), "HELLO\n");
+    yield* fileSystem.writeFileString(path.join(cwd, "other/app.js"), "HELLO\n");
+
+    const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
+    const search = (query: string) =>
+      searchIndex.searchContents({
+        query,
+        limit: 10,
+        caseSensitive: false,
+        wholeWord: false,
+        useRegex: true,
+      });
+    const paths = (query: string) =>
+      search(query).pipe(
+        Effect.map((result) => result.matches.map((match) => match.path).toSorted()),
+      );
+
+    expect(yield* paths("src/ hello")).toEqual(["src/app.ts"]);
+    expect(yield* paths("!other/ hello")).toEqual(["src/app.ts"]);
+    expect(yield* paths("*.js hel+o")).toEqual(["other/app.js"]);
+    expect(yield* paths("Api/uSERS")).toEqual(["src/api.ts"]);
+    expect(yield* paths("src/ api/users")).toEqual(["src/api.ts"]);
+    expect(yield* paths("/api/")).toEqual(["src/api.ts"]);
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
 it.live("answers content searches with git grep while a slow content index builds", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
@@ -512,7 +547,7 @@ it.live("finds non-ASCII capitals as typed with match case off", () =>
     const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-search-capitals-" });
     yield* fileSystem.writeFileString(
       path.join(cwd, "notes.md"),
-      "Über alles\nÜBER\nCafé au lait\nη οδος εδω\nÉCOLE/X\nécole/x\n",
+      "Über alles\nÜBER\nCafé au lait\nη οδος εδω\nÉCOLE/X\nécole/x\nStraße\nSTRAẞE\n",
     );
     yield* fileSystem.writeFileString(
       path.join(cwd, "words.md"),
@@ -546,6 +581,13 @@ it.live("finds non-ASCII capitals as typed with match case off", () =>
     // A lowered capital still finds the lowercase letter, final sigma included, as before.
     expect(yield* search("CAFÉ")).toEqual([["notes.md", 3, [{ start: 0, end: 4 }]]]);
     expect(yield* search("ΟΔΟΣ")).toEqual([["notes.md", 4, [{ start: 2, end: 6 }]]]);
+    // ß uppercases to SS in JavaScript, so ß and ẞ are paired by hand.
+    const strasse = [
+      ["notes.md", 7, [{ start: 0, end: 6 }]],
+      ["notes.md", 8, [{ start: 0, end: 6 }]],
+    ];
+    expect(yield* search("straße")).toEqual(strasse);
+    expect(yield* search("STRAẞE")).toEqual(strasse);
     // A whole word is still found past 100 lines that hold it inside longer words.
     expect(yield* search("Über", true)).toEqual([
       ...ueber,

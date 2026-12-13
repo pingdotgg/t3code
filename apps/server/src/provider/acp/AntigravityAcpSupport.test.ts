@@ -39,6 +39,7 @@ function makeModelRuntime(
     if (failure) return yield* failure;
     selections.push(model);
   });
+  // oxlint-disable-next-line eslint/require-yield -- a fake of an effectful runtime method that only records the call; Effect.fn keeps the same traced shape as setModel above
   const setConfigOption = Effect.fn("AntigravityAcpSupportTest.setConfigOption")(function* (
     configId: string,
     value: string | boolean,

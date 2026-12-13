@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off globalJsonInEffect:off - probe windows are wall-clock; the probe types its own JSON.
+// oxlint-disable effecttsgo/global-json-in-effect -- probe windows are wall-clock; the probe types its own JSON.
 /**
  * mobile:metrics' interactions. Each measured step opens a probe window, makes one real tap,
  * swipe or typed string through agent-device, waits until the app is quiet, and reads the window.

@@ -214,4 +214,4 @@ const make = Effect.gen(function* () {
   return McpServerIcons.of({ iconFor });
 });
 
-export const layer = Layer.effect(McpServerIcons, make).pipe(Layer.provide(FetchHttpClient.layer));
+export const layer = Layer.effect(McpServerIcons, make);
