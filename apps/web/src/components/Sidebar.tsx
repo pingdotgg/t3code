@@ -364,11 +364,15 @@ export const sidebarProviderEntriesAtom = Atom.make((get) => {
 // Most sidebar renders, such as each environment's reconnect, leave a row's props unchanged.
 const MemoSortableThreadRow = memo(SortableThreadRow);
 
+// Rows call the strategy only while dragging, so between drags one fixed strategy keeps them still.
+const IDLE_SORTING_STRATEGY = () => null;
+
 // A new strategy changes SortableContext's value, which re-renders every row. React Compiler can't
 // memoize one built in the sidebar body from the derived drag order, but it memoizes one built here.
 function SidebarSortableContext({
   children,
   items,
+  dragging,
   enabled,
   settledOrder,
   settledExpanded,
@@ -378,17 +382,20 @@ function SidebarSortableContext({
 }: Required<
   Omit<Parameters<typeof createSidebarSortingStrategy>[0], "cardHeight" | "slimHeight">
 > & {
+  dragging: boolean;
   children: ReactNode;
 }) {
-  const strategy = createSidebarSortingStrategy({
-    items,
-    enabled,
-    settledOrder,
-    settledExpanded,
-    settledVisibleCount,
-    routeThreadKey,
-    snoozedThreadCount,
-  });
+  const strategy = dragging
+    ? createSidebarSortingStrategy({
+        items,
+        enabled,
+        settledOrder,
+        settledExpanded,
+        settledVisibleCount,
+        routeThreadKey,
+        snoozedThreadCount,
+      })
+    : IDLE_SORTING_STRATEGY;
   return (
     <SortableContext items={items.map(sidebarListItemId)} strategy={strategy}>
       {children}
@@ -3742,6 +3749,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             >
               <SidebarSortableContext
                 items={sidebarListItems}
+                dragging={dragState !== null}
                 enabled={!isContextDrag}
                 settledOrder={draggedSettledOrder}
                 settledExpanded={settledShelfExpanded}
