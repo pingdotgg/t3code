@@ -91,6 +91,7 @@ import { ThreadRelationshipIcon, threadRelationshipStatusLabel } from "./ThreadR
 import { ThreadLineageWorkflowRow } from "./ThreadLineageWorkflowRow";
 import { reconcileProjectedSubagent } from "./threadSubagentsPanel.logic";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
+import { useStableCallback } from "../../hooks/useStableCallback";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { requestWorkspaceFocus } from "../../lib/workspaceFocus";
 import { openSideThread, resolveThreadOpenRoute } from "../../lib/sideChatPane";
@@ -561,6 +562,24 @@ export function ThreadRelationshipsPanel(props: {
     const panel = view !== window ? withoutConversationSurfaces(stored) : stored;
     return panel.isOpen && panel.activeSurfaceId === "subagents";
   });
+  const toggleSubagents = () => {
+    const panels = useRightPanelStore.getState();
+    if (subagentsOpen) {
+      panels.setMaximized(rightPanelHostRef(ref), false);
+      panels.close(ref);
+      // Closing the panel can remount this button in the inline details card.
+      requestWorkspaceFocus(
+        {
+          area: "details",
+          selector: '[data-thread-details-panel="inline"] [data-lineage-subagents]',
+        },
+        view.document,
+      );
+    } else {
+      panels.open(ref, "subagents");
+    }
+  };
+  const onToggleSubagents = useStableCallback(toggleSubagents);
   const trigger = useSideThreadTrigger();
   const mergeBack = useAtomCommand(threadEnvironment.mergeBack);
   const stopSession = useAtomCommand(threadEnvironment.stopSession);
@@ -1152,23 +1171,6 @@ export function ThreadRelationshipsPanel(props: {
     remotePrevious.length > 0 ||
     hasProjectionSubagents;
   const panelLabel = subagentsOpen ? gt`Close right panel` : gt`Open subagents in panel`;
-  const toggleSubagents = () => {
-    const panels = useRightPanelStore.getState();
-    if (subagentsOpen) {
-      panels.setMaximized(rightPanelHostRef(ref), false);
-      panels.close(ref);
-      // Closing the panel can remount this button in the inline details card.
-      requestWorkspaceFocus(
-        {
-          area: "details",
-          selector: '[data-thread-details-panel="inline"] [data-lineage-subagents]',
-        },
-        view.document,
-      );
-    } else {
-      panels.open(ref, "subagents");
-    }
-  };
 
   return (
     <TooltipProvider>
@@ -1204,7 +1206,7 @@ export function ThreadRelationshipsPanel(props: {
                         data-lineage-subagents
                         aria-label={panelLabel}
                         aria-expanded={subagentsOpen}
-                        onClick={toggleSubagents}
+                        onClick={onToggleSubagents}
                       />
                     }
                     label={panelLabel}
