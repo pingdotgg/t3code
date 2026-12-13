@@ -5878,30 +5878,50 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     return { commitSha, indexSyncFailed, ...(reviewChanged ? { reviewChanged } : {}) };
   });
 
-  // `push -u` exits 0 without the upstream when another writer holds the config lock.
-  const recordPushedUpstream = Effect.fn("recordPushedUpstream")(
-    function* (cwd: string, branch: string, remoteName: string, publishBranch: string) {
-      // Without a prior upstream, Git ignores a merge ref with no remote, so losing the second
-      // write leaves none rather than a wrong one.
-      yield* writeConfigValue({
-        cwd,
-        key: `branch.${branch}.merge`,
-        value: `refs/heads/${publishBranch}`,
+  const writeUpstream = Effect.fn("GitVcsDriver.writeUpstream")(function* (
+    cwd: string,
+    branch: string,
+    remoteName: string,
+    mergeRefs: readonly string[],
+    source: "local" | "remote",
+  ) {
+    const [first, ...others] = mergeRefs;
+    if (first === undefined) return;
+    const mode = (yield* readConfigValue(cwd, "branch.autoSetupRebase"))?.toLowerCase();
+    const rebase = mode === "always" || mode === source;
+    if (rebase && others.length > 0) {
+      return yield* new GitCommandError({
+        ...gitCommandContext({ operation: "GitVcsDriver.writeUpstream", cwd, args: ["branch"] }),
+        detail: "Git cannot rebase onto multiple upstream branches.",
       });
-      yield* writeConfigValue({ cwd, key: `branch.${branch}.remote`, value: remoteName });
-      // Matches what `push -u` sets for a remote upstream.
-      const autoSetupRebase = yield* readConfigValue(cwd, "branch.autoSetupRebase");
-      if (autoSetupRebase === "always" || autoSetupRebase === "remote") {
-        yield* writeConfigValue({ cwd, key: `branch.${branch}.rebase`, value: "true" });
-      }
-      return true;
-    },
-    Effect.catch((cause) =>
-      Effect.logWarning("pushed, but could not record the branch upstream", { cause }).pipe(
-        Effect.as(false),
+    }
+    // Git ignores a merge ref with no remote. Write the remote last.
+    const key = `branch.${branch}.merge`;
+    yield* writeConfigValue({ cwd, key, value: first });
+    for (const ref of others) {
+      yield* executeGitWithStableDiagnostics(
+        "GitVcsDriver.writeUpstream",
+        cwd,
+        ["config", "--add", key, ref],
+        { writesSharedConfig: true },
+      ).pipe(retryWhileConfigLocked);
+    }
+    yield* writeConfigValue({ cwd, key: `branch.${branch}.remote`, value: remoteName });
+    if (rebase) {
+      yield* writeConfigValue({ cwd, key: `branch.${branch}.rebase`, value: "true" });
+    }
+  });
+
+  // `push -u` exits 0 without the upstream when another writer holds the config lock.
+  const recordPushedUpstream = (cwd: string, branch: string, remote: string, published: string) =>
+    writeUpstream(cwd, branch, remote, [`refs/heads/${published}`], "remote").pipe(
+      Effect.as(true),
+      Effect.catch((cause) =>
+        Effect.logWarning("pushed, but could not record the branch upstream", { cause }).pipe(
+          Effect.as(false),
+        ),
       ),
-    ),
-  );
+    );
 
   // `publishes` is false only when HEAD goes to the head of its current `upstream`.
   const resolvePushDestination = Effect.fn("resolvePushDestination")(function* (
@@ -10908,26 +10928,72 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     },
   );
 
+  // Creating from an object ID pins the revision but leaves Git no branch to track.
+  const trackReviewedBranch = Effect.fn("GitVcsDriver.trackReviewedBranch")(function* (
+    cwd: string,
+    branch: string,
+    source: string,
+  ) {
+    const mode = (yield* readConfigValue(cwd, "branch.autoSetupMerge"))?.toLowerCase();
+    if (mode === "always") {
+      return yield* writeUpstream(cwd, branch, ".", [`refs/heads/${source}`], "local");
+    }
+    if (mode !== "inherit") return;
+    // Copy the configured refs even if a fetch has pruned the remote branch.
+    const remote = yield* readConfigValue(cwd, `branch.${source}.remote`);
+    if (!remote) return;
+    const merges = yield* runGitStdout(
+      "GitVcsDriver.trackReviewedBranch",
+      cwd,
+      ["config", "--null", "--get-all", `branch.${source}.merge`],
+      true,
+    );
+    yield* writeUpstream(cwd, branch, remote, merges.split("\0").slice(0, -1), "remote");
+  });
+
   const createRef: GitVcsDriver.GitVcsDriver["Service"]["createRef"] = Effect.fn("createRef")(
     function* (input) {
       yield* checkStartingPoint(input);
-      // Git needs the source ref to honor branch.autoSetupMerge, including inherited remotes.
-      const source = input.expectedCheckout;
-      const start =
-        input.startPoint ?? (source?.refName ? `refs/heads/${source.refName}` : source?.head);
+      const reviewed = input.startPoint === undefined ? input.expectedCheckout : undefined;
+      if (reviewed?.head === null) {
+        return yield* new GitCommandError({
+          ...gitCommandContext({
+            operation: "GitVcsDriver.createRef",
+            cwd: input.cwd,
+            args: ["branch"],
+          }),
+          detail: "Make the first commit before creating a branch.",
+        });
+      }
+      const start = input.startPoint ?? reviewed?.head;
       yield* executeGit(
         "GitVcsDriver.createRef",
         input.cwd,
-        ["branch", "--", input.refName, ...(start ? [start] : [])],
+        [
+          "branch",
+          ...(reviewed ? ["--no-track"] : []),
+          "--",
+          input.refName,
+          ...(start ? [start] : []),
+        ],
         {
           timeoutMs: 10_000,
           fallbackErrorDetail: "git branch create failed",
-          // `branch.autoSetupMerge=always` records the starting branch as the upstream.
-          writesSharedConfig: true,
+          writesSharedConfig: !reviewed,
         },
       );
+      const created = (error: GitCommandError) =>
+        new GitCommandError({
+          ...error,
+          detail: `Created '${input.refName}'. ${error.detail}`,
+        });
+      if (reviewed?.refName) {
+        yield* trackReviewedBranch(input.cwd, input.refName, reviewed.refName).pipe(
+          Effect.mapError(created),
+        );
+      }
       if (input.switchRef) {
-        yield* switchRef(input);
+        yield* switchRef(input).pipe(Effect.mapError(created));
       }
 
       return { refName: input.refName };
