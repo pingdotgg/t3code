@@ -3,7 +3,13 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { previewThreads } from "../threadRowPreviewThreads.ts";
 // Through the entry apps import, which evaluates threadListV2.ts before threadList.ts.
-import { buildThreadListV2Items, buildThreadListV2ListItems } from "./threadList.ts";
+import {
+  buildThreadListV2Items,
+  buildThreadListV2ListItems,
+  changeThreadSwipe,
+  DEFAULT_THREAD_SWIPES,
+  resolveThreadSwipeButtons,
+} from "./threadList.ts";
 
 const NOW = "2026-06-02T00:00:00.000Z";
 const [pinned, active, working, settledOpen, settledOther] = previewThreads({
@@ -12,6 +18,28 @@ const [pinned, active, working, settledOpen, settledOther] = previewThreads({
   now: Date.parse(NOW),
   random: null,
 }).map((sample) => ({ ...sample.thread, pinnedAt: null, settledOverride: null }));
+
+it("swaps Snooze into full swipe without promoting the second button when snooze is gated", () => {
+  const swipes = changeThreadSwipe(DEFAULT_THREAD_SWIPES, "full", "snooze");
+  expect(swipes).toEqual({ full: "snooze", secondary: "settle" });
+  const defaults = { primary: "settle", secondary: "snooze" } as const;
+  expect(resolveThreadSwipeButtons(defaults, swipes, active!, true, true)).toEqual({
+    primary: "snooze",
+    secondary: "settle",
+  });
+  const copy = changeThreadSwipe(swipes, "secondary", "copy-thread");
+  const gated = { primary: "settle", secondary: null } as const;
+  expect(resolveThreadSwipeButtons(gated, copy, active!, true, true)).toEqual({
+    primary: null,
+    secondary: "copy-thread",
+  });
+  expect(resolveThreadSwipeButtons(gated, copy, active!, false, true)).toEqual({
+    primary: null,
+    secondary: null,
+  });
+  const wake = { primary: "unsnooze", secondary: null } as const;
+  expect(resolveThreadSwipeButtons(wake, swipes, active!, true, true)).toEqual(wake);
+});
 
 describe("buildThreadListV2Items", () => {
   it("starts each shelf where its rows begin and keeps the open thread under a collapsed one", () => {
