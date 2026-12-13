@@ -80,6 +80,15 @@ describe("composer list indentation", () => {
       expect(edit.cursorAfter).toBe(cursor);
     },
   );
+
+  // regression: #54824 Tab over a multi-line selection must indent every selected item
+  it("indents every selected bullet line by one level", () => {
+    const value = "- test\n- test\n- test\n  - test\n    - test";
+    const end = value.indexOf("\n", 7);
+    const edit = listIndentForTab(value, 0, end);
+    expect(edit).not.toBeNull();
+    expect(applyEdit(value, edit!)).toBe("  - test\n  - test\n- test\n  - test\n    - test");
+  });
 });
 
 describe("nextOrderedMarkerText", () => {
