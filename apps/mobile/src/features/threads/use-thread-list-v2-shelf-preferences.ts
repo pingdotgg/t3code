@@ -1,4 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
+import { toggleThreadGroupCollapse } from "@t3tools/client-runtime/state/thread-groups";
+import type { ThreadListV2GroupHeading } from "@t3tools/client-runtime/state/thread-list";
 import { AsyncResult } from "effect/reactivity";
 import { useMemo } from "react";
 
@@ -26,6 +28,8 @@ export function useThreadListV2ShelfPreferences() {
     () => new Set(collapsedFolders ?? []),
     [collapsedFolders],
   );
+  const toggledGroups = loaded ? preferencesResult.value.threadListToggledGroups : null;
+  const toggledGroupKeys = useMemo(() => new Set(toggledGroups ?? []), [toggledGroups]);
 
   // Transforms read optimistic state so same-frame presses toggle twice.
   const toggleSnoozedShelf = () => {
@@ -71,6 +75,19 @@ export function useThreadListV2ShelfPreferences() {
     });
   };
 
+  const toggleThreadGroup = ({ section, group }: ThreadListV2GroupHeading) => {
+    if (!loaded) return;
+    void savePreferences({
+      transform: (current) => ({
+        threadListToggledGroups: toggleThreadGroupCollapse(
+          current.threadListToggledGroups ?? [],
+          section,
+          group.id,
+        ),
+      }),
+    });
+  };
+
   return {
     loaded,
     automationsShelfExpanded,
@@ -81,6 +98,8 @@ export function useThreadListV2ShelfPreferences() {
     toggleAutomationsShelf,
     boringSidebarEnabled,
     collapsedProjectFolderKeys,
+    toggledGroupKeys,
+    toggleThreadGroup,
     toggleSettledShelf,
     toggleSnoozedShelf,
     toggleWorkingShelf,

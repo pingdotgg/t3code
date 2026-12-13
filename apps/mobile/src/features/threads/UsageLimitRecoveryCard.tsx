@@ -270,7 +270,7 @@ export function UsageLimitRecoveryCard({
         ) : null}
         {switchedNotice ? <Text className="text-sm text-foreground">{switchedNotice}</Text> : null}
         {error ? (
-          <Text accessibilityRole="alert" className="text-sm text-destructive">
+          <Text accessibilityRole="alert" className="text-sm text-danger-foreground">
             {error}
           </Text>
         ) : null}
