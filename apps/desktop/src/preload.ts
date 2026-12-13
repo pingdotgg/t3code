@@ -306,11 +306,12 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   pasteAsText: (threadPopoutName) =>
     ipcRenderer.invoke(IpcChannels.PASTE_AS_TEXT_CHANNEL, threadPopoutName),
   onAltMenu: (show) => {
-    const handle = (event: Electron.IpcRendererEvent) => {
+    const handle = (event: Electron.IpcRendererEvent, deadline: number) => {
       const port = event.ports[0];
       if (!port) return;
       port.onmessage = ({ data }: MessageEvent<Parameters<DesktopBridge["showContextMenu"]>>) => {
-        void show(...data).then((id) => port.postMessage(id));
+        if (performance.timeOrigin + performance.now() >= deadline) return;
+        void show(...data, () => port.postMessage(true)).then((id) => port.postMessage(id));
       };
       port.postMessage(null);
     };

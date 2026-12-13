@@ -96,17 +96,21 @@ function showApplicationMenu(position: { window: Electron.BrowserWindow; x: numb
   const contents = window.webContents;
   if (!contents.isFocused() || contents.isCrashed()) return menu.popup(position);
 
-  // Wait for the page before sending items so a stalled frontend can recover via the native menu.
+  // Bound opening the menu, but let the user take as long as needed to choose an item.
+  const timeoutMs = 300;
+  const deadline = performance.timeOrigin + performance.now() + timeoutMs;
   const { port1, port2 } = new Electron.MessageChannelMain();
   const focused = () => !window.isDestroyed() && window.isFocused();
   // oxlint-disable-next-line effecttsgo/global-timers -- Electron input callbacks run outside Effect fibers.
   const timeout = setTimeout(() => {
     port1.close();
     if (focused()) menu.popup(position);
-  }, 300);
+  }, timeoutMs);
   port1.once("message", () => {
-    clearTimeout(timeout);
-    if (!focused()) return port1.close();
+    if (!focused()) {
+      clearTimeout(timeout);
+      return port1.close();
+    }
     const commands = new Map<string, Electron.MenuItem>();
     const items = (menu: Electron.Menu): ContextMenuItem[] =>
       menu.items
@@ -125,7 +129,11 @@ function showApplicationMenu(position: { window: Electron.BrowserWindow; x: numb
             ...(item.submenu && { children: items(item.submenu) }),
           };
         });
-    port1.once("message", ({ data }) => {
+    port1.on("message", ({ data }) => {
+      if (data === true) {
+        clearTimeout(timeout);
+        return;
+      }
       port1.close();
       if (!focused() || Electron.Menu.getApplicationMenu() !== menu) return;
       const item = typeof data === "string" ? commands.get(data) : undefined;
@@ -134,7 +142,7 @@ function showApplicationMenu(position: { window: Electron.BrowserWindow; x: numb
     port1.postMessage([items(menu), { x, y: y / contents.getZoomFactor() }, "keyboard"]);
   });
   port1.start();
-  contents.postMessage(ALT_MENU_CHANNEL, null, [port2]);
+  contents.postMessage(ALT_MENU_CHANNEL, deadline, [port2]);
 }
 
 function syncMacosWindowButtons(window: Electron.BrowserWindow): void {

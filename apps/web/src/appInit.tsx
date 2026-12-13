@@ -280,7 +280,9 @@ export function startAppServices(): AppRouter {
   if (isElectron) {
     syncDocumentElectronPlatformClasses(navigator.platform);
     syncDocumentWindowControlsOverlayClass();
-    window.desktopBridge?.onAltMenu?.(showContextMenuFallback);
+    window.desktopBridge?.onAltMenu?.(async (items, position, source, onOpen) =>
+      showContextMenuFallback(items, position, source, await getMessages(), undefined, onOpen),
+    );
   }
 
   syncDocumentPinchZoomAttribute();
