@@ -290,9 +290,6 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         return item
     }()
     private var showsDone = false
-    private lazy var doneButton = UIBarButtonItem(image: UIImage(systemName: "checkmark"),
-        primaryAction: UIAction(title: String(localized: "Done editing")) { [weak self] _ in self?.done() })
-    private lazy var doneGroup = UIBarButtonItemGroup(barButtonItems: [doneButton], representativeItem: nil)
     private lazy var undoButton = UIBarButtonItem(barButtonSystemItem: .undo, target: self, action: #selector(undoEdit))
     private lazy var redoButton = UIBarButtonItem(barButtonSystemItem: .redo, target: self, action: #selector(redoEdit))
     private lazy var historyGroup = UIBarButtonItemGroup(barButtonItems: [undoButton, redoButton], representativeItem: nil)
@@ -1043,7 +1040,9 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         }
         if edit != nil {
             items.insert(contentsOf: copyActions, at: 0)
-            items.insert(UIAction(title: String(localized: "Done"), image: UIImage(systemName: "checkmark")) {
+            let keep = needsRecovery
+            let title = keep ? String(localized: "Keep on iPhone") : String(localized: "Done")
+            items.insert(UIAction(title: title, image: UIImage(systemName: keep ? "iphone" : "checkmark")) {
                 [weak self] _ in self?.done()
             }, at: 0)
         }
@@ -1841,7 +1840,6 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         let wasDone = showsDone
         showsDone = operation != .sending && !needsRecovery
         placeEditorAction(button)
-        doneButton.isEnabled = !saving
         optionsButton.isEnabled = !saving
         (optionsButton.customView as? UIButton)?.isEnabled = !saving
         button.isEnabled = operation != .local
@@ -1913,11 +1911,8 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                 }
             }
         }
-        // UIKit ignores hidesSharedBackground in a group with multiple items.
-        // Pin Save alone so it stays full size and Done can yield to the filename.
         var groups: [UIBarButtonItemGroup] = []
         if canEditDraft, !compact, visibleKeys == nil { groups.append(historyGroup) }
-        if !sharesBar && ((button === saveButton && !showsDone) || button === copiesButton) { groups.append(doneGroup) }
         let changed = navigationItem.trailingItemGroups != groups
         let pin = navigationItem.pinnedTrailingGroup?.barButtonItems.last !== button
         guard changed || pin else { return }
