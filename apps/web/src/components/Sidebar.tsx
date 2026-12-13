@@ -225,6 +225,8 @@ import {
   sidebarListItemId,
   sidebarThreadKeyAtY,
   useSnoozeWakeClock,
+  canUnsettleLast,
+  unsettleShortcutContext,
   threadShortcutContext,
   useThreadJumpHintsVisible,
   type SidebarListItem,
@@ -262,7 +264,6 @@ import {
   registerCommands,
 } from "../shortcuts/dispatcher";
 import { eventDocument } from "../lib/ownerWindow";
-import { TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR } from "./chat/composerFocusRedirect";
 import { SidebarContent, SidebarGroup, useSidebarMobile } from "./ui/sidebar";
 import {
   joinableGroups,
@@ -418,7 +419,6 @@ const REVEAL_ROW_CLASS_NAME =
 const SETTLED_SHELF_EXPANDED_KEY = "t3code:sidebar:settled-expanded";
 const SNOOZED_SHELF_EXPANDED_KEY = "t3code:sidebar:snoozed-expanded";
 const WORKING_SHELF_EXPANDED_KEY = "t3code:sidebar:working-expanded";
-const UNSETTLE_BLOCKING_LAYER = `:is(${TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR}):not([data-slot="sidebar"][data-mobile="true"])`;
 
 const inboxReturns = createInboxReturnTracker();
 
@@ -1886,16 +1886,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     })();
   };
   const unsettleLast = useStableCallback((event: KeyboardEvent) => {
-    const doc = eventDocument(event);
-    if (
-      event.repeat ||
-      (doc === document && isAppModalPage(router.state.location.pathname)) ||
-      isInsideKeybindingCapture(event.target) ||
-      isCommandPaletteOpen(doc.defaultView ?? undefined) ||
-      isModelPickerOpen(doc) ||
-      doc.querySelector(UNSETTLE_BLOCKING_LAYER) !== null
-    ) {
-      return false;
+    if (event.repeat) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
     }
     const matches = isSearchingThreads ? new Set(threadSearchResultKeys) : null;
     const candidates = isSearchingThreads ? settledThreads : listedSettledThreads;
@@ -1909,12 +1903,22 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     event.stopPropagation();
     attemptUnsettle(scopeThreadRef(thread.environmentId, thread.id));
   });
-  const readShortcutContext = useStableCallback(() => threadShortcutContext(routeThreadRef));
+  const readShortcutContext = useStableCallback(() =>
+    unsettleShortcutContext(routeThreadRef, document),
+  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- register the shell shortcut with the sidebar's live settled order
   useEffect(
     () =>
-      registerCommands({ "thread.unsettleLast": unsettleLast }, { context: readShortcutContext }),
-    [readShortcutContext, unsettleLast],
+      registerCommands(
+        { "thread.unsettleLast": unsettleLast },
+        {
+          context: readShortcutContext,
+          when: (event) =>
+            eventDocument(event) !== document ||
+            (!isAppModalPage(router.state.location.pathname) && canUnsettleLast(event)),
+        },
+      ),
+    [readShortcutContext, router, unsettleLast],
   );
   const attemptUnsnooze = (threadRef: ScopedThreadRef) => {
     void (async () => {

@@ -91,10 +91,14 @@ function scopeCommandHandler(scope: CommandScope, event: KeyboardEvent) {
 
 function runScope(scope: CommandScope, event: KeyboardEvent): boolean {
   const { options } = scope;
-  if (options.when && !options.when(event)) return false;
-  if (options.onKeyDown && options.onKeyDown(event) !== false) return true;
+  // Only raw key handlers need the guard before matching. A command's guard may scan the DOM.
+  if (options.onKeyDown) {
+    if (options.when && !options.when(event)) return false;
+    if (options.onKeyDown(event) !== false) return true;
+  }
   const handler = scopeCommandHandler(scope, event);
   if (handler === undefined) return false;
+  if (!options.onKeyDown && options.when && !options.when(event)) return false;
   if (blockConfirmationShortcut(event)) return true;
   return handler(event) !== false;
 }
@@ -108,8 +112,8 @@ export function hasCommandForKeyDown(event: KeyboardEvent): boolean {
   return globalScopes.some(
     (scope) =>
       (scope.options.view ?? window) === view &&
-      (!scope.options.when || scope.options.when(event)) &&
-      scopeCommandHandler(scope, event) !== undefined,
+      scopeCommandHandler(scope, event) !== undefined &&
+      (!scope.options.when || scope.options.when(event)),
   );
 }
 
