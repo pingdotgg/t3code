@@ -8,6 +8,7 @@ export const ru: Messages = {
       "T3 Code: открытый пульт управления ИИ-агентами для программирования. Claude Code, Codex, OpenCode, Grok Build, Muse Code и Antigravity.",
     homeLabel: "Главная страница T3 Code",
     docs: "Документация",
+    webApp: "Веб-версия",
     download: "Скачать",
     starsLabel: "Поставить звезду T3 Code на GitHub, звёзд: {stars}",
     githubStars: "{stars} звёзд на GitHub",
