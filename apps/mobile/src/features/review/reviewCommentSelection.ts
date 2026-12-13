@@ -82,7 +82,8 @@ const REVIEW_COMMENT_OPENING_PATTERN = /<review_comment\b([^>]*)>/g;
 const REVIEW_COMMENT_CLOSE = "</review_comment>";
 // Mirrors `ReviewCommentContextRecord.filePath`; a longer path never upgrades anywhere.
 const REVIEW_COMMENT_FILE_PATH_MAX_CHARS = 2_048;
-const REVIEW_COMMENT_ATTRIBUTE_PATTERN = /([a-zA-Z][a-zA-Z0-9_-]*)="([^"]*)"/g;
+// The value is optional so a name without one is consumed whole, not retried at each letter.
+const REVIEW_COMMENT_ATTRIBUTE_PATTERN = /([a-zA-Z][a-zA-Z0-9_-]*)(?:="([^"]*)")?/g;
 const REVIEW_COMMENT_FENCE_PATTERN = /(`{3,})([^\s`]*)[^\n]*\n([\s\S]*?)\n\1/g;
 
 function setSelection(next: ReviewCommentSelection) {
@@ -208,7 +209,7 @@ function unescapeReviewCommentAttribute(value: string): string {
 function readReviewCommentAttributes(rawAttributes: string): Record<string, string> {
   const attributes: Record<string, string> = {};
   for (const match of rawAttributes.matchAll(REVIEW_COMMENT_ATTRIBUTE_PATTERN)) {
-    attributes[match[1]!] = unescapeReviewCommentAttribute(match[2] ?? "");
+    if (match[2] !== undefined) attributes[match[1]!] = unescapeReviewCommentAttribute(match[2]);
   }
   return attributes;
 }
