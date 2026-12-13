@@ -249,6 +249,7 @@ const tabIn =
     revealRequest: { readonly path: string; readonly nonce: number } | null = null,
     revealUrl?: string,
     onRevealSettled?: (url: string) => void,
+    reviewThreads?: PullRequestDetailView["reviewThreads"],
   ) => (
     <PullRequestCodeTab
       scrollerRef={() => {}}
@@ -264,6 +265,7 @@ const tabIn =
             ? 2
             : 1,
         capabilities: { ...detail.capabilities, viewedFiles: "host" },
+        ...(reviewThreads ? { reviewThreads } : {}),
       }}
       selectedCommitOid={null}
       onSelectedCommitChange={() => {}}
@@ -585,53 +587,38 @@ it("comes back at the diff scroll position it left when remounted", async () => 
 });
 
 it("refreshes inline review pagination when comment count or cursor changes", async () => {
-  const { environmentId } = setup({ paged: false });
+  const { tab } = setup({ paged: false });
   const container = document.createElement("div");
   container.className = "flex h-[700px] w-[900px]";
-  const renderThread = (commentCount: number, nextCommentsCursor?: string) => (
-    <PullRequestCodeTab
-      scrollerRef={() => {}}
-      environmentId={environmentId}
-      reference={detail}
-      detail={{
-        ...detail,
-        reviewThreads: [
-          {
-            id: "thread",
-            path: "a.ts",
-            line: 3,
-            side: "right",
-            isResolved: false,
-            isOutdated: false,
-            comments: [
-              {
-                id: "comment-1",
-                author: { login: "reviewer", name: null, avatarUrl: null },
-                body: "Note 1",
-                createdAt: "2026-09-01T00:00:00Z",
-                url: null,
-              },
-            ],
-            commentCount,
-            ...(nextCommentsCursor === undefined ? {} : { nextCommentsCursor }),
-          },
-        ],
-      }}
-      selectedCommitOid={null}
-      onSelectedCommitChange={() => {}}
-      onRefresh={() => {}}
-    />
-  );
-  await using screen = await render(renderThread(1), { container });
+  const thread = (commentCount: number, nextCommentsCursor?: string) => [
+    {
+      id: "thread",
+      path: "a.ts",
+      line: 3,
+      side: "right" as const,
+      isResolved: false,
+      isOutdated: false,
+      comments: [
+        {
+          id: "c1",
+          author: { login: "r", name: null, avatarUrl: null },
+          body: "Hi",
+          createdAt: "2026-09-01T00:00:00Z",
+          url: null,
+        },
+      ],
+      commentCount,
+      ...(nextCommentsCursor ? { nextCommentsCursor } : {}),
+    },
+  ];
+  await using screen = await render(tab(0, null, undefined, undefined, thread(1)), { container });
   await expect.element(screen.getByRole("button", { name: "Open · 1 comment" })).toBeVisible();
-
-  await screen.rerender(renderThread(2));
+  await screen.rerender(tab(0, null, undefined, undefined, thread(2)));
   await expect.element(screen.getByRole("button", { name: "Open · 2 comments" })).toBeVisible();
   await expect
     .element(screen.getByRole("button", { name: "Load more comments", exact: true }))
     .not.toBeInTheDocument();
-
-  await screen.rerender(renderThread(2, "page-2"));
+  await screen.rerender(tab(0, null, undefined, undefined, thread(2, "page-2")));
   await expect
     .element(screen.getByRole("button", { name: "Load more comments", exact: true }))
     .toBeVisible();
