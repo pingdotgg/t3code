@@ -1053,8 +1053,12 @@ export const make = Effect.gen(function* () {
     cwd: string,
     branch: string | null,
     expectedBranch?: string,
+    chosenRemoteName?: string,
   ) {
-    const result = yield* gitCore.pushCurrentBranch(cwd, branch, { expectedBranch });
+    const result = yield* gitCore.pushCurrentBranch(cwd, branch, {
+      expectedBranch,
+      chosenRemoteName,
+    });
     if (result.status === "pushed" && result.branch) {
       yield* shareBranchBase(cwd, result.branch);
     }
@@ -1600,11 +1604,28 @@ export const make = Effect.gen(function* () {
     const hostingProvider = details.hasOriginRemote
       ? yield* resolveHostingProviderForLocalStatus(cwd, details.branch)
       : null;
+    const pushRemoteChoices =
+      details.branch !== null
+        ? yield* gitCore
+            .resolvePushRemoteChoices(cwd, {
+              branch: details.branch,
+              hasUpstream: details.hasUpstream,
+            })
+            .pipe(Effect.orElseSucceed(() => null))
+        : null;
 
     return {
       isRepo: details.isRepo,
       ...(hostingProvider ? { sourceControlProvider: hostingProvider } : {}),
       hasPrimaryRemote: details.hasOriginRemote,
+      ...(pushRemoteChoices
+        ? {
+            pushRemoteChoices: pushRemoteChoices.remoteNames,
+            ...(pushRemoteChoices.currentRemoteName
+              ? { pushRemote: pushRemoteChoices.currentRemoteName }
+              : {}),
+          }
+        : {}),
       isDefaultRef: details.isDefaultBranch,
       refName: details.branch,
       hasWorkingTreeChanges: details.hasWorkingTreeChanges,
@@ -3012,7 +3033,12 @@ export const make = Effect.gen(function* () {
 
   const ensurePrHeadIsNotBase = Effect.fn("ensurePrHeadIsNotBase")(function* (
     cwd: string,
-    status: { branch: string; upstreamRef: string | null; hasUpstream: boolean },
+    status: {
+      branch: string;
+      upstreamRef: string | null;
+      hasUpstream: boolean;
+      chosenRemoteName?: string | undefined;
+    },
     changeRequestLabel: string,
   ) {
     const target = yield* gitCore.resolvePushTarget(cwd, status);
@@ -4907,12 +4933,28 @@ export const make = Effect.gen(function* () {
         const changeRequestTerms = wantsPr ? yield* changeRequestTermsFor(input.cwd) : null;
         // A stale or missing origin/HEAD hides the default branch from status, so check here
         // before anything is committed or pushed to it.
-        if (changeRequestTerms && !input.featureBranch && initialStatus.branch) {
+        const prHeadBranch = wantsPr && !input.featureBranch ? initialStatus.branch : null;
+        if (changeRequestTerms && prHeadBranch) {
           yield* ensurePrHeadIsNotBase(
             input.cwd,
-            { ...initialStatus, branch: initialStatus.branch },
+            {
+              ...initialStatus,
+              branch: prHeadBranch,
+              chosenRemoteName: input.pushRemote,
+            },
             changeRequestTerms.shortLabelWithArticle,
           );
+        }
+
+        // Settle where the push goes before committing, so a remote that needs choosing, or a
+        // choice that no longer applies, fails with nothing committed. The PR head check above
+        // already resolved it for the same branch.
+        if (commitAction && wantsPush && currentBranch && !prHeadBranch) {
+          yield* gitCore.resolvePushTarget(input.cwd, {
+            branch: currentBranch,
+            hasUpstream: input.featureBranch ? false : initialStatus.hasUpstream,
+            chosenRemoteName: input.pushRemote,
+          });
         }
 
         const commitStep = commitAction
@@ -4972,6 +5014,7 @@ export const make = Effect.gen(function* () {
                     currentBranch,
                     // The request is opened for the pushed branch, so push it by name.
                     stepBranch ?? (wantsPr ? (currentBranch ?? undefined) : undefined),
+                    input.pushRemote,
                   ),
                 ),
               )

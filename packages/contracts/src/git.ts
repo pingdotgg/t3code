@@ -143,6 +143,8 @@ export const GitRunStackedActionInput = Schema.Struct({
   /** The branch the user confirmed; the action fails if the checkout has moved off it. */
   expectedBranch: Schema.optional(GitRefName),
   filePaths: Schema.optional(Schema.Array(GitFilePath).check(Schema.isMinLength(1))),
+  /** A remote from `pushRemoteChoices`; ignored when Git config already names one. */
+  pushRemote: Schema.optional(GitRefName),
   threadId: Schema.optional(ThreadId),
   projectId: Schema.optional(ProjectId),
 });
@@ -195,6 +197,8 @@ export const VcsCreateRefInput = Schema.Struct({
   cwd: NonBlankString,
   refName: GitRefName,
   switchRef: Schema.optional(Schema.Boolean),
+  /** Starts the new branch from this branch, and fails unless it is still checked out at `cwd`. */
+  expectedBranch: Schema.optional(GitRefName),
 });
 export type VcsCreateRefInput = typeof VcsCreateRefInput.Type;
 
@@ -230,6 +234,13 @@ const VcsStatusLocalShape = {
   isRepo: Schema.Boolean,
   sourceControlProvider: Schema.optional(SourceControlProviderInfo),
   hasPrimaryRemote: Schema.Boolean,
+  /**
+   * Remotes to ask between before publishing a branch: present only when there are several,
+   * none is `origin`, and `remote.pushDefault` is unset.
+   */
+  pushRemoteChoices: Schema.optional(Schema.Array(GitRefName)),
+  /** Where the current branch pushes, when `pushRemoteChoices` is present and it is known. */
+  pushRemote: Schema.optional(GitRefName),
   isDefaultRef: Schema.Boolean,
   refName: Schema.NullOr(GitRefName),
   hasWorkingTreeChanges: Schema.Boolean,

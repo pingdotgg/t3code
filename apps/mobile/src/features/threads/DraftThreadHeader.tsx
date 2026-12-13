@@ -15,6 +15,7 @@ import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { vcsActionManager, vcsEnvironment } from "../../state/vcs";
 import { useVcsActionState } from "../../state/use-vcs-action-state";
+import { withChosenPushRemote } from "../../state/use-selected-thread-git-actions";
 import { ThreadHeader } from "./ThreadHeader";
 
 export function DraftThreadHeader(props: {
@@ -82,8 +83,10 @@ export function DraftThreadHeader(props: {
           if (AsyncResult.isFailure(result))
             Dialog.alert(gt`Could not pull`, String(Cause.squash(result.cause)));
         },
-        onRunAction: async (input) => {
+        onRunAction: async (requestedInput) => {
           if (!canWriteGit || !props.cwd) return null;
+          const input = await withChosenPushRemote(requestedInput, status.data);
+          if (!input) return null;
           const result = await runAction({
             ...input,
             projectId: props.project.id,

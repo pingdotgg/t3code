@@ -81,7 +81,7 @@ function getPresented() {
 }
 
 export function alert(...[title, message, buttons, options]: Parameters<typeof Alert.alert>): void {
-  const actions = buttons?.length ? buttons.slice(0, 3) : [{ text: m(msg("OK")) }];
+  const actions = buttons?.length ? buttons : [{ text: m(msg("OK")) }];
   const normalized = actions.map((action, index) =>
     index === actions.length - 1 ? { ...action, text: action.text || m(msg("OK")) } : action,
   );
@@ -173,6 +173,8 @@ function DialogPresentation(props: DialogPresentationProps) {
     },
   ];
   const destructive = actions.some((action) => action.style === "destructive");
+  // Past three, the row would overflow, so all but the last action scroll as a list above it.
+  const listedActions = actions.length > 3 ? actions.slice(0, -1) : null;
   // Error text colors can be pastel in dark themes. Filled actions need a white-label contrast pair.
   const destructiveFill = themeColorWithContrast(colors["--color-danger-foreground"], "#ffffff");
   const renderAction = (action: AlertButton, index: number) => {
@@ -262,6 +264,15 @@ function DialogPresentation(props: DialogPresentationProps) {
               </OutlinedTextField>
             </Column>
           </AlertDialog.Text>
+        ) : listedActions ? (
+          <AlertDialog.Text>
+            <Column modifiers={[verticalScroll()]} verticalArrangement={{ spacedBy: 8 }}>
+              {props.request.message ? (
+                <Text style={bodyTypography}>{props.request.message}</Text>
+              ) : null}
+              {listedActions.map(renderAction)}
+            </Column>
+          </AlertDialog.Text>
         ) : props.request.message ? (
           <AlertDialog.Text>
             <Text modifiers={[verticalScroll()]} style={bodyTypography}>
@@ -269,7 +280,7 @@ function DialogPresentation(props: DialogPresentationProps) {
             </Text>
           </AlertDialog.Text>
         ) : null}
-        {actions.length > 1 ? (
+        {actions.length > 1 && !listedActions ? (
           <AlertDialog.DismissButton>
             <FlowRow>{actions.slice(0, -1).map(renderAction)}</FlowRow>
           </AlertDialog.DismissButton>

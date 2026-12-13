@@ -1,18 +1,24 @@
 import {
   resolveDefaultBranchActionDialogCopy,
   type DefaultBranchConfirmableAction,
+  type GitActionRequestInput,
 } from "@t3tools/client-runtime/state/vcs";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { resolveAutoFeatureBranchName } from "@t3tools/shared/git";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { useGT, useMessages } from "gt-react-native";
+import { msg, useGT, useMessages } from "gt-react-native";
 import { useCallback, useMemo } from "react";
 import { View } from "react-native";
 
+import * as Dialog from "../../../components/ui/Dialog";
 import { SheetHeader } from "../../../components/ui/SheetHeader";
 import { FitSheet } from "../../../components/ui/FitSheet";
 import { SheetIntro } from "../../../components/ui/SheetIntro";
-import { useSelectedThreadGitActions } from "../../../state/use-selected-thread-git-actions";
+import { m } from "../../../i18n/messages";
+import {
+  useSelectedThreadGitActions,
+  withChosenPushRemote,
+} from "../../../state/use-selected-thread-git-actions";
 import { useSelectedThreadWorktree } from "../../../state/use-selected-thread-worktree";
 import { useThreadSelection } from "../../../state/use-thread-selection";
 import { useEnvironmentQuery } from "../../../state/query";
@@ -108,17 +114,35 @@ export function GitConfirmSheet(props: GitConfirmSheetProps) {
       return;
     }
 
+    // Ask where the new branch pushes before creating it, so cancelling leaves the checkout as is.
+    const chosen = await withChosenPushRemote<GitActionRequestInput>(
+      { action: confirmAction, featureBranch: true },
+      gitStatus.data,
+    );
+    if (chosen === null) return;
     const branches = await gitActions.refreshSelectedThreadBranches();
     if (branches === null) return;
+    // Another client may have switched branches while the remote chooser was open.
+    const startBranch = branches.find((branch) => branch.current)?.name;
+    if (startBranch === undefined || startBranch !== branchName) {
+      Dialog.alert(m(msg("Git action failed")), m(msg("The branch changed")));
+      return;
+    }
     const newBranchName = resolveAutoFeatureBranchName(branches.map((branch) => branch.name));
-    const created = await gitActions.onCreateSelectedThreadBranch(newBranchName);
+    const created = await gitActions.onCreateSelectedThreadBranch(newBranchName, startBranch);
     if (created === null) return;
-    await gitActions.onRunSelectedThreadGitAction({ action: confirmAction });
+    await gitActions.onRunSelectedThreadGitAction({
+      action: confirmAction,
+      expectedBranch: newBranchName,
+      ...(chosen.pushRemote ? { pushRemote: chosen.pushRemote } : {}),
+    });
   }, [
+    branchName,
     canCreateFeatureBranch,
     confirmAction,
     copy,
     gitActions,
+    gitStatus.data,
     includesCommit,
     returnToThread,
     environmentId,

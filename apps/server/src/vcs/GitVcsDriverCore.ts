@@ -3123,10 +3123,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     return pushDefaultRemote.length > 0 ? pushDefaultRemote : null;
   });
 
+  // `chosenRemoteName` is the user's pick, used only when Git config and the branch name none.
   const resolvePushRemoteName = Effect.fn("resolvePushRemoteName")(function* (
     cwd: string,
     refName: string,
     fallbackRemoteName: string | null = null,
+    chosenRemoteName: string | null = null,
   ) {
     const configuredRemote = yield* resolveConfiguredPushRemoteName(cwd, refName);
     if (configuredRemote) {
@@ -3137,7 +3139,32 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       return fallbackRemoteName;
     }
 
-    return yield* resolvePrimaryRemoteName(cwd).pipe(Effect.orElseSucceed(() => null));
+    const remoteNames: ReadonlyArray<string> = yield* listRemoteNames(cwd).pipe(
+      Effect.orElseSucceed(() => []),
+    );
+    const fail = (detail: string) =>
+      new GitCommandError({
+        ...gitCommandContext({
+          operation: "GitVcsDriver.resolvePushRemoteName",
+          cwd,
+          args: ["push"],
+        }),
+        detail,
+      });
+    if (chosenRemoteName !== null) {
+      // Only a configured remote, never a URL Git would also accept.
+      if (remoteNames.includes(chosenRemoteName)) return chosenRemoteName;
+      return yield* fail(
+        `${chosenRemoteName} is not a remote of this repository. Nothing was pushed.`,
+      );
+    }
+    if (remoteNames.includes("origin")) return "origin";
+    if (remoteNames.length <= 1) return remoteNames[0] ?? null;
+    // In a fork with `upstream` and `fork` remotes, either one is a guess, and a wrong guess
+    // publishes the branch somewhere the user never chose.
+    return yield* fail(
+      `This repository has several remotes and none is named origin, so T3 Code won't guess where to push ${refName}. Choose a remote, or set remote.pushDefault in Git config. Nothing was pushed.`,
+    );
   });
 
   const isAncestorRef = (cwd: string, ancestor: string, descendant: string) =>
@@ -5415,6 +5442,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     cwd: string,
     branch: string,
     hasUpstream: boolean,
+    chosenRemoteName: string | null = null,
   ) {
     if (!hasUpstream) {
       // A deleted upstream keeps its config: republish to it when it was this branch's own,
@@ -5438,7 +5466,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           };
         }
       }
-      const remoteName = yield* resolvePushRemoteName(cwd, branch, goneUpstream?.remoteName);
+      const remoteName = yield* resolvePushRemoteName(
+        cwd,
+        branch,
+        goneUpstream?.remoteName,
+        chosenRemoteName,
+      );
       if (!remoteName) return null;
       // A gone local upstream still gets the full local name, as below.
       const branchName =
@@ -5459,9 +5492,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       );
       if (localUpstream === null) return null;
       // A local upstream is a base; publish under the full local name so `origin/main` never lands on remote `main`.
-      const remoteName = yield* resolvePushRemoteName(cwd, branch).pipe(
-        Effect.orElseSucceed(() => null),
-      );
+      const remoteName = yield* resolvePushRemoteName(cwd, branch, null, chosenRemoteName);
       if (!remoteName) return null;
       return {
         remoteName,
@@ -5498,9 +5529,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         pushRemote,
       };
     }
-    const publishRemoteName = yield* resolvePushRemoteName(cwd, branch).pipe(
-      Effect.orElseSucceed(() => null),
-    );
+    const publishRemoteName = yield* resolvePushRemoteName(cwd, branch, null, chosenRemoteName);
     const remoteName = publishRemoteName ?? upstream.remoteName;
     return {
       remoteName,
@@ -5511,10 +5540,40 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     };
   });
 
+  // A remote picked from older status must still be where the push goes: Git config, or an
+  // upstream set since, may name another one by now.
+  const resolveChosenPushDestination = Effect.fn("resolveChosenPushDestination")(function* (
+    cwd: string,
+    branch: string,
+    hasUpstream: boolean,
+    chosenRemoteName: string | undefined,
+  ) {
+    const destination = yield* resolvePushDestination(
+      cwd,
+      branch,
+      hasUpstream,
+      chosenRemoteName ?? null,
+    );
+    if (!chosenRemoteName || destination?.remoteName === chosenRemoteName) return destination;
+    return yield* new GitCommandError({
+      ...gitCommandContext({
+        operation: "GitVcsDriver.resolvePushDestination",
+        cwd,
+        args: ["push"],
+      }),
+      detail: `${branch} now pushes to ${destination?.remoteName ?? "no remote"}, not ${chosenRemoteName}. Nothing was pushed.`,
+    });
+  });
+
   const resolvePushTarget: GitVcsDriver.GitVcsDriver["Service"]["resolvePushTarget"] = Effect.fn(
     "resolvePushTarget",
   )(function* (cwd, current) {
-    const destination = yield* resolvePushDestination(cwd, current.branch, current.hasUpstream);
+    const destination = yield* resolveChosenPushDestination(
+      cwd,
+      current.branch,
+      current.hasUpstream,
+      current.chosenRemoteName,
+    );
     return destination
       ? {
           remoteName: destination.remoteName,
@@ -5523,6 +5582,21 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         }
       : null;
   });
+
+  const resolvePushRemoteChoices: GitVcsDriver.GitVcsDriver["Service"]["resolvePushRemoteChoices"] =
+    Effect.fn("resolvePushRemoteChoices")(function* (cwd, current) {
+      // The checkout's own list, as a push reads it: a linked worktree's config can add or hide
+      // remotes that a shared, cached lookup would not see.
+      const remoteNames = yield* listRemoteNames(cwd);
+      if (remoteNames.length < 2 || remoteNames.includes("origin")) return null;
+      if (yield* readConfigValue(cwd, "remote.pushDefault")) return null;
+      const destination = yield* resolvePushDestination(
+        cwd,
+        current.branch,
+        current.hasUpstream,
+      ).pipe(Effect.orElseSucceed(() => null));
+      return { remoteNames, currentRemoteName: destination?.remoteName ?? null };
+    });
 
   const pushCurrentBranch: GitVcsDriver.GitVcsDriver["Service"]["pushCurrentBranch"] = Effect.fn(
     "pushCurrentBranch",
@@ -5574,7 +5648,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
 
     const hasNoLocalDelta = details.aheadCount === 0 && details.behindCount === 0;
-    const destination = yield* resolvePushDestination(cwd, branch, details.hasUpstream);
+    const destination = yield* resolveChosenPushDestination(
+      cwd,
+      branch,
+      details.hasUpstream,
+      options?.chosenRemoteName,
+    );
     if (hasNoLocalDelta && details.hasUpstream) {
       if (!destination?.pushRemote) {
         // A local upstream and a separate push URL both leave the publish destination unchecked.
@@ -10123,10 +10202,29 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
   const createRef: GitVcsDriver.GitVcsDriver["Service"]["createRef"] = Effect.fn("createRef")(
     function* (input) {
+      if (
+        input.expectedBranch !== undefined &&
+        (yield* readCurrentBranch("GitVcsDriver.createRef.branch", input.cwd)) !==
+          input.expectedBranch
+      ) {
+        return yield* new GitCommandError({
+          ...gitCommandContext({
+            operation: "GitVcsDriver.createRef",
+            cwd: input.cwd,
+            args: ["branch"],
+          }),
+          detail: `${input.expectedBranch} is no longer checked out at ${input.cwd}. Nothing was changed.`,
+        });
+      }
+      // Matching the checked-out branch makes it a real branch name, not a revision expression.
+      const startPoint =
+        input.expectedBranch !== undefined
+          ? `refs/heads/${input.expectedBranch}`
+          : input.startPoint;
       yield* executeGit(
         "GitVcsDriver.createRef",
         input.cwd,
-        ["branch", "--", input.refName, ...(input.startPoint ? [input.startPoint] : [])],
+        ["branch", "--", input.refName, ...(startPoint ? [startPoint] : [])],
         {
           timeoutMs: 10_000,
           fallbackErrorDetail: "git branch create failed",
@@ -10326,6 +10424,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }),
     pushHooks,
     resolvePushTarget,
+    resolvePushRemoteChoices,
     pushCurrentBranch: Effect.fnUntraced(function* (cwd, fallbackBranch, options) {
       return yield* withListRefsInvalidation(cwd, pushCurrentBranch(cwd, fallbackBranch, options));
     }),

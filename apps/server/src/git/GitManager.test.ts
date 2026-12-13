@@ -884,6 +884,54 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
+  it.effect("local status offers the push remotes a linked worktree sees", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      const topicDir = NodePath.join(yield* makeTempDir("t3code-git-manager-linked-"), "topic");
+      yield* initRepo(repoDir);
+      yield* runGit(repoDir, ["config", "extensions.worktreeConfig", "true"]);
+      yield* runGit(repoDir, ["remote", "add", "upstream", yield* createBareRemote()]);
+      yield* runGit(repoDir, ["worktree", "add", "-b", "topic", topicDir]);
+      // An origin private to the main checkout is not a remote of the linked one.
+      yield* runGit(repoDir, [
+        "config",
+        "--worktree",
+        "remote.origin.url",
+        yield* createBareRemote(),
+      ]);
+      const { manager } = yield* makeManager();
+
+      expect((yield* manager.localStatus({ cwd: topicDir })).pushRemoteChoices).toBeUndefined();
+      yield* runGit(topicDir, [
+        "config",
+        "--worktree",
+        "remote.fork.url",
+        yield* createBareRemote(),
+      ]);
+      yield* manager.invalidateLocalStatus(topicDir);
+
+      expect((yield* manager.localStatus({ cwd: topicDir })).pushRemoteChoices).toEqual([
+        "fork",
+        "upstream",
+      ]);
+
+      // Remotes private to the linked checkout count even when the shared config has none.
+      yield* runGit(repoDir, ["remote", "remove", "upstream"]);
+      yield* runGit(topicDir, [
+        "config",
+        "--worktree",
+        "remote.mirror.url",
+        yield* createBareRemote(),
+      ]);
+      yield* manager.invalidateLocalStatus(topicDir);
+
+      expect((yield* manager.localStatus({ cwd: topicDir })).pushRemoteChoices).toEqual([
+        "fork",
+        "mirror",
+      ]);
+    }),
+  );
+
   it.effect("a turn-end status refresh reads the branch remote and remote URL once", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");

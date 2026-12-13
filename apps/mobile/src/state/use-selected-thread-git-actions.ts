@@ -6,6 +6,7 @@ import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import {
   createVcsStatusRevalidationAtomFamily,
   type GitActionRequestInput,
+  pushRemoteChoicesFor,
   type RunVcsStackedActionInput,
   type VcsActionOperation,
   type VcsRef,
@@ -15,12 +16,14 @@ import {
   AuthSourceControlWriteScope,
   EnvironmentAuthorizationError,
   type GitRunStackedActionResult,
+  type VcsStatusResult,
 } from "@t3tools/contracts";
 import { sanitizeFeatureBranchName } from "@t3tools/shared/git";
 import * as Cause from "effect/Cause";
 import { msg } from "gt-react-native";
 import { m } from "../i18n/messages";
 import { AsyncResult } from "effect/reactivity";
+import * as Dialog from "../components/ui/Dialog";
 
 import { useBranches } from "./queries";
 import { threadEnvironment } from "./threads";
@@ -58,6 +61,36 @@ const selectedThreadStatusRevalidation = createVcsStatusRevalidationAtomFamily({
       AsyncResult.isFailure(result) ? refreshFailureMessage(result.cause) : null,
     ),
 });
+
+/**
+ * Asks where a push goes when the branch has no remote to push to and the repository has several;
+ * resolves to the action to run, or null when the user cancels.
+ */
+export async function withChosenPushRemote<Input extends GitActionRequestInput>(
+  input: Input,
+  gitStatus:
+    | Pick<VcsStatusResult, "pushRemote" | "pushRemoteChoices" | "refName">
+    | null
+    | undefined,
+): Promise<Input | null> {
+  const choices = pushRemoteChoicesFor(input, gitStatus);
+  if (!choices) return input;
+  const pushRemote = await new Promise<string | null>((resolve) =>
+    Dialog.alert(
+      m(msg("Push to which remote?")),
+      undefined,
+      [
+        ...choices.map((remoteName) => ({ text: remoteName, onPress: () => resolve(remoteName) })),
+        { text: m(msg("Cancel")), style: "cancel" as const, onPress: () => resolve(null) },
+      ],
+      { cancelable: true, onDismiss: () => resolve(null) },
+    ),
+  );
+  if (!pushRemote) return null;
+  // The choice waited on the user, so the push stays on the branch they started from.
+  const expectedBranch = input.expectedBranch ?? gitStatus?.refName ?? undefined;
+  return { ...input, pushRemote, ...(expectedBranch ? { expectedBranch } : {}) };
+}
 
 /**
  * Git actions for the selected thread's own folder, or for `repository` when given. A repository
@@ -243,7 +276,9 @@ export function useSelectedThreadGitActions(repository?: GitRepositoryTarget) {
   };
 
   const refreshSelectedThreadBranches = async (): Promise<ReadonlyArray<VcsRef> | null> => {
-    const { environmentId, cwd } = branchTarget;
+    const { environmentId } = branchTarget;
+    // The checkout a new branch starts from, so `current` names its branch.
+    const cwd = selectedThreadCwd;
     if (environmentId === null || cwd === null) return null;
     // Auto feature branch names must avoid every local ref, not just the first page.
     const refs: VcsRef[] = [];
@@ -317,14 +352,19 @@ export function useSelectedThreadGitActions(repository?: GitRepositoryTarget) {
     );
   };
 
-  const onCreateSelectedThreadBranch = async (branch: string) => {
+  const onCreateSelectedThreadBranch = async (branch: string, expectedBranch?: string) => {
     return runSelectedThreadGitMutation(
       "create_ref",
       m(msg("Creating branch")),
       async ({ thread, cwd }) => {
         const result = await createRef({
           environmentId: thread.environmentId,
-          input: { cwd, refName: branch, switchRef: true },
+          input: {
+            cwd,
+            refName: branch,
+            switchRef: true,
+            ...(expectedBranch !== undefined ? { expectedBranch } : {}),
+          },
         });
         if (AsyncResult.isFailure(result)) {
           return result;
@@ -405,8 +445,23 @@ export function useSelectedThreadGitActions(repository?: GitRepositoryTarget) {
   };
 
   const onRunSelectedThreadGitAction = async (
-    input: GitActionRequestInput & Pick<RunVcsStackedActionInput, "onProgress">,
+    requestedInput: GitActionRequestInput & Pick<RunVcsStackedActionInput, "onProgress">,
   ): Promise<GitRunStackedActionResult | null> => {
+    const input = await withChosenPushRemote(
+      requestedInput,
+      selectedThread && selectedThreadCwd
+        ? AsyncResult.getOrElse(
+            appAtomRegistry.get(
+              vcsEnvironment.status({
+                environmentId: selectedThread.environmentId,
+                input: { cwd: selectedThreadCwd },
+              }),
+            ),
+            () => null,
+          )
+        : null,
+    );
+    if (!input) return null;
     const actionId = uuidv4();
     return await runSelectedThreadGitMutation(
       "run_change_request",
@@ -419,6 +474,7 @@ export function useSelectedThreadGitActions(repository?: GitRepositoryTarget) {
           ...(input.featureBranch ? { featureBranch: input.featureBranch } : {}),
           ...(input.expectedBranch !== undefined ? { expectedBranch: input.expectedBranch } : {}),
           ...(input.filePaths?.length ? { filePaths: [...input.filePaths] } : {}),
+          ...(input.pushRemote ? { pushRemote: input.pushRemote } : {}),
           threadId: thread.id,
           ...(input.onProgress ? { onProgress: input.onProgress } : {}),
         });
