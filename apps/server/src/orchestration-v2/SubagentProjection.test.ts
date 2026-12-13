@@ -16,6 +16,8 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
+import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
+
 import {
   delegatedTaskProgress,
   subagentResultForRun,
@@ -363,6 +365,43 @@ it("exposes the provider failure rather than a progress message from the failed 
   assert.equal(result.text, failure.message);
   assert.equal(result.turnItemId, artifacts.turnItem.id);
   assert.isNull(result.messageId);
+});
+
+it("gives the parent the Google verification link of a failed run", () => {
+  const { projection, run } = taskFixture();
+  const verificationUrl =
+    "https://accounts.google.com/v3/signin/continue?plt=fixture&flowName=GlifWebSignIn";
+  const failure = makeProviderFailure({
+    class: "permission_error",
+    message: "Verify your Google account, then retry this turn.",
+    code: "VALIDATION_REQUIRED",
+    retryable: false,
+    verificationUrl,
+  });
+  assert.equal(failure.verificationUrl, verificationUrl);
+  const artifacts = makeSubagentConversationArtifacts({
+    messageId: MessageId.make("verification"),
+    turnItemId: TurnItemId.make("verification-error"),
+    threadId: parentThreadId,
+    rootNodeId: NodeId.make("root"),
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    role: "assistant",
+    text: "unused",
+    ordinal: 1,
+    now: childCreatedAt,
+  });
+  if (artifacts.turnItem.type !== "assistant_message") throw new Error("Expected assistant item");
+  const result = subagentResultForRun(
+    {
+      ...projection,
+      messages: [],
+      turnItems: [{ ...artifacts.turnItem, type: "error", runId: run.id, failure }],
+    },
+    { ...run, status: "failed" },
+  );
+  assert.include(result.text, verificationUrl);
 });
 
 it("orders a task's assistant messages by turn item, not by timestamps", () => {
