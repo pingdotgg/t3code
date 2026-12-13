@@ -1552,15 +1552,22 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     resume,
     cancel,
     withdraw,
-    get: Effect.fn("Workflows.get")(function* (runId) {
+    get: Effect.fn("Workflows.get")(function* (runId, includeParent) {
       const row = yield* requireRun(runId);
       const steps = yield* store.steps(runId);
       const children = yield* store.children(runId, "all", "preview");
+      const parent =
+        includeParent !== true
+          ? undefined
+          : row.parent_run_id === null
+            ? null
+            : yield* store.finishedRunLink(row.parent_run_id);
       return {
         run: toRun(row),
         references: yield* store.references(runId),
         questions: yield* questionsOf(yield* store.requestsOf([runId])),
         ...(children.length === 0 ? {} : { children: children.map(toRun) }),
+        ...(parent === undefined ? {} : { parent }),
         steps: steps.map((step) => ({
           name: step.name,
           kind: step.kind,

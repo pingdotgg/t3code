@@ -306,7 +306,10 @@ export const WorkflowRunsSubscribeInput = Schema.Struct({
   changes: Schema.optionalKey(Schema.Boolean),
 });
 
-export const WorkflowRunGetInput = Schema.Struct({ runId: Schema.String });
+export const WorkflowRunGetInput = Schema.Struct({
+  runId: Schema.String,
+  includeParent: Schema.optionalKey(Schema.Boolean),
+});
 
 /**
  * Runs whose subject is at the web address `subject`, or is the `issue` or `pullRequest` given:
@@ -362,6 +365,10 @@ export const WorkflowRunDetail = Schema.Struct({
   questions: Schema.optional(Schema.Array(WorkflowQuestion)),
   /** Summaries of the runs it directly invoked, including runs the list leaves out. */
   children: Schema.optional(Schema.Array(WorkflowRun)),
+  /** When requested, the finished parent's link or null if none exists. Omitted for unfinished parents. */
+  parent: Schema.optionalKey(
+    Schema.NullOr(Schema.Struct({ runId: Schema.String, title: Schema.String })),
+  ),
 });
 export type WorkflowRunDetail = typeof WorkflowRunDetail.Type;
 
