@@ -191,23 +191,14 @@ export const runCursorTextGenerationInProcess = Effect.fn("CursorTextGeneration.
   Effect.scoped,
 );
 
+// Mirrors os.homedir() in the worker, which reads USERPROFILE on Windows and HOME elsewhere.
 function workerHomeDirectory(
   environment: NodeJS.ProcessEnv | undefined,
   platform: NodeJS.Platform,
   fallback: string,
 ): string {
-  if (environment === undefined) return fallback;
-  if (platform === "win32") {
-    return (
-      environment.USERPROFILE ||
-      (environment.HOMEDRIVE && environment.HOMEPATH
-        ? `${environment.HOMEDRIVE}${environment.HOMEPATH}`
-        : undefined) ||
-      environment.HOME ||
-      fallback
-    );
-  }
-  return environment.HOME || fallback;
+  const home = platform === "win32" ? environment?.USERPROFILE : environment?.HOME;
+  return home || fallback;
 }
 
 export const makeCursorTextGeneration = Effect.fn("makeCursorTextGeneration")(function* (
