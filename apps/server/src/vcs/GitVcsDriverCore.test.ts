@@ -592,6 +592,15 @@ it.effect("a status poll reuses its repository paths and untracked-files config"
       1,
     );
     assert.equal(spawnedArgs.filter((args) => args[0] === "rev-parse").length, 0);
+
+    // A repository initialized below a polled directory must not keep the parent's paths.
+    const nested = NodePath.join(cwd, "nested");
+    yield* (yield* FileSystem.FileSystem).makeDirectory(nested);
+    yield* driver.statusDetailsLocal(nested, { includeDivergence: false });
+    yield* driver.initRepo({ cwd: nested });
+    spawnedArgs.length = 0;
+    yield* driver.statusDetailsLocal(nested, { includeDivergence: false });
+    assert.equal(spawnedArgs.filter((args) => args[0] === "rev-parse").length, 1);
   }).pipe(Effect.provide(layerTest)),
 );
 

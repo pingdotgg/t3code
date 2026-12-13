@@ -1301,8 +1301,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
   >();
   const statusFetchProcesses = yield* Semaphore.make(4);
-  // Structural reads that do not change with the working tree. A short TTL bounds a repository
-  // moved or re-initialized at the same path; the config key changes whenever Git rewrites it.
+  // Structural reads that do not change with the working tree. Paths are dropped with the
+  // repository paths cache; the TTL bounds repositories made outside T3 Code and changes to
+  // global or worktree config, which the repository config's stat key does not see.
   const STATUS_READ_CACHE_TTL_MS = 60_000;
   const STATUS_READ_CACHE_CAPACITY = 512;
   const statusPathsCache = new Map<
@@ -4287,7 +4288,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     // Pin the parallel diff to the commit we may compare against the merge base.
     const pinHead = options?.includeBranchChanges === true;
     const readNowMs = yield* Clock.currentTimeMillis;
-    const cachedPaths = pinHead ? undefined : statusPathsCache.get(cwd);
+    const statusPathsKey = normalizeRepositoryPathsCacheKey(cwd);
+    const cachedPaths = pinHead ? undefined : statusPathsCache.get(statusPathsKey);
     let index: string | undefined;
     let commonDir: string | undefined;
     let root: string | undefined;
@@ -4329,7 +4331,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       }
       // Only a successful absolute triple is structural; errors and unborn branches stay fresh.
       if (!pinHead && index !== undefined && commonDir !== undefined && root !== undefined) {
-        rememberStatusRead(statusPathsCache, cwd, {
+        rememberStatusRead(statusPathsCache, statusPathsKey, {
           index,
           commonDir,
           root,
@@ -8543,6 +8545,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     gitCommonDir?: string | null,
   ) {
     const repositoryPathsCacheKey = normalizeRepositoryPathsCacheKey(cwd);
+    statusPathsCache.delete(repositoryPathsCacheKey);
     const commonDir =
       gitCommonDir === undefined
         ? (yield* Cache.get(repositoryPathsCache, repositoryPathsCacheKey))?.gitCommonDir
