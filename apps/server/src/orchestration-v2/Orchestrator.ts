@@ -10963,9 +10963,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const taskTurnItemId = idAllocator.derive.delegatedTaskTurnItem({
         commandId: command.commandId,
       });
+      const titlePrompt = stripTaskRolePrefix(command.task);
       const taskTitle = subagentThreadTitle({
         parentTitle: parentProjection.thread.title,
-        prompt: stripTaskRolePrefix(command.task),
+        prompt: titlePrompt,
         ...(command.title === undefined ? {} : { title: command.title }),
         ordinal: (yield* subagentCount(command.parentThreadId)) + 1,
       });
@@ -10999,7 +11000,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         childThreadId,
         nativeTaskRef: null,
         prompt: command.task,
-        title: command.title ?? null,
+        // Clients title an untitled row by its prompt, which still carries the role preamble.
+        title: command.title ?? (titlePrompt === command.task ? null : taskTitle),
         model: command.modelSelection.model,
         modelSelection: command.modelSelection,
         ...(command.completionWake === undefined ? {} : { completionWake: command.completionWake }),
@@ -11626,9 +11628,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const taskTurnItemId = idAllocator.derive.delegatedTaskTurnItem({
       commandId: command.commandId,
     });
+    const titlePrompt = stripTaskRolePrefix(command.task);
     const taskTitle = subagentThreadTitle({
       parentTitle: parentProjection.thread.title,
-      prompt: stripTaskRolePrefix(command.task),
+      prompt: titlePrompt,
       ...(command.title === undefined ? {} : { title: command.title }),
       ordinal: (yield* subagentCount(command.parentThreadId)) + 1,
     });
@@ -11680,7 +11683,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         remoteChild: command.remoteChild,
         nativeTaskRef: null,
         prompt: command.task,
-        title: command.title ?? null,
+        // Clients title an untitled row by its prompt, which still carries the role preamble.
+        title: command.title ?? (titlePrompt === command.task ? null : taskTitle),
         model: command.modelSelection.model,
         modelSelection: command.modelSelection,
         ...(command.completionWake === undefined ? {} : { completionWake: command.completionWake }),

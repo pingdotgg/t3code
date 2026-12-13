@@ -28,6 +28,7 @@ import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import { taskPrompt } from "../mcp/delegatedTaskModes.ts";
 
 // A delegated task whose child runs in a linked environment is recorded on
 // its parent without a child thread here, and completing it wakes the parent
@@ -206,7 +207,7 @@ it.layer(layerTest)("a delegated task in a linked environment", (it) => {
         parentThreadId: parent.threadId,
         parentRunId: parent.runId,
         parentNodeId: parent.rootNodeId,
-        task: "Run the suite there.",
+        task: taskPrompt({ task: "Run the suite there.", role: "test" }),
         driver: ProviderDriverKind.make("remote"),
         modelSelection,
         remoteChild,
@@ -223,6 +224,8 @@ it.layer(layerTest)("a delegated task in a linked environment", (it) => {
       assert.equal(task?.status, "running");
       const item = projection.turnItems.find((candidate) => candidate.type === "subagent");
       assert.deepEqual(item?.type === "subagent" ? item.remoteChild : undefined, remoteChild);
+      assert.equal(task?.title, "Run the suite there.");
+      assert.equal(item?.title, "Run the suite there.");
       // No thread was created here for the child.
       assert.equal(yield* orchestrator.getThreadShell(remoteChild.threadId), null);
       const other = yield* seedLiveParent("records-no-task");

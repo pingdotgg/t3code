@@ -1285,6 +1285,7 @@ it.effect("wakes the parent once when its delegated task asks a question", () =>
     });
     const parentAfterDelegate = yield* projections.getThreadProjection(parentThreadId);
     const task = parentAfterDelegate.subagents[0]!;
+    assert.equal(task.title, "Research the sources");
     const childRecords = yield* projections.getThreadRecords(task.childThreadId!, [
       "runs",
       "messages",
