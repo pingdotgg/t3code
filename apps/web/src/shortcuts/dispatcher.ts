@@ -68,8 +68,17 @@ export function registerChatShortcutContext(
 
 export function readChatShortcutContext(doc: Document) {
   const target = doc.activeElement;
+  const host = chatContexts.get(doc)?.(target);
   const pane = target?.closest("[data-side-chat-pane]");
-  return chatContexts.get(pane ?? doc)?.(target);
+  const chat = pane && chatContexts.get(pane)?.(target);
+  if (!chat || !host) return chat ?? host;
+  // The side chat owns its composer and turn, but its host draws the panels.
+  return {
+    ...chat,
+    terminalOpen: host.terminalOpen,
+    previewOpen: host.previewOpen,
+    rightPanelOpen: Boolean(host.rightPanelOpen),
+  };
 }
 
 function readFocusContext(event: KeyboardEvent): Partial<ShortcutMatchContext> {
