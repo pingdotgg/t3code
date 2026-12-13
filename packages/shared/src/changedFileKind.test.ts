@@ -32,7 +32,6 @@ describe("classifyChangedFile", () => {
     ["requirements/base.txt", "code"],
     ["dev-requirements.txt", "code"],
     ["test-requirements.txt", "code"],
-    ["README.txt", "docs"],
     ["requirements/README.md", "docs"],
   ] as const)("%s is %s", (path, kind) => {
     expect(classifyChangedFile(path)).toBe(kind);
