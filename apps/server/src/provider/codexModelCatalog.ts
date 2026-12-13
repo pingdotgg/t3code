@@ -14,16 +14,15 @@ const CodexModelAdapter = Schema.Struct({
 });
 const decodeCodexModelAdapter = Schema.decodeUnknownOption(CodexModelAdapter);
 
-/** Codex catalogs omit models released after the installed CLI. */
+/** Account discovery can list a model the installed CLI cannot run. */
 function codexUpdateRequiredModels(
   catalog: ModelCatalog.ProviderCatalog | undefined,
   draft: ServerProviderDraft,
 ): ReadonlyArray<ServerProviderUpdateRequiredModel> {
   const version = draft.version?.replace(/^v/, "");
   if (!catalog || !version || parseSemver(version) === null) return [];
-  const discovered = new Set(draft.models.map((model) => codexModelFamily(model.slug)));
   return catalog.models.flatMap((entry) => {
-    if (entry.status !== "current" || discovered.has(codexModelFamily(entry.slug))) return [];
+    if (entry.status !== "current") return [];
     const minVersion = Option.getOrUndefined(decodeCodexModelAdapter(entry.adapter ?? {}))?.codex
       ?.minVersion;
     if (!minVersion || parseSemver(minVersion) === null) return [];
@@ -44,8 +43,22 @@ export function applyCodexModelCatalog(
   catalog: ModelCatalog.ProviderCatalog | undefined,
 ): ServerProviderDraft {
   const updateRequiredModels = codexUpdateRequiredModels(catalog, draft);
+  const blockedFamilies = new Set(
+    updateRequiredModels.map((model) => codexModelFamily(model.slug)),
+  );
   return {
-    ...ModelCatalog.applyModelCatalog(draft, catalog, CODEX_MATCHING),
+    ...ModelCatalog.applyModelCatalog(
+      blockedFamilies.size === 0
+        ? draft
+        : {
+            ...draft,
+            models: draft.models.filter(
+              (model) => !blockedFamilies.has(codexModelFamily(model.slug)),
+            ),
+          },
+      catalog,
+      CODEX_MATCHING,
+    ),
     ...(updateRequiredModels.length > 0 ? { updateRequiredModels } : {}),
   };
 }

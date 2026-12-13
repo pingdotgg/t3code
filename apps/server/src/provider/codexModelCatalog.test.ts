@@ -49,21 +49,74 @@ const draft = (version: string | null, models: ReadonlyArray<ServerProviderModel
   skills: [],
 });
 
+const astraCatalog: ModelCatalog.ProviderCatalog = {
+  defaultChatModel: "gpt-6.3-astra",
+  models: [
+    entry({
+      slug: "gpt-6.3-astra",
+      name: "GPT-6.3 Astra",
+      adapter: { codex: { minVersion: "0.177.3" } },
+    }),
+    entry({
+      slug: "gpt-6-luna",
+      name: "GPT-6 Luna",
+      adapter: { codex: { minVersion: "0.155.0" } },
+    }),
+  ],
+};
+
 describe("applyCodexModelCatalog", () => {
-  it("names current models that need a newer Codex and are missing from discovery", () => {
+  it("names current models the installed Codex is too old to run", () => {
     assert.deepStrictEqual(applyCodexModelCatalog(draft("1.1.9"), catalog).updateRequiredModels, [
       { slug: "gpt-next", name: "GPT Next", badge: "new", minVersion: "1.2.0" },
     ]);
+    const discovered = applyCodexModelCatalog(
+      draft("1.1.9", [model({ slug: "openai.gpt-next" })]),
+      catalog,
+    );
+    assert.deepStrictEqual(discovered.updateRequiredModels, [
+      { slug: "gpt-next", name: "GPT Next", badge: "new", minVersion: "1.2.0" },
+    ]);
+    assert.deepStrictEqual(discovered.models, []);
+    const prefixedCatalog = applyCodexModelCatalog(draft("1.1.9", [model({ slug: "gpt-next" })]), {
+      ...catalog,
+      models: [{ ...catalog.models[0]!, slug: "openai.gpt-next" }],
+    });
+    assert.deepStrictEqual(prefixedCatalog.updateRequiredModels, [
+      { slug: "openai.gpt-next", name: "GPT Next", badge: "new", minVersion: "1.2.0" },
+    ]);
+    assert.deepStrictEqual(prefixedCatalog.models, []);
     for (const result of [
-      applyCodexModelCatalog(draft("1.2.0"), catalog),
-      applyCodexModelCatalog(draft("1.1.9", [model({ slug: "openai.gpt-next" })]), catalog),
-      applyCodexModelCatalog(draft(null), catalog),
-      applyCodexModelCatalog(draft("1.1.9", [model({ slug: "gpt-next" })]), {
-        ...catalog,
-        models: [{ ...catalog.models[0]!, slug: "openai.gpt-next" }],
-      }),
+      applyCodexModelCatalog(draft("1.2.0", [model({ slug: "gpt-next" })]), catalog),
+      applyCodexModelCatalog(draft(null, [model({ slug: "gpt-next" })]), catalog),
     ]) {
       assert.isUndefined(result.updateRequiredModels);
+      assert.deepStrictEqual(
+        result.models.map((item) => item.slug),
+        ["gpt-next"],
+      );
     }
+  });
+
+  it("holds back a model account discovery listed when the installed Codex is older than minVersion", () => {
+    const discovered = [
+      model({ slug: "gpt-6.3-astra", name: "GPT-6.3 Astra" }),
+      model({ slug: "gpt-6-luna", name: "GPT-6 Luna" }),
+    ];
+    const held = applyCodexModelCatalog(draft("0.174.0", discovered), astraCatalog);
+    assert.deepStrictEqual(held.updateRequiredModels, [
+      { slug: "gpt-6.3-astra", name: "GPT-6.3 Astra", minVersion: "0.177.3" },
+    ]);
+    assert.deepStrictEqual(
+      held.models.map((item) => item.slug),
+      ["gpt-6-luna"],
+    );
+
+    const ready = applyCodexModelCatalog(draft("0.177.3", discovered), astraCatalog);
+    assert.isUndefined(ready.updateRequiredModels);
+    assert.deepStrictEqual(
+      ready.models.map((item) => item.slug),
+      ["gpt-6.3-astra", "gpt-6-luna"],
+    );
   });
 });

@@ -293,6 +293,15 @@ it.layer(layerTest)("CodexDriver", (it) => {
         }
         expect(catalogTokens).toEqual(["Bearer dummy-owned-access"]);
         expect(restored.auth.email).toBe("account@example.test");
+        expect(restored.models.map((model) => model.slug)).toEqual(["gpt-account-only"]);
+        expect(restored.updateRequiredModels).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              slug: "gpt-6.3-astra",
+              minVersion: "0.177.3",
+            }),
+          ]),
+        );
         expect(restored.runtimePaths?.homePath).toBe(sharedHome);
         expect(restored.runtimePaths?.shadowHomePath).toContain(
           NodePath.join("providers", "codex", instanceId, "shadow"),
@@ -353,7 +362,23 @@ it.layer(layerTest)("CodexDriver", (it) => {
               ]).toContain(request.url);
               if (request.url.endsWith("/models")) {
                 catalogTokens.push(request.headers.authorization);
-                return HttpClientResponse.fromWeb(request, Response.json({ models: [] }));
+                return HttpClientResponse.fromWeb(
+                  request,
+                  Response.json({
+                    models: [
+                      {
+                        slug: "gpt-6.3-astra",
+                        display_name: "GPT-6.3 Astra",
+                        visibility: "list",
+                      },
+                      {
+                        slug: "gpt-account-only",
+                        display_name: "Account only",
+                        visibility: "list",
+                      },
+                    ],
+                  }),
+                );
               }
               return HttpClientResponse.fromWeb(
                 request,
