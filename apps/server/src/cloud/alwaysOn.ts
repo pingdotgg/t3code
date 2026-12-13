@@ -2,6 +2,7 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import { routineSpan } from "@t3tools/shared/routineSpan";
 
 import type * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 
@@ -79,10 +80,10 @@ export const saveUptime = Effect.fn("alwaysOn.saveUptime")(
   Effect.ignoreCause({ log: true }),
 );
 
-export const readAlwaysOn = Effect.fn("alwaysOn.readAlwaysOn")(function* (
-  secrets: ServerSecretStore.ServerSecretStore["Service"],
-) {
-  const history = yield* readHistory(secrets).pipe(Effect.orElseSucceed(Option.none));
-  if (Option.isNone(history)) return undefined;
-  return classifyAlwaysOn(history.value, yield* Clock.currentTimeMillis);
-});
+export const readAlwaysOn = Effect.fn("alwaysOn.readAlwaysOn", { attributes: routineSpan })(
+  function* (secrets: ServerSecretStore.ServerSecretStore["Service"]) {
+    const history = yield* readHistory(secrets).pipe(Effect.orElseSucceed(Option.none));
+    if (Option.isNone(history)) return undefined;
+    return classifyAlwaysOn(history.value, yield* Clock.currentTimeMillis);
+  },
+);
