@@ -12,7 +12,7 @@ settings:
     TARGETED_DEVICE_FAMILY: "1,2"
     SUPPORTS_MACCATALYST: NO
     EXCLUDED_ARCHS[sdk=iphonesimulator*]: x86_64
-    CURRENT_PROJECT_VERSION: 140
+    CURRENT_PROJECT_VERSION: 141
     MARKETING_VERSION: 0.1
 targetTemplates:
   NativeApp:
