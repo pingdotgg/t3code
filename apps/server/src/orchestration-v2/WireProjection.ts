@@ -19,7 +19,9 @@ import {
   dedupeSubagentBodies,
   dedupeTurnItemBodies,
 } from "@t3tools/shared/orchestrationV2DedupedBodies";
+import { commandOutputTail } from "@t3tools/shared/commandOutput";
 import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp";
+import { TERMINAL_OUTPUT_TAIL_CHARS } from "@t3tools/shared/terminalOutput";
 import {
   commandIndicatesFailure,
   compactDynamicToolOutput,
@@ -379,6 +381,16 @@ export function boundFileChangeForStorage(item: OrchestrationV2TurnItem): Orches
   return bounded.diffStr === diffStr && bounded.oldStr === oldStr && bounded.newStr === newStr
     ? item
     : bounded;
+}
+
+/** Store only the tail a settled command row is served; output a client never sees (an image
+ * printed as base64, a huge log) would otherwise be kept in full in SQLite. */
+export function boundCommandOutputForStorage(
+  item: Extract<OrchestrationV2TurnItem, { type: "command_execution" }>,
+): Extract<OrchestrationV2TurnItem, { type: "command_execution" }> {
+  if (item.output === undefined || item.output.length <= TERMINAL_OUTPUT_TAIL_CHARS) return item;
+  const { text, truncated } = commandOutputTail(item.output, item.outputTruncated);
+  return { ...item, output: text, ...(truncated ? { outputTruncated: true } : {}) };
 }
 
 function summarizeDynamicValue(value: unknown): unknown {

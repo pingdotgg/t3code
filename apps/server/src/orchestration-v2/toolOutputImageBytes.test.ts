@@ -1,4 +1,5 @@
 import { NodeId, ThreadId, TurnItemId, type OrchestrationV2TurnItem } from "@t3tools/contracts";
+import { commandOutputTail } from "@t3tools/shared/commandOutput";
 import { toolOutputImages } from "@t3tools/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
@@ -65,30 +66,30 @@ describe("stripUnservedToolOutputImageBytes", () => {
 
     expect(webpBase64.startsWith("UklGR")).toBe(true);
     expect(output).not.toContain(webpBase64);
-    expect(output.length).toBeLessThan(64 * 1024);
+    expect(output.length).toBeLessThanOrEqual(64 * 1024);
   });
 
-  it("replaces wrapped PNG base64 in command stdout and keeps the surrounding text", () => {
-    const png = Buffer.concat([
-      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-      Buffer.alloc(PNG_BYTES, 7),
-    ]);
-    const wrapped = png
-      .toString("base64")
-      .match(/.{1,76}/g)!
-      .join("\n");
-    const plain = Buffer.alloc(PNG_BYTES, 7).toString("base64");
+  it("stores the served tail of long command output, keeping the status line after it", () => {
+    const webpBase64 = Buffer.concat([
+      Buffer.from("RIFF\u0000\u0000\u0000\u0000WEBPVP8 ", "latin1"),
+      Buffer.alloc(768 * 1024, 7),
+    ]).toString("base64");
+    const output = `frame=${webpBase64}\nPASS\n`;
     const item: OrchestrationV2TurnItem = {
       ...itemBase,
       type: "command_execution",
-      input: "base64 shot.png",
-      output: `before\n${wrapped}\nafter ${plain}\n`,
+      input: 'echo "frame=$(base64 -w0 /tmp/f.webp)"; echo PASS',
+      output,
     };
 
     const stored = stripUnservedToolOutputImageBytes(item);
+    if (stored.type !== "command_execution") throw new Error("expected a command");
 
-    expect(stored.type === "command_execution" ? stored.output : undefined).toBe(
-      `before\n[image/png base64 omitted: ${png.length} bytes]\nafter ${plain}\n`,
+    expect(stored.output!.length).toBeLessThanOrEqual(64 * 1024);
+    expect(stored.output).toMatch(/\nPASS\n$/);
+    expect(stored.outputTruncated).toBe(true);
+    expect(commandOutputTail(stored.output, stored.outputTruncated)).toEqual(
+      commandOutputTail(output),
     );
   });
 
