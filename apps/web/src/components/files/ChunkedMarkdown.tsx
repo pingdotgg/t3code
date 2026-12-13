@@ -2,7 +2,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import { classifyMarkdownImageSource } from "@t3tools/client-runtime/markdown-images";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import type { Nodes } from "hast";
-import { useRef, type MouseEvent as ReactMouseEvent } from "react";
+import { useLayoutEffect, useRef, type MouseEvent as ReactMouseEvent } from "react";
 
 import {
   githubHeadingSlug,
@@ -219,6 +219,11 @@ const savedPositions = createPositionMemory<{
   readonly viewOffset: number;
 }>();
 
+function rememberPosition(list: LegendListRef, key: string, scrollTop: number) {
+  const { start, positionAtIndex } = list.getState();
+  savedPositions.set(key, { index: start, viewOffset: positionAtIndex(start) - scrollTop });
+}
+
 type ChunkItem =
   | {
       readonly kind: "chunk";
@@ -285,6 +290,16 @@ export function ChunkedMarkdown(props: {
   const saved = savedPositions.get(positionKey);
   // The list applies its initial index once, so wait for the saved chunk to stream in.
   const awaitingSaved = props.loading && saved !== undefined && saved.index >= items.length;
+  // Preserve the final native offset even if the list defers its scroll callback until after a tab closes.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Saves the scroll position of the departing DOM surface.
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    const scroller = list?.getScrollableNode();
+    if (!list || !scroller || awaitingSaved) return;
+    return () => {
+      if (scroller.scrollTop > 0) rememberPosition(list, positionKey, scroller.scrollTop);
+    };
+  }, [awaitingSaved, positionKey]);
   const spinner = (
     <div className="flex justify-center py-4">
       <Spinner size="md" tone="muted" />
@@ -510,12 +525,8 @@ export function ChunkedMarkdown(props: {
                 },
               }))}
         onScroll={(event) => {
-          const list = listRef.current?.getState();
-          if (!list) return;
-          savedPositions.set(positionKey, {
-            index: list.start,
-            viewOffset: list.positionAtIndex(list.start) - event.nativeEvent.contentOffset.y,
-          });
+          const list = listRef.current;
+          if (list) rememberPosition(list, positionKey, event.nativeEvent.contentOffset.y);
         }}
         extraData={extraData}
         keyExtractor={(item) => (item.kind === "footnotes" ? "footnotes" : String(item.index))}
