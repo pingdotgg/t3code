@@ -69,6 +69,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
+import { workflowTranscriptPrefix } from "./workflowTranscriptIdentity.ts";
 
 const atomicBatches = vi.hoisted((): Array<Set<unknown>> => []);
 
@@ -175,6 +176,74 @@ function threadCreatedEvent(input: {
     payload: input.thread,
   };
 }
+
+it.effect("reuses a displaced workflow position and rolls back a legacy duplicate", () =>
+  Effect.gen(function* () {
+    const sink = yield* EventSink.EventSinkV2;
+    const sql = yield* SqlClient.SqlClient;
+    const now = yield* DateTime.now;
+    const threadId = ThreadId.make("thread:subagent:first");
+    const legacy = TurnItemId.make("turn-item:provider:claudeAgent:native-item:tool");
+    const scoped = TurnItemId.make(workflowTranscriptPrefix(threadId) + legacy);
+    const item = (
+      event: string,
+      threadId: ThreadId,
+      id: TurnItemId,
+    ): OrchestrationV2DomainEvent => ({
+      id: EventId.make(event),
+      threadId,
+      type: "turn-item.updated",
+      occurredAt: now,
+      payload: {
+        id,
+        threadId,
+        runId: null,
+        nodeId: null,
+        parentItemId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        ordinal: 100,
+        type: "command_execution",
+        title: event,
+        input: "ls",
+        status: "completed",
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+      },
+    });
+    // An older writer moved the item away but left its reservation before later items.
+    const other = ThreadId.make("thread:subagent:second");
+    yield* sql`
+      INSERT INTO orchestration_v2_turn_item_positions (thread_id, turn_item_id, ordinal)
+      VALUES (${threadId}, ${legacy}, 1)
+    `;
+    yield* sink.write({
+      events: [item("later", threadId, TurnItemId.make("later")), item("moved", other, legacy)],
+    });
+    yield* sink.write({ events: [item("replay", threadId, scoped)] });
+    yield* sink.write({
+      events: [item("owner", other, TurnItemId.make(workflowTranscriptPrefix(other) + legacy))],
+    });
+    const before = yield* sink.latestSequence();
+    yield* sink.write({ events: [item("downgraded", threadId, legacy)] }).pipe(Effect.flip);
+    assert.equal(yield* sink.latestSequence(), before);
+    assert.deepEqual(
+      yield* sql`
+        SELECT item.thread_id, item.turn_item_id, item.ordinal
+        FROM orchestration_v2_turn_item_positions AS position
+        LEFT JOIN orchestration_v2_projection_turn_items AS item USING (thread_id, turn_item_id, ordinal)
+        ORDER BY position.thread_id, position.ordinal
+      `,
+      [
+        { thread_id: threadId, turn_item_id: scoped, ordinal: 1 },
+        { thread_id: threadId, turn_item_id: "later", ordinal: 2 },
+        { thread_id: other, turn_item_id: legacy, ordinal: 1 },
+      ],
+    );
+  }).pipe(Effect.provide(Layer.fresh(layerTest))),
+);
 
 it.effect(
   "commits an ordered provider batch atomically and publishes only after the outer commit",

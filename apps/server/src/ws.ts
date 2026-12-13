@@ -1497,14 +1497,16 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
     const initialThenLive = (
       items: ReadonlyArray<OrchestrationV2ThreadStreamItem>,
       liveAfterSequence: number,
+      markComplete = input.requestCompletionMarker === true,
     ) =>
-      rpcInitialItems(
-        input.requestCompletionMarker === true
-          ? [...items, { kind: "synchronized" as const }]
-          : items,
-      ).pipe(Stream.concat(eventStreamFrom(liveAfterSequence)), withLiveDedupe);
+      rpcInitialItems(markComplete ? [...items, { kind: "synchronized" as const }] : items).pipe(
+        Stream.concat(eventStreamFrom(liveAfterSequence)),
+        withLiveDedupe,
+      );
 
-    const snapshotThenLive = Effect.fn("ws.orchestrationV2.threadSnapshotThenLive")(function* () {
+    const snapshotThenLive = Effect.fn("ws.orchestrationV2.threadSnapshotThenLive")(function* (
+      markComplete = input.requestCompletionMarker === true,
+    ) {
       const useBoundedSnapshot = shouldUseBoundedThreadSnapshot(input);
       const snapshot = yield* (
         useBoundedSnapshot
@@ -1550,7 +1552,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
               projection: dedupeBodies ? dedupeSnapshotBodies(projection) : projection,
             };
           })();
-      return initialThenLive([snapshotItem], snapshotSequence);
+      return initialThenLive([snapshotItem], snapshotSequence, markComplete);
     });
 
     // Subscribe before reading persisted events to retain concurrent publishes; clients dedupe overlap by sequence.
@@ -1606,19 +1608,34 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
       ) {
         return yield* snapshotThenLive();
       }
-      if (stats.hasCreateEvent) {
-        const shell = yield* threadManagement.getThreadShell(input.threadId).pipe(
+      if (stats.snapshotIfPresent !== null) {
+        const shell = threadManagement.getThreadShell(input.threadId).pipe(
           Effect.mapError(
             (cause) =>
               new OrchestrationV2GetThreadProjectionError({
                 threadId: input.threadId,
-                message: `Failed to locate recreated orchestration V2 thread ${input.threadId}`,
+                message: `Failed to locate orchestration V2 thread ${input.threadId}`,
                 cause,
               }),
           ),
         );
         // Retained creation events may describe deleted threads; replace replay only if a snapshot exists.
-        if (shell !== null) return yield* snapshotThenLive();
+        if (stats.snapshotIfPresent === "on-update") {
+          // Even a lone message can have moved before its item was written. Wait for the
+          // first change so an idle child does not resend a snapshot on every reconnect.
+          const refresh = Stream.unwrap(
+            Effect.gen(function* () {
+              const first = yield* Stream.runHead(eventStreamFrom(highWater));
+              if (Option.isNone(first)) return Stream.empty;
+              if ((yield* shell) === null) return eventStreamFrom(highWater).pipe(withLiveDedupe);
+              return yield* snapshotThenLive(false);
+            }),
+          );
+          return input.requestCompletionMarker
+            ? Stream.concat(rpcInitialItems([{ kind: "synchronized" as const }]), refresh)
+            : refresh;
+        }
+        if ((yield* shell) !== null) return yield* snapshotThenLive();
       }
       const replayed = yield* loadReplayThrough(input.afterSequence, highWater);
       // Pruning publishes its boundary before deleting, so a pass during the read shows up here.

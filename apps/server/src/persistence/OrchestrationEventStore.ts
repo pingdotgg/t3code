@@ -92,7 +92,7 @@ export class OrchestrationEventStore extends Context.Service<
       {
         readonly eventCount: number;
         readonly rawPayloadBytes: number;
-        readonly hasCreateEvent: boolean;
+        readonly snapshotIfPresent: "now" | "on-update" | null;
       },
       OrchestrationEventStoreError
     >;
@@ -682,12 +682,34 @@ const makeEventStore = Effect.gen(function* () {
     sql<{
       readonly eventCount: number;
       readonly rawPayloadBytes: number;
-      readonly hasCreateEvent: number;
+      readonly snapshotIfPresent: "now" | "on-update" | null;
     }>`
       SELECT
         COUNT(*) AS "eventCount",
         COALESCE(SUM(payload_bytes), 0) AS "rawPayloadBytes",
-        COALESCE(MAX(event_type = 'thread.created'), 0) AS "hasCreateEvent"
+        CASE WHEN MAX(event_type = 'thread.created') THEN 'now'
+        WHEN EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_metadata
+          WHERE projection_name = 'claude-transcript-ownership'
+            AND last_sequence >= ${input.afterSequence}
+            AND ${input.threadId} GLOB 'thread:subagent:*'
+            AND EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_threads
+              WHERE thread_id = ${input.threadId}
+                AND json_extract(payload_json, '$.forkedFrom.nodeId') GLOB 'node:provider:claudeAgent:native-item:*'
+            )
+        ) THEN CASE
+          WHEN ${input.afterSequence} < ${input.throughSequence} OR EXISTS (
+              SELECT 1 FROM orchestration_v2_turn_item_positions p
+              WHERE p.thread_id = ${input.threadId}
+                AND p.turn_item_id GLOB 'turn-item:provider:claudeAgent:native-item:*'
+                AND NOT EXISTS (
+                  SELECT 1 FROM orchestration_v2_projection_turn_items i
+                  WHERE i.turn_item_id = p.turn_item_id AND i.thread_id = p.thread_id
+                )
+            ) THEN 'now'
+          ELSE 'on-update'
+        END END AS "snapshotIfPresent"
       FROM (
         SELECT octet_length(${restoredPayloadJson}) AS payload_bytes, event_type
         FROM orchestration_events INDEXED BY idx_orchestration_events_agent_stream_sequence
@@ -705,7 +727,7 @@ const makeEventStore = Effect.gen(function* () {
       Effect.map((rows) => ({
         eventCount: rows[0]?.eventCount ?? 0,
         rawPayloadBytes: rows[0]?.rawPayloadBytes ?? 0,
-        hasCreateEvent: (rows[0]?.hasCreateEvent ?? 0) !== 0,
+        snapshotIfPresent: rows[0]?.snapshotIfPresent ?? null,
       })),
     );
 

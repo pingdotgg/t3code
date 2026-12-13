@@ -26,6 +26,7 @@ import * as Stream from "effect/Stream";
 
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import { legacyWorkflowTranscriptId } from "./workflowTranscriptIdentity.ts";
 
 /** Output bypasses orchestration events; expanded rows receive tails, coalesced appends, then persisted output. */
 
@@ -73,7 +74,10 @@ export class CommandOutputHub extends Context.Service<CommandOutputHub, CommandO
 const isCommandOutputError = Schema.is(OrchestrationV2CommandOutputError);
 
 function commandKey(target: CommandOutputTarget): string {
-  return `${target.threadId}\u0000${target.itemId}`;
+  // Live output bypasses the event sink, which keeps an existing command's legacy ID.
+  // The thread already scopes this key, so both forms can share one tail.
+  const itemId = legacyWorkflowTranscriptId(target.threadId, target.itemId) ?? target.itemId;
+  return `${target.threadId}\u0000${itemId}`;
 }
 
 function persistedCommandOutput(output: string | undefined): {

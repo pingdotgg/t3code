@@ -119,6 +119,7 @@ describe("V2 preview upgrade", () => {
         [138, "ActiveShellIndexDelegatedFrom"],
         [139, "TurnItemFoldPlanningIndexes"],
         [140, "LaunchReceipts"],
+        [141, "ClaudeWorkflowTranscriptOwnership"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);

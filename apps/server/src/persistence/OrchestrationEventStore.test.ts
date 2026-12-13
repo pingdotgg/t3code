@@ -326,12 +326,12 @@ layer("OrchestrationEventStore", (it) => {
       assert.deepEqual(yield* store.getAgentReplayStats(range), {
         eventCount: 2,
         rawPayloadBytes: Buffer.byteLength(unicodePayload) + Buffer.byteLength(oversizedPayload),
-        hasCreateEvent: true,
+        snapshotIfPresent: "now",
       });
       assert.deepEqual(yield* store.getAgentReplayStats({ ...range, afterSequence: first }), {
         eventCount: 1,
         rawPayloadBytes: Buffer.byteLength(oversizedPayload),
-        hasCreateEvent: false,
+        snapshotIfPresent: null,
       });
       assert.equal(
         (yield* store.getAgentReplayStats({ ...range, throughSequence: later, maxEvents: 1 }))
@@ -341,7 +341,7 @@ layer("OrchestrationEventStore", (it) => {
       assert.deepEqual(yield* store.getAgentReplayStats({ ...range, afterSequence: later }), {
         eventCount: 0,
         rawPayloadBytes: 0,
-        hasCreateEvent: false,
+        snapshotIfPresent: null,
       });
       assert.deepEqual(
         yield* store.getReplayStats({ afterSequence: baseline, throughSequence: head }),

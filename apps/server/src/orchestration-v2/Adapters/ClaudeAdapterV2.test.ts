@@ -9310,19 +9310,13 @@ describe("ClaudeAdapterV2 subagents, workflows & native goals", () => {
     name: "Workflow",
     input: { script: "alpha.js" },
   });
-  const workflowTaskStarted = F.taskStarted({
-    taskId: WORKFLOW_TASK_ID,
-    toolUseId: WORKFLOW_TOOL_USE_ID,
-    description: "Run the alpha workflow",
-    taskType: "local_workflow",
-    workflowName: "probe-wf",
-  });
   const workflowLaunchAck = (transcriptDir: string) =>
     F.toolResult(
       { toolUseId: WORKFLOW_TOOL_USE_ID, content: "Workflow launched." },
       { toolUseResult: { taskType: "local_workflow", runId: "wf_probe", transcriptDir } },
     );
   const workflowSnapshot = (input: {
+    readonly taskId?: string;
     readonly state: "queued" | "start" | "done" | "error";
     readonly secondState?: "queued" | "start" | "done" | "error";
     readonly startedAt?: number;
@@ -9335,7 +9329,7 @@ describe("ClaudeAdapterV2 subagents, workflows & native goals", () => {
     readonly omitResult?: boolean;
   }) =>
     F.taskProgress({
-      taskId: WORKFLOW_TASK_ID,
+      taskId: input.taskId ?? WORKFLOW_TASK_ID,
       toolUseId: WORKFLOW_TOOL_USE_ID,
       description: "Alpha: alpha:one",
       workflowProgress: [
@@ -9412,11 +9406,20 @@ describe("ClaudeAdapterV2 subagents, workflows & native goals", () => {
   const launchWorkflow = Effect.fnUntraced(function* (
     h: Effect.Success<ReturnType<typeof makeWorkflowHarness>>,
     state: "queued" | "start" = "start",
+    taskId = WORKFLOW_TASK_ID,
   ) {
     yield* h.claude.emitAndWait(workflowToolUse);
-    yield* h.claude.emitAndWait(workflowTaskStarted);
+    yield* h.claude.emitAndWait(
+      F.taskStarted({
+        taskId,
+        toolUseId: WORKFLOW_TOOL_USE_ID,
+        description: "Run the alpha workflow",
+        taskType: "local_workflow",
+        workflowName: "probe-wf",
+      }),
+    );
     yield* h.claude.emitAndWait(workflowLaunchAck(h.transcriptDir));
-    yield* h.claude.emitAndWait(workflowSnapshot({ state }));
+    yield* h.claude.emitAndWait(workflowSnapshot({ state, taskId }));
     yield* h.harness.awaitMatchingEvent(() => wfMemberEvents(h, 2).length === 1);
   });
 
@@ -9894,7 +9897,7 @@ describe("ClaudeAdapterV2 subagents, workflows & native goals", () => {
   );
 
   it.effect(
-    "reads a settled workflow transcript past the 512KB cap and re-reads across restart without new item ids",
+    "reads past the workflow transcript cap and keeps IDs stable per member and coordinator",
     () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
@@ -9932,8 +9935,7 @@ describe("ClaudeAdapterV2 subagents, workflows & native goals", () => {
           }),
         );
 
-        // Re-reading across restart produces identical deterministic item ids
-        const runOnce = Effect.fnUntraced(function* (attemptId: string) {
+        const runOnce = Effect.fnUntraced(function* (attemptId: string, taskId = WORKFLOW_TASK_ID) {
           return yield* Effect.scoped(
             Effect.gen(function* () {
               const h = yield* makeWorkflowHarness();
@@ -9944,24 +9946,51 @@ describe("ClaudeAdapterV2 subagents, workflows & native goals", () => {
               yield* h.startTurn("Run the alpha workflow.", {
                 attemptId: RunAttemptId.make(attemptId),
               });
-              yield* launchWorkflow(h);
-              const threadId = wfMemberEvents(h, 1)[0]?.subagent.childThreadId;
+              yield* launchWorkflow(h, "start", taskId);
+              const member = wfMemberEvents(h, 1)[0]!.subagent;
+              const threadId = member.childThreadId;
+              assert.ok(threadId);
+              yield* h.claude.emitAndWait(
+                F.assistantText("Coordinator reply", {
+                  parentToolUseId: WORKFLOW_TOOL_USE_ID,
+                  uuid: "line-reply",
+                }),
+              );
               yield* h.finishTurn();
-              assert.deepEqual(latestWfMemberItems(h, threadId).map(describeWfItem), [
+              const items = latestWfMemberItems(h, threadId);
+              assert.deepEqual(items.map(describeWfItem), [
                 "user_message",
                 "reasoning: List the files first.",
                 "command completed: README.md",
                 "assistant_message",
               ]);
-              return new Set(wfMemberItems(h, threadId).map((i) => i.id));
+              assert.deepEqual(
+                items.slice(1).map((item) => item.nativeItemRef?.nativeId),
+                ["line-thinking:thinking:0", "toolu_a1_ls", "line-reply"],
+              );
+              const coordinator = wfThreadMessages(h, member.threadId).at(-1)!.message;
+              assert.equal(coordinator.text, "Coordinator reply");
+              const ids = new Set<string>([
+                ...items.map((item) => item.id),
+                ...wfThreadMessages(h, threadId).map((e) => e.message.id),
+                ...h.harness
+                  .eventsOf("node.updated")
+                  .filter((e) => e.node.threadId === threadId)
+                  .map((e) => e.node.id),
+                coordinator.id,
+              ]);
+              assert.equal(ids.size, 9);
+              return { threadId, ids };
             }),
           );
         });
         const before = yield* runOnce("attempt-wf-before-restart");
         const after = yield* runOnce("attempt-wf-after-restart");
-        assert.isAtLeast(before.size, 4);
+        assert.deepEqual(after, before);
+        const replay = yield* runOnce("attempt-wf-replay", "another-coordinator");
+        assert.notEqual(replay.threadId, before.threadId);
         assert.deepEqual(
-          [...after].filter((id) => !before.has(id)),
+          [...replay.ids].filter((id) => before.ids.has(id)),
           [],
         );
       }).pipe(Effect.provide(layerAdapterTest)),
