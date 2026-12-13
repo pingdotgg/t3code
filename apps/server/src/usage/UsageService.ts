@@ -163,7 +163,6 @@ const encodePersistedSummaryCache = Schema.encodeEffect(
 );
 
 const ScanCacheJson = Schema.fromJsonString(Schema.Unknown);
-const decodeScanCacheFile = Schema.decodeUnknownEffect(ScanCacheJson);
 const encodeUsageRecordKey = Schema.encodeSync(ScanCacheJson);
 const CachedSource = Schema.Struct({ dir: Schema.String, volumeId: Schema.String });
 
@@ -467,6 +466,9 @@ export const make = Effect.gen(function* () {
   });
   const scanCacheShards = yield* makeUsageCacheShards<CachedFile>({
     directory: path.join(config.stateDir, SCAN_CACHE_DIRECTORY_NAME),
+    legacyPaths: LEGACY_SCAN_CACHE_FILE_NAMES.map((fileName) =>
+      path.join(config.stateDir, fileName),
+    ),
     ordered: true,
     encode: (entries, shared) => encodeScanCache(entries, shared as Record<string, unknown>),
   });
@@ -857,67 +859,57 @@ export const make = Effect.gen(function* () {
   });
 
   let scanCacheLoaded = false;
+  const decodeSavedScanCache = (document: unknown) => {
+    const decoded = decodeScanCache(document, transcriptFormats);
+    const files = (document as { readonly files?: unknown } | null)?.files;
+    return {
+      decoded,
+      complete:
+        typeof files === "object" && files !== null && Object.keys(files).length === decoded.size,
+      shared: Option.getOrUndefined(decodeCachedSources(document)),
+    };
+  };
+  // Usage two transcripts share counts in the first one, so files keep the order they were saved in.
+  let savedOrder: ReadonlyArray<string> = [];
+  const inSavedOrder = (entries: ReadonlyArray<readonly [string, CachedFile]>) => {
+    const position = new Map(savedOrder.map((filePath, index) => [filePath, index]));
+    return [
+      ...entries
+        .filter(([filePath]) => position.has(filePath))
+        .toSorted(([a], [b]) => position.get(a)! - position.get(b)!),
+      ...entries.filter(([filePath]) => !position.has(filePath)),
+    ];
+  };
   // Share first loads so concurrent readers cannot scan against a still-empty cache.
   const ensureScanCacheLoaded = yield* Effect.cached(
     Effect.gen(function* () {
-      const readDocument = (filePath: string) =>
-        fileSystem.readFileString(filePath).pipe(
-          Effect.flatMap((raw) => decodeScanCacheFile(raw)),
-          Effect.catchCause(() => Effect.succeed(null)),
-        );
-      const { documents, order } = yield* scanCacheShards.read;
-      // Older files are removed after the first whole save, so one found next to a missing file
-      // still holds what that save did not reach.
-      let legacy: unknown = null;
-      for (const fileName of documents.includes(null) ? LEGACY_SCAN_CACHE_FILE_NAMES : []) {
-        legacy = yield* readDocument(path.join(config.stateDir, fileName));
-        if (legacy !== null) break;
-      }
+      const { documents, order, legacy, unread } = yield* scanCacheShards.read;
       const current = legacy === null && documents.some((document) => document !== null);
-      cacheDirty = legacy !== null;
-      const [old, ...saved] = [legacy, ...documents].map((document) => {
-        const decoded = decodeScanCache(document, transcriptFormats);
-        const files = (document as { readonly files?: unknown } | null)?.files;
-        return {
-          decoded,
-          complete:
-            typeof files === "object" &&
-            files !== null &&
-            Object.keys(files).length === decoded.size,
-          sources: decodeCachedSources(document),
-        };
-      });
-      // Usage two transcripts share counts in the first one, so files keep the order they were saved in.
-      const position = new Map(order.map((filePath, index) => [filePath, index]));
-      const loaded = [old!, ...saved];
-      const entries = [...new Map(loaded.flatMap(({ decoded }) => [...decoded]))];
-      const placed = entries
-        .filter(([filePath]) => position.has(filePath))
-        .toSorted(([a], [b]) => position.get(a)! - position.get(b)!);
-      for (const [filePath, entry] of placed) setFileCache(filePath, entry);
-      for (const [filePath, entry] of entries) {
-        if (!position.has(filePath)) setFileCache(filePath, entry);
-      }
+      // Unread files make the next save read them first, before a summary can be saved over them.
+      cacheDirty = legacy !== null || unread;
+      const old = decodeSavedScanCache(legacy);
+      const saved = documents.map(decodeSavedScanCache);
+      savedOrder = order;
+      const entries = new Map([old, ...saved].flatMap(({ decoded }) => [...decoded]));
+      for (const [filePath, entry] of inSavedOrder([...entries])) setFileCache(filePath, entry);
       if (current && !cacheDirty) persistedFileCacheVersion = fileCacheVersion;
       scanCacheLoaded = true;
-      const sources = saved.map((file) => Option.getOrUndefined(file.sources));
-      const sharedJson = sources.map((shared) =>
+      const sharedJson = saved.map(({ shared }) =>
         shared === undefined ? undefined : encodeUsageRecordKey(shared),
       );
-      const savedSources = sources.find(Boolean) ?? Option.getOrUndefined(old!.sources);
+      const [first] = saved;
+      const savedSources = saved.find(({ shared }) => shared !== undefined)?.shared ?? old.shared;
       for (const [key, source] of Object.entries(savedSources?.sources ?? {}))
         sourceCache.set(key, source);
       // Coverage describes the saved files, so it needs every one, in this version's format,
       // and from one save: another server may have replaced some of the files with its own.
-      const [first] = sources;
       if (
         current &&
         fileCache.size > 0 &&
-        first !== undefined &&
         saved.every((file) => file.complete) &&
         sharedJson.every((json) => json === sharedJson[0])
       ) {
-        for (const [key, since] of Object.entries(first.coveredSince ?? {}))
+        for (const [key, since] of Object.entries(first?.shared?.coveredSince ?? {}))
           coveredSince.set(key, since);
       }
       const shared = scanCacheShared();
@@ -929,6 +921,32 @@ export const make = Effect.gen(function* () {
       }
     }),
   );
+  // What a failed read left out of the cache comes back before the save that would replace it.
+  // A scan since then is newer than the saved copy of the same transcript.
+  const restoreUnreadScanCache = Effect.gen(function* () {
+    const recovered = yield* scanCacheShards.recover;
+    if (recovered === undefined) return;
+    const old = decodeSavedScanCache(recovered.legacy);
+    const saved = recovered.documents.map(
+      ([shard, document]) => [shard, decodeSavedScanCache(document)] as const,
+    );
+    for (const { decoded } of [old, ...saved.map(([, file]) => file)]) {
+      for (const [filePath, entry] of decoded) {
+        if (!fileCache.has(filePath)) setFileCache(filePath, entry);
+      }
+    }
+    for (const [shard, file] of saved) {
+      if (file.complete && file.shared !== undefined) {
+        scanCacheShards.adopt(shard, file.decoded, file.shared);
+      }
+    }
+    savedOrder = recovered.order ?? savedOrder;
+    const ordered = inSavedOrder([...fileCache]);
+    fileCache.clear();
+    for (const [filePath, entry] of ordered) fileCache.set(filePath, entry);
+    fileCacheVersion += 1;
+    scanCacheChangedSinceBoot = true;
+  });
 
   interface PersistedSummaryEntry {
     readonly summary: UsageSummary;
@@ -1122,6 +1140,7 @@ export const make = Effect.gen(function* () {
   const persistCaches = Effect.gen(function* () {
     if (cacheDirty) {
       cacheDirty = false;
+      yield* restoreUnreadScanCache;
       const snapshotFileCacheVersion = fileCacheVersion;
       // Snapshot now: the files are encoded later, as each one is written.
       yield* scanCacheShards.write([...fileCache], scanCacheShared()).pipe(

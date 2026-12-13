@@ -16,7 +16,6 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
-import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import { makeUsageCacheShards } from "../../usage/usageCacheShards.ts";
@@ -34,9 +33,6 @@ import {
 } from "./antigravityUsageReader.ts";
 
 const PERSIST_DEBOUNCE_MS = 2_000;
-const decodeCacheFile = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(Schema.Unknown as unknown as Schema.Codec<unknown>),
-);
 
 export class AntigravityUsage extends Context.Service<
   AntigravityUsage,
@@ -62,42 +58,51 @@ const make = Effect.gen(function* () {
   const legacyCachePath = path.join(host.paths.stateDir, LEGACY_ANTIGRAVITY_CACHE_FILE_NAME);
   const shards = yield* makeUsageCacheShards<CachedDatabase>({
     directory: path.join(host.paths.stateDir, ANTIGRAVITY_CACHE_DIRECTORY_NAME),
+    legacyPaths: [legacyCachePath],
     ordered: false,
     encode: (entries) => encodeAntigravityUsageCache(entries),
   });
   const scanLock = yield* Semaphore.make(1);
   const persistLock = yield* Semaphore.make(1);
 
+  // A database read since the cache was loaded is newer than its saved copy.
+  const restore = (
+    legacy: unknown,
+    documents: ReadonlyArray<readonly [shard: number, document: unknown]>,
+  ) => {
+    const old = decodeAntigravityUsageCache(legacy);
+    if (old.size > 0) cache.dirty = true;
+    const saved = documents.map(
+      ([shard, document]) => [shard, document, decodeAntigravityUsageCache(document)] as const,
+    );
+    for (const decoded of [...saved.map(([, , decoded]) => decoded), old]) {
+      for (const [canonical, entry] of decoded) {
+        if (!cache.databases.has(canonical)) cache.databases.set(canonical, entry);
+      }
+    }
+    for (const [shard, document, decoded] of saved) {
+      const databases = (document as { readonly databases?: object } | null)?.databases;
+      if (databases != null && Object.keys(databases).length === decoded.size) {
+        shards.adopt(shard, decoded, null);
+      }
+    }
+  };
+
   let legacyCacheSuperseded = false;
   const ensureLoaded = yield* Effect.cached(
     Effect.gen(function* () {
-      const { documents } = yield* shards.read;
-      // The v1 file is removed after the first whole save, so one found next to a missing file
-      // still holds what that save did not reach.
-      if (documents.includes(null)) {
-        const legacy = yield* fileSystem.readFileString(legacyCachePath).pipe(
-          Effect.flatMap((raw) => decodeCacheFile(raw)),
-          Effect.catchCause(() => Effect.succeed(null)),
-        );
-        for (const [canonical, entry] of decodeAntigravityUsageCache(legacy)) {
-          cache.databases.set(canonical, entry);
-          cache.dirty = true;
-        }
-      }
-      for (const [shard, document] of documents.entries()) {
-        const decoded = decodeAntigravityUsageCache(document);
-        for (const [canonical, entry] of decoded) cache.databases.set(canonical, entry);
-        const saved = (document as { readonly databases?: object } | null)?.databases;
-        if (saved != null && Object.keys(saved).length === decoded.size) {
-          shards.adopt(shard, decoded, null);
-        }
-      }
+      const { documents, legacy, unread } = yield* shards.read;
+      restore(legacy, [...documents.entries()]);
+      // Unread files make the next save read them first.
+      if (unread) cache.dirty = true;
     }),
   );
 
   const persistNow = Effect.gen(function* () {
     if (!cache.dirty) return;
     cache.dirty = false;
+    const recovered = yield* shards.recover;
+    if (recovered !== undefined) restore(recovered.legacy, recovered.documents);
     yield* shards.write([...cache.databases], null).pipe(
       Effect.andThen(
         Effect.suspend(() => {

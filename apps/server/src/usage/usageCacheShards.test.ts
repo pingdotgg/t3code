@@ -19,14 +19,17 @@ const encodeDocument = Schema.encodeSync(Document);
 const decodeDocument = Schema.decodeUnknownSync(Schema.toType(Document));
 
 /** A server's view of the cache: what it loaded from the directory, and the store it saves with. */
-const openCache = Effect.fn("openCache")(function* (directory: string) {
+const openCache = Effect.fn("openCache")(function* (directory: string, legacyPath?: string) {
   const store = yield* makeUsageCacheShards<Entry>({
     directory,
+    legacyPaths: legacyPath === undefined ? [] : [legacyPath],
     ordered: true,
     encode: (entries) => encodeDocument({ entries: Object.fromEntries(entries) }),
   });
-  const { documents, order } = yield* store.read;
-  const loaded = new Map<string, Entry>();
+  const { documents, order, legacy } = yield* store.read;
+  const loaded = new Map<string, Entry>(
+    legacy === null ? [] : Object.entries(decodeDocument(legacy).entries),
+  );
   for (const [shard, document] of documents.entries()) {
     if (document === null) continue;
     const entries = Object.entries(decodeDocument(document).entries);
@@ -114,6 +117,46 @@ it.layer(NodeServices.layer)("usageCacheShards", (it) => {
         assert.deepStrictEqual(restarted.entries.get(key), entry);
       }
       assert.deepStrictEqual(restarted.entries.get("/live/right.jsonl"), { value: "right 4" });
+    }),
+  );
+
+  it.effect("loads another server's finished upgrade when the older file goes away mid-load", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fileSystem.makeTempDirectoryScoped();
+      const directory = path.join(root, "cache");
+      const legacyPath = path.join(root, "cache.json");
+      yield* fileSystem.writeFileString(
+        legacyPath,
+        encodeDocument({ entries: Object.fromEntries(history(500)) }),
+      );
+      const upgrading = yield* openCache(directory, legacyPath);
+      // The other server saves and removes the older file after this one found no files.
+      let upgraded = false;
+      const late = yield* openCache(directory, legacyPath).pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fileSystem,
+          readFileString: (filePath, encoding) =>
+            filePath !== legacyPath || upgraded
+              ? fileSystem.readFileString(filePath, encoding)
+              : Effect.gen(function* () {
+                  upgraded = true;
+                  yield* upgrading.save.pipe(Effect.orDie);
+                  yield* fileSystem.remove(legacyPath).pipe(Effect.orDie);
+                  return yield* fileSystem.readFileString(filePath, encoding);
+                }),
+        }),
+      );
+      assert.isTrue(upgraded);
+      late.entries.set("/live/late.jsonl", { value: "late" });
+      yield* late.save;
+
+      const restarted = yield* openCache(directory, legacyPath);
+      assert.deepStrictEqual(
+        [...restarted.entries],
+        [...history(500), ["/live/late.jsonl", { value: "late" }]],
+      );
     }),
   );
 
