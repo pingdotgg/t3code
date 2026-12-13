@@ -51,10 +51,19 @@ export function startBackgroundThreadAnnouncements(
     const liveEnvironmentIds = registry.get(liveShellEnvironmentIdsAtom);
     const now = new Date().toISOString();
     const snapshots: BackgroundThreadSnapshot[] = [];
+    // Title failures collect before the listed-thread filter: side chats get
+    // initial title generation too, even though their runs announce via the parent.
+    const titleFailureThreads: Array<Pick<BackgroundThreadSnapshot, "key" | "title" | "initialTitleFailure">> = [];
     for (const thread of threads) {
-      // Subagents and side chats have no row of their own; their requests surface on the parent.
-      if (thread.archivedAt !== null || !isListedThreadLineage(thread.lineage)) continue;
+      if (thread.archivedAt !== null) continue;
       if (!liveEnvironmentIds.has(thread.environmentId)) continue;
+      titleFailureThreads.push({
+        key: scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+        title: thread.title,
+        initialTitleFailure: resolveInitialTitleFailure(thread),
+      });
+      // Subagents and side chats have no row of their own; their requests surface on the parent.
+      if (!isListedThreadLineage(thread.lineage)) continue;
       snapshots.push({
         key: scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
         title: thread.title,
@@ -63,13 +72,12 @@ export function startBackgroundThreadAnnouncements(
         runStatus: resolveBackgroundThreadRunStatus(thread),
         activeRunId: thread.runtime?.activeRunId ?? null,
         snoozed: effectiveSnoozed(thread, { now }),
-        initialTitleFailure: resolveInitialTitleFailure(thread),
       });
     }
     const next = nextBackgroundThreadAnnouncement(memory, snapshots, openThreadKey);
     memory = next.memory;
     if (next.announcement !== null) backgroundThreadLiveRegion.announce(next.announcement);
-    const titleFailures = nextInitialTitleFailures(initialTitleFailureMemory, snapshots);
+    const titleFailures = nextInitialTitleFailures(initialTitleFailureMemory, titleFailureThreads);
     initialTitleFailureMemory = titleFailures.memory;
     for (const failure of titleFailures.failures) {
       toastManager.add(

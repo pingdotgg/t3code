@@ -953,7 +953,8 @@ describe("ThreadTitleRegenerationService", () => {
           Effect.fail(
             new TextGenerationError({
               operation: "generateThreadTitle",
-              detail: "Codex CLI command failed: model unavailable\n",
+              detail:
+                "Codex CLI command failed: OpenAI Codex\nuser\nConversation text\nmodel unavailable\n",
             }),
           ),
       });
