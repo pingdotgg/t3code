@@ -1890,20 +1890,18 @@ const make = Effect.gen(function* () {
             return yield* releasePreparation(input.commandId);
           }
           const boundWorktreePath = current?.thread.worktreePath ?? null;
-          // A retry prepares the workspace the accepted launch asked for, not the
-          // retry's own strategy, whose defaults may resolve differently.
           const acceptedRun = current?.runs.find((run) => run.id === runId);
-          const strategy = claimed.replayed
-            ? (acceptedRun?.workspacePreparation ?? workspaceStrategy)
-            : workspaceStrategy;
+          // A draft claim can replay while the prompt is new. Only fall back to a
+          // bound checkout for a replayed run without a recorded workspace.
           const preparationStrategy: ThreadLaunchWorkspaceStrategy =
-            claimed.replayed && strategy.type === "root" && boundWorktreePath !== null
+            acceptedRun?.workspacePreparation ??
+            (accepted.replayed && workspaceStrategy.type === "root" && boundWorktreePath !== null
               ? {
                   type: "existing_worktree",
                   worktreePath: boundWorktreePath,
-                  branch: strategy.branch,
+                  branch: workspaceStrategy.branch,
                 }
-              : strategy;
+              : workspaceStrategy);
           // The thread's link decides, as it does when preparation is retried: a request
           // that reuses a thread names none.
           const { linkOrigin: _requestLinkOrigin, ...preparation } = input;
