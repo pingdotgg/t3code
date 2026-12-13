@@ -18,7 +18,7 @@ import { formatDuration, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 import { Link } from "@tanstack/react-router";
 import { groupBy } from "effect/Array";
 import { msg, part, plural, useGT, useMessages } from "gt-react";
-import { TrendingUpIcon } from "lucide-react";
+import { ChevronDownIcon, TrendingUpIcon } from "lucide-react";
 import { useId, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
@@ -31,12 +31,14 @@ import { cn } from "../../lib/utils";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { providerClients } from "../settings/providerDriverMeta";
 import { Button } from "../ui/button";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { UsageAccessDialog } from "../usage/UsageAccessDialog";
 import { readUsagePagePreferences, saveUsagePagePreferences } from "../usage/usagePagePreferences";
 import { formatContextWindowCompactionMessage } from "./compaction.logic";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
-import { THREAD_DETAILS_PANEL_LOCKED_ROW_CLASS } from "./threadDetailsPanelStyles";
+import { ThreadDetailsControl } from "./ThreadDetailsControl";
+import { THREAD_DETAILS_PANEL_CHEVRON_CLASS } from "./threadDetailsPanelStyles";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import {
   nextPoolReset,
@@ -143,9 +145,14 @@ export function ThreadDetailsUsage({
             (driver === provider?.driver && !pool && provider?.displayName?.trim()) ||
             (driver ? (providerClients.get(driver)?.label ?? driver) : gt`Usage limits`);
           const count = pool?.columns.length ?? 1;
+          const limits = group.map(({ key, window }) => ({
+            key,
+            reading: limitReading(window, now, showUsed),
+          }));
+          const summary = limits.length > 3 ? limits.slice(0, 2) : limits;
           return (
-            <div key={key} className="col-span-3 min-w-0">
-              <div className={cn("flex items-center", THREAD_DETAILS_PANEL_LOCKED_ROW_CLASS)}>
+            <Collapsible key={key} defaultOpen className="col-span-3 min-w-0">
+              <CollapsibleTrigger render={<ThreadDetailsControl />} className="group/limits">
                 {driver ? (
                   <ProviderInstanceIcon
                     driverKind={driver}
@@ -160,7 +167,7 @@ export function ThreadDetailsUsage({
                       {accountLabel}
                     </span>
                   ) : count > 1 ? (
-                    <span className="truncate text-xs font-normal text-muted-foreground">
+                    <span className="hidden truncate text-xs font-normal text-muted-foreground group-aria-expanded/limits:inline">
                       {m(
                         msg`${plural(
                           { count },
@@ -173,25 +180,52 @@ export function ThreadDetailsUsage({
                     </span>
                   ) : null}
                 </span>
-                <span className="ms-auto shrink-0 text-xs font-normal text-muted-foreground">
-                  {showUsed
-                    ? gt({ context: "consumed usage" })`Used`
-                    : gt({ context: "remaining usage" })`Left`}
-                </span>
-              </div>
-              <div className="mx-1 mt-0.5 flex flex-wrap gap-x-3 gap-y-1 overflow-clip">
-                {group.map(({ key, window }) => (
-                  <LimitRow
-                    key={key}
-                    anchor={limitsRef}
-                    window={window}
-                    now={now}
-                    accountLabel={accountLabel}
-                    showUsed={showUsed}
+                <span className="ms-auto flex shrink-0 items-center gap-2">
+                  <span className="flex items-center divide-x divide-foreground/20 text-xs tabular-nums group-aria-expanded/limits:hidden">
+                    {summary.map(({ key, reading: { window, displayed, tone } }) => (
+                      <span
+                        key={key}
+                        className={cn("px-1.5 first:ps-0 last:pe-0", limitValueColor(tone))}
+                      >
+                        <span className="sr-only">{window.label} </span>
+                        {displayed}%
+                      </span>
+                    ))}
+                    {summary.length < limits.length ? (
+                      <span className="ps-1.5 text-muted-foreground">
+                        +{limits.length - summary.length}
+                      </span>
+                    ) : null}
+                  </span>
+                  <span className="sr-only group-aria-expanded/limits:hidden">
+                    {showUsed
+                      ? gt({ context: "consumed usage" })`Used`
+                      : gt({ context: "remaining usage" })`Left`}
+                  </span>
+                  <ChevronDownIcon
+                    aria-hidden
+                    className={cn(
+                      THREAD_DETAILS_PANEL_CHEVRON_CLASS,
+                      "-rotate-90 transition-transform group-aria-expanded/limits:rotate-0 motion-reduce:transition-none rtl:group-aria-[expanded=false]/limits:rotate-90",
+                    )}
                   />
-                ))}
-              </div>
-            </div>
+                </span>
+              </CollapsibleTrigger>
+              <CollapsiblePanel>
+                <div className="mx-1 flex flex-wrap gap-x-3 gap-y-1 overflow-clip pt-0.5">
+                  {limits.map(({ key, reading }) => (
+                    <LimitRow
+                      key={key}
+                      anchor={limitsRef}
+                      reading={reading}
+                      now={now}
+                      accountLabel={accountLabel}
+                      showUsed={showUsed}
+                    />
+                  ))}
+                </div>
+              </CollapsiblePanel>
+            </Collapsible>
           );
         })}
       </div>
@@ -321,30 +355,14 @@ export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowS
   );
 }
 
-function LimitRow({
-  anchor,
-  window,
-  now,
-  accountLabel,
-  showUsed,
-}: {
-  readonly anchor: RefObject<HTMLDivElement | null>;
-  readonly window: ServerProviderUsageWindow | LimitPoolWindow;
-  readonly now: number;
-  readonly accountLabel: string | undefined;
-  readonly showUsed: boolean;
-}) {
-  const gt = useGT();
-  const m = useMessages();
-  const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
+function limitReading(
+  window: ServerProviderUsageWindow | LimitPoolWindow,
+  now: number,
+  showUsed: boolean,
+) {
   const pool = "members" in window ? window : null;
   const left = pool ? pool.remainingPercent : remainingPercent(window);
   const displayed = usageLimitDisplayPercent(left, showUsed);
-  const accounts = pool?.members.length ?? 1;
-  const from = pool && poolSources(pool);
-  const sourceLabels = from
-    ? [...from.hubs, ...(from.signedIn ? [gt`Signed-in accounts`] : [])]
-    : [];
   const pace = pool ? pool.pace : paceOf(window, now);
   const timeLeft = pool ? pool.paceRemainingPercent : paceRemainingPercent(window, now);
   const next = pool && nextPoolReset(pool, now);
@@ -353,6 +371,39 @@ function LimitRow({
   const ahead =
     pace === "ahead" && left > 0 && untilReset !== null && left < untilReset && untilReset < 100;
   const tone = limitTone(left, ahead);
+  return { window, pool, left, displayed, pace, timeLeft, next, ahead, tone };
+}
+
+function limitValueColor(tone: UsageTone) {
+  return tone === "error"
+    ? "text-error-foreground"
+    : tone === "warning"
+      ? "text-warning-foreground"
+      : "text-foreground";
+}
+
+function LimitRow({
+  anchor,
+  reading,
+  now,
+  accountLabel,
+  showUsed,
+}: {
+  readonly anchor: RefObject<HTMLDivElement | null>;
+  readonly reading: ReturnType<typeof limitReading>;
+  readonly now: number;
+  readonly accountLabel: string | undefined;
+  readonly showUsed: boolean;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
+  const { window, pool, left, displayed, pace, timeLeft, next, ahead, tone } = reading;
+  const accounts = pool?.members.length ?? 1;
+  const from = pool && poolSources(pool);
+  const sourceLabels = from
+    ? [...from.hubs, ...(from.signedIn ? [gt`Signed-in accounts`] : [])]
+    : [];
   const tick = timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed);
   const resetsAt = "members" in window ? next?.member.window.resetsAt : window.resetsAt;
   const resetAt = resetsAt ? Date.parse(resetsAt) : Number.NaN;
@@ -429,11 +480,7 @@ function LimitRow({
         <span
           className={cn(
             "inline-flex shrink-0 items-center gap-0.5 font-medium tabular-nums",
-            tone === "error"
-              ? "text-error-foreground"
-              : tone === "warning"
-                ? "text-warning-foreground"
-                : "text-foreground",
+            limitValueColor(tone),
           )}
         >
           {ahead ? <TrendingUpIcon className="size-3" aria-hidden /> : null}
