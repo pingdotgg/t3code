@@ -249,19 +249,25 @@ import type { OrchestrationV2ProviderSession } from "@t3tools/contracts";
 import { voiceInputBlocksSubmission } from "@t3tools/client-runtime/voice-input";
 import { McpServerIconsProvider } from "./McpServerIconsContext";
 
+/**
+ * viewportHeight excludes the keyboard; heroSpaceHeight is the room between the header and the
+ * draft content's bottom inset. Both exclude the composer so draft chrome can resize it without
+ * feedback. paneWidth is null until the screen is laid out.
+ */
+export interface DraftLayout {
+  readonly viewportHeight: number;
+  readonly heroSpaceHeight: number;
+  readonly paneWidth: number | null;
+}
+
 export interface ThreadDetailScreenProps {
   readonly draftMode?: {
-    /**
-     * viewportHeight excludes the keyboard; heroSpaceHeight is the room between headerInset and
-     * bottomInset. Both exclude the composer so draft chrome can resize it without feedback.
-     */
     readonly content: (
       headerInset: number,
       bottomInset: number,
-      viewportHeight: number,
-      heroSpaceHeight: number,
+      layout: DraftLayout,
     ) => React.ReactNode;
-    readonly controls: (viewportHeight: number, heroSpaceHeight: number) => React.ReactNode;
+    readonly controls: (layout: DraftLayout) => React.ReactNode;
     readonly editorRef: React.RefObject<ComposerEditorHandle | null>;
     readonly sendBlockedReason: string | null;
     readonly interactionLocked: boolean;
@@ -1202,7 +1208,11 @@ function ThreadDetailBody(
   const screenAreaHeight = screenHeight ?? windowHeight;
   const draftViewportHeight = screenAreaHeight - navigationHeaderHeight - liveKeyboardHeight;
   const draftBottomInset = liveKeyboardHeight + estimatedOverlayHeight + 24;
-  const draftHeroSpaceHeight = draftViewportHeight - estimatedOverlayHeight - 24;
+  const draftLayout: DraftLayout = {
+    viewportHeight: draftViewportHeight,
+    heroSpaceHeight: draftViewportHeight - estimatedOverlayHeight - 24,
+    paneWidth: screenWidth,
+  };
   // The question card reads the keyboard frame on the UI thread, in the same frame the sticky
   // view translates, so it gets the full height while the keyboard is closed and never crosses
   // the header while the keyboard moves.
@@ -1661,12 +1671,7 @@ function ThreadDetailBody(
       <ThreadViewEffects threadRef={props.selectedThreadDetailRef} />
       {!usesNativeWorkspaceColumns ? <NativeLayoutObserver onChange={setScreenMetrics} /> : null}
       {props.draftMode ? (
-        props.draftMode.content(
-          navigationHeaderHeight,
-          draftBottomInset,
-          draftViewportHeight,
-          draftHeroSpaceHeight,
-        )
+        props.draftMode.content(navigationHeaderHeight, draftBottomInset, draftLayout)
       ) : showContent ? (
         <View
           style={{ flex: 1 }}
@@ -2152,10 +2157,7 @@ function ThreadDetailBody(
                             : gt`Ask anything`
                         }
                         contentMaxWidth={contentMaxWidth}
-                        draftControls={props.draftMode?.controls(
-                          draftViewportHeight,
-                          draftHeroSpaceHeight,
-                        )}
+                        draftControls={props.draftMode?.controls(draftLayout)}
                         connectionState={props.connectionStateLabel}
                         environmentLabel={props.environmentLabel}
                         selectedThread={props.selectedThread}

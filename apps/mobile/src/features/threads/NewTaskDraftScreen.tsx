@@ -13,6 +13,7 @@ import { scopedProjectKey } from "../../lib/scopedEntities";
 import { connectionTone } from "../connection/connectionTone";
 import { runtimeConnectionErrorText } from "../connection/environmentStatusText";
 import { useScaledTextRole } from "../settings/appearance/useScaledTextRole";
+import type { DraftLayout } from "./ThreadDetailScreen";
 import { AppBar } from "../../components/ui/AppBar";
 import { ThreadId } from "@t3tools/contracts";
 
@@ -179,7 +180,7 @@ export function NewTaskDraftScreen(props: {
   const gt = useGT();
   const m = useMessages();
   const [creationMetadata] = useState(makeTurnCommandMetadata);
-  const { fontScale, width: windowWidth } = useWindowDimensions();
+  const { fontScale } = useWindowDimensions();
   const headingTypography = useScaledTextRole("largeTitle");
   const footnoteTypography = useScaledTextRole("footnote");
   const [measuredHero, setMeasuredHero] = useState<{
@@ -808,18 +809,18 @@ export function NewTaskDraftScreen(props: {
   const headingBreak = headingBefore.trimEnd().lastIndexOf(" ");
   const headingFirstLine = headingBreak < 0 ? headingBefore : headingBefore.slice(0, headingBreak);
   const headingLead = headingBreak < 0 ? "" : headingBefore.slice(headingBreak + 1);
-  const heroLayoutKey = [
-    flow.isScratchDraft ? "scratch" : "project",
-    isIncomingShareUnavailable ? "share" : "none",
-    headingFirstLine,
-    headingLead,
-    selectedProjectLabel ?? selectedProject.title,
-    headingAfter,
-    Math.round(windowWidth),
-    fontScale,
-    headingTypography.lineHeight,
-  ].join("\0");
-  const measuredHeroHeight = measuredHero?.key === heroLayoutKey ? measuredHero.height : 0;
+  const heroLayoutKey = (paneWidth: number | null) =>
+    [
+      flow.isScratchDraft ? "scratch" : "project",
+      isIncomingShareUnavailable ? "share" : "none",
+      headingFirstLine,
+      headingLead,
+      selectedProjectLabel ?? selectedProject.title,
+      headingAfter,
+      paneWidth,
+      fontScale,
+      headingTypography.lineHeight,
+    ].join("\0");
   const headingLineHeight = headingTypography.lineHeight * fontScale;
   const footnoteLineHeight = footnoteTypography.lineHeight * fontScale;
   const estimatedHeroHeight =
@@ -827,22 +828,25 @@ export function NewTaskDraftScreen(props: {
       ? headingLineHeight + 8 + footnoteLineHeight + 16
       : headingLineHeight * 2 + 7 + 24 + footnoteLineHeight + 16) +
     (isIncomingShareUnavailable ? footnoteLineHeight * 2 + 24 : 0);
-  const minDraftHeroHeight =
-    Math.ceil(Math.max(estimatedHeroHeight, measuredHeroHeight)) + HERO_VERTICAL_PADDING * 2;
   // Hiding the hero mounts contextControls in the composer, which shrinks heroSpaceHeight by their
   // height, so the hero only returns once that much more room is free and cannot oscillate.
-  const showsDraftHero = (viewportHeight: number, heroSpaceHeight: number) =>
-    viewportHeight >= SHORT_DRAFT_VIEWPORT_HEIGHT && heroSpaceHeight >= minDraftHeroHeight;
-  const handleHeroLayout = (event: LayoutChangeEvent) => {
+  const showsDraftHero = (layout: DraftLayout) => {
+    if (layout.viewportHeight < SHORT_DRAFT_VIEWPORT_HEIGHT) return false;
+    const key = heroLayoutKey(layout.paneWidth);
+    const measuredHeroHeight = measuredHero?.key === key ? measuredHero.height : 0;
+    const minHeight =
+      Math.ceil(Math.max(estimatedHeroHeight, measuredHeroHeight)) + HERO_VERTICAL_PADDING * 2;
+    return layout.heroSpaceHeight >= minHeight;
+  };
+  const handleHeroLayout = (paneWidth: number | null) => (event: LayoutChangeEvent) => {
+    const key = heroLayoutKey(paneWidth);
     const height = Math.ceil(event.nativeEvent.layout.height);
     setMeasuredHero((current) =>
-      current?.key === heroLayoutKey && current.height === height
-        ? current
-        : { key: heroLayoutKey, height },
+      current?.key === key && current.height === height ? current : { key, height },
     );
   };
   const hero = flow.isScratchDraft ? (
-    <View className="items-center gap-2 px-6" onLayout={handleHeroLayout} testID="new-task-hero">
+    <View className="items-center gap-2 px-6" testID="new-task-hero">
       <Text className="text-center text-2xl font-t3-medium tracking-tight text-foreground">
         <T>What should we work on?</T>
       </Text>
@@ -861,7 +865,7 @@ export function NewTaskDraftScreen(props: {
       {shareUnavailableNotice}
     </View>
   ) : (
-    <View className="items-center gap-6 px-6" onLayout={handleHeroLayout} testID="new-task-hero">
+    <View className="items-center gap-6 px-6" testID="new-task-hero">
       <View className="w-full items-center gap-1.5">
         <Text className="text-center text-2xl font-t3-medium tracking-tight text-foreground">
           {headingFirstLine}
@@ -896,13 +900,8 @@ export function NewTaskDraftScreen(props: {
     </View>
   );
   // The nested hero scroll view does not receive UIKit's automatic navigation inset in split columns.
-  const heroViewport = (
-    headerInset: number,
-    bottomInset: number,
-    viewportHeight: number,
-    heroSpaceHeight: number,
-  ) =>
-    !showsDraftHero(viewportHeight, heroSpaceHeight) ? null : (
+  const heroViewport = (headerInset: number, bottomInset: number, layout: DraftLayout) =>
+    !showsDraftHero(layout) ? null : (
       <NativeScrollEdgeEffectsContext
         value={{ top: "hidden", bottom: "hidden", left: "hidden", right: "hidden" }}
       >
@@ -930,7 +929,7 @@ export function NewTaskDraftScreen(props: {
             testID="new-task-hero-scroll"
           >
             <View style={{ flexGrow: 1 }} />
-            {hero}
+            <View onLayout={handleHeroLayout(layout.paneWidth)}>{hero}</View>
             <View style={{ flexGrow: 2 }} />
           </ScrollView>
         </View>
@@ -1053,7 +1052,8 @@ export function NewTaskDraftScreen(props: {
     </View>
   );
 
-  const draftControls = (viewportHeight: number, heroSpaceHeight: number) => (
+  // The hero's share notice would otherwise vanish when the hero no longer fits above the composer.
+  const draftControls = (layout: DraftLayout) => (
     <View className="pb-1">
       {projectClone && projectClone.phase !== "done" && selectedProject ? (
         <View className="px-1 pb-2">
@@ -1079,7 +1079,12 @@ export function NewTaskDraftScreen(props: {
           />
         </View>
       ) : null}
-      {showsDraftHero(viewportHeight, heroSpaceHeight) ? null : contextControls}
+      {shareUnavailableNotice &&
+      layout.viewportHeight >= SHORT_DRAFT_VIEWPORT_HEIGHT &&
+      !showsDraftHero(layout) ? (
+        <View className="px-2 pb-2">{shareUnavailableNotice}</View>
+      ) : null}
+      {showsDraftHero(layout) ? null : contextControls}
       {flow.canChooseWorkspace ? workspaceControls : null}
     </View>
   );
