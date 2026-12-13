@@ -1,7 +1,8 @@
-import type {
-  ProviderApprovalOption,
-  ProviderUserInputAnswers,
-  UserInputQuestion,
+import {
+  TrimmedNonEmptyString,
+  type ProviderApprovalOption,
+  type ProviderUserInputAnswers,
+  type UserInputQuestion,
 } from "@t3tools/contracts";
 import { isWorkspaceImagePreviewPath } from "@t3tools/shared/filePreview";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
@@ -776,6 +777,47 @@ function withAntigravityEditPatches(
   });
 }
 
+const ANTIGRAVITY_WEB_SEARCH_BARE_TITLE = /^\s*(?:searched|searching)\s*$/iu;
+const ANTIGRAVITY_WEB_SEARCH_NAMES = new Set(["search_web", "web_search"]);
+const ANTIGRAVITY_LEGACY_WEB_SEARCH_ORIGINAL_TITLE = "antigravityLegacySearchTitle";
+
+const AntigravityWebSearchInput = Schema.Struct({
+  query: TrimmedNonEmptyString,
+  domain: Schema.optional(Schema.String),
+});
+const decodeAntigravityWebSearchInput = Schema.decodeUnknownOption(AntigravityWebSearchInput, {
+  onExcessProperty: "error",
+});
+
+// Older Antigravity ACP builds omit `name` and title `search_web` steps "Searched" / "Searching".
+function isLegacyAntigravityWebSearchToolCall(
+  kind: string | undefined,
+  rawTitle: string | undefined,
+  data: Record<string, unknown>,
+  changedPaths: AcpToolCallState["changedPaths"],
+): boolean {
+  if (kind !== "search" || !ANTIGRAVITY_WEB_SEARCH_BARE_TITLE.test(rawTitle ?? "")) {
+    return false;
+  }
+  if (
+    typeof data.name === "string" &&
+    !ANTIGRAVITY_WEB_SEARCH_NAMES.has(data.name.trim().toLowerCase())
+  ) {
+    return false;
+  }
+  // Fail closed when path evidence is present or unresolved (>256 locations, unknown content, dropped frames).
+  if (
+    (data.locations !== undefined &&
+      data.locations !== null &&
+      (!Array.isArray(data.locations) || data.locations.length > 0)) ||
+    changedPaths === "unknown" ||
+    (Array.isArray(changedPaths) && changedPaths.length > 0)
+  ) {
+    return false;
+  }
+  return Option.isSome(decodeAntigravityWebSearchInput(data.rawInput));
+}
+
 const ANTIGRAVITY_COMMAND_INPUT_KEYS = [
   "CommandLine",
   "command_line",
@@ -912,10 +954,37 @@ export function normalizeAntigravityToolCall(
   const aggregatedOutput = nativeOutput === undefined ? undefined : boundCommandText(nativeOutput);
   const exitCode = output?.exitCode ?? output?.exit_code;
   const imagePath = localImagePath(output?.imagePath);
-  const sanitizedData = sanitizeAntigravityToolPayload(toolCall.data);
+  const rawData = toolCall.data;
+  const sanitizedData = sanitizeAntigravityToolPayload(rawData);
   const data: Record<string, unknown> = Predicate.isObject(sanitizedData) ? sanitizedData : {};
+  delete data[ANTIGRAVITY_LEGACY_WEB_SEARCH_ORIGINAL_TITLE];
   const kind = toolCall.kind ?? (command !== undefined ? "execute" : undefined);
+  const previousLegacySearchTitle =
+    typeof rawData[ANTIGRAVITY_LEGACY_WEB_SEARCH_ORIGINAL_TITLE] === "string"
+      ? rawData[ANTIGRAVITY_LEGACY_WEB_SEARCH_ORIGINAL_TITLE]
+      : undefined;
+  const syntheticLegacyTitleActive =
+    previousLegacySearchTitle !== undefined && rawData.title === "Web search";
+  const rawTitle = syntheticLegacyTitleActive
+    ? previousLegacySearchTitle
+    : typeof rawData.title === "string"
+      ? rawData.title
+      : toolCall.title;
+  const legacyWebSearch = isLegacyAntigravityWebSearchToolCall(
+    kind,
+    rawTitle,
+    rawData,
+    toolCall.changedPaths,
+  );
   if (kind !== undefined) data.kind = kind;
+  if (legacyWebSearch) {
+    data.title = "Web search";
+    if (rawTitle !== undefined) {
+      data[ANTIGRAVITY_LEGACY_WEB_SEARCH_ORIGINAL_TITLE] = rawTitle;
+    }
+  } else if (syntheticLegacyTitleActive) {
+    data.title = boundText(previousLegacySearchTitle);
+  }
   if (command !== undefined) data.command = command;
   if (cwd !== undefined) data.cwd = cwd;
   if (imagePath !== undefined) data.imagePath = imagePath;
@@ -960,6 +1029,13 @@ export function normalizeAntigravityToolCall(
     exitCode !== 0
       ? "failed"
       : toolCall.status;
+  const normalizedTitle = legacyWebSearch
+    ? "Web search"
+    : syntheticLegacyTitleActive && toolCall.title === "Web search"
+      ? boundText(previousLegacySearchTitle)
+      : toolCall.title !== undefined
+        ? boundText(toolCall.title)
+        : undefined;
   const approvalCommand =
     status === "completed" || status === "failed"
       ? undefined
@@ -978,7 +1054,7 @@ export function normalizeAntigravityToolCall(
     ...(kind !== undefined ? { kind } : {}),
     ...(command !== undefined ? { command } : {}),
     ...(approvalCommand !== undefined ? { approvalCommand } : {}),
-    ...(toolCall.title !== undefined ? { title: boundText(toolCall.title) } : {}),
+    ...(normalizedTitle !== undefined ? { title: normalizedTitle } : {}),
     ...(command !== undefined
       ? { detail: command }
       : toolCall.detail !== undefined
