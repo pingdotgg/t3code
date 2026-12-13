@@ -8553,7 +8553,21 @@ describe("ClaudeAdapterV2 subagents, workflows & native goals", () => {
         subagentStarted({ taskId: "second", toolUseId: "launch-b" }),
         ...subagentAssistant({ parentToolUseId: "launch-a", bashToolUseId: "shared" }),
         ...subagentAssistant({ parentToolUseId: "launch-b", bashToolUseId: "shared" }),
+        F.bgTasksChanged([
+          { task_id: "shell-b", task_type: "local_bash", parent_task_id: "second" },
+        ]),
+        F.taskStarted({
+          taskId: "shell-b",
+          taskType: "local_bash",
+          toolUseId: "shared",
+          isBackgrounded: false,
+        }),
+        F.taskStarted({ taskId: "unknown", taskType: "local_bash", toolUseId: "shared" }),
         subagentToolResult("launch-b", "shared", "B"),
+        F.bgTasksChanged([
+          { task_id: "shell-b", task_type: "local_bash", description: "Background check" },
+          { task_id: "unknown", task_type: "local_bash", description: "Unlabelled check" },
+        ]),
         subagentToolResult("launch-a", "shared", "A"),
       ]);
       yield* h.finishTurn();
@@ -8562,6 +8576,13 @@ describe("ClaudeAdapterV2 subagents, workflows & native goals", () => {
         h.harness
           .eventsOf("subagent.updated")
           .map(({ subagent }) => [subagent.nativeTaskRef?.nativeId, subagent.childThreadId]),
+      );
+      assert.deepEqual(
+        h.publishedRoster().map((task) => [task.taskId, task.sourceThreadId, task.nativeItemId]),
+        [
+          ["shell-b", children.get("second"), "shared"],
+          ["unknown", undefined, undefined],
+        ],
       );
       assert.deepEqual(
         h.harness

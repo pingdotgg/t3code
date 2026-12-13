@@ -4,6 +4,7 @@ import {
   type OrchestrationV2CommandOutputFrame,
   type OrchestrationV2SubscribeCommandOutputInput,
   type OrchestrationV2TurnItem,
+  TurnItemId,
 } from "@t3tools/contracts";
 import {
   appendTerminalOutputScreen,
@@ -26,7 +27,10 @@ import * as Stream from "effect/Stream";
 
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
-import { legacyWorkflowTranscriptId } from "./workflowTranscriptIdentity.ts";
+import {
+  legacyWorkflowTranscriptId,
+  workflowTranscriptPrefix,
+} from "./workflowTranscriptIdentity.ts";
 
 /** Output bypasses orchestration events; expanded rows receive tails, coalesced appends, then persisted output. */
 
@@ -201,16 +205,13 @@ export const make = Effect.gen(function* () {
         let snapshotOutput: string | undefined;
         let lost: Cause.Cause<unknown> | undefined;
         let settled: Extract<OrchestrationV2TurnItem, { type: "command_execution" }> | undefined;
-        let streamObserved = false;
-        const observe = (item: OrchestrationV2TurnItem | undefined, fromStream = false) =>
+        const observe = (item: OrchestrationV2TurnItem) =>
           Effect.suspend(() => {
-            if (item === undefined || item.type !== "command_execution") return Effect.void;
+            if (item.type !== "command_execution") return Effect.void;
             if (!isOrchestrationV2WorkActive(item.status)) {
               settled = item;
-              if (fromStream) streamObserved = true;
             } else if (item.output !== undefined && item.output !== snapshotOutput) {
               snapshotOutput = item.output;
-              if (fromStream) streamObserved = true;
             } else {
               return Effect.void;
             }
@@ -218,6 +219,29 @@ export const make = Effect.gen(function* () {
             return Queue.offer(wake, undefined);
           });
         const fromSequence = yield* eventSink.latestSequence({ threadId: target.threadId });
+        // Task rosters use the adapter ID. The sink may have scoped it or kept an older ID.
+        // Take the cursor first so a settlement during either lookup is replayed below.
+        let item = yield* projections.getTurnItem(target);
+        if (item === null) {
+          const legacy = legacyWorkflowTranscriptId(target.threadId, target.itemId);
+          if ((legacy ?? target.itemId).startsWith("turn-item:provider:claudeAgent:native-item:")) {
+            item = yield* projections.getTurnItem({
+              threadId: target.threadId,
+              itemId: TurnItemId.make(
+                legacy ?? workflowTranscriptPrefix(target.threadId) + target.itemId,
+              ),
+            });
+          }
+        }
+        // Non-command rows would hold output subscriptions open forever.
+        if (item === null || item.type !== "command_execution") {
+          return yield* new OrchestrationV2CommandOutputError({
+            threadId: target.threadId,
+            message: "No such command.",
+          });
+        }
+        yield* observe(item);
+        const itemId = item.id;
         yield* eventSink
           .stream({
             threadId: target.threadId,
@@ -226,8 +250,8 @@ export const make = Effect.gen(function* () {
           })
           .pipe(
             Stream.runForEach((stored) =>
-              stored.event.type === "turn-item.updated" && stored.event.payload.id === target.itemId
-                ? observe(stored.event.payload, true)
+              stored.event.type === "turn-item.updated" && stored.event.payload.id === itemId
+                ? observe(stored.event.payload)
                 : Effect.void,
             ),
             // A lost event stream cannot settle the row; end with an error.
@@ -238,17 +262,6 @@ export const make = Effect.gen(function* () {
             ),
             Effect.forkScoped,
           );
-        const item = yield* projections.getTurnItem(target);
-        // Non-command rows would hold output subscriptions open forever.
-        if (item === null || item.type !== "command_execution") {
-          return yield* new OrchestrationV2CommandOutputError({
-            threadId: target.threadId,
-            message: "No such command.",
-          });
-        }
-        if (!streamObserved) {
-          yield* observe(item);
-        }
         yield* Queue.offer(wake, undefined);
 
         let lastFrameAt: number | undefined;
