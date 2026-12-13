@@ -1,10 +1,10 @@
 import { NodeId, ThreadId, TurnItemId, type OrchestrationV2TurnItem } from "@t3tools/contracts";
-import { commandOutputTail } from "@t3tools/shared/commandOutput";
 import { toolOutputImages } from "@t3tools/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import { stripUnservedToolOutputImageBytes } from "./toolOutputImageBytes.ts";
+import { projectTurnItemForWire } from "./WireProjection.ts";
 
 const PNG_BYTES = 3_000;
 const PNG_BASE64 = Buffer.alloc(PNG_BYTES, 7).toString("base64");
@@ -66,31 +66,41 @@ describe("stripUnservedToolOutputImageBytes", () => {
 
     expect(webpBase64.startsWith("UklGR")).toBe(true);
     expect(output).not.toContain(webpBase64);
-    expect(output.length).toBeLessThanOrEqual(64 * 1024);
+    expect(Buffer.byteLength(output, "utf8")).toBeLessThanOrEqual(256 * 1024);
   });
 
-  it("stores the served tail of long command output, keeping the status line after it", () => {
+  it("keeps both ends of long command output and its failure classification", () => {
     const webpBase64 = Buffer.concat([
       Buffer.from("RIFF\u0000\u0000\u0000\u0000WEBPVP8 ", "latin1"),
       Buffer.alloc(768 * 1024, 7),
     ]).toString("base64");
-    const output = `frame=${webpBase64}\nPASS\n`;
+    const output = `cat: missing: No such file or directory\nframe=${webpBase64}\nPASS\n`;
     const item: OrchestrationV2TurnItem = {
       ...itemBase,
       type: "command_execution",
-      input: 'echo "frame=$(base64 -w0 /tmp/f.webp)"; echo PASS',
+      input: 'cat missing; echo "frame=$(base64 -w0 /tmp/f.webp)"; echo PASS',
       output,
     };
 
     const stored = stripUnservedToolOutputImageBytes(item);
     if (stored.type !== "command_execution") throw new Error("expected a command");
 
-    expect(stored.output!.length).toBeLessThanOrEqual(64 * 1024);
+    expect(Buffer.byteLength(stored.output!, "utf8")).toBeLessThanOrEqual(256 * 1024);
+    expect(stored.output).toMatch(/^cat: missing: No such file or directory\nframe=UklGR/);
     expect(stored.output).toMatch(/\nPASS\n$/);
-    expect(stored.outputTruncated).toBe(true);
-    expect(commandOutputTail(stored.output, stored.outputTruncated)).toEqual(
-      commandOutputTail(output),
-    );
+    expect(stripUnservedToolOutputImageBytes(stored)).toBe(stored);
+    expect(projectTurnItemForWire(stored)).toMatchObject({ outputIndicatesFailure: true });
+  });
+
+  it("stores command output within the detail budget unchanged", () => {
+    const item: OrchestrationV2TurnItem = {
+      ...itemBase,
+      type: "command_execution",
+      input: "build",
+      output: `BUILD_ID=42\n${"x".repeat(72_000)}`,
+    };
+
+    expect(stripUnservedToolOutputImageBytes(item)).toBe(item);
   });
 
   it("replaces the base64 of Claude's structured Read result with its measured size", () => {

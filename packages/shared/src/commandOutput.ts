@@ -3,8 +3,6 @@ import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { normalizeTerminalOutput, TERMINAL_OUTPUT_TAIL_CHARS } from "./terminalOutput.ts";
-
 type CommandExecutionItem = Extract<OrchestrationV2TurnItem, { type: "command_execution" }>;
 
 // Only nightlies 20261003.2610 to 20261004.2644 stored raw Claude Bash envelopes; rows carry no
@@ -34,28 +32,4 @@ export function commandItemOutput(item: CommandExecutionItem): string | undefine
   const out = parsed.value.stdout.trim().length > 0 ? parsed.value.stdout : "";
   const err = parsed.value.stderr.trim().length > 0 ? parsed.value.stderr : "";
   return out.length > 0 && err.length > 0 && !out.endsWith("\n") ? `${out}\n${err}` : out + err;
-}
-
-const MAX_TAIL_SOURCE_CHARS = TERMINAL_OUTPUT_TAIL_CHARS * 4;
-
-/** The tail a settled command row is served; `truncated` says earlier output was dropped. */
-export function commandOutputTail(
-  output: string | undefined,
-  truncated = false,
-): { readonly text: string; readonly truncated: boolean } {
-  if (output === undefined) return { text: "", truncated };
-  let source = output;
-  if (output.length > MAX_TAIL_SOURCE_CHARS) {
-    // Cut at a newline to avoid splitting escape sequences.
-    source = output.slice(output.length - MAX_TAIL_SOURCE_CHARS);
-    const newline = source.indexOf("\n");
-    if (newline !== -1 && source.length - (newline + 1) >= TERMINAL_OUTPUT_TAIL_CHARS) {
-      source = source.slice(newline + 1);
-    }
-  }
-  const normalized = normalizeTerminalOutput(source);
-  return {
-    text: normalized.text,
-    truncated: truncated || normalized.truncated || source.length !== output.length,
-  };
 }

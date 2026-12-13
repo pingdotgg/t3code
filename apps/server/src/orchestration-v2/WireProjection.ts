@@ -19,9 +19,7 @@ import {
   dedupeSubagentBodies,
   dedupeTurnItemBodies,
 } from "@t3tools/shared/orchestrationV2DedupedBodies";
-import { commandOutputTail } from "@t3tools/shared/commandOutput";
 import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp";
-import { TERMINAL_OUTPUT_TAIL_CHARS } from "@t3tools/shared/terminalOutput";
 import {
   commandIndicatesFailure,
   compactDynamicToolOutput,
@@ -42,6 +40,10 @@ const COMPACT_SUBAGENT_RESULT_PREVIEW_CHARS = 320;
 const MARKDOWN_LINK = /!?\[([^\]]+)\]\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*\)/g;
 const TRUNCATION_MARKER = "\n… output truncated for transport";
 const TRUNCATION_MARKER_BYTES = Buffer.byteLength(TRUNCATION_MARKER, "utf8");
+const STORAGE_OMISSION_MARKER = "\n… middle of output not stored …\n";
+const STORED_COMMAND_OUTPUT_END_BYTES = Math.floor(
+  (MAX_ON_DEMAND_BYTES - Buffer.byteLength(STORAGE_OMISSION_MARKER, "utf8")) / 2,
+);
 
 interface WireProjectionOptions {
   readonly compactItemBodies?: boolean;
@@ -358,14 +360,26 @@ function truncateDetail(
     return value;
   }
   // The marker counts toward the cap, so projecting truncated text again leaves it unchanged.
-  const budget = maxBytes - TRUNCATION_MARKER_BYTES;
+  return `${utf8Prefix(value, maxBytes - TRUNCATION_MARKER_BYTES)}${TRUNCATION_MARKER}`;
+}
+
+function utf8Prefix(value: string, maxBytes: number): string {
   // UTF-8 needs at least one byte per UTF-16 unit; encode only a potentially fitting prefix.
   // Streaming without a flush drops only a split final sequence, not a literal U+FFFD.
-  const prefix = new TextDecoder("utf-8", { ignoreBOM: true }).decode(
-    Buffer.from(value.slice(0, budget), "utf8").subarray(0, budget),
+  return new TextDecoder("utf-8", { ignoreBOM: true }).decode(
+    Buffer.from(value.slice(0, maxBytes), "utf8").subarray(0, maxBytes),
     { stream: true },
   );
-  return `${prefix}${TRUNCATION_MARKER}`;
+}
+
+function utf8Suffix(value: string, maxBytes: number): string {
+  let from = Math.max(0, value.length - maxBytes);
+  const first = value.charCodeAt(from);
+  if (first >= 0xdc00 && first <= 0xdfff) from += 1;
+  const bytes = Buffer.from(value.slice(from), "utf8");
+  let start = Math.max(0, bytes.length - maxBytes);
+  while (start < bytes.length && (bytes[start]! & 0xc0) === 0x80) start += 1;
+  return bytes.subarray(start).toString("utf8");
 }
 
 /** Bound stored diffs to the client wire limit to avoid retaining invisible data in SQLite and heap. */
@@ -383,14 +397,22 @@ export function boundFileChangeForStorage(item: OrchestrationV2TurnItem): Orches
     : bounded;
 }
 
-/** Store only the tail a settled command row is served; output a client never sees (an image
- * printed as base64, a huge log) would otherwise be kept in full in SQLite. */
+/** Output past the detail budget is never served whole (detail rows get its head, live rows its
+ * tail), so store both ends; their lengths cover the failure heuristic's head and tail windows. */
 export function boundCommandOutputForStorage(
   item: Extract<OrchestrationV2TurnItem, { type: "command_execution" }>,
 ): Extract<OrchestrationV2TurnItem, { type: "command_execution" }> {
-  if (item.output === undefined || item.output.length <= TERMINAL_OUTPUT_TAIL_CHARS) return item;
-  const { text, truncated } = commandOutputTail(item.output, item.outputTruncated);
-  return { ...item, output: text, ...(truncated ? { outputTruncated: true } : {}) };
+  const { output } = item;
+  if (
+    output === undefined ||
+    (output.length <= MAX_ON_DEMAND_BYTES &&
+      Buffer.byteLength(output, "utf8") <= MAX_ON_DEMAND_BYTES)
+  ) {
+    return item;
+  }
+  const head = utf8Prefix(output, STORED_COMMAND_OUTPUT_END_BYTES);
+  const tail = utf8Suffix(output, STORED_COMMAND_OUTPUT_END_BYTES);
+  return { ...item, output: `${head}${STORAGE_OMISSION_MARKER}${tail}` };
 }
 
 function summarizeDynamicValue(value: unknown): unknown {
