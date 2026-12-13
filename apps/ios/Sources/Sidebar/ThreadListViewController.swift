@@ -164,7 +164,8 @@ class ThreadListViewController: UITableViewController {
             guard let saved = await data.savedPreview(id), !Task.isCancelled,
                   let reply = saved.items.suffix(4).last(where: { $0.kind == .assistant && $0.text.utf8.count > 4096 }),
                   !reply.text.hasSuffix("…") else { return }
-            let metrics = TimelineMetrics(width: width, category: category, previews: true, workspacePreviews: previews)
+            let sizes = await ReadingSizes.forTimeline
+            let metrics = TimelineMetrics(width: width, category: category, previews: true, workspacePreviews: previews, sizes: sizes)
             _ = ChatMarkdown.render(reply.text, category: metrics.category, width: metrics.width,
                                     interactive: true, previews: metrics.workspacePreviews, sizes: metrics.sizes)
         }

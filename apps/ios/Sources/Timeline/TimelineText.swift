@@ -118,6 +118,7 @@ final class TimelineText {
             references = nil
             let paragraph = NSMutableParagraphStyle()
             paragraph.lineSpacing = 3
+            if item.kind == .tool { paragraph.minimumLineHeight = metrics.sizes.minimumCodeLineHeight(for: metrics.category) }
             let font = item.kind == .tool
                 ? metrics.sizes.codeFont(for: metrics.category, base: 13, style: .footnote)
                 : metrics.bodyFont

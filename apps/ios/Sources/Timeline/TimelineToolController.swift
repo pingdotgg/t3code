@@ -43,7 +43,7 @@ final class TimelineToolController: OutputReaderController {
     var statusText: String? { status.text }
     private let load: ((String) async throws -> JSON)?
     private var output: NSAttributedString?
-    private var spaciousLines = false
+    private var minimumLineHeight: CGFloat = 0
     private lazy var copyOutput = UIBarButtonItem(image: UIImage(systemName: "doc.on.doc"), primaryAction:
         UIAction(title: String(localized: "Copy")) { [weak self] _ in self?.copyText() })
 
@@ -285,12 +285,10 @@ final class TimelineToolController: OutputReaderController {
         if textView.selectedRange.length > 0 { pause() }
     }
 
-    // Each line is a separate reading stop with Copy and Select actions.
-    // Space the actual text out so adjacent touch regions don't overlap.
     private func presented(_ value: NSAttributedString) -> NSAttributedString {
-        guard spaciousLines else { return value }
+        guard minimumLineHeight > 0 else { return value }
         let style = NSMutableParagraphStyle()
-        style.minimumLineHeight = 44
+        style.minimumLineHeight = minimumLineHeight
         let text = NSMutableAttributedString(attributedString: value)
         text.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: text.length))
         return text
@@ -302,10 +300,9 @@ final class TimelineToolController: OutputReaderController {
     }
 
     private func updateLineSpacing() {
-        let spaced = traitCollection.preferredContentSizeCategory.isAccessibilityCategory ||
-            UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning
-        guard spaced != spaciousLines else { return }
-        spaciousLines = spaced
+        let height = ReadingSizes.forTimeline.minimumCodeLineHeight(for: traitCollection.preferredContentSizeCategory)
+        guard height != minimumLineHeight else { return }
+        minimumLineHeight = height
         guard let output else { return }
         text.replaceOutput(presented(output), in: view)
         if mode == .following { showEnd() }

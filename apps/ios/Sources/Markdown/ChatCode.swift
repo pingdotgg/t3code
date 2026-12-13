@@ -145,7 +145,7 @@ enum ChatCode {
             return NSMutableAttributedString(string: source, attributes: base)
         }
 
-        let key = streamingID.map { "\($0):\(language):\(font.pointSize):\(paragraph != nil)" as NSString }
+        let key = streamingID.map { "\($0):\(language):\(font.pointSize):\(paragraph?.minimumLineHeight ?? -1)" as NSString }
         let cached = key.flatMap { prefixes.object(forKey: $0) }
         let prefix = cached.flatMap { source.utf8.starts(with: $0.string.utf8) ? $0 : nil }
         let text = source as NSString

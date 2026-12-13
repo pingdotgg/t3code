@@ -260,18 +260,21 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
     }
 
     @objc private func updateReadingSizes() {
-        sizes = .current
+        sizes = .forTimeline
         view.setNeedsLayout()
     }
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        sizes = .current
+        sizes = .forTimeline
         filter.mode = .current
         canReadAloud = ReadAloudPreferences.enabled
         NotificationCenter.default.addObserver(self, selector: #selector(updateReadAloud), name: ReadAloudPreferences.changed, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(updateVisibility), name: ToolVisibility.didChange, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(updateReadingSizes), name: ReadingSizes.didChange, object: nil)
+        for name in [ReadingSizes.didChange, UIAccessibility.voiceOverStatusDidChangeNotification,
+                     UIAccessibility.switchControlStatusDidChangeNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(updateReadingSizes), name: name, object: nil)
+        }
         view.backgroundColor = .appBackground
         list.backgroundColor = .clear
         list.accessibilityIdentifier = "thread.timeline"

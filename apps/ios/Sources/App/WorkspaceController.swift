@@ -911,7 +911,8 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         let pane = inboxDestination != nil ? sessions?.active?.viewIfLoaded : (isCollapsed ? viewIfLoaded : detailNavigation.viewIfLoaded)
         guard let pane, pane.bounds.width > 0, bookmarks[find: id] == nil else { return nil }
         let metrics = TimelineMetrics(width: pane.bounds.width, category: pane.traitCollection.preferredContentSizeCategory,
-                                      previews: true, workspacePreviews: environment.permissions.contains("filesystem:read"))
+                                      previews: true, workspacePreviews: environment.permissions.contains("filesystem:read"),
+                                      sizes: .forTimeline)
         return timeline.opening(at: bookmarks[id], metrics: metrics)
     }
 

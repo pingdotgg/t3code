@@ -43,7 +43,7 @@ enum ChatMarkdown {
     ) -> NSAttributedString {
         let width = max(1, width.rounded(.down))
         func key(_ width: CGFloat) -> NSString {
-            "\(category.rawValue):\(sizes.text):\(sizes.code ?? 0):\(width):\(interactive):\(previews):\(streamingID ?? text)" as NSString
+            "\(category.rawValue):\(sizes.text):\(sizes.code ?? 0):\(sizes.assistiveReading):\(width):\(interactive):\(previews):\(streamingID ?? text)" as NSString
         }
         // TextKit wraps most messages without changing their attributes. Width
         // zero is reserved for those finished messages. Streaming prefixes can
@@ -107,6 +107,7 @@ private final class MarkdownRenderer {
     private let output: NSMutableAttributedString
     private let body: UIFont
     private let mono: UIFont
+    private let codeLineHeight: CGFloat
     private let width: CGFloat
     private let streamingID: String?
     private let interactive: Bool
@@ -124,6 +125,7 @@ private final class MarkdownRenderer {
         output = NSMutableAttributedString(attributedString: prefix ?? NSAttributedString())
         body = sizes.bodyFont(for: category)
         mono = sizes.markdownCodeFont(for: category, body: body)
+        codeLineHeight = interactive ? sizes.minimumCodeLineHeight(for: category) : 0
         self.width = width
         self.streamingID = streamingID
         self.interactive = interactive
@@ -260,6 +262,7 @@ private final class MarkdownRenderer {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineSpacing = 2
         paragraph.paragraphSpacing = 2
+        paragraph.minimumLineHeight = codeLineHeight
         paragraph.defaultTabInterval = mono.pointSize * 2.4
         paragraph.tabStops = []
         paragraph.firstLineHeadIndent = indent + 12

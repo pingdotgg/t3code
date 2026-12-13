@@ -8,6 +8,18 @@ struct ReadingSizes: Equatable, Sendable {
 
     var text = standardText
     var code: CGFloat?
+    var assistiveReading = false
+
+    @MainActor static var forTimeline: Self {
+        var sizes = current
+        sizes.assistiveReading = UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning
+        return sizes
+    }
+
+    // Each code line has its own Copy and Select Text actions.
+    func minimumCodeLineHeight(for category: UIContentSizeCategory) -> CGFloat {
+        assistiveReading || category.isAccessibilityCategory ? 44 : 0
+    }
 
     fileprivate static let markdownScale: CGFloat = 0.88
 }
