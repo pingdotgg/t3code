@@ -1077,16 +1077,23 @@ export function Composer(props: {
     setPendingVoiceSend({ key, committed: false, followUp });
     const committed = await dictation.stop();
     if (pendingVoiceSendToken.current !== token) return;
-    setPendingVoiceSend(committed ? { key, committed: true, followUp } : null);
+    if (!committed) {
+      setPendingVoiceSend(null);
+      return;
+    }
+    // Another mounted composer may have started the recording and received the transcript.
+    const text = readComposerDraft(key).text;
+    if (text !== draftRef.current) latestReplaceDraft.current(text);
+    setPendingVoiceSend({ key, committed: true, followUp });
   };
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!isFocused) return;
     return () => {
       pendingVoiceSendToken.current += 1;
-      setPendingVoiceSend(null);
+      setPendingVoiceSend((pending) => (pending?.key === composerKey ? null : pending));
     };
-  }, [isFocused]);
+  }, [isFocused, composerKey]);
 
   const sendPendingVoiceDraft = useEffectEvent((followUp?: ActiveTurnComposerAction) => {
     void send(followUp);
