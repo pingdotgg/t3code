@@ -20,12 +20,16 @@ import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as Settings from "../serverSettings.ts";
+import * as ProviderAutoUpdate from "./ProviderAutoUpdate.ts";
 import * as ProviderInstallationGate from "./ProviderInstallationGate.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
 import * as ModelManifest from "./ModelManifest.ts";
@@ -302,12 +306,6 @@ describe("providerMaintenanceRunner", () => {
       const { registry, updateStatesRef } = yield* makeRegistry(baseNativeCliProvider);
       const updater = yield* makeTestRunner(registry);
 
-      yield* updater.updateProvider({
-        provider: NATIVE_CLI_DRIVER,
-        canStart: Effect.succeed(false),
-      });
-      assert.deepStrictEqual(calls, []);
-      yield* Ref.set(updateStatesRef, []);
       const result = yield* updater.updateProvider(NATIVE_CLI_DRIVER);
       assert.deepStrictEqual(calls, [
         {
@@ -334,6 +332,107 @@ describe("providerMaintenanceRunner", () => {
           layerLatestVersionHttpClient("1.0.0"),
           layerMockSpawner((command, args) => {
             calls.push({ command, args });
+            return { stdout: "updated" };
+          }),
+        ),
+      ),
+    );
+  });
+
+  it.effect("defers automatic updates while busy and retries the same release when idle", () => {
+    const installed: string[] = [];
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const settings = yield* Settings.ServerSettingsService;
+      const gate = yield* ProviderInstallationGate.ProviderInstallationGate;
+      const waiting = yield* Deferred.make<void>();
+      const candidate = {
+        ...baseNativeCliProvider,
+        versionAdvisory: {
+          status: "behind_latest",
+          currentVersion: "0.0.0",
+          latestVersion: "1.0.0",
+          updateCommand: null,
+          canUpdate: true,
+          checkedAt: baseProvider.checkedAt,
+          message: null,
+        },
+      } satisfies ServerProvider;
+      const { registry } = yield* makeRegistry([
+        candidate,
+        { ...baseProvider, versionAdvisory: { ...candidate.versionAdvisory, canUpdate: false } },
+        { ...baseOpenCodeProvider, enabled: false, versionAdvisory: candidate.versionAdvisory },
+        {
+          ...baseProvider,
+          instanceId: ProviderInstanceId.make("broken"),
+          versionAdvisory: candidate.versionAdvisory,
+          compatibilityAdvisory: {
+            status: "supported",
+            latestVersionStatus: "broken",
+            message: null,
+            recommendedVersion: "1.0.0",
+            recommendedRange: null,
+          },
+        },
+      ]);
+      const runner = yield* makeTestRunner({
+        ...registry,
+        setProviderMaintenanceActionState: (input) =>
+          registry
+            .setProviderMaintenanceActionState(input)
+            .pipe(
+              Effect.tap(() =>
+                input.state?.message === "Waiting for running provider work to finish."
+                  ? Deferred.succeed(waiting, undefined)
+                  : Effect.void,
+              ),
+            ),
+      });
+      const sweep = ProviderAutoUpdate.sweep(new Set()).pipe(
+        Effect.provideService(ProviderMaintenanceRunner.ProviderMaintenanceRunner, runner),
+        Effect.provideService(ProviderRegistry.ProviderRegistry, registry),
+      );
+      yield* sweep;
+      yield* settings.updateSettings({ autoUpdateProviders: true });
+      yield* sql`INSERT INTO orchestration_v2_projection_runs
+        (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
+        VALUES ('run-1', 'thread-1', 1, 'codex', 'running', '2026-12-01', '{}')`;
+      yield* sweep;
+      yield* sql`UPDATE orchestration_v2_projection_runs SET status = 'waiting'`;
+      yield* sweep;
+      yield* sql`UPDATE orchestration_v2_projection_runs SET status = 'completed'`;
+      yield* settings.updateSettings({ enableProviderUpdateChecks: false });
+      yield* sweep;
+      assert.deepStrictEqual(installed, []);
+
+      yield* settings.updateSettings({ enableProviderUpdateChecks: true });
+      const pending = yield* gate.execute(
+        NATIVE_CLI_INSTANCE_ID,
+        Effect.gen(function* () {
+          const fiber = yield* sweep.pipe(Effect.forkScoped);
+          yield* Deferred.await(waiting);
+          yield* settings.updateSettings({ autoUpdateProviders: false });
+          return fiber;
+        }),
+      );
+      yield* Fiber.join(pending);
+      assert.deepStrictEqual(installed, []);
+      assert.isUndefined((yield* registry.getProviders)[0]?.updateState);
+
+      yield* settings.updateSettings({ autoUpdateProviders: true });
+      yield* sweep;
+      yield* sweep;
+      assert.deepStrictEqual(installed, ["native-agent"]);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          SqlitePersistence.layerMemory,
+          Settings.ServerSettingsService.layerTest(),
+          ProviderInstallationGate.layer,
+          layerNonWindowsPlatform,
+          layerLatestVersionHttpClient("1.0.0"),
+          layerMockSpawner((command) => {
+            installed.push(command);
             return { stdout: "updated" };
           }),
         ),
@@ -480,6 +579,13 @@ describe("providerMaintenanceRunner", () => {
       const gate = yield* ProviderInstallationGate.ProviderInstallationGate;
       yield* gate.execute(CODEX_INSTANCE_ID, Effect.never).pipe(Effect.forkScoped);
       yield* Effect.yieldNow;
+
+      const deferred = yield* updater.updateProvider({
+        provider: CODEX_DRIVER,
+        canStart: Effect.succeed(false),
+      });
+      assert.isUndefined(deferred.providers[0]?.updateState);
+      assert.strictEqual(managedRuns, 0);
 
       const result = yield* updater.updateProvider(CODEX_DRIVER);
       assert.strictEqual(managedRuns, 1);
