@@ -107,9 +107,9 @@ index 3cafa6bcf0..f832e39558 100644
 +          if (match.type == 'partial') input.prefixTimer = window.setTimeout(function() {
 +            if (cm.state.vim !== vim || vim.inputState !== input || vim.insertMode) return;
 +            replayPrefix();
-+            if (!vim.inputState.operator && !vim.inputState.keyBuffer.length) {
-+              CM.signal(cm, 'vim-command-done');
-+            }
++            // Replaying an operator changes which mappings can follow without ending the command.
++            var pending = vim.inputState.operator || vim.inputState.keyBuffer.length;
++            CM.signal(cm, pending ? 'vim-input-change' : 'vim-command-done');
 +          }, 1000);
 +        }
          if (match.type == 'none') { clearInputState(cm); return false; }

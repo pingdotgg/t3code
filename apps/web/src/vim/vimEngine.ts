@@ -7,7 +7,7 @@ import {
   type registerAtoms,
 } from "../composer-vim-projection";
 import { isMacPlatform } from "~/lib/utils";
-import { type VimBuffer, type VimMode, vimSearchPattern } from "./vimBuffer";
+import { normalizeVimMatch, type VimBuffer, type VimMode, vimSearchPattern } from "./vimBuffer";
 import { parseVimrc, VIM_CONTEXTS } from "./vimrc";
 
 // The engine drives a CodeMirror 5 style editor. VimHost is that editor over a VimBuffer, modeled
@@ -452,7 +452,9 @@ export class VimHost {
       if (from > text.length) return null;
       pattern.lastIndex = splitsSurrogatePair(text, from) ? from + 1 : from;
       const match = pattern.exec(text);
-      return match ? { from: match.index, to: match.index + match[0].length, match } : null;
+      if (!match) return null;
+      normalizeVimMatch(match);
+      return { from: match.index, to: match.index + match[0].length, match };
     };
     // The whole text is searched so anchors such as $ see the real line ends.
     const previous = (endAt: number) => {
@@ -461,6 +463,7 @@ export class VimHost {
       let previousEnd = -1;
       pattern.lastIndex = 0;
       for (const match of text.matchAll(pattern)) {
+        normalizeVimMatch(match);
         const to = match.index + match[0].length;
         if (to > endAt || match.index >= endAt) break;
         // An empty match right where the previous one ended is that match's end, not another.

@@ -199,6 +199,7 @@ import {
   handleComposerVimKeyDown,
   readComposerVimMode,
   readComposerVimState,
+  resetComposerVim,
   setComposerVimState,
 } from "~/composer-vim";
 import {
@@ -1089,7 +1090,7 @@ const ComposerChipSelectionExtension = Extension.create({
           handleDOMEvents: {
             // Chrome's IME skips deleting a range bounded by a user-select: none chip.
             compositionstart: (view) => {
-              if (blocksComposerVimTextInput(view.state)) return false;
+              if (blocksComposerVimTextInput(view)) return false;
               if (ChipSelectionPluginKey.getState(view.state)?.find().length) {
                 view.dispatch(markAsCompositionReplace(view.state.tr.deleteSelection()));
               }
@@ -2070,7 +2071,7 @@ function ComposerPromptEditorTiptapInner(
         },
         handleTextInput: (view, from, to, text) => {
           if (composerVimController(view)?.handleTextInput(text)) return true;
-          if (blocksComposerVimTextInput(view.state)) return true;
+          if (blocksComposerVimTextInput(view)) return true;
           if (!richText || view.composing || text.length !== 1) return false;
           const closer = SURROUND_CLOSE[text];
           const { selection } = view.state;
@@ -2436,7 +2437,7 @@ function ComposerPromptEditorTiptapInner(
           }),
         );
       }
-      composerVimController(editor.view)?.reset();
+      resetComposerVim(editor.view);
     } else if (initialSelection) {
       const restoredState = restoreSavedDraftState(null);
       if (restoredState) {

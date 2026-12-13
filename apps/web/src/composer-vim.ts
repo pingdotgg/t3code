@@ -16,7 +16,7 @@ import {
   composerVimPosition,
   projectComposerVimDocument,
 } from "./composer-vim-projection";
-import { type VimMode, vimSearchPattern } from "./vim/vimBuffer";
+import { normalizeVimMatch, type VimMode, vimSearchPattern } from "./vim/vimBuffer";
 
 export interface ComposerVimState {
   readonly mode: VimMode;
@@ -92,6 +92,12 @@ export function composerVimController(view: EditorView): ComposerVimController |
   return controllers.get(view.dom);
 }
 
+export function resetComposerVim(view: EditorView): void {
+  const pending = loading.get(view);
+  if (pending) pending.escape = false;
+  else composerVimController(view)?.reset();
+}
+
 export function composerVimClaimsMapping(event: KeyboardEvent): boolean {
   const editor = isElementOfAnyWindow(event.target) && event.target.closest("[data-vim-enabled]");
   return !!editor && controllers.get(editor)?.claimsMapping(event) === true;
@@ -105,14 +111,17 @@ export function handleComposerVimKeyDown(
   const controller = composerVimController(view);
   if (controller) return controller.handleKeyDown(event, hooks);
   const pending = loading.get(view);
-  if (!pending || event.key !== "Escape" || !view.editable || event.isComposing) return false;
+  if (!pending || !view.editable || event.isComposing) return false;
+  if (pending.escape) return !event.ctrlKey && !event.metaKey && !event.altKey;
+  if (event.key !== "Escape") return false;
   if (!hooks.dismiss(event)) pending.escape = true;
   return true;
 }
 
 /** Outside insert mode, typed text never reaches the draft. */
-export function blocksComposerVimTextInput(state: EditorState): boolean {
-  const { mode } = readComposerVimState(state);
+export function blocksComposerVimTextInput(view: EditorView): boolean {
+  if (loading.get(view)?.escape) return true;
+  const { mode } = readComposerVimState(view.state);
   return mode !== "insert" && mode !== "replace";
 }
 
@@ -188,6 +197,7 @@ function searchDecorations(state: EditorState, query: RegExp): Decoration[] {
   let steps = 0;
   for (const match of projection.text.matchAll(pattern)) {
     if (++steps > MAX_SEARCH_SCAN_STEPS) break;
+    normalizeVimMatch(match);
     if (match[0].length === 0) continue;
     const from = composerVimPosition(projection, match.index);
     const to = composerVimPosition(projection, match.index + match[0].length);

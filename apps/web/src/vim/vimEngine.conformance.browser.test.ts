@@ -146,7 +146,7 @@ function createEditor(
         event.preventDefault();
         return true;
       },
-      handleTextInput: (view) => blocksComposerVimTextInput(view.state),
+      handleTextInput: (view) => blocksComposerVimTextInput(view),
     },
   });
   disposables.defer(() => editor.destroy());
@@ -169,7 +169,7 @@ function createEditor(
   Object.assign(editor.view.dom, {
     _handleInputEventForTest(text: string) {
       const { view } = editor;
-      if (blocksComposerVimTextInput(view.state)) return;
+      if (blocksComposerVimTextInput(view)) return;
       if (text === "\n") {
         splitBlock(view.state, view.dispatch);
         return;

@@ -45,7 +45,7 @@ const KEY_NAMES: Record<string, string> = {
   end: "End",
   pageup: "PageUp",
   pagedown: "PageDown",
-  lt: "<",
+  lt: "lt",
   bar: "|",
 };
 
@@ -71,7 +71,8 @@ function canonicalKey(written: string): string {
   }
   let key: string;
   if (name.length === 1) {
-    if (modifiers.length === 1 && modifiers[0] === "S") return name.toUpperCase();
+    if (modifiers.length === 1 && modifiers[0] === "S" && /^[a-zA-Z]$/.test(name))
+      return name.toUpperCase();
     if (modifiers.includes("S")) key = name.toUpperCase();
     else if (modifiers.length > 0 && /^[a-zA-Z]$/.test(name)) key = name.toLowerCase();
     else key = name;
@@ -103,6 +104,8 @@ export function parseVimrc(source: string) {
       .replace(/<leader>/gi, () => leader)
       .replace(/<localleader>/gi, () => localLeader)
       .replace(/<[^<>\s]+>/g, canonicalKey);
+  // Events carry a literal "<", but the core tokenizes mapping output before expanding <lt>.
+  const inputKeys = (text: string) => keys(text).replaceAll("<lt>", "<");
   source.split(/\r?\n/).forEach((raw, index) => {
     const line = raw.trim().replace(/^:+/, "");
     const reported = new Set<string>();
@@ -133,7 +136,7 @@ export function parseVimrc(source: string) {
         report("incomplete-mapping", line);
         return;
       }
-      const lhs = keys(split[1]!);
+      const lhs = inputKeys(split[1]!);
       if (lhs !== ":" && lhs.startsWith(":")) {
         report("unsupported", lhs);
         return;
@@ -146,7 +149,7 @@ export function parseVimrc(source: string) {
     }
     const unmap = UNMAP_COMMAND.exec(line);
     if (unmap) {
-      const lhs = keys(unmap[3]!);
+      const lhs = inputKeys(unmap[3]!);
       let removed = false;
       for (const context of contextsFor(unmap[1] ?? "", unmap[2] === "!")) {
         if (mappings[context].delete(lhs)) removed = true;
