@@ -9,21 +9,23 @@ import {
 
 describe("turnFoldReplies", () => {
   it("keeps the assistant context immediately before an answered question", () => {
-    const entries: TurnFoldReplyEntry[] = [
-      { kind: "assistant", id: "early", text: "Checking the codebase." },
-      { kind: "work" },
-      {
-        kind: "assistant",
-        id: "context",
-        text: "The pin icon is just the hover button on the highlighted row.",
-      },
-      { kind: "reasoning" },
-      { kind: "work", toolName: "AskUserQuestion" },
-      { kind: "question-answer" },
-      { kind: "work" },
-      { kind: "assistant", id: "final", text: "Sol round 2 is running." },
-    ];
-    expect([...selectRetainedTurnFoldAssistantIds(entries)]).toEqual(["context"]);
+    for (const toolName of ["AskUserQuestion", "Run ask_question"]) {
+      const entries: TurnFoldReplyEntry[] = [
+        { kind: "assistant", id: "early", text: "Checking the codebase." },
+        { kind: "work" },
+        {
+          kind: "assistant",
+          id: "context",
+          text: "The pin icon is just the hover button on the highlighted row.",
+        },
+        { kind: "reasoning" },
+        { kind: "work", toolName },
+        { kind: "question-answer" },
+        { kind: "work" },
+        { kind: "assistant", id: "final", text: "Sol round 2 is running." },
+      ];
+      expect([...selectRetainedTurnFoldAssistantIds(entries)]).toEqual(["context"]);
+    }
   });
 
   describe("a short sign-off after an answer", () => {

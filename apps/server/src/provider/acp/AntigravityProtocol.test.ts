@@ -495,7 +495,7 @@ describe("Antigravity permissions and questions", () => {
       requestedSchema: { type: "object", properties },
     } as EffectAcpSchema.CreateElicitationRequest);
 
-  it("asks each ask_question question once, in numeric order, with typed text to qN_other", () => {
+  it("asks each ask_question question once, in numeric order, requires answers, and keeps typed text distinct from option indices", () => {
     const form = askQuestion({
       q1: singleChoiceField,
       q1_other: otherField,
@@ -506,35 +506,87 @@ describe("Antigravity permissions and questions", () => {
     });
 
     expect(
-      form?.questions.map(({ id, header, question, allowCustomAnswer }) => ({
+      form?.questions.map(({ id, header, question, allowCustomAnswer, required, options }) => ({
         id,
         header,
         question,
         allowCustomAnswer,
+        required,
+        options,
       })),
     ).toEqual([
-      { id: "q1", header: "Question 1", question: singleChoiceField.title },
+      {
+        id: "q1",
+        header: "Question 1",
+        question: singleChoiceField.title,
+        required: true,
+        options: [
+          { label: "staging", description: "staging" },
+          { label: "production", description: "production" },
+        ],
+      },
       {
         id: "q2",
         header: "Question 2",
         question: multiChoiceField.title,
         allowCustomAnswer: true,
+        required: true,
+        options: [
+          { label: "Type checking", description: "Type checking" },
+          { label: "Unit tests", description: "Unit tests" },
+          { label: "Fuzzing", description: "Fuzzing" },
+        ],
       },
-      { id: "q10", header: "Question 3", question: "Ship it?" },
+      {
+        id: "q10",
+        header: "Question 3",
+        question: "Ship it?",
+        required: true,
+        options: [{ label: "Yes", description: "Yes" }],
+      },
     ]);
-    expect(form?.respond({ q1: "2", q2: ["1", "3"], q10: "1" })).toEqual({
+    expect(
+      form?.respond({ q1: "production", q2: ["Type checking", "Fuzzing"], q10: "Yes" }),
+    ).toEqual({
       action: "accept",
       content: { q1: "2", q2: ["1", "3"], q10: "1" },
     });
-    // q10 is optional in agy's schema, so skipping it still sends the other answers.
-    expect(form?.respond({ q1: "Use canary", q2: "Only integration checks" })).toEqual({
+    // Typed text that matches a 1-based option index ("2") routes to q1_other, not option #2.
+    expect(form?.respond({ q1: "2", q2: "Only integration checks" })).toEqual({
       action: "accept",
-      content: { q1_other: "Use canary", q2_other: "Only integration checks" },
+      content: { q1_other: "2", q2_other: "Only integration checks" },
     });
     const fileRef = 'Attached file "spec.txt": "/tmp/spec.txt"';
-    expect(form?.respond({ q2: ["1", "3", fileRef] })).toEqual({
+    expect(
+      form?.respond({
+        q1: `production\n\n${fileRef}`,
+        q2: ["Type checking", "Fuzzing", fileRef],
+      }),
+    ).toEqual({
       action: "accept",
-      content: { q2: ["1", "3"], q2_other: fileRef },
+      content: { q1: "2", q1_other: fileRef, q2: ["1", "3"], q2_other: fileRef },
+    });
+
+    const duplicates = askQuestion({
+      q1: {
+        type: "string",
+        title: "Pick one?",
+        oneOf: [
+          { const: "1", title: "Same" },
+          { const: "2", title: "Same" },
+          { const: "3", title: "Other" },
+        ],
+      },
+      q1_other: otherField,
+    });
+    expect(duplicates?.questions[0]?.options.map((option) => option.label)).toEqual([
+      "Same (1)",
+      "Same (2)",
+      "Other",
+    ]);
+    expect(duplicates?.respond({ q1: "Same (2)" })).toEqual({
+      action: "accept",
+      content: { q1: "2" },
     });
   });
 });
