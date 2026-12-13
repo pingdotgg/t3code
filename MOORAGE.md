@@ -1,0 +1,94 @@
+# Moorage Next: working on the fork
+
+Moorage Next is an unofficial fork of T3 Code (github.com/pingdotgg/t3code). Upstream lands hundreds of
+commits a day, so the fork changes as few upstream files as it can and merges upstream often.
+
+## Merging upstream
+
+Remotes: `origin` is this fork, `upstream` is T3 Code (fetch only).
+
+```sh
+git fetch upstream
+git switch -c merge-upstream-$(date +%Y%m%d) origin/main
+git merge upstream/main
+# resolve conflicts, run the checks for what conflicted, then push the branch and open a pull request
+```
+
+Never use GitHub's "Sync fork" button or `gh repo sync` once `main` has the fork's own commits: they
+refuse to sync or overwrite `main` with upstream's.
+
+When `README.md` conflicts, keep the fork's version. When upstream changes an icon file, keep the
+fork's file.
+
+## Where the fork's changes live
+
+- `packages/shared/src/productName.ts`: the product name, the one place to rename the app.
+- `apps/web/vite/productName.ts`: a build step that shows that name wherever upstream's web app says
+  "T3 Code" (and "T3 thread", "T3 server" and similar), including the translations, the page title
+  and the web app manifest. Upstream's text and translation files stay unchanged. Names of T3's own
+  services (T3 Connect, T3 Chat, the T3 team) stay as they are. It does not run in tests or on
+  server-written text.
+- `apps/web/src/components/T3Wordmark.tsx`: draws Moorage's anchor instead of upstream's wordmark;
+  `SidebarChrome.tsx` and `ui/standalone-page.tsx` print the product name beside it.
+- Icons: every file under `assets/dev`, `assets/nightly`, `assets/prod` and the icons in
+  `apps/web/public` keep upstream's file names but hold Moorage's anchor icon.
+- Desktop: `apps/desktop/src/app/DesktopEnvironment.ts`, `apps/desktop/package.json` (`productName`)
+  and `resolveDesktopProductName` in `scripts/build-desktop-artifact.ts`.
+- `README.md`, `MOORAGE.md`, the second copyright line in `LICENSE`, `.local/` in `.gitignore`, and
+  `scripts/moorage-next/`.
+
+Internal names stay upstream's: package scopes (`@t3tools/*`), the `t3` command, `T3CODE_*`
+environment variables and ids.
+
+## The installation on this machine
+
+Moorage Next runs as its own user service beside the official T3 Code (`t3code.service`, `~/.t3`),
+sharing nothing with it.
+
+| What               | Where                                                    |
+| ------------------ | -------------------------------------------------------- |
+| Service            | `moorage-next.service` (systemd user unit)               |
+| Server             | `http://127.0.0.1:3790`                                  |
+| Tailnet address    | `https://<machine>.<tailnet>.ts.net:9450` (tailnet only) |
+| Data (T3CODE_HOME) | `~/.local/share/moorage-next/home`                       |
+| Releases           | `~/.local/share/moorage-next/releases/<commit>`          |
+| Current release    | `~/.local/share/moorage-next/current` (link)             |
+| Service log        | `~/.local/share/moorage-next/logs/service.log`           |
+
+After merging to `main`, install the new commit:
+
+```sh
+git fetch origin && git switch --detach origin/main
+scripts/moorage-next/install.sh            # or: scripts/moorage-next/install.sh <commit>
+```
+
+It builds the commit in a temporary worktree the way T3 Code's release builds its CLI archive,
+unpacks it into a new release folder, points the unit at it and restarts only
+`moorage-next.service`. It keeps the three newest releases; installing an older commit switches back
+to it. The unit runs `t3 serve` directly, not T3's service launcher, because the launcher updates
+itself from T3 Code's official releases. It sets `DO_NOT_TRACK=1`, so the fork sends no usage data
+to T3's servers. Without the launcher, `t3 serve` also writes a five-minute pairing
+link to the service log on every start, so the log is readable only by its owner.
+
+The tailnet route was added once with
+`tailscale serve --bg --https=9450 http://127.0.0.1:3790`. Never use port 443 for it: a serve route
+on 443 turns off public Funnel for the machine's other apps.
+
+### Signing in from a browser
+
+A new browser needs a one-time pairing link. On this machine run:
+
+```sh
+scripts/moorage-next/pair.sh
+```
+
+and open the link it prints in the browser. The browser then stays signed in while it is used.
+
+### Toolchain
+
+`install.sh` needs `vp` (Vite+, which brings the Node and pnpm versions `package.json` pins), Rust's
+`cargo` and `patchelf`, found in `~/.local/share/moorage-next/toolchain/bin` or on `PATH`. The
+toolchain folder holds the `vp` binary from the npm package `@voidzero-dev/vite-plus-cli-linux-x64-gnu`
+(the `vite-plus` version in `pnpm-workspace.yaml`) with `VP_HOME` set to
+`~/.local/share/moorage-next/toolchain/vite-plus`, and `patchelf` from the NixOS/patchelf releases.
+Run `vp` with `VP_SELF_SETUP_NO_MODIFY_PATH=1`, or its first run adds itself to your shell profile.
