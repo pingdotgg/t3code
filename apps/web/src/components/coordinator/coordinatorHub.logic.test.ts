@@ -22,12 +22,22 @@ import {
   groupWorkerCardsByColumn,
   isCoordinatorProviderEntry,
   isHardReadOnlyCoordinatorProvider,
+  resolveCoordinatorBindingForEntry,
+  resolveCoordinatorHubRouteForThread,
   resolveCoordinatorProviderCandidate,
   resolveDelegatedCoordinatorDestination,
   resolveProjectCoordinatorThread,
   sidebarCoordinators,
   stripCoordinatorTitlePrefix,
 } from "./coordinatorHub.logic";
+import {
+  consumeCoordinatorDrillIn,
+  parseCoordinatorRightPaneMode,
+  recordCoordinatorDrillIn,
+  replaceCoordinatorDrillIn,
+  serializeCoordinatorRightPaneMode,
+  validateCoordinatorHubSearch,
+} from "./coordinatorNavigation";
 
 const ENV = EnvironmentId.make("env-local");
 const PROJ = ProjectId.make("proj-1");
@@ -609,5 +619,262 @@ describe("coordinatorHub.logic", () => {
     });
     expect(nonCoordinator?.isCoordinator).toBe(false);
     expect(nonCoordinator?.hubProjectKey).toBe("demo-key");
+  });
+});
+
+describe("resolveCoordinatorHubRouteForThread", () => {
+  const projectGroups = [
+    {
+      projectKey: "demo-key",
+      memberProjectRefs: [{ environmentId: ENV, projectId: PROJ }],
+    },
+  ];
+
+  it("matches exact coordinator bindings even without a Coordinator title prefix", () => {
+    const parent = makeShell({ id: "t-bound", title: "Custom lead thread" });
+    const match = resolveCoordinatorHubRouteForThread({
+      threadRef: { environmentId: ENV, threadId: parent.id },
+      threadShell: parent,
+      projectGroups,
+      bindings: { "demo-key": { environmentId: ENV, threadId: parent.id } },
+    });
+    expect(match).toEqual({
+      projectKey: "demo-key",
+      threadRef: { environmentId: ENV, threadId: parent.id },
+    });
+  });
+
+  it("matches local parent by Coordinator title or hard read-only Coordinator provider without pre-existing binding", () => {
+    const titled = makeShell({ id: "t-titled", title: "[Coordinator] Demo" });
+    expect(
+      resolveCoordinatorHubRouteForThread({
+        threadRef: { environmentId: ENV, threadId: titled.id },
+        threadShell: titled,
+        projectGroups,
+        bindings: {},
+      }),
+    ).toEqual({
+      projectKey: "demo-key",
+      threadRef: { environmentId: ENV, threadId: titled.id },
+    });
+
+    const hardCoordInstanceId = ProviderInstanceId.make("antigravity-coordinator");
+    const providerMatched = makeShell({
+      id: "t-hard",
+      title: "Architecture lead",
+      modelSelection: { instanceId: hardCoordInstanceId, model: "gemini-4-neon" },
+    });
+    const providers = new Map([
+      [
+        ENV,
+        new Map([
+          [
+            hardCoordInstanceId,
+            {
+              instanceId: hardCoordInstanceId,
+              displayName: "Antigravity Coordinator",
+              driverKind: ProviderDriverKind.make("antigravity"),
+            },
+          ],
+        ]),
+      ],
+    ]);
+    expect(
+      resolveCoordinatorHubRouteForThread({
+        threadRef: { environmentId: ENV, threadId: providerMatched.id },
+        threadShell: providerMatched,
+        providerEntriesByEnvironment: providers,
+        projectGroups,
+        bindings: {},
+      }),
+    ).toEqual({
+      projectKey: "demo-key",
+      threadRef: { environmentId: ENV, threadId: providerMatched.id },
+    });
+  });
+
+  it("matches remote delegatedFrom Coordinator with or without pre-existing binding", () => {
+    const remoteCoordRef = { environmentId: ENV, threadId: ThreadId.make("t-remote-coord") };
+    const delegatedFrom = {
+      environmentId: ENV,
+      threadId: remoteCoordRef.threadId,
+      projectId: PROJ,
+      title: "[Coordinator] Demo",
+    };
+
+    expect(
+      resolveCoordinatorHubRouteForThread({
+        threadRef: remoteCoordRef,
+        delegatedFrom,
+        projectGroups,
+        bindings: {},
+      }),
+    ).toEqual({ projectKey: "demo-key", threadRef: remoteCoordRef });
+
+    expect(
+      resolveCoordinatorHubRouteForThread({
+        threadRef: remoteCoordRef,
+        delegatedFrom: { ...delegatedFrom, title: "Lead without prefix", projectId: undefined },
+        projectGroups,
+        bindings: { "demo-key": remoteCoordRef },
+      }),
+    ).toEqual({ projectKey: "demo-key", threadRef: remoteCoordRef });
+  });
+
+  it("returns null for non-coordinator parents and non-root or deleted threads", () => {
+    const regular = makeShell({ id: "t-regular", title: "Normal parent thread" });
+    expect(
+      resolveCoordinatorHubRouteForThread({
+        threadRef: { environmentId: ENV, threadId: regular.id },
+        threadShell: regular,
+        projectGroups,
+        bindings: {},
+      }),
+    ).toBeNull();
+
+    const childWithCoordinatorTitle = makeShell({
+      id: "t-child",
+      title: "[Coordinator] Child",
+      lineage: {
+        rootThreadId: ThreadId.make("t-root"),
+        parentThreadId: ThreadId.make("t-root"),
+        relationshipToParent: "subagent",
+      },
+    });
+    expect(
+      resolveCoordinatorHubRouteForThread({
+        threadRef: { environmentId: ENV, threadId: childWithCoordinatorTitle.id },
+        threadShell: childWithCoordinatorTitle,
+        projectGroups,
+        bindings: {},
+      }),
+    ).toBeNull();
+
+    const deletedCoord = makeShell({
+      id: "t-deleted",
+      title: "[Coordinator] Demo",
+      deletedAt: "2026-12-12T12:00:00.000Z",
+    });
+    expect(
+      resolveCoordinatorHubRouteForThread({
+        threadRef: { environmentId: ENV, threadId: deletedCoord.id },
+        threadShell: deletedCoord,
+        projectGroups,
+        bindings: { "demo-key": { environmentId: ENV, threadId: deletedCoord.id } },
+      }),
+    ).toBeNull();
+  });
+});
+
+describe("resolveCoordinatorBindingForEntry", () => {
+  const group = {
+    projectKey: "demo-key",
+    memberProjectRefs: [{ environmentId: ENV, projectId: PROJ }],
+  };
+
+  it("preserves an existing live binding instead of overwriting with a newer coordinator", () => {
+    const pinned = makeShell({ id: "t-pinned", title: "Pinned lead" });
+    const latest = makeShell({
+      id: "t-latest",
+      title: "[Coordinator] Demo",
+      updatedAt: "2026-12-13T10:00:00.000Z",
+    });
+    expect(
+      resolveCoordinatorBindingForEntry({
+        group,
+        threads: [pinned, latest],
+        existingBinding: { environmentId: ENV, threadId: pinned.id },
+        latestCoordinator: latest,
+      }),
+    ).toEqual({ action: "preserve" });
+  });
+
+  it("falls back to binding latest when the stored binding is missing, archived, or deleted", () => {
+    const latest = makeShell({ id: "t-latest", title: "[Coordinator] Demo" });
+    const archived = makeShell({
+      id: "t-archived",
+      archivedAt: "2026-12-13T09:00:00.000Z",
+    });
+    const deleted = makeShell({
+      id: "t-deleted",
+      deletedAt: "2026-12-13T09:00:00.000Z",
+    });
+
+    for (const existingBinding of [
+      undefined,
+      { environmentId: ENV, threadId: archived.id },
+      { environmentId: ENV, threadId: deleted.id },
+      { environmentId: ENV, threadId: ThreadId.make("t-missing") },
+    ]) {
+      expect(
+        resolveCoordinatorBindingForEntry({
+          group,
+          threads: [archived, deleted, latest],
+          existingBinding,
+          latestCoordinator: latest,
+        }),
+      ).toEqual({
+        action: "bind",
+        threadRef: { environmentId: ENV, threadId: latest.id },
+      });
+    }
+
+    expect(
+      resolveCoordinatorBindingForEntry({
+        group,
+        threads: [],
+        existingBinding: undefined,
+        latestCoordinator: null,
+      }),
+    ).toEqual({ action: "create_or_empty" });
+  });
+});
+
+describe("coordinatorNavigation right-pane URL and drill-in history", () => {
+  it("round-trips right-pane modes cleanly through search params", () => {
+    const workerRef = { environmentId: ENV, threadId: ThreadId.make("t-worker") };
+    const modes = [
+      { kind: "board" as const },
+      { kind: "library" as const },
+      { kind: "context" as const },
+      { kind: "diff" as const, workerRef },
+      { kind: "thread" as const, workerRef },
+      { kind: "thread" as const, workerRef, returnPane: "library" as const },
+      {
+        kind: "file" as const,
+        environmentId: ENV,
+        filePath: "docs/plan.md",
+        title: "Architecture Plan",
+        returnPane: "library" as const,
+      },
+    ];
+    for (const mode of modes) {
+      const search = serializeCoordinatorRightPaneMode(mode);
+      const validated = validateCoordinatorHubSearch(search as Record<string, unknown>);
+      expect(parseCoordinatorRightPaneMode(validated)).toEqual(mode);
+    }
+    expect(serializeCoordinatorRightPaneMode({ kind: "board" })).toEqual({});
+  });
+
+  it("tracks in-session drill-in entries across in-pane replacements and consumes on back", () => {
+    const fileA = {
+      kind: "file" as const,
+      environmentId: ENV,
+      filePath: "a.md",
+      title: "a.md",
+      returnPane: "library" as const,
+    };
+    const fileB = {
+      kind: "file" as const,
+      environmentId: ENV,
+      filePath: "b.md",
+      title: "b.md",
+      returnPane: "library" as const,
+    };
+    recordCoordinatorDrillIn("proj-nav", 4, fileA);
+    replaceCoordinatorDrillIn("proj-nav", 4, fileA, fileB);
+    expect(consumeCoordinatorDrillIn("proj-nav", 4, fileA)).toBe(false);
+    expect(consumeCoordinatorDrillIn("proj-nav", 4, fileB)).toBe(true);
+    expect(consumeCoordinatorDrillIn("proj-nav", 4, fileB)).toBe(false);
   });
 });

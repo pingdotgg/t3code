@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { deriveWorkspaceMutationId } from "@t3tools/client-runtime/state/threads";
 import type {
@@ -30,6 +31,7 @@ import {
 import { lazy, Suspense, useState } from "react";
 
 import { ComposerHandleContext } from "~/composerHandleContext";
+import { FileMetadataThreadProvider } from "~/hooks/FileMetadataThreadProvider";
 import { useWorkspaceRevision } from "~/hooks/useWorkspaceRevision";
 import type { SideChatParentPanel } from "~/lib/sideChatPane";
 import { cn } from "~/lib/utils";
@@ -40,6 +42,7 @@ import {
   useQuietThreadShell,
   useThreadCheckpointSummaries,
 } from "~/state/entities";
+import { primaryServerKeybindingsAtom, serverEnvironment } from "~/state/server";
 import { useEnvironmentShellHasSnapshot } from "~/state/shell";
 import { textDirection } from "~/textDirection";
 import { useThreadPopout } from "~/threadPopoutStore";
@@ -63,19 +66,25 @@ import {
   type WorkerKanbanColumn,
 } from "./coordinatorHub.logic";
 import type { CoordinatorBoardScope } from "./coordinatorHubStore";
+import { coordinatorFileBaseName, type CoordinatorRightPaneMode } from "./coordinatorNavigation";
 import { CoordinatorWorkerCard } from "./CoordinatorWorkerCard";
 import { ProjectContextPanel } from "./ProjectContextPanel";
 import { ProjectLibraryPanel, type LibraryEnvironmentOption } from "./ProjectLibraryPanel";
 
 const DiffPanel = lazy(() => import("../DiffPanel"));
+const FilePreviewPanel = lazy(() => import("../files/FilePreviewPanel"));
 const NO_OP_RUN_SHELL = () => {};
 
-export type CoordinatorRightPaneMode =
-  | { readonly kind: "board" }
-  | { readonly kind: "diff"; readonly workerRef: ScopedThreadRef }
-  | { readonly kind: "thread"; readonly workerRef: ScopedThreadRef }
-  | { readonly kind: "library" }
-  | { readonly kind: "context" };
+export type { CoordinatorRightPaneMode };
+
+export interface CoordinatorFilePreviewTarget {
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId;
+  readonly projectName: string;
+  readonly workspaceRoot: string;
+  readonly threadRef: ScopedThreadRef;
+  readonly composerDraftTarget: ScopedThreadRef;
+}
 
 const COLUMN_META: ReadonlyArray<{
   readonly key: WorkerKanbanColumn;
@@ -130,6 +139,75 @@ function EmbeddedWorkerDiffView(props: { readonly threadRef: ScopedThreadRef }) 
         visible
       />
     </Suspense>
+  );
+}
+
+function EmbeddedLibraryFileView(props: {
+  readonly environmentId: EnvironmentId;
+  readonly filePath: string;
+  readonly target: CoordinatorFilePreviewTarget;
+  readonly onOpenFile: (nextRelativePath: string) => void;
+}) {
+  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const serverConfig = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
+  const availableEditors = serverConfig?.availableEditors ?? [];
+  const sourceKey = `${props.environmentId}:${props.filePath}`;
+  const [folderState, setFolderState] = useState<{
+    readonly sourceKey: string;
+    readonly relativePath: string | null;
+    readonly folderTrail: string | undefined;
+  } | null>(null);
+  const [pendingPath, setPendingPath] = useState<string | null>(null);
+
+  const effectiveRelativePath =
+    folderState?.sourceKey === sourceKey ? folderState.relativePath : props.filePath;
+  const effectiveFolderTrail =
+    folderState?.sourceKey === sourceKey ? folderState.folderTrail : undefined;
+
+  return (
+    <FileMetadataThreadProvider
+      threadRef={props.target.threadRef}
+      cwd={props.target.workspaceRoot}
+      checkpoints={undefined}
+      checkpointScopes={undefined}
+    >
+      <Suspense fallback={null}>
+        <FilePreviewPanel
+          key={`${props.environmentId}:${props.target.workspaceRoot}`}
+          environmentId={props.environmentId}
+          cwd={props.target.workspaceRoot}
+          projectName={props.target.projectName}
+          projectId={props.target.projectId}
+          threadRef={props.target.threadRef}
+          composerDraftTarget={props.target.composerDraftTarget}
+          keybindings={keybindings}
+          availableEditors={availableEditors}
+          openInShortcutEnabled={false}
+          relativePath={effectiveRelativePath}
+          revealLine={null}
+          revealRequestId={0}
+          onOpenFile={(nextRelativePath) => {
+            setFolderState(null);
+            props.onOpenFile(nextRelativePath);
+          }}
+          onNavigateFolder={(nextRelativePath, nextFolderTrail) => {
+            setFolderState({
+              sourceKey,
+              relativePath: nextRelativePath === "" ? null : nextRelativePath,
+              folderTrail: nextFolderTrail,
+            });
+          }}
+          folderTrail={effectiveFolderTrail}
+          onPendingChange={(path, pending) => {
+            setPendingPath((current) => (pending ? path : current === path ? null : current));
+          }}
+          selectedFilePending={
+            effectiveRelativePath !== null && pendingPath === effectiveRelativePath
+          }
+          workspaceMutationId={null}
+        />
+      </Suspense>
+    </FileMetadataThreadProvider>
   );
 }
 
@@ -260,9 +338,13 @@ export interface CoordinatorKanbanWallProps {
   readonly onOpenLibraryThread: (item: ProjectLibraryItem) => void;
   readonly onScopeChange: (scope: CoordinatorBoardScope) => void;
   readonly onModeChange: (mode: CoordinatorRightPaneMode) => void;
+  readonly onBackFromDrillIn?: () => void;
   readonly onCollapse: () => void;
   readonly onOpenMainView: (threadRef: ScopedThreadRef) => void;
   readonly onStopWorker: (card: CoordinatorWorkerCardModel) => void;
+  readonly resolveFilePreviewTarget?: (
+    environmentId: EnvironmentId,
+  ) => CoordinatorFilePreviewTarget | null;
   readonly resolveRemoteCoordinator?: (input: {
     readonly workerRef: ScopedThreadRef;
     readonly delegatedFrom: OrchestrationV2DelegatedFrom | null;
@@ -389,70 +471,97 @@ export function CoordinatorKanbanWall(props: CoordinatorKanbanWallProps) {
     (!activeCard.isRemote || activeCard.remoteConnectionState === "connected");
   const canStopActiveWorker =
     activeCard !== null && activeCard.active && props.canOperate && activeCardCanOperate;
+  const isDrillIn = mode.kind === "thread" || mode.kind === "file";
+  const drillInReturnPane =
+    mode.kind === "file"
+      ? mode.returnPane
+      : mode.kind === "thread"
+        ? (mode.returnPane ?? "board")
+        : "board";
+  const handleBackFromDrillIn = () => {
+    if (props.onBackFromDrillIn) {
+      props.onBackFromDrillIn();
+      return;
+    }
+    props.onModeChange({ kind: drillInReturnPane });
+  };
+  const activeFileTitle =
+    mode.kind === "file" ? mode.title.trim() || coordinatorFileBaseName(mode.filePath) : "";
+  const activeFileIsRemote =
+    mode.kind === "file" &&
+    coordinatorRef !== null &&
+    mode.environmentId !== coordinatorRef.environmentId;
+  const activeFileOwnEnv =
+    mode.kind === "file" ? props.ownEnvironmentsById.get(mode.environmentId) : undefined;
+  const activeFileEnvLabel =
+    mode.kind === "file"
+      ? (activeFileOwnEnv?.label ?? props.linkedEnvironmentLabels.get(mode.environmentId) ?? null)
+      : null;
+  const activeFileTarget =
+    mode.kind === "file" ? (props.resolveFilePreviewTarget?.(mode.environmentId) ?? null) : null;
 
-  const panelTabs =
-    mode.kind !== "thread" ? (
-      <div className="min-w-0 max-w-full overflow-hidden @max-[24rem]/board:[&_[data-slot=toggle]]:gap-1 @max-[24rem]/board:[&_[data-slot=toggle]]:px-1.5">
-        <ToggleGroup
-          aria-label={gt`Right panel view`}
-          variant="segmented"
-          value={[mode.kind]}
-          onValueChange={(value) => {
-            const next = value[0];
-            if (next === "board") {
-              props.onModeChange({ kind: "board" });
-            } else if (next === "diff" && firstDiffable !== null) {
-              props.onModeChange({ kind: "diff", workerRef: firstDiffable.threadRef });
-            } else if (next === "library") {
-              props.onModeChange({ kind: "library" });
-            } else if (next === "context") {
-              props.onModeChange({ kind: "context" });
-            }
-          }}
+  const panelTabs = !isDrillIn ? (
+    <div className="min-w-0 max-w-full overflow-hidden @max-[24rem]/board:[&_[data-slot=toggle]]:gap-1 @max-[24rem]/board:[&_[data-slot=toggle]]:px-1.5">
+      <ToggleGroup
+        aria-label={gt`Right panel view`}
+        variant="segmented"
+        value={[mode.kind]}
+        onValueChange={(value) => {
+          const next = value[0];
+          if (next === "board") {
+            props.onModeChange({ kind: "board" });
+          } else if (next === "diff" && firstDiffable !== null) {
+            props.onModeChange({ kind: "diff", workerRef: firstDiffable.threadRef });
+          } else if (next === "library") {
+            props.onModeChange({ kind: "library" });
+          } else if (next === "context") {
+            props.onModeChange({ kind: "context" });
+          }
+        }}
+      >
+        <Toggle value="board" aria-label={gt`Desks`} title={gt`Desks`}>
+          <LayoutGridIcon aria-hidden className="size-3.5" />
+          <span className="hidden @min-[24rem]/board:inline [[data-pressed]_&]:inline">
+            <T>Desks</T>
+          </span>
+          <span className="text-2xs tabular-nums text-muted-foreground">{cards.length}</span>
+        </Toggle>
+        <Toggle
+          value="diff"
+          aria-label={gt`Diff`}
+          title={gt`Diff`}
+          disabled={mode.kind !== "diff" && firstDiffable === null}
         >
-          <Toggle value="board" aria-label={gt`Desks`} title={gt`Desks`}>
-            <LayoutGridIcon aria-hidden className="size-3.5" />
-            <span className="hidden @min-[24rem]/board:inline [[data-pressed]_&]:inline">
-              <T>Desks</T>
+          <FileDiffIcon aria-hidden className="size-3.5" />
+          <span className="hidden @min-[24rem]/board:inline [[data-pressed]_&]:inline">
+            <T>Diff</T>
+          </span>
+        </Toggle>
+        <Toggle value="library" aria-label={gt`Library`} title={gt`Library`}>
+          <BookMarkedIcon aria-hidden className="size-3.5" />
+          <span className="hidden @min-[24rem]/board:inline [[data-pressed]_&]:inline">
+            <T>Library</T>
+          </span>
+          {activeLibraryCount > 0 ? (
+            <span className="text-2xs tabular-nums text-muted-foreground">
+              {activeLibraryCount}
             </span>
-            <span className="text-2xs tabular-nums text-muted-foreground">{cards.length}</span>
-          </Toggle>
-          <Toggle
-            value="diff"
-            aria-label={gt`Diff`}
-            title={gt`Diff`}
-            disabled={mode.kind !== "diff" && firstDiffable === null}
-          >
-            <FileDiffIcon aria-hidden className="size-3.5" />
-            <span className="hidden @min-[24rem]/board:inline [[data-pressed]_&]:inline">
-              <T>Diff</T>
-            </span>
-          </Toggle>
-          <Toggle value="library" aria-label={gt`Library`} title={gt`Library`}>
-            <BookMarkedIcon aria-hidden className="size-3.5" />
-            <span className="hidden @min-[24rem]/board:inline [[data-pressed]_&]:inline">
-              <T>Library</T>
-            </span>
-            {activeLibraryCount > 0 ? (
-              <span className="text-2xs tabular-nums text-muted-foreground">
-                {activeLibraryCount}
-              </span>
-            ) : null}
-          </Toggle>
-          <Toggle value="context" aria-label={gt`Context`} title={gt`Context`}>
-            <BookTextIcon aria-hidden className="size-3.5" />
-            <span className="hidden @min-[24rem]/board:inline [[data-pressed]_&]:inline">
-              <T>Context</T>
-            </span>
-            {props.projectContextSnapshot !== null &&
-            (props.projectContextSnapshot.instructions.trim().length > 0 ||
-              props.projectContextSnapshot.memories.some((entry) => entry.status === "active")) ? (
-              <span aria-hidden className="size-1.5 rounded-full bg-primary" />
-            ) : null}
-          </Toggle>
-        </ToggleGroup>
-      </div>
-    ) : null;
+          ) : null}
+        </Toggle>
+        <Toggle value="context" aria-label={gt`Context`} title={gt`Context`}>
+          <BookTextIcon aria-hidden className="size-3.5" />
+          <span className="hidden @min-[24rem]/board:inline [[data-pressed]_&]:inline">
+            <T>Context</T>
+          </span>
+          {props.projectContextSnapshot !== null &&
+          (props.projectContextSnapshot.instructions.trim().length > 0 ||
+            props.projectContextSnapshot.memories.some((entry) => entry.status === "active")) ? (
+            <span aria-hidden className="size-1.5 rounded-full bg-primary" />
+          ) : null}
+        </Toggle>
+      </ToggleGroup>
+    </div>
+  ) : null;
 
   return (
     <aside
@@ -474,8 +583,10 @@ export function CoordinatorKanbanWall(props: CoordinatorKanbanWallProps) {
                   <Button
                     size="xs"
                     variant="ghost"
-                    aria-label={gt`Back to Desks`}
-                    onClick={() => props.onModeChange({ kind: "board" })}
+                    aria-label={
+                      drillInReturnPane === "library" ? gt`Back to Library` : gt`Back to Desks`
+                    }
+                    onClick={handleBackFromDrillIn}
                   >
                     <ArrowLeftIcon aria-hidden />
                     <span
@@ -484,11 +595,11 @@ export function CoordinatorKanbanWall(props: CoordinatorKanbanWallProps) {
                         applyWcoHeaderReserve && "wco:hidden",
                       )}
                     >
-                      <T>Desks</T>
+                      {drillInReturnPane === "library" ? <T>Library</T> : <T>Desks</T>}
                     </span>
                   </Button>
                 }
-                label={gt`Back to Desks`}
+                label={drillInReturnPane === "library" ? gt`Back to Library` : gt`Back to Desks`}
                 side="bottom"
               />
               <span
@@ -512,6 +623,45 @@ export function CoordinatorKanbanWall(props: CoordinatorKanbanWallProps) {
                     <WifiOffIcon aria-hidden className="size-2.5 shrink-0" />
                   )}
                   <span className="max-w-24 truncate">{activeWorkerEnvLabel}</span>
+                </span>
+              ) : null}
+            </>
+          ) : mode.kind === "file" ? (
+            <>
+              <SharedTooltipTrigger
+                render={
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    aria-label={
+                      mode.returnPane === "library" ? gt`Back to Library` : gt`Back to Desks`
+                    }
+                    onClick={handleBackFromDrillIn}
+                  >
+                    <ArrowLeftIcon aria-hidden />
+                    <span
+                      className={cn(
+                        "hidden @min-[28rem]/board:inline",
+                        applyWcoHeaderReserve && "wco:hidden",
+                      )}
+                    >
+                      {mode.returnPane === "library" ? <T>Library</T> : <T>Desks</T>}
+                    </span>
+                  </Button>
+                }
+                label={mode.returnPane === "library" ? gt`Back to Library` : gt`Back to Desks`}
+                side="bottom"
+              />
+              <span
+                className="min-w-0 flex-1 truncate text-xs font-medium text-foreground"
+                dir={textDirection(activeFileTitle)}
+              >
+                {activeFileTitle}
+              </span>
+              {activeFileIsRemote && activeFileEnvLabel ? (
+                <span className="hidden min-w-0 shrink-0 items-center gap-1 rounded-full bg-info/10 px-2 py-0.5 text-3xs font-medium text-info-foreground @min-[26rem]/board:inline-flex">
+                  <ServerIcon aria-hidden className="size-2.5 shrink-0" />
+                  <span className="max-w-24 truncate">{activeFileEnvLabel}</span>
                 </span>
               ) : null}
             </>
@@ -657,7 +807,7 @@ export function CoordinatorKanbanWall(props: CoordinatorKanbanWallProps) {
         </div>
       </header>
 
-      {mode.kind !== "thread" && applyWcoHeaderReserve ? (
+      {!isDrillIn && applyWcoHeaderReserve ? (
         <div className="hidden shrink-0 items-center border-b border-border/60 px-2.5 py-1.5 wco:flex">
           {panelTabs}
         </div>
@@ -955,6 +1105,46 @@ export function CoordinatorKanbanWall(props: CoordinatorKanbanWallProps) {
           canOperate={props.canOperate}
           onRefresh={props.onRefreshProjectContext}
         />
+      ) : mode.kind === "file" ? (
+        <div
+          data-testid="coordinator-library-file-pane"
+          className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background"
+        >
+          {activeFileTarget !== null ? (
+            <EmbeddedLibraryFileView
+              environmentId={mode.environmentId}
+              filePath={mode.filePath}
+              target={activeFileTarget}
+              onOpenFile={(nextRelativePath) =>
+                props.onModeChange({
+                  kind: "file",
+                  environmentId: mode.environmentId,
+                  filePath: nextRelativePath,
+                  title: coordinatorFileBaseName(nextRelativePath),
+                  returnPane: mode.returnPane,
+                })
+              }
+            />
+          ) : (
+            <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
+              <span className="flex size-10 items-center justify-center rounded-full border border-border/70 bg-muted/60 text-muted-foreground">
+                <WifiOffIcon aria-hidden className="size-4" />
+              </span>
+              <div className="flex max-w-xs flex-col gap-1">
+                <p className="text-xs font-medium text-foreground">
+                  <T>File preview unavailable</T>
+                </p>
+                <p className="break-all font-mono text-2xs text-muted-foreground">
+                  {mode.filePath}
+                </p>
+              </div>
+              <Button size="xs" variant="outline" onClick={handleBackFromDrillIn}>
+                <ArrowLeftIcon aria-hidden />
+                {mode.returnPane === "library" ? <T>Back to Library</T> : <T>Back to Desks</T>}
+              </Button>
+            </div>
+          )}
+        </div>
       ) : (
         <div className="flex min-h-0 flex-1 flex-col bg-background">
           {showRemoteCoordinatorNotice &&
@@ -983,8 +1173,8 @@ export function CoordinatorKanbanWall(props: CoordinatorKanbanWallProps) {
               }}
               parentPanel={props.parentPanel}
               hideHeader
-              onClose={() => props.onModeChange({ kind: "board" })}
-              onBackToSubagents={() => props.onModeChange({ kind: "board" })}
+              onClose={handleBackFromDrillIn}
+              onBackToSubagents={handleBackFromDrillIn}
               onOpenInMainView={() => props.onOpenMainView(mode.workerRef)}
             />
           ) : activeWorkerConnected ? (
@@ -1006,9 +1196,9 @@ export function CoordinatorKanbanWall(props: CoordinatorKanbanWallProps) {
               })}
               visible
               hideHeader
-              onBackToSubagents={() => props.onModeChange({ kind: "board" })}
+              onBackToSubagents={handleBackFromDrillIn}
               onOpenInMainView={() => props.onOpenMainView(mode.workerRef)}
-              onClose={() => props.onModeChange({ kind: "board" })}
+              onClose={handleBackFromDrillIn}
             />
           ) : (
             <div
@@ -1041,13 +1231,9 @@ export function CoordinatorKanbanWall(props: CoordinatorKanbanWallProps) {
                 </p>
               ) : null}
               <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-                <Button
-                  size="xs"
-                  variant="outline"
-                  onClick={() => props.onModeChange({ kind: "board" })}
-                >
+                <Button size="xs" variant="outline" onClick={handleBackFromDrillIn}>
                   <ArrowLeftIcon aria-hidden />
-                  <T>Back to Desks</T>
+                  {drillInReturnPane === "library" ? <T>Back to Library</T> : <T>Back to Desks</T>}
                 </Button>
                 {activeWorkerOwnEnv !== undefined ? (
                   <Button

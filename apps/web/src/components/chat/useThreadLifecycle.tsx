@@ -91,6 +91,10 @@ import { Atom } from "effect/reactivity";
 import { environmentThreadDetails } from "../../state/threads";
 import { type SideThreadOpenIntent, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
 import { openSideThread, resolveThreadOpenRoute } from "../../lib/sideChatPane";
+import {
+  bindAndOpenCoordinatorHub,
+  resolveCoordinatorHubRouteFromState,
+} from "../coordinator/coordinatorNavigation";
 import type { useLocalDispatchState } from "./useLocalDispatchState";
 const RELATED_THREAD_SHELL_WAIT_MS = 1_000;
 
@@ -542,6 +546,16 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     }
     const routeRef = resolveThreadOpenRoute(threadRef, shell, view !== window);
     if (scopedThreadKey(routeRef) === routeThreadKey) return;
+    const routeShell =
+      scopedThreadKey(routeRef) === scopedThreadKey(threadRef) ? shell : readThreadShell(routeRef);
+    const coordinatorHubRoute = resolveCoordinatorHubRouteFromState({
+      threadRef: routeRef,
+      threadShell: routeShell,
+    });
+    if (coordinatorHubRoute !== null) {
+      bindAndOpenCoordinatorHub(navigate, coordinatorHubRoute);
+      return;
+    }
     void navigate({
       to: "/$environmentId/$threadId",
       params: buildThreadRouteParams(routeRef),

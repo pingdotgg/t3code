@@ -62,6 +62,24 @@ export interface RemoteCoordinatorDestination {
   readonly isCoordinator: boolean;
 }
 
+export interface CoordinatorHubProjectGroup {
+  readonly projectKey: string;
+  readonly memberProjectRefs: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly projectId: ProjectId;
+  }>;
+}
+
+export interface CoordinatorHubRouteMatch {
+  readonly projectKey: string;
+  readonly threadRef: ScopedThreadRef;
+}
+
+export type CoordinatorEntryResolution =
+  | { readonly action: "preserve" }
+  | { readonly action: "bind"; readonly threadRef: ScopedThreadRef }
+  | { readonly action: "create_or_empty" };
+
 export interface CoordinatorWorkerCardModel {
   readonly id: string;
   readonly threadRef: ScopedThreadRef | null;
@@ -262,6 +280,125 @@ export function resolveProjectCoordinatorThread(input: {
     if (!latest || thread.updatedAt > latest.updatedAt) latest = thread;
   }
   return latest;
+}
+
+export function resolveCoordinatorHubRouteForThread(input: {
+  readonly threadRef: ScopedThreadRef;
+  readonly threadShell?:
+    | Pick<
+        EnvironmentThreadShell,
+        | "id"
+        | "projectId"
+        | "title"
+        | "modelSelection"
+        | "lineage"
+        | "delegatedFrom"
+        | "deletedAt"
+        | "archivedAt"
+      >
+    | Pick<
+        OrchestrationV2ThreadShell,
+        | "id"
+        | "projectId"
+        | "title"
+        | "modelSelection"
+        | "lineage"
+        | "delegatedFrom"
+        | "deletedAt"
+        | "archivedAt"
+      >
+    | null
+    | undefined;
+  readonly delegatedFrom?: OrchestrationV2DelegatedFrom | null | undefined;
+  readonly providerEntriesByEnvironment?:
+    | ReadonlyMap<
+        string,
+        ReadonlyMap<
+          string,
+          Pick<ProviderInstanceEntry, "instanceId" | "displayName" | "driverKind">
+        >
+      >
+    | undefined;
+  readonly projectGroups: ReadonlyArray<CoordinatorHubProjectGroup>;
+  readonly bindings: Readonly<Record<string, StoredCoordinatorBinding>>;
+}): CoordinatorHubRouteMatch | null {
+  const { threadRef, threadShell, delegatedFrom, projectGroups, bindings } = input;
+  if (
+    threadShell != null &&
+    (threadShell.deletedAt !== null ||
+      threadShell.archivedAt !== null ||
+      threadShell.lineage.parentThreadId !== null ||
+      threadShell.delegatedFrom != null)
+  ) {
+    return null;
+  }
+
+  for (const [projectKey, binding] of Object.entries(bindings)) {
+    if (
+      binding.environmentId === threadRef.environmentId &&
+      binding.threadId === threadRef.threadId &&
+      projectGroups.some((group) => group.projectKey === projectKey)
+    ) {
+      return { projectKey, threadRef };
+    }
+  }
+
+  const title = threadShell?.title ?? delegatedFrom?.title ?? "";
+  const providerEntry =
+    threadShell != null
+      ? input.providerEntriesByEnvironment
+          ?.get(threadRef.environmentId)
+          ?.get(threadShell.modelSelection.instanceId)
+      : undefined;
+  if (!isCoordinatorThreadTitle(title) && !isHardReadOnlyCoordinatorProvider(providerEntry)) {
+    return null;
+  }
+
+  const projectId = threadShell?.projectId ?? delegatedFrom?.projectId ?? null;
+  if (projectId === null) return null;
+
+  const matchedGroup = projectGroups.find((group) =>
+    group.memberProjectRefs.some(
+      (ref) => ref.environmentId === threadRef.environmentId && ref.projectId === projectId,
+    ),
+  );
+  if (!matchedGroup) return null;
+
+  return { projectKey: matchedGroup.projectKey, threadRef };
+}
+
+export function resolveCoordinatorBindingForEntry(input: {
+  readonly group: Pick<SidebarProjectSnapshot, "projectKey" | "memberProjectRefs">;
+  readonly threads: ReadonlyArray<
+    Pick<EnvironmentThreadShell, "environmentId" | "id" | "projectId" | "deletedAt" | "archivedAt">
+  >;
+  readonly existingBinding: StoredCoordinatorBinding | null | undefined;
+  readonly latestCoordinator:
+    | Pick<EnvironmentThreadShell, "environmentId" | "id">
+    | null
+    | undefined;
+}): CoordinatorEntryResolution {
+  if (input.existingBinding) {
+    const memberKeys = new Set(
+      input.group.memberProjectRefs.map((ref) => `${ref.environmentId}:${ref.projectId}`),
+    );
+    const hasLiveBoundThread = input.threads.some(
+      (thread) =>
+        thread.environmentId === input.existingBinding?.environmentId &&
+        thread.id === input.existingBinding.threadId &&
+        thread.deletedAt === null &&
+        thread.archivedAt === null &&
+        memberKeys.has(`${thread.environmentId}:${thread.projectId}`),
+    );
+    if (hasLiveBoundThread) return { action: "preserve" };
+  }
+  if (input.latestCoordinator) {
+    return {
+      action: "bind",
+      threadRef: scopeThreadRef(input.latestCoordinator.environmentId, input.latestCoordinator.id),
+    };
+  }
+  return { action: "create_or_empty" };
 }
 
 interface SidebarCoordinator {

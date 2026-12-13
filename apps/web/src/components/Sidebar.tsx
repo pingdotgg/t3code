@@ -6,6 +6,7 @@ import { useCreateCoordinator } from "./coordinator/useCreateCoordinator";
 import { useCoordinatorHubStore } from "./coordinator/coordinatorHubStore";
 import {
   decodeProjectKeyParam,
+  resolveCoordinatorBindingForEntry,
   sidebarCoordinators,
   resolveCoordinatorProviderCandidate,
 } from "./coordinator/coordinatorHub.logic";
@@ -1311,28 +1312,37 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const createCoordinator = useCreateCoordinator();
   const enterCoordinator = useStableCallback((group: SidebarProjectSnapshot) => {
     const coordinator = coordinators.byProject.get(group.projectKey);
-    const latest = coordinator?.latest;
-    const primary = group.memberProjects[0];
-    if (latest) {
+    const existingBinding =
+      useCoordinatorHubStore.getState().coordinatorByProjectKey[group.projectKey];
+    const resolution = resolveCoordinatorBindingForEntry({
+      group,
+      threads: allThreads,
+      existingBinding,
+      latestCoordinator: coordinator?.latest,
+    });
+    if (resolution.action === "bind") {
       useCoordinatorHubStore
         .getState()
-        .setProjectCoordinator(group.projectKey, scopeThreadRef(latest.environmentId, latest.id));
-    } else if (
-      coordinator &&
-      primary &&
-      group.memberProjectRefs.every((ref) => serverConfigs.has(ref.environmentId))
-    ) {
-      const settings = serverConfigs.get(primary.environmentId)?.settings;
-      const providers = readEnvironmentProviders(primary.environmentId);
-      if (settings && providers) {
-        const { defaultModelSelection } = resolveCoordinatorProviderCandidate({
-          settings,
-          providers,
-          projectId: primary.id,
-          explicitInstanceId: null,
-          preferredInstanceId: useCoordinatorHubStore.getState().preferredProviderInstanceId,
-        });
-        if (defaultModelSelection) void createCoordinator(group, defaultModelSelection);
+        .setProjectCoordinator(group.projectKey, resolution.threadRef);
+    } else if (resolution.action === "create_or_empty") {
+      const primary = group.memberProjects[0];
+      if (
+        coordinator &&
+        primary &&
+        group.memberProjectRefs.every((ref) => serverConfigs.has(ref.environmentId))
+      ) {
+        const settings = serverConfigs.get(primary.environmentId)?.settings;
+        const providers = readEnvironmentProviders(primary.environmentId);
+        if (settings && providers) {
+          const { defaultModelSelection } = resolveCoordinatorProviderCandidate({
+            settings,
+            providers,
+            projectId: primary.id,
+            explicitInstanceId: null,
+            preferredInstanceId: useCoordinatorHubStore.getState().preferredProviderInstanceId,
+          });
+          if (defaultModelSelection) void createCoordinator(group, defaultModelSelection);
+        }
       }
     }
     openProjectCoordinatorHub(group);
@@ -1343,14 +1353,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         setOpenMobile(false);
       }
       void router.navigate({
-        to: "/projects/$projectKey",
-        params: {
-          projectKey: getSidebarProjectSettingsKey(
+        to: "/settings/projects",
+        search: {
+          project: getSidebarProjectSettingsKey(
             projectGroup,
             projectGroupingSettings,
             projects,
             projectRef,
           ),
+          machine: undefined,
         },
       });
     },

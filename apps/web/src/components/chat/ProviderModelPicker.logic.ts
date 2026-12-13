@@ -2,6 +2,23 @@ import type { ProviderDriverKind } from "@t3tools/contracts";
 
 import type { ModelEsque } from "./providerIconUtils";
 
+export interface ProviderModelPickerHeaderAction {
+  readonly label: string;
+  readonly selected: boolean;
+  readonly onSelect: () => void;
+}
+
+export function triggerProviderModelPickerHeaderAction(
+  action: ProviderModelPickerHeaderAction | undefined,
+  disabled: boolean | undefined,
+  closeMenu: () => void,
+): boolean {
+  if (!action || disabled) return false;
+  action.onSelect();
+  closeMenu();
+  return true;
+}
+
 /** Keeps a hidden model visible while its provider is locked or turned off. */
 export function retainedModelWhileProviderLocked(
   entry: {

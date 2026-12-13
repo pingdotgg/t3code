@@ -6,12 +6,13 @@ import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime"
 import {
   AuthOrchestrationOperateScope,
   DEFAULT_SERVER_SETTINGS,
+  ThreadId,
   type EnvironmentId,
   type OrchestrationV2DelegatedFrom,
   type ProjectLibraryItem,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link, useMatches, useNavigate, useRouter } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import {
   ArrowRightIcon,
@@ -73,6 +74,7 @@ import {
   WorkspaceBreadcrumbText,
 } from "../WorkspaceBreadcrumb";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
+import { BackgroundThreadContext, HiddenThreadContext } from "../chat/backgroundThread";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import type { ChildPendingThreadSource } from "../chat/ChildThreadUserInputs";
 import { Badge } from "../ui/badge";
@@ -112,7 +114,22 @@ import {
   DEFAULT_COORDINATOR_BOARD_WIDTH_PX,
   useCoordinatorHubStore,
 } from "./coordinatorHubStore";
-import { CoordinatorKanbanWall, type CoordinatorRightPaneMode } from "./CoordinatorKanbanWall";
+import {
+  CoordinatorKanbanWall,
+  type CoordinatorFilePreviewTarget,
+  type CoordinatorRightPaneMode,
+} from "./CoordinatorKanbanWall";
+import {
+  consumeCoordinatorDrillIn,
+  coordinatorFileBaseName,
+  isCoordinatorDrillInMode,
+  isSameCoordinatorRightPaneMode,
+  parseCoordinatorRightPaneMode,
+  recordCoordinatorDrillIn,
+  replaceCoordinatorDrillIn,
+  serializeCoordinatorRightPaneMode,
+  validateCoordinatorHubSearch,
+} from "./coordinatorNavigation";
 import { CoordinatorRolloverControls } from "./CoordinatorRolloverControls";
 
 const NO_OP_RUN_SHELL = () => {};
@@ -145,10 +162,15 @@ function ProviderBadgeIcon(props: {
   );
 }
 
-export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }) {
+export function ProjectCoordinatorHubPage(props: {
+  readonly projectKey: string;
+  readonly background?: boolean;
+}) {
+  const background = props.background === true;
   const gt = useGT();
   const [usageHandle] = useState(PopoverCreateHandle);
   const navigate = useNavigate();
+  const router = useRouter();
   const decodedProjectKey = decodeProjectKeyParam(props.projectKey);
   const projectGroups = useSidebarProjectGroups();
   const projectGroup =
@@ -192,7 +214,67 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
   );
   const boardWidthPx = useCoordinatorHubStore((state) => state.boardWidthPx);
 
-  const [rightPaneMode, setRightPaneMode] = useState<CoordinatorRightPaneMode>({ kind: "board" });
+  const routeSearch = useMatches({
+    select: (matches) => {
+      const match = matches.find(
+        (candidate) => candidate.routeId === "/_chat/coordinator/$projectKey",
+      );
+      return match ? validateCoordinatorHubSearch(match.search as Record<string, unknown>) : null;
+    },
+  });
+  const routeRightPaneMode = routeSearch ? parseCoordinatorRightPaneMode(routeSearch) : null;
+  const [retainedRightPaneMode, setRetainedRightPaneMode] = useState<CoordinatorRightPaneMode>(
+    () => routeRightPaneMode ?? { kind: "board" },
+  );
+  if (
+    !background &&
+    routeRightPaneMode !== null &&
+    !isSameCoordinatorRightPaneMode(retainedRightPaneMode, routeRightPaneMode)
+  ) {
+    setRetainedRightPaneMode(routeRightPaneMode);
+  }
+  const rightPaneMode =
+    background || routeRightPaneMode === null ? retainedRightPaneMode : routeRightPaneMode;
+
+  const setRightPaneMode = (nextMode: CoordinatorRightPaneMode) => {
+    if (background) return;
+    setRetainedRightPaneMode(nextMode);
+    const shouldPush =
+      isCoordinatorDrillInMode(nextMode) && !isCoordinatorDrillInMode(rightPaneMode);
+    const currentIndex = router.state.location.state.__TSR_index;
+    if (shouldPush) {
+      recordCoordinatorDrillIn(props.projectKey, currentIndex + 1, nextMode);
+    } else {
+      replaceCoordinatorDrillIn(props.projectKey, currentIndex, rightPaneMode, nextMode);
+    }
+    void navigate({
+      to: "/coordinator/$projectKey",
+      params: { projectKey: props.projectKey },
+      search: serializeCoordinatorRightPaneMode(nextMode),
+      replace: !shouldPush,
+    });
+  };
+
+  const handleBackFromDrillIn = () => {
+    if (background || !isCoordinatorDrillInMode(rightPaneMode)) return;
+    const fallbackPane =
+      rightPaneMode.kind === "file"
+        ? rightPaneMode.returnPane
+        : (rightPaneMode.returnPane ?? "board");
+    const currentIndex = router.state.location.state.__TSR_index;
+    if (consumeCoordinatorDrillIn(props.projectKey, currentIndex, rightPaneMode)) {
+      router.history.back();
+      return;
+    }
+    const fallbackMode: CoordinatorRightPaneMode = { kind: fallbackPane };
+    setRetainedRightPaneMode(fallbackMode);
+    void navigate({
+      to: "/coordinator/$projectKey",
+      params: { projectKey: props.projectKey },
+      search: serializeCoordinatorRightPaneMode(fallbackMode),
+      replace: true,
+    });
+  };
   const creatingCoordinator = useCreatingCoordinator(projectGroup?.projectKey);
   const [stoppingCardId, setStoppingCardId] = useState<string | null>(null);
   const [setupChoice, setSetupChoice] = useState<{ projectKey: string; instanceId: string } | null>(
@@ -464,6 +546,38 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
     label: env.label,
   }));
 
+  const resolveFilePreviewTarget = (envId: EnvironmentId): CoordinatorFilePreviewTarget | null => {
+    if (projectGroup === null || ownEnvironmentsById.get(envId)?.connected !== true) {
+      return null;
+    }
+    const member = projectGroup.memberProjects.find(
+      (candidate) => candidate.environmentId === envId,
+    );
+    if (!member || member.workspaceRoot.trim().length === 0) return null;
+    const threadRef =
+      coordinatorRef !== null && coordinatorRef.environmentId === envId
+        ? coordinatorRef
+        : (() => {
+            const envThread = projectThreads.find(
+              (thread) =>
+                thread.environmentId === envId &&
+                thread.deletedAt === null &&
+                thread.archivedAt === null,
+            );
+            return envThread !== undefined
+              ? scopeThreadRef(envThread.environmentId, envThread.id)
+              : scopeThreadRef(envId, ThreadId.make(`coordinator-library:${member.id}`));
+          })();
+    return {
+      environmentId: envId,
+      projectId: member.id,
+      projectName: member.title || projectGroup.displayName,
+      workspaceRoot: member.workspaceRoot,
+      threadRef,
+      composerDraftTarget: coordinatorRef ?? threadRef,
+    };
+  };
+
   const handleOpenLibraryThread = (item: ProjectLibraryItem) => {
     const envId = item.environmentId ?? targetEnvironmentId;
     if (envId === null || item.threadId === null) return;
@@ -475,7 +589,11 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
       if (projectGroup) {
         useCoordinatorHubStore.getState().setBoardOpen(projectGroup.projectKey, true);
       }
-      setRightPaneMode({ kind: "thread", workerRef: ref });
+      setRightPaneMode({
+        kind: "thread",
+        workerRef: ref,
+        returnPane: rightPaneMode.kind === "library" ? "library" : "board",
+      });
       return;
     }
     openThreadInMainView(ref);
@@ -484,11 +602,17 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
   const handleOpenLibraryFile = (item: ProjectLibraryItem) => {
     if (item.filePath === null) return;
     const itemEnvId = item.environmentId ?? targetEnvironmentId;
-    if (
-      coordinatorRef !== null &&
-      (itemEnvId === null || itemEnvId === coordinatorRef.environmentId)
-    ) {
-      useRightPanelStore.getState().openFile(coordinatorRef, item.filePath);
+    if (itemEnvId !== null && resolveFilePreviewTarget(itemEnvId) !== null) {
+      if (projectGroup) {
+        useCoordinatorHubStore.getState().setBoardOpen(projectGroup.projectKey, true);
+      }
+      setRightPaneMode({
+        kind: "file",
+        environmentId: itemEnvId,
+        filePath: item.filePath,
+        title: item.title.trim() || coordinatorFileBaseName(item.filePath),
+        returnPane: rightPaneMode.kind === "library" ? "library" : "board",
+      });
       return;
     }
     if (itemEnvId !== null && item.threadId !== null) {
@@ -651,6 +775,8 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
       <SidebarInset
         {...contentArea}
         role="main"
+        inert={background || undefined}
+        aria-hidden={background || undefined}
         className="flex h-svh min-h-0 flex-col overflow-hidden overscroll-y-none md:h-dvh"
       >
         <WorkspacePageHeader electron={isElectron} />
@@ -710,6 +836,8 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
       ref={setInsetElement}
       {...contentArea}
       role="main"
+      inert={background || undefined}
+      aria-hidden={background || undefined}
       data-testid="project-coordinator-hub"
       className="flex h-svh min-h-0 flex-row overflow-hidden overscroll-y-none md:h-dvh"
     >
@@ -881,8 +1009,8 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
                 <Button
                   render={
                     <Link
-                      to="/projects/$projectKey"
-                      params={{ projectKey: projectGroup.projectKey }}
+                      to="/settings/projects"
+                      search={{ project: projectGroup.projectKey, machine: undefined }}
                     />
                   }
                   size="icon-xs"
@@ -970,18 +1098,22 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
               </div>
             ) : null}
             <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-              <ChatView
-                key={scopedThreadKey(coordinatorRef)}
-                environmentId={coordinatorRef.environmentId}
-                threadId={coordinatorRef.threadId}
-                routeKind="server"
-                embedded={hubParentPanel}
-                embeddedPanelSheet
-                workerBoardVisible={boardDocked && rightPaneMode.kind === "board"}
-                extraBubbledThreads={extraBubbledThreads}
-                onInspectChildThread={handleInspectBubbledThread}
-                embeddedUsage={{ handle: usageHandle, workers: workerModels }}
-              />
+              <BackgroundThreadContext value={background}>
+                <HiddenThreadContext value={background}>
+                  <ChatView
+                    key={scopedThreadKey(coordinatorRef)}
+                    environmentId={coordinatorRef.environmentId}
+                    threadId={coordinatorRef.threadId}
+                    routeKind="server"
+                    embedded={hubParentPanel}
+                    embeddedPanelSheet
+                    workerBoardVisible={boardDocked && rightPaneMode.kind === "board"}
+                    extraBubbledThreads={extraBubbledThreads}
+                    onInspectChildThread={handleInspectBubbledThread}
+                    embeddedUsage={{ handle: usageHandle, workers: workerModels }}
+                  />
+                </HiddenThreadContext>
+              </BackgroundThreadContext>
             </div>
           </>
         ) : (
@@ -1263,11 +1395,13 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
                 useCoordinatorHubStore.getState().setBoardScope(projectGroup.projectKey, scope)
               }
               onModeChange={setRightPaneMode}
+              onBackFromDrillIn={handleBackFromDrillIn}
               onCollapse={() =>
                 useCoordinatorHubStore.getState().setBoardOpen(projectGroup.projectKey, false)
               }
               onOpenMainView={openThreadInMainView}
               onStopWorker={(card) => void handleStopWorker(card)}
+              resolveFilePreviewTarget={resolveFilePreviewTarget}
               resolveRemoteCoordinator={resolveRemoteCoordinator}
               onJumpToRemoteCoordinator={handleJumpToRemoteCoordinator}
             />
@@ -1312,11 +1446,13 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
               useCoordinatorHubStore.getState().setBoardScope(projectGroup.projectKey, scope)
             }
             onModeChange={setRightPaneMode}
+            onBackFromDrillIn={handleBackFromDrillIn}
             onCollapse={() =>
               useCoordinatorHubStore.getState().setBoardOpen(projectGroup.projectKey, false)
             }
             onOpenMainView={openThreadInMainView}
             onStopWorker={(card) => void handleStopWorker(card)}
+            resolveFilePreviewTarget={resolveFilePreviewTarget}
             resolveRemoteCoordinator={resolveRemoteCoordinator}
             onJumpToRemoteCoordinator={handleJumpToRemoteCoordinator}
           />

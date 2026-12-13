@@ -1,12 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
 
-import { ProjectCoordinatorHubPage } from "../components/coordinator/ProjectCoordinatorHubPage";
+import { validateCoordinatorHubSearch } from "../components/coordinator/coordinatorNavigation";
 
-function CoordinatorHubRouteView() {
-  const { projectKey } = Route.useParams();
-  return <ProjectCoordinatorHubPage projectKey={projectKey} />;
-}
-
+// _chat owns ProjectCoordinatorHubPage so Settings and Usage modals keep the hub mounted.
 export const Route = createFileRoute("/_chat/coordinator/$projectKey")({
-  component: CoordinatorHubRouteView,
+  validateSearch: validateCoordinatorHubSearch,
 });

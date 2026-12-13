@@ -41,7 +41,12 @@ import { useTimelineRewind } from "./chat/useTimelineRewind";
 import {
   backgroundTasksForBanner,
   isCoordinatorThreadTitle,
+  resolveCoordinatorHubRouteForThread,
 } from "./coordinator/coordinatorHub.logic";
+import {
+  bindAndOpenCoordinatorHub,
+  buildCoordinatorHubProjectGroups,
+} from "./coordinator/coordinatorNavigation";
 import { useCoordinatorHubStore } from "./coordinator/coordinatorHubStore";
 import { useThreadLifecycle } from "./chat/useThreadLifecycle";
 import { useRightPanelActions } from "./chat/useRightPanelActions";
@@ -269,6 +274,7 @@ import {
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { useThreadPopoutStore } from "~/threadPopoutStore";
 import {
+  deriveProviderEntriesByEnvironment,
   NO_PROVIDER_MODEL_SELECTION,
   providerInstanceEntriesFor,
   resolveProjectDefaultProviderModelSelection,
@@ -333,6 +339,7 @@ import {
   resolveThreadDetailRef,
   useEnvironmentSupportsServerBrowser,
   useProject,
+  useProjects,
   useQuietThreadProjection,
   useThreadUpdatedAt,
   useThreadLastVisitedAt,
@@ -1198,6 +1205,28 @@ export default function ChatView(props: ChatViewProps) {
       ? scopeThreadRef(activeThread.environmentId, activeThread.lineage.parentThreadId)
       : null;
   const sideChatParent = useQuietThreadShell(sideChatParentRef);
+  const needsCoordinatorParentResolution =
+    parentSubagentThreadRef !== null || delegatedFromRef !== null;
+  const allProjectsForCoordinator = useProjects();
+  const coordinatorGroupingSettings = useClientSettings(selectProjectGroupingSettings);
+  const coordinatorBindings = useCoordinatorHubStore((state) => state.coordinatorByProjectKey);
+  const coordinatorProjectGroups = needsCoordinatorParentResolution
+    ? buildCoordinatorHubProjectGroups(
+        allProjectsForCoordinator,
+        coordinatorGroupingSettings,
+        primaryEnvironment?.environmentId ?? null,
+      )
+    : [];
+  const coordinatorProviderEntriesByEnvironment = needsCoordinatorParentResolution
+    ? deriveProviderEntriesByEnvironment(
+        [...providersByEnvironment.entries()].map(([envId, providers]) => {
+          const envSettings = environmentById.get(envId)?.serverConfig?.settings;
+          return envSettings === undefined
+            ? ([envId, providers] as const)
+            : ([envId, providers, envSettings] as const);
+        }),
+      )
+    : undefined;
   const parentThreadLink = (() => {
     if (sideChatParentRef !== null) {
       const title = sideChatParent?.title ?? gt`Parent thread`;
@@ -1223,9 +1252,28 @@ export default function ChatView(props: ChatViewProps) {
       ) {
         return { title };
       }
+      const localCoordinatorHubRoute = resolveCoordinatorHubRouteForThread({
+        threadRef: parentSubagentThreadRef,
+        threadShell: parentSubagentThread,
+        providerEntriesByEnvironment: coordinatorProviderEntriesByEnvironment,
+        projectGroups: coordinatorProjectGroups,
+        bindings: coordinatorBindings,
+      });
       return {
         title,
+        ...(localCoordinatorHubRoute !== null
+          ? {
+              relation: {
+                label: gt`Dispatched by Coordinator`,
+                actionLabel: gt`Open Coordinator`,
+              },
+            }
+          : {}),
         open: (): void => {
+          if (localCoordinatorHubRoute !== null) {
+            bindAndOpenCoordinatorHub(navigate, localCoordinatorHubRoute);
+            return;
+          }
           void navigate({
             to: "/$environmentId/$threadId",
             params: buildThreadRouteParams(
@@ -1256,7 +1304,16 @@ export default function ChatView(props: ChatViewProps) {
     if (delegatedFrom === null || delegatedFromRef === null) return null;
     const parentRef = delegatedFromRef;
     const delegatedTitle = delegatedFromThread?.title ?? delegatedFrom.title;
-    const isRemoteCoordinator = isCoordinatorThreadTitle(delegatedTitle);
+    const remoteCoordinatorHubRoute = resolveCoordinatorHubRouteForThread({
+      threadRef: parentRef,
+      threadShell: delegatedFromThread,
+      delegatedFrom,
+      providerEntriesByEnvironment: coordinatorProviderEntriesByEnvironment,
+      projectGroups: coordinatorProjectGroups,
+      bindings: coordinatorBindings,
+    });
+    const isRemoteCoordinator =
+      remoteCoordinatorHubRoute !== null || isCoordinatorThreadTitle(delegatedTitle);
     return {
       title: delegatedTitle,
       environmentLabel: delegatedFromEnvironment?.label ?? activeThread?.linkOrigin?.label ?? "",
@@ -1273,20 +1330,9 @@ export default function ChatView(props: ChatViewProps) {
         ? {}
         : {
             open: (): void => {
-              if (isRemoteCoordinator) {
-                const bindings = useCoordinatorHubStore.getState().coordinatorByProjectKey;
-                const matchedHubKey = Object.entries(bindings).find(
-                  ([, binding]) =>
-                    binding.environmentId === parentRef.environmentId &&
-                    binding.threadId === parentRef.threadId,
-                )?.[0];
-                if (matchedHubKey !== undefined) {
-                  void navigate({
-                    to: "/coordinator/$projectKey",
-                    params: { projectKey: matchedHubKey },
-                  });
-                  return;
-                }
+              if (remoteCoordinatorHubRoute !== null) {
+                bindAndOpenCoordinatorHub(navigate, remoteCoordinatorHubRoute);
+                return;
               }
               void navigate({
                 to: "/$environmentId/$threadId",
@@ -1552,8 +1598,8 @@ export default function ChatView(props: ChatViewProps) {
   const handleOpenDraftProjectSettings = () => {
     if (!activeDraftLogicalProjectKey) return;
     void navigate({
-      to: "/projects/$projectKey",
-      params: { projectKey: activeDraftLogicalProjectKey },
+      to: "/settings/projects",
+      search: { project: activeDraftLogicalProjectKey, machine: undefined },
     });
   };
   const handleOpenDraftProjectSettingsStable = useStableCallback(handleOpenDraftProjectSettings);

@@ -6345,10 +6345,10 @@
   "b10f802fa3f8a882": "接続または保留中の入力が解決してから、返信してください。",
   "837993cecee361ca": "会話",
   "8199deb7ae65312b": "親スレッド",
-  "0e6e50ef4a7327bf": "ワークフロー実行のステップ",
-  "dbd3febb5f3e109a": "実行を開く",
   "df8a3ce0da293a57": "Dispatched by Coordinator",
   "266999987f0852ef": "Open Coordinator",
+  "0e6e50ef4a7327bf": "ワークフロー実行のステップ",
+  "dbd3febb5f3e109a": "実行を開く",
   "687716a9a272fdbc": [["name"], " をダウンロードできませんでした"],
   "42c2b330d1501e1d": "添付ファイルを利用できません。",
   "e4213495c52a2956": "現在のターンを中断できませんでした。",
@@ -11738,6 +11738,7 @@
   "8d2588190c0b7249": "Desks",
   "809387cca456d3c8": "Library",
   "5933fca88a9e6e44": "コンテキスト",
+  "ebfa01e34354cc9c": "Back to Library",
   "bc8fef4bd7aaf2cc": "Back to Desks",
   "e8c891a4b24dc2ab": "Stop worker",
   "b2d9fd30399b42c6": "Hide worker board",
@@ -11795,6 +11796,9 @@
     ")"
   ],
   "c45458479459e3f9": "Chat",
+  "981e4daa98f4c3df": "File preview unavailable",
+  "12f1c572fe55c293": "Back to Library",
+  "4bd72d162223abd1": "Back to Desks",
   "8e77071e27351969": [
     {
       "i": 1,
@@ -11804,7 +11808,6 @@
   ],
   "86f20dd119d38aa8": "Remote environment is offline",
   "00b1503ebda264fe": "This worker stays listed here while its environment is unreachable. Reconnect to inspect live messages or Diff.",
-  "4bd72d162223abd1": "Back to Desks",
   "750af44c1cdd4667": "Open in main view",
   "4bfe603b7dcac995": "Connections",
   "a1629abf1d5337bc": ["Context: ", ["usage"]],

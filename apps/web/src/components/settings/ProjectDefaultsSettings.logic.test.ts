@@ -7,10 +7,12 @@ import {
 } from "@t3tools/contracts";
 import { DEFAULT_UNIFIED_SETTINGS, type UnifiedSettings } from "@t3tools/contracts/settings";
 import { createModelSelection } from "@t3tools/shared/model";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import { providerInstanceEntriesFor } from "../../providerInstances";
+import { triggerProviderModelPickerHeaderAction } from "../chat/ProviderModelPicker.logic";
 import {
+  isDefaultDelegateInheritSelected,
   resolveDefaultDelegateEnvironmentPresentation,
   resolveDefaultDelegateModelSettingsPresentation,
   resolveDefaultModelSettingsPresentation,
@@ -273,5 +275,42 @@ describe("resolveDefaultDelegateEnvironmentPresentation", () => {
       projectId: null,
       note: "This environment is not currently linked. Delegation will fall back to this environment.",
     });
+  });
+});
+
+describe("default delegate inherit header action", () => {
+  it("marks Inherit parent model selected only when unset and not mixed", () => {
+    expect(
+      isDefaultDelegateInheritSelected({
+        mixed: false,
+        defaultDelegateModelSelection: null,
+      }),
+    ).toBe(true);
+    expect(
+      isDefaultDelegateInheritSelected({
+        mixed: true,
+        defaultDelegateModelSelection: null,
+      }),
+    ).toBe(false);
+    expect(
+      isDefaultDelegateInheritSelected({
+        mixed: false,
+        defaultDelegateModelSelection: savedClaude,
+      }),
+    ).toBe(false);
+  });
+
+  it("triggers onSelect and closes the picker popover unless disabled", () => {
+    const onSelect = vi.fn();
+    const closeMenu = vi.fn();
+    const action = { label: "Inherit parent model", selected: false, onSelect };
+
+    expect(triggerProviderModelPickerHeaderAction(action, true, closeMenu)).toBe(false);
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(closeMenu).not.toHaveBeenCalled();
+
+    expect(triggerProviderModelPickerHeaderAction(action, false, closeMenu)).toBe(true);
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    expect(closeMenu).toHaveBeenCalledTimes(1);
   });
 });

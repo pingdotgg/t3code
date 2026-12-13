@@ -75,6 +75,7 @@ import { useClientSettings } from "../../hooks/useSettings";
 import { useLinkedThreadOpener } from "../../state/linkedThreadView";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import {
+  readThreadShell,
   useProjects,
   useQuietThreadProjection,
   useQuietThreadShell,
@@ -89,6 +90,10 @@ import {
   usePrimaryEnvironmentId,
 } from "../../state/environments";
 import { resolveDelegatedCoordinatorDestination } from "../coordinator/coordinatorHub.logic";
+import {
+  bindAndOpenCoordinatorHub,
+  resolveCoordinatorHubRouteFromState,
+} from "../coordinator/coordinatorNavigation";
 import { useCoordinatorHubStore } from "../coordinator/coordinatorHubStore";
 import { serverEnvironment } from "../../state/server";
 import {
@@ -513,11 +518,19 @@ function DelegatedFromRow(props: {
       toastManager.add({ type: "info", title: gt`The parent thread was deleted` });
       return;
     }
+    const coordinatorHubRoute = resolveCoordinatorHubRouteFromState({
+      threadRef: parentRef,
+      threadShell: parent,
+      delegatedFrom,
+    });
+    if (coordinatorHubRoute !== null) {
+      bindAndOpenCoordinatorHub(navigate, coordinatorHubRoute);
+      return;
+    }
     if (isCoordinator && destination?.hubProjectKey != null) {
-      useCoordinatorHubStore.getState().setProjectCoordinator(destination.hubProjectKey, parentRef);
-      void navigate({
-        to: "/coordinator/$projectKey",
-        params: { projectKey: destination.hubProjectKey },
+      bindAndOpenCoordinatorHub(navigate, {
+        projectKey: destination.hubProjectKey,
+        threadRef: parentRef,
       });
       return;
     }
@@ -881,12 +894,22 @@ export function ThreadRelationshipsPanel(props: {
 
   // Idle children can be omitted from the shell; opening one loads its own detail.
   const openThread = (threadId: ThreadId) => {
-    const routeRef = resolveThreadOpenRoute(
-      scopeThreadRef(props.environmentId, threadId),
-      graph.nodes.get(threadId)?.thread ?? null,
-      view !== window,
-    );
+    const requestedRef = scopeThreadRef(props.environmentId, threadId);
+    const requestedShell = graph.nodes.get(threadId)?.thread ?? null;
+    const routeRef = resolveThreadOpenRoute(requestedRef, requestedShell, view !== window);
     if (routeRef.threadId === ref.threadId) return;
+    const routeShell =
+      routeRef.threadId === threadId
+        ? (requestedShell ?? readThreadShell(routeRef))
+        : (graph.nodes.get(routeRef.threadId)?.thread ?? readThreadShell(routeRef));
+    const coordinatorHubRoute = resolveCoordinatorHubRouteFromState({
+      threadRef: routeRef,
+      threadShell: routeShell,
+    });
+    if (coordinatorHubRoute !== null) {
+      bindAndOpenCoordinatorHub(navigate, coordinatorHubRoute);
+      return;
+    }
     void navigate({
       to: "/$environmentId/$threadId",
       params: buildThreadRouteParams(routeRef),

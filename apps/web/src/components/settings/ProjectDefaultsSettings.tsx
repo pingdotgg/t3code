@@ -35,11 +35,11 @@ import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { runtimeModeConfig, runtimeModeOptions } from "../chat/runtimeModeConfig";
 import { PULL_REQUEST_MERGE_METHOD_LABELS } from "../pullRequest/pullRequestDetail.logic";
 import { TraitsPicker } from "../chat/TraitsPicker";
-import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { toastManager } from "../ui/toast";
 import { Switch } from "../ui/switch";
 import {
+  isDefaultDelegateInheritSelected,
   resolveDefaultDelegateEnvironmentPresentation,
   resolveDefaultDelegateModelSettingsPresentation,
   resolveDefaultModelSettingsPresentation,
@@ -532,6 +532,14 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
               {...(settings.defaultDelegateEnvironment === null
                 ? { getModelDisabledReason: modelDisabledReason }
                 : {})}
+              headerAction={{
+                label: gt({ context: "no default delegate model" })`Inherit parent model`,
+                selected: isDefaultDelegateInheritSelected({
+                  mixed: mixedDefaultDelegate,
+                  defaultDelegateModelSelection: settings.defaultDelegateModelSelection,
+                }),
+                onSelect: () => updateSettings({ defaultDelegateModelSelection: null }),
+              }}
               onOpenProviderSetup={(instanceId) => {
                 if (delegatePickerEnvId)
                   void navigate({
@@ -583,16 +591,6 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
                   })
                 }
               />
-            ) : null}
-            {isProjectScope &&
-            (mixedDefaultDelegate || settings.defaultDelegateModelSelection !== null) ? (
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => updateSettings({ defaultDelegateModelSelection: null })}
-              >
-                {gt({ context: "no default delegate model" })`Inherit parent model`}
-              </Button>
             ) : null}
           </div>
         ) : (

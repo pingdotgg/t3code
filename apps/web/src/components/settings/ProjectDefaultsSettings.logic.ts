@@ -56,6 +56,13 @@ export function resolveDefaultModelSettingsPresentation(
   };
 }
 
+export function isDefaultDelegateInheritSelected(input: {
+  readonly mixed: boolean;
+  readonly defaultDelegateModelSelection: ModelSelection | null;
+}): boolean {
+  return !input.mixed && input.defaultDelegateModelSelection === null;
+}
+
 export function resolveDefaultDelegateModelSettingsPresentation(
   input: {
     readonly entries: ReadonlyArray<ProviderInstanceEntry>;

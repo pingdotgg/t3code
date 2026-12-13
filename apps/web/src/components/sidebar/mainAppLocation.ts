@@ -15,9 +15,26 @@ export function isAppModalPage(pathname: string) {
 }
 
 export function isSidebarUtilityPage(pathname: string) {
-  return (
-    pathname.startsWith("/projects/") || /^\/(pull-requests|issues|workflows)\/?$/.test(pathname)
-  );
+  return /^\/(pull-requests|issues|workflows)\/?$/.test(pathname);
+}
+
+export function resolveCoordinatorRouteProjectKey(
+  matches: ReadonlyArray<{
+    readonly routeId?: string;
+    readonly params?: Record<string, unknown>;
+  }>,
+): string | null {
+  for (let index = matches.length - 1; index >= 0; index -= 1) {
+    const match = matches[index];
+    if (
+      match?.routeId === "/_chat/coordinator/$projectKey" ||
+      match?.routeId === "/coordinator/$projectKey"
+    ) {
+      const raw = match.params?.projectKey;
+      if (typeof raw === "string" && raw.length > 0) return raw;
+    }
+  }
+  return null;
 }
 
 // Pages the root route always renders without the app shell, so they are never
@@ -39,6 +56,7 @@ let mainAppHref: string | null = null;
 let appModalReturnHref: string | null = null;
 let appModalReturnHistoryIndex: number | null = null;
 let appModalReturnThreadTarget: ThreadRouteTarget | null = null;
+let appModalReturnCoordinatorProjectKey: string | null = null;
 let initialHistoryIndex = 0;
 let appModalEntryKeys: string[] = [];
 // Modal entries left as forward history when a modal closed on the document's first entry. Kept
@@ -83,6 +101,7 @@ export function startMainAppLocationTracking(router: AnyRouter): () => void {
     appModalReturnThreadTarget = resolveThreadRouteTarget(
       router.state.matches.at(-1)?.params ?? {},
     );
+    appModalReturnCoordinatorProjectKey = resolveCoordinatorRouteProjectKey(router.state.matches);
     if (!isSidebarUtilityPage(pathname)) mainAppHref = href;
   };
   record();
@@ -103,6 +122,11 @@ export function startMainAppLocationTracking(router: AnyRouter): () => void {
 /** The thread Settings or Usage opened over, for views mounted while the modal is open. */
 export function getAppModalReturnThreadTarget() {
   return appModalReturnThreadTarget;
+}
+
+/** The Coordinator hub Settings or Usage opened over, for views mounted while the modal is open. */
+export function getAppModalReturnCoordinatorProjectKey() {
+  return appModalReturnCoordinatorProjectKey;
 }
 
 export function useNavigateToMainApp() {
