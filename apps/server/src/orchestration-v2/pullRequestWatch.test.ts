@@ -516,6 +516,15 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(progress.changes, [{ kind: "reported-checks-passed", missing: ["gitea-mq"] }]);
     assert.isFalse(progress.next.passed);
     assert.isTrue(progress.next.checksPending);
+    const seeded = evaluatePullRequestWatch(
+      watch({ awaitingBaseline: "all", checksPending: true }),
+      ready,
+      noRemarks,
+    );
+    assert.deepEqual(seeded.changes, progress.changes);
+    assert.isFalse(seeded.next.passed);
+    assert.isTrue(seeded.next.checksPending);
+    assert.deepEqual(evaluatePullRequestWatch(seeded.next, ready, noRemarks).changes, []);
     const message = pullRequestWatchMessage({
       number: 1,
       url: "https://gitea.example/o/r/pulls/1",
