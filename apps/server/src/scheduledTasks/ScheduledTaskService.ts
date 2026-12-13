@@ -664,7 +664,10 @@ export const layer = Layer.effect(
       WHERE task_id = ${id}
     `.pipe(NodeSqliteClient.readOnly);
 
-    const findTask = Effect.fn("ScheduledTaskService.findTask")(function* (id: ScheduledTaskId) {
+    const findTask = Effect.fn("ScheduledTaskService.findTask")(function* (
+      id: ScheduledTaskId,
+      origin?: WebhookOrigin,
+    ) {
       const rows = yield* getRows(id).pipe(
         Effect.mapError((cause) =>
           taskError("Could not load schedule task.", { taskId: id, cause }),
@@ -672,7 +675,7 @@ export const layer = Layer.effect(
       );
       const row = rows[0];
       if (row === undefined) return null;
-      return withPolicy(yield* decodeRow(row, yield* readWebhookOrigin));
+      return withPolicy(yield* decodeRow(row, origin ?? (yield* readWebhookOrigin)));
     });
 
     // A run's turn can finish before runTask records it, so wait for the completion write.
@@ -705,8 +708,11 @@ export const layer = Layer.effect(
       Effect.mapError((cause) => taskError("Could not generate webhook token.", { cause })),
     );
 
-    const loadTask = Effect.fn("ScheduledTaskService.loadTask")(function* (id: ScheduledTaskId) {
-      const task = yield* findTask(id);
+    const loadTask = Effect.fn("ScheduledTaskService.loadTask")(function* (
+      id: ScheduledTaskId,
+      origin?: WebhookOrigin,
+    ) {
+      const task = yield* findTask(id, origin);
       if (task === null) {
         return yield* taskError("Schedule task not found.", { taskId: id });
       }
@@ -1952,50 +1958,54 @@ export const layer = Layer.effect(
     const setEnabled: ScheduledTaskService["Service"]["setEnabled"] = Effect.fn(
       "ScheduledTaskService.setEnabled",
     )(function* (input) {
-      const existing = yield* loadTask(input.id);
-      if (existing.enabled === input.enabled) return { task: existing };
-      if (
-        input.enabled &&
-        existing.schedule.type === "webhook" &&
-        webhookPolicyBlock !== undefined
-      ) {
-        return yield* taskError(webhookPolicyBlock, { taskId: input.id });
-      }
-      const modeDenial =
-        input.enabled && existing.threadId === null
-          ? managedRuntimeModeDenial(managedPolicy.summary, existing.runtimeMode)
-          : undefined;
-      if (modeDenial !== undefined) {
-        return yield* taskError(modeDenial, { taskId: input.id });
-      }
-      const now = yield* localNow;
-      yield* requireFutureOnce(
-        { enabled: input.enabled, schedule: existing.schedule },
-        now,
-        input.id,
-      );
-      const next = nextRunAt({ enabled: input.enabled, schedule: existing.schedule }, now);
-      // RETURNING so a task deleted between the load and this UPDATE is a
-      // visible not-found error, not a false success.
-      const updated = yield* sql<{ task_id: string }>`
+      // Resolve the origin before taking SQLite's writer lock. The schedule must
+      // stay locked from the lookup through the write of its next run.
+      const origin = yield* readWebhookOrigin;
+      const update = Effect.gen(function* () {
+        const existing = yield* loadTask(input.id, origin);
+        if (existing.enabled === input.enabled) return { task: existing, changed: false };
+        if (
+          input.enabled &&
+          existing.schedule.type === "webhook" &&
+          webhookPolicyBlock !== undefined
+        ) {
+          return yield* taskError(webhookPolicyBlock, { taskId: input.id });
+        }
+        const modeDenial =
+          input.enabled && existing.threadId === null
+            ? managedRuntimeModeDenial(managedPolicy.summary, existing.runtimeMode)
+            : undefined;
+        if (modeDenial !== undefined) {
+          return yield* taskError(modeDenial, { taskId: input.id });
+        }
+        const now = yield* localNow;
+        const target = { enabled: input.enabled, schedule: existing.schedule };
+        yield* requireFutureOnce(target, now, input.id);
+        const next = nextRunAt(target, now);
+        const updatedAt = iso(now);
+        yield* sql`
           UPDATE scheduled_tasks
           SET enabled = ${input.enabled ? 1 : 0},
               next_run_at = ${next},
-              updated_at = ${iso(now)}
+              updated_at = ${updatedAt}
           WHERE task_id = ${input.id}
-          RETURNING task_id
-        `.pipe(
-        Effect.mapError((cause) =>
-          taskError("Could not update schedule task.", { taskId: input.id, cause }),
-        ),
-      );
-      if (updated.length === 0) {
-        return yield* taskError("Schedule task not found.", { taskId: input.id });
-      }
-      yield* notifyChanged;
-      return {
-        task: { ...existing, enabled: input.enabled, nextRunAt: next, updatedAt: iso(now) },
-      };
+        `;
+        return {
+          task: { ...existing, enabled: input.enabled, nextRunAt: next, updatedAt },
+          changed: true,
+        };
+      });
+      const { task, changed } = yield* sql
+        .withTransaction(update)
+        .pipe(
+          Effect.mapError((cause) =>
+            isScheduledTaskError(cause)
+              ? cause
+              : taskError("Could not update schedule task.", { taskId: input.id, cause }),
+          ),
+        );
+      if (changed) yield* notifyChanged;
+      return { task };
     });
 
     const forgetWebhookTask = (id: ScheduledTaskId) =>
