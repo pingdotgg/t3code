@@ -3398,6 +3398,64 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       });
       const joiner = (yield* orchestrator.getThreadProjection(joinerId)).thread;
       assert.equal(DateTime.formatIso(joiner.snoozedUntil!), "2099-07-25T09:00:00.000Z");
+      // A thread joining a pinned group is pinned next to it, and a settled group keeps its place.
+      const pinnedGroup = { id: "pinned-group", name: "Checkout" };
+      const pinOf = (id: string) =>
+        orchestrator
+          .getThreadProjection(ThreadId.make(id))
+          .pipe(Effect.map(({ thread }) => [thread.pinnedAt != null, thread.pinOrderKey ?? null]));
+      const ref = (id: string, type: string) => ({
+        commandId: CommandId.make(`${id}-${type}`),
+        threadId: ThreadId.make(id),
+      });
+      const pin = (id: string, orderKey: string) =>
+        orchestrator.dispatch({ type: "thread.pin", ...ref(id, "pin"), orderKey });
+      const unpin = (id: string) =>
+        orchestrator.dispatch({ type: "thread.unpin", ...ref(id, "u") });
+      const settle = (id: string) =>
+        orchestrator.dispatch({ type: "thread.settle", ...ref(id, "settle") });
+      for (const id of ["pin-first", "pin-outside", "pin-joiner"]) {
+        yield* orchestrator.dispatch({
+          ...create,
+          commandId: CommandId.make(`${id}-c`),
+          threadId: ThreadId.make(id),
+          ...(id === "pin-first" ? { group: pinnedGroup } : {}),
+        });
+      }
+      yield* pin("pin-first", "m");
+      yield* pin("pin-outside", "t");
+      yield* orchestrator.dispatch({
+        type: "thread.group.set",
+        commandId: CommandId.make("pin-joiner-g"),
+        threadId: ThreadId.make("pin-joiner"),
+        group: pinnedGroup,
+      });
+      const [joinedPinned, joinedKey] = yield* pinOf("pin-joiner");
+      assert.isTrue(joinedPinned);
+      assert.isTrue(joinedKey! > "m" && joinedKey! < "t", String(joinedKey));
+      yield* settle("pin-first");
+      yield* settle("pin-joiner");
+      // Settled threads list unpinned; a new thread brings the group back to its place.
+      assert.deepEqual((yield* pinOf("pin-first"))[0], false);
+      yield* orchestrator.dispatch({
+        ...create,
+        commandId: CommandId.make("pin-restored-c"),
+        threadId: ThreadId.make("pin-restored"),
+        group: pinnedGroup,
+      });
+      const [restoredPinned, restoredKey] = yield* pinOf("pin-restored");
+      assert.isTrue(restoredPinned);
+      assert.isTrue(restoredKey! > joinedKey! && restoredKey! < "t", String(restoredKey));
+      // Once the user unpins it, settling the group again does not bring the old place back.
+      yield* unpin("pin-restored");
+      yield* settle("pin-restored");
+      yield* orchestrator.dispatch({
+        ...create,
+        commandId: CommandId.make("pin-after-unpin-c"),
+        threadId: ThreadId.make("pin-after-unpin"),
+        group: pinnedGroup,
+      });
+      assert.deepEqual(yield* pinOf("pin-after-unpin"), [false, null]);
       yield* settings.updateSettings({ threadGroupsEnabled: false });
       assert.isNull(yield* createdGroup("lifecycle-ungrouped-create"));
 

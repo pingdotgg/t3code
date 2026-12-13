@@ -249,7 +249,7 @@ import {
   isForkableSourceRunStatus,
   ThreadForkServiceV2,
 } from "./ThreadForkService.ts";
-import { newGroupFor } from "./threadGroups.ts";
+import { joinedGroupPinKey, listedOnItsOwn, newGroupFor } from "./threadGroups.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
@@ -4560,6 +4560,39 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       nativeThreadId: ref.nativeId,
     });
 
+  // The pin key a thread joining its group takes; undefined leaves it unpinned. Only a thread
+  // listed as an ordinary active thread is pinned. `extraMembers` are not yet stored in the group.
+  const joinedGroupPin = Effect.fn("Orchestrator.joinedGroupPin")(function* (
+    command: Pick<OrchestrationV2ServerCommand, "commandId" | "type">,
+    thread: OrchestrationV2AppThread,
+    now: DateTime.Utc,
+    extraMembers: ReadonlyArray<OrchestrationV2AppThread> = [],
+  ) {
+    if (
+      !thread.group ||
+      thread.pinnedAt != null ||
+      thread.archivedAt !== null ||
+      thread.settledOverride === "settled" ||
+      thread.settledAt !== null ||
+      (thread.snoozedUntil != null && DateTime.isGreaterThan(thread.snoozedUntil, now)) ||
+      !listedOnItsOwn(thread)
+    ) {
+      return undefined;
+    }
+    const stored = (yield* projectionStore
+      .getShellSnapshot({ location: "active", groupId: thread.group.id })
+      .pipe(mapDispatchError(command))).threads;
+    const members = [...stored, ...extraMembers].filter((member) => member.id !== thread.id);
+    if (!members.some((member) => member.pinnedAt != null || member.pinOrderKey != null)) {
+      return undefined;
+    }
+    const index = yield* projectionStore.listActiveShellIndex().pipe(mapDispatchError(command));
+    return joinedGroupPinKey(
+      members,
+      index.flatMap((entry) => (entry.pinnedAt == null ? [] : [entry.pinOrderKey])),
+    );
+  });
+
   const dispatchThreadCreate = Effect.fn("orchestrationV2.dispatch.threadCreate")(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "thread.create" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
@@ -4588,7 +4621,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (yield* serverSettings.getSettings.pipe(Effect.orDie)).threadGroupsEnabled
         ? command.group
         : undefined;
-    const thread: OrchestrationV2AppThread = {
+    const created: OrchestrationV2AppThread = {
       createdBy: command.createdBy,
       creationSource: command.creationSource,
       id: command.threadId,
@@ -4628,6 +4661,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       lastVisitedAt: null,
       deletedAt: null,
     };
+    const pinOrderKey = yield* joinedGroupPin(command, created, now);
+    const thread = pinOrderKey === undefined ? created : { ...created, pinnedAt: now, pinOrderKey };
 
     yield* emitEvent({
       type: "thread.created",
@@ -5661,6 +5696,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
       }
     }
+    const changesGroup =
+      command.type === "thread.group.set" && command.group?.id !== thread.group?.id;
+    const groupPinOrderKey =
+      command.type === "thread.group.set" &&
+      changesGroup &&
+      command.group !== null &&
+      groupSnoozedUntil === null
+        ? yield* joinedGroupPin(command, { ...thread, group: command.group }, now)
+        : undefined;
     let markUnreadVisitedAt: DateTime.Utc | null = null;
     if (command.type === "thread.mark-unread") {
       const shell = yield* projectionStore
@@ -5708,7 +5752,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             pullRequests: thread.pullRequests?.map((link) => withPullRequestWatch(link, undefined)),
             unsettledAt: null,
             pinnedAt: null,
-            pinOrderKey: null,
+            // A grouped thread remembers its pin, so a thread joining later takes the group's place.
+            pinOrderKey: thread.group ? (thread.pinOrderKey ?? null) : null,
             activeOrderKey: null,
             activeOrderAt: null,
             snoozedUntil: null,
@@ -5725,6 +5770,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...thread,
             settledOverride: "active",
             settledAt: null,
+            // Reopening forgets a remembered pin; the thread is back in Active.
+            ...(thread.pinnedAt == null && thread.pinOrderKey != null ? { pinOrderKey: null } : {}),
             unsettledAt: alreadyPinnedActive
               ? (thread.unsettledAt ?? null)
               : restoredUnsettledAt === undefined
@@ -5807,12 +5854,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
         case "thread.tool-overrides.set":
           return { ...thread, toolOverrides: command.toolOverrides };
-        case "thread.group.set":
+        case "thread.group.set": {
+          const regrouped = {
+            ...thread,
+            group: command.group,
+            // A settled thread's remembered pin belongs to the group it leaves.
+            ...(changesGroup && thread.pinnedAt == null && thread.pinOrderKey != null
+              ? { pinOrderKey: null }
+              : {}),
+            ...(groupPinOrderKey === undefined
+              ? {}
+              : { pinnedAt: now, pinOrderKey: groupPinOrderKey }),
+          };
           return groupSnoozedUntil === null
-            ? { ...thread, group: command.group }
+            ? regrouped
             : {
-                ...thread,
-                group: command.group,
+                ...regrouped,
                 snoozedUntil: groupSnoozedUntil,
                 limitRecovery: thread.limitRecovery
                   ? { ...thread.limitRecovery, snooze: false }
@@ -5820,6 +5877,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 snoozedAt: now,
                 updatedAt: now,
               };
+        }
         case "thread.tag.set": {
           const current = thread.tags ?? [];
           return {
@@ -6974,7 +7032,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const madeGroup =
       groupsFork && sourceGroup === undefined ? newGroupFor(sourceProjection.thread) : undefined;
     const group = groupsFork ? (sourceGroup ?? madeGroup) : undefined;
-    const { targetThread, transfer } = yield* threadForkService
+    const { targetThread: planned, transfer } = yield* threadForkService
       .plan({
         sourceProjection,
         sourceRun,
@@ -6997,6 +7055,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         createdAt: now,
       })
       .pipe(mapDispatchError(command));
+    const forkPinOrderKey = yield* joinedGroupPin(
+      command,
+      planned,
+      now,
+      madeGroup === undefined ? [] : [{ ...sourceProjection.thread, group: madeGroup }],
+    );
+    const targetThread =
+      forkPinOrderKey === undefined
+        ? planned
+        : { ...planned, pinnedAt: now, pinOrderKey: forkPinOrderKey };
 
     yield* emitEvent({
       type: "thread.created",

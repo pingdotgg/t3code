@@ -6,6 +6,7 @@ import {
   type OrchestrationV2ThreadShell,
   type ThreadGroup,
 } from "@t3tools/contracts";
+import { pinOrderKeyBetween } from "@t3tools/shared/pinOrderKey";
 
 const NAME_MAX_LENGTH = 80;
 
@@ -38,8 +39,53 @@ const groupName = (title: string) => {
 export const newGroupFor = (
   thread: Pick<OrchestrationV2ThreadShell, "title" | "lineage" | "delegatedFrom" | "workflowRun">,
 ): ThreadGroup | undefined =>
-  isListedThreadLineage(thread.lineage) &&
-  thread.delegatedFrom == null &&
-  thread.workflowRun == null
+  listedOnItsOwn(thread)
     ? { id: NodeCrypto.randomUUID(), name: groupName(thread.title) }
     : undefined;
+
+/** Whether thread lists show the thread as its own row, not under another thread or run. */
+export const listedOnItsOwn = (
+  thread: Pick<OrchestrationV2ThreadShell, "lineage" | "delegatedFrom" | "workflowRun">,
+) =>
+  isListedThreadLineage(thread.lineage) &&
+  thread.delegatedFrom == null &&
+  thread.workflowRun == null;
+
+/**
+ * The pin key for a thread joining a group whose other `members` are given, or undefined when the
+ * group is not pinned. A group has no record of its own: it is pinned while a member is, and stays
+ * pinned once every member settled remembering its key. The key sorts after the group's keys and
+ * before the next of `pinnedKeys`; null when no key can (it then lists with the group anyway).
+ */
+export function joinedGroupPinKey(
+  members: ReadonlyArray<
+    Pick<
+      OrchestrationV2ThreadShell,
+      "lineage" | "delegatedFrom" | "workflowRun" | "pinnedAt" | "pinOrderKey" | "settledOverride"
+    >
+  >,
+  pinnedKeys: ReadonlyArray<string | null | undefined>,
+): string | null | undefined {
+  const listed = members.filter(listedOnItsOwn);
+  const pinned = listed.filter((member) => member.pinnedAt != null);
+  const keyed =
+    pinned.length > 0
+      ? pinned
+      : listed.length > 0 &&
+          listed.every(
+            (member) => member.settledOverride === "settled" && member.pinOrderKey != null,
+          )
+        ? listed
+        : undefined;
+  if (keyed === undefined) return undefined;
+  let last: string | null = null;
+  for (const { pinOrderKey } of keyed) {
+    if (pinOrderKey != null && (last === null || pinOrderKey > last)) last = pinOrderKey;
+  }
+  if (last === null) return null;
+  let next: string | null = null;
+  for (const key of pinnedKeys) {
+    if (key != null && key > last && (next === null || key < next)) next = key;
+  }
+  return pinOrderKeyBetween(last, next);
+}
