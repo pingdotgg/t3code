@@ -380,7 +380,7 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
             Effect.sync(() =>
               vi.spyOn(NodeFS.promises, "statfs").mockResolvedValue({
                 ...disk,
-                type: 0xef53,
+                type: 0x01021994,
                 bsize: 1,
                 bavail: Math.ceil(live * 1.2),
               }),

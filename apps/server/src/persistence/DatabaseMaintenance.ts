@@ -26,6 +26,7 @@ import {
   eligibleRepairFile,
   makeRepairWal,
   publishRepairWal,
+  RepairWalState,
   repairWalSpace,
   syncDirectory,
 } from "./repairWal.ts";
@@ -73,15 +74,17 @@ export class DatabaseCompactError extends Schema.TaggedError<DatabaseCompactErro
   {
     path: Schema.String,
     cause: Schema.Defect(),
-    committed: Schema.optional(Schema.Boolean),
-    incompleteWal: Schema.optional(Schema.Boolean),
+    walState: Schema.optional(RepairWalState),
   },
 ) {
   override get message() {
-    if (this.committed) {
+    if (this.walState === "committed") {
       return "SQLite committed the repair, but the final checks or checkpoint failed. Keep the database and its write-ahead log together. Close other apps using the database and check free disk space before restarting.";
     }
-    if (this.incompleteWal) {
+    if (this.walState === "unconfirmed") {
+      return "The repair could not sync the write-ahead log. The commit is unconfirmed. Keep the database and its log together. Check the disk and start the T3 Code server normally so SQLite can recover.";
+    }
+    if (this.walState === "linked") {
       return "Repair stopped before commit. An incomplete write-ahead log may still take up disk space. Keep it with the database. Start the T3 Code server normally so SQLite can recover before you retry.";
     }
     return "Database compaction failed. Check that no other process has the database open and enough disk space is available.";
@@ -397,16 +400,13 @@ const repairWithWal = Effect.fn("DatabaseMaintenance.repairWithWal")(function* (
   yield* sql`PRAGMA journal_size_limit = 0`;
   const [mode] = yield* sql<{ journal_mode: string }>`PRAGMA journal_mode = DELETE`;
   if (mode?.journal_mode !== "delete") return yield* failed("Could not close the previous WAL");
-  let committed = false;
-  let incompleteWal = false;
+  let walState: typeof RepairWalState.Type | undefined;
   yield* Effect.try({
     try: () =>
       publishRepairWal(databasePath, resolved, source, wal, staged, (state) => {
-        committed = state === "committed";
-        incompleteWal = state === "linked";
+        walState = state;
       }),
-    catch: (cause) =>
-      new DatabaseCompactError({ path: databasePath, cause, committed, incompleteWal }),
+    catch: (cause) => new DatabaseCompactError({ path: databasePath, cause, walState }),
   });
   yield* fs
     .remove(wal)
@@ -564,7 +564,12 @@ const make = Effect.gen(function* () {
             Effect.andThen(fs.stat(databasePath)),
             Effect.map((after) => ({ ...summary, afterBytes: Number(after.size) })),
             Effect.mapError(
-              (cause) => new DatabaseCompactError({ path: databasePath, cause, committed: useWal }),
+              (cause) =>
+                new DatabaseCompactError({
+                  path: databasePath,
+                  cause,
+                  walState: useWal ? "committed" : undefined,
+                }),
             ),
           );
         }),
@@ -716,18 +721,29 @@ const sqliteTempDirectory = Effect.gen(function* () {
   return ".";
 });
 
+const EXT_SUPER_MAGIC = 0xef53;
+
 const readVolume = Effect.fn("DatabaseMaintenance.readVolume")(function* (directory: string) {
   const fs = yield* FileSystem.FileSystem;
   const checkError = (cause: unknown) => new DiskSpaceCheckError({ path: directory, cause });
-  const { dev } = yield* fs.stat(directory).pipe(Effect.mapError(checkError));
+  const info = yield* fs.stat(directory).pipe(Effect.mapError(checkError));
   const stats = yield* Effect.tryPromise({
     try: () => NodeFS.promises.statfs(directory),
     catch: checkError,
   });
+  // ext4 bigalloc reports logical blocks in statfs. A directory occupies whole
+  // power-of-two clusters. The largest power of two dividing its 512-byte sector
+  // count bounds the cluster size from above. An inline directory can report zero.
+  const sectors = Option.getOrElse(info.blocks, () => 0n);
+  const allocationSize =
+    stats.type === EXT_SUPER_MAGIC && info.type === "Directory"
+      ? Number(sectors & -sectors) * 512
+      : stats.bsize;
   return {
     directory,
-    dev,
+    dev: info.dev,
     type: stats.type,
+    allocationSize: allocationSize >= stats.bsize ? allocationSize : undefined,
     blockSize: stats.bsize,
     freeBytes: stats.bavail * stats.bsize,
   };
@@ -756,14 +772,15 @@ export const checkReclaimSpace = Effect.fn("DatabaseMaintenance.checkReclaimSpac
   const database = yield* readVolume(databaseDirectory);
   const temp = yield* readVolume(tempDirectory);
   const shared = database.dev === temp.dev;
-  // Before shutdown, reserve a block where the server ownership lock will create
+  // Before shutdown, reserve space where the server ownership lock will create
   // its journal. A database symlink can put that on a different volume.
   const lock =
     serverRuntimeStatePath === undefined
       ? undefined
       : yield* readVolume(path.dirname(serverRuntimeStatePath));
+  const lockBytes = lock?.allocationSize ?? lock?.blockSize ?? 0;
   const withLock = (volume: typeof database, bytes: number) =>
-    volume.dev === lock?.dev ? (Math.ceil(bytes / volume.blockSize) + 1) * volume.blockSize : bytes;
+    volume.dev === lock?.dev ? (Math.ceil(bytes / lockBytes) + 1) * lockBytes : bytes;
   // Only stage a WAL on local Linux filesystems when ordinary VACUUM will not fit.
   // ext and tmpfs only. Copy-on-write filesystems can need another copy at checkpoint.
   const ordinaryBytes = withLock(database, shared ? 2 * copyBytes : copyBytes);
@@ -772,7 +789,9 @@ export const checkReclaimSpace = Effect.fn("DatabaseMaintenance.checkReclaimSpac
     shared &&
     database.freeBytes < ordinaryBytes &&
     (yield* HostProcess.Platform) === "linux" &&
-    [0xef53, 0x01021994].includes(database.type)
+    [EXT_SUPER_MAGIC, 0x01021994].includes(database.type) &&
+    database.allocationSize !== undefined &&
+    (!lock || lock.allocationSize !== undefined)
   ) {
     // A single-file bind mount can put the database on a different filesystem.
     const file = yield* readVolume(resolvedPath);
@@ -784,10 +803,11 @@ export const checkReclaimSpace = Effect.fn("DatabaseMaintenance.checkReclaimSpac
         catch: (cause) => new DiskSpaceCheckError({ path: databasePath, cause }),
       }))
     ) {
-      // ext allocates a block for the scratch directory. tmpfs charges only file data.
-      const directoryBytes = database.type === 0xef53 ? database.blockSize : 0;
-      const stagedBytes = repairWalSpace(liveBytes, pageSize, database.blockSize) + directoryBytes;
-      const roundedCopy = Math.ceil(copyBytes / database.blockSize) * database.blockSize;
+      // tmpfs charges only file data. ext also allocates the scratch directory.
+      const unit = database.allocationSize;
+      const directoryBytes = database.type === EXT_SUPER_MAGIC ? unit : 0;
+      const stagedBytes = repairWalSpace(liveBytes, pageSize, unit) + directoryBytes;
+      const roundedCopy = Math.ceil(copyBytes / unit) * unit;
       neededBytes = Math.min(ordinaryBytes, withLock(database, Math.max(roundedCopy, stagedBytes)));
     }
   }
@@ -805,7 +825,7 @@ export const checkReclaimSpace = Effect.fn("DatabaseMaintenance.checkReclaimSpac
   yield* check(database, neededBytes);
   if (!shared) yield* check(temp, withLock(temp, copyBytes));
   if (lock && lock.dev !== database.dev && lock.dev !== temp.dev) {
-    yield* check(lock, lock.blockSize);
+    yield* check(lock, lockBytes);
   }
   return neededBytes < ordinaryBytes;
 });

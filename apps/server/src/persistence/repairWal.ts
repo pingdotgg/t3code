@@ -3,13 +3,14 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 // oxlint-enable effecttsgo/node-builtin-import
+import * as Schema from "effect/Schema";
 
 const WAL_HEADER = 32;
 const FRAME_HEADER = 24;
 const LOCK_BYTE = 0x40000000;
 
-export function repairWalSpace(liveBytes: number, pageSize: number, blockSize: number) {
-  const allocated = (bytes: number) => Math.ceil(bytes / blockSize) * blockSize;
+export function repairWalSpace(liveBytes: number, pageSize: number, allocationSize: number) {
+  const allocated = (bytes: number) => Math.ceil(bytes / allocationSize) * allocationSize;
   const pages = Math.ceil(liveBytes / pageSize);
   // Enabling incremental vacuum adds a five-byte pointer map entry per page.
   const mapPages = Math.ceil(pages / Math.floor(pageSize / 5));
@@ -149,13 +150,15 @@ export function checkRepairFiles(path: string) {
   return file;
 }
 
+export const RepairWalState = Schema.Literals(["linked", "unconfirmed", "committed"]);
+
 export function publishRepairWal(
   path: string,
   resolved: string,
   source: NodeFS.BigIntStats,
   wal: string,
   verified: NodeFS.BigIntStats,
-  onState: (state: "linked" | "removed" | "committed") => void,
+  onState: (state: typeof RepairWalState.Type | undefined) => void,
 ) {
   const directory = NodePath.dirname(resolved);
   syncDirectory(directory);
@@ -225,12 +228,14 @@ export function publishRepairWal(
     } catch (cause) {
       if (ownsLink()) {
         NodeFS.unlinkSync(target);
-        onState("removed");
+        onState(undefined);
       }
       throw cause;
     }
-    onState("committed");
+    // SQLite can recover the complete frame even if the sync fails. Never unlink it.
+    onState("unconfirmed");
     NodeFS.fsyncSync(fd);
+    onState("committed");
   } finally {
     NodeFS.closeSync(fd);
   }
