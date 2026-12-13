@@ -2134,7 +2134,11 @@ const make = Effect.gen(function* () {
       owners === undefined
         ? all
         : all.filter(
-            (task) => task.runId !== null && owners.has(task.runId) && task.result === null,
+            (task) =>
+              task.runId !== null &&
+              owners.has(task.runId) &&
+              task.createdBy !== "user" &&
+              task.result === null,
           );
     const failures: Array<
       Orchestrator.OrchestratorV2Error | ThreadManagementProviderInstanceDisabledError
@@ -2164,6 +2168,9 @@ const make = Effect.gen(function* () {
                 parentThreadId: input.threadId,
                 taskId: task.id,
                 status: "interrupted",
+                ...(owners && task.remoteChild.runId !== undefined
+                  ? { stopScope: "run", disposeDelivery: true }
+                  : {}),
                 result:
                   input.reason === undefined
                     ? "Stopped with its parent."
@@ -2187,10 +2194,34 @@ const make = Effect.gen(function* () {
         continue;
       }
       const threadId = task.childThreadId;
-      // Follow-up tasks reuse a child thread; walk its subtree only once.
+      // A parent Stop visits a whole thread once. A linked task can own only
+      // one of several runs on that thread, even several levels down.
       if (stoppedChildThreadIds.has(threadId)) continue;
-      stoppedChildThreadIds.add(threadId);
       yield* Effect.gen(function* () {
+        if (owners) {
+          const child = yield* orchestrator.getThreadRecords(threadId, ["runs"]);
+          const fork = child.thread.forkedFrom;
+          const original = fork?.type === "node" && fork.nodeId === task.id;
+          const run = child.runs.find((candidate) =>
+            original ? candidate.ordinal === 1 : candidate.delegatedTaskId === task.id,
+          );
+          if (!run) return;
+          const stopped = yield* orchestrator.interruptRunFollowingRestart(
+            {
+              type: "run.interrupt",
+              commandId: CommandId.make(`${input.commandId}:stop:${task.id}`),
+              threadId,
+              runId: run.id,
+              ...(input.reason === undefined ? {} : { reason: input.reason }),
+            },
+            "run",
+          );
+          if (stopped.stoppedRunIds) {
+            yield* stopDelegatedTasks({ ...input, threadId, ownerRunIds: stopped.stoppedRunIds });
+          }
+          return;
+        }
+        stoppedChildThreadIds.add(threadId);
         let shouldStop = activeChildThreadIds.has(threadId);
         let hasAppOwnedChildren = true;
         if (!shouldStop) {

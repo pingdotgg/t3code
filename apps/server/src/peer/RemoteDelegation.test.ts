@@ -2744,12 +2744,29 @@ it.effect(
     Effect.scoped(
       Effect.gen(function* () {
         const { a, started, queued, remoteThreadId } = yield* followUpsBehindEachOther(true, true);
+        const run = (yield* a.orchestrator.getThreadProjection(remoteThreadId)).runs.find(
+          (candidate) => candidate.status === "starting",
+        )!;
+        const card = TurnItemId.make("item:link-before-cancel");
+        yield* a.orchestrator.dispatch({
+          type: "link_request.record",
+          commandId: CommandId.make("command:ask-before-cancel"),
+          threadId: remoteThreadId,
+          runId: run.id,
+          nodeId: run.rootNodeId!,
+          turnItemId: card,
+          reason: "Link the test machine",
+          linkStatus: "pending",
+        });
         const request = { taskId: started, clientRequestId: "cancel-active" };
         yield* a.call("task_cancel", request);
         yield* a.call("task_cancel", request);
         const { subagents } = yield* a.orchestrator.getThreadProjection(parentThreadId);
         const sibling = subagents.find((task) => task.id === queued);
-        const { runs } = yield* a.orchestrator.getThreadProjection(remoteThreadId);
+        const { runs, turnItems } = yield* a.orchestrator.getThreadProjection(remoteThreadId);
+        expect(turnItems.find((item) => item.id === card)).toMatchObject({
+          linkStatus: "cancelled",
+        });
         expect(runs.find((run) => run.id === sibling?.remoteChild?.runId)?.queueHeld ?? false).toBe(
           false,
         );

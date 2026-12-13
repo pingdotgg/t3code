@@ -1073,7 +1073,7 @@ const make = Effect.gen(function* () {
                 ? Effect.logWarning("A linked environment refused to stop a delegated task", {
                     taskId,
                     reason: error.message,
-                  })
+                  }).pipe(Effect.as("refused" as const))
                 : Effect.fail(error),
           }),
         );
@@ -1084,10 +1084,15 @@ const make = Effect.gen(function* () {
         ) {
           yield* disposeDelivery(task);
         }
-        yield* complete(parentThreadId, taskId, terminalStatus(task.status), task.result, {
-          stoppedThere: "stopped",
-          stopCount: remote.stopCount,
-        });
+        yield* complete(
+          parentThreadId,
+          taskId,
+          confirmed === "refused" ? "failed" : terminalStatus(task.status),
+          confirmed === "refused"
+            ? "The linked server refused the stop. The task may still be running."
+            : task.result,
+          { stoppedThere: "stopped", stopCount: remote.stopCount },
+        );
         return yield* settled(parentThreadId, taskId);
       }
       return true;
