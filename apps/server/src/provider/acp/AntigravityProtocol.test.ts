@@ -424,6 +424,163 @@ describe("Antigravity permissions and questions", () => {
         data: { rawInput: { CommandLine: "  ", commandLine: "ls -la" } },
       }),
     ).toBe("ls -la");
+
+    const commandWithSummaryRequest: EffectAcpSchema.RequestPermissionRequest = {
+      ...permissionRequest,
+      toolCall: {
+        toolCallId: "cmd-with-summary",
+        kind: "execute",
+        title: "Running command",
+        rawInput: {
+          CommandLine: "pnpm test",
+          toolSummary: "Run unit test suite",
+        },
+      },
+    };
+    expect(
+      antigravityApprovalPresentation(
+        commandWithSummaryRequest,
+        parsePermissionRequest(commandWithSummaryRequest),
+      ),
+    ).toEqual({
+      prompt: "pnpm test",
+      reason: "Run unit test suite",
+    });
+
+    const trackedSummaryCall = normalizeAntigravityToolCall(
+      parseToolUpdate({
+        sessionId: "session-1",
+        update: {
+          sessionUpdate: "tool_call",
+          toolCallId: "cmd-tracked-summary",
+          kind: "execute",
+          status: "pending",
+          title: "Running command",
+          rawInput: {
+            CommandLine: "git diff --stat",
+            toolSummary: "Inspect changed files",
+          },
+        },
+      }).toolCall,
+    );
+    const idOnlySummaryRequest: EffectAcpSchema.RequestPermissionRequest = {
+      ...permissionRequest,
+      toolCall: { toolCallId: "cmd-tracked-summary" },
+    };
+    expect(
+      antigravityApprovalPresentation(
+        idOnlySummaryRequest,
+        parsePermissionRequest(idOnlySummaryRequest),
+        trackedSummaryCall,
+      ),
+    ).toEqual({
+      prompt: "git diff --stat",
+      reason: "Inspect changed files",
+    });
+
+    const subjectWithReasonRequest: EffectAcpSchema.RequestPermissionRequest = {
+      ...permissionRequest,
+      subject: { type: "command", command: "git status", cwd: "/repo" },
+      toolCall: {
+        toolCallId: "cmd-subject-reason",
+        kind: "execute",
+        rawInput: { reason: "Verify clean working tree" },
+      },
+    };
+    expect(
+      antigravityApprovalPresentation(
+        subjectWithReasonRequest,
+        parsePermissionRequest(subjectWithReasonRequest),
+      ),
+    ).toEqual({
+      reason: "Verify clean working tree",
+    });
+
+    const trackedNonExecute = normalizeAntigravityToolCall(
+      parseToolUpdate({
+        sessionId: "session-1",
+        update: {
+          sessionUpdate: "tool_call",
+          toolCallId: "edit-then-cmd",
+          kind: "edit",
+          status: "pending",
+          title: "Edit file",
+          rawInput: { TargetFile: "/repo/a.ts", toolSummary: "Edit config file" },
+        },
+      }).toolCall,
+    );
+    const subjectCommandReusingEditId = withTrackedPermissionToolCall(
+      {
+        ...permissionRequest,
+        subject: { type: "command", command: "pnpm test", cwd: "/repo" },
+        toolCall: { toolCallId: "edit-then-cmd" },
+      },
+      trackedNonExecute,
+    );
+    expect(
+      antigravityApprovalPresentation(
+        subjectCommandReusingEditId,
+        parsePermissionRequest(subjectCommandReusingEditId),
+        trackedNonExecute,
+      ),
+    ).toBeUndefined();
+
+    const vtSummaryRequest: EffectAcpSchema.RequestPermissionRequest = {
+      ...permissionRequest,
+      toolCall: {
+        toolCallId: "cmd-vt-summary",
+        kind: "execute",
+        title: "Running command",
+        rawInput: {
+          CommandLine: "git status",
+          toolSummary: "\u001b[31mCheck status\u001b[0m",
+        },
+      },
+    };
+    expect(
+      antigravityApprovalPresentation(vtSummaryRequest, parsePermissionRequest(vtSummaryRequest)),
+    ).toEqual({
+      prompt: "git status",
+      reason: "Check status",
+    });
+
+    const titlelessTrackedUpdate = normalizeAntigravityToolCall(
+      parseToolUpdate(
+        normalizeAntigravitySessionUpdate({
+          sessionId: "session-1",
+          update: {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "cmd-titleless-summary",
+            kind: "execute",
+            status: "pending",
+            rawInput: {
+              CommandLine: "git status",
+              toolSummary: "Check status",
+            },
+          },
+        }),
+      ).toolCall,
+    );
+    expect(
+      (titlelessTrackedUpdate.data.rawInput as Record<string, unknown>).toolSummary,
+    ).toBeUndefined();
+    const idOnlyTitlelessRequest = withTrackedPermissionToolCall(
+      {
+        ...permissionRequest,
+        toolCall: { toolCallId: "cmd-titleless-summary" },
+      },
+      titlelessTrackedUpdate,
+    );
+    expect(
+      antigravityApprovalPresentation(
+        idOnlyTitlelessRequest,
+        parsePermissionRequest(idOnlyTitlelessRequest),
+        titlelessTrackedUpdate,
+      ),
+    ).toEqual({
+      prompt: "git status",
+      reason: "Check status",
+    });
   });
 
   it("routes the captured native question to single-choice input, not approval", () => {
