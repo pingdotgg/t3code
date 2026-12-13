@@ -20,6 +20,7 @@ final class AccountsViewController: UITableViewController, UISearchResultsUpdati
     let onChangedAccount: () -> Void
     private(set) var saved: [SavedEnvironment] = []
     private var hasCloudRoutes = false
+    private var deregistered = Set<String>()
     private var hasShares = false
     private enum Page {
         case machine(SavedEnvironment), connect, link, routing
@@ -101,7 +102,7 @@ final class AccountsViewController: UITableViewController, UISearchResultsUpdati
     }
 
     func reloadSaved() async throws {
-        (saved, hasCloudRoutes) = try await EnvironmentAuth.shared.savedConnections()
+        (saved, hasCloudRoutes, deregistered) = try await EnvironmentAuth.shared.savedConnections()
         refreshConnections()
     }
 
@@ -126,6 +127,11 @@ final class AccountsViewController: UITableViewController, UISearchResultsUpdati
 
     func enabled(_ id: String) -> Bool { isEnabled?(id) ?? true }
 
+    private func localCopy(_ machine: SavedEnvironment) -> Bool {
+        machine.isCloud && deregistered.contains(machine.id) && !enabled(machine.id)
+            && !ConnectClient.shared.listedMachines.contains { $0.environmentId == machine.id }
+    }
+
     func machineName(_ machine: SavedEnvironment) -> String {
         // Match the inbox even when a disabled machine would require a longer ID suffix.
         let peers = enabled(machine.id) ? saved.filter { enabled($0.id) } : saved
@@ -147,6 +153,7 @@ final class AccountsViewController: UITableViewController, UISearchResultsUpdati
 
     func didSave(_ environment: SavedEnvironment, keepingConnection: Bool = false) {
         if environment.isCloud { hasCloudRoutes = true }
+        deregistered.remove(environment.id)
         saved.removeAll { $0.id == environment.id }
         saved.insert(environment, at: 0)
         if !keepingConnection { onSaved?(environment) }
@@ -168,6 +175,7 @@ final class AccountsViewController: UITableViewController, UISearchResultsUpdati
     func didResetCloud(_ direct: [SavedEnvironment]) {
         ReadAloud.stopAll()
         hasCloudRoutes = false
+        deregistered.removeAll()
         saved = direct
         onCloudReset?(direct)
         refreshConnections()
@@ -234,6 +242,11 @@ final class AccountsViewController: UITableViewController, UISearchResultsUpdati
 
         for machine in saved {
             let name = machineName(machine)
+            if localCopy(machine) {
+                let removed = String(localized: "Removed from T3 Connect")
+                add(.machine(machine), name, "internaldrive", detail: removed + " · " + String(localized: "Review local work"))
+                continue
+            }
             add(.machine(machine), name == machine.address ? machine.name : name,
                 machine.isCloud ? "cloud" : "desktopcomputer", detail: connectionLabel(machine))
         }
@@ -327,6 +340,7 @@ final class AccountsViewController: UITableViewController, UISearchResultsUpdati
         cell.accessoryType = .disclosureIndicator
         switch row.page {
         case .machine(let env):
+            if localCopy(env) { break }
             cell.accessoryView = machineSwitch(name: machineName(env), enabled: enabled(env.id)) { [weak self] in
                 self?.setEnabled(env.id, $0)
             }
@@ -346,7 +360,10 @@ final class AccountsViewController: UITableViewController, UISearchResultsUpdati
         let next: UIViewController
         let row = sections[path.section].rows[path.row]
         switch row.page {
-        case .machine(let env): onConnected(env); return
+        case .machine(let env):
+            if localCopy(env) { reviewLocalWork(on: env) }
+            else { onConnected(env) }
+            return
         case .connect: openConnection(cloud: true); return
         case .link: openConnection(cloud: false); return
         case .routing: next = ReviewRoutingSettings(style: .insetGrouped)

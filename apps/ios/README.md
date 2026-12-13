@@ -31,7 +31,7 @@ Open the app to update these views. The phone marks data as out of date after te
 
 Open **Manage T3 Connect** to review machines that asked to join your account. Tap the request. Compare its code with the one on the machine before choosing **Add machine**. Reject a request you do not recognize or one with a different key. You can still reject an approval before the machine claims it. This step adds the machine to the account. The machine can also require separate approval of this phone.
 
-To remove a server from your account, use **… → Deregister server**. Check the server ID and account before confirming. The managed tunnel and Connect access end. Direct connections stay available. For a Connect-only machine, the phone switches off the connection and keeps your offline work until you remove the machine or sign out.
+To remove a server from your account, use **… → Deregister server**. Check the server ID and account before confirming. The managed tunnel and Connect access end. Direct connections stay available. For a Connect-only machine, tap the entry marked **Removed from T3 Connect** in Settings to review local work. The phone keeps it until you remove the machine from this device or sign out.
 
 The app keeps enabled machines connected together. You can mix direct connections and T3 Connect. When names match, use the address or the end of the machine ID to tell them apart. A Connect machine keeps its ID when its address changes. In **Settings → Environments**, check each connection or turn it off to disconnect and keep its drafts. To add machines, use **Manage T3 Connect** or **Pair with a link**.
 

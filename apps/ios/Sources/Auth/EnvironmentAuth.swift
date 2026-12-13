@@ -214,12 +214,17 @@ actor EnvironmentAuth {
     }
 
     func saved() async throws -> [SavedEnvironment] {
-        try await savedConnections().selected
+        if needsCloudRemoval && !removingCloud { try? await removeCloud { _ in } }
+        return try selectedRoutes()
     }
 
-    func savedConnections() async throws -> (selected: [SavedEnvironment], hasCloudRoutes: Bool) {
-        if needsCloudRemoval && !removingCloud { try? await removeCloud { _ in } }
-        return try (selectedRoutes(), hasCloudRoutes())
+    func savedConnections() async throws -> (selected: [SavedEnvironment], hasCloudRoutes: Bool, deregistered: Set<String>) {
+        let selected = try await saved()
+        // Deregistration keeps a tokenless owner for local drafts until sign-out.
+        let removed = try sessions().compactMap { entry in
+            entry.environment.isCloud && entry.token.isEmpty ? entry.environment.id : nil
+        }
+        return try (selected, hasCloudRoutes(), Set(removed))
     }
 
     // The first saved route is the user’s preference. A temporary fallback never changes that order.
