@@ -511,7 +511,7 @@ export interface OrchestratorV2Shape {
     {
       readonly run: OrchestrationV2Run;
       readonly dispatch?: OrchestratorV2DispatchResult;
-      readonly stoppedThread?: true;
+      readonly stoppedRunIds?: ReadonlySet<RunId>;
     },
     OrchestratorV2Error
   >;
@@ -11964,6 +11964,32 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.stoppedThere !== undefined
         ? { ...child, stoppedThere: true }
         : { ...child, stopScope: command.stopScope, cancelKey: command.cancelKey };
+    const updateItem = Effect.fnUntraced(function* (updated: OrchestrationV2Subagent) {
+      const item = parentProjection.turnItems.find(
+        (candidate) => candidate.type === "subagent" && candidate.subagentId === updated.id,
+      );
+      if (item?.type === "subagent") {
+        yield* emit(
+          events,
+          command,
+        )({
+          type: "turn-item.updated",
+          threadId: command.parentThreadId,
+          ...(item.runId === null ? {} : { runId: item.runId }),
+          ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
+          driver: updated.driver,
+          occurredAt: updated.updatedAt,
+          payload: {
+            ...item,
+            remoteChild,
+            status: updated.status,
+            result: updated.result,
+            completedAt: updated.completedAt,
+            updatedAt: updated.updatedAt,
+          },
+        });
+      }
+    });
     // The first result stands; a repeated follower report records nothing, which
     // the dispatcher refuses. A stop there after the result is still recorded, but
     // a run that ended by itself does not settle a stop the task here still owes.
@@ -11990,7 +12016,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (owesStop && command.stoppedThere !== "stopped")
       )
         return;
-      const now = yield* DateTime.now;
+      const confirmed = task.status === "interrupted" && task.remoteChild.stopScope === "run";
+      const updated = {
+        ...task,
+        remoteChild,
+        updatedAt: yield* DateTime.now,
+        ...(confirmed ? { result: RUN_STOPPED_BY_USER_REASON } : {}),
+      };
       yield* emit(
         events,
         command,
@@ -12000,16 +12032,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(task.runId === null ? {} : { runId: task.runId }),
         nodeId: task.id,
         driver: task.driver,
-        occurredAt: now,
-        payload: {
-          ...task,
-          remoteChild,
-          updatedAt: now,
-          ...(task.status === "interrupted" && task.remoteChild.stopScope === "run"
-            ? { result: RUN_STOPPED_BY_USER_REASON }
-            : {}),
-        },
+        occurredAt: updated.updatedAt,
+        payload: updated,
       });
+      if (confirmed) yield* updateItem(updated);
       return;
     }
     const now = yield* DateTime.now;
@@ -12067,27 +12093,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         payload: { ...node, status: command.status, completedAt: now },
       });
     }
-    const item = parentProjection.turnItems.find(
-      (candidate) => candidate.type === "subagent" && candidate.subagentId === task.id,
-    );
-    if (item !== undefined) {
-      yield* emitEvent({
-        type: "turn-item.updated",
-        threadId: command.parentThreadId,
-        ...(item.runId === null ? {} : { runId: item.runId }),
-        ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
-        driver: task.driver,
-        occurredAt: now,
-        payload: {
-          ...item,
-          remoteChild,
-          status: command.status,
-          result: command.result,
-          completedAt: now,
-          updatedAt: now,
-        } as OrchestrationV2TurnItem,
-      });
-    }
+    yield* updateItem(plan.task);
   });
 
   /** Report a linked run starting, blocking or resuming on its parent. */
@@ -19294,26 +19300,39 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             });
             return { run, dispatch };
           }
-          // The peer's status read may predate an independent user turn. Check ownership
-          // under the dispatch lock, including any nested work left after the turn.
-          const later = projection.runs.some(
-            (other) => other.ordinal > run.ordinal && other.status !== "queued",
-          );
+          // A new turn or a linked send can arrive after the sender's status read.
+          // Decide what this task still owns under the dispatch lock.
           if (
             stopThreadIfOwned &&
-            !later &&
-            (isActiveRun(run) ||
-              (projection.runs.every((other) => other.status !== "queued" && !isActiveRun(other)) &&
-                (yield* delegatedTaskResultPending(command.threadId))))
+            !projection.runs.some(
+              (other) => other.ordinal > run.ordinal && other.status !== "queued",
+            )
           ) {
-            const dispatch = yield* dispatchWithReceiptEffect({
-              type: "thread.stop",
-              commandId: command.commandId,
-              threadId: command.threadId,
-              stopDelegatedTasks: false,
-              ...(command.reason === undefined ? {} : { reason: command.reason }),
-            });
-            return { run, dispatch, stoppedThread: true as const };
+            const queued = projection.runs.filter((other) => other.status === "queued");
+            const owned = yield* loadProjectionForCommand(
+              command,
+              ["runs", "messages", "subagents", "providerThreads"],
+              {
+                runIds: [source.id],
+                includeRestartContinuations: true,
+                messageIds: queued.map((other) => other.userMessageId),
+              },
+            );
+            const canStop = isActiveRun(run)
+              ? !owned.messages.some((message) => message.linkedSender !== undefined)
+              : queued.length === 0 &&
+                !projection.runs.some(isActiveRun) &&
+                delegatedTaskAwaitsWork(owned.runs, owned);
+            if (canStop) {
+              const dispatch = yield* dispatchWithReceiptEffect({
+                type: "thread.stop",
+                commandId: command.commandId,
+                threadId: command.threadId,
+                stopDelegatedTasks: false,
+                ...(command.reason === undefined ? {} : { reason: command.reason }),
+              });
+              return { run, dispatch, stoppedRunIds: new Set(owned.runs.map((owner) => owner.id)) };
+            }
           }
           if (isActiveRun(run)) {
             if (
