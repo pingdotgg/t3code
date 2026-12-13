@@ -30,6 +30,16 @@ export interface SortableProviderItem {
   readonly expanded: boolean;
 }
 
+export interface SortableReorderAccessibilityProps {
+  readonly accessibilityActions: ReadonlyArray<{
+    readonly name: string;
+    readonly label: string;
+  }>;
+  readonly onAccessibilityAction: (event: {
+    readonly nativeEvent: { readonly actionName: string };
+  }) => void;
+}
+
 const LIFTED_ROW_STYLE = { zIndex: 20, elevation: 6 } as const;
 
 function measure(view: ViewRef | undefined) {
@@ -49,8 +59,13 @@ export function SortableProviderRows<T extends SortableProviderItem>(props: {
   readonly onBeforeDragStart?: () => void;
   readonly onDragActiveChange: (active: boolean) => void;
   readonly onReorder: (fromIndex: number, toIndex: number) => void;
-  readonly renderItem: (item: T, index: number) => ReactNode;
+  readonly renderItem: (
+    item: T,
+    index: number,
+    reorderAccessibility?: SortableReorderAccessibilityProps,
+  ) => ReactNode;
 }) {
+  const gt = useGT();
   const containerRef = useRef<ViewRef>(null);
   const rowRefs = useRef(new Map<string, ViewRef>());
   const dragSessionRef = useRef(0);
@@ -143,17 +158,38 @@ export function SortableProviderRows<T extends SortableProviderItem>(props: {
   })();
 
   return (
-    <View ref={containerRef} className="relative">
+    <View ref={containerRef} collapsable={false} className="relative">
       {props.items.map((item, index) => {
         const lifted = drag?.id === item.id;
         const rowDragEnabled =
           props.canReorder && props.items.length > 1 && !item.expanded && (drag === null || lifted);
+        const canMoveUp = rowDragEnabled && index > 0;
+        const canMoveDown = rowDragEnabled && index < props.items.length - 1;
+        const reorderAccessibility: SortableReorderAccessibilityProps | undefined =
+          rowDragEnabled && (canMoveUp || canMoveDown)
+            ? {
+                accessibilityActions: [
+                  ...(canMoveUp
+                    ? [{ name: "moveUp", label: gt`Move ${{ item: item.label }} up` }]
+                    : []),
+                  ...(canMoveDown
+                    ? [{ name: "moveDown", label: gt`Move ${{ item: item.label }} down` }]
+                    : []),
+                ],
+                onAccessibilityAction: ({ nativeEvent }) => {
+                  if (!rowDragEnabled) return;
+                  if (nativeEvent.actionName === "moveUp" && canMoveUp) {
+                    props.onReorder(index, index - 1);
+                  } else if (nativeEvent.actionName === "moveDown" && canMoveDown) {
+                    props.onReorder(index, index + 1);
+                  }
+                },
+              }
+            : undefined;
         return (
           <SortableProviderRow
             key={item.id}
-            item={item}
             index={index}
-            total={props.items.length}
             enabled={rowDragEnabled}
             lifted={lifted}
             liftedStyle={liftedStyle}
@@ -164,11 +200,8 @@ export function SortableProviderRows<T extends SortableProviderItem>(props: {
             onDragStart={() => startDrag(item.id, index)}
             onDragMove={(dy) => moveDrag(item.id, dy)}
             onDragEnd={(dy, cancelled) => endDrag(item.id, dy, cancelled)}
-            onAccessibilityMove={(toIndex) => {
-              if (rowDragEnabled) props.onReorder(index, toIndex);
-            }}
           >
-            {props.renderItem(item, index)}
+            {props.renderItem(item, index, reorderAccessibility)}
           </SortableProviderRow>
         );
       })}
@@ -184,9 +217,7 @@ export function SortableProviderRows<T extends SortableProviderItem>(props: {
 }
 
 function SortableProviderRow(props: {
-  readonly item: SortableProviderItem;
   readonly index: number;
-  readonly total: number;
   readonly enabled: boolean;
   readonly lifted: boolean;
   readonly liftedStyle: ReturnType<typeof useAnimatedStyle>;
@@ -194,11 +225,9 @@ function SortableProviderRow(props: {
   readonly onDragStart: () => void;
   readonly onDragMove: (dy: number) => void;
   readonly onDragEnd: (dy: number, cancelled: boolean) => void;
-  readonly onAccessibilityMove: (toIndex: number) => void;
   readonly children: ReactNode;
 }) {
-  const gt = useGT();
-  const { enabled, index, item, onView, total } = props;
+  const { enabled, index, onView } = props;
   const onStart = useEffectEvent(() => props.onDragStart());
   const onMove = useEffectEvent((dy: number) => props.onDragMove(dy));
   const onEnd = useEffectEvent((dy: number, cancelled: boolean) => props.onDragEnd(dy, cancelled));
@@ -217,34 +246,11 @@ function SortableProviderRow(props: {
     [enabled],
   );
 
-  const canMoveUp = enabled && index > 0;
-  const canMoveDown = enabled && index < total - 1;
-
   return (
     <GestureDetector gesture={gesture}>
       <View
         ref={onView}
         collapsable={false}
-        accessibilityActions={
-          enabled
-            ? [
-                ...(canMoveUp
-                  ? [{ name: "moveUp", label: gt`Move ${{ item: item.label }} up` }]
-                  : []),
-                ...(canMoveDown
-                  ? [{ name: "moveDown", label: gt`Move ${{ item: item.label }} down` }]
-                  : []),
-              ]
-            : undefined
-        }
-        onAccessibilityAction={({ nativeEvent }) => {
-          if (!enabled) return;
-          if (nativeEvent.actionName === "moveUp" && canMoveUp) {
-            props.onAccessibilityMove(index - 1);
-          } else if (nativeEvent.actionName === "moveDown" && canMoveDown) {
-            props.onAccessibilityMove(index + 1);
-          }
-        }}
         className={cn(index > 0 && !props.lifted && "border-t border-border-subtle")}
         style={props.lifted ? LIFTED_ROW_STYLE : undefined}
       >

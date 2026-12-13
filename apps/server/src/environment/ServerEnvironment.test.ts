@@ -338,6 +338,7 @@ it.layer(
       expect(second.capabilities.serverResolvedCommandContext).toBe(true);
       expect(second.capabilities.projectProviderInstanceOverrides).toBe(true);
       expect(second.capabilities.providerInstanceDeletion).toBe(true);
+      expect(second.capabilities.providerInstanceOrder).toBe(true);
       expect(second.capabilities.wsAckWindow).toBe(4);
       expect(second.capabilities.agentActivityPublishing).toBe(false);
     }),

@@ -175,7 +175,7 @@ const applicationServerSettingsTransferPolicy = {
   meituanDaxiangEnabled: "local",
   offeredSourceControlProviders: "portable",
   providerInstances: "local",
-  providerInstanceOrder: "portable",
+  providerInstanceOrder: "local",
   usageLimitSources: "local",
   textGenerators: "local",
   virtualModels: "portable",
@@ -645,19 +645,10 @@ export function applicationSettingsImportPatch(
         ];
       }),
   );
-  const sameOrder =
-    file.server.providerInstanceOrder !== undefined &&
-    file.server.providerInstanceOrder.length === target.providerInstanceOrder.length &&
-    file.server.providerInstanceOrder.every(
-      (id, index) => id === target.providerInstanceOrder[index],
-    );
-  const omitFields: Array<"requireConnectDeviceApproval" | "providerInstanceOrder"> = [
-    ...(file.server.requireConnectDeviceApproval === target.requireConnectDeviceApproval
-      ? (["requireConnectDeviceApproval"] as const)
-      : []),
-    ...(sameOrder ? (["providerInstanceOrder"] as const) : []),
-  ];
-  const server = omitFields.length > 0 ? Struct.omit(file.server, omitFields) : file.server;
+  const server =
+    file.server.requireConnectDeviceApproval === target.requireConnectDeviceApproval
+      ? Struct.omit(file.server, ["requireConnectDeviceApproval"])
+      : file.server;
   return {
     ...Struct.omit(server, ["virtualModels"]),
     ...(supportsPromptSuggestionSettings &&

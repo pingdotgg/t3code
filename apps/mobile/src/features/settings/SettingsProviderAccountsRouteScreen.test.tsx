@@ -11,25 +11,35 @@ import * as NodeURL from "node:url";
 import { AsyncResult } from "effect/reactivity";
 import * as Cause from "effect/Cause";
 import type { ReactNode } from "react";
-import { act, StrictMode } from "react";
+import { act, StrictMode, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 
-const { mutate, confirm, alert, Children, harness } = vi.hoisted(() => ({
-  harness: {
-    providers: new Map(),
-    targets: [] as { environmentId: string }[],
-    menu: [] as { id: string; selected: boolean; onPress: () => void }[],
-    prevent: false,
-    callback: null as null | ((event: { data: { action: unknown } }) => void),
-    guardBack: false,
-    dispatch: vi.fn(),
-  },
-  mutate: vi.fn(),
-  confirm: vi.fn(),
-  alert: vi.fn(),
-  Children: ({ children }: { children?: ReactNode }) => children,
-}));
+const { mutate, confirm, alert, Children, harness } = vi.hoisted(() => {
+  const listeners = new Set<() => void>();
+  return {
+    harness: {
+      providers: new Map(),
+      targets: [] as { environmentId: string }[],
+      menu: [] as { id: string; selected: boolean; onPress: () => void }[],
+      prevent: false,
+      callback: null as null | ((event: { data: { action: unknown } }) => void),
+      guardBack: false,
+      dispatch: vi.fn(),
+      notify: () => {
+        for (const listener of listeners) listener();
+      },
+      subscribe: (listener: () => void) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+    },
+    mutate: vi.fn(),
+    confirm: vi.fn(),
+    alert: vi.fn(),
+    Children: ({ children }: { children?: ReactNode }) => children,
+  };
+});
 
 vi.mock("react-native", () => ({
   Platform: { OS: "ios" },
@@ -37,14 +47,16 @@ vi.mock("react-native", () => ({
   Linking: { openURL: vi.fn() },
   View: ({
     children,
+    accessible,
     accessibilityActions,
     onAccessibilityAction,
   }: {
     children?: ReactNode;
+    accessible?: boolean;
     accessibilityActions?: ReadonlyArray<{ name: string; label: string }>;
     onAccessibilityAction?: (event: { nativeEvent: { actionName: string } }) => void;
   }) =>
-    accessibilityActions?.length ? (
+    accessible && accessibilityActions?.length ? (
       <>
         {children}
         {accessibilityActions.map((action) => (
@@ -64,17 +76,30 @@ vi.mock("react-native", () => ({
   Pressable: ({
     children,
     accessibilityLabel,
+    accessibilityActions,
+    onAccessibilityAction,
     disabled,
     onPress,
   }: {
     children?: ReactNode;
     accessibilityLabel?: string;
+    accessibilityActions?: ReadonlyArray<{ name: string; label: string }>;
+    onAccessibilityAction?: (event: { nativeEvent: { actionName: string } }) => void;
     disabled?: boolean;
     onPress: () => void;
   }) => (
-    <button aria-label={accessibilityLabel} disabled={disabled} onClick={onPress}>
-      {children}
-    </button>
+    <>
+      <button aria-label={accessibilityLabel} disabled={disabled} onClick={onPress}>
+        {children}
+      </button>
+      {accessibilityActions?.map((action) => (
+        <button
+          key={action.name}
+          aria-label={action.label}
+          onClick={() => onAccessibilityAction?.({ nativeEvent: { actionName: action.name } })}
+        />
+      ))}
+    </>
   ),
   TextInput: ({
     accessibilityLabel,
@@ -172,14 +197,27 @@ vi.mock("../../components/ui/ListRow", () => ({
     label,
     onPress,
     disabled,
+    accessibilityActions,
+    onAccessibilityAction,
   }: {
     label: string;
     onPress: () => void;
     disabled?: boolean;
+    accessibilityActions?: ReadonlyArray<{ name: string; label: string }>;
+    onAccessibilityAction?: (event: { nativeEvent: { actionName: string } }) => void;
   }) => (
-    <button disabled={disabled} onClick={onPress}>
-      {label}
-    </button>
+    <>
+      <button disabled={disabled} onClick={onPress}>
+        {label}
+      </button>
+      {accessibilityActions?.map((action) => (
+        <button
+          key={action.name}
+          aria-label={action.label}
+          onClick={() => onAccessibilityAction?.({ nativeEvent: { actionName: action.name } })}
+        />
+      ))}
+    </>
   ),
 }));
 vi.mock("../../components/ui/ListActionRow", () => ({
@@ -250,7 +288,9 @@ vi.mock("../../state/session", () => ({
 }));
 vi.mock("../../state/query", () => ({ useEnvironmentQuery: () => null }));
 vi.mock("./settings-environment-filter", () => ({
-  useSettingsEnvironmentFilter: () => ({ selectedTargets: harness.targets }),
+  useSettingsEnvironmentFilter: () => ({
+    selectedTargets: useSyncExternalStore(harness.subscribe, () => harness.targets),
+  }),
 }));
 vi.mock("./components/SettingsEnvironmentFilterHeader", () => ({
   useSettingsEnvironmentMenu: () => ({ items: harness.menu }),
@@ -524,6 +564,9 @@ it("guards the real provider page navigation, filter and segment until the draft
     act(() =>
       localSection().querySelector<HTMLButtonElement>('button[aria-label="enabled"]')!.click(),
     );
+    act(() =>
+      [...localSection().querySelectorAll("button")].find((b) => b.textContent === "API")!.click(),
+    );
     fill("Local draft again");
     confirm.mockClear();
     press("env:local");
@@ -597,11 +640,18 @@ it("guards the real provider page navigation, filter and segment until the draft
   }
 });
 
-it("orders providers by providerInstanceOrder and persists reorder moves", async () => {
+it("orders providers by providerInstanceOrder, aligns default driver order, and handles capability/rapid/tab states", async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  mutate.mockReset().mockResolvedValue({ _tag: "Success", value: DEFAULT_SERVER_SETTINGS });
+  const pendingResolvers: Array<(value: unknown) => void> = [];
+  mutate.mockReset().mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        pendingResolvers.push(resolve);
+      }),
+  );
   const firstId = ProviderInstanceId.make("first");
   const secondId = ProviderInstanceId.make("second");
+  const claudeByokId = ProviderInstanceId.make("claude_byok");
   const byokInstance = {
     driver: ProviderDriverKind.make("codex"),
     config: { connectionMode: "byok", customModels: ["one"] },
@@ -610,27 +660,50 @@ it("orders providers by providerInstanceOrder and persists reorder moves", async
       { name: "T3_CODEX_API_KEY", value: "key", sensitive: true },
     ],
   };
-  const environment = {
+  const claudeByokInstance = {
+    driver: ProviderDriverKind.make("claudeAgent"),
+    config: { customModelsOnly: true, homePath: "~/.claude-t3/claude_byok" },
+    environment: [
+      { name: "ANTHROPIC_BASE_URL", value: "https://example.com", sensitive: false },
+      { name: "ANTHROPIC_API_KEY", value: "key", sensitive: true },
+    ],
+  };
+  const makeEnvironment = (
+    order: readonly ProviderInstanceId[],
+    capabilities: { codexByok?: boolean; providerInstanceOrder?: boolean } = {
+      codexByok: true,
+      providerInstanceOrder: true,
+    },
+  ) => ({
     environmentId: EnvironmentId.make("local"),
     label: "Local",
     serverConfig: {
       managedPolicy: undefined,
-      environment: { capabilities: { codexByok: true } },
+      environment: { capabilities },
       settings: {
         ...DEFAULT_SERVER_SETTINGS,
-        providerInstanceOrder: [secondId, firstId],
+        providerInstanceOrder: [...order],
         providerInstances: {
+          [claudeByokId]: { ...claudeByokInstance, displayName: "Claude API" },
           [firstId]: { ...byokInstance, displayName: "First API" },
           [secondId]: { ...byokInstance, displayName: "Second API" },
         },
       },
     },
-  };
-  harness.targets = [environment];
+  });
+
+  // Without providerInstanceOrder capability, default driver order matches Desktop (Codex before Claude) and reordering is disabled.
+  harness.targets = [makeEnvironment([], { codexByok: true })];
   harness.providers = new Map([
     [
-      environment.environmentId,
+      EnvironmentId.make("local"),
       [
+        {
+          instanceId: claudeByokId,
+          driver: "claudeAgent",
+          displayName: "Claude API",
+          enabled: true,
+        },
         { instanceId: firstId, driver: "codex", displayName: "First API", enabled: true },
         { instanceId: secondId, driver: "codex", displayName: "Second API", enabled: true },
       ],
@@ -639,24 +712,81 @@ it("orders providers by providerInstanceOrder and persists reorder moves", async
   harness.menu = [];
   const container = document.createElement("div");
   const root = createRoot(container);
+  const visibleLabels = () =>
+    [...container.querySelectorAll("button")]
+      .map((b) => b.textContent)
+      .filter((text) => text === "First API" || text === "Second API" || text === "Claude API");
   try {
     act(() => root.render(<SettingsProviderAccountsRouteScreen />));
-    const labels = [...container.querySelectorAll("button")]
-      .map((b) => b.textContent)
-      .filter((text) => text === "First API" || text === "Second API");
-    expect(labels).toEqual(["Second API", "First API"]);
+    expect(visibleLabels()).toEqual(["First API", "Second API", "Claude API"]);
+    expect(container.querySelector('button[aria-label^="Move "]')).toBeNull();
+    expect(container.textContent).toContain("Swipe left for provider actions.");
 
-    await act(async () => {
+    // Enable capability and persisted order.
+    harness.targets = [makeEnvironment([secondId, firstId, claudeByokId])];
+    act(() => harness.notify());
+    expect(visibleLabels()).toEqual(["Second API", "First API", "Claude API"]);
+    expect(container.textContent).toContain(
+      "Swipe left for actions. Long-press and drag to reorder.",
+    );
+
+    // Expanding a row clears when switching tabs so stale expanded IDs cannot block reorder later.
+    act(() => {
+      [...container.querySelectorAll("button")].find((b) => b.textContent === "First API")!.click();
+    });
+    expect(container.querySelector('button[aria-label="Move First API up"]')).toBeNull();
+    act(() => {
+      container.querySelector<HTMLButtonElement>('button[aria-label="disabled"]')!.click();
+    });
+    act(() => {
+      container.querySelector<HTMLButtonElement>('button[aria-label="enabled"]')!.click();
+    });
+    expect(container.querySelector('button[aria-label="Move First API up"]')).not.toBeNull();
+
+    // Rapid back-to-back moves: first response finishing must not clobber the second move's optimistic order.
+    act(() => {
       container.querySelector<HTMLButtonElement>('button[aria-label="Move First API up"]')!.click();
     });
-    expect(mutate).toHaveBeenCalledWith({
-      environmentId: environment.environmentId,
-      input: { patch: { providerInstanceOrder: [firstId, secondId] } },
+    expect(visibleLabels()).toEqual(["First API", "Second API", "Claude API"]);
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>('button[aria-label="Move Claude API up"]')!
+        .click();
     });
-    const reorderedLabels = [...container.querySelectorAll("button")]
-      .map((b) => b.textContent)
-      .filter((text) => text === "First API" || text === "Second API");
-    expect(reorderedLabels).toEqual(["First API", "Second API"]);
+    expect(visibleLabels()).toEqual(["First API", "Claude API", "Second API"]);
+    expect(mutate).toHaveBeenNthCalledWith(1, {
+      environmentId: EnvironmentId.make("local"),
+      input: { patch: { providerInstanceOrder: [firstId, secondId, claudeByokId] } },
+    });
+    expect(mutate).toHaveBeenNthCalledWith(2, {
+      environmentId: EnvironmentId.make("local"),
+      input: { patch: { providerInstanceOrder: [firstId, claudeByokId, secondId] } },
+    });
+
+    await act(async () => {
+      pendingResolvers[0]!({ _tag: "Success", value: DEFAULT_SERVER_SETTINGS });
+    });
+    expect(visibleLabels()).toEqual(["First API", "Claude API", "Second API"]);
+
+    harness.targets = [makeEnvironment([firstId, claudeByokId, secondId])];
+    act(() => harness.notify());
+    await act(async () => {
+      pendingResolvers[1]!({ _tag: "Success", value: DEFAULT_SERVER_SETTINGS });
+    });
+    expect(visibleLabels()).toEqual(["First API", "Claude API", "Second API"]);
+
+    // Failure rolls back optimistic order and surfaces an alert.
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>('button[aria-label="Move Second API up"]')!
+        .click();
+    });
+    expect(visibleLabels()).toEqual(["First API", "Second API", "Claude API"]);
+    await act(async () => {
+      pendingResolvers[2]!(AsyncResult.failure(Cause.fail(new Error("order save failed"))));
+    });
+    expect(visibleLabels()).toEqual(["First API", "Claude API", "Second API"]);
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("order save failed");
   } finally {
     act(() => root.unmount());
   }

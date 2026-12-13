@@ -26,6 +26,7 @@ const state = vi.hoisted(() => ({
     environment: {
       capabilities: {
         providerInstanceDeletion: boolean;
+        providerInstanceOrder?: boolean;
         providerConnectionProfiles?: boolean;
         codexByok?: boolean;
       };
@@ -1335,6 +1336,13 @@ describe("EnvironmentProviderSettings provider ordering", () => {
 
   it("reorders providers via long-press drag without interfering with quick clicks or switches", async () => {
     await setup();
+    await act(async () =>
+      appAtomRegistry.set(state.config, {
+        environment: {
+          capabilities: { providerInstanceDeletion: true, providerInstanceOrder: true },
+        },
+      }),
+    );
     state.settings = {
       ...DEFAULT_UNIFIED_SETTINGS,
       providerInstances: {
@@ -1347,6 +1355,10 @@ describe("EnvironmentProviderSettings provider ordering", () => {
     };
 
     await using screen = await render(panel());
+    // Each row exposes a single tab stop on the Select button (no outer role="group" wrapper).
+    expect(screen.container.querySelectorAll('[role="group"][tabindex]')).toHaveLength(0);
+    await expect.element(page.getByText("Long-press and drag to reorder providers.")).toBeVisible();
+
     const pointerAt = (element: Element, yOffset = 0) => {
       const rect = element.getBoundingClientRect();
       return {
@@ -1365,6 +1377,17 @@ describe("EnvironmentProviderSettings provider ordering", () => {
     await userEvent.click(screen.getByRole("button", { name: "Select Work" }));
     await expect
       .element(screen.getByRole("button", { name: "Select Work" }))
+      .toHaveAttribute("aria-pressed", "true");
+    expect(state.updateSettings).not.toHaveBeenCalled();
+
+    // Pressing Enter on the row button selects it without activating drag.
+    const codexButton = screen
+      .getByRole("button", { name: "Select Codex" })
+      .element() as HTMLElement;
+    codexButton.focus();
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .element(screen.getByRole("button", { name: "Select Codex" }))
       .toHaveAttribute("aria-pressed", "true");
     expect(state.updateSettings).not.toHaveBeenCalled();
 
@@ -1419,9 +1442,54 @@ describe("EnvironmentProviderSettings provider ordering", () => {
       ...screen.container.querySelectorAll('button[aria-label^="Select "]'),
     ].map((element) => element.getAttribute("aria-label"));
     expect(reorderedLabels).toEqual(["Select Claude", "Select Codex", "Select Work"]);
-    // Selected detail panel remains on Work after reordering.
+    // Selected detail panel remains on Codex after reordering.
     await expect
-      .element(screen.getByRole("button", { name: "Select Work" }))
+      .element(screen.getByRole("button", { name: "Select Codex" }))
       .toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("disables provider reordering when providerInstanceOrder capability is missing or false", async () => {
+    await setup();
+    state.settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: {
+        [customId]: {
+          driver: ProviderDriverKind.make("codex"),
+          enabled: true,
+          displayName: "Work",
+        },
+      },
+    };
+
+    await using screen = await render(panel());
+
+    expect(screen.container.textContent).not.toContain("Long-press and drag to reorder providers.");
+    const claudeRow = screen.getByRole("button", { name: "Select Claude" }).element();
+    const codexRow = screen.getByRole("button", { name: "Select Codex" }).element();
+    expect(claudeRow.getAttribute("aria-roledescription")).toBeNull();
+
+    using _timers = fakeTimers();
+    const pointerAt = (element: Element) => {
+      const rect = element.getBoundingClientRect();
+      return {
+        bubbles: true,
+        cancelable: true,
+        isPrimary: true,
+        button: 0,
+        buttons: 1,
+        pointerId: 1,
+        clientX: rect.left + rect.width / 2,
+        clientY: rect.top + rect.height / 2,
+      };
+    };
+    await act(() => {
+      claudeRow.dispatchEvent(new PointerEvent("pointerdown", pointerAt(claudeRow)));
+    });
+    await act(() => vi.advanceTimersByTime(300));
+    await act(() => {
+      document.dispatchEvent(new PointerEvent("pointermove", pointerAt(codexRow)));
+      document.dispatchEvent(new PointerEvent("pointerup", { ...pointerAt(codexRow), buttons: 0 }));
+    });
+    expect(state.updateSettings).not.toHaveBeenCalled();
   });
 });

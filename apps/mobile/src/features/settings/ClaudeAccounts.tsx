@@ -37,6 +37,7 @@ import type { SettingsTarget } from "./settings-environment-filter";
 import { ClaudeInstallationControls } from "./ClaudeInstallationControls";
 import { FormAction, FormActionRow } from "./components/FormActionRow";
 import type { ProviderRowRenderer } from "./ProviderSwipeRow";
+import type { SortableReorderAccessibilityProps } from "./SortableProviderRows";
 
 function useProviderInstanceMutation(environment: SettingsTarget) {
   const gt = useGT();
@@ -76,18 +77,23 @@ export function ClaudeAccount({
   environment,
   provider,
   renderRow,
+  expanded: controlledExpanded,
   onExpandedChange,
+  reorderAccessibility,
 }: {
   readonly environment: SettingsTarget;
   readonly provider: ServerProvider;
   readonly renderRow: ProviderRowRenderer;
+  readonly expanded?: boolean;
   readonly onExpandedChange?: (expanded: boolean) => void;
+  readonly reorderAccessibility?: SortableReorderAccessibilityProps | undefined;
 }) {
   const t = useUiTranslation();
   const [editing, setEditing] = useState(false);
-  const [expanded, setExpanded] = useState(false);
+  const [uncontrolledExpanded, setUncontrolledExpanded] = useState(false);
+  const expanded = controlledExpanded ?? uncontrolledExpanded;
   const updateExpanded = (next: boolean) => {
-    setExpanded(next);
+    if (controlledExpanded === undefined) setUncontrolledExpanded(next);
     onExpandedChange?.(next);
   };
   const { run, pending, error } = useProviderInstanceMutation(environment);
@@ -170,6 +176,7 @@ export function ClaudeAccount({
           disclosure="expand"
           expanded={expanded}
           onPress={() => updateExpanded(true)}
+          {...reorderAccessibility}
         />
       ) : null}
       <View className={showDetails ? undefined : "hidden"}>

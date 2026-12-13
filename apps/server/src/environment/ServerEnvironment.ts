@@ -265,6 +265,7 @@ export const make = Effect.gen(function* () {
       projectSettingsOverrides: true,
       projectProviderInstanceOverrides: true,
       providerInstanceDeletion: true,
+      providerInstanceOrder: true,
       codexByok: true,
       providerConnectionProfiles: true,
       threadSnooze: true,

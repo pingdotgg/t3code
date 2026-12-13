@@ -24,6 +24,7 @@ import {
   defaultInstanceIdForDriver,
   type EnvironmentId,
   type AcpRegistryUrlAuthAction,
+  isManagedSettingPath,
   PROVIDER_DISPLAY_NAMES,
   ProviderDriverKind,
   type ProjectId,
@@ -49,6 +50,7 @@ import {
   type DragEndEvent,
   KeyboardSensor,
   PointerSensor,
+  TouchSensor,
   closestCenter,
   useSensor,
   useSensors,
@@ -128,7 +130,7 @@ import { AddProviderInstanceDialog } from "./AddProviderInstanceDialog";
 import { useManagedPolicy } from "~/state/managedPolicy";
 import { ExpandableText } from "./ExpandableText";
 import { IntervalSecondsField } from "./IntervalSecondsField";
-import { ProviderInstanceCard } from "./ProviderInstanceCard";
+import { ProviderInstanceCard, type ProviderListButtonSortable } from "./ProviderInstanceCard";
 import { useSecretSources } from "./SecretSourceInput";
 import { TextGeneratorsSettings } from "./TextGeneratorsSettings";
 import { VirtualModelsSettings } from "./VirtualModelsSettings";
@@ -209,11 +211,12 @@ class ProviderRowPointerSensor extends PointerSensor {
   ];
 }
 
-const PROVIDER_ROW_POINTER_SENSOR_OPTIONS = {
+const PROVIDER_ROW_DRAG_SENSOR_OPTIONS = {
   activationConstraint: { delay: 250, tolerance: 5 },
 };
 const PROVIDER_ROW_KEYBOARD_SENSOR_OPTIONS = {
   coordinateGetter: sortableKeyboardCoordinates,
+  keyboardCodes: { start: ["Space"], end: ["Space"], cancel: ["Escape"] },
 };
 const PROVIDER_ROW_DND_MODIFIERS = [restrictToVerticalAxis, restrictToParentElement];
 
@@ -226,14 +229,12 @@ function providerInstanceOrdersEqual(
 
 function SortableProviderInstanceRow({
   instanceId,
-  label,
   disabled,
   children,
 }: {
   readonly instanceId: ProviderInstanceId;
-  readonly label: string;
   readonly disabled: boolean;
-  readonly children: ReactNode;
+  readonly children: (activatorProps?: ProviderListButtonSortable) => ReactNode;
 }) {
   const gt = useGT();
   const {
@@ -248,30 +249,32 @@ function SortableProviderInstanceRow({
     id: instanceId,
     disabled,
     attributes: {
-      role: "group",
       roleDescription: gt`sortable provider`,
-      tabIndex: disabled ? -1 : 0,
     },
   });
 
   return (
     <div
-      ref={(node) => {
-        setNodeRef(node);
-        setActivatorNodeRef(node);
-      }}
+      ref={setNodeRef}
       style={{ transform: CSS.Translate.toString(transform), transition }}
-      {...(disabled ? {} : attributes)}
-      {...(disabled ? {} : listeners)}
-      aria-label={disabled ? undefined : gt`Reorder ${{ provider: label }}`}
       className={cn(
-        !disabled &&
-          "outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+        !disabled && "select-none",
         isDragging &&
-          "relative z-10 cursor-grabbing rounded-md bg-card opacity-95 shadow-sm ring-1 ring-border select-none",
+          "relative z-10 cursor-grabbing touch-none rounded-md bg-card opacity-95 shadow-sm ring-1 ring-border",
       )}
     >
-      {children}
+      {children(
+        disabled
+          ? undefined
+          : {
+              ref: setActivatorNodeRef,
+              attributes: {
+                "aria-roledescription": attributes["aria-roledescription"],
+                "aria-describedby": attributes["aria-describedby"],
+              },
+              listeners,
+            },
+      )}
     </div>
   );
 }
@@ -740,6 +743,10 @@ export function EnvironmentProviderSettings({
     serverEnvironment.configValueAtom(environmentId),
     (config) => config?.environment.capabilities.providerInstanceDeletion === true,
   );
+  const supportsProviderOrder = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.environment.capabilities.providerInstanceOrder === true,
+  );
   const refreshServerProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
   });
@@ -975,9 +982,14 @@ export function EnvironmentProviderSettings({
   const effectiveProviderInstanceOrder = activePendingOrder ?? persistedOrder;
   const sortedRows = sortByProviderInstanceOrder(rows, effectiveProviderInstanceOrder);
   const orderedInstanceIds = sortedRows.map((row) => row.instanceId);
-  const canReorder = !readOnly && sortedRows.length >= 2;
+  const canReorder =
+    !readOnly &&
+    supportsProviderOrder &&
+    sortedRows.length >= 2 &&
+    !isManagedSettingPath(managedPolicy, "providerInstanceOrder");
   const sensors = useSensors(
-    useSensor(ProviderRowPointerSensor, PROVIDER_ROW_POINTER_SENSOR_OPTIONS),
+    useSensor(ProviderRowPointerSensor, PROVIDER_ROW_DRAG_SENSOR_OPTIONS),
+    useSensor(TouchSensor, PROVIDER_ROW_DRAG_SENSOR_OPTIONS),
     useSensor(KeyboardSensor, PROVIDER_ROW_KEYBOARD_SENSOR_OPTIONS),
   );
 
@@ -1206,7 +1218,11 @@ export function EnvironmentProviderSettings({
   const favorites = settings.favorites.length > 0 ? settings.favorites : NO_FAVORITES;
 
   const representativeProjectId = projectIds[0];
-  const renderProviderInstance = (row: InstanceRow, mode: "list" | "editor") => {
+  const renderProviderInstance = (
+    row: InstanceRow,
+    mode: "list" | "editor",
+    listButtonSortable?: ProviderListButtonSortable,
+  ) => {
     const showProjectOverride =
       representativeProjectId !== undefined && supportsProjectProviderOverrides;
     return (
@@ -1221,6 +1237,7 @@ export function EnvironmentProviderSettings({
         isDirty={row.isDirty === true}
         mode={mode}
         selected={mode === "list" && selectedRow?.instanceId === row.instanceId}
+        listButtonSortable={listButtonSortable}
         readOnly={readOnly}
         canWriteSettings={canWriteSettings}
         liveProvider={serverProviders.find((candidate) => candidate.instanceId === row.instanceId)}
@@ -1248,6 +1265,18 @@ export function EnvironmentProviderSettings({
       />
     );
   };
+
+  const rowLabelById = new Map(
+    sortedRows.map((row) => [
+      row.instanceId,
+      row.explicitInstance?.displayName?.trim() ||
+        serverProviders.find((candidate) => candidate.instanceId === row.instanceId)?.displayName ||
+        providerClients.get(row.driver)?.label ||
+        String(row.driver),
+    ]),
+  );
+  const providerDisplayNameFor = (id: string | number) =>
+    rowLabelById.get(id as ProviderInstanceId) ?? String(id);
 
   return (
     <>
@@ -1332,30 +1361,44 @@ export function EnvironmentProviderSettings({
                 sensors={sensors}
                 collisionDetection={closestCenter}
                 modifiers={PROVIDER_ROW_DND_MODIFIERS}
+                accessibility={{
+                  screenReaderInstructions: {
+                    draggable: gt`Press Space to reorder, arrow keys to move, Space to drop, or Escape to cancel. Press Enter to select.`,
+                  },
+                  announcements: {
+                    onDragStart: ({ active }) =>
+                      gt`Picked up ${{ provider: providerDisplayNameFor(active.id) }}.`,
+                    onDragOver: ({ active, over }) =>
+                      over
+                        ? gt`Moved ${{ provider: providerDisplayNameFor(active.id) }} to position ${{
+                            position: orderedInstanceIds.indexOf(over.id as ProviderInstanceId) + 1,
+                          }} of ${{ total: orderedInstanceIds.length }}.`
+                        : gt`${{ provider: providerDisplayNameFor(active.id) }} is no longer over a droppable area.`,
+                    onDragEnd: ({ active, over }) =>
+                      over
+                        ? gt`Dropped ${{ provider: providerDisplayNameFor(active.id) }} at position ${{
+                            position: orderedInstanceIds.indexOf(over.id as ProviderInstanceId) + 1,
+                          }} of ${{ total: orderedInstanceIds.length }}.`
+                        : gt`Dropped ${{ provider: providerDisplayNameFor(active.id) }}.`,
+                    onDragCancel: ({ active }) =>
+                      gt`Reordering ${{ provider: providerDisplayNameFor(active.id) }} cancelled.`,
+                  },
+                }}
                 onDragStart={handleProviderDragStart}
                 onDragEnd={handleProviderDragEnd}
                 onDragCancel={handleProviderDragCancel}
               >
                 <SortableContext items={orderedInstanceIds} strategy={verticalListSortingStrategy}>
                   <div className="divide-y divide-border/50">
-                    {sortedRows.map((row) => {
-                      const rowLabel =
-                        row.explicitInstance?.displayName?.trim() ||
-                        serverProviders.find((candidate) => candidate.instanceId === row.instanceId)
-                          ?.displayName ||
-                        providerClients.get(row.driver)?.label ||
-                        String(row.driver);
-                      return (
-                        <SortableProviderInstanceRow
-                          key={row.instanceId}
-                          instanceId={row.instanceId}
-                          label={rowLabel}
-                          disabled={!canReorder}
-                        >
-                          {renderProviderInstance(row, "list")}
-                        </SortableProviderInstanceRow>
-                      );
-                    })}
+                    {sortedRows.map((row) => (
+                      <SortableProviderInstanceRow
+                        key={row.instanceId}
+                        instanceId={row.instanceId}
+                        disabled={!canReorder}
+                      >
+                        {(activatorProps) => renderProviderInstance(row, "list", activatorProps)}
+                      </SortableProviderInstanceRow>
+                    ))}
                   </div>
                 </SortableContext>
               </DndContext>
@@ -1556,6 +1599,7 @@ function ProviderInstanceRow({
   isDirty,
   mode,
   selected,
+  listButtonSortable,
   readOnly,
   canWriteSettings,
   liveProvider,
@@ -1576,6 +1620,7 @@ function ProviderInstanceRow({
   readonly isDirty: boolean;
   readonly mode: "list" | "editor";
   readonly selected: boolean;
+  readonly listButtonSortable?: ProviderListButtonSortable | undefined;
   readonly readOnly: boolean;
   readonly canWriteSettings: boolean;
   readonly liveProvider: ServerProvider | undefined;
@@ -1721,6 +1766,7 @@ function ProviderInstanceRow({
       liveProvider={liveProvider}
       mode={mode}
       selected={selected}
+      listButtonSortable={listButtonSortable}
       onSelect={mode === "list" ? () => actions.selectInstance(instanceId) : undefined}
       readOnly={readOnly}
       showsConnectionControls={showsConnectionControls}

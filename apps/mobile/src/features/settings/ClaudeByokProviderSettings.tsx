@@ -46,6 +46,7 @@ import type { SettingsTarget } from "./settings-environment-filter";
 import { ClaudeInstallationControls } from "./ClaudeInstallationControls";
 import { ProviderModelsEditor } from "./ProviderModelsEditor";
 import type { ProviderRowRenderer } from "./ProviderSwipeRow";
+import type { SortableReorderAccessibilityProps } from "./SortableProviderRows";
 
 export function ClaudeByokProviderSettings({
   environment,
@@ -169,6 +170,7 @@ export function ClaudeByokEditor({
   renderRow,
   expanded = true,
   onExpandedChange,
+  reorderAccessibility,
 }: {
   readonly environment: SettingsTarget;
   readonly driver: "claudeAgent" | "codex";
@@ -185,6 +187,7 @@ export function ClaudeByokEditor({
   readonly renderRow?: ProviderRowRenderer;
   readonly expanded?: boolean;
   readonly onExpandedChange?: (expanded: boolean) => void;
+  readonly reorderAccessibility?: SortableReorderAccessibilityProps | undefined;
 }) {
   const t = useUiTranslation();
   const guard = useProviderDraftGuard();
@@ -469,6 +472,7 @@ export function ClaudeByokEditor({
             if (expanded) syncGeneration.current++;
             onExpandedChange?.(!expanded);
           }}
+          {...(!expanded ? reorderAccessibility : undefined)}
         />
       ) : null}
       {expanded ? (

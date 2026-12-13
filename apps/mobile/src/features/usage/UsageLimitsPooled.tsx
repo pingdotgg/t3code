@@ -588,12 +588,20 @@ export function UsageLimitsSection({
       ? presentations
       : new Map([...presentations].filter(([id]) => selectedEnvironmentIds.has(id)));
   const rawPools = collectLimitPools(collectLimitAccounts(selected), now);
+  // Hermes lacks toSorted.
   const driverOrder = deriveProviderDriverOrder(
-    [...selected.values()].map((presentation) => ({
-      providerInstanceOrder: presentation.serverConfig?.settings?.providerInstanceOrder,
-      providers: presentation.serverConfig?.providers,
-      providerInstances: presentation.serverConfig?.settings?.providerInstances,
-    })),
+    [...selected.values()]
+      .sort((left, right) => {
+        const leftPrimary = left.entry.target._tag === "PrimaryConnectionTarget";
+        const rightPrimary = right.entry.target._tag === "PrimaryConnectionTarget";
+        if (leftPrimary === rightPrimary) return 0;
+        return leftPrimary ? -1 : 1;
+      })
+      .map((presentation) => ({
+        providerInstanceOrder: presentation.serverConfig?.settings?.providerInstanceOrder,
+        providers: presentation.serverConfig?.providers,
+        providerInstances: presentation.serverConfig?.settings?.providerInstances,
+      })),
   );
   const rankByDriver = new Map(driverOrder.map((driver, index) => [driver, index]));
   // Hermes lacks toSorted.

@@ -19,6 +19,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthProvidersManageScope,
+  defaultInstanceIdForDriver,
   PROVIDER_DISPLAY_NAMES,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -28,6 +29,7 @@ import {
   type ProviderInstanceConfig,
   type ServerProvider,
 } from "@t3tools/contracts";
+import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { useAtomValue } from "@effect/atom-react";
 import { Fragment, useRef, useState, type ReactNode } from "react";
 import { VirtualModelSections } from "./VirtualModelSections";
@@ -64,7 +66,10 @@ import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-en
 import { ClaudeByokEditor } from "./ClaudeByokProviderSettings";
 import { ClaudeInstallationControls } from "./ClaudeInstallationControls";
 import { ProviderSwipeRow, type ProviderRowRenderer } from "./ProviderSwipeRow";
-import { SortableProviderRows } from "./SortableProviderRows";
+import {
+  SortableProviderRows,
+  type SortableReorderAccessibilityProps,
+} from "./SortableProviderRows";
 
 import {
   canManageProvider,
@@ -192,6 +197,44 @@ function stringArraysEqual(left: readonly string[], right: readonly string[]) {
   return left.length === right.length && left.every((value, index) => value === right[index]);
 }
 
+function driverForVisibleItem(item: VisibleProviderItem): ProviderDriverKind {
+  return item.kind === "byok" ? ProviderDriverKind.make(item.driver) : item.provider.driver;
+}
+
+function sortByDefaultProviderDriverOrder(
+  items: readonly VisibleProviderItem[],
+): VisibleProviderItem[] {
+  if (items.length <= 1) return [...items];
+  const itemsByDriver = new Map<ProviderDriverKind, VisibleProviderItem[]>();
+  for (const item of items) {
+    const driver = driverForVisibleItem(item);
+    const list = itemsByDriver.get(driver) ?? [];
+    list.push(item);
+    itemsByDriver.set(driver, list);
+  }
+  const ordered: VisibleProviderItem[] = [];
+  const knownDrivers = new Set<ProviderDriverKind>();
+  const appendDriverGroup = (driver: ProviderDriverKind, group: readonly VisibleProviderItem[]) => {
+    const defaultId = defaultInstanceIdForDriver(driver);
+    for (const item of group) {
+      if (item.instanceId === defaultId) ordered.push(item);
+    }
+    for (const item of group) {
+      if (item.instanceId !== defaultId) ordered.push(item);
+    }
+  };
+  for (const definition of providerClients.definitions) {
+    knownDrivers.add(definition.driverKind);
+    const group = itemsByDriver.get(definition.driverKind);
+    if (group) appendDriverGroup(definition.driverKind, group);
+  }
+  for (const [driver, group] of itemsByDriver) {
+    if (knownDrivers.has(driver)) continue;
+    appendDriverGroup(driver, group);
+  }
+  return ordered;
+}
+
 function EnvironmentProviders({
   environment,
   providers,
@@ -216,18 +259,24 @@ function EnvironmentProviders({
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
   const showDisabled = providerState === "disabled";
   const openSwipeable = useRef<SwipeableMethods | null>(null);
-  const reorderRequestId = useRef(0);
+  const reorderRequestIdRef = useRef(0);
   const normalizedServerOrder = normalizeProviderInstanceOrder(
     environment.serverConfig.settings.providerInstanceOrder,
   );
   const [optimisticOrder, setOptimisticOrder] = useState<{
-    readonly base: readonly ProviderInstanceId[];
+    readonly requestId: number;
+    readonly bases: ReadonlyArray<readonly ProviderInstanceId[]>;
     readonly order: readonly ProviderInstanceId[];
   } | null>(null);
   const activeOptimisticOrder =
-    optimisticOrder !== null && stringArraysEqual(optimisticOrder.base, normalizedServerOrder)
+    optimisticOrder !== null &&
+    !stringArraysEqual(normalizedServerOrder, optimisticOrder.order) &&
+    optimisticOrder.bases.some((base) => stringArraysEqual(normalizedServerOrder, base))
       ? optimisticOrder.order
       : null;
+  if (optimisticOrder !== null && activeOptimisticOrder === null) {
+    setOptimisticOrder(null);
+  }
   const currentOrder = activeOptimisticOrder ?? normalizedServerOrder;
 
   const setItemExpanded = (instanceId: ProviderInstanceId, expanded: boolean) =>
@@ -352,18 +401,33 @@ function EnvironmentProviders({
       label: provider.displayName ?? PROVIDER_DISPLAY_NAMES[provider.driver] ?? provider.driver,
       expanded: expandedIds.includes(provider.instanceId),
     }));
+  const rawItems: VisibleProviderItem[] = [
+    ...(canAddClaude ? byokItems("claudeAgent") : []),
+    ...(canShowCodexByok ? byokItems("codex") : []),
+    ...accounts,
+    ...claudeAccounts,
+    ...summaries,
+  ];
+  const rawItemIds = new Set(rawItems.map((item) => item.instanceId));
+  const validExpandedIds = expandedIds.filter((id) => rawItemIds.has(id));
+  if (validExpandedIds.length !== expandedIds.length) {
+    setExpandedIds(validExpandedIds);
+  }
+  const validExpandedSet = new Set(validExpandedIds);
   const visibleItems = sortByProviderInstanceOrder(
-    [
-      ...(canAddClaude ? byokItems("claudeAgent") : []),
-      ...(canShowCodexByok ? byokItems("codex") : []),
-      ...accounts,
-      ...claudeAccounts,
-      ...summaries,
-    ],
+    sortByDefaultProviderDriverOrder(
+      rawItems.map((item) => ({
+        ...item,
+        expanded: validExpandedSet.has(item.instanceId),
+      })),
+    ),
     currentOrder,
   );
   const visibleInstanceIds = visibleItems.map((item) => item.instanceId);
+  const supportsProviderOrder =
+    environment.serverConfig.environment.capabilities.providerInstanceOrder === true;
   const canReorder =
+    supportsProviderOrder &&
     canMutate &&
     visibleItems.length > 1 &&
     !guard?.protected &&
@@ -378,16 +442,23 @@ function EnvironmentProviders({
     );
     if (stringArraysEqual(nextOrder, currentOrder)) return;
     setRemovalError(null);
-    setOptimisticOrder({ base: normalizedServerOrder, order: nextOrder });
-    const requestId = ++reorderRequestId.current;
+    const requestId = ++reorderRequestIdRef.current;
+    if (stringArraysEqual(nextOrder, normalizedServerOrder)) {
+      setOptimisticOrder(null);
+    } else {
+      setOptimisticOrder((current) => ({
+        requestId,
+        bases: current ? [...current.bases, current.order] : [normalizedServerOrder],
+        order: nextOrder,
+      }));
+    }
     void updateSettings({
       environmentId: environment.environmentId,
       input: { patch: { providerInstanceOrder: nextOrder } },
     }).then((result) => {
-      if (reorderRequestId.current !== requestId) return;
-      if (result._tag === "Success") return;
-      setOptimisticOrder(null);
-      if (!isAtomCommandInterrupted(result)) {
+      if (reorderRequestIdRef.current !== requestId) return;
+      setOptimisticOrder((current) => (current?.requestId === requestId ? null : current));
+      if (result._tag !== "Success" && !isAtomCommandInterrupted(result)) {
         const failure = squashAtomCommandFailure(result);
         setRemovalError(
           failure instanceof Error
@@ -405,7 +476,12 @@ function EnvironmentProviders({
         <AddProviderConnection
           environment={environment}
           providers={providers}
-          onCreated={() => setProviderState("enabled")}
+          onCreated={() => {
+            if (providerState !== "enabled") {
+              setProviderState("enabled");
+              setExpandedIds([]);
+            }
+          }}
         />
       }
     >
@@ -421,6 +497,7 @@ function EnvironmentProviders({
             const change = () => {
               openSwipeable.current?.close();
               setProviderState(value);
+              setExpandedIds([]);
               setRemovalError(null);
             };
             if (guard) guard.run(change, environment.environmentId);
@@ -464,7 +541,7 @@ function EnvironmentProviders({
               onDragActiveChange(active);
             }}
             onReorder={handleReorder}
-            renderItem={(item) => {
+            renderItem={(item, _index, reorderAccessibility) => {
               switch (item.kind) {
                 case "byok":
                   return (
@@ -475,6 +552,7 @@ function EnvironmentProviders({
                       instance={item.instance}
                       expanded={item.expanded}
                       onExpandedChange={(expanded) => setItemExpanded(item.instanceId, expanded)}
+                      reorderAccessibility={reorderAccessibility}
                       provider={item.provider}
                       renderRow={(content, onEdit) =>
                         renderProvider(
@@ -495,7 +573,9 @@ function EnvironmentProviders({
                     <ProviderAccount
                       environment={environment}
                       provider={item.provider}
+                      expanded={item.expanded}
                       onExpandedChange={(expanded) => setItemExpanded(item.instanceId, expanded)}
+                      reorderAccessibility={reorderAccessibility}
                       renderRow={(content, onEdit) =>
                         renderProvider(item.provider, content, onEdit)
                       }
@@ -506,7 +586,9 @@ function EnvironmentProviders({
                     <ClaudeAccount
                       environment={environment}
                       provider={item.provider}
+                      expanded={item.expanded}
                       onExpandedChange={(expanded) => setItemExpanded(item.instanceId, expanded)}
+                      reorderAccessibility={reorderAccessibility}
                       renderRow={(content, onEdit) =>
                         renderProvider(item.provider, content, onEdit)
                       }
@@ -517,7 +599,9 @@ function EnvironmentProviders({
                     <ProviderSummary
                       environment={environment}
                       provider={item.provider}
+                      expanded={item.expanded}
                       onExpandedChange={(expanded) => setItemExpanded(item.instanceId, expanded)}
+                      reorderAccessibility={reorderAccessibility}
                       renderRow={(content, onEdit) =>
                         renderProvider(item.provider, content, onEdit)
                       }
@@ -548,7 +632,12 @@ function EnvironmentProviders({
                   <AddProviderConnection
                     environment={environment}
                     providers={providers}
-                    onCreated={() => setProviderState("enabled")}
+                    onCreated={() => {
+                      if (providerState !== "enabled") {
+                        setProviderState("enabled");
+                        setExpandedIds([]);
+                      }
+                    }}
                     variant="button"
                   />
                 </View>
@@ -556,7 +645,7 @@ function EnvironmentProviders({
             </View>
           ) : canMutate ? (
             <Text className="px-4 pb-3 pt-2 text-sm text-foreground-muted">
-              {visibleItems.length > 1
+              {canReorder
                 ? gt`Swipe left for actions. Long-press and drag to reorder.`
                 : t("Swipe left for provider actions.")}
             </Text>
@@ -571,19 +660,18 @@ function ProviderSummary({
   environment,
   provider,
   renderRow,
+  expanded,
   onExpandedChange,
+  reorderAccessibility,
 }: {
   readonly environment: SettingsTarget;
   readonly provider: ServerProvider;
   readonly renderRow: ProviderRowRenderer;
-  readonly onExpandedChange?: (expanded: boolean) => void;
+  readonly expanded: boolean;
+  readonly onExpandedChange: (expanded: boolean) => void;
+  readonly reorderAccessibility?: SortableReorderAccessibilityProps | undefined;
 }) {
   const t = useUiTranslation();
-  const [expanded, setExpanded] = useState(false);
-  const updateExpanded = (next: boolean) => {
-    setExpanded(next);
-    onExpandedChange?.(next);
-  };
   const hasSettings =
     provider.driver === "codex" && environment.serverConfig.environment.capabilities?.codexByok;
   const email = provider.auth.status === "authenticated" ? provider.auth.email?.trim() : undefined;
@@ -605,7 +693,8 @@ function ProviderSummary({
           descriptionNumberOfLines={2}
           disclosure="expand"
           expanded={expanded}
-          onPress={() => updateExpanded(true)}
+          onPress={() => onExpandedChange(true)}
+          {...reorderAccessibility}
         />
       ) : (
         <View className="min-h-16 flex-row items-center gap-3 px-4 py-3">
@@ -616,9 +705,15 @@ function ProviderSummary({
           >
             <ProviderIcon provider={provider.driver} iconUrl={provider.iconUrl} size={22} />
           </View>
-          <ProviderAccountSummary key={email} name={name} status={subtitle} email={email} />
+          <ProviderAccountSummary
+            key={email}
+            name={name}
+            status={subtitle}
+            email={email}
+            reorderAccessibility={hasSettings ? undefined : reorderAccessibility}
+          />
           {hasSettings ? (
-            <ControlPill label={t("Done")} onPress={() => updateExpanded(false)} />
+            <ControlPill label={t("Done")} onPress={() => onExpandedChange(false)} />
           ) : null}
         </View>
       )}
@@ -629,7 +724,7 @@ function ProviderSummary({
       ) : null}
     </View>
   );
-  return renderRow(content, hasSettings ? () => updateExpanded(true) : undefined);
+  return renderRow(content, hasSettings ? () => onExpandedChange(true) : undefined);
 }
 
 /** Providers the environment's managed policy allows; the rest cannot run or sign in. */
@@ -646,12 +741,16 @@ function ProviderAccount({
   environment,
   provider,
   renderRow,
+  expanded,
   onExpandedChange,
+  reorderAccessibility,
 }: {
   readonly environment: SettingsTarget;
   readonly provider: ServerProvider;
   readonly renderRow: ProviderRowRenderer;
-  readonly onExpandedChange?: (expanded: boolean) => void;
+  readonly expanded: boolean;
+  readonly onExpandedChange: (expanded: boolean) => void;
+  readonly reorderAccessibility?: SortableReorderAccessibilityProps | undefined;
 }) {
   const t = useUiTranslation();
   const gt = useGT();
@@ -672,11 +771,6 @@ function ProviderAccount({
   // Matches ListRowLayout: large text stacks the action below instead of squeezing the status.
   const stacked = useWindowDimensions().fontScale >= 1.5;
   const [pending, setPending] = useState(false);
-  const [expanded, setExpanded] = useState(false);
-  const updateExpanded = (next: boolean) => {
-    setExpanded(next);
-    onExpandedChange?.(next);
-  };
   const pendingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState({ id: "", values: {} as Record<string, string> });
@@ -949,7 +1043,8 @@ function ProviderAccount({
           descriptionNumberOfLines={2}
           disclosure="expand"
           expanded={expanded}
-          onPress={() => updateExpanded(true)}
+          onPress={() => onExpandedChange(true)}
+          {...reorderAccessibility}
         />
       ) : null}
       <View className={showDetails ? undefined : "hidden"}>
@@ -978,7 +1073,7 @@ function ProviderAccount({
             <ControlPill
               label={t("Done")}
               disabled={active || pending}
-              onPress={() => updateExpanded(false)}
+              onPress={() => onExpandedChange(false)}
             />
           </View>
         </View>
@@ -1090,17 +1185,19 @@ function ProviderAccount({
       </View>
     </View>
   );
-  return renderRow(content, () => updateExpanded(true));
+  return renderRow(content, () => onExpandedChange(true));
 }
 
 function ProviderAccountSummary({
   name,
   status,
   email,
+  reorderAccessibility,
 }: {
   readonly name: string;
   readonly status: string | null | undefined;
   readonly email: string | undefined;
+  readonly reorderAccessibility?: SortableReorderAccessibilityProps | undefined;
 }) {
   const t = useUiTranslation();
   const [revealed, setRevealed] = useState(false);
@@ -1119,6 +1216,7 @@ function ProviderAccountSummary({
       <View
         accessible
         accessibilityLabel={[name, status].filter(Boolean).join(", ")}
+        {...reorderAccessibility}
         className="min-w-0 shrink grow gap-0.5"
       >
         {content}
@@ -1130,6 +1228,7 @@ function ProviderAccountSummary({
       accessibilityRole="button"
       accessibilityLabel={[name, status, revealed ? email : null].filter(Boolean).join(", ")}
       accessibilityHint={t(revealed ? "Hides the account email" : "Reveals the account email")}
+      {...reorderAccessibility}
       onPress={() => setRevealed((value) => !value)}
       className="min-w-0 shrink grow gap-0.5"
     >

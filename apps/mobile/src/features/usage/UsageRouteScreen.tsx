@@ -4,6 +4,7 @@ import { AndroidHeaderIconButton } from "../../components/ui/AndroidScreenHeader
 import { AndroidScopeFilters } from "../../components/ui/AndroidScopeFilters.android";
 import { ChatGptUsageSummary } from "./ChatGptUsageSummary";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
+import { Atom } from "effect/reactivity";
 import { EnvironmentId, USAGE_CONTRACT_VERSION, type UsageProviderKind } from "@t3tools/contracts";
 import { type RouteProp, useIsFocused, useRoute } from "@react-navigation/native";
 import {
@@ -116,6 +117,30 @@ const WIDE_WIDTH = 600;
 const MAX_CONTENT_WIDTH = 1080;
 const providerLabel = (provider: UsageProviderKind) => PROVIDER_LABEL[provider];
 
+const usageProviderOrderAtom = Atom.family((selectedIdsKey: string) =>
+  Atom.make((get) => {
+    const selectedIds =
+      selectedIdsKey === "" ? null : new Set(JSON.parse(selectedIdsKey) as EnvironmentId[]);
+    const presentations = get(environmentPresentations.presentationsWithProvidersAtom);
+    // Hermes lacks toSorted.
+    const sources = [...presentations.entries()]
+      .filter(([id]) => selectedIds === null || selectedIds.has(id))
+      .map(([, presentation]) => presentation)
+      .sort((left, right) => {
+        const leftPrimary = left.entry.target._tag === "PrimaryConnectionTarget";
+        const rightPrimary = right.entry.target._tag === "PrimaryConnectionTarget";
+        if (leftPrimary === rightPrimary) return 0;
+        return leftPrimary ? -1 : 1;
+      })
+      .map((presentation) => ({
+        providerInstanceOrder: presentation.serverConfig?.settings?.providerInstanceOrder,
+        providers: presentation.serverConfig?.providers,
+        providerInstances: presentation.serverConfig?.settings?.providerInstances,
+      }));
+    return deriveUsageProviderOrder(sources, PROVIDER_ORDER).join(",");
+  }).pipe(Atom.withLabel(`mobile:usage-provider-order:${selectedIdsKey || "all"}`)),
+);
+
 export function UsageRouteScreen(props: {
   readonly workspace?: boolean;
   readonly headerTrailing?: ReactNode;
@@ -176,24 +201,15 @@ function UsageScreen(props: {
     selectedEnvironmentIds,
     !headerOnly,
   );
-  const presentations = useAtomValueWhileVisible(
-    environmentPresentations.presentationsWithProvidersAtom,
+  const selectedEnvironmentIdsKey =
+    selectedEnvironmentIds === null ? "" : JSON.stringify([...selectedEnvironmentIds].sort());
+  const orderedUsageProvidersKey = useAtomValueWhileVisible(
+    usageProviderOrderAtom(selectedEnvironmentIdsKey),
     use(NativeWorkspaceTabActivityContext)?.active ?? true,
   );
-  const selectedPresentations =
-    selectedEnvironmentIds === null
-      ? [...presentations.values()]
-      : [...presentations.entries()]
-          .filter(([id]) => selectedEnvironmentIds.has(id))
-          .map(([, presentation]) => presentation);
-  const orderedUsageProviders = deriveUsageProviderOrder(
-    selectedPresentations.map((presentation) => ({
-      providerInstanceOrder: presentation.serverConfig?.settings?.providerInstanceOrder,
-      providers: presentation.serverConfig?.providers,
-      providerInstances: presentation.serverConfig?.settings?.providerInstances,
-    })),
-    PROVIDER_ORDER,
-  );
+  const orderedUsageProviders = orderedUsageProvidersKey
+    ? (orderedUsageProvidersKey.split(",") as UsageProviderKind[])
+    : PROVIDER_ORDER;
   const isFocused = useIsFocused();
   const limits = useRefreshLimits(
     selectedEnvironmentIds,
@@ -1160,7 +1176,7 @@ function ModelsSection(props: {
           accessibilityRole="button"
           accessibilityState={{ expanded }}
           onPress={() => setExpanded((value) => !value)}
-          className="min-h-[44px] items-center justify-center border-t border-border-subtle active:opacity-60"
+          className="min-h-[48px] items-center justify-center border-t border-border-subtle active:opacity-60"
         >
           <Text className="text-sm font-t3-medium text-foreground-muted">
             {expanded ? gt`Show fewer` : gt`Show all ${{ count: ordered.length }} models`}
