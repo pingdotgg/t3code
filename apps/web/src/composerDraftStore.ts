@@ -7,7 +7,7 @@ import {
   clearComposerDraftHistory,
   clearComposerDraftHistoryWhere,
   forgetComposerDraftEditorState,
-} from "./components/chat/composerDraftHistory";
+} from "./components/chat/composerDraftHistoryCache";
 import { elementContextToPreviewAnnotation } from "./lib/elementContext";
 import {
   ResponseContextRecord,

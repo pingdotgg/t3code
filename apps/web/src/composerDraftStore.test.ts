@@ -77,7 +77,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import {
   clearAllComposerDraftHistory,
   getOrCreateComposerDraftPayloads,
-} from "./components/chat/composerDraftHistory";
+} from "./components/chat/composerDraftHistoryCache";
 import { createMemoryStorage } from "./lib/storage";
 
 import {

@@ -10,7 +10,7 @@ import {
   clearAllComposerDraftHistory,
   forgetComposerDraftEditorState,
   getOrCreateComposerDraftPayloads,
-} from "./chat/composerDraftHistory";
+} from "./chat/composerDraftHistoryCache";
 
 import {
   ComposerContextId,
