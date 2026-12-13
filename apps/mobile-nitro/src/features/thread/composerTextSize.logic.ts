@@ -22,12 +22,13 @@ export function nextComposerTextSize(
   // A draft that fits the inline slot again collapses; measuring against that slot keeps the
   // wider row from bouncing it back and forth. A line break can expand the draft before the slot
   // was ever measured: then one line collapses, and the slot's own measure decides from there.
+  const staysExpanded =
+    draft !== "" &&
+    (multiline || (size.inlineWidth > 0 && (width === 0 || width > size.inlineWidth - 8)));
   const next = size.expanded
     ? {
-        height,
-        expanded:
-          draft !== "" &&
-          (multiline || (size.inlineWidth > 0 && (width === 0 || width > size.inlineWidth - 8))),
+        height: measurable ? height : staysExpanded ? size.height : metrics.lineHeight,
+        expanded: staysExpanded,
         inlineWidth: size.inlineWidth,
       }
     : {

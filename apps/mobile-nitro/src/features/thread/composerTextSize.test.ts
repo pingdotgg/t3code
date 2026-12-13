@@ -40,4 +40,14 @@ describe("nextComposerTextSize", () => {
       ).expanded,
     ).toBe(true);
   });
+
+  it("keeps an expanded draft's height while its slot is too narrow to measure", () => {
+    const expanded = { height: 46, expanded: true, inlineWidth: 200 };
+    expect(
+      nextComposerTextSize(expanded, { width: 0, height: 230, viewWidth: 20 }, "one\ntwo", metrics),
+    ).toBe(expanded);
+    expect(
+      nextComposerTextSize(expanded, { width: 0, height: 92, viewWidth: 20 }, "", metrics),
+    ).toEqual({ height: 23, expanded: false, inlineWidth: 200 });
+  });
 });
