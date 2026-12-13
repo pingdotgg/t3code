@@ -98,9 +98,10 @@ final class PromptBar: UIView {
             closeSheet()
             dismissedMove = nil
         }
+        let continuous = self.detail?.timelineSnapshot == detail?.timelineSnapshot && self.detail?.subscription == detail?.subscription
         self.detail = detail
         if switched || related?.finished == true { observeRelated() }
-        refresh()
+        refresh(announce: continuous)
     }
 
     private func observeRelated() {
@@ -109,9 +110,10 @@ final class PromptBar: UIView {
         related = RelatedPrompts(workspace: workspace, threadID: id) { [weak self] in self?.refresh() }
     }
 
-    private func refresh() {
+    private func refresh(announce: Bool = true) {
         let current = (detail?.prompts ?? []) + (related?.prompts ?? [])
         let next = current.filter { $0.kind != .handoff || $0.id != dismissedMove }
+        let newRequest = announce && next.first?.key != prompts.first?.key
         let changed = next != prompts
         if changed { prompts = next }
         let redirect = !pendingApprovals.isEmpty
@@ -156,8 +158,8 @@ final class PromptBar: UIView {
             action.subtitle = prompt.summary
             return action
         }) : nil
-        if window != nil, UIAccessibility.isVoiceOverRunning {
-            UIAccessibility.post(notification: .announcement, argument: config.title)
+        if newRequest, window != nil, let title = config.title {
+            host?.announceActivity(title)
         }
     }
 

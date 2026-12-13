@@ -9,9 +9,10 @@ final class ChatColumns: UIViewController, UIGestureRecognizerDelegate {
     private let pane: UIViewController
     private var width: CGFloat?
     private var prefersChat = false
+    private(set) var isPreviewingChat = false
     var isSideBySide: Bool { width != nil }
     var hiddenTool: WorkspaceAction? {
-        guard width == nil, main.parent === self, main.viewIfLoaded?.isHidden == false else { return nil }
+        guard width == nil, pane.parent == nil, main.parent === self, main.viewIfLoaded?.isHidden == false else { return nil }
         return (inspector as? ThreadTools)?.selected
     }
 
@@ -72,15 +73,18 @@ final class ChatColumns: UIViewController, UIGestureRecognizerDelegate {
         display(trailingWidth: width)
     }
 
-    func display(trailingWidth: CGFloat?) {
+    func display(trailingWidth: CGFloat?, previewChat: Bool = false) {
         // Scrolling chat for reference leaves the insertion point in the file.
         if width != nil, trailingWidth == nil,
            (inspector.topViewController as? SourceFileViewController)?.isTyping == true {
             prefersChat = false
         }
         width = trailingWidth
+        let wasPreviewing = isPreviewingChat
+        isPreviewingChat = previewChat
         let chatOnly = width == nil && prefersChat && inspector.presentedViewController == nil
-        let covered = width == nil && !chatOnly
+        let covered = width == nil && !chatOnly && !previewChat
+        let wasHidden = main.viewIfLoaded?.isHidden == true
         if !covered { attach(main) }
         if covered && (splitViewController as? WorkspaceController)?.hasHinge != true {
             remove(main)
@@ -91,9 +95,16 @@ final class ChatColumns: UIViewController, UIGestureRecognizerDelegate {
                 main.view.endEditing(true)
             }
             main.view.isHidden = covered
-            if !covered { (main.topViewController as? ChatController)?.toolUncoveredChat() }
         }
         if chatOnly { remove(pane) } else { attach(pane) }
+        if previewChat != wasPreviewing {
+            main.view.isUserInteractionEnabled = !previewChat
+            main.view.accessibilityElementsHidden = previewChat
+            if previewChat { view.bringSubviewToFront(pane.view) }
+        }
+        if !covered, wasHidden || wasPreviewing {
+            (main.topViewController as? ChatController)?.toolUncoveredChat()
+        }
         (pane as? ToolPane)?.showsThread = width == nil
         main.topViewController?.viewIfLoaded?.setNeedsLayout()
         layoutColumns()
@@ -135,7 +146,7 @@ final class ChatColumns: UIViewController, UIGestureRecognizerDelegate {
         #endif
         guard let width else {
             if main.parent === self, !main.view.isHidden { main.view.frame = bounds }
-            if pane.parent === self { pane.view.frame = bounds }
+            if pane.parent === self, pane.view.transform.isIdentity { pane.view.frame = bounds }
             return
         }
         let edge = rtl ? view.safeAreaInsets.left : view.safeAreaInsets.right

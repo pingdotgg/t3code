@@ -1,4 +1,23 @@
+import Accessibility
 import UIKit
+
+extension ThreadDetail {
+    func activityAnnouncement(after old: ThreadDetail?) -> String? {
+        guard let old, !isCached, !old.isCached, !thread.isProviderAgent,
+              subscription != nil, subscription == old.subscription, timelineSnapshot == old.timelineSnapshot,
+              thread.id == old.thread.id, thread.activeRunId != old.thread.activeRunId else { return nil }
+        if thread.activeRunId != nil { return String(localized: "Working") }
+        // A newer queued message may already have been cancelled. Speak the outcome
+        // of the run the person was following.
+        guard let run = old.thread.activeRunId else { return nil }
+        switch rewindRuns[run]?["status"].string {
+        case "completed": return String(localized: "Done")
+        case "failed": return String(localized: "Failed")
+        case "interrupted", "cancelled": return String(localized: "Stopped")
+        default: return nil
+        }
+    }
+}
 
 struct StreamingHaptics {
     private var lastTick: TimeInterval = 0
@@ -169,7 +188,21 @@ final class ChatController: UIViewController {
     private var coveredByTool: Bool {
         navigationController?.parent is ChatColumns && navigationController?.viewIfLoaded?.isHidden == true
     }
+    private var previewingChat: Bool { (navigationController?.parent as? ChatColumns)?.isPreviewingChat == true }
     var isChatVisible: Bool { !coveredByTool && viewIfLoaded?.window != nil }
+    private var canGiveFeedback: Bool {
+        hasAppeared && !pendingTimeline && isChatVisible && !previewingChat && workspace?.chat === self &&
+            workspace?.sidebarCoversChat == false && presentedViewController == nil && workspace?.presentedViewController == nil &&
+            view.window?.windowScene?.activationState == .foregroundActive && activeSubscription != nil
+    }
+
+    func announceActivity(_ message: @autoclosure () -> String?) {
+        guard UIAccessibility.isVoiceOverRunning, canGiveFeedback, thread?.isProviderAgent != true, let message = message() else { return }
+        var text = AttributedString(message)
+        text.accessibilitySpeechAnnouncementPriority = .low
+        AccessibilityNotification.Announcement(text).post()
+    }
+
     private var pendingVisit = false
     private var pendingTimeline = false
     private var readingOutput = false
@@ -477,12 +510,19 @@ final class ChatController: UIViewController {
         subscribeIfNeeded()
     }
 
+    override func contentScrollView(for edge: NSDirectionalRectEdge) -> UIScrollView? {
+        // A collapsed split nests our navigation controller under the inbox.
+        // Only one navigation bar can observe the timeline during the handoff.
+        if navigationController?.navigationController != nil { return nil }
+        return super.contentScrollView(for: edge)
+    }
+
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         hasAppeared = true
         workspace?.showing(self)
         if pendingTimeline { displayTimeline(animateFollow: animated) }
-        if focusOnAppear && !coveredByTool {
+        if focusOnAppear && !coveredByTool && !previewingChat {
             focusOnAppear = false
             if !composer.queuedForDelivery { composer.focus() }
         }
@@ -493,6 +533,7 @@ final class ChatController: UIViewController {
     func toolUncoveredChat() {
         guard isChatVisible else { return }
         if pendingTimeline { displayTimeline() }
+        guard !previewingChat else { return }
         timeline.syncReadingAloud()
         if pendingVisit { markVisited() }
         revealSearchIfReady()
@@ -511,6 +552,7 @@ final class ChatController: UIViewController {
     }
 
     private func revealSearchIfReady() {
+        guard !previewingChat else { return }
         if isChatVisible, let message = pendingCitation, let detail {
             if let target = detail.items.first(where: { $0.isCitationSource(message) }) {
                 pendingCitation = nil
@@ -858,8 +900,8 @@ final class ChatController: UIViewController {
     }
 
     func markVisited() {
-        pendingVisit = coveredByTool
-        guard !coveredByTool else { return }
+        pendingVisit = coveredByTool || previewingChat
+        guard !pendingVisit else { return }
         // Either the first live snapshot or the push can finish first. Visit once both are ready.
         guard hasAppeared, canOperate, let threadID, viewIfLoaded?.window != nil else { return }
         Task { [commands] in try? await commands.visit(threadID: threadID) }
@@ -981,9 +1023,10 @@ final class ChatController: UIViewController {
         prompts.display(next)
         if old?.items.isEmpty != next.items.isEmpty { updateEmptyState() }
         displayTimeline()
-        if composer.preferences.streamingHaptics, hasAppeared, !pendingTimeline, isChatVisible,
-           workspace?.chat === self, presentedViewController == nil, workspace?.presentedViewController == nil,
-           view.window?.windowScene?.activationState == .foregroundActive, activeSubscription != nil,
+        if old?.thread.activeRunId != next.thread.activeRunId, prompts.isHidden {
+            announceActivity(next.activityAnnouncement(after: old))
+        }
+        if composer.preferences.streamingHaptics, canGiveFeedback,
            streamingHaptics.tick(from: old, to: next, at: CACurrentMediaTime()) {
             UISelectionFeedbackGenerator(view: view).selectionChanged()
         }

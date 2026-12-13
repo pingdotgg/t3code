@@ -121,7 +121,7 @@ final class FileActionList: SettingsList {
         contentUnavailableConfiguration = nil
         let rows: [Row] = actions.filter { !$0.attributes.contains(.disabled) }.map { action in
             let color: UIColor = action.attributes.contains(.destructive) ? .systemRed : .label
-            let text = action.state == .on ? String(localized: "On") : action.subtitle
+            let text = action.state == .on ? String(localized: "On") : action.accessibilityValue ?? action.subtitle
             var row = Row(action.title, detail: text, color: color) { [weak self] in
                 self?.dismiss(animated: true) {
                     if canPerform() { action.performWithSender(nil, target: nil) }

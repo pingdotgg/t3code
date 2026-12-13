@@ -290,7 +290,8 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         return item
     }()
     private var showsDone = false
-    private lazy var doneButton = UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak self] _ in self?.done() })
+    private lazy var doneButton = UIBarButtonItem(image: UIImage(systemName: "checkmark"),
+        primaryAction: UIAction(title: String(localized: "Done editing")) { [weak self] _ in self?.done() })
     private lazy var doneGroup = UIBarButtonItemGroup(barButtonItems: [doneButton], representativeItem: nil)
     private lazy var undoButton = UIBarButtonItem(barButtonSystemItem: .undo, target: self, action: #selector(undoEdit))
     private lazy var redoButton = UIBarButtonItem(barButtonSystemItem: .redo, target: self, action: #selector(redoEdit))

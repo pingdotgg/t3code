@@ -1,8 +1,8 @@
 import UIKit
 
-// The first page of a tool has no pop gesture. Use the Thread tab's return
-// path, with UIKit's snapshot of the outgoing pane only for the duration
-// of the drag. This keeps one navigation bar in charge of the chat scroll.
+// The first page of a tool has no pop gesture. Keep the live tool attached
+// during the drag. Detaching it would dismiss Find and disconnect Terminal
+// even when the user cancels the return.
 final class ToolReturnGesture: UIPanGestureRecognizer, UIGestureRecognizerDelegate {
     private weak var workspace: WorkspaceController?
     private var animation: UIViewPropertyAnimator?
@@ -47,25 +47,25 @@ final class ToolReturnGesture: UIPanGestureRecognizer, UIGestureRecognizerDelega
         let distance = max(1, view.bounds.width) * (isRTL ? -1 : 1)
         switch state {
         case .began:
-            guard let pane, let source = workspace?.chat, let tools = source.threadTools,
-                  let surface = pane.view.snapshotView(afterScreenUpdates: false) else { return }
-            surface.frame = pane.view.convert(pane.view.bounds, to: view)
-            view.addSubview(surface)
-            if let file = tools.topViewController as? SourceFileViewController, file.isTyping {
-                file.switchToChat()
-            } else { pane.showThread() }
-            view.bringSubviewToFront(surface)
+            guard let pane, let columns = pane.parent as? ChatColumns,
+                  let source = workspace?.chat, let tools = source.threadTools else { return }
+            columns.display(trailingWidth: nil, previewChat: true)
             let animator = UIViewPropertyAnimator(duration: 0.25, curve: .easeOut) {
-                surface.transform = CGAffineTransform(translationX: distance, y: 0)
+                pane.view.transform = CGAffineTransform(translationX: distance, y: 0)
             }
             animation = animator
-            animator.addCompletion { [weak self, weak source, weak tools] position in
-                defer { surface.removeFromSuperview() }
+            animator.addCompletion { [weak self, weak pane, weak source, weak tools] position in
                 self?.animation = nil
-                guard position == .start, let workspace = self?.workspace, let source,
+                guard let pane else { return }
+                pane.view.transform = .identity
+                guard let columns = pane.parent as? ChatColumns, !columns.isSideBySide,
+                      let workspace = self?.workspace, let source,
                       workspace.chat === source, let tools, source.threadTools === tools,
-                      workspace.hiddenTool == tools.selected else { return }
-                workspace.resumeTool()
+                      workspace.ownsInspector(tools) else { return }
+                guard position == .end else { columns.showTool(); return }
+                if let file = tools.topViewController as? SourceFileViewController, file.isTyping {
+                    file.switchToChat()
+                } else { pane.showThread() }
             }
             animator.pauseAnimation()
         case .changed:

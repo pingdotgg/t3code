@@ -275,10 +275,29 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     }
 
     func splitViewController(_ svc: UISplitViewController, willChangeTo mode: DisplayMode) {
+        updateSidebarAccessibility(mode)
         // Closing the sidebar overlay can skip the column visibility callbacks.
         if mode == .secondaryOnly {
             (chat?.threadTools?.topViewController as? SourceFileViewController)?.sidebarDismissed()
         }
+    }
+
+    var sidebarCoversChat: Bool { !isCollapsed && displayMode == .oneOverSecondary }
+
+    private func updateSidebarAccessibility(_ mode: DisplayMode) {
+        let overlay = !isCollapsed && mode == .oneOverSecondary
+        if let list = primaryNavigation.viewIfLoaded, list.accessibilityViewIsModal != overlay {
+            list.accessibilityViewIsModal = overlay
+        }
+        if let detail = secondaryNavigation.viewIfLoaded, detail.accessibilityElementsHidden != overlay {
+            detail.accessibilityElementsHidden = overlay
+        }
+    }
+
+    override func accessibilityPerformEscape() -> Bool {
+        guard sidebarCoversChat, hasConversation || hasInspector else { return super.accessibilityPerformEscape() }
+        hide(.primary)
+        return true
     }
 
     func ownsInspector(_ navigation: UINavigationController) -> Bool { inspector === navigation }
@@ -524,6 +543,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        updateSidebarAccessibility(displayMode)
         updateListInset()
         // UIKit can hide the sidebar before the first narrow layout. Remember
         // the user's choice while the wide layout is still on screen.
