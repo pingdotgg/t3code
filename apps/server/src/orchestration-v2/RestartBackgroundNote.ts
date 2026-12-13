@@ -421,11 +421,7 @@ export function delegatedTaskResultRun(
     // Only a failure in this task can replace its pending wake with a quota warning.
     // An intervening scheduled turn can hit a separate limit.
     const owner = run.queueHoldOwner;
-    return (
-      owner?.reason === "usage_limit" &&
-      run.delegatedTaskId !== undefined &&
-      !taskRuns.some((failed) => failed.id === owner.runId)
-    );
+    return owner?.reason === "usage_limit" && !taskRuns.some((failed) => failed.id === owner.runId);
   });
   // Executing work reports the task's state; a reordered queue can finish a newer run before an older one.
   const executing = awaited.find((run) =>

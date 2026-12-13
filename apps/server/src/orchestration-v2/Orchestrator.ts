@@ -8484,11 +8484,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       projection = applyToProjection(projection, event);
     }
 
-    // Ordinary steers follow their target. A delegated wake belongs to the task that
-    // spawned the work, which delegatedTaskRuns traces through its delivery message.
+    // A nested result belongs to its requester even when it steered an unrelated turn.
     const taskSourceRunId =
       command.restartContinuationOfRunId ??
-      (command.delegatedCompletion === undefined ? command.steerFollowUpOfRunId : undefined);
+      command.delegatedCompletion?.parentRunId ??
+      command.steerFollowUpOfRunId;
     const continuedTaskId = projection.runs.find((run) =>
       taskSourceRunId === undefined
         ? command.senderThreadId === command.threadId && isActiveRun(run)
