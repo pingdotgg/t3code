@@ -304,11 +304,114 @@ it("folds a stopped run once a newer run has finished after it", () => {
 
   expect(rows.find((entry) => entry.id === "run-fold:run-1")).toMatchObject({
     type: "run-fold",
-    label: "You stopped after 1s",
+    label: "You stopped after 3s",
   });
   expect(rows.find((entry) => entry.id === "run-fold:run-2")).toMatchObject({
     label: "Worked for 3s",
   });
+});
+
+it("folds settled subagent wakes into the response that launched them", () => {
+  const at = (second: number) => `2026-06-20T00:00:${String(second).padStart(2, "0")}.000Z`;
+  const inRun = (run: string, item: OrchestrationV2TurnItem) => ({
+    ...item,
+    runId: RunId.make(run),
+  });
+  const reply = (id: string, run: string, second: number, ordinal: number) =>
+    inRun(run, {
+      ...assistantMessage(at(second)),
+      ...base(id, at(second), ordinal),
+      messageId: MessageId.make(id),
+    });
+  const wake = (id: string, run: string, second: number, ordinal: number) =>
+    inRun(run, {
+      ...base(id, at(second), ordinal),
+      type: "notification",
+      source: { kind: "delegated_task", taskIds: [NodeId.make(id)] },
+      outcome: "completed",
+      summary: "Subagent finished",
+    });
+  const feedFor = (intervening: OrchestrationV2TurnItem[] = []) =>
+    buildThreadFeed(
+      [
+        userMessage(at(1)),
+        command(at(2)),
+        ...["wake-a", "wake-b"].map((id, index): OrchestrationV2TurnItem => ({
+          ...base(`child-${id}`, at(2), index + 2),
+          type: "subagent",
+          subagentId: NodeId.make(id),
+          origin: "app_owned",
+          driver: ProviderDriverKind.make("codex"),
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          childThreadId: ThreadId.make(`thread-${id}`),
+          prompt: id,
+          result: null,
+        })),
+        reply("launched", "run-1", 3, 4),
+        wake("wake-a", "wake-a", 10, 5),
+        inRun("wake-a", {
+          ...base("command-notice", at(10), 6),
+          type: "notification",
+          source: { kind: "command" },
+          outcome: "completed",
+          summary: "Command finished",
+        }),
+        reply("ack-a", "wake-a", 11, 7),
+        ...intervening,
+        wake("wake-b", "wake-b", 20, 10),
+        reply("final", "wake-b", 21, 11),
+      ].map((item, index) => projected(item, index)),
+    );
+  const feed = feedFor();
+  const latestRun = (status: "running" | "completed") => ({
+    runId: RunId.make("wake-b"),
+    status,
+    startedAt: at(20),
+    completedAt: status === "completed" ? at(21) : null,
+  });
+  const rowIds = (status: "running" | "completed", expanded: ReadonlySet<RunId> = new Set()) =>
+    deriveThreadFeedPresentation(
+      feed,
+      latestRun(status),
+      expanded,
+      new Set(),
+      status === "running" ? at(20) : null,
+    ).map((entry) => entry.id);
+
+  const settled = rowIds("completed");
+  expect(settled.filter((id) => id.startsWith("run-fold:"))).toEqual(["run-fold:run-1"]);
+  expect(settled.some((id) => id.includes("final"))).toBe(true);
+  expect(settled.some((id) => id.includes("command-notice"))).toBe(true);
+  for (const hidden of ["launched", "ack-a", "item-command", "wake-a", "wake-b"]) {
+    expect(settled.some((id) => id.includes(hidden))).toBe(false);
+  }
+  expect(
+    deriveThreadFeedPresentation(feed, latestRun("completed"), new Set()).find(
+      (entry) => entry.id === "run-fold:run-1",
+    ),
+  ).toMatchObject({ label: "Worked for 20s" });
+  // Expanded, the fold shows every row it hid.
+  const expanded = rowIds("completed", new Set([runId]));
+  for (const shown of ["launched", "ack-a", "wake-a", "wake-b", "final"]) {
+    expect(expanded.some((id) => id.includes(shown))).toBe(true);
+  }
+  // The wake still answering keeps its own rows until it settles.
+  const running = rowIds("running");
+  expect(running.some((id) => id.includes("wake-b"))).toBe(true);
+  expect(running.some((id) => id.includes("launched"))).toBe(false);
+  expect(running.some((id) => id.includes("ack-a"))).toBe(true);
+
+  const separated = feedFor([
+    inRun("other", {
+      ...userMessage(at(12)),
+      ...base("question", at(12), 8),
+      messageId: MessageId.make("question"),
+    }),
+    reply("unrelated", "other", 13, 9),
+  ]);
+  const rows = deriveThreadFeedPresentation(separated, latestRun("completed"), new Set());
+  expect(rows.some((row) => row.id.includes("unrelated"))).toBe(true);
+  expect(rows.some((row) => row.id.includes("final"))).toBe(true);
 });
 
 it.each(["/compact", "Continue"])(

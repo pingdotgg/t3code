@@ -77,7 +77,7 @@ const EnvironmentPortTarget = BrowserNavigationTarget.members[1];
 const PreviewOpenTool = browserTool(
   Tool.make("preview_open", {
     description:
-      "Open tab: target dev server or url website. open=false background. Reuse unless tabId or reuseExistingTab=false. Parallel children set false, use returned tabId.",
+      "Open dev server or URL. open=false keeps background. Reuse unless tabId or reuseExistingTab=false. Parallel children set false and use returned tabId.",
     parameters: PreviewAutomationOpenInput.mapFields(
       (fields) => ({ ...fields, target: Schema.optional(EnvironmentPortTarget) }),
       { unsafePreserveChecks: true },
@@ -142,7 +142,7 @@ const PreviewSetAppearanceTool = safeBrowserTool(
 export const PreviewSnapshotTool = safeBrowserTool(
   Tool.make("preview_snapshot", {
     description:
-      "Requested browser work only. aria-ref incl. frames expires on navigation/snapshot. Text ~20 KB. save=true PNG; embed ![alt](screenshotPath).",
+      "Requested browser work. aria-ref (incl. frames) expires on navigation/snapshot. ~20 KB. save=true PNG; embed ![alt](screenshotPath).",
     parameters: Schema.Struct({
       ...PreviewAutomationTabTargetInput.fields,
       includeImage: Schema.optional(

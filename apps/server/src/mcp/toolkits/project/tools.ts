@@ -19,6 +19,7 @@ import {
   OrchestratorMcpClientRequestId,
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
+  OrchestratorMcpModelSelection,
   SourceControlCloneRepositoryInput,
   SourceControlCloneRepositoryResult,
   OrchestratorMcpThreadImportInput,
@@ -84,11 +85,12 @@ const ProjectReadTool = Tool.make("t3_project_read", {
 const ProjectCreateTool = Tool.make("t3_project_create", {
   ...shared,
   description:
-    "Register workspaceRoot; optional create; reject duplicates. Omit root: init titled Git repo, README/icon/commit. Clone via t3_project_clone.",
+    "Register workspaceRoot and optionally create it. No duplicates. Omit root: init Git repo with README/icon/commit. Clone: t3_project_clone.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     ...ProjectCreatePayload.fields,
     workspaceRoot: Schema.optional(ProjectCreatePayload.fields.workspaceRoot),
+    defaultModelSelection: Schema.optional(Schema.NullOr(OrchestratorMcpModelSelection)),
   }),
   success: Schema.Struct({ ...Project.fields, commitError: Schema.optional(Schema.String) }),
   dependencies: [...shared.dependencies, ManagedProjectFolders.ManagedProjectFolders],
@@ -100,6 +102,7 @@ const ProjectUpdateTool = Tool.make("t3_project_update", {
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: ProjectId,
     ...ProjectUpdatePayload.fields,
+    defaultModelSelection: Schema.optional(Schema.NullOr(OrchestratorMcpModelSelection)),
   }),
 }).annotate(Tool.Destructive, true);
 const ProjectDeleteTool = Tool.make("t3_project_delete", {
@@ -135,7 +138,7 @@ const ProjectCloneTool = Tool.make("t3_project_clone", {
 const ThreadLaunchTool = Tool.make("t3_thread_launch", {
   ...shared,
   description:
-    "Launch top-level thread with message. Inherit project/model/modes. Outside thread: projectId or scratch. Modes ≤ yours. Retry clientRequestId. Read/wait via t3_thread_*. Cite link.",
+    "Launch top-level thread; inherit project/model/modes (≤ yours). Outside thread: projectId or scratch. Retry clientRequestId. Read/wait via t3_thread_*. Cite link.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: Schema.optional(ProjectId),
@@ -147,13 +150,13 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
     ),
     title: TrimmedNonEmptyString,
     generateTitle: Schema.optional(Schema.Boolean),
-    modelSelection: Schema.optional(ModelSelection),
+    modelSelection: Schema.optional(OrchestratorMcpModelSelection),
     runtimeMode: Schema.optional(RuntimeMode),
     interactionMode: Schema.optional(ProviderInteractionMode),
     workspaceStrategy: Schema.optional(
       OrchestrationV2ThreadLaunchWorkspaceStrategy.annotate({
         description:
-          "worktree honors baseRef. Independent: default remote/branch with startFromOrigin:true, or local default. Dependent/stacked/unpublished: local base, startFromOrigin:false. existing_worktree binds worktreePath. root=project checkout (default). Uncommitted edits stay behind.",
+          "worktree uses baseRef: default remote/branch with startFromOrigin:true (or local default); dependent/unpublished: local base, false. existing_worktree uses worktreePath. root defaults to project checkout. No uncommitted edits transfer.",
       }),
     ),
     message: Schema.optional(
@@ -168,6 +171,11 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
       }),
     ),
     clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
+    notifyOnCompletion: Schema.optional(
+      Schema.Boolean.annotate({
+        description: "Best-effort wake after first run, only to act on its result.",
+      }),
+    ),
     /** Set by a linked environment launching its agent's delegated task here; ignored otherwise. */
     delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
     /** Set by a linked environment whose workflow run this thread is a step of; ignored otherwise. */
@@ -200,7 +208,7 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
 const ThreadImportTool = Tool.make("t3_thread_import", {
   ...shared,
   description:
-    "Continue a handoff here. messages are history; continuationPrompt starts the run. Retry same source returns same thread.",
+    "Resume handoff. messages are history; continuationPrompt starts the run. Same source retries reuse thread.",
   parameters: OrchestratorMcpThreadImportInput,
   success: OrchestratorMcpThreadImportResult,
   dependencies: [

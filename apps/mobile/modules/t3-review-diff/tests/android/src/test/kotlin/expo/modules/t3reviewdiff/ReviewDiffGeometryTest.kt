@@ -40,9 +40,11 @@ class ReviewDiffGeometryTest {
       }
       call(canvas, "setRows", rows)
       val index = 130
+
       fun position(intra: Int) {
         call(canvas, "setVerticalOffset", (call(canvas, "rowTop", index) as Int) + intra)
       }
+
       fun assertPosition(intra: Int, reason: String) {
         val top = call(canvas, "verticalOffset") as Int
         assertEquals("$reason: visible row/file changed", index, call(canvas, "rowIndexAt", top))
@@ -482,6 +484,7 @@ class ReviewDiffGeometryTest {
     var reads = 0
     var codeReads = 0
     override val size: Int get() = rows.size
+
     override fun get(index: Int): DiffRow {
       reads += 1
       if (rows[index].kind != "file") codeReads += 1

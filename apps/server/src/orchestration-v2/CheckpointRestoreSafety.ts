@@ -69,9 +69,31 @@ export const isCheckpointRestoreIsolated = Effect.fn("orchestrationV2.isCheckpoi
     let shared = worktreePath == null;
     if (!shared && worktreePath !== null) {
       // Storage cleanup may have removed the worktree; rollback recreates it.
-      const resolve = (target: string) =>
-        canonical(target).pipe(Effect.map((value) => value ?? path.resolve(target)));
       const restoreTarget = workspace ? yield* workspace.lookup(scope.cwd) : null;
+      const resolve = Effect.fnUntraced(function* (target: string) {
+        if (workspace && (yield* workspace.lookup(target))) {
+          return (yield* canonical(target)) ?? path.resolve(target);
+        }
+        let cursor = path.resolve(target);
+        const trailing: Array<string> = [];
+        for (;;) {
+          const resolved = yield* fileSystem.realPath(cursor).pipe(
+            Effect.catchIf(
+              (error) => error.reason._tag === "NotFound",
+              (_error) => Effect.succeed(null),
+            ),
+          );
+          if (resolved !== null) {
+            return trailing.length === 0 ? resolved : path.join(resolved, ...trailing.toReversed());
+          }
+          const parent = path.dirname(cursor);
+          if (parent === cursor) {
+            return trailing.length === 0 ? cursor : path.join(cursor, ...trailing.toReversed());
+          }
+          trailing.push(path.basename(cursor));
+          cursor = parent;
+        }
+      });
       const cwd = yield* resolve(scope.cwd);
       const worktreeCwd = yield* resolve(worktreePath);
       shared = cwd !== worktreeCwd;
@@ -221,9 +243,8 @@ export const isCheckpointRestoreIsolated = Effect.fn("orchestrationV2.isCheckpoi
             checkedPaths.add(candidate);
             const candidateTarget = workspace ? yield* workspace.lookup(candidate) : null;
             if (candidateTarget?.name !== restoreTarget?.name) continue;
-            const otherCwd = yield* canonical(candidate);
+            const otherCwd = yield* resolve(candidate);
             if (
-              otherCwd !== null &&
               restored.some((folder) => contains(folder, otherCwd) || contains(otherCwd, folder))
             ) {
               shared = true;

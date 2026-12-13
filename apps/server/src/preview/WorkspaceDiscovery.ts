@@ -112,12 +112,16 @@ const make = Effect.gen(function* () {
     );
   const stop = Effect.fn("WorkspaceDiscovery.stop")(function* (input: PreviewStopLocalServerInput) {
     const location = yield* target(input.threadId).pipe(
+      // oxlint-disable-next-line t3code/require-error-cause -- Report the same not-found result without leaking remote process or transport details.
       Effect.mapError(() => new PreviewStopLocalServerError({ reason: "not-found" })),
     );
     if (!location) return yield* local.stopServer(input);
-    yield* workspace
-      .call<void>(location.cwd, "telemetry", "stop", [{ ...input, cwd: location.cwd }])
-      .pipe(Effect.mapError(() => new PreviewStopLocalServerError({ reason: "not-found" })));
+    yield* (
+      workspace
+        .call<void>(location.cwd, "telemetry", "stop", [{ ...input, cwd: location.cwd }])
+        // oxlint-disable-next-line t3code/require-error-cause -- Report the same not-found result without leaking remote process or transport details.
+        .pipe(Effect.mapError(() => new PreviewStopLocalServerError({ reason: "not-found" })))
+    );
   });
   return WorkspaceDiscovery.of({ stream, stop });
 });

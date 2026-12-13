@@ -181,6 +181,10 @@ export function getDesktopUpdateButtonTooltip(
       msg`Upstream ${{ version: state.upstreamRelease.version }} available, missing from fork. Click to update fork.`,
     );
   }
+  const disabledReason = getDesktopUpdateDisabledReason(state, undefined, resolve);
+  if (disabledReason) {
+    return disabledReason;
+  }
   // The updater discards every release of the other track, so "up to date" would be false here.
   const buildChannel = desktopUpdateChannelOf(state.currentVersion);
   if (state.status === "up-to-date" && buildChannel !== state.channel) {

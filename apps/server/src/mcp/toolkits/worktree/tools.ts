@@ -27,7 +27,7 @@ const WorktreeToolFailure = Schema.Union([WorktreeMcpFailure, OrchestratorMcpFai
 
 const WorktreeHandoffTool = Tool.make("t3_worktree_handoff", {
   description:
-    "Move thread to worktree, setup default. Separate agent: t3_thread_launch workspaceStrategy. Call last; ends session. continuationPrompt starts next turn, else waits. Survives deletion. Fails if attached.",
+    "Move thread to worktree with setup. Separate thread: t3_thread_launch workspaceStrategy. Ends session; continuationPrompt starts turn. Survives deletion; refuses existing worktree.",
   parameters: WorktreeMcpHandoffInput,
   success: WorktreeMcpHandoffResult,
   failure: WorktreeToolFailure,
@@ -42,8 +42,7 @@ const WorktreeHandoffTool = Tool.make("t3_worktree_handoff", {
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
 const WorktreeStatusTool = Tool.make("t3_worktree_status", {
-  description:
-    "Read attachment, path, branch, project root and origin default before t3_worktree_handoff.",
+  description: "Before t3_worktree_handoff: attachment, path, branch, root, origin default.",
   // No `parameters`: Tool.make defaults to Tool.EmptyParams, which serializes
   // to a top-level `type: "object"` JSON Schema. An explicit empty
   // Schema.Struct({}) serializes to `anyOf: [object, array]`, which is not a
@@ -61,7 +60,7 @@ const WorktreeStatusTool = Tool.make("t3_worktree_status", {
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
 const WorktreeListTool = Tool.make("t3_worktree_list", {
-  description: "List branches and worktree paths, excluding detached. Default this thread.",
+  description: "List branch worktrees (default this thread); omit detached.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),

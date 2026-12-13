@@ -102,7 +102,7 @@ jobs:
           # Run from each package so the root config does not load uninstalled mobile projects.
           (cd apps/desktop && ../../node_modules/.bin/vp test run src/preview/Manager.test.ts src/electron/ElectronShell.test.ts src/preview/DesktopBrowserHost.test.ts src/window/ContextMenuImage.test.ts)
           (cd apps/server && ../../node_modules/.bin/vp test run src/preview/ServerBrowser.test.ts)
-          vp run --filter @t3tools/desktop typecheck
+          vp exec effect-tsgo tsrs --noEmit -p apps/desktop/tsconfig.json
 
       - name: Set release version and public configuration
         if: steps.meta.outputs.skip != 'true'

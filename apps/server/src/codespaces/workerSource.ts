@@ -12,6 +12,7 @@ export const workspaceWorkerSource = Effect.gen(function* () {
     .pipe(
       Effect.mapError(
         () =>
+          // oxlint-disable-next-line t3code/require-error-cause -- Keep the operation-specific message without host filesystem details.
           new CodespacesError({
             code: "configuration",
             message: "Could not resolve the workspace worker path.",
@@ -21,6 +22,7 @@ export const workspaceWorkerSource = Effect.gen(function* () {
   return yield* fs.readFileString(workerPath).pipe(
     Effect.mapError(
       () =>
+        // oxlint-disable-next-line t3code/require-error-cause -- Keep the operation-specific message without host filesystem details.
         new CodespacesError({
           code: "configuration",
           message:

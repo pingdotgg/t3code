@@ -59,6 +59,7 @@ export const layer = Layer.effect(
         const thread = yield* threads.getThreadShell(threadId).pipe(
           Effect.mapError(
             () =>
+              // oxlint-disable-next-line t3code/require-error-cause -- The preview error must omit private project and storage details.
               new CodespacesError({
                 code: "storage",
                 message: "Could not resolve preview project.",
@@ -69,6 +70,7 @@ export const layer = Layer.effect(
         const project = yield* projects.get(thread.projectId).pipe(
           Effect.mapError(
             () =>
+              // oxlint-disable-next-line t3code/require-error-cause -- The preview error must omit private project and storage details.
               new CodespacesError({
                 code: "storage",
                 message: "Could not resolve preview project.",

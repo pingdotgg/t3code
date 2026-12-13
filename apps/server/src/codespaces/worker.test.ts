@@ -1,5 +1,5 @@
 import * as VcsProcess from "../vcs/VcsProcess.ts";
-// @effect-diagnostics nodeBuiltinImport:off -- integration test owns real temporary repositories and HTTP boundaries.
+// oxlint-disable effecttsgo/node-builtin-import -- integration test owns real temporary repositories and HTTP boundaries.
 import { afterEach, describe, expect, it, vi } from "@effect/vitest";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeChildProcess from "node:child_process";
@@ -64,7 +64,7 @@ async function fixture() {
     await worker.runtime.dispose();
   });
   const request = (path: string, init: RequestInit) =>
-    // @effect-diagnostics-next-line globalFetch:off -- exercises the real standalone HTTP boundary.
+    // oxlint-disable-next-line effecttsgo/global-fetch -- exercises the real standalone HTTP boundary.
     fetch(`http://127.0.0.1:${worker.port}${path}`, init);
   async function call<A = unknown>(
     group: string,

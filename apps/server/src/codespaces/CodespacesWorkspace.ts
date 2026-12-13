@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- mapping needs both Windows host and POSIX remote path semantics.
+// oxlint-disable effecttsgo/node-builtin-import -- mapping needs both Windows host and POSIX remote path semantics.
 import {
   CodespacesError,
   VcsError,
@@ -169,6 +169,7 @@ const make = Effect.gen(function* () {
   const saved = yield* secrets.get("codespaces-project-bindings-v1").pipe(
     Effect.mapError(
       () =>
+        // oxlint-disable-next-line t3code/require-error-cause -- The public error must omit workspace payloads, credentials, and transport details.
         new CodespacesError({
           code: "storage",
           message: "Could not read Codespace project bindings.",
@@ -179,6 +180,7 @@ const make = Effect.gen(function* () {
     ? yield* decodeBindings(new TextDecoder().decode(saved.value)).pipe(
         Effect.mapError(
           () =>
+            // oxlint-disable-next-line t3code/require-error-cause -- The public error must omit workspace payloads, credentials, and transport details.
             new CodespacesError({
               code: "storage",
               message: "Codespace project bindings are invalid and were preserved.",
@@ -189,6 +191,7 @@ const make = Effect.gen(function* () {
   const savedHistory = yield* secrets.get("codespaces-workspace-history-v1").pipe(
     Effect.mapError(
       () =>
+        // oxlint-disable-next-line t3code/require-error-cause -- The public error must omit workspace payloads, credentials, and transport details.
         new CodespacesError({
           code: "storage",
           message: "Could not read workspace execution history.",
@@ -199,6 +202,7 @@ const make = Effect.gen(function* () {
     ? yield* decodeHistory(new TextDecoder().decode(savedHistory.value)).pipe(
         Effect.mapError(
           () =>
+            // oxlint-disable-next-line t3code/require-error-cause -- The public error must omit workspace payloads, credentials, and transport details.
             new CodespacesError({
               code: "storage",
               message: "Workspace execution history is invalid and was preserved.",
@@ -223,6 +227,7 @@ const make = Effect.gen(function* () {
     yield* secrets.set("codespaces-project-bindings-v1", new TextEncoder().encode(encoded)).pipe(
       Effect.mapError(
         () =>
+          // oxlint-disable-next-line t3code/require-error-cause -- The public error must omit workspace payloads, credentials, and transport details.
           new CodespacesError({
             code: "storage",
             message: "Could not save Codespace project binding.",
@@ -289,14 +294,12 @@ const make = Effect.gen(function* () {
         );
       return mapWorkspacePaths(argument, target.localRoot, executor.remoteRoot);
     });
-    const request = yield* Effect.gen(function* () {
-      if (group !== "files" || method !== "writeFile")
-        return HttpClientRequest.post(executor.workerUrl + "/call").pipe(
-          HttpClientRequest.bodyJsonUnsafe({ group, method, args: remoteArgs }),
-        );
+    let request: HttpClientRequest.HttpClientRequest;
+    if (group === "files" && method === "writeFile") {
       const input = yield* decodeWriteFile(remoteArgs[0]).pipe(
         Effect.mapError(
           () =>
+            // oxlint-disable-next-line t3code/require-error-cause -- The input contains the complete file contents.
             new CodespacesError({
               code: "configuration",
               message: "Invalid workspace file write.",
@@ -304,12 +307,16 @@ const make = Effect.gen(function* () {
         ),
       );
       // File contents bypass the bounded JSON control endpoint and its escaping overhead.
-      return HttpClientRequest.post(executor.workerUrl + "/files/write").pipe(
+      request = HttpClientRequest.post(executor.workerUrl + "/files/write").pipe(
         HttpClientRequest.setUrlParam("cwd", input.cwd),
         HttpClientRequest.setUrlParam("relativePath", input.relativePath),
         HttpClientRequest.bodyText(input.contents),
       );
-    });
+    } else {
+      request = HttpClientRequest.post(executor.workerUrl + "/call").pipe(
+        HttpClientRequest.bodyJsonUnsafe({ group, method, args: remoteArgs }),
+      );
+    }
     const response = yield* client
       .execute(
         request.pipe(
@@ -357,6 +364,7 @@ const make = Effect.gen(function* () {
         Effect.timeout(group === "git" ? Duration.infinity : "5 minutes"),
         Effect.mapError(
           () =>
+            // oxlint-disable-next-line t3code/require-error-cause -- The public error must omit workspace payloads, credentials, and transport details.
             new CodespacesError({
               code: "bootstrap",
               message: "Codespace workspace request failed. Reconnect this project and retry.",
@@ -392,6 +400,7 @@ const make = Effect.gen(function* () {
       ).pipe(
         Effect.mapError(
           () =>
+            // oxlint-disable-next-line t3code/require-error-cause -- The public error must omit workspace payloads, credentials, and transport details.
             new CodespacesError({
               code: "bootstrap",
               message: "Codespace returned an invalid Git diff preview.",
@@ -459,6 +468,7 @@ const make = Effect.gen(function* () {
               .pipe(
                 Effect.mapError(
                   () =>
+                    // oxlint-disable-next-line t3code/require-error-cause -- The public error must omit workspace payloads, credentials, and transport details.
                     new CodespacesError({
                       code: "storage",
                       message: "Could not save workspace execution history.",
@@ -543,6 +553,7 @@ const make = Effect.gen(function* () {
       const info = yield* fs.stat(attachmentPath).pipe(
         Effect.mapError(
           () =>
+            // oxlint-disable-next-line t3code/require-error-cause -- The public error must omit workspace payloads, credentials, and transport details.
             new CodespacesError({
               code: "configuration",
               message: "Could not inspect the attached file.",
@@ -632,6 +643,7 @@ const make = Effect.gen(function* () {
           ),
           Effect.mapError(
             () =>
+              // oxlint-disable-next-line t3code/require-error-cause -- The public error must omit workspace payloads, credentials, and transport details.
               new CodespacesError({
                 code: "bootstrap",
                 message: "Could not read the Codespace asset.",

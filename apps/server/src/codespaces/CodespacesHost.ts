@@ -279,6 +279,7 @@ const make = Effect.gen(function* () {
   }).pipe(
     Effect.mapError(
       () =>
+        // oxlint-disable-next-line t3code/require-error-cause -- Keep GitHub CLI output and SSH or authentication details out of the public error.
         new CodespacesError({
           code: "authentication",
           message: "Sign in to GitHub on this machine with the codespace scope.",
@@ -693,6 +694,7 @@ const make = Effect.gen(function* () {
             const port = yield* net.reserveLoopbackPort().pipe(
               Effect.mapError(
                 () =>
+                  // oxlint-disable-next-line t3code/require-error-cause -- Keep GitHub CLI output and SSH or authentication details out of the public error.
                   new CodespacesError({
                     code: "bootstrap",
                     message: "Could not reserve preview port.",
@@ -728,6 +730,7 @@ const make = Effect.gen(function* () {
                 Effect.retry({ times: 40, schedule: Schedule.spaced("250 millis") }),
                 Effect.mapError(
                   () =>
+                    // oxlint-disable-next-line t3code/require-error-cause -- Keep GitHub CLI output and SSH or authentication details out of the public error.
                     new CodespacesError({
                       code: "bootstrap",
                       message: "Codespace preview connection did not open.",
@@ -738,6 +741,7 @@ const make = Effect.gen(function* () {
                 !(yield* preview.isRunning.pipe(
                   Effect.mapError(
                     () =>
+                      // oxlint-disable-next-line t3code/require-error-cause -- Keep GitHub CLI output and SSH or authentication details out of the public error.
                       new CodespacesError({
                         code: "bootstrap",
                         message: "Could not check Codespace preview connection.",
@@ -946,6 +950,7 @@ const make = Effect.gen(function* () {
         .pipe(
           Effect.mapError(
             () =>
+              // oxlint-disable-next-line t3code/require-error-cause -- Keep GitHub CLI output and SSH or authentication details out of the public error.
               new CodespacesError({
                 code: "github",
                 message: "GitHub could not rebuild the Codespace. Inspect its creation log.",

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - a build step script, not app code.
+// oxlint-disable effecttsgo/node-builtin-import -- a build step script, not app code.
 // Names what a Release iOS build is made from: the native fingerprint, and the JavaScript exactly
 // as the project's "Bundle JavaScript" phase emits it (bytecode, the framework compiled to C, and
 // image assets). Two checkouts with the same identity build the same app, which lets CD leave

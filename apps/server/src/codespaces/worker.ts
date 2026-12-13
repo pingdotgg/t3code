@@ -1,5 +1,5 @@
 import { makeWorkspaceTelemetry } from "./WorkspaceTelemetry.ts";
-// @effect-diagnostics nodeBuiltinImport:off -- standalone execution worker owns Node HTTP and filesystem boundaries.
+// oxlint-disable effecttsgo/node-builtin-import -- standalone execution worker owns Node HTTP and filesystem boundaries.
 import * as NodeHttp from "node:http";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -715,7 +715,7 @@ export async function startWorker(root: string, token: string, port = 0) {
         // Acknowledge Git before execution so the transport deadline only covers the handshake.
         response.flushHeaders();
         // JSON and NDJSON both allow blank lines, which keep quiet hooks past fetch's idle timeout.
-        // @effect-diagnostics-next-line globalTimers:off -- Node HTTP responses own and clear their heartbeat timer on close.
+        // oxlint-disable-next-line effecttsgo/global-timers -- Node HTTP responses own and clear their heartbeat timer on close.
         const heartbeat = setInterval(() => response.write("\n"), 30_000);
         heartbeat.unref();
         response.once("close", () => clearInterval(heartbeat));
