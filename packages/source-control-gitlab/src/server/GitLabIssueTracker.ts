@@ -31,6 +31,7 @@ import {
   decodeLinkedMergeRequestsJson,
   decodeProjectLabelsJson,
   decodeProjectMembersJson,
+  decodeStateEventsJson,
   decodeTemplateEntriesJson,
   decodeTemplateJson,
   ISSUE_AWARD_EMOJI_GRAPHQL_QUERY,
@@ -564,6 +565,13 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
                   path: paged(`${path}/resource_label_events`, 1),
                   decode: decodeLabelEventsJson,
                 }),
+                read({
+                  cwd: input.cwd,
+                  host: input.host,
+                  operation: "getIssue",
+                  path: paged(`${path}/resource_state_events`, 1),
+                  decode: decodeStateEventsJson,
+                }),
                 linked({ cwd: input.cwd, host: input.host, path, endpoint: "closed_by" }),
                 linked({
                   cwd: input.cwd,
@@ -596,6 +604,7 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
               notes,
               systemEvents,
               labelEvents,
+              stateEvents,
               closing,
               related,
               awardPage,
@@ -620,6 +629,7 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
                     withMentionReference(event, issue.url, input.scope),
                   ),
                   ...labelEvents,
+                  ...stateEvents,
                 ].sort((left, right) => left.createdAt.localeCompare(right.createdAt)),
                 // A merge request that closes the issue outranks its sighting as a mere mention.
                 linkedPullRequests: [
