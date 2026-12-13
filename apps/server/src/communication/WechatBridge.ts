@@ -55,8 +55,18 @@ const secretName = (generation: string) => `wechat-${generation}`;
 const Credential = Schema.Struct({
   token: Schema.String,
   contextToken: Schema.optional(Schema.String),
+  contextTokenUpdatedAt: Schema.optional(Schema.Number),
   bindingCode: Schema.optional(Schema.String),
 });
+const classifyDeliveryKind = (generation: string, deliveryId: string) => {
+  const prefix = `${generation}:`;
+  const logicalId = deliveryId.startsWith(prefix) ? deliveryId.slice(prefix.length) : deliveryId;
+  if (logicalId.startsWith("inbound:")) return "reply" as const;
+  if (logicalId.startsWith("run:")) return "run" as const;
+  if (logicalId.startsWith("request:")) return "request" as const;
+  if (logicalId.startsWith("push:")) return "push" as const;
+  return "other" as const;
+};
 const decodeCredential = Schema.decodeEffect(Schema.fromJsonString(Credential));
 const encodeCredential = Schema.encodeEffect(Schema.fromJsonString(Credential));
 const decodeIncoming = Schema.decodeEffect(Schema.fromJsonString(Store.Incoming));
@@ -409,15 +419,40 @@ const make = Effect.gen(function* () {
             WechatError: Effect.fn("WechatBridge.deliveryFailed")(function* (cause) {
               error = cause.reason;
               if (cause.reason === "credentials") runtimeStatus = "reconnect_required";
-              yield* store.updateDelivery(
-                delivery.id,
+              const nextStatus =
                 cause.reason === "network"
-                  ? "unknown"
+                  ? ("unknown" as const)
                   : delivery.attempts < 2 && cause.reason !== "credentials"
-                    ? "pending"
-                    : "failed",
-                now + 30000,
-              );
+                    ? ("pending" as const)
+                    : ("failed" as const);
+              const deliveryKind = classifyDeliveryKind(connection.generation, delivery.id);
+              const hasContextToken = Boolean(auth.contextToken);
+              const contextTokenAgeMs =
+                auth.contextTokenUpdatedAt === undefined
+                  ? null
+                  : Math.max(0, now - auth.contextTokenUpdatedAt);
+              const attempt = delivery.attempts + 1;
+              yield* Effect.annotateCurrentSpan({
+                "wechat.reason": cause.reason,
+                "wechat.delivery_kind": deliveryKind,
+                "wechat.delivery_attempt": attempt,
+                "wechat.delivery_next_status": nextStatus,
+                "wechat.has_context_token": hasContextToken,
+                "wechat.text_length": delivery.text.length,
+                ...(contextTokenAgeMs === null
+                  ? {}
+                  : { "wechat.context_token_age_ms": contextTokenAgeMs }),
+              });
+              yield* Effect.logWarning("WeChat delivery failed", {
+                reason: cause.reason,
+                deliveryKind,
+                attempt,
+                nextStatus,
+                hasContextToken,
+                contextTokenAgeMs,
+                textLength: delivery.text.length,
+              });
+              yield* store.updateDelivery(delivery.id, nextStatus, now + 30000);
             }),
           }),
         );
@@ -476,7 +511,14 @@ const make = Effect.gen(function* () {
         const allowed = privateMessages.filter((message) => message.from_user_id === userId);
 
         const contextToken = allowed.findLast((message) => message.context_token)?.context_token;
-        if (contextToken) yield* saveCredential(current.generation, { ...auth, contextToken });
+        if (contextToken) {
+          const contextTokenUpdatedAt = yield* Clock.currentTimeMillis;
+          yield* saveCredential(current.generation, {
+            ...auth,
+            contextToken,
+            contextTokenUpdatedAt,
+          });
+        }
         const incoming = allowed
           .map((message) => ({
             id: String(message.message_id),

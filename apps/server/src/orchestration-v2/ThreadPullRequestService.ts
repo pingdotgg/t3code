@@ -3,9 +3,11 @@ import {
   type OrchestrationProjectShell,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ThreadShell,
+  type ProjectId,
   type PullRequestSummary,
+  type RunId,
   type ThreadId,
-  type ThreadLinkedPullRequest,
+  ThreadLinkedPullRequest,
 } from "@t3tools/contracts";
 import { makeDrainableWorker } from "@t3tools/shared/DrainableWorker";
 import { routineSpan } from "@t3tools/shared/observability";
@@ -14,11 +16,13 @@ import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FiberMap from "effect/FiberMap";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
@@ -26,6 +30,7 @@ import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as GitManager from "../git/GitManager.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ProjectStore from "./ProjectStore.ts";
+import * as ProjectionStore from "./ProjectionStore.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import { makeLinkedThreadsChangeDetector } from "../pullRequest/linkedThreads.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
@@ -90,12 +95,49 @@ const resolveProjectForPullRequestDiscovery = Effect.fn(
   };
 });
 
+const threadPullRequestLinksEqual = Schema.toEquivalence(Schema.NullOr(ThreadLinkedPullRequest));
+
 function projectWorkspaceMatchesSnapshot(
   currentProject: Option.Option<Pick<OrchestrationProjectShell, "workspaceRoot">>,
   expectedWorkspaceRoot: string,
 ): boolean {
   return (
     Option.isSome(currentProject) && currentProject.value.workspaceRoot === expectedWorkspaceRoot
+  );
+}
+
+function threadMatchesPullRequestSnapshot(
+  currentThread: Pick<
+    OrchestrationV2ThreadShell,
+    | "archivedAt"
+    | "deletedAt"
+    | "projectId"
+    | "branch"
+    | "worktreePath"
+    | "linkedPullRequest"
+    | "branchPullRequest"
+  > | null,
+  expectedThread: Pick<
+    OrchestrationV2ThreadShell,
+    "branch" | "worktreePath" | "linkedPullRequest" | "branchPullRequest"
+  >,
+  expectedProjectId: ProjectId,
+): boolean {
+  return (
+    currentThread !== null &&
+    currentThread.archivedAt === null &&
+    currentThread.deletedAt === null &&
+    currentThread.projectId === expectedProjectId &&
+    currentThread.branch === expectedThread.branch &&
+    currentThread.worktreePath === expectedThread.worktreePath &&
+    threadPullRequestLinksEqual(
+      currentThread.linkedPullRequest ?? null,
+      expectedThread.linkedPullRequest ?? null,
+    ) &&
+    threadPullRequestLinksEqual(
+      currentThread.branchPullRequest ?? null,
+      expectedThread.branchPullRequest ?? null,
+    )
   );
 }
 
@@ -112,6 +154,7 @@ interface RefreshRequest {
 export const make = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const projectStore = yield* ProjectStore.ProjectStoreV2;
+  const projectionStore = yield* Effect.serviceOption(ProjectionStore.ProjectionStoreV2);
   const git = yield* GitManager.GitManager;
   const pullRequests = yield* PullRequestService.PullRequestService;
   const repositoryIdentities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
@@ -447,10 +490,16 @@ export const make = Effect.gen(function* () {
             updates,
             ({ thread, branchPullRequest, replacement }) =>
               Effect.gen(function* () {
-                // Discovery yields to network I/O; recheck the project at commit to reject deleted projects or changed checkouts.
+                // Discovery yields to network I/O; recheck project and thread at commit to skip stale updates.
                 const currentProject = yield* projectStore.getShell(project.id);
                 if (!projectWorkspaceMatchesSnapshot(currentProject, project.workspaceRoot)) {
                   return failBackfill([thread]);
+                }
+                if (Option.isSome(projectionStore)) {
+                  const currentThread = yield* projectionStore.value.getThreadShell(thread.id);
+                  if (!threadMatchesPullRequestSnapshot(currentThread, thread, project.id)) {
+                    return failBackfill([thread]);
+                  }
                 }
                 const uuid = yield* random.uuidV4();
                 yield* orchestrator.dispatch({
@@ -568,6 +617,17 @@ export const make = Effect.gen(function* () {
   const processEvent = (event: OrchestrationV2DomainEvent) =>
     Effect.andThen(notifyLinkedThreads(event), refreshForEvent(event));
 
+  const pendingFinalizationWaits = yield* FiberMap.make<ThreadId, void, never>();
+
+  const enqueueAfterFinalization = (threadId: ThreadId, runId: RunId) =>
+    // RunCheckoutReconciler writes branch changes inside checkpoint.capture finalization; wait so
+    // discovery snapshots the reconciled branch instead of racing and failing optimistic checks.
+    FiberMap.run(
+      pendingFinalizationWaits,
+      threadId,
+      orchestrator.awaitRunFinalization(runId).pipe(Effect.andThen(enqueueThread(threadId, true))),
+    );
+
   const refreshForEvent = (event: OrchestrationV2DomainEvent) => {
     switch (event.type) {
       case "thread.created":
@@ -575,8 +635,13 @@ export const make = Effect.gen(function* () {
       case "thread.metadata-updated":
         return enqueueThread(event.threadId, false);
       case "thread.unsettled":
-      case "checkpoint.captured":
         return enqueueThread(event.threadId, true);
+      case "checkpoint.captured": {
+        const runId = event.payload?.runId ?? event.runId;
+        return runId != null
+          ? enqueueAfterFinalization(event.threadId, runId)
+          : enqueueThread(event.threadId, true);
+      }
       case "run.updated":
         if (
           event.payload.status === "completed" ||
@@ -584,7 +649,7 @@ export const make = Effect.gen(function* () {
           event.payload.status === "cancelled" ||
           event.payload.status === "interrupted"
         ) {
-          return enqueueThread(event.threadId, true);
+          return enqueueAfterFinalization(event.threadId, event.payload.id);
         }
         break;
     }
@@ -617,5 +682,12 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  return { start, drain: worker.drain } satisfies ThreadPullRequestServiceV2["Service"];
+  const drain = Effect.gen(function* () {
+    yield* FiberMap.awaitEmpty(pendingFinalizationWaits);
+    yield* worker.drain;
+    yield* FiberMap.awaitEmpty(pendingFinalizationWaits);
+    yield* worker.drain;
+  });
+
+  return { start, drain } satisfies ThreadPullRequestServiceV2["Service"];
 });
