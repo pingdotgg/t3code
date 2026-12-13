@@ -54,7 +54,9 @@ export default function PreviewImageContent(props: {
         )
       : 1;
   const scale = zoom ?? fit;
-  const changeZoom = (factor: number) => setZoom(Math.max(0.05, Math.min(8, scale * factor)));
+  // Several pinch events can land before a render, so each one scales the pending zoom.
+  const changeZoom = (factor: number) =>
+    setZoom((current) => Math.max(0.05, Math.min(8, (current ?? fit) * factor)));
   // A trackpad pinch arrives as a ctrl wheel (Chromium, Electron) or as gesture events with a
   // cumulative scale (Safari). Without these the browser zooms the whole app instead of the image.
   const gestureScale = useRef(1);
