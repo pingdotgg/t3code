@@ -9718,12 +9718,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             );
             const countedSubagentIds = new Set<string>();
             const countedMessageIds = new Set<string>();
+            let measuredRows = 0;
             const bounded = selectRecentTimelineWindow({
               items,
               snapshotSequence,
               policy,
               rowEncodedBytes: (row) => {
-                let bytes = projectedRowEncodedBytes(row);
+                // Measure the zero-based page position the wire carries, not the canonical one
+                // that inherited rows shift. Counting backwards spends the same digits.
+                let bytes = projectedRowEncodedBytes({ ...row, position: measuredRows++ });
                 if (row.sourceThreadId === threadId && row.item.type === "subagent") {
                   const id = String(row.item.subagentId);
                   if (!countedSubagentIds.has(id)) {
