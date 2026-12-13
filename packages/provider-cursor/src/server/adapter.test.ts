@@ -466,11 +466,72 @@ describe("CursorAdapterV2", () => {
         cachedInputTokens: 0,
         cacheCreationTokens: 31_955,
         outputTokens: 181,
+        models: ["claude-fable-5"],
       },
       // The checkpoint holds the context fill; billed input counts every step.
       contextFill: { usedTokens: 8_304, maxTokens: 200_000 },
     },
-  ])("ends the turn with $reason", ({ updates = [], wait, failure, answers, usage, contextFill }) =>
+    {
+      reason: "the usage of a run cancelled before its turn ended",
+      wait: Effect.succeed({
+        id: "native-cursor-run",
+        requestId: "native-request",
+        status: "cancelled" as const,
+        model: { id: "claude-fable-5" },
+        durationMs: 1,
+        usage: {
+          inputTokens: 1_200,
+          outputTokens: 80,
+          cacheReadTokens: 1_000,
+          cacheWriteTokens: 0,
+          totalTokens: 1_280,
+          reasoningTokens: 25,
+        },
+      }),
+      failure: null,
+      status: "cancelled" as const,
+      usage: {
+        usageStatus: "partial" as const,
+        inputTokens: 1_200,
+        cachedInputTokens: 1_000,
+        cacheCreationTokens: 0,
+        outputTokens: 80,
+        reasoningTokens: 25,
+        models: ["claude-fable-5"],
+      },
+    },
+    {
+      reason: "the run's total usage and no model when Cursor picked it",
+      updates: [
+        {
+          type: "turn-ended",
+          usage: { inputTokens: 500, outputTokens: 20, cacheReadTokens: 0, cacheWriteTokens: 0 },
+        },
+      ] satisfies ReadonlyArray<InteractionUpdate>,
+      wait: Effect.succeed({
+        id: "native-cursor-run",
+        requestId: "native-request",
+        status: "finished" as const,
+        model: { id: "default" },
+        durationMs: 1,
+        usage: {
+          inputTokens: 900,
+          outputTokens: 45,
+          cacheReadTokens: 300,
+          cacheWriteTokens: 0,
+          totalTokens: 945,
+        },
+      }),
+      failure: null,
+      usage: {
+        usageStatus: "complete" as const,
+        inputTokens: 900,
+        cachedInputTokens: 300,
+        cacheCreationTokens: 0,
+        outputTokens: 45,
+      },
+    },
+  ])("ends the turn with $reason", ({ updates = [], wait, failure, answers, usage, ...expected }) =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const workspace = yield* fileSystem.makeTempDirectoryScoped({
@@ -494,7 +555,7 @@ describe("CursorAdapterV2", () => {
             Effect.succeed({
               agentId: "native-cursor-failure",
               listMessages: Effect.succeed([]),
-              readContextUsage: Effect.succeed(contextFill),
+              readContextUsage: Effect.succeed(expected.contextFill),
               close: Effect.void,
               send: (input) =>
                 Effect.gen(function* () {
@@ -570,7 +631,10 @@ describe("CursorAdapterV2", () => {
         Stream.runCollect,
       );
       const terminal = events.find((event) => event.type === "turn.terminal");
-      assert.equal(terminal?.status, failure === null ? "completed" : "failed");
+      assert.equal(
+        terminal?.status,
+        expected.status ?? (failure === null ? "completed" : "failed"),
+      );
       assert.equal(terminal?.failure?.class, failure?.class);
       assert.equal(terminal?.failure?.message, failure?.message);
       if (answers !== undefined) {
@@ -590,7 +654,11 @@ describe("CursorAdapterV2", () => {
         );
         assert(completedTurn?.type === "provider_turn.updated");
         assert.deepInclude(completedTurn.providerTurn.turnTokenUsage, usage);
-        assert.deepInclude(completedTurn.providerTurn.tokenUsage, contextFill);
+        assert.deepEqual(completedTurn.providerTurn.turnTokenUsage?.models, usage.models);
+        assert.equal(completedTurn.providerTurn.model, usage.models?.[0]);
+        if (expected.contextFill !== undefined) {
+          assert.deepInclude(completedTurn.providerTurn.tokenUsage, expected.contextFill);
+        }
       }
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
