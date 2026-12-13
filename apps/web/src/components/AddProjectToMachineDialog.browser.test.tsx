@@ -88,6 +88,7 @@ vi.mock(import("../hooks/useAddProjectTargets"), async (original) => ({
     {
       environmentId: EnvironmentId.make("environment-2"),
       label: "Remote machine",
+      displayLabel: "Remote machine",
       machine: "linux",
     },
   ],

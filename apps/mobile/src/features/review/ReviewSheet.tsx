@@ -38,6 +38,7 @@ import { ScreenContent } from "../../components/ui/ScreenContent";
 import { SheetPane } from "../../components/ui/SheetPane";
 import { Toast } from "../../components/ui/Toast";
 import { useEnvironmentPresentation } from "../../state/presentation";
+import { useEnvironmentDisplayLabel } from "../../state/use-remote-environment-registry";
 import { useThreadDraftForThread } from "../../state/use-thread-composer-state";
 import { EnvironmentConnectionNotice } from "../connection/EnvironmentConnectionNotice";
 import { useRetryEnvironment } from "../connection/useRetryEnvironment";
@@ -496,6 +497,10 @@ export function ReviewSheet(props: ReviewSheetProps) {
   const { themeAppearance: selectedTheme } = useAppearancePreferences();
   const { environmentId, threadId } = props.route.params;
   const environment = useEnvironmentPresentation(environmentId);
+  const environmentDisplayLabel = useEnvironmentDisplayLabel(
+    environmentId,
+    environment.presentation?.entry.target.label ?? null,
+  );
   const retryEnvironment = useRetryEnvironment();
   const isEnvironmentReady = environment.presentation?.connection.phase === "connected";
   const { draftMessage, draftContext } = useThreadDraftForThread({ environmentId, threadId });
@@ -843,7 +848,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
             <View className="flex-1" style={{ paddingTop: topContentInset }}>
               <EnvironmentConnectionNotice
                 environmentLabel={
-                  environment.presentation?.entry.target.label ??
+                  environmentDisplayLabel ??
                   gt({ context: "fallback name for a server" })`Environment`
                 }
                 connection={

@@ -216,6 +216,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const environments = homeListFilterEnvironments(
     workspaceEnvironments,
     listEnvironments.machineByEnvironmentId,
+    environmentLabelsById,
   );
   const availableEnvironmentIds = new Set(
     environments.map((environment) => environment.environmentId),

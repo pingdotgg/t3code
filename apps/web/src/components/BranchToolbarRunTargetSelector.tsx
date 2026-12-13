@@ -59,7 +59,7 @@ import {
   isSandboxCatalogEntry,
   type SandboxSleepState,
 } from "../state/sandbox.logic";
-import { readEnvironment } from "../state/environments";
+import { readEnvironment, useEnvironmentDisplayLabels } from "../state/environments";
 import { primaryServerKeybindingsAtom, serverEnvironment } from "../state/server";
 import { useAtomCommand } from "../state/use-atom-command";
 import { cn } from "~/lib/utils";
@@ -148,6 +148,7 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
   displayMode = "toolbar",
 }: BranchToolbarRunTargetSelectorProps) {
   const gt = useGT();
+  const environmentDisplayLabels = useEnvironmentDisplayLabels();
   const messages = useMessages();
   const navigate = useNavigate();
   const target = normalizeDraftSandboxTarget(value);
@@ -838,7 +839,9 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
                                 kind={env.machine}
                                 className="size-3.5 shrink-0 text-muted-foreground"
                               />
-                              <span className="truncate font-medium">{env.label}</span>
+                              <span className="truncate font-medium">
+                                {environmentDisplayLabels.get(env.environmentId) ?? env.label}
+                              </span>
                               {env.isPrimary && machineEnvironments.length > 1 ? (
                                 <Badge size="sm" variant="outline">
                                   <T>This device</T>

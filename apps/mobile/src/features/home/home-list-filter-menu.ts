@@ -19,6 +19,7 @@ export interface HomeListFilterMenuEnvironment {
 export function homeListFilterEnvironments(
   environments: ReadonlyArray<WorkspaceEnvironment>,
   machineByEnvironmentId: ReadonlyMap<EnvironmentId, EnvironmentMachineKind>,
+  displayLabelByEnvironmentId: ReadonlyMap<EnvironmentId, string>,
 ) {
   return orderPinnedEnvironmentsFirst(
     Arr.sort(
@@ -26,14 +27,20 @@ export function homeListFilterEnvironments(
         .filter((environment) => environment.isEnabled)
         .map((environment) => ({
           environmentId: environment.environmentId,
-          label: environment.environmentLabel,
+          label:
+            displayLabelByEnvironmentId.get(environment.environmentId) ??
+            environment.environmentLabel,
+          sortLabel: environment.environmentLabel,
           icon: ENVIRONMENT_MACHINE_SYMBOLS[
             machineByEnvironmentId.get(environment.environmentId) ?? "server"
           ],
           connectionState: environment.connectionState,
           isPinned: environment.isPinned,
         })),
-      Order.mapInput(Order.String, (environment: { readonly label: string }) => environment.label),
+      Order.mapInput(
+        Order.String,
+        (environment: { readonly sortLabel: string }) => environment.sortLabel,
+      ),
     ),
     (environment) => environment.isPinned,
   );

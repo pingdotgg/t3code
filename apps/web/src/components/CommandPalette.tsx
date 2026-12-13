@@ -1462,7 +1462,7 @@ function OpenCommandPaletteDialog(props: {
           type: "error",
           title: gt`Environment unavailable`,
           description: environment
-            ? gt`${{ environment: environment.label }} is not connected.`
+            ? gt`${{ environment: environment.displayLabel }} is not connected.`
             : gt`The selected environment is not connected.`,
         }),
       );
@@ -2369,7 +2369,7 @@ function OpenCommandPaletteDialog(props: {
           type: "error",
           title: gt`Environment unavailable`,
           description: environment
-            ? gt`${{ environment: environment.label }} is not connected.`
+            ? gt`${{ environment: environment.displayLabel }} is not connected.`
             : gt`The selected environment is not connected.`,
         }),
       );

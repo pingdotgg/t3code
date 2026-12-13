@@ -1,4 +1,5 @@
 import { ComposerSelectControl } from "./chat/ComposerControl";
+import { useEnvironmentDisplayLabels } from "../state/environments";
 import { ComposerContextLabel } from "./ComposerContextLabel";
 import { useAtomValue } from "@effect/atom-react";
 import { shortcutLabelForCommand } from "../keybindings";
@@ -88,6 +89,7 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
   onAddToMachine,
 }: BranchToolbarEnvironmentSelectorProps) {
   const gt = useGT();
+  const environmentDisplayLabels = useEnvironmentDisplayLabels();
   const [open, setOpen] = useState(false);
   const setEnvironmentPinned = useSetEnvironmentPinned();
   const composerFloatingLayerProps = useComposerMenuProps();
@@ -264,9 +266,11 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
                 >
                   <span className="flex w-full min-w-0 items-center gap-1.5">
                     <EnvironmentMachineIcon kind={env.machine} className="size-3 shrink-0" />
-                    <span className="min-w-0 flex-1 truncate">{env.label}</span>
+                    <span className="min-w-0 flex-1 truncate">
+                      {environmentDisplayLabels.get(env.environmentId) ?? env.label}
+                    </span>
                     <ProjectPinButton
-                      name={env.label}
+                      name={environmentDisplayLabels.get(env.environmentId) ?? env.label}
                       pinned={env.pinned === true}
                       shortcutLabel={pinShortcutLabel}
                       onToggle={() => setEnvironmentPinned(env.environmentId, !env.pinned)}

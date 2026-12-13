@@ -7,6 +7,7 @@ import {
   type UsageSummary,
   type UsageSummaryInput,
 } from "@t3tools/contracts";
+import { catalogEntryDisplayLabel } from "@t3tools/client-runtime/state/sandbox-logic";
 import { refreshUsage, usageSummaryInput } from "@t3tools/client-runtime/state/usage";
 import {
   resolveUsageAccess,
@@ -20,6 +21,7 @@ import { use, useCallback, useMemo } from "react";
 import { useAtomValueWhileVisible } from "../features/home/home-route-visibility";
 import { NativeWorkspaceTabActivityContext } from "../native/v5-workspace-context";
 import { appAtomRegistry } from "./atom-registry";
+import { sandboxNameScriptAtom } from "./preferences";
 import { environmentPresentations } from "./presentation";
 import { serverEnvironment } from "./server";
 import { environmentSession, readEnvironmentScope, sessionHasScope } from "./session";
@@ -40,6 +42,7 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
   Atom.make((get): readonly EnvironmentUsageStatus[] => {
     const input = JSON.parse(windowKey) as UsageSummaryInput;
     const presentations = get(environmentPresentations.presentationsAtom);
+    const sandboxNameScript = get(sandboxNameScriptAtom);
 
     const statuses: EnvironmentUsageStatus[] = [];
     for (const [environmentId, presentation] of presentations) {
@@ -56,7 +59,7 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
       if (!access.canReadDiagnostics) {
         statuses.push({
           environmentId,
-          label: presentation.entry.target.label,
+          label: catalogEntryDisplayLabel(presentation.entry, sandboxNameScript),
           isConnected: presentation.connection.phase === "connected",
           ...access,
           accessRequests: [],
@@ -76,7 +79,7 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
       const summary = AsyncResult.getOrElse(result, () => null);
       statuses.push({
         environmentId,
-        label: presentation.entry.target.label,
+        label: catalogEntryDisplayLabel(presentation.entry, sandboxNameScript),
         isPending: result.waiting,
         isConnected: presentation.connection.phase === "connected",
         canReadDiagnostics: true,
@@ -100,7 +103,7 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
 const usageEnvironmentsAtom = Atom.make((get): readonly EnvironmentUsageStatus[] =>
   [...get(environmentPresentations.presentationsAtom)].map(([environmentId, presentation]) => ({
     environmentId,
-    label: presentation.entry.target.label,
+    label: catalogEntryDisplayLabel(presentation.entry, get(sandboxNameScriptAtom)),
     isPending: true,
     isConnected: presentation.connection.phase === "connected",
     canReadDiagnostics: false,

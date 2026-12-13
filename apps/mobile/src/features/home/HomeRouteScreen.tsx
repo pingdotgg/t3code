@@ -26,6 +26,7 @@ import {
 } from "../../state/threads";
 import { useLaunchingThreads, usePendingNewTasks } from "../../state/use-pending-new-tasks";
 import { useWorkspaceState } from "../../state/workspace";
+import { useSavedEnvironmentLabels } from "../../state/use-remote-environment-registry";
 import {
   useAdaptiveWorkspaceLayout,
   useWorkspacePaneState,
@@ -138,7 +139,11 @@ export function HomeRouteScreen() {
     threadListEnvironmentsAtom,
     (state) => state.machineByEnvironmentId,
   );
-  const environments = homeListFilterEnvironments(workspaceEnvironments, machines);
+  const environments = homeListFilterEnvironments(
+    workspaceEnvironments,
+    machines,
+    useSavedEnvironmentLabels(),
+  );
   const availableEnvironmentIds = useMemo(
     () => new Set(environments.map((environment) => environment.environmentId)),
     [environments],

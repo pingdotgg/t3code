@@ -354,7 +354,7 @@ function ConnectionsSettingsContent({
       return [
         {
           environmentId: environment.environmentId,
-          serverLabel: environment.label,
+          serverLabel: environment.displayLabel,
           selfUpdate,
           installation: environment.serverConfig?.environment.capabilities.serverInstallation,
           desktopAppUpdate,
@@ -813,7 +813,7 @@ function ConnectionsSettingsContent({
       return;
     }
     const confirmed = await requestConfirmDialog(
-      gt`Remove ${{ environment: environment.label }} from this device?
+      gt`Remove ${{ environment: environment.displayLabel }} from this device?
 This forgets its pairing, credentials, and cached threads here. Switch it off instead to keep it saved.`,
       { variant: "destructive" },
     );
@@ -1337,7 +1337,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
           <SettingsSection
             {...searchableSetting("connections-environment")}
             title={
-              accessEnvironment?.label ??
+              accessEnvironment?.displayLabel ??
               (desktopBridge ? gt`This machine` : gt`Primary environment`)
             }
             icon={
@@ -1422,7 +1422,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                       environmentId={primaryEnvironmentId}
                       serverLabel={
                         primaryEnvironment
-                          ? gt`${{ environment: primaryEnvironment.label }} server`
+                          ? gt`${{ environment: primaryEnvironment.displayLabel }} server`
                           : gt`server`
                       }
                       selfUpdate={resolveServerSelfUpdateCapability(primaryServerConfig)}
@@ -1984,7 +1984,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
       </SettingsSection>
       {hasCloudPublicConfig() ? (
         <RemoveT3ConnectEnvironmentDialog
-          environmentLabel={pendingT3ConnectRemoval?.label ?? null}
+          environmentLabel={pendingT3ConnectRemoval?.displayLabel ?? null}
           environmentId={pendingT3ConnectRemoval?.environmentId ?? null}
           onCancel={() => setPendingT3ConnectRemoval(null)}
           onConfirm={() => {
@@ -1999,7 +1999,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
             <LinkedEnvironmentsSettings
               key={environment.environmentId}
               environmentId={environment.environmentId}
-              environmentLabel={peerLinkHosts.length > 1 ? environment.label : null}
+              environmentLabel={peerLinkHosts.length > 1 ? environment.displayLabel : null}
               isSearchTarget={index === 0}
             />
           ))

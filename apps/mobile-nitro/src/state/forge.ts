@@ -17,6 +17,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { catalogEntryDisplayLabel } from "@t3tools/client-runtime/state/sandbox-logic";
 import type {
   EnvironmentId,
   ProjectId,
@@ -42,7 +43,11 @@ import {
   withListedPullRequests,
 } from "../features/pull-requests/pullRequestList.ts";
 import { type MessageResolver, m as mNow } from "../i18n/messages.ts";
-import { environmentPresentations, environmentShell } from "./environments.ts";
+import {
+  environmentPresentations,
+  environmentShell,
+  sandboxNameScriptAtom,
+} from "./environments.ts";
 import { observePullRequestSummary } from "./pullRequestObservations.ts";
 
 export const pullRequestListPagesKey = (target: {
@@ -316,13 +321,14 @@ function sameForgeEnvironments(
  */
 export const forgeEnvironmentsAtom = Atom.make((get): ReadonlyArray<ForgeEnvironment> => {
   const configs = get(environmentPresentations.serverConfigsAtom);
+  const script = get(sandboxNameScriptAtom);
   const next = [...get(environmentPresentations.presentationsAtom).values()]
     .map((presentation) => {
       const environmentId = presentation.entry.target.environmentId;
       const capabilities = configs.get(environmentId)?.environment.capabilities;
       return {
         environmentId,
-        label: presentation.entry.target.label,
+        label: catalogEntryDisplayLabel(presentation.entry, script),
         connected: presentation.connection.phase === "connected",
         pullRequests: capabilities?.pullRequests === true,
         pullRequestChecks: capabilities?.pullRequestChecks === true,

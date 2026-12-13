@@ -6,7 +6,9 @@ import type { EnvironmentOption } from "../components/BranchToolbar.logic";
 import { useEnvironments } from "../state/environments";
 import { useEnvironmentsWithScope } from "../state/session";
 
-export type AddProjectTarget = Pick<EnvironmentOption, "environmentId" | "label" | "machine">;
+export type AddProjectTarget = Pick<EnvironmentOption, "environmentId" | "label" | "machine"> & {
+  readonly displayLabel: string;
+};
 
 /**
  * Connected machines that do not have the project yet and can clone it.
@@ -35,6 +37,7 @@ export function useAddProjectTargets(
     .map((environment) => ({
       environmentId: environment.environmentId,
       label: environment.label,
+      displayLabel: environment.displayLabel,
       pinned: environment.pinned,
       machine: resolveEnvironmentMachineKind(environment.serverConfig),
     }))

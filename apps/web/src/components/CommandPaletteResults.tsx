@@ -29,6 +29,7 @@ import { getVirtualizedScrollFadeClassName } from "./ui/scroll-area";
 import { ProjectPinButton } from "./ProjectPinButton";
 import { SearchMatchHintLine, ThreadSearchMatchExcerpt } from "./ThreadSearchMatch";
 import { PickerRowContent } from "./ui/picker-row-content";
+import { useEnvironmentDisplayLabels } from "../state/environments";
 
 interface CommandPaletteResultsProps {
   emptyStateMessage?: string;
@@ -198,10 +199,18 @@ function ThreadRowContext({
 }: {
   item: CommandPaletteActionItem | CommandPaletteSubmenuItem;
 }) {
+  const environmentDisplayLabels = useEnvironmentDisplayLabels();
   if (!item.threadSearch || !(item.threadContentMatch || item.matchHint)) return null;
+  const { projectTitle, environmentLabel } = item.threadSearch;
+  const environmentId = item.threadRef?.environmentId;
   // A "Project: …" hint already names the project.
-  const context = [item.threadSearch.projectTitle, item.threadSearch.environmentLabel]
-    .filter((part) => part && part !== item.matchHint?.text)
+  const context = [
+    projectTitle && projectTitle !== item.matchHint?.text ? projectTitle : null,
+    environmentLabel && environmentLabel !== item.matchHint?.text
+      ? ((environmentId && environmentDisplayLabels.get(environmentId)) ?? environmentLabel)
+      : null,
+  ]
+    .filter(Boolean)
     .join(" · ");
   return context ? (
     <span className="max-w-[45%] shrink-0 truncate text-muted-foreground/70 text-xs">

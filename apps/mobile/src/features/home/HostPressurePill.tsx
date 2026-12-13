@@ -31,6 +31,7 @@ import { orchestrationEnvironment } from "../../state/orchestration";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { environmentPresentations } from "../../state/presentation";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useSavedEnvironmentLabels } from "../../state/use-remote-environment-registry";
 import { hostPressureAgentUsage } from "./hostPressureAgentUsage";
 
 type GT = ReturnType<typeof useGT>;
@@ -59,6 +60,7 @@ export function HostPressurePill(props: {
   const gt = useGT();
   const configs = useServerConfigs();
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
+  const environmentDisplayLabels = useSavedEnvironmentLabels();
   const preferences = useAtomValue(mobilePreferencesAtom);
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const now = useNowMinuteMs();
@@ -80,7 +82,7 @@ export function HostPressurePill(props: {
             ? [
                 {
                   environmentId,
-                  label: config.environment.label,
+                  label: environmentDisplayLabels.get(environmentId) ?? config.environment.label,
                   pressure,
                   kinds,
                   canForceStop: config.environment.capabilities.threadForceStop === true,

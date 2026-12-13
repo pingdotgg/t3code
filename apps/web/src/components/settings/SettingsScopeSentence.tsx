@@ -162,6 +162,7 @@ export function SettingsScopeSentence() {
 interface ScopeOption {
   value: string;
   label: string;
+  searchLabel?: string;
   secondary?: string;
   icon?: ReactNode;
   offline?: boolean;
@@ -309,7 +310,7 @@ function ScopeMenu({
             const option = optionByValue.get(choiceValue);
             if (!option) return false;
             return foldSearchText(
-              `${option.label} ${option.secondary ?? ""} ${option.value}`,
+              `${option.searchLabel ?? option.label} ${option.secondary ?? ""} ${option.value}`,
             ).includes(needle);
           });
     const selectedValue = choiceValues.includes(value) ? value : null;
@@ -549,6 +550,7 @@ function EnvironmentScopeMenu({
           return {
             value: environment.environmentId,
             label: primary,
+            searchLabel: environment.label,
             secondary:
               environments.length <= 1
                 ? ""

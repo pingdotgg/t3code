@@ -2,6 +2,7 @@ import { hostFreezeNotice } from "@t3tools/client-runtime/connection";
 import { m } from "../i18n/messages";
 
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { readEnvironment } from "../state/environments";
 import { environmentSummaries } from "../state/presentation";
 import { environmentServerConfigsAtom } from "../state/server";
 import { toastManager } from "./ui/toast";
@@ -19,6 +20,7 @@ export function startHostFreezeToasts(): () => void {
         if (shown.has(key)) continue;
         shown.add(key);
         const label =
+          readEnvironment(environmentId)?.displayLabel ??
           appAtomRegistry
             .get(environmentSummaries.identitiesAtom)
             .find((identity) => identity.environmentId === environmentId)?.label ??

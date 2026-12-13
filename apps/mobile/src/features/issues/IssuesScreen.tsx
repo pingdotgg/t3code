@@ -46,6 +46,7 @@ import { issueEnvironment, useIssueList } from "../../state/issues";
 import { useDebouncedValue } from "../../state/queries";
 import { environmentPresentations } from "../../state/presentation";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useSavedEnvironmentLabels } from "../../state/use-remote-environment-registry";
 import { useWorkspaceState } from "../../state/workspace";
 import { useProjectsInSidebarOrder } from "../home/projects-in-sidebar-order";
 import { ListFilterMenu } from "../layout/workspace/ListFilterMenu";
@@ -122,6 +123,7 @@ export function IssuesScreen(
   const workspace = useWorkspaceTabControls()!;
   const tab = useWorkspaceTabsSelector((state) => state.tabs.issues)!;
   const { environments } = useWorkspaceState();
+  const environmentDisplayLabels = useSavedEnvironmentLabels();
   // Without providers, so a provider status check does not re-render the list.
   const configs = useAtomValue(environmentPresentations.serverConfigsAtom);
   const projects = useProjects();
@@ -246,7 +248,7 @@ export function IssuesScreen(
       environmentLabels: new Map(
         environments.map((environment) => [
           environment.environmentId,
-          environment.environmentLabel,
+          environmentDisplayLabels.get(environment.environmentId) ?? environment.environmentLabel,
         ]),
       ),
       servesIssues: (id) => configs.get(id)?.environment.capabilities.issues === true,
