@@ -1031,10 +1031,13 @@ export const make = Effect.gen(function* () {
   let fullWorkspaceProjectSignatures = new Map<ProjectId, string>();
   let lastObservedTopologyRevision: number | null = null;
   let indexedReposByProjectId = new Map<ProjectId, ReadonlyArray<IndexedProjectRepo>>();
+  // Archived projects skip unfiltered discovery, so the index cannot rule them out as siblings.
+  let unindexedProjectIds: ReadonlySet<ProjectId> = new Set();
 
   const projectTopologySignature = (project: OrchestrationProjectShell) =>
     JSON.stringify([
       project.id,
+      project.archivedAt != null,
       project.workspaceRoot,
       (project.trackedFolders ?? []).map((folder) => folder.path).toSorted(),
     ]);
@@ -1060,6 +1063,7 @@ export const make = Effect.gen(function* () {
     fullWorkspaceRepoIndexTopologyRevision = null;
     fullWorkspaceProjectSignatures = new Map();
     indexedReposByProjectId.clear();
+    unindexedProjectIds = new Set();
   };
 
   const syncTopologyRevision = (currentRevision: number) => {
@@ -1112,8 +1116,11 @@ export const make = Effect.gen(function* () {
           }),
       ),
     );
+    // An archived project's folders are read only when a caller names the project.
     const withIdentities = yield* Effect.forEach(
-      rawShells,
+      filter.projectId === undefined && filter.projectIds === undefined
+        ? rawShells.filter((project) => project.archivedAt == null)
+        : rawShells,
       (project) =>
         project.repositoryIdentity != null
           ? Effect.succeed(project)
@@ -1238,6 +1245,9 @@ export const make = Effect.gen(function* () {
         if (topologyStable) {
           const observedAt = yield* Clock.currentTimeMillis;
           indexedReposByProjectId = new Map(reposByProjectId);
+          unindexedProjectIds = new Set(
+            rawShells.filter((project) => project.archivedAt != null).map((project) => project.id),
+          );
           fullWorkspaceRepoIndexObservedAt = observedAt;
           fullWorkspaceRepoIndexTopologyRevision = topologyAfter;
           fullWorkspaceProjectSignatures = new Map(
@@ -1272,7 +1282,9 @@ export const make = Effect.gen(function* () {
           (projectId) =>
             fullWorkspaceProjectSignatures.has(projectId) && !returnedIds.has(projectId),
         );
-      const reposChanged = rawShells.some((project) => !projectReposMatchIndex(project.id));
+      const reposChanged = rawShells.some(
+        (project) => !unindexedProjectIds.has(project.id) && !projectReposMatchIndex(project.id),
+      );
       if (topologyChanged || reposChanged) {
         clearFullWorkspaceRepoIndex();
       }
@@ -4334,7 +4346,11 @@ export const make = Effect.gen(function* () {
   const lookupCachedSiblingProjectsForRef = Effect.fn(
     "PullRequestService.lookupCachedSiblingProjectsForRef",
   )(function* (ref: PullRequestRef, project?: SupportedProject) {
-    if (ref.host === undefined || !(yield* isWorkspaceRepoIndexFresh())) {
+    if (
+      ref.host === undefined ||
+      !(yield* isWorkspaceRepoIndexFresh()) ||
+      unindexedProjectIds.has(ref.projectId)
+    ) {
       return undefined;
     }
     return matchingProjectsForRepo(
@@ -4346,7 +4362,7 @@ export const make = Effect.gen(function* () {
           ? {}
           : { key: project.cursorKey, canonicalKey: project.repositoryKey }),
       },
-      [ref.projectId],
+      [ref.projectId, ...unindexedProjectIds],
     );
   });
 
@@ -4532,7 +4548,7 @@ export const make = Effect.gen(function* () {
     // change request reached through another repository, and no epoch may move until those
     // reads are gone, or a reader in between keeps the old one under the new epoch.
     yield* forgetProviderReads();
-    const indexFresh = yield* isWorkspaceRepoIndexFresh();
+    const indexFresh = (yield* isWorkspaceRepoIndexFresh()) && !unindexedProjectIds.has(projectId);
     const affectedProjectIds = new Set<ProjectId>([projectId]);
     const repositories: Array<PullRequestRefreshRepository> = [];
     const seenRepoKeys = new Set<string>();
@@ -4565,7 +4581,10 @@ export const make = Effect.gen(function* () {
     if (indexFresh) {
       for (const repo of indexedReposByProjectId.get(projectId) ?? []) {
         recordIndexedRepository(repo);
-        const matched = matchingProjectsForRepo(indexedReposByProjectId, repo, [projectId]);
+        const matched = matchingProjectsForRepo(indexedReposByProjectId, repo, [
+          projectId,
+          ...unindexedProjectIds,
+        ]);
         for (const siblingId of matched.projectIds) {
           affectedProjectIds.add(siblingId);
         }
@@ -4577,6 +4596,7 @@ export const make = Effect.gen(function* () {
         recordIndexedRepository(options.knownRepository);
         const matched = matchingProjectsForRepo(indexedReposByProjectId, options.knownRepository, [
           projectId,
+          ...unindexedProjectIds,
         ]);
         for (const matchedId of matched.projectIds) {
           affectedProjectIds.add(matchedId);

@@ -117,6 +117,77 @@ const layerTestFor = (
 
 const layerTest = layerTestFor(layerMetadata);
 
+it.effect("invalidates repository discovery on archive and restore", () =>
+  Effect.gen(function* () {
+    const service = yield* ProjectService.ProjectService;
+    const projectId = ProjectId.make("project:archive");
+    yield* service.create({
+      commandId: CommandId.make("command:archive:create"),
+      projectId,
+      title: "Archive",
+      workspaceRoot: "/work/archive",
+    });
+    for (const archived of [true, false]) {
+      const previous = yield* service.topologyRevision;
+      const updated = yield* service.update({
+        commandId: CommandId.make(archived ? "command:archive" : "command:restore"),
+        projectId,
+        archived,
+      });
+      assert.equal(updated.archivedAt != null, archived);
+      assert.isAbove(yield* service.topologyRevision, previous);
+    }
+  }).pipe(Effect.scoped, Effect.provide(layerTest)),
+);
+
+it.effect("reads archived projects without inspecting their workspace", () =>
+  Effect.gen(function* () {
+    const inspected = yield* Ref.make<ReadonlySet<string>>(new Set());
+    const note = (workspaceRoot: string) =>
+      Ref.update(inspected, (roots) => new Set([...roots, workspaceRoot]));
+    const metadata = Layer.merge(
+      Layer.succeed(RepositoryIdentityResolver.RepositoryIdentityResolver, {
+        resolve: (workspaceRoot) => note(workspaceRoot).pipe(Effect.as(null)),
+      }),
+      Layer.succeed(ProjectFaviconResolver.ProjectFaviconResolver, {
+        invalidate: () => Effect.void,
+        resolvePath: (workspaceRoot) => note(workspaceRoot).pipe(Effect.as(null)),
+      }),
+    );
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const service = yield* ProjectService.ProjectService;
+      const enrichment = yield* ProjectEnrichmentService.ProjectEnrichmentService;
+      const changes = yield* enrichment.subscribeChanges;
+      const archivedAt = "2026-10-02T00:00:00.000Z";
+      yield* sql`INSERT INTO projection_projects ${sql.insert([
+        {
+          project_id: "archived",
+          title: "Archived",
+          workspace_root: "/work/archived",
+          scripts_json: "[]",
+          created_at: archivedAt,
+          updated_at: archivedAt,
+          archived_at: archivedAt,
+          auto_pull: 0,
+        },
+      ])}`;
+      const [shell] = yield* service.listShells();
+      assert.equal(shell?.archivedAt, archivedAt);
+      const page = yield* service.listPage({ cursor: 0, limit: 1 });
+      assert.equal(page.projects[0]?.id, "archived");
+      const snapshot = yield* service.snapshot;
+      assert.equal(snapshot.projects[0]?.archivedAt, archivedAt);
+      // A sentinel queued after the reads lets the workers finish anything queued before it.
+      yield* enrichment.request("/work/sentinel");
+      for (;;) {
+        if ((yield* PubSub.take(changes)).workspaceRoot === "/work/sentinel") break;
+      }
+      assert.deepEqual([...(yield* Ref.get(inspected))], ["/work/sentinel"]);
+    }).pipe(Effect.scoped, Effect.provide(layerTestFor(metadata)));
+  }),
+);
+
 it.effect("resolves only the requested active project page in creation order", () =>
   Effect.gen(function* () {
     const inspected = yield* Ref.make<ReadonlySet<string>>(new Set());

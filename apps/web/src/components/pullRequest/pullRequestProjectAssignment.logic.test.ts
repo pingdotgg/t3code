@@ -7,6 +7,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   assignProjectsToEnvironments,
+  pullRequestProjectQueries,
   rememberPullRequestHosts,
   resolvePickableEnvironments,
   type AssignableProject,
@@ -77,6 +78,20 @@ describe("one server per repository", () => {
       "env-1" as EnvironmentId,
     );
     expect(plain(assignment)).toEqual({ "env-1": ["a1", "b1"], "env-2": ["c2"] });
+  });
+
+  it("asks the server with an active copy when the first server's copy is archived", () => {
+    const queries = pullRequestProjectQueries(
+      [
+        {
+          ...project("a1", "env-1", "github.com/acme/app"),
+          archivedAt: "2026-10-02T00:00:00.000Z",
+        },
+        project("a2", "env-2", "github.com/acme/app"),
+      ],
+      envs("env-1", "env-2"),
+    );
+    expect(queries).toEqual([{ environmentId: "env-2" }]);
   });
 
   it("prefers the named server over the first one", () => {

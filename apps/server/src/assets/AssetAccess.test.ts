@@ -1518,6 +1518,27 @@ describe("AssetAccess", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("issues the fallback favicon without reading a missing project folder", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const parent = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-asset-favicon-" });
+      const resource = { _tag: "project-favicon" as const, cwd: path.join(parent, "moved-away") };
+
+      const read = yield* issueAssetUrl({ resource }).pipe(Effect.flip);
+      expect(read._tag).toBe("AssetWorkspaceRootNormalizationError");
+
+      const result = yield* issueAssetUrl({ resource, projectFaviconDiscovery: "skip" });
+      expect(result.relativeUrl.endsWith(`/${PROJECT_FAVICON_FALLBACK_MARKER}`)).toBe(true);
+      expect(result.sourcePath).toBeUndefined();
+      const suffix = result.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
+      const separatorIndex = suffix.indexOf("/");
+      expect(
+        yield* resolveAsset(suffix.slice(0, separatorIndex), suffix.slice(separatorIndex + 1)),
+      ).toBeNull();
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("serves a host's credentialed media through that host's driver", () => {
     const fetched: Array<{
       url: string;

@@ -649,6 +649,8 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
   readonly projectFaviconPath?: string;
   /** Where a cloned project's checkout stands, while the clone tracker still knows it. */
   readonly projectCheckout?: "pending" | "cloned";
+  /** "skip" answers with the fallback icon without reading the project's folder. */
+  readonly projectFaviconDiscovery?: "skip";
 }) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -810,6 +812,18 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
       break;
     }
     case "project-favicon": {
+      // An archived project's folder may be gone or on a slow mount, so nothing here may wait on it.
+      if (input.projectFaviconDiscovery === "skip") {
+        claims = {
+          version: 1,
+          kind: "project-favicon",
+          workspaceRoot: input.resource.cwd,
+          relativePath: null,
+          expiresAt,
+        };
+        fileName = PROJECT_FAVICON_FALLBACK_MARKER;
+        break;
+      }
       const workspaceRoot = yield* workspacePaths.normalizeWorkspaceRoot(input.resource.cwd).pipe(
         Effect.mapError(
           (cause) =>

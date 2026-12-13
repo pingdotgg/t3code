@@ -62,6 +62,16 @@ export class ProjectEnrichmentService extends Context.Service<
   }
 >()("t3/project/ProjectEnrichmentService") {}
 
+/** An archived project's folder may be gone or on a slow mount: it is read from the cache only. */
+export function forProject(
+  service: ProjectEnrichmentService["Service"],
+  project: { readonly workspaceRoot: string; readonly archivedAt?: string | null | undefined },
+) {
+  return project.archivedAt == null
+    ? service.getAvailable(project.workspaceRoot)
+    : service.peek(project.workspaceRoot);
+}
+
 function availableValue<A, E>(cached: Option.Option<Exit.Exit<A, E>>): A | null {
   return Option.match(cached, {
     onNone: () => null,

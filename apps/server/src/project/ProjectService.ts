@@ -278,7 +278,11 @@ export const make = Effect.gen(function* () {
     } as const;
     // `row` was read before the scan: an update since then may have added or removed a folder.
     yield* commit(command, (current) => {
-      if (current?.deletedAt !== null || current.workspaceRoot !== row.workspaceRoot)
+      if (
+        current?.deletedAt !== null ||
+        current.archivedAt !== null ||
+        current.workspaceRoot !== row.workspaceRoot
+      )
         return Effect.succeed(null);
       const trackedFolders = mergeProjectFolders(discovered, current.trackedFolders);
       return Effect.succeed(
@@ -290,12 +294,12 @@ export const make = Effect.gen(function* () {
   });
 
   const hydrate = Effect.fn("ProjectService.hydrate")(function* (row: ProjectStore.ProjectRow) {
-    if (row.deletedAt === null) {
+    if (row.deletedAt === null && row.archivedAt === null) {
       yield* syncFolders(row).pipe(Effect.ignoreCause({ log: true }), Effect.forkIn(scope));
     }
     const enrichment =
       row.deletedAt === null
-        ? yield* projectEnrichment.getAvailable(row.workspaceRoot)
+        ? yield* ProjectEnrichmentService.forProject(projectEnrichment, row)
         : yield* projectEnrichment.peek(row.workspaceRoot);
     return toProject(row, enrichment);
   });
@@ -472,6 +476,7 @@ export const make = Effect.gen(function* () {
               (planned.success.type === "project.created" ||
                 planned.success.type === "project.deleted" ||
                 planned.success.payload.workspaceRoot !== undefined ||
+                planned.success.payload.archivedAt !== undefined ||
                 planned.success.payload.trackedFolders !== undefined)
             ) {
               topologyRevision += 1;
@@ -942,7 +947,7 @@ export const make = Effect.gen(function* () {
   );
 
   const enrichShell = (shell: OrchestrationProjectShell) =>
-    projectEnrichment.getAvailable(shell.workspaceRoot).pipe(
+    ProjectEnrichmentService.forProject(projectEnrichment, shell).pipe(
       Effect.map((enrichment) => ({
         ...shell,
         repositoryIdentity: enrichment.repositoryIdentity,
@@ -998,7 +1003,7 @@ export const make = Effect.gen(function* () {
         (row) =>
           hydrate(row).pipe(
             Effect.filterOrElse(
-              (project) => project.repositoryIdentity !== null,
+              (project) => project.archivedAt != null || project.repositoryIdentity !== null,
               (project) =>
                 projectEnrichment
                   .readRepositoryIdentity(project.workspaceRoot)
