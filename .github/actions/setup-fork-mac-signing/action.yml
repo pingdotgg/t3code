@@ -12,7 +12,7 @@ runs:
         fi
         umask 077
         pem=$(mktemp "$RUNNER_TEMP/fork-signing.XXXXXXXX")
-        trap 'rm -f "$pem"' EXIT
+        trap 'rm -f "$pem" "$pem.p12" "$pem.probe"' EXIT
         printf '%s\n' "$FORK_MAC_SIGNING_PEM" > "$pem"
         unset FORK_MAC_SIGNING_PEM
         fingerprint=$(/usr/bin/openssl x509 -in "$pem" -noout -fingerprint -sha1 | cut -d= -f2 | tr -d :)
@@ -22,9 +22,19 @@ runs:
         fi
         keychain="$RUNNER_TEMP/fork-signing.keychain-db"
         password=$(openssl rand -hex 24)
+        # Import a single identity. Importing the PEM entries separately can leave
+        # codesign unable to associate the private key with its certificate.
+        export P12_PASSWORD="$password"
+        /usr/bin/openssl pkcs12 -export -in "$pem" -inkey "$pem" -out "$pem.p12" -passout env:P12_PASSWORD
+        unset P12_PASSWORD
         security create-keychain -p "$password" "$keychain"
         security unlock-keychain -p "$password" "$keychain"
-        security import "$pem" -f pemseq -x -k "$keychain" -P "$password" -T /usr/bin/codesign
+        security import "$pem.p12" -f pkcs12 -x -k "$keychain" -P "$password" -T /usr/bin/codesign
         security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" >/dev/null
+        security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+        security find-identity -p codesigning "$keychain"
+        cp /usr/bin/true "$pem.probe"
+        chmod u+w "$pem.probe"
+        codesign --force --keychain "$keychain" --sign "$fingerprint" --timestamp=none "$pem.probe"
         echo "T3CODE_FORK_MAC_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
         echo "T3CODE_FORK_MAC_IDENTITY=$fingerprint" >> "$GITHUB_ENV"
