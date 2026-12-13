@@ -36,6 +36,8 @@ const oauthServer = (
     readonly discovery?: "standard" | "oidc-appended" | "challenge";
     /** Metadata past the size T3 reads. */
     readonly oversizedMetadata?: boolean;
+    /** The issuer the metadata names, when it differs from the one the resource points at. */
+    readonly metadataIssuer?: (base: string) => string;
   } = {},
 ) =>
   Effect.acquireRelease(
@@ -91,7 +93,7 @@ const oauthServer = (
                   return response.end(JSON.stringify({ issuer, padding: "x".repeat(1024 * 1024) }));
                 }
                 return json(200, {
-                  issuer,
+                  issuer: options.metadataIssuer?.(base) ?? issuer,
                   authorization_endpoint: `${base}/authorize`,
                   token_endpoint: `${options.tokenEndpointBase ?? base}/token`,
                   registration_endpoint: `${options.tokenEndpointBase ?? base}/register`,
@@ -211,6 +213,31 @@ it.effect("refuses a sign-in whose token endpoint is plain HTTP off this machine
     };
     const error = yield* Effect.flip(oauth.start(server));
     assert.include(error.detail, "doesn't offer an OAuth sign-in");
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+// Microsoft Entra's multi-tenant metadata names the issuer as a template: resource metadata
+// points at `.../common/v2.0`, its OpenID document says `.../{tenantid}/v2.0` (Business Central).
+it.effect("starts a sign-in at a multi-tenant Entra issuer whose metadata names a template", () =>
+  Effect.gen(function* () {
+    const mock = yield* oauthServer({
+      discovery: "oidc-appended",
+      metadataIssuer: (base) => `${base}/{tenantid}`,
+    });
+    const oauth = yield* McpClientOAuth.McpClientOAuth;
+    const server: ResolvedMcpServer = {
+      name: "business-central",
+      transport: {
+        type: "http",
+        url: mock.url,
+        headers: [],
+        oauth: { clientId: "pre-registered" },
+      },
+    };
+    const { authorizationUrl } = yield* oauth.start(server);
+    const approved = new URL(authorizationUrl);
+    assert.strictEqual(`${approved.origin}${approved.pathname}`, `${mock.base}/authorize`);
+    assert.strictEqual(approved.searchParams.get("client_id"), "pre-registered");
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
