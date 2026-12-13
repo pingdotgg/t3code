@@ -255,8 +255,10 @@ export function inlineCodeFilePathCandidate(codeText: string): string | null {
   if (ESCAPED_CURRENCY_PATTERN.test(trimmed)) return null;
   const candidate = isWindowsAbsolutePath(trimmed) ? trimmed : trimmed.replaceAll("\\", "/");
   const hasPosition = POSITION_SUFFIX_PATTERN.test(candidate);
-  if (!hasPosition && !PATH_SEPARATOR_PATTERN.test(candidate)) return null;
   const withoutPosition = candidate.replace(POSITION_SUFFIX_PATTERN, "");
+  // Resolvers cut a path at its first `#` or `?`, so a name holding one would open a cut-off file.
+  if (/[#?]/.test(withoutPosition)) return null;
+  if (!hasPosition && !PATH_SEPARATOR_PATTERN.test(candidate)) return null;
   if (ELIDED_PATH_SEGMENT_PATTERN.test(withoutPosition)) return null;
   if (ROOT_ONLY_PATH_PATTERN.test(withoutPosition)) return null;
 
@@ -1180,7 +1182,7 @@ function bareFilePath(source: string): string | null {
     !EXTENSIONLESS_FILE_NAMES.has(basename)
   )
     return null;
-  if (hashPosition && /[?#]/.test(filePath)) return null;
+  if (/[?#]/.test(filePath)) return null;
   const parsed = parseMarkdownFileLink(path);
   if (!parsed || (hashPosition && parsed.line === undefined)) return null;
   return path;
