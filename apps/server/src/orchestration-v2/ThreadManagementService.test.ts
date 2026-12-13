@@ -1465,7 +1465,7 @@ it.effect("item, timeline and transcript reads carry a running command's raw liv
     sourceItemId: command.id,
     item: command,
   };
-  // More than the formatted screen keeps, so a read that took the screen would lose the first line.
+  // More than the hub's formatted screen keeps, so a read that took the screen would lose the first line.
   const log = "FIRST ERROR\n" + "building module\n".repeat(6400);
   const layerTest = ThreadManagementService.layerWithLegacyImporter.pipe(
     Layer.provide(Layer.mock(ThreadWorktreeRestore)({})),
@@ -1502,7 +1502,9 @@ it.effect("item, timeline and transcript reads carry a running command's raw liv
   );
   return Effect.gen(function* () {
     const hub = yield* CommandOutputHub.CommandOutputHub;
-    yield* hub.append({ threadId, itemId: command.id, chunk: log });
+    yield* hub.recoverWith((target) =>
+      Effect.succeed(target.itemId === command.id ? log : undefined),
+    );
     const threads = yield* ThreadManagementService.ThreadManagementService;
     const outputOf = (item: OrchestrationV2TurnItem | null | undefined) =>
       item?.type === "command_execution" ? item.output : undefined;

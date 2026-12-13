@@ -2320,6 +2320,7 @@ it.effect("ProviderSessionManagerV2 refreshes a pinned idle session on command_o
       finish: () => Effect.void,
       subscribe: () => Stream.empty,
       withLiveOutput: Effect.succeed,
+      recoverWith: () => Effect.void,
     });
 
     yield* Effect.gen(function* () {

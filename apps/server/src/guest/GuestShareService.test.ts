@@ -472,6 +472,25 @@ it.effect("gives the guest a command's detail and output, but no file diffs", ()
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("gives the guest a running command's output past what its row stores", () =>
+  Effect.gen(function* () {
+    const { guestShares, credential } = yield* shareThread;
+    const commandOutputs = yield* CommandOutputHub.CommandOutputHub;
+    const { token: session } = yield* guestShares.redeem({ credential, name: "Sam" });
+    const command = yield* writeItem("item:running-detail", {
+      type: "command_execution",
+      status: "running",
+      input: "build",
+      output: "one\n",
+    });
+    yield* commandOutputs.recoverWith((target) =>
+      Effect.succeed(target.itemId === command ? "one\ntwo\n" : undefined),
+    );
+
+    assert.deepInclude((yield* guestShares.item(session, command)).item, { output: "one\ntwo\n" });
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("gives the guest a failed edit without the text it tried to write", () =>
   Effect.gen(function* () {
     const { orchestrator, guestShares, credential } = yield* shareThread;

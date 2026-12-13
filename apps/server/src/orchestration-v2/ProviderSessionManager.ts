@@ -696,6 +696,15 @@ export const layerWithOptions = (
           }),
       );
       const sessions = yield* Ref.make(new Map<string, LiveSessionEntry>());
+      yield* commandOutput.recoverWith(
+        Effect.fnUntraced(function* (target) {
+          for (const entry of (yield* Ref.get(sessions)).values()) {
+            const tail = yield* entry.runtime.commandOutputTail?.(target) ?? Effect.undefined;
+            if (tail !== undefined) return tail;
+          }
+          return undefined;
+        }),
+      );
       // Retry per released entry; reusing ids must not lose cleanup for earlier threads.
       const releaseRecordRetries = yield* FiberSet.make();
       const nextSubscriberId = yield* Ref.make(0);

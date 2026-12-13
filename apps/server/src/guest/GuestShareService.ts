@@ -714,7 +714,8 @@ const make = Effect.gen(function* () {
 
   const item = Effect.fn("GuestShareService.item")(function* (session: string, itemId: string) {
     const { item } = yield* threadItem(session, itemId);
-    return { item: projectTurnItemForDetail(withoutFileText(item)) };
+    const live = yield* commandOutputs.withLiveOutput(item);
+    return { item: projectTurnItemForDetail(withoutFileText(live)) };
   });
 
   const history = Effect.fn("GuestShareService.history")(function* (

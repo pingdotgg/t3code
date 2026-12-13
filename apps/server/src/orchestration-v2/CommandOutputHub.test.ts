@@ -309,30 +309,39 @@ layer("CommandOutputHub", (it) => {
     }),
   );
 
-  it.effect(
-    "a read of a running command's row gets the raw live tail, past what the screen keeps",
-    () =>
-      Effect.gen(function* () {
-        const hub = yield* CommandOutputHub.CommandOutputHub;
-        const threadId = yield* seedThread;
-        const running = yield* writeCommandItem(threadId, { status: "running", output: "first\n" });
-        const log = "FIRST ERROR\n" + "building module\n".repeat(6400);
-        assert.isAbove(log.length, TERMINAL_OUTPUT_TAIL_CHARS);
-        yield* hub.append({ threadId, itemId: ITEM_ID, chunk: log.slice(0, 4096) });
-        yield* hub.append({ threadId, itemId: ITEM_ID, chunk: log.slice(4096) });
-        assert.deepInclude(yield* hub.withLiveOutput(running), { output: log });
+  it.effect("an evicted running command is read and resumed from its provider's own tail", () =>
+    Effect.gen(function* () {
+      const hub = yield* CommandOutputHub.CommandOutputHub;
+      const threadId = yield* seedThread;
+      // The row stores a running command's output once; the provider keeps the rest.
+      const running = yield* writeCommandItem(threadId, { status: "running", output: "started\n" });
+      let providerTail = "started\nbuild failed\n";
+      yield* hub.recoverWith((target) =>
+        Effect.succeed(target.itemId === ITEM_ID ? providerTail : undefined),
+      );
+      yield* hub.append({ threadId, itemId: ITEM_ID, chunk: "started\n", tail: "started\n" });
+      yield* hub.append({ threadId, itemId: ITEM_ID, chunk: "build failed\n", tail: providerTail });
+      for (let other = 0; other < 64; other++) {
+        yield* hub.append({
+          threadId,
+          itemId: TurnItemId.make(`item:command-output-hub:other-${other}`),
+          chunk: "busy\n",
+        });
+      }
 
-        yield* hub.append({ threadId, itemId: ITEM_ID, chunk: "x".repeat(400_000) });
-        const bounded = yield* hub.withLiveOutput(running);
-        assert.equal(
-          bounded.type === "command_execution" ? bounded.output?.length : undefined,
-          TERMINAL_OUTPUT_TAIL_CHARS * 4,
-        );
+      assert.deepInclude(yield* hub.withLiveOutput(running), { output: providerTail });
+      const late = yield* subscribeFrames(threadId);
+      assert.deepInclude(yield* takeFrame(late), { kind: "replace", text: providerTail });
 
-        yield* hub.append({ threadId, itemId: ITEM_ID, chunk: "restarted\n", replace: true });
-        assert.deepInclude(yield* hub.withLiveOutput(running), { output: "restarted\n" });
-        const settled = { ...running, status: "completed" as const, output: "done\n" };
-        assert.equal(yield* hub.withLiveOutput(settled), settled);
-      }),
+      providerTail += "retrying\n";
+      yield* hub.append({ threadId, itemId: ITEM_ID, chunk: "retrying\n", tail: providerTail });
+      yield* TestClock.adjust("1 second");
+      assert.deepInclude(yield* takeFrame(late), { kind: "replace", text: providerTail });
+      const later = yield* subscribeFrames(threadId);
+      assert.equal((yield* takeFrame(later)).text, providerTail);
+
+      const settled = { ...running, status: "completed" as const, output: "done\n" };
+      assert.equal(yield* hub.withLiveOutput(settled), settled);
+    }),
   );
 });

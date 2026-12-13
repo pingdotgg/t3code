@@ -1106,6 +1106,10 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
         if (stop === "stream") {
           yield* TestClock.adjust("2 seconds");
           assert.equal(yield* Queue.take(polledDeltas), "polled\n");
+          assert.equal(
+            yield* runtime.commandOutputTail!({ threadId, itemId: deltas[0]!.itemId }),
+            "retained\nreconnected\npolled\n",
+          );
           gate.release("shell-exit");
         } else if (stop === "thread")
           yield* runtime.interruptTurn({
