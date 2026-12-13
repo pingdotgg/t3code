@@ -363,6 +363,8 @@ describe("wordsHast", () => {
       "Allow https://x.dev/api/* and __https://x.dev/a_b__ now.",
       'Allow https://*.x.dev/a*b, https://{host}/a*b*c, http://my_host/a*b*c, https://x.dev_/a*b*c and "www.x.dev/a*b*c".',
       "See [https://x.dev/a*b*c] and [see www.x.dev/a*b*c now.",
+      "See [[a] https://x.dev/a*b*c] and C:/x/*foo*/bar now.",
+      "Open https://x.dev/a，*b* then.",
       'Set <div data-testid="live_thought"> and <!-- fix_me --> now.',
       "<div>__init__.py</div> renders.",
     ]) {
