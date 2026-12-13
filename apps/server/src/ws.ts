@@ -103,6 +103,7 @@ import {
   ProjectSearchContentsError,
   ProjectSearchEntriesError,
   ProjectWriteFileError,
+  ProjectContextError,
   ProjectMutationError,
   ProviderUploadFeedbackError,
   ProviderSetupError,
@@ -278,6 +279,7 @@ import { linkCreatedPullRequest } from "./git/linkCreatedPullRequest.ts";
 import * as ReviewService from "./review/ReviewService.ts";
 import * as ProjectEnrichmentService from "./project/ProjectEnrichmentService.ts";
 import * as ProjectService from "./project/ProjectService.ts";
+import * as ProjectContextService from "./project/ProjectContextService.ts";
 import { threadWorkspaceRoot } from "./project/threadWorkspaceRoot.ts";
 import * as ManagedProjectFolders from "./project/ManagedProjectFolders.ts";
 import * as ThreadWorkspaceService from "./project/ThreadWorkspaceService.ts";
@@ -2075,6 +2077,7 @@ export const layerWsRpc = (
         new WorkflowRequestError({ message: error.message });
       const secretRequests = yield* SecretRequests.SecretRequests;
       const feedbackStore = yield* FeedbackStore.FeedbackStore;
+      const projectContext = yield* ProjectContextService.ProjectContextService;
       const guestShares = yield* GuestShareService.GuestShareService;
       const pullRequests = yield* PullRequestService.PullRequestService;
       const issues = yield* IssueService.IssueService;
@@ -3942,6 +3945,115 @@ export const layerWsRpc = (
                 (cause) => new OrchestrationDispatchCommandError({ message: cause.message, cause }),
               ),
             ),
+        [WS_METHODS.projectContextGet]: (input) =>
+          projectContext.get(input.projectId).pipe(
+            Effect.mapError(
+              (cause) =>
+                new ProjectContextError({
+                  operation: cause.operation,
+                  projectId: cause.projectId,
+                  message: cause.message,
+                  cause,
+                }),
+            ),
+          ),
+        [WS_METHODS.projectContextSetInstructions]: (input) =>
+          projectContext.setInstructions(input).pipe(
+            Effect.mapError(
+              (cause) =>
+                new ProjectContextError({
+                  operation: cause.operation,
+                  projectId: cause.projectId,
+                  message: cause.message,
+                  cause,
+                }),
+            ),
+          ),
+        [WS_METHODS.projectContextUpsertMemory]: (input) =>
+          projectContext
+            .upsertMemory({
+              ...input,
+              actor: { kind: "user" },
+            })
+            .pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ProjectContextError({
+                    operation:
+                      cause._tag === "ProjectContextStorageError"
+                        ? cause.operation
+                        : "upsert memory",
+                    projectId: cause.projectId,
+                    message: cause.message,
+                    cause,
+                  }),
+              ),
+            ),
+        [WS_METHODS.projectContextSetMemoryStatus]: (input) =>
+          projectContext
+            .setMemoryStatus({
+              ...input,
+              actor: { kind: "user" },
+            })
+            .pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ProjectContextError({
+                    operation:
+                      cause._tag === "ProjectContextStorageError"
+                        ? cause.operation
+                        : "update memory status",
+                    projectId: cause.projectId,
+                    message: cause.message,
+                    cause,
+                  }),
+              ),
+            ),
+        [WS_METHODS.projectContextAddLibraryItem]: (input) =>
+          projectContext
+            .addLibraryItem({
+              ...input,
+              origin: "user_pinned",
+            })
+            .pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ProjectContextError({
+                    operation: cause.operation,
+                    projectId: cause.projectId,
+                    message: cause.message,
+                    cause,
+                  }),
+              ),
+            ),
+        [WS_METHODS.projectContextSetLibraryItemArchived]: (input) =>
+          projectContext.setLibraryItemArchived(input).pipe(
+            Effect.mapError(
+              (cause) =>
+                new ProjectContextError({
+                  operation:
+                    cause._tag === "ProjectContextStorageError"
+                      ? cause.operation
+                      : "update library item archive state",
+                  projectId: cause.projectId,
+                  message: cause.message,
+                  cause,
+                }),
+            ),
+          ),
+        [WS_METHODS.projectContextRemoveLibraryItem]: (input) =>
+          projectContext.removeLibraryItem(input).pipe(
+            Effect.map((removed) => ({ removed })),
+            Effect.mapError(
+              (cause) =>
+                new ProjectContextError({
+                  operation: cause.operation,
+                  projectId: cause.projectId,
+                  message: cause.message,
+                  cause,
+                }),
+            ),
+          ),
         [WS_METHODS.projectCloneCancel]: (input) =>
           projectCloneTracker.cancel(input.projectId).pipe(Effect.map((applied) => ({ applied }))),
         [WS_METHODS.projectCloneRetry]: (input) =>

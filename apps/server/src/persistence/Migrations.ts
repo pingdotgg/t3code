@@ -146,6 +146,9 @@ import Migration0132 from "./Migrations/132_DropCommandReceiptSequenceIndex.ts";
 import Migration0133 from "./Migrations/133_StripStoredToolOutputImageBytes.ts";
 import Migration0134 from "./Migrations/134_RefreshLinkLabelSearchText.ts";
 import Migration0135 from "./Migrations/135_ScheduledTaskGateScript.ts";
+import Migration0136 from "./Migrations/136_ProjectInstructions.ts";
+import Migration0137 from "./Migrations/137_ProjectMemories.ts";
+import Migration0138 from "./Migrations/138_ProjectLibrary.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -284,6 +287,9 @@ const migrationEntries = [
   [133, "StripStoredToolOutputImageBytes", Migration0133],
   [134, "RefreshLinkLabelSearchText", Migration0134],
   [135, "ScheduledTaskGateScript", Migration0135],
+  [136, "ProjectInstructions", Migration0136],
+  [137, "ProjectMemories", Migration0137],
+  [138, "ProjectLibrary", Migration0138],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

@@ -49,6 +49,7 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as ProjectContextService from "../project/ProjectContextService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import { forkParked } from "../serverActivation.ts";
@@ -197,6 +198,7 @@ const make = Effect.gen(function* () {
   const threads = yield* ThreadManagement.ThreadManagementService;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const projects = yield* ProjectService.ProjectService;
+  const projectContext = yield* Effect.serviceOption(ProjectContextService.ProjectContextService);
   const repositoryIdentities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
   const random = yield* SecureRandom.SecureRandom;
   const hereId = yield* ServerEnvironment.ServerEnvironment.pipe(
@@ -528,7 +530,25 @@ const make = Effect.gen(function* () {
       // Both are scoped to the provider session, as every key a caller passes is:
       // the forwarder scopes the launch's, and the record's names it.
       const key = input.clientRequestId ?? (yield* random.uuidV4());
-      const task = taskPrompt(input);
+      const baseTask = taskPrompt(input);
+      const projectContextBlock = Option.isSome(projectContext)
+        ? yield* projectContext.value
+            .formatPromptContext({
+              projectId: parent.thread.projectId,
+              remoteHome: { environmentId: hereId, projectId: parent.thread.projectId },
+            })
+            .pipe(
+              Effect.tapError((cause) =>
+                Effect.logWarning("remote-delegation.project-context-read-failed", {
+                  parentProjectId: parent.thread.projectId,
+                  cause,
+                }),
+              ),
+              Effect.orElseSucceed(() => ""),
+            )
+        : "";
+      const launchMessage =
+        projectContextBlock === "" ? baseTask : `${projectContextBlock}\n\n${baseTask}`;
       const title = input.title ?? parent.thread.title;
       const launchWith = (modelSelection: ModelSelection) =>
         forwarding.call(scope, ProjectToolkit.tools.t3_thread_launch, target.environmentId, {
@@ -537,7 +557,7 @@ const make = Effect.gen(function* () {
           modelSelection,
           ...(runtimeMode === undefined ? {} : { runtimeMode }),
           ...(interactionMode === undefined ? {} : { interactionMode }),
-          message: task,
+          message: launchMessage,
           clientRequestId: `delegate:${scope.thread.threadId}:${key}`,
           // The thread there shows it is this thread's subagent, with a way back.
           delegatedFrom: {
@@ -589,7 +609,7 @@ const make = Effect.gen(function* () {
           parentThreadId: scope.thread.threadId,
           parentRunId: parentRun.id,
           parentNodeId,
-          task,
+          task: baseTask,
           ...(input.title === undefined ? {} : { title: input.title }),
           // The driver runs there; this side only labels the task with it.
           driver: ProviderDriverKind.make("remote"),
