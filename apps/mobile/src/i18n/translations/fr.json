@@ -3319,6 +3319,22 @@
   "fafccd7fbcb05edd": ["Télécharger ", ["size"], " et l’utiliser pour la transcription ?"],
   "44efb3045fac788d": "Annuler le téléchargement",
   "ebaeeffa8f5c215f": "Utiliser ce modèle",
+  "bb69bfede12c1c8b": "Supprimer",
+  "52326d7a70b668ee": ["Supprimer ", ["model"], " ?"],
+  "2d3af88fb4399ee0": [
+    ["environment"],
+    " cessera d’utiliser ",
+    ["path"],
+    ". Le fichier restera sur le disque."
+  ],
+  "17fa7b92208c0ff6": [
+    "La suppression libérera ",
+    ["size"],
+    " sur ",
+    ["environment"],
+    ". Il faudra télécharger à nouveau le modèle pour le réutiliser."
+  ],
+  "3a77f85dc1edd82f": ["Supprimer ", ["model"]],
   "1fb72ef67210fc7b": "Saisissez un nom pour ce compte.",
   "a51bc05af73b61af": [
     "Saisissez le dossier de configuration ",

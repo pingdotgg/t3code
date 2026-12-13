@@ -49,7 +49,7 @@ import {
   savePreferences,
 } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { useEnvironmentScope } from "../../state/server.ts";
+import { readEnvironmentScope, useEnvironmentScope } from "../../state/server.ts";
 import {
   cancelVoiceModelDownload,
   chooseVoiceDestination,
@@ -60,6 +60,7 @@ import {
   getNativeVoice,
   installVoiceModel,
   pendingCloudVoiceChoice,
+  removeVoiceModel,
   selectVoiceModel,
   setCloudVoiceKey,
   voiceBenchmarksAtom,
@@ -68,6 +69,7 @@ import {
   voiceModelsAtom,
   voiceStatusAtom,
 } from "../../state/voice.ts";
+import { ContextMenu } from "../../ui/ContextMenu.tsx";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { SwipeActions } from "../../ui/SwipeActions.tsx";
@@ -1426,7 +1428,9 @@ export function CloudVoiceScreen() {
 
 export function VoiceModelsScreen() {
   const m = useMessages();
+  const theme = useTheme();
   const { environmentId } = useRoute().params as SettingsRoutes["VoiceModels"];
+  const presentation = useAtomValue(environmentPresentations.presentationAtom(environmentId));
   const connection = useAtomValue(voiceConnectionAtom(environmentId));
   const status = AsyncResult.getOrElse(useAtomValue(voiceStatusAtom(environmentId)), () => null);
   const modelsAtom = voiceModelsAtom(environmentId);
@@ -1434,10 +1438,11 @@ export function VoiceModelsScreen() {
   const refreshModels = useAtomRefresh(modelsAtom);
   const refreshStatus = useAtomRefresh(voiceStatusAtom(environmentId));
   const canManage = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
+  const [requested, setRequested] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const models = AsyncResult.getOrElse(modelsResult, () => null)?.models ?? [];
-  const downloading = busy !== null || models.some(isDownloading);
+  const downloading = requested || models.some(isDownloading);
 
   // The environment reports download progress only when asked, so poll while one runs.
   useEffect(() => {
@@ -1447,8 +1452,9 @@ export function VoiceModelsScreen() {
   }, [downloading, refreshModels]);
 
   const ready = connection !== null && status?.supported === true && canManage;
+  const disabled = !ready || busy !== null || downloading;
   const run = async <A, E>(
-    key: string,
+    action: "download" | "cancel" | "select" | "remove",
     command: AtomCommand<
       { readonly prepared: NonNullable<typeof connection>; readonly modelId: string },
       A,
@@ -1456,14 +1462,16 @@ export function VoiceModelsScreen() {
     >,
     modelId: string,
   ) => {
-    if (connection === null || busy !== null) return;
-    setBusy(key);
+    if (!ready || busy !== null || (downloading && action !== "cancel")) return false;
+    if (action === "download") setRequested(true);
+    else setBusy(`${action}:${modelId}`);
     setError(null);
     const result = await runAtomCommand(appAtomRegistry, command, {
       prepared: connection,
       modelId,
     });
-    setBusy(null);
+    if (action === "download") setRequested(false);
+    else setBusy(null);
     if (result._tag === "Failure") {
       const failure = squashAtomCommandFailure(result);
       setError(
@@ -1474,6 +1482,32 @@ export function VoiceModelsScreen() {
     }
     refreshModels();
     refreshStatus();
+    return result._tag === "Success";
+  };
+
+  const deleteLabel = m(msg({ context: "verb" })`Delete`);
+  const remove = async (model: EnvironmentSpeechModel) => {
+    if (disabled || model.state !== "installed") return false;
+    const environment = presentation?.entry.target.label ?? String(environmentId);
+    const confirmed = await confirmAlert({
+      title: m(msg`Delete ${{ model: model.name }}?`),
+      message: model.linkedFrom
+        ? m(
+            msg`${{ environment }} will stop using ${{ path: model.linkedFrom }}. The file stays on disk.`,
+          )
+        : m(
+            msg`${{ environment }} will free ${{ size: formatBytes(model.size) }} and need to download it again to use it.`,
+          ),
+      confirmTitle: deleteLabel,
+      destructive: true,
+    });
+    if (
+      !confirmed ||
+      appAtomRegistry.get(voiceConnectionAtom(environmentId)) !== connection ||
+      !readEnvironmentScope(environmentId, AuthSettingsWriteScope)
+    )
+      return false;
+    return run("remove", removeVoiceModel, model.id);
   };
 
   if (connection === null) {
@@ -1527,7 +1561,7 @@ export function VoiceModelsScreen() {
           ]
             .filter(Boolean)
             .join(" · ");
-          return (
+          const row = (
             <View key={model.id}>
               <TextBlock
                 title={model.active ? m(msg`${{ model: model.name }} (in use)`) : model.name}
@@ -1548,16 +1582,16 @@ export function VoiceModelsScreen() {
                   confirmTitle={m(
                     msg`Download ${{ size: formatBytes(model.size) }} and use it for transcription?`,
                   )}
-                  disabled={!ready || busy !== null}
-                  onConfirm={() => void run(model.id, installVoiceModel, model.id)}
+                  disabled={disabled}
+                  onConfirm={() => void run("download", installVoiceModel, model.id)}
                 />
               ) : null}
               {isDownloading(model) ? (
                 <ActionRow
                   icon="xmark.circle"
                   title={m(msg("Cancel download"))}
-                  disabled={!ready}
-                  onPress={() => void run(`cancel:${model.id}`, cancelVoiceModelDownload, model.id)}
+                  disabled={!ready || busy !== null}
+                  onPress={() => void run("cancel", cancelVoiceModelDownload, model.id)}
                 />
               ) : null}
               {model.state === "installed" && !model.active ? (
@@ -1565,11 +1599,44 @@ export function VoiceModelsScreen() {
                   icon="checkmark.circle"
                   title={m(msg("Use this model"))}
                   busy={busy === `select:${model.id}`}
-                  disabled={!ready}
-                  onPress={() => void run(`select:${model.id}`, selectVoiceModel, model.id)}
+                  disabled={disabled}
+                  onPress={() => void run("select", selectVoiceModel, model.id)}
+                />
+              ) : null}
+              {model.state === "installed" && canManage ? (
+                <GroupedRow
+                  icon="trash"
+                  title={deleteLabel}
+                  tint={theme.danger}
+                  disabled={disabled}
+                  onPress={() => void remove(model)}
                 />
               ) : null}
             </View>
+          );
+          if (model.state !== "installed" || disabled) return row;
+          const action = { id: "delete", title: deleteLabel, systemImage: "trash" };
+          return (
+            <SwipeActions
+              key={model.id}
+              resetKey={model.id}
+              background={theme.groupedCard}
+              actions={[
+                {
+                  ...action,
+                  accessibilityLabel: m(msg`Delete ${{ model: model.name }}`),
+                  tone: "danger",
+                },
+              ]}
+              onAction={() => remove(model)}
+            >
+              <ContextMenu
+                items={[{ ...action, destructive: true }]}
+                onSelect={() => void remove(model)}
+              >
+                {row}
+              </ContextMenu>
+            </SwipeActions>
           );
         })}
       </GroupedSection>

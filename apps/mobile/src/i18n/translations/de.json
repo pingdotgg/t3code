@@ -3277,6 +3277,22 @@
   "fafccd7fbcb05edd": [["size"], " herunterladen und für die Transkription verwenden?"],
   "44efb3045fac788d": "Download abbrechen",
   "ebaeeffa8f5c215f": "Dieses Modell verwenden",
+  "bb69bfede12c1c8b": "Löschen",
+  "52326d7a70b668ee": [["model"], " löschen?"],
+  "2d3af88fb4399ee0": [
+    ["environment"],
+    " verwendet ",
+    ["path"],
+    " nicht mehr. Die Datei bleibt auf der Festplatte."
+  ],
+  "17fa7b92208c0ff6": [
+    "Auf ",
+    ["environment"],
+    " werden ",
+    ["size"],
+    " frei. Um das Modell wieder zu verwenden, muss es erneut heruntergeladen werden."
+  ],
+  "3a77f85dc1edd82f": [["model"], " löschen"],
   "1fb72ef67210fc7b": "Gib einen Namen für dieses Konto ein.",
   "a51bc05af73b61af": [
     "Gib den ",
