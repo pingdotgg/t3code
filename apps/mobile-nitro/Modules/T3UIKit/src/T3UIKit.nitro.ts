@@ -27,6 +27,7 @@ export interface AttachmentPickerOptions {
   readonly maxImageEdge: number;
   /** MIME types an image may keep its own bytes in. */
   readonly imageMimeTypes: string[];
+  readonly shutterLabel: string;
 }
 
 /** A picked file, copied under the cache directory's `composer-attachments/`. */
@@ -225,7 +226,7 @@ export declare class T3UIKit extends HybridObject {
   pickMedia(options: AttachmentPickerOptions): Promise<AttachmentPickResult>;
 
   /**
-   * The system camera for one photo, fitted like a photo pick. Resolves empty when cancelled;
+   * Takes one photo, fitted like a photo pick. Resolves empty when cancelled;
    * rejects when there is no camera or access is denied.
    */
   takePhoto(options: AttachmentPickerOptions): Promise<AttachmentPickResult>;
