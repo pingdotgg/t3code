@@ -18,6 +18,7 @@ const FILE_HEADING = /^File: (.+)$/;
 const NUMBERED_LINE = /^\s*(?:(?:Line |L)(\d+): ?|(\d+):)(.*)$/;
 const CONTEXT_LINE = /^\s*\d+-/;
 const PATH_LINE_TEXT = /^(\S.*?):(\d+):(.*)$/;
+const PATH_POSITIVE_LINE_TEXT = /^(\S.*?):(0*[1-9]\d*):(.*)$/;
 const COLON_HEADING = /^(\S.*):$/;
 const OPENCODE_NUMBERED_LINE = /^\s+Line \d+:/;
 const RIPGREP_NUMBERED_LINE = /^\d+:/;
@@ -39,12 +40,15 @@ export function parseGrepOutput(
   let ripgrepFormat: "heading" | "inline" | undefined;
   const lines = output.split(/\r?\n/);
   // `searchedFile`: `root` is one file, which ripgrep prints no name for unless `-H` repeats `root`.
+  // Recognize leading context so it reaches the raw fallback below instead of becoming a heading.
   if (
     options?.searchedFile === true &&
     lines.every(
       (line) =>
         !line.trim() ||
-        (RIPGREP_NUMBERED_LINE.test(line) && line !== root && !line.startsWith(`${root}:`)),
+        ((RIPGREP_NUMBERED_LINE.test(line) || CONTEXT_LINE.test(line) || line === "--") &&
+          line !== root &&
+          !line.startsWith(`${root}:`)),
     )
   ) {
     file = root;
@@ -91,7 +95,9 @@ export function parseGrepOutput(
     }
     if (inline) {
       ripgrepFormat = "inline";
-      matches.push({ fileName: inline[1] ?? "", line: Number(inline[2]), text: inline[3] ?? "" });
+      const match =
+        Number(inline[2]) === 0 ? (PATH_POSITIVE_LINE_TEXT.exec(line) ?? inline) : inline;
+      matches.push({ fileName: match[1] ?? "", line: Number(match[2]), text: match[3] ?? "" });
       continue;
     }
     if (colonHeading) {

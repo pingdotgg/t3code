@@ -195,8 +195,19 @@ export function historicalMessage(
   };
 }
 
-function renderHistoricalMessage(message: OrchestrationV2HistoricalMessage): string {
-  return `[Historical ${message.role}; ${message.kind}; thread=${message.threadId}; run=${message.runId ?? "imported"}; item=${message.itemId}; provider-thread=${message.providerThreadId ?? "none"}; status=${message.status}${message.runStatus === undefined ? "" : `; run-status=${message.runStatus}`}]\n${message.text}`;
+function renderHistoricalMessage(
+  message: OrchestrationV2HistoricalMessage,
+  previous?: OrchestrationV2HistoricalMessage,
+): string {
+  const sameRun =
+    message.runId !== null &&
+    previous?.runId === message.runId &&
+    previous.threadId === message.threadId &&
+    previous.providerThreadId === message.providerThreadId;
+  const source = sameRun
+    ? "same thread and run"
+    : `thread=${message.threadId}; run=${message.runId ?? "imported"}; provider-thread=${message.providerThreadId ?? "none"}`;
+  return `[Historical ${message.role}; ${message.kind}; ${source}; item=${message.itemId}; status=${message.status}${message.runStatus === undefined ? "" : `; run-status=${message.runStatus}`}]\n${message.text}`;
 }
 
 export function historyResponseItems(
@@ -205,13 +216,13 @@ export function historyResponseItems(
 ) {
   return [
     { type: "message", role: "user", content: [{ type: "input_text", text: context }] },
-    ...messages.map((message) => ({
+    ...messages.map((message, index) => ({
       type: "message",
       role: message.role,
       content: [
         {
           type: message.role === "user" ? "input_text" : "output_text",
-          text: renderHistoricalMessage(message),
+          text: renderHistoricalMessage(message, messages[index - 1]),
         },
       ],
     })),
@@ -222,7 +233,10 @@ export function renderHistory(
   messages: ReadonlyArray<OrchestrationV2HistoricalMessage>,
   context: string,
 ): string {
-  return [context, ...messages.map(renderHistoricalMessage)].join("\n\n");
+  return [
+    context,
+    ...messages.map((message, index) => renderHistoricalMessage(message, messages[index - 1])),
+  ].join("\n\n");
 }
 
 const jsonByteLength = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
@@ -283,6 +297,7 @@ export function selectHistory(input: {
   const tryAdd = (index: number) => {
     const message = messages[index];
     if (message === undefined || selected.has(index) || message.text.length > remaining) return;
+    // Selection visits items out of order. Reserve full IDs until we know which items are adjacent.
     const cost = Math.max(
       Buffer.byteLength(JSON.stringify(historyResponseItems([message], "")[1])) + 1,
       Buffer.byteLength(JSON.stringify(renderHistoricalMessage(message))) + 4,

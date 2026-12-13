@@ -101,4 +101,20 @@ describe("Spec: Provider Runtime Recovery", () => {
       );
     },
   );
+
+  it.effect("holds queued messages across process loss until explicitly resumed", () => {
+    const t1 = Thread.ref("recovery-queued-hold");
+    return story(
+      Story.runningTurn(t1, "active"),
+      Story.when(Thread.queue(t1, "queued-after-crash")),
+
+      Story.reconcile("startup"),
+      Story.runs(t1, ["cancelled", "queued:held"]),
+
+      Story.when(Thread.resumeQueue(t1)),
+      Story.turnStarts(t1, "queued-after-crash"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["cancelled", "completed"]),
+    );
+  });
 });
