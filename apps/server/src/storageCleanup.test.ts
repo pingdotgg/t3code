@@ -804,6 +804,9 @@ describe("checkpoint ref cleanup", () => {
         yield* fs.makeDirectory(`${repo}/.git/hooks`, { recursive: true });
         yield* fs.writeFileString(hook, `#!/bin/sh\necho "$1" >> '${hookMarker}'\n`);
         yield* fs.chmod(hook, 0o755);
+        // A configured hook's name may hold a line separator; reading it must not stop the sweep.
+        yield* command(repo, ["config", "hook.audit\u2028local.event", "pre-commit"]);
+        yield* command(repo, ["config", "hook.audit\u2028local.command", "true"]);
         yield* service.runNow;
         expect(yield* listRefs()).toEqual(retained.sort());
         expect(yield* fs.exists(hookMarker)).toBe(false);

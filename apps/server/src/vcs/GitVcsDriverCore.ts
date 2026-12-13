@@ -1342,11 +1342,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     });
     if (listed.exitCode !== 0 || listed.stdoutTruncated) return yield* unreadable;
     const sections = new Map<string, { command: string; events: Array<string>; off: boolean }>();
-    // One `key\nvalue` per record, or the key alone for a valueless one. A key holds no newline.
+    // One `key\nvalue` per record, or the key alone for a valueless one. A key holds no newline,
+    // but a hook name may hold any other character, U+2028 and \r too.
     for (const record of listed.stdout.split("\0")) {
       if (record === "") continue;
       const end = record.indexOf("\n");
-      const key = /^hook\.(.+)\.(command|event|enabled)$/.exec(
+      const key = /^hook\.([^]+)\.(command|event|enabled)$/.exec(
         end === -1 ? record : record.slice(0, end),
       );
       if (key === null) return yield* unreadable;
