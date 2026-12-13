@@ -3193,6 +3193,85 @@ describe("AcpRegistryAdapterV2", () => {
     }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
 
+  it.effect(
+    "asks the user a local agent's question in full access instead of picking its first answer",
+    () =>
+      Effect.gen(function* () {
+        const session = yield* openClaudeReplaySession(
+          [
+            ...claudeFrames.open.map((entry) =>
+              entry.frame.method === "initialize" && entry.type === "emit_inbound"
+                ? {
+                    ...entry,
+                    frame: {
+                      ...entry.frame,
+                      result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] },
+                    },
+                  }
+                : entry,
+            ),
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "session/prompt", params: "<any>" },
+            },
+            {
+              type: "emit_inbound",
+              frame: {
+                kind: "request",
+                method: "session/request_permission",
+                // Command Code 1.96.1 `requestQuestion`: every answer is an allow_once option.
+                params: {
+                  sessionId: CLAUDE_ROOT_SESSION,
+                  toolCall: {
+                    toolCallId: "question_1",
+                    title: "Style: Which style do you want?",
+                    kind: "other",
+                    status: "pending",
+                    rawInput: {
+                      question: "Which style do you want?",
+                      options: ["Concise (Recommended)", "Detailed"],
+                    },
+                  },
+                  options: [
+                    { optionId: "option_0", name: "Concise (Recommended)", kind: "allow_once" },
+                    { optionId: "option_1", name: "Detailed", kind: "allow_once" },
+                  ],
+                },
+              },
+            },
+            {
+              type: "expect_outbound",
+              frame: {
+                kind: "response",
+                method: "session/request_permission",
+                result: { outcome: { outcome: "selected", optionId: "<any>" } },
+              },
+            },
+            {
+              type: "emit_inbound",
+              frame: {
+                kind: "response",
+                method: "session/prompt",
+                result: { stopReason: "end_turn" },
+              },
+            },
+            claudeFrames.closeRequest,
+            claudeFrames.closed,
+          ],
+          undefined,
+          false,
+          { source: "local", commandPath: "/usr/local/bin/cmd", commandArgs: ["acp"] },
+          undefined,
+          "full-access",
+        );
+        yield* session.runtime.startTurn(session.turnInput(1)).pipe(Effect.forkScoped);
+        const seen = yield* session.until(
+          (event) => event.type === "runtime_request.updated" || event.type === "turn.terminal",
+        );
+        assert.equal(seen.at(-1)!.type, "runtime_request.updated");
+      }).pipe(Effect.provide(layerTest), Effect.scoped),
+  );
+
   it.effect.each(["error", "end_turn"])(
     "hands live Claude child tools to the next run after %s and keeps nested output in the child",
     (stopReason) =>
