@@ -192,6 +192,8 @@ const REPOSITORY_PATHS_CACHE_CAPACITY = 2_048;
 const REPOSITORY_PATHS_CACHE_TTL = Duration.minutes(10);
 const REPOSITORY_PATHS_REFRESH_COALESCE_TTL = Duration.seconds(5);
 const NON_REPOSITORY_PATHS_CACHE_TTL = Duration.seconds(1);
+// Bounds how long status keeps paths that config outside the repository can still move.
+const STATUS_CHECKOUT_PATHS_TTL_MS = 60_000;
 const LIST_REFS_SNAPSHOT_CACHE_CAPACITY = 64;
 const LIST_REFS_SNAPSHOT_CACHE_TTL = Duration.minutes(2);
 const LIST_REFS_REFRESH_COALESCE_TTL = Duration.seconds(5);
@@ -1301,6 +1303,18 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
   >();
   const statusFetchProcesses = yield* Semaphore.make(4);
+  const statusCheckoutPaths = new Map<
+    string,
+    {
+      readonly checkout: string;
+      readonly index: string;
+      readonly commonDir: string;
+      readonly root: string;
+      readonly expiresAt: number;
+      // The commit the last status reported, for pinning the next read's parallel diff.
+      headOid: string | undefined;
+    }
+  >();
   const remoteHeadRefreshedAt = new Map<string, number>();
   const fetchedObjectsRepackNotBefore = new Map<string, number>();
   const fetchedObjectsRepacks = yield* Semaphore.make(1);
@@ -4211,6 +4225,52 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     ).pipe(Effect.ignore({ log: "Debug" }));
   };
 
+  // Names the checkout Git discovers from cwd, so status can tell when its paths went stale: a
+  // nested `git init` moves the directory and a replaced linked worktree rewrites the gitfile.
+  // Git skips a `.git` directory without HEAD for an ancestor, so that one names no checkout.
+  // The repository's config files are part of the name because core.worktree moves the root.
+  const readStatusCheckout = Effect.fnUntraced(function* (cwd: string) {
+    let directory = yield* fileSystem.realPath(cwd);
+    while (true) {
+      const dotGit = path.join(directory, ".git");
+      const info = yield* fileSystem.stat(dotGit).pipe(Effect.option);
+      if (Option.isSome(info)) {
+        const gitFile =
+          info.value.type === "File" ? yield* fileSystem.readFileString(dotGit) : undefined;
+        const gitDir =
+          gitFile === undefined
+            ? dotGit
+            : path.resolve(directory, gitFile.replace(/^gitdir: /, "").trim());
+        if (gitFile === undefined && !(yield* fileSystem.exists(path.join(gitDir, "HEAD")))) {
+          return null;
+        }
+        const commonDir = yield* fileSystem.readFileString(path.join(gitDir, "commondir")).pipe(
+          Effect.map((commonDir) => path.resolve(gitDir, commonDir.trim())),
+          Effect.orElseSucceed(() => gitDir),
+        );
+        const configs = yield* Effect.forEach(
+          [path.join(commonDir, "config"), path.join(gitDir, "config.worktree")],
+          (config) =>
+            fileSystem.stat(config).pipe(
+              Effect.map(
+                ({ ino, size, mtime }) =>
+                  `${Option.getOrElse(ino, () => "")}:${size}:${Option.match(mtime, {
+                    onNone: () => "",
+                    onSome: (mtime) => mtime.getTime(),
+                  })}`,
+              ),
+              Effect.orElseSucceed(() => ""),
+            ),
+          { concurrency: "unbounded" },
+        );
+        return { directory, key: [directory, gitFile ?? "", ...configs].join("\0") };
+      }
+      const parent = path.dirname(directory);
+      if (parent === directory) return null;
+      directory = parent;
+    }
+  });
+
   const readStatusDetailsLocal = Effect.fn("readStatusDetailsLocal")(function* (
     cwd: string,
     options?: GitVcsDriver.GitLocalStatusOptions,
@@ -4245,34 +4305,85 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       );
     // Pin the parallel diff to the commit we may compare against the merge base.
     const pinHead = options?.includeBranchChanges === true;
-    const paths = yield* readPaths(
-      "--path-format=absolute",
-      "--git-path",
-      "index",
-      "--git-common-dir",
-      "--show-toplevel",
-      ...(pinHead ? ["--verify", "--quiet", "HEAD"] : []),
-    );
-    if (paths === null || (paths.exitCode !== 0 && isNonRepositoryGitStderr(paths.stderr))) {
-      return NON_REPOSITORY_STATUS_DETAILS;
-    }
-    const fields = paths.stdout.replace(/\n$/, "").split("\n");
-    const pinnedHead =
-      pinHead && paths.exitCode === 0 && /^(?:[\da-f]{40}|[\da-f]{64})$/.test(fields.at(-1) ?? "")
-        ? fields.pop()
+    const readFreshPaths = Effect.fnUntraced(function* () {
+      const paths = yield* readPaths(
+        "--path-format=absolute",
+        "--git-path",
+        "index",
+        "--git-common-dir",
+        "--show-toplevel",
+        ...(pinHead ? ["--verify", "--quiet", "HEAD"] : []),
+      );
+      if (paths === null || (paths.exitCode !== 0 && isNonRepositoryGitStderr(paths.stderr))) {
+        return null;
+      }
+      const fields = paths.stdout.replace(/\n$/, "").split("\n");
+      const pinnedHead =
+        pinHead && paths.exitCode === 0 && /^(?:[\da-f]{40}|[\da-f]{64})$/.test(fields.at(-1) ?? "")
+          ? fields.pop()
+          : undefined;
+      // --verify exits 1 after printing the paths on an unborn branch. Old Git may echo
+      // --path-format, and paths can contain newlines, so keep the separate lookups.
+      const [index, commonDir, root] =
+        (paths.exitCode === 0 || (pinHead && paths.exitCode === 1)) &&
+        fields.length === 3 &&
+        fields.every(path.isAbsolute)
+          ? fields
+          : [];
+      const indexResult = index === undefined ? yield* readPaths("--git-path", "index") : undefined;
+      if (indexResult === null) return null;
+      const indexPath =
+        index ?? (indexResult?.exitCode === 0 ? indexResult.stdout.replace(/\n$/, "") : undefined);
+      return { index, commonDir, root, pinnedHead, indexPath };
+    });
+    const checkout = yield* readStatusCheckout(cwd).pipe(Effect.orElseSucceed(() => null));
+    const checkoutPathsKey = normalizeRepositoryPathsCacheKey(cwd);
+    const cachedPaths = checkout === null ? undefined : statusCheckoutPaths.get(checkoutPathsKey);
+    const reusedPaths =
+      cachedPaths !== undefined &&
+      cachedPaths.checkout === checkout?.key &&
+      (!pinHead || cachedPaths.headOid !== undefined) &&
+      cachedPaths.expiresAt > (yield* Clock.currentTimeMillis)
+        ? cachedPaths
         : undefined;
-    // --verify exits 1 after printing the paths on an unborn branch. Old Git may echo
-    // --path-format, and paths can contain newlines, so keep the separate lookups.
-    const [index, commonDir, root] =
-      (paths.exitCode === 0 || (pinHead && paths.exitCode === 1)) &&
-      fields.length === 3 &&
-      fields.every(path.isAbsolute)
-        ? fields
-        : [];
-    const indexResult = index === undefined ? yield* readPaths("--git-path", "index") : undefined;
-    if (indexResult === null) return NON_REPOSITORY_STATUS_DETAILS;
-    const indexPath =
-      index ?? (indexResult?.exitCode === 0 ? indexResult.stdout.replace(/\n$/, "") : undefined);
+    const freshPaths = reusedPaths ? undefined : yield* readFreshPaths();
+    if (freshPaths === null) return NON_REPOSITORY_STATUS_DETAILS;
+    // A reused pin is the last commit status saw. The status below says whether HEAD has moved
+    // since, in which case the diff is read again exactly as after a checkout during the read.
+    const { index, commonDir, root, pinnedHead, indexPath } = freshPaths ?? {
+      ...reusedPaths,
+      pinnedHead: pinHead ? reusedPaths?.headOid : undefined,
+      indexPath: reusedPaths?.index,
+    };
+    let checkoutPaths = reusedPaths;
+    // Git can pass over the nearest `.git` (an unfinished init, a ceiling directory), and then its
+    // paths belong to another checkout than the one the next poll would compare against.
+    if (
+      freshPaths &&
+      checkout &&
+      index &&
+      commonDir &&
+      root &&
+      (yield* fileSystem.realPath(root).pipe(
+        Effect.map((physicalRoot) => path.relative(physicalRoot, checkout.directory) === ""),
+        Effect.orElseSucceed(() => false),
+      ))
+    ) {
+      checkoutPaths = {
+        checkout: checkout.key,
+        index,
+        commonDir,
+        root,
+        expiresAt: (yield* Clock.currentTimeMillis) + STATUS_CHECKOUT_PATHS_TTL_MS,
+        headOid: undefined,
+      };
+      statusCheckoutPaths.delete(checkoutPathsKey);
+      statusCheckoutPaths.set(checkoutPathsKey, checkoutPaths);
+      if (statusCheckoutPaths.size > REPOSITORY_PATHS_CACHE_CAPACITY) {
+        const oldestKey = statusCheckoutPaths.keys().next().value;
+        if (oldestKey !== undefined) statusCheckoutPaths.delete(oldestKey);
+      }
+    }
     if (indexPath) {
       const lockPath = `${path.resolve(cwd, indexPath)}.lock`;
       const lockError = new GitCommandError({
@@ -4488,6 +4599,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         }
       }
     }
+
+    if (checkoutPaths) checkoutPaths.headOid = headOid ?? undefined;
 
     if (!upstreamRefExists && !isUnbornHead) upstreamRef = null;
 
