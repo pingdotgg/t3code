@@ -366,7 +366,9 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
     }
 
     func machineName(for environment: SavedEnvironment) -> String {
-        workspace?.sessions?.machine(environment.id)?.machineName ?? environment.name
+        // Settings can still cover this pane after its machine leaves the active list.
+        if let workspace, workspace.environment.id == environment.id { return workspace.machineName }
+        return workspace?.sessions?.machine(environment.id)?.machineName ?? environment.name
     }
 
     func placeSheet(_ page: UIViewController) {
