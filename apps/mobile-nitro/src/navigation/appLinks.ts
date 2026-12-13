@@ -332,7 +332,8 @@ export function parseAppLink(href: string): AppLink | null {
         };
       }
       const page = segments[0] === "connections" ? "environment-new" : (segments[1] ?? "");
-      const screen = segments.length <= 2 ? SETTINGS_PAGES[page] : undefined;
+      if (segments.length > 2 || !Object.hasOwn(SETTINGS_PAGES, page)) return null;
+      const screen = SETTINGS_PAGES[page];
       if (!screen) return null;
       if (screen.name !== "AddEnvironment") return { kind: "settings", screen };
       // The form is only filled in; the user still reads the address and taps Add.
