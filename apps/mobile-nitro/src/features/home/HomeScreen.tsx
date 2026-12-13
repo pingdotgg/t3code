@@ -167,6 +167,7 @@ import {
   setActiveThreadSearch,
 } from "./threadSearchHistory.ts";
 import {
+  ENVIRONMENT_MACHINE_SYMBOLS,
   sameProjects,
   ThreadListRow,
   threadRowsEqual,
@@ -660,6 +661,7 @@ function ChatsContent() {
       },
     };
   }, [changeQuery, m, recalledQuery, searchHistory]);
+  const machineByEnvironmentId = listEnvironments.machineByEnvironmentId;
   const { chipGroups, chipsKey } = useMemo(() => {
     const chipGroups = [
       filterGroup(
@@ -669,6 +671,10 @@ function ChatsContent() {
           ...filterEnvironments.map((environment) => ({
             value: environment.environmentId,
             label: environment.environmentLabel,
+            systemImage:
+              ENVIRONMENT_MACHINE_SYMBOLS[
+                machineByEnvironmentId.get(environment.environmentId) ?? "server"
+              ],
           })),
         ],
         environmentFilter,
@@ -685,7 +691,15 @@ function ChatsContent() {
       ),
     ];
     return { chipGroups, chipsKey: JSON.stringify(chipGroups.map((group) => group.items)) };
-  }, [environmentFilter, filterEnvironments, m, projectFilter, projectOptions, saveFilters]);
+  }, [
+    environmentFilter,
+    filterEnvironments,
+    m,
+    machineByEnvironmentId,
+    projectFilter,
+    projectOptions,
+    saveFilters,
+  ]);
   const listChips = useMemo(
     (): ReadonlyArray<FilterGroup | ChipButton> =>
       recalledQuery === null
@@ -1267,7 +1281,6 @@ function ChatsContent() {
 
   const { title: emptyTitle, detail: emptyDetail } = listEmpty;
   const hiddenSettledCount = layout.hiddenSettledCount;
-  const machineByEnvironmentId = listEnvironments.machineByEnvironmentId;
 
   // Chats stays mounted under a thread. Submit rows only when Chats is visible. A layout effect
   // hands rows known at mount to the list in the commit that mounts it; the list applies them in

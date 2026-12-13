@@ -1,6 +1,21 @@
 {
   "eb8939d7f18bd058": "T3 Code failed to start",
   "eb7a98801da6a8d7": "This T3 home is unavailable",
+  "a296e790f9a214aa": ["Switch to ", ["requestedApp"], "?"],
+  "0ce4afa127b42905": [
+    "Switching will close ",
+    ["runningApp"],
+    ". Commands in local terminals will stop, and running agents may be interrupted."
+  ],
+  "ca6445ddae9080f7": ["Switch to ", ["requestedApp"]],
+  "a1f25b9eb19f653d": ["Can't switch to ", ["requestedApp"]],
+  "e596d72661bcd5cc": "Check that the app is still installed and you have permission to open it.",
+  "bc6141a0927f0417": [
+    ["runningApp"],
+    " will close after this message. Open ",
+    ["requestedApp"],
+    " yourself to continue."
+  ],
   "64e0499bb84f2dbc": "Enter the root URL of a running T3 Code development server on this device, your LAN or your tailnet.",
   "be9c862bf6362cf6": "Enter the full path to a build folder containing index.html.",
   "2fcf62b16083c240": "Could not save the frontend preference",

@@ -3256,6 +3256,10 @@
   ],
   "5906e2d9c2a37c35": ["'", ["name"], "' supera el límite de adjuntos de ", ["size"], "."],
   "7a852a806bf97a90": "No se pudo llegar a ese entorno a través de T3 Connect con esta cuenta.",
+  "8d962e28492f3fd6": [["minutes"], " min"],
+  "410d2dafa1c24692": [["hours"], " h"],
+  "87bf9917a9349f91": [["hours"], " h ", ["minutes"], " min"],
+  "05fac5d02583f029": "Actividad reciente",
   "9c207ae914d96cd1": ["Sin actividad desde hace ", ["ago"]],
   "3d9895104ee369d2": ["Última actividad hace ", ["ago"]],
   "814ff2594744d96f": "Activa",
@@ -3512,7 +3516,6 @@
   ],
   "a338ec1b5745c745": [["count"], " s"],
   "416268289fa2ef0f": [["count"], " min"],
-  "87bf9917a9349f91": [["hours"], " h ", ["minutes"], " min"],
   "16fdda75ed209332": "El entorno no tiene sesión.",
   "73697a9ce78c8797": "El entorno de origen no está conectado.",
   "a4737907fab5726a": "La carpeta de hilos sin proyecto aún no ha llegado a este dispositivo. Inténtalo de nuevo.",
@@ -3853,8 +3856,6 @@
   "504971142f6036b6": "La próxima semana",
   "cba52a6b34d8905d": "Indefinidamente",
   "2f6c81d757321d23": "ahora",
-  "8d962e28492f3fd6": [["minutes"], " min"],
-  "410d2dafa1c24692": [["hours"], " h"],
   "82e06f1c9780e8ed": [["days"], " d"],
   "758efd84eae21704": [
     [
@@ -5804,11 +5805,13 @@
   "dcfb78b72269e855": ["Continuó durante ", ["duration"]],
   "01d648b9b0fedad7": "Continuó",
   "5ede12d8455e7071": "Trabajo anterior",
+  "ee4d104c54e60bd3": "Agentes",
   "01a5a4203bb508e0": ["Ejecutando ", ["program"]],
   "d0afd5296ea5b685": ["Falló ", ["program"]],
   "fa8fc2599c4baea4": ["Se rechazó ", ["program"]],
   "9381c8db61c7b0d4": ["Se detuvo ", ["program"]],
   "2916e741be39d31d": ["Se ejecutó ", ["program"]],
+  "eaf3beb8101eccd9": "Ninguna opción seleccionada",
   "49b406b255637447": "Vista previa limitada a archivos de menos de 50 MB.",
   "ad271893f311ae30": "Este archivo comprimido contiene más de 2048 entradas.",
   "81cddad25a0e45f4": "Una ruta del archivo comprimido es demasiado larga para previsualizarla.",
@@ -10379,9 +10382,9 @@
       "v": "v"
     }
   ],
-  "247271111f0b1553": ["Iniciar sesión en ", ["server"]],
   "6a8ce5846e51d3bd": ["Desactivar ", ["server"], " para los agentes en T3 Code"],
   "44217ed844aab32e": ["No volver a pedir iniciar sesión en ", ["server"]],
+  "247271111f0b1553": ["Iniciar sesión en ", ["server"]],
   "f43fa890850a3e27": "Desactivado",
   "34866ffe6c166212": "Desactivar",
   "7833bb766b06f6d4": "No volver a preguntar",
@@ -11413,6 +11416,16 @@
   "3a02a2fef4bc8115": "Actividad",
   "2e3883e61e916493": "imagen",
   "ba2e438fdf4bed98": "Llamadas a herramientas",
+  "63765670d612e2c0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " agente activo"],
+        "other": [["count"], " agentes activos"]
+      }
+    ]
+  ],
   "f4863adc6ba72b82": "Script de configuración",
   "573cc24c455d486e": [
     "La configuración en segundo plano aún se está ejecutando: ",
@@ -13543,7 +13556,6 @@
   "c3d8d2c3bec5635f": "Configurar",
   "5efc72c86adec3f5": "Esta conexión no puede controlar terminales.",
   "441292fac46ad155": "Esta conexión no puede gestionar agentes.",
-  "ee4d104c54e60bd3": "Agentes",
   "179565d65b7426ab": "Añadir más agentes",
   "df94c015517e1027": "Configurar un agente",
   "1f8486f9b5a75976": "No se pudo guardar el acceso al uso",
@@ -14381,18 +14393,7 @@
   "9864e63ca4ff358a": "Cerrar el cuadro de mensaje",
   "29fb3b6df867952f": "Comentario",
   "3b15f9504d621ef8": "No se pudo enviar la revisión",
-  "30f9faf608c0b074": [
-    [
-      "term",
-      "select",
-      {
-        "cr": "Solicitud de cambios",
-        "mr": "Merge request",
-        "other": "Pull request"
-      }
-    ],
-    " aprobada"
-  ],
+  "c92c71007261fb79": "Revisión enviada",
   "ea920c951eb5d3d8": "Resolver conflictos",
   "0b8ebb2d7116b139": "Todo en orden",
   "1b88a6793db5738f": "Watch Dog",
@@ -14404,7 +14405,7 @@
   "5bfd2fec5d870931": "Aprobando...",
   "b581e95321046024": "¿Confirmar la aprobación?",
   "4126e9ffcc03ecca": "Aprobar la ejecución de los flujos de trabajo",
-  "444097f14feb63c5": "Aprobada",
+  "f398801cdffd7c63": "Aprobaste",
   "1549a5d96bbb3b25": "Aprobar",
   "5623f3d1df04a475": "Todas las comprobaciones pasan, no hay hilos de revisión sin resolver y ninguna revisión pide cambios. Pásaselo a un agente para que vigile futuras revisiones.",
   "4e04631b7de26fe7": "Las comprobaciones o los hilos de revisión aún no se han cargado por completo. Pásaselo a un agente para que lo vigile.",
@@ -15077,7 +15078,6 @@
   "2bc15e77eb0c700f": "Desactualizada",
   "9dde74668b73ad29": "Responder",
   "0bfeccb3889fefd7": "Comentar",
-  "c92c71007261fb79": "Revisión enviada",
   "0521b5748d7f17ca": "Solicitar cambios",
   "796008d45d7ae861": "El host rechazó la revisión. Tu borrador sigue aquí para volver a intentarlo.",
   "58b486c702e22919": "Resume tu revisión (opcional)",
@@ -15849,6 +15849,7 @@
   "573791b020560b33": "Todas las comprobaciones se superaron",
   "0e5132973ebc16b0": "Algunas comprobaciones no se superaron",
   "9aac6b5a4c32e535": "Algunas comprobaciones aún no han terminado",
+  "444097f14feb63c5": "Aprobada",
   "1c995f89461b6918": "Aprobó cambios anteriores",
   "359dba03e38fe003": "Solicitó cambios en una versión anterior",
   "bc9204b56ac17f2f": "Revisión de cambios anteriores descartada",
@@ -15924,6 +15925,7 @@
   ],
   "3067f0998a85baff": ["Abrir el perfil de ", ["login"]],
   "e8f34134e0717d84": "Abrir perfil",
+  "7a05b13179a956f4": "Sin acceso de escritura, tu aprobación es visible, pero no cuenta para las revisiones requeridas.",
   "536afa69113b3cdc": "PR que solicitan mi revisión",
   "3c0e3770fb13d6a9": "Puede que los datos de la pila estén desactualizados. No pudimos actualizarlos.",
   "3b020e1cfbe7b7de": "Actualizando la pila… Se muestran los datos guardados.",
@@ -19939,6 +19941,7 @@
   "086390aaf8ac8864": "Mostrar skills en el menú de barra",
   "a8b9148b7c375981": "Cuadro de mensaje con texto enriquecido",
   "707775b217e0ff0b": "Atajo de envío",
+  "291741e84bb0c0fd": "Redimensionar imágenes adjuntas",
   "606a5e428d8689d7": "Comportamiento de los seguimientos",
   "a31a6194d7041928": "Abrir subagentes y chats laterales en",
   "9ef3a733ac26bb62": "Llamadas a herramientas en el chat",
@@ -19990,6 +19993,8 @@
   "38eb041dfa98da64": "Restablecer el cuadro de mensaje con texto enriquecido al valor predeterminado",
   "eeaf7e17a6924e98": "Elige cuándo Enter envía un prompt o inserta una línea nueva",
   "9258c0e31a62c306": "Restablecer el atajo de envío al valor predeterminado",
+  "0385e3e3daecde0e": "Escala las imágenes adjuntas a un máximo de 2000px en el lado más largo. Desactívalo para conservar las dimensiones originales hasta 10 MB; algunos proveedores rechazan imágenes muy grandes en hilos largos. Se guarda en este dispositivo.",
+  "1665f300c7036112": "Restablecer el redimensionamiento de imágenes adjuntas al valor predeterminado",
   "67684646fd3d0740": "Incluye también las skills en el menú de comandos /. Las skills siempre aparecen al escribir $.",
   "5330d83faeb09d76": "Restablecer las skills del menú de barra al valor predeterminado",
   "35e215c75ee4d42c": "Seguimientos",
@@ -20310,6 +20315,16 @@
   "776b57ff6b80a04d": "Buscar ajustes",
   "9576ed9e37ba8a78": "Borrar búsqueda de ajustes",
   "df39fd80b3b9e7e7": "Resultados de búsqueda de ajustes",
+  "88159ef0732ea254": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " servidor MCP requiere atención"],
+        "other": [["count"], " servidores MCP requieren atención"]
+      }
+    ]
+  ],
   "be82bbfef472ab44": "No se encontraron ajustes",
   "6dc60d2bf74253b3": "Mostrar todos los elementos de navegación",
   "4ffc7bec32e0b867": ["Elementos de navegación: ", ["enabled"], " de ", ["total"], " activados"],
@@ -21505,14 +21520,17 @@
   "4a1a459e284d0d3e": "Limita los títulos a unas pocas palabras. Empieza por el tema principal.",
   "66029954dc3532cb": "Servidores MCP",
   "c5f83d20a9dc96d6": "Los servidores MCP se aplican a todo el entorno. Selecciona Todos los proyectos para cambiarlos.",
-  "f0636125267e255b": ["No se pudo cerrar la sesión en ", ["server"]],
-  "7f29049c25857579": ["Sesión cerrada en ", ["server"]],
+  "969c6dfdfacd5f51": "Requiere atención",
+  "7acaee18e3a7470e": [["provider"], " requiere iniciar sesión"],
+  "30a9a76e5bc07697": ["No se pudo iniciar en ", ["provider"]],
   "50c4ca8304c74866": ["No se pudo quitar ", ["server"]],
   "e63d54d19bfab6c5": [["server"], " quitado"],
+  "961326a902d7b9df": ["Quitar ", ["server"], " de T3 Code"],
+  "68175de4e6df4d1d": ["¿Quitar ", ["server"], "?"],
+  "f0636125267e255b": ["No se pudo cerrar la sesión en ", ["server"]],
+  "7f29049c25857579": ["Sesión cerrada en ", ["server"]],
   "3945df5ce3096fc9": ["Cerrar sesión en ", ["server"]],
   "ca1bdac0c5379462": ["Volver a comprobar ", ["server"]],
-  "4f9386d0bebc066a": ["Más opciones de ", ["server"]],
-  "68175de4e6df4d1d": ["¿Quitar ", ["server"], "?"],
   "2354a8fa6832f30f": ["Volver a activar ", ["server"], " para los agentes en T3 Code"],
   "ed16b7112186fcee": "Encontrados en tus agentes",
   "ac0e43322ffe0fa7": "Mostrar servidores de",
@@ -21547,9 +21565,10 @@
   "1513719fec2eab1c": "Con sesión iniciada",
   "09699211838572a5": "Requiere inicio de sesión",
   "4cfc9c05b5b568d7": "Otros servidores",
-  "ce3e67b64d87bb9c": "Cerrando sesión…",
-  "b8754f7527d78d38": "Los agentes dejan de recibirlo de T3 Code, y T3 Code cierra su sesión en él.",
+  "84f36e855a325b37": "Los agentes de T3 Code dejarán de cargar este servidor. Se conserva la configuración original. Puedes volver a activarlo en «Encontrados en tus agentes».",
+  "1982fcdabf3508e7": "T3 Code cierra la sesión a menos que otra configuración la use.",
   "e1c877654d08f0ac": "Los agentes dejan de recibirlo de T3 Code.",
+  "ce3e67b64d87bb9c": "Cerrando sesión…",
   "6e033e6754f40bdd": "Activar",
   "871c4d2ef9412bb1": "Servidores de la configuración propia de tus agentes. Añadir uno lo copia a T3 Code sin cambiar sus archivos.",
   "7d15dc75ec276b91": "Leyendo las configuraciones de tus agentes…",
@@ -21819,7 +21838,6 @@
   "f07b905ec4f8c3cb": "No se detectó la CLI en el PATH.",
   "08edaeb8f59af541": ["No autenticado · ", ["method"]],
   "95ed222ecd6d69b3": "Instalado · Inicio de sesión sin comprobar",
-  "969c6dfdfacd5f51": "Requiere atención",
   "847d799e8022d258": "El proveedor está instalado, pero el servidor no pudo verificarlo por completo.",
   "93195db6f63012c0": "No disponible",
   "0beaafddbbdc15ea": "El proveedor no superó sus comprobaciones de inicio.",
@@ -22010,6 +22028,7 @@
   "4a474a930795b92a": "menú de comandos dólar $ barra /",
   "6f260bda07e34519": "cuadro mensaje compositor texto enriquecido tiptap negrita cursiva markdown con estilo wysiwyg",
   "6aa85bf2d9d5f5e1": "enter intro comando ctrl multilínea prompt nueva línea cuadro mensaje compositor",
+  "299583213d216715": "redimensionar escalar reducir 2000px original resolución completa foto captura subir editor",
   "f4746c09bca05263": "cola redirigir turno en ejecución enviar comportamiento predeterminado cuadro mensaje compositor",
   "638e14382e89a758": "subagente chat lateral hilo vinculado clic panel derecho panel lateral vista principal comando ctrl clic central",
   "dc537c6650e2c7b3": "instalado cli versiones más recientes disponibles codex claude cursor grok fx kiro opencode",
@@ -23794,6 +23813,5 @@
   "8a7fde7c3ead39fc": "Guía de revisión lista",
   "6d7f7e9d1c304fbf": "Falló la guía de revisión",
   "3c0251c48f1b09b1": "Abrir guía",
-  "f105ebba00bd4f07": "No se pudo iniciar una guía de revisión",
-  "05fac5d02583f029": "Actividad reciente"
+  "f105ebba00bd4f07": "No se pudo iniciar una guía de revisión"
 }

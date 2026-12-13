@@ -118,6 +118,7 @@ export function gitHubViewerPermissions(
     resolve: access.canWrite || access.didAuthor,
     // Authors may comment on their own PRs, but GitHub rejects their approvals and change requests.
     verdicts: access.didAuthor ? (["comment"] as const) : CAPABILITIES.review.verdicts,
+    ...(access.approvalAdvisory && !access.didAuthor ? { approvalAdvisory: true } : {}),
     requestReviewers: access.canWrite,
     // Only an administrator, and only where the plain merge is already theirs: a bypass is that
     // same merge with the repository's rules stood down, not a way into a repository this
