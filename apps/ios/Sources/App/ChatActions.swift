@@ -325,7 +325,8 @@ extension ChatController {
                     }
                     var actions = paths.map { path in
                         let directory = (String(path.dropFirst(shared.count)) as NSString).deletingLastPathComponent
-                        return open(path, title: directory.isEmpty ? "./" : directory, subtitle: label)
+                        if directory.isEmpty { return open(path, title: "./" + file, subtitle: position) }
+                        return open(path, title: directory, subtitle: label)
                     }
                     if actions.isEmpty || result?.truncated == true {
                         let detail: String
