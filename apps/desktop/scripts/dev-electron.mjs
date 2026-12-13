@@ -8,7 +8,7 @@ import {
   resolveDevProtocolClient,
   resolveElectronLaunchCommand,
 } from "./electron-launcher.mjs";
-import * as DevAppCleanup from "./dev-app-cleanup.ts";
+import * as DevAppDiscovery from "./dev-app-discovery.ts";
 import { waitForResources } from "./wait-for-resources.mjs";
 
 const devServerUrl = process.env.VITE_DEV_SERVER_URL?.trim();
@@ -114,17 +114,11 @@ function log(message) {
   console.error(`[dev-electron] ${message}`);
 }
 
-// Checkout-scoped cleanup; Windows has no pgrep/pkill, as before.
+// Report checkout-scoped lock holders. Windows has no pgrep.
 function findDevApps() {
   return hostPlatform === "win32"
     ? Promise.resolve([])
-    : DevAppCleanup.runDevAppCleanup(DevAppCleanup.findDevApps(desktopDir));
-}
-
-function terminateDevApps() {
-  return hostPlatform === "win32"
-    ? Promise.resolve()
-    : DevAppCleanup.runDevAppCleanup(DevAppCleanup.terminateDevApps(desktopDir));
+    : DevAppDiscovery.runDevAppDiscovery(DevAppDiscovery.findDevApps(desktopDir));
 }
 
 function startApp() {
@@ -230,13 +224,10 @@ async function stopApp() {
     exited.then(() => false),
     new Promise((resolve) => setTimeout(() => resolve(true), forcedShutdownTimeoutMs)),
   ]);
-  if (timedOut) {
+  if (timedOut && app.exitCode === null && app.signalCode === null) {
     killChildTreeByPid(app.pid, "KILL");
     app.kill("SIGKILL");
   }
-
-  // Also catches copies no child handle points at, such as one orphaned by an earlier supervisor.
-  await terminateDevApps();
 }
 
 function scheduleRestart(delayMs = restartDebounceMs) {
@@ -315,9 +306,6 @@ async function shutdown(exitCode) {
   process.exit(exitCode);
 }
 
-// Watchers start after the first cleanup so a rebuild meanwhile cannot run a second cleanup
-// that kills the app this one just launched.
-await terminateDevApps();
 startApp();
 startWatchers();
 

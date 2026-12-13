@@ -4,7 +4,7 @@ import * as NodeOS from "node:os";
 
 import { assert, it } from "vite-plus/test";
 
-import { devAppPattern } from "./dev-app-cleanup.ts";
+import { devAppPattern } from "./dev-app-discovery.ts";
 
 it
   // oxlint-disable-next-line t3code/no-global-process-runtime -- Native pgrep is unavailable on Windows.
@@ -12,7 +12,7 @@ it
   .each([
     "/tmp/t3-feature.one/apps/desktop",
     "/tmp/t3-feature.one [two](three)+?^${four}|back\\slash*/apps/desktop",
-  ])("dev cleanup matches only the literal root argument: %s", async (desktopDir) => {
+  ])("dev app discovery matches only the literal root argument: %s", async (desktopDir) => {
   const pattern = devAppPattern(desktopDir);
   const flag = `--t3code-dev-root=${desktopDir}`;
   const argvCases = [
@@ -39,7 +39,7 @@ it
         }),
       ]);
     }
-    // Use the native ERE engine, but never execute the launcher's signal-producing command.
+    // Use the native ERE engine and restrict discovery to children of this test.
     const result = NodeChildProcess.spawnSync(
       "pgrep",
       ["-P", String(process.pid), "-f", "--", pattern],

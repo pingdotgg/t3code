@@ -292,3 +292,67 @@ it.effect.each([
       }).pipe(Effect.provide(gatedLayer));
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
+
+it.effect.each([{ bound: false }, { bound: true }])(
+  "rejects enabled Codespace gates and never runs a stored one on the host (bound: $bound)",
+  ({ bound }) =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-11-01T08:00:00.000Z"));
+      const hostRuns = yield* Ref.make(0);
+      const gatedLayer = ScheduledTaskService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            dependencies,
+            Layer.mock(ThreadManagementService.ThreadManagementService)({
+              getThreadShell: () =>
+                Effect.succeed({
+                  projectId: input.projectId,
+                  codespaceName: "space",
+                  worktreePath: null,
+                  deletedAt: null,
+                  archivedAt: null,
+                } as never),
+              getThreadRecords: () => Effect.succeed({ runs: [], messages: [] } as never),
+            }),
+            Layer.mock(ProcessRunner.ProcessRunner)({
+              run: () =>
+                Ref.update(hostRuns, (count) => count + 1).pipe(
+                  Effect.as({ code: 1, timedOut: false } as never),
+                ),
+            }),
+          ),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        const destination = {
+          ...input,
+          ...(bound ? { threadId: "thread-gated" } : { codespaceName: "space" }),
+          schedule: { type: "interval", everyMs: 60_000 },
+        };
+        const gateScript = "test -f ready";
+        const rejection = yield* service
+          .upsert(yield* decodeInput({ ...destination, gateScript }))
+          .pipe(Effect.flip);
+        expect(rejection.message).toContain("Gate scripts require a host workspace");
+
+        const { task } = yield* service.upsert(yield* decodeInput(destination));
+        // Simulate a persisted task from before save validation.
+        yield* sql`UPDATE scheduled_tasks SET gate_script = ${gateScript} WHERE task_id = ${task.id}`;
+        const recorded = yield* Effect.forkChild(
+          service.subscribeList().pipe(
+            Stream.filter(({ tasks }) => tasks[0]?.lastRunStatus === "failed"),
+            Stream.runHead,
+          ),
+        );
+        yield* Effect.yieldNow;
+        yield* TestClock.adjust("66 seconds");
+        yield* Fiber.join(recorded);
+        expect((yield* service.list()).tasks[0]?.lastRunError).toContain(
+          "Gate scripts require a host workspace",
+        );
+        expect(yield* Ref.get(hostRuns)).toBe(0);
+      }).pipe(Effect.provide(gatedLayer));
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);

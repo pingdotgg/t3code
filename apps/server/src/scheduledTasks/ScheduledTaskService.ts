@@ -106,6 +106,8 @@ const isThreadLaunchError = Schema.is(ThreadLaunchService.ThreadLaunchError);
 const isOrchestratorThreadMovedError = Schema.is(OrchestratorThreadMovedError);
 const PROMPT_TOO_LONG = "The filled-in prompt is too long.";
 const GATE_TIMEOUT = "60 seconds";
+const CODESPACE_GATE_ERROR =
+  "Gate scripts require a host workspace. Remove the gate or choose a host destination.";
 const WEBHOOK_DELIVERY_RETENTION = 50;
 const WEBHOOK_DEDUPE_DELIVERY_RETENTION = 20;
 const WEBHOOK_FILTERED_DELIVERY_RETENTION = 20;
@@ -1133,7 +1135,6 @@ export const layer = Layer.effect(
       task: ScheduledTask,
       script: string,
     ) {
-      if (Option.isNone(processRunner)) return "Gate scripts cannot run on this server.";
       // A bound run works in its thread's folder, whatever strategy the task saved.
       const thread =
         task.threadId === null
@@ -1144,6 +1145,10 @@ export const layer = Layer.effect(
       if (task.threadId !== null && thread === null) {
         return "Could not find the thread for the gate script.";
       }
+      if ((thread === null ? task.codespaceName : thread.codespaceName) != null) {
+        return CODESPACE_GATE_ERROR;
+      }
+      if (Option.isNone(processRunner)) return "Gate scripts cannot run on this server.";
       const [project] = yield* sql<{ readonly workspace_root: string }>`
         SELECT workspace_root FROM projection_projects
         WHERE project_id = ${thread?.projectId ?? task.projectId} AND deleted_at IS NULL
@@ -1779,6 +1784,7 @@ export const layer = Layer.effect(
         if (thread.projectId !== projectId) {
           return yield* taskError("That thread belongs to a different project.", { taskId });
         }
+        return thread;
       },
     );
 
@@ -1822,8 +1828,33 @@ export const layer = Layer.effect(
         keptThreadId === existingTask.threadId;
       const threadId = threadMode === "new_thread" || movedOffThread ? null : keptThreadId;
       // An unchanged destination is not rechecked, so a task on an archived thread stays editable.
-      if (threadId !== null && threadId !== existingTask?.threadId) {
-        yield* requireDestinationThread(threadId, input.projectId, id);
+      const destinationThread =
+        threadId !== null && threadId !== existingTask?.threadId
+          ? yield* requireDestinationThread(threadId, input.projectId, id)
+          : null;
+      const codespaceName =
+        threadId !== null
+          ? null
+          : input.codespaceName === undefined
+            ? (existingTask?.codespaceName ?? null)
+            : input.codespaceName;
+      const gateScript =
+        input.gateScript === undefined ? existingTask?.gateScript : input.gateScript;
+      if (input.enabled && input.schedule.type !== "webhook" && gateScript != null) {
+        const gateThread =
+          threadId === null
+            ? null
+            : (destinationThread ??
+              (yield* threadManagement
+                .getThreadShell(threadId)
+                .pipe(
+                  Effect.mapError((cause) =>
+                    taskError("Could not read the destination thread.", { taskId: id, cause }),
+                  ),
+                )));
+        if ((gateThread?.codespaceName ?? codespaceName) != null) {
+          return yield* taskError(CODESPACE_GATE_ERROR, { taskId: id });
+        }
       }
       // Refused on save rather than at run time; a disabled task can still be saved, so one
       // stored above the ceiling can be turned off before its mode is lowered. A task bound to a
@@ -1911,8 +1942,6 @@ export const layer = Layer.effect(
         isSameSchedule(existingTask.schedule, schedule);
       if (!scheduleUnchanged)
         yield* requireFutureOnce({ enabled: input.enabled, schedule }, now, id);
-      const gateScript =
-        input.gateScript === undefined ? existingTask?.gateScript : input.gateScript;
       const task: ScheduledTask = {
         id,
         title: input.title,
@@ -1922,11 +1951,7 @@ export const layer = Layer.effect(
         projectId: input.projectId,
         threadId,
         threadMode,
-        codespaceName: threadId
-          ? null
-          : input.codespaceName === undefined
-            ? (existingTask?.codespaceName ?? null)
-            : input.codespaceName,
+        codespaceName,
         workspaceStrategy,
         modelSelection: input.modelSelection,
         runtimeMode: input.runtimeMode,
