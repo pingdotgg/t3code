@@ -159,7 +159,7 @@ export class CodexShadowHomeSqliteConflictError extends Schema.TaggedError<Codex
   { ...CodexShadowHomeContext, entryName: Schema.String },
 ) {
   override get message(): string {
-    return `Codex cannot safely open '${this.entryName}' in '${this.effectiveHomePath}'. An SQLite link or separate transaction file could split the database from its WAL. Stop Codex and back up this home and '${this.sharedHomePath}'. Recover any separate WAL or journal before removing old SQLite links or choosing a fresh shadow home. T3 left the SQLite files unchanged.`;
+    return `Codex cannot safely open '${this.entryName}' in the shadow home '${this.effectiveHomePath}'. Stop T3 Code and Codex. Back up both homes, including '${this.sharedHomePath}'. Keep each database with its WAL, SHM and journal for recovery. To start fresh, rename only the shadow folder and restart T3 Code. T3 left the SQLite files unchanged.`;
   }
 }
 

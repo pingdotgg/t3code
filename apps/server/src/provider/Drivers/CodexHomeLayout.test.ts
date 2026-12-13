@@ -1,4 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as NodeSqlite from "node:sqlite";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -143,21 +144,32 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
           yield* materializeCodexShadowHome(layout);
           expect(yield* fs.exists(path.join(shadowHomePath, "state_5.sqlite"))).toBe(false);
 
-          const entries = [
-            "turn_metadata_1.sqlite",
-            "turn_metadata_1.sqlite-wal",
-            "turn_metadata_1.sqlite-shm",
-            ".sqlite-maintenance.lock",
+          const name = "turn_metadata_1.sqlite";
+          using shared = new NodeSqlite.DatabaseSync(path.join(homePath, name));
+          using shadow = new NodeSqlite.DatabaseSync(path.join(shadowHomePath, name));
+          const accounts = [
+            { home: homePath, db: shared, id: "a" },
+            { home: shadowHomePath, db: shadow, id: "b" },
           ];
-          for (const name of entries) {
-            yield* writeTextFile(path.join(homePath, name), "a");
-            yield* writeTextFile(path.join(shadowHomePath, name), "b");
+          for (const { home, db, id } of accounts) {
+            yield* writeTextFile(path.join(home, "auth.json"), JSON.stringify({ id }));
+            yield* writeTextFile(path.join(home, ".sqlite-maintenance.lock"), id);
+            db.exec("PRAGMA journal_mode=WAL; CREATE TABLE turns (owner TEXT)");
+            db.prepare("INSERT INTO turns VALUES (?)").run(id);
           }
           yield* materializeCodexShadowHome(layout);
           yield* materializeCodexShadowHome(layout);
-          for (const name of entries) {
-            expect(yield* fs.readFileString(path.join(homePath, name))).toBe("a");
-            expect(yield* fs.readFileString(path.join(shadowHomePath, name))).toBe("b");
+          for (const { home, id } of accounts) {
+            expect(yield* fs.readFileString(path.join(home, "auth.json"))).toBe(
+              JSON.stringify({ id }),
+            );
+            expect(yield* fs.readFileString(path.join(home, ".sqlite-maintenance.lock"))).toBe(id);
+            const file = path.join(home, name);
+            for (const suffix of ["", "-wal", "-shm"]) {
+              expect((yield* fs.lstat(file + suffix)).type).toBe("File");
+            }
+            using reader = new NodeSqlite.DatabaseSync(file, { readOnly: true });
+            expect(reader.prepare("SELECT owner FROM turns").all()).toEqual([{ owner: id }]);
           }
         }),
     );
@@ -175,7 +187,8 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
           );
           const shared = path.join(homePath, "state_5.sqlite");
           const link = path.join(shadowHomePath, "state_5.sqlite");
-          yield* writeTextFile(shared, "base");
+          using db = new NodeSqlite.DatabaseSync(shared);
+          db.exec("PRAGMA journal_mode=WAL; CREATE TABLE turns (owner TEXT)");
           yield* fs.symlink(shared, link);
 
           const setup = materializeCodexShadowHome(layout);
@@ -186,14 +199,16 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
           );
           expect(windows).toBeInstanceOf(CodexShadowHomeSqliteConflictError);
 
-          yield* writeTextFile(link + "-wal", "uncheckpointed");
-          const mixed = yield* setup.pipe(
-            Effect.provideService(HostProcess.Platform, "linux"),
-            Effect.flip,
-          );
+          const wal = yield* fs.readFile(shared + "-wal");
+          yield* fs.writeFile(link + "-wal", wal);
+          yield* fs.copyFile(shared + "-shm", link + "-shm");
+          const mixed = yield* setup.pipe(Effect.flip);
           expect(mixed).toBeInstanceOf(CodexShadowHomeSqliteConflictError);
+          expect(mixed.message).toContain(shadowHomePath);
+          expect(mixed.message).toContain(homePath);
           expect(yield* fs.readLink(link)).toBe(shared);
-          expect(yield* fs.readFileString(link + "-wal")).toBe("uncheckpointed");
+          expect(yield* fs.readFile(link + "-wal")).toEqual(wal);
+          expect((yield* fs.lstat(link + "-shm")).type).toBe("File");
         }),
     );
 

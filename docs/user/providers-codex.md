@@ -36,7 +36,15 @@ CODEX_HOME=~/.codex_personal codex login
 
 To switch accounts mid-thread, pick another compatible Codex instance sharing the same **CODEX_HOME path** from the model picker.
 
-If T3 Code reports an unsafe SQLite layout, stop all Codex processes and back up both homes, including links and any `-wal`, `-shm`, and `-journal` files. A separate WAL can contain committed work missing from the database. Keep the originals together for recovery. To start again without changing either copy, choose a new, empty shadow home and sign in there. On Windows, even an old link to a database with no current WAL can cause the next write to use a separate WAL.
+### Recover an unsafe shadow home
+
+On Windows, an old database link can cause Codex to write a separate transaction log (`-wal`) in the shadow home. This log can contain work missing from the shared database.
+
+1. Stop T3 Code and all Codex processes on the host. Back up both homes, including links and any `-wal`, `-shm`, and `-journal` files. Keep each set together for recovery.
+2. To resume with a fresh database, rename only the **shadow home** shown in the error to an unused name in the same directory. Leave the shared home in place.
+3. Restart T3 Code. It creates a new shadow home. Sign in again if prompted.
+
+The new home uses the shared sessions. It does not import work from the old transaction logs. Keep the backups and the renamed folder until you have recovered any missing work.
 
 ## Connect a ChatGPT account
 
