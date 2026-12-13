@@ -450,74 +450,103 @@ async function removeReleaseWorktree(tmpDir: string, repoCwd: string): Promise<v
   await runCommand("git", ["worktree", "prune"], repoCwd, 15_000);
 }
 
-// Moves a local branch to `sha` when that is a fast-forward. If the branch is checked out
-// in a clean worktree (such as the repo's root checkout on `main`), fast-forwards it in place
-// so the root checkout stays aligned with origin instead of drifting behind every deploy.
-async function fastForwardLocalBranch(cwd: string, branch: string, sha: string): Promise<void> {
+async function isAncestor(cwd: string, ancestor: string, descendant: string): Promise<boolean> {
+  return (await runCommand("git", ["merge-base", "--is-ancestor", ancestor, descendant], cwd)).ok;
+}
+
+function realPathOrSelf(path: string): string {
+  try {
+    return NodeFS.realpathSync(path);
+  } catch {
+    return NodePath.resolve(path);
+  }
+}
+
+/**
+ * Moves the branch checked out in `dir` from `fromSha` to `toSha` without risking anyone's work.
+ * Only a fast-forward of a checkout still on `branch` at `fromSha` with no staged or tracked edits
+ * is attempted, and git itself aborts rather than overwrite an untracked or ignored file, or a
+ * concurrent edit or commit that lands after these checks.
+ */
+export async function fastForwardCheckout(input: {
+  readonly dir: string;
+  readonly branch: string;
+  readonly fromSha: string;
+  readonly toSha: string;
+}): Promise<boolean> {
+  const { dir, branch, fromSha, toSha } = input;
+  const [symbolic, head, status] = await Promise.all([
+    runCommand("git", ["symbolic-ref", "-q", "HEAD"], dir, 10_000),
+    runCommand("git", ["rev-parse", "HEAD"], dir, 10_000),
+    runCommand("git", ["status", "--porcelain", "--untracked-files=no"], dir, 15_000),
+  ]);
+  if (!symbolic.ok || symbolic.stdout !== `refs/heads/${branch}`) return false;
+  if (!head.ok || head.stdout !== fromSha || !status.ok || status.stdout !== "") return false;
+  const moved = await runCommand(
+    "git",
+    ["merge", "--ff-only", "--no-overwrite-ignore", "--no-autostash", "--quiet", toSha],
+    dir,
+    30_000,
+  );
+  return moved.ok;
+}
+
+// Moves a local branch to `sha` when that is a fast-forward, so the root checkout on the base
+// branch stays aligned with origin. A checkout in `busyDir` is left alone.
+async function fastForwardLocalBranch(input: {
+  readonly cwd: string;
+  readonly branch: string;
+  readonly sha: string;
+  readonly busyDir: string | null;
+}): Promise<void> {
+  const { cwd, branch, sha, busyDir } = input;
   const ref = `refs/heads/${branch}`;
   const current = await runCommand("git", ["rev-parse", "--verify", ref], cwd, 10_000);
   if (!current.ok || current.stdout === sha) return;
-  const isAncestor = await runCommand(
-    "git",
-    ["merge-base", "--is-ancestor", current.stdout, sha],
-    cwd,
-    10_000,
-  );
-  if (!isAncestor.ok) return;
+  if (!(await isAncestor(cwd, current.stdout, sha))) return;
   const worktrees = await runCommand("git", ["worktree", "list", "--porcelain"], cwd, 10_000);
+  if (!worktrees.ok) return;
   let checkedOutPath: string | null = null;
-  if (worktrees.ok) {
-    let currentWorktreePath: string | null = null;
-    for (const line of worktrees.stdout.split("\n")) {
-      if (line.startsWith("worktree ")) {
-        currentWorktreePath = line.slice("worktree ".length).trim();
-      } else if (line === `branch ${ref}` && currentWorktreePath) {
-        checkedOutPath = currentWorktreePath;
-        break;
-      } else if (line.trim() === "") {
-        currentWorktreePath = null;
-      }
+  let currentWorktreePath: string | null = null;
+  for (const line of worktrees.stdout.split("\n")) {
+    if (line.startsWith("worktree ")) {
+      currentWorktreePath = line.slice("worktree ".length).trim();
+    } else if (line === `branch ${ref}` && currentWorktreePath) {
+      checkedOutPath = currentWorktreePath;
+      break;
     }
   }
   if (!checkedOutPath) {
+    // Compare-and-swap: never moves a branch someone else just moved.
     await runCommand("git", ["update-ref", ref, sha, current.stdout], cwd, 10_000);
     return;
   }
-  const dirty = await runCommand(
-    "git",
-    ["status", "--porcelain", "--untracked-files=no"],
-    checkedOutPath,
-    10_000,
-  );
-  if (!dirty.ok || dirty.stdout !== "") return;
-  await runCommand("git", ["merge", "--ff-only", sha], checkedOutPath, 15_000);
+  if (busyDir !== null && realPathOrSelf(checkedOutPath) === realPathOrSelf(busyDir)) return;
+  await fastForwardCheckout({ dir: checkedOutPath, branch, fromSha: current.stdout, toSha: sha });
 }
 
-// After a merge, starts the thread's own branch again from the merged base so its next deploy
-// carries only new work. Skipped when the thread has moved on or has uncommitted edits.
+// After a merge, moves the thread's own branch onto the merged base so its next deploy carries
+// only new work. Never while its agent runs: it may rewrite files from what it read earlier.
 async function refreshThreadBranch(input: {
   readonly cwd: string;
   readonly baseBranch: string;
   readonly headSha: string;
   readonly mergedSha: string;
   readonly shippedRef: string;
+  readonly threadIdle: boolean;
 }): Promise<boolean> {
-  const { cwd, baseBranch, headSha, mergedSha, shippedRef } = input;
-  const branch = await runCommand("git", ["rev-parse", "--abbrev-ref", "HEAD"], cwd, 10_000);
-  if (!branch.ok || branch.stdout === "HEAD" || branch.stdout === baseBranch) return false;
-  const head = await runCommand("git", ["rev-parse", "HEAD"], cwd, 10_000);
-  if (!head.ok || head.stdout !== headSha) return false;
-  const dirty = await runCommand(
-    "git",
-    ["status", "--porcelain", "--untracked-files=no"],
-    cwd,
-    15_000,
-  );
-  if (!dirty.ok || dirty.stdout !== "") return false;
-  const reset = await runCommand("git", ["reset", "--hard", mergedSha], cwd, 30_000);
-  if (!reset.ok) return false;
-  await runCommand("git", ["update-ref", "-d", shippedRef], cwd, 10_000);
-  return true;
+  const { cwd, baseBranch, headSha, mergedSha, shippedRef, threadIdle } = input;
+  if (!threadIdle) return false;
+  const branch = await runCommand("git", ["symbolic-ref", "-q", "--short", "HEAD"], cwd, 10_000);
+  if (!branch.ok || !branch.stdout || branch.stdout === baseBranch) return false;
+  const moved = await fastForwardCheckout({
+    dir: cwd,
+    branch: branch.stdout,
+    fromSha: headSha,
+    toSha: mergedSha,
+  });
+  if (moved) await runCommand("git", ["update-ref", "-d", shippedRef], cwd, 10_000);
+  return moved;
 }
 
 type StoredDeployRecord = {
@@ -1492,6 +1521,16 @@ export const ReleaseServiceLive = Layer.effect(
         .pipe(Effect.ignore);
     });
 
+    // A thread whose agent or subagents are running must not have its checkout moved under it.
+    const isThreadIdle = (threadId: ThreadId) =>
+      threads.getThreadShell(threadId).pipe(
+        Effect.map(
+          (shell) =>
+            shell !== null && !shell.activeRunId && (shell.runningSubagentCount ?? 0) === 0,
+        ),
+        Effect.orElseSucceed(() => false),
+      );
+
     // Lands headSha on the repo's default branch: a direct push when the thread is already on
     // that branch, otherwise a squash-merged PR. The caller finishes the job.
     const mergeToBase = Effect.fn("ReleaseService.mergeToBase")(function* (input: {
@@ -1539,8 +1578,9 @@ export const ReleaseServiceLive = Layer.effect(
             runCommand("git", ["rev-parse", baseRef], cwd, 10_000),
           );
           const mergedSha = baseTip.ok && baseTip.stdout ? baseTip.stdout : headSha;
+          const threadIdle = yield* isThreadIdle(threadId);
           const refreshed = yield* Effect.promise(() =>
-            refreshThreadBranch({ cwd, baseBranch, headSha, mergedSha, shippedRef }),
+            refreshThreadBranch({ cwd, baseBranch, headSha, mergedSha, shippedRef, threadIdle }),
           );
           return {
             baseBranch,
@@ -1577,7 +1617,15 @@ export const ReleaseServiceLive = Layer.effect(
           yield* Effect.promise(() =>
             runCommand("git", ["update-ref", shippedRef, headSha], cwd, 15_000),
           );
-          yield* Effect.promise(() => fastForwardLocalBranch(cwd, baseBranch, headSha));
+          const threadIdle = yield* isThreadIdle(threadId);
+          yield* Effect.promise(() =>
+            fastForwardLocalBranch({
+              cwd,
+              branch: baseBranch,
+              sha: headSha,
+              busyDir: threadIdle ? null : cwd,
+            }),
+          );
           return {
             baseBranch,
             prUrl: null,
@@ -1636,9 +1684,17 @@ export const ReleaseServiceLive = Layer.effect(
             yield* Effect.promise(() =>
               runCommand("git", ["update-ref", shippedRef, headSha], cwd, 15_000),
             );
-            yield* Effect.promise(() => fastForwardLocalBranch(cwd, baseBranch, mergedSha));
+            const threadIdle = yield* isThreadIdle(threadId);
+            yield* Effect.promise(() =>
+              fastForwardLocalBranch({
+                cwd,
+                branch: baseBranch,
+                sha: mergedSha,
+                busyDir: threadIdle ? null : cwd,
+              }),
+            );
             const refreshed = yield* Effect.promise(() =>
-              refreshThreadBranch({ cwd, baseBranch, headSha, mergedSha, shippedRef }),
+              refreshThreadBranch({ cwd, baseBranch, headSha, mergedSha, shippedRef, threadIdle }),
             );
             return {
               baseBranch,
@@ -1780,17 +1836,23 @@ export const ReleaseServiceLive = Layer.effect(
         });
 
       const run = Effect.gen(function* () {
-        if (waited && headSha) {
+        // The deploy ships exactly the revision it was started for: a checkout that moved on
+        // since then needs a fresh look first.
+        if (headSha) {
           const current = yield* Effect.promise(() =>
             runCommand("git", ["rev-parse", "HEAD"], cwd, 10_000),
           );
           if (!current.ok || current.stdout !== headSha) {
             return yield* Effect.fail(
-              "Not deployed. The checkout changed while queued. Review its latest changes and deploy again.",
+              waited
+                ? "Not deployed. The checkout changed while queued. Review its latest changes and deploy again."
+                : "Not deployed. The checkout changed before the deploy started. Deploy again.",
             );
           }
         }
         let baseBranch: string | null = null;
+        // The base commit this build starts from; publishing requires the base to still be here.
+        let baseSha: string | null = null;
         let alreadyMerged = false;
         let mergedSha: string | null = headSha;
         let runCwd = cwd;
@@ -1812,7 +1874,16 @@ export const ReleaseServiceLive = Layer.effect(
             }
 
             baseBranch = yield* Effect.promise(() => resolveBaseBranch(cwd));
-            const baseRef = `origin/${baseBranch}`;
+            const baseTip = yield* Effect.promise(() =>
+              runCommand("git", ["rev-parse", "--verify", `origin/${baseBranch}^{commit}`], cwd),
+            );
+            if (!baseTip.ok || !baseTip.stdout) {
+              return yield* Effect.fail(
+                `Not deployed. ${conciseError(baseTip, `Could not find origin/${baseBranch}.`)}`,
+              );
+            }
+            baseSha = baseTip.stdout;
+            const baseRef = baseSha;
             const ancestorCheck = yield* Effect.promise(() =>
               runCommand("git", ["merge-base", "--is-ancestor", headSha, baseRef], cwd),
             );
@@ -2044,15 +2115,33 @@ export const ReleaseServiceLive = Layer.effect(
             : "Deployed";
 
         let merged: MergeOutcome | null = null;
-        if (headSha && baseBranch !== null && mergedSha !== null) {
+        if (headSha && baseBranch !== null && baseSha !== null && mergedSha !== null) {
+          const threadIdle = yield* isThreadIdle(threadId);
           const base = baseBranch;
-          const landedSha = mergedSha;
+          const builtFromBase = baseSha;
+          let publishSha = mergedSha;
           let landedElsewhere = false;
           if (alreadyMerged) {
             outcome = { ...outcome, push: "not_needed" };
           } else {
+            // Publish only the commit this build ran on. A build may add commits on top (such as
+            // an upstream sync), but anything else leaves what it built unknown.
+            const mergeSha = mergedSha;
+            const builtHead = yield* Effect.promise(() =>
+              runCommand("git", ["rev-parse", "HEAD"], tmpDir, 10_000),
+            );
+            const builtOnMerge =
+              builtHead.ok &&
+              (yield* Effect.promise(() => isAncestor(tmpDir, mergeSha, builtHead.stdout)));
+            if (!builtOnMerge) {
+              outcome = { ...outcome, push: "failed" };
+              return yield* Effect.fail(
+                `${builtLabel}, but not pushed to ${base}: the build moved its checkout off the merged commit, so what it built is unclear. Deploy again.`,
+              );
+            }
+            publishSha = builtHead.stdout;
             // Re-check the current base right before pushing: another deploy, merge or person
-            // may have landed this work while it built.
+            // may have landed this work, or other work, while it built.
             yield* updateJob(jobId, { step: TrimmedNonEmptyString.make(`Checking ${base}…`) });
             const refetched = yield* Effect.promise(() =>
               runCommand("git", ["fetch", "origin"], cwd),
@@ -2063,17 +2152,31 @@ export const ReleaseServiceLive = Layer.effect(
                 `${builtLabel}, but not pushed to ${base}: could not refresh origin. Check the remote and retry.`,
               );
             }
-            const landed = yield* Effect.promise(() =>
-              runCommand("git", ["merge-base", "--is-ancestor", headSha, `origin/${base}`], cwd),
+            const builtSha = publishSha;
+            const currentBase = yield* Effect.promise(() =>
+              runCommand("git", ["rev-parse", "--verify", `origin/${base}^{commit}`], cwd, 10_000),
             );
-            if (landed.ok) {
+            const landed = yield* Effect.promise(() => isAncestor(cwd, headSha, `origin/${base}`));
+            const baseCovered =
+              currentBase.ok &&
+              (currentBase.stdout === builtFromBase ||
+                (yield* Effect.promise(() => isAncestor(cwd, currentBase.stdout, builtSha))));
+            if (landed) {
               landedElsewhere = true;
               alreadyMerged = true;
               outcome = { ...outcome, push: "not_needed" };
+            } else if (!baseCovered) {
+              // Pushing a merge onto newer work would publish a combination nobody built.
+              outcome = { ...outcome, push: "failed" };
+              return yield* Effect.fail(
+                `${builtLabel}, but not pushed to ${base}: newer commits landed there during the build, and this build did not include them. Deploy again to build them together.`,
+              );
             } else {
               yield* updateJob(jobId, { step: TrimmedNonEmptyString.make(`Pushing to ${base}…`) });
+              // A plain push of the exact built commit: the remote refuses it unless its tip is
+              // still inside this build, even if the base moves after the check above.
               const pushed = yield* Effect.promise(() =>
-                runCommand("git", ["push", "origin", `HEAD:refs/heads/${base}`], tmpDir),
+                runCommand("git", ["push", "origin", `${builtSha}:refs/heads/${base}`], tmpDir),
               );
               if (!pushed.ok) {
                 outcome = { ...outcome, push: "failed" };
@@ -2095,17 +2198,24 @@ export const ReleaseServiceLive = Layer.effect(
               yield* Effect.promise(() =>
                 runCommand("git", ["update-ref", shippedRef, headSha], cwd, 15_000),
               );
-              yield* Effect.promise(() => fastForwardLocalBranch(cwd, base, landedSha));
+              yield* Effect.promise(() =>
+                fastForwardLocalBranch({
+                  cwd,
+                  branch: base,
+                  sha: builtSha,
+                  busyDir: threadIdle ? null : cwd,
+                }),
+              );
             }
           }
 
-          // Push any local beta server-release tags stamped on HEAD during the build (e.g.
-          // v0.2.0-beta.N from update-cue.sh) now that HEAD is safely on origin/<baseBranch>,
+          // Push any local beta server-release tags stamped on the built commit (e.g.
+          // v0.2.0-beta.N from update-cue.sh) now that it is safely on origin/<baseBranch>,
           // triggering remote Linux server archive builds on GitHub Actions.
           const headBetaTags = landedElsewhere
             ? null
             : yield* Effect.promise(() =>
-                runCommand("git", ["tag", "--points-at", "HEAD", "v*-beta.*"], tmpDir, 15_000),
+                runCommand("git", ["tag", "--points-at", publishSha, "v*-beta.*"], tmpDir, 15_000),
               );
           if (headBetaTags?.ok && headBetaTags.stdout) {
             for (const tag of headBetaTags.stdout
@@ -2149,15 +2259,16 @@ export const ReleaseServiceLive = Layer.effect(
                   cwd,
                   baseBranch: base,
                   headSha,
-                  mergedSha: landedSha,
+                  mergedSha: publishSha,
                   shippedRef,
+                  threadIdle,
                 }),
               );
           merged = {
             baseBranch: base,
             prUrl: null,
             alreadyMerged,
-            mergedSha: landedSha,
+            mergedSha: publishSha,
             refreshed,
           };
         }

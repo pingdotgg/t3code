@@ -22,6 +22,7 @@ import {
   buildSelfRestartScript,
   checkDeployedTreeCovers,
   detectInstalledMacApp,
+  fastForwardCheckout,
   isSelfCueApp,
   parseRunningMacAppProcesses,
   resolveDeployCommand,
@@ -2071,5 +2072,92 @@ it.live("a queued deploy already shipped by the deploy ahead of it skips its bui
     expect(done?.step).toBe("Already deployed");
     expect(NodeFS.existsSync(marker)).toBe(false);
     expect((yield* awaitJob(releases, running.id))?.status).toBe("succeeded");
+  }).pipe(Effect.ensuring(Effect.sync(fixture.cleanup)), Effect.provide(layer));
+});
+
+describe("fastForwardCheckout", () => {
+  it("moves a checkout only when no staged, tracked, untracked or ignored work could be lost", async () => {
+    const fixture = createReleaseFixture("cue-release-ff");
+    try {
+      const { git, commit } = fixture;
+      const thread = fixture.addThreadWorktree("thread-ff", "main");
+      NodeFS.writeFileSync(NodePath.join(thread, ".gitignore"), "dist/\n");
+      const headSha = commit(thread, ".gitignore", "dist/\n");
+      commit(fixture.root, "notes.txt", "from main\n");
+      git(fixture.root, "merge", "--no-edit", headSha);
+      NodeFS.mkdirSync(NodePath.join(fixture.root, "dist"));
+      NodeFS.writeFileSync(NodePath.join(fixture.root, "dist", "out.txt"), "tracked on main\n");
+      git(fixture.root, "add", "-f", "dist/out.txt");
+      git(fixture.root, "commit", "-m", "track dist/out.txt");
+      const mergedSha = git(fixture.root, "rev-parse", "HEAD");
+      const move = () =>
+        fastForwardCheckout({
+          dir: thread,
+          branch: "thread-ff",
+          fromSha: headSha,
+          toSha: mergedSha,
+        });
+      const read = (file: string) => NodeFS.readFileSync(NodePath.join(thread, file), "utf8");
+
+      NodeFS.mkdirSync(NodePath.join(thread, "dist"));
+      NodeFS.writeFileSync(NodePath.join(thread, "dist", "out.txt"), "local build\n");
+      expect(await move()).toBe(false);
+      expect(read("dist/out.txt")).toBe("local build\n");
+      NodeFS.rmSync(NodePath.join(thread, "dist"), { recursive: true });
+
+      NodeFS.writeFileSync(NodePath.join(thread, "notes.txt"), "agent notes\n");
+      expect(await move()).toBe(false);
+      expect(read("notes.txt")).toBe("agent notes\n");
+      NodeFS.rmSync(NodePath.join(thread, "notes.txt"));
+
+      NodeFS.writeFileSync(NodePath.join(thread, "README.md"), "staged edit\n");
+      git(thread, "add", "README.md");
+      expect(await move()).toBe(false);
+      expect(git(thread, "diff", "--cached", "--name-only")).toBe("README.md");
+      git(thread, "reset", "-q", "README.md");
+      git(thread, "checkout", "--", "README.md");
+
+      const concurrent = commit(thread, "agent.txt", "agent commit\n");
+      expect(await move()).toBe(false);
+      expect(git(thread, "rev-parse", "HEAD")).toBe(concurrent);
+      git(thread, "reset", "-q", "--keep", headSha);
+
+      NodeFS.writeFileSync(NodePath.join(thread, "scratch.txt"), "untouched\n");
+      expect(await move()).toBe(true);
+      expect(git(thread, "rev-parse", "HEAD")).toBe(mergedSha);
+      expect(read("scratch.txt")).toBe("untouched\n");
+      expect(read("notes.txt")).toBe("from main\n");
+    } finally {
+      fixture.cleanup();
+    }
+  });
+});
+
+it.effect("never pushes a build that missed commits landing on main during it", () => {
+  const fixture = createReleaseFixture("cue-release-base-moved");
+  const worktree = fixture.addThreadWorktree("thread-moved", "main");
+  const headSha = fixture.commit(worktree, "feature.txt", "feature\n");
+  const otherSha = fixture.commit(fixture.root, "other.txt", "other\n");
+  const threadId = ThreadId.make("thread-base-moved");
+  const layer = releaseFixtureLayer({
+    fixture,
+    projectId: ProjectId.make("project-base-moved"),
+    threads: { [threadId]: { branch: "thread-moved", worktreePath: worktree } },
+  });
+
+  return Effect.gen(function* () {
+    const releases = yield* ReleaseService;
+    const started = yield* releases.start({
+      kind: "deploy",
+      threadId,
+      command: `git -C ${fixture.root} push -q origin main`,
+    });
+    const done = yield* awaitJob(releases, started.id);
+    expect(done?.status).toBe("failed");
+    expect(done?.step).toBe("Not pushed");
+    expect(done?.error).toContain("this build did not include them");
+    expect(done?.outcome).toEqual({ build: "succeeded", push: "failed", app: "not_applicable" });
+    expect(fixture.git(fixture.origin, "rev-parse", "main")).toBe(otherSha);
+    expect(fixture.git(worktree, "rev-parse", "HEAD")).toBe(headSha);
   }).pipe(Effect.ensuring(Effect.sync(fixture.cleanup)), Effect.provide(layer));
 });
