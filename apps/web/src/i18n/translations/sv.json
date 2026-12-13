@@ -8883,6 +8883,7 @@
     " går förlorade permanent."
   ],
   "4280e052ecfa5ed3": ["…och ", ["count"], " till"],
+  "c3c4324ee5c80e58": "Arbetsträdet har behållits",
   "0ee960d023f87dd9": "Den här anslutningen kan inte längre ta bort worktrees.",
   "e0cbb5c79ac6b295": "Det gick inte att ta bort worktree:n",
   "3599d3336a5a308f": "Worktree:n togs bort, men Git-statusen kunde inte uppdateras",

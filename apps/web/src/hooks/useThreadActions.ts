@@ -681,7 +681,7 @@ export function useThreadActions() {
         sessionResult._tag === "Success" &&
         sessionGrantsScope(sessionResult.value, AuthSourceControlWriteScope);
     }
-    let shouldDeleteWorktree = false;
+    let shouldDeleteWorktree: boolean | undefined;
     const environmentSettings = environmentConfig?.settings;
     const automaticWorktreeCleanup = environmentSettings
       ? resolveWorktreeCleanup(environmentSettings, thread.projectId).worktreeOnDelete
@@ -781,9 +781,26 @@ export function useThreadActions() {
       );
     }
 
-    if (!shouldDeleteWorktree || !orphanedWorktreePath || !threadProject || !localApi) {
+    if (
+      shouldDeleteWorktree === undefined ||
+      !orphanedWorktreePath ||
+      !threadProject ||
+      !localApi
+    ) {
       return deleteResult;
     }
+    const keepWorktree = () => {
+      toastManager.add(
+        stackedThreadToast({
+          type: "info",
+          title: m(msg("Worktree kept")),
+          description: orphanedWorktreePath,
+          timeout: 10_000,
+        }),
+      );
+      return deleteResult;
+    };
+    if (!shouldDeleteWorktree) return keepWorktree();
     // Another thread may have joined the worktree during either confirmation.
     const requestRemoval = async (discardChanges?: string) => {
       const survivingArchivedThreads =
@@ -835,7 +852,7 @@ export function useThreadActions() {
             { variant: "destructive" },
           ),
         );
-        if (confirmation._tag === "Failure" || !confirmation.value) return deleteResult;
+        if (confirmation._tag === "Failure" || !confirmation.value) return keepWorktree();
         removeResult = await requestRemoval(digest);
         if (removeResult === null) return deleteResult;
       }
@@ -872,6 +889,7 @@ export function useThreadActions() {
           title: removalFailed
             ? m(msg("Failed to delete worktree"))
             : m(msg("Worktree deleted, but Git status refresh failed")),
+          data: { fullDescription: removalFailed && isGitCommandError(error) },
           description: removalFailed
             ? m(
                 msg`Could not remove ${{ path: displayWorktreePath ?? orphanedWorktreePath }}. ${{ message }}`,

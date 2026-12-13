@@ -16,6 +16,8 @@ import type * as GitVcsDriver from "./GitVcsDriver.ts";
 
 const INDEX_LIST_MAX_BYTES = 64 * 1024 * 1024;
 const STATUS_CHECK_MAX_BYTES = 64 * 1024;
+// Interactive review lists each untracked file, while cleanup can collapse whole directories.
+const REVIEW_STATUS_MAX_BYTES = 1024 * 1024;
 const STDERR_TAIL_CHARS = 2000;
 const LOCKED = "The worktree is locked. Check why it was locked before removing it.";
 // Git's own removal and the checks that mirror it share one bound.
@@ -562,7 +564,7 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
             : "--untracked-files=normal",
         "--ignore-submodules=none",
       ],
-      maxOutputBytes: STATUS_CHECK_MAX_BYTES,
+      maxOutputBytes: input.review ? REVIEW_STATUS_MAX_BYTES : STATUS_CHECK_MAX_BYTES,
       appendTruncationMarker: true,
       timeoutMs: WORKTREE_REMOVE_TIMEOUT_MS,
       env: boundEnv,
