@@ -73,6 +73,22 @@ final class HybridT3MarkdownView: HybridT3MarkdownViewSpec {
     }
   }
 
+  var literalMath: Bool = false {
+    didSet {
+      guard literalMath != oldValue else { return }
+      view.literalMath = literalMath
+      NLMarkDirty(layoutNode.ref)
+    }
+  }
+
+  var preserveSoftBreaks: Bool = false {
+    didSet {
+      guard preserveSoftBreaks != oldValue else { return }
+      view.preserveSoftBreaks = preserveSoftBreaks
+      NLMarkDirty(layoutNode.ref)
+    }
+  }
+
   var linkMenusJson: String = "" {
     didSet {
       guard linkMenusJson != oldValue else { return }

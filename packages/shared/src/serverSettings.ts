@@ -7,12 +7,12 @@ import {
   globalIdleCompaction,
   type IdleCompactionMode,
   isProviderAvailable,
-  isUnconfiguredDefaultInstanceEnabled,
   resolveProjectProviderInstanceEnabled,
-  resolveProviderInstanceEnabled,
   resolveTextGenerationSelectionEnabled,
   textGeneratorForSelection,
   isProviderTextGenerationCapable,
+  type McpServerName,
+  type McpServerProjectOverride,
   type ModelSelection,
   type ProjectId,
   type ProjectScopedServerSettingKey,
@@ -49,16 +49,7 @@ export function isModelSelectionProviderEnabled(
   settings: ServerSettings,
   selection: ModelSelection,
 ): boolean {
-  const generator = textGeneratorForSelection(settings, selection.instanceId);
-  if (generator !== undefined) return generator.enabled;
-  const instanceConfig = Object.hasOwn(settings.providerInstances, selection.instanceId)
-    ? settings.providerInstances[selection.instanceId]
-    : undefined;
-  if (instanceConfig !== undefined) {
-    return resolveProviderInstanceEnabled(instanceConfig);
-  }
-
-  return isUnconfiguredDefaultInstanceEnabled(selection.instanceId);
+  return resolveTextGenerationSelectionEnabled(settings, null, selection.instanceId);
 }
 
 const TEXT_GENERATION_FALLBACK_DRIVERS = [
@@ -384,6 +375,28 @@ function patchedIdleCompaction(
   return globalIdleCompaction(current) === "off" ? "off" : "onReturn";
 }
 
+/** `settings` with one server in a project's overrides set, or removed with `null`; the rest is kept. */
+export function setProjectMcpServer(
+  settings: ServerSettings,
+  projectId: ProjectId,
+  name: McpServerName,
+  server: McpServerProjectOverride | null,
+): ServerSettings {
+  const entry = settings.projectSettingsOverrides[projectId];
+  if (server === null && !Object.hasOwn(entry?.mcpServers ?? {}, name)) return settings;
+  const { [name]: _replaced, ...others } = entry?.mcpServers ?? {};
+  return {
+    ...settings,
+    projectSettingsOverrides: {
+      ...settings.projectSettingsOverrides,
+      [projectId]: {
+        ...entry,
+        mcpServers: server === null ? others : { ...others, [name]: server },
+      },
+    },
+  };
+}
+
 export function applyServerSettingsPatch(
   current: ServerSettings,
   rawPatch: ServerSettingsPatch,
@@ -409,6 +422,8 @@ export function applyServerSettingsPatch(
     usagePriceOverrides: usagePriceOverridesPatch,
     usageModelAliases: usageModelAliasesPatch,
     mcpServers: mcpServersPatch,
+    removeProjectMcpServer,
+    setAgentMcpServerOff,
     // Entry replacement: deepMerge would keep keys the client meant to clear.
     projectSettingsOverrides: projectSettingsOverridesPatch,
     projectAgentBrowserAccessOverrides: _legacyBrowserAccess,
@@ -504,8 +519,16 @@ export function applyServerSettingsPatch(
     };
   }
   const next = deepMerge(current, patchForMerge);
+  const disabled = next.disabledAgentMcpServers;
   const nextWithReplacementsBase = {
     ...next,
+    disabledAgentMcpServers:
+      !setAgentMcpServerOff ||
+      disabled.includes(setAgentMcpServerOff.name) === setAgentMcpServerOff.off
+        ? disabled
+        : setAgentMcpServerOff.off
+          ? [...disabled, setAgentMcpServerOff.name]
+          : disabled.filter((name) => name !== setAgentMcpServerOff.name),
     favorites,
     providerModelPreferences: nextModelPreferences,
     ...(worktreeCleanupPatch === undefined
@@ -623,7 +646,20 @@ export function applyServerSettingsPatch(
         }
       : {}),
     ...(textGeneratorsPatch !== undefined
-      ? { textGenerators: mergeSettingsEntries(current.textGenerators, textGeneratorsPatch) }
+      ? {
+          textGenerators: mergeSettingsEntries(
+            current.textGenerators,
+            Object.fromEntries(
+              Object.entries(textGeneratorsPatch).flatMap(([id, entry]) =>
+                entry === null || !("update" in entry)
+                  ? [[id, entry]]
+                  : Object.hasOwn(current.textGenerators, id)
+                    ? [[id, entry.update]]
+                    : [],
+              ),
+            ),
+          ),
+        }
       : {}),
     ...(secretProvidersPatch !== undefined
       ? { secretProviders: mergeSettingsEntries(current.secretProviders, secretProvidersPatch) }
@@ -665,7 +701,7 @@ export function applyServerSettingsPatch(
   const resolvedBackgroundActivity = resolveBackgroundActivitySettings(
     normalizedBackgroundActivity,
   );
-  const nextWithReplacements = {
+  const updated = {
     ...withIdleCompaction(nextWithReplacementsBase, patchedIdleCompaction(current, patch)),
     ...deriveLegacyProjectOverrides(nextWithReplacementsBase),
     backgroundActivity: normalizedBackgroundActivity,
@@ -673,6 +709,14 @@ export function applyServerSettingsPatch(
     providerHealthRefreshInterval: resolvedBackgroundActivity.providerHealthRefreshInterval,
     backgroundActivityProfile: resolvedBackgroundActivity.profile,
   };
+  const nextWithReplacements = removeProjectMcpServer
+    ? setProjectMcpServer(
+        updated,
+        removeProjectMcpServer.projectId,
+        removeProjectMcpServer.name,
+        null,
+      )
+    : updated;
   if (!selectionPatch) {
     return nextWithReplacements;
   }
@@ -701,6 +745,64 @@ export function resolveModelPreferences(
     providerModelPreferences:
       settings.providerModelPreferences ?? legacy.providerModelPreferences ?? {},
   };
+}
+
+type ModelFavorite = ModelPreferences["favorites"][number];
+type FavoriteCatalog = ReadonlyArray<Pick<ServerProvider, "instanceId" | "models">>;
+
+// A provider's model list is replaced, never changed, so each list is indexed once.
+const slugsByModelName = new WeakMap<ServerProvider["models"], Map<string, string>>();
+
+/**
+ * The catalog slug of the row a saved favorite sits on. Older mobile builds saved a favorite
+ * under an alias of its model, such as Antigravity's default. An exact slug wins over an alias,
+ * and a model the instance does not list keeps its saved name.
+ */
+export function resolveModelFavoriteSlug(
+  providers: FavoriteCatalog,
+  favorite: ModelFavorite,
+): string {
+  const models = providers.find((provider) => provider.instanceId === favorite.provider)?.models;
+  if (!models) return favorite.model;
+  let slugs = slugsByModelName.get(models);
+  if (!slugs) {
+    slugs = new Map();
+    for (const model of models) {
+      for (const alias of model.aliases ?? []) {
+        if (!slugs.has(alias)) slugs.set(alias, model.slug);
+      }
+    }
+    for (const model of models) slugs.set(model.slug, model.slug);
+    slugsByModelName.set(models, slugs);
+  }
+  return slugs.get(favorite.model) ?? favorite.model;
+}
+
+/**
+ * The `setModelFavorites` changes that star or unstar the catalog row `row.model`. A star saves
+ * the slug. An unstar also names each saved alias of the row, because the server removes by exact
+ * model.
+ */
+export function modelFavoriteChanges(
+  providers: FavoriteCatalog,
+  favorites: ReadonlyArray<ModelFavorite>,
+  row: ModelFavorite,
+  favorite: boolean,
+): NonNullable<ServerSettingsPatch["setModelFavorites"]> {
+  const saved = favorite
+    ? []
+    : favorites
+        .filter(
+          (candidate) =>
+            candidate.provider === row.provider &&
+            resolveModelFavoriteSlug(providers, candidate) === row.model,
+        )
+        .map((candidate) => candidate.model);
+  return [...new Set([row.model, ...saved])].map((model) => ({
+    provider: row.provider,
+    model,
+    favorite,
+  }));
 }
 
 /** Empty legacy values do not claim ownership before another client can migrate its saved list. */

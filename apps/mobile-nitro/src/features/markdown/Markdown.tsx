@@ -17,6 +17,7 @@ import {
   type MarkdownImage,
   markdownLinksJson,
   markdownParts,
+  markdownWithHtmlImages,
   markdownWithMultilineFileLinks,
 } from "./markdownDocument.ts";
 import { fileLinkColor, markdownStyleJson, type MarkdownStyleVariant } from "./markdownStyle.ts";
@@ -27,6 +28,8 @@ interface NativeMarkdownProps extends SharedViewProps {
   linksJson?: string;
   linkMenusJson?: string;
   hugsContent?: boolean;
+  preserveSoftBreaks?: boolean;
+  literalMath?: boolean;
   blockSlotsJson?: string;
   streaming?: boolean;
 }
@@ -50,6 +53,12 @@ const NativeMarkdown = registerView("T3MarkdownView", () => new T3MarkdownView()
   },
   hugsContent: (view, hugsContent) => {
     view.hugsContent = hugsContent ?? false;
+  },
+  literalMath: (view, literalMath) => {
+    view.literalMath = literalMath ?? false;
+  },
+  preserveSoftBreaks: (view, preserveSoftBreaks) => {
+    view.preserveSoftBreaks = preserveSoftBreaks ?? false;
   },
   blockSlotsJson: (view, blockSlotsJson) => {
     view.blockSlotsJson = blockSlotsJson ?? "";
@@ -81,12 +90,12 @@ export function prewarmMarkdown(
     const parts = markdownParts(text);
     for (const part of parts) {
       if (part.kind !== "markdown" || part.text.trim().length === 0) continue;
-      const prepared = markdownWithMultilineFileLinks(part.text);
+      const prepared = markdownWithMultilineFileLinks(markdownWithHtmlImages(part.text));
       prewarmHost.prewarm(prepared, styleJson, markdownLinksJson(prepared, fileColor), width);
     }
     return;
   }
-  const prepared = markdownWithMultilineFileLinks(text);
+  const prepared = markdownWithMultilineFileLinks(markdownWithHtmlImages(text));
   prewarmHost.prewarm(prepared, styleJson, markdownLinksJson(prepared, fileColor), width);
 }
 
@@ -194,7 +203,7 @@ const MarkdownText = memo(function MarkdownText(props: {
   const requestLayout = useContext(RootLayoutContext);
   const m = useMessages();
   const styleJson = markdownStyleJson(theme, m, typography, props.variant);
-  const preparedText = markdownWithMultilineFileLinks(props.text);
+  const preparedText = markdownWithMultilineFileLinks(markdownWithHtmlImages(props.text));
   const linksJson = joinLinksJson(
     props.linksJson ?? "",
     markdownLinksJson(preparedText, fileLinkColor(theme)),
@@ -246,6 +255,9 @@ const MarkdownText = memo(function MarkdownText(props: {
       linksJson={linksJson}
       linkMenusJson={props.linkMenusJson ?? ""}
       hugsContent={props.variant === "userBubble"}
+      // apps/mobile's `preserveSoftBreaks`: a line break the user typed stays a line break.
+      preserveSoftBreaks={props.variant === "userBubble"}
+      literalMath={props.variant === "userBubble"}
       blockSlotsJson={props.blockSlotsJson ?? ""}
       markdown={preparedText}
       streaming={props.streaming ?? false}

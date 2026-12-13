@@ -648,7 +648,7 @@ type ListLinePrefix =
 function parseListPrefix(line: string): { prefix: ListLinePrefix; markerLength: number } | null {
   const task = parseTaskPrefix(line);
   if (task) return { prefix: { kind: "task", ...task.prefix }, markerLength: task.markerLength };
-  const ordered = /^([ \t]*)(\d+[.)])((?:[ \t]+)|$)/.exec(line);
+  const ordered = /^([ \t]*)(\d{1,9}[.)])((?:[ \t]+)|$)/.exec(line);
   if (ordered) {
     return {
       prefix: { kind: "ordered", indent: ordered[1]!, marker: ordered[2]!, space: ordered[3]! },
@@ -952,7 +952,13 @@ export function buildTiptapContent(
   const atomSources: string[] = [];
   const literal = value.slice(0, options?.literalLength ?? 0);
   const remainder = value.slice(literal.length);
-  const formulas = composerMathRanges(remainder, markdownMathRanges);
+  // A ```math fence is a code block when block syntax is on; leave it to the fence loop.
+  const formulas = composerMathRanges(remainder, markdownMathRanges).filter((formula) => {
+    const start = literal.length + formula.start;
+    if (!blockSyntax || (start > 0 && value[start - 1] !== "\n")) return true;
+    const lineEnd = remainder.indexOf("\n", formula.start);
+    return !parseOpeningFence(remainder.slice(formula.start, lineEnd < 0 ? undefined : lineEnd));
+  });
   let offset = 0;
   const chunks: Array<{ text: string } | { source: string }> = [];
   for (const formula of formulas) {
@@ -1661,20 +1667,22 @@ function walkList(list: ProseMirrorNode, listStart: number, acc: RichAccumulator
     firstItem = false;
     const itemContentStart = itemPos + 1;
     const first = item.firstChild;
-    const empty = first?.type.name === "paragraph" && first.content.childCount === 0;
-    const prefix = listItemPrefix(item, empty);
-    acc.runs.push({
-      kind: "prefix",
-      flatStart: acc.flat,
-      docLen: 0,
-      mdLen: prefix.length,
-      openLen: 0,
-      closeLen: 0,
-      pmPos: itemContentStart + 1,
-      mdStart: acc.md,
-    });
-    acc.value += prefix;
-    acc.md += prefix.length;
+    // A copied slice that starts in a nested list keeps the parent item without its paragraph.
+    if (first?.type.name === "paragraph") {
+      const prefix = listItemPrefix(item, first.content.childCount === 0);
+      acc.runs.push({
+        kind: "prefix",
+        flatStart: acc.flat,
+        docLen: 0,
+        mdLen: prefix.length,
+        openLen: 0,
+        closeLen: 0,
+        pmPos: itemContentStart + 1,
+        mdStart: acc.md,
+      });
+      acc.value += prefix;
+      acc.md += prefix.length;
+    }
     let childPos = itemContentStart;
     let firstBlock = true;
     item.content.forEach((child) => {

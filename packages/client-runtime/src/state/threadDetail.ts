@@ -148,9 +148,15 @@ export function isCompleteTurnItemRow(row: ThreadStructureVisibleTurnItem): row 
 
 // The open thread is marked visited several times while a reply streams. Visit
 // state is read from the shell, or from lastVisitedAtAtom while the thread is
-// not in the shell index yet, so a mark is not structure.
+// not in the shell index yet, so a mark is not structure. Showing the thread
+// also records an open, which only ranks search and is read from the shell.
 function toThreadStructureThread(thread: AppThread): ThreadStructureThread {
-  const { updatedAt: _updatedAt, lastVisitedAt: _lastVisitedAt, ...structure } = thread;
+  const {
+    updatedAt: _updatedAt,
+    lastVisitedAt: _lastVisitedAt,
+    opens: _opens,
+    ...structure
+  } = thread;
   return structure;
 }
 
@@ -243,9 +249,9 @@ function sameApartFromStreamedAssistantText(
 
 /**
  * Whether `previous` and `next` have the same ThreadStructure: they differ
- * only by text streamed into existing assistant and reasoning items or by a
- * visit mark. The same items exist, with the same status, and every other
- * field is unchanged.
+ * only by text streamed into existing assistant and reasoning items, by a
+ * visit mark or by a recorded open. The same items exist, with the same
+ * status, and every other field is unchanged.
  */
 export function sameThreadStructure(
   previous: OrchestrationV2ThreadProjection,
@@ -499,21 +505,33 @@ export function createEnvironmentThreadDetailAtoms<E>(
     }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-queue-count:${key}`));
   });
 
-  const turnSubagentsAtomFamily = Atom.family((key: string) => {
+  const subagentsSourceAtomFamily = Atom.family((key: string) => {
     let previous: Pick<OrchestrationV2ThreadProjection, "runs" | "subagents"> | null = null;
-    let value: ThreadTurnSubagents | null = null;
     return Atom.make((get) => {
       const projection = Option.getOrNull(get(threadStateValueAtomFamily(key)).data);
       if (projection === null) {
         previous = null;
-        value = null;
       } else if (
         projection.runs !== previous?.runs ||
         projection.subagents !== previous?.subagents
       ) {
-        const { runs, subagents } = projection;
-        previous = { runs, subagents };
-        value = deriveThreadTurnSubagents(previous);
+        previous = { runs: projection.runs, subagents: projection.subagents };
+      }
+      return previous;
+    }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-subagents-source:${key}`));
+  });
+
+  const turnSubagentsAtomFamily = Atom.family((key: string) => {
+    let previous: Pick<OrchestrationV2ThreadProjection, "runs" | "subagents"> | null = null;
+    let value: ThreadTurnSubagents | null = null;
+    return Atom.make((get) => {
+      const source = get(subagentsSourceAtomFamily(key));
+      if (source === null) {
+        previous = null;
+        value = null;
+      } else if (source !== previous) {
+        previous = source;
+        value = deriveThreadTurnSubagents(source);
       }
       return value;
     }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-turn-subagents:${key}`));
@@ -648,6 +666,7 @@ export function createEnvironmentThreadDetailAtoms<E>(
     queueWorkflowAtom: (ref: ScopedThreadRef) => queueWorkflowAtomFamily(threadKey(ref)),
     queuedCountAtom: (ref: ScopedThreadRef) => queuedCountAtomFamily(threadKey(ref)),
     runStopAtom: (ref: ScopedThreadRef) => runStopAtomFamily(threadKey(ref)),
+    subagentsSourceAtom: (ref: ScopedThreadRef) => subagentsSourceAtomFamily(threadKey(ref)),
     turnSubagentsAtom: (ref: ScopedThreadRef) => turnSubagentsAtomFamily(threadKey(ref)),
     checkpointSummariesAtom: (ref: ScopedThreadRef) =>
       checkpointSummariesAtomFamily(threadKey(ref)),

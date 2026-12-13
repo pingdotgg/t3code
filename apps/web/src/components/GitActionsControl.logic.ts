@@ -723,7 +723,7 @@ export function resolveChangesTotals(
     deletions: selected.deletions,
     baseRef: selected.baseRef,
     breakdown:
-      selected === tree
+      selected === tree && tree.filesOmitted !== true
         ? summarizeChangedFiles(
             tree.files.map((file) => ({
               path: file.path,

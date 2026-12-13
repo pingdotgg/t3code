@@ -97,10 +97,11 @@ export function useWorktreeSetup(input: {
   if (heldFor.routeThreadRef !== routeThreadRef || heldFor.latestSnapshot !== latestSnapshot) {
     const routeChanged = heldFor.routeThreadRef !== routeThreadRef;
     setHeldFor({ routeThreadRef, latestSnapshot });
-    if (routeChanged) {
-      setHeld(null);
-    } else if (latestSnapshot !== undefined) {
-      setHeld((current) => holdWorktreeSetupSnapshot(current, latestSnapshot));
+    // A cached subscription can answer for the new thread on the switch render itself.
+    if (routeChanged || latestSnapshot !== undefined) {
+      setHeld((current) =>
+        holdWorktreeSetupSnapshot(routeChanged ? null : current, latestSnapshot ?? null),
+      );
     }
   }
   const { snapshot: liveSnapshot, isPreparingWorktree } = resolveWorktreeSetupProgress({

@@ -46,11 +46,12 @@ function CandidateRow(props: {
             fontSize={16}
             color={props.disabled ? theme.tertiary : theme.foreground}
             numberOfLines={1}
+            iosRenderer="label"
           >
             {candidate.title}
           </Text>
           {candidate.subtitle === undefined ? null : (
-            <Text fontSize={13} color={theme.secondary} numberOfLines={2}>
+            <Text fontSize={13} color={theme.muted} numberOfLines={2}>
               {candidate.subtitle}
             </Text>
           )}
@@ -58,7 +59,7 @@ function CandidateRow(props: {
         <Icon
           name={candidate.selected ? "checkmark.circle.fill" : "circle"}
           size={22}
-          color={candidate.selected ? theme.primary : theme.iconMuted}
+          color={candidate.selected ? theme.icon : theme.iconMuted}
         />
       </View>
       {props.last ? null : (

@@ -41,6 +41,7 @@ import java.util.UUID
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 internal object AttachmentImporter {
   private const val ATTACHMENTS_REL_DIR = "composer-attachments"
@@ -85,12 +86,21 @@ internal object AttachmentImporter {
     val isVideo = mime.startsWith("video/")
 
     if (isImage) {
-      val rawBytes = readUriBytes(context, uri) ?: return null
-      if (rawBytes.isEmpty()) return null
-      if (!treatImagesOnlyAsImage && options.maxImageBytes > 0 && rawBytes.size > options.maxImageBytes.toLong() * 8) {
-        return savePlainFile(rawBytes, outDir, displayName, mime)
+      // Bounds, orientation and pixels are read from a cache copy, so a large photo is never
+      // held in memory whole and its provider is read once.
+      val source = File(outDir, "${UUID.randomUUID()}.import")
+      try {
+        copyUriToFile(context, uri, source)
+        val sourceBytes = source.length()
+        if (sourceBytes <= 0L) return null
+        if (!treatImagesOnlyAsImage && options.maxImageBytes > 0 && sourceBytes > options.maxImageBytes.toLong() * 8) {
+          return savePlainFile(source, outDir, displayName, mime)
+        }
+        return saveFittedImage(source, outDir, displayName, mime, options, allowedImageMimes)
+      } finally {
+        // A kept original was renamed away; anything else leaves the copy to remove.
+        source.delete()
       }
-      return saveFittedImage(rawBytes, outDir, displayName, mime, options, allowedImageMimes)
     }
 
     if (isVideo) {
@@ -136,7 +146,7 @@ internal object AttachmentImporter {
   }
 
   private fun savePlainFile(
-    rawBytes: ByteArray,
+    source: File,
     outDir: File,
     displayName: String,
     mime: String,
@@ -144,12 +154,12 @@ internal object AttachmentImporter {
     val ext = extensionFor(displayName, mime, "bin")
     val fileName = "${UUID.randomUUID()}.$ext"
     val dest = File(outDir, fileName)
-    dest.writeBytes(rawBytes)
+    moveFile(source, dest)
     return PickedAttachment(
       path = "$ATTACHMENTS_REL_DIR/$fileName",
       name = displayName,
       mimeType = mime,
-      sizeBytes = rawBytes.size.toDouble(),
+      sizeBytes = dest.length().toDouble(),
       kind = "file",
       width = 0.0,
       height = 0.0,
@@ -158,7 +168,7 @@ internal object AttachmentImporter {
   }
 
   private fun saveFittedImage(
-    rawBytes: ByteArray,
+    source: File,
     outDir: File,
     displayName: String,
     mime: String,
@@ -166,34 +176,37 @@ internal object AttachmentImporter {
     allowedImageMimes: Set<String>,
   ): PickedAttachment? {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, bounds)
+    BitmapFactory.decodeFile(source.path, bounds)
     if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
-      return savePlainFile(rawBytes, outDir, displayName, mime)
+      return savePlainFile(source, outDir, displayName, mime)
     }
     val maxEdge = options.maxImageEdge.toInt().takeIf { it > 0 } ?: 2048
     val maxBytes = options.maxImageBytes.toLong().takeIf { it > 0 } ?: (5L * 1024 * 1024)
 
     val orientation = runCatching {
-      ExifInterface(rawBytes.inputStream()).getAttributeInt(
-        ExifInterface.TAG_ORIENTATION,
-        ExifInterface.ORIENTATION_NORMAL,
-      )
+      source.inputStream().use { input ->
+        ExifInterface(input).getAttributeInt(
+          ExifInterface.TAG_ORIENTATION,
+          ExifInterface.ORIENTATION_NORMAL,
+        )
+      }
     }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
     val needsRotation = orientation != ExifInterface.ORIENTATION_NORMAL &&
       orientation != ExifInterface.ORIENTATION_UNDEFINED
 
+    val sourceBytes = source.length()
     val longest = max(bounds.outWidth, bounds.outHeight)
     val canKeepOriginal = !needsRotation &&
       longest <= maxEdge &&
-      rawBytes.size <= maxBytes &&
+      sourceBytes <= maxBytes &&
       (allowedImageMimes.isEmpty() || mime.lowercase(Locale.ROOT) in allowedImageMimes)
 
     if (canKeepOriginal) {
       val ext = extensionFor(displayName, mime, "jpg")
       val fileName = "${UUID.randomUUID()}.$ext"
       val dest = File(outDir, fileName)
-      dest.writeBytes(rawBytes)
-      val decoded = decodeSampledBitmap(rawBytes, THUMB_EDGE_PX)
+      moveFile(source, dest)
+      val decoded = decodeSampledBitmap(dest, THUMB_EDGE_PX)
       val thumbRel = decoded?.let { bmp ->
         val rel = writeThumbnail(bmp, outDir)
         bmp.recycle()
@@ -203,7 +216,7 @@ internal object AttachmentImporter {
         path = "$ATTACHMENTS_REL_DIR/$fileName",
         name = displayName,
         mimeType = mime,
-        sizeBytes = rawBytes.size.toDouble(),
+        sizeBytes = sourceBytes.toDouble(),
         kind = "image",
         width = bounds.outWidth.toDouble(),
         height = bounds.outHeight.toDouble(),
@@ -211,7 +224,7 @@ internal object AttachmentImporter {
       )
     }
 
-    var bitmap = decodeSampledBitmap(rawBytes, maxEdge) ?: return null
+    var bitmap = decodeSampledBitmap(source, maxEdge) ?: return null
     if (needsRotation) {
       val rotated = applyExifRotation(bitmap, orientation)
       if (rotated !== bitmap) bitmap.recycle()
@@ -230,14 +243,22 @@ internal object AttachmentImporter {
     }
 
     val outStream = ByteArrayOutputStream()
-    var quality = 88
-    var encoded: ByteArray
-    while (true) {
-      outStream.reset()
-      bitmap.compress(Bitmap.CompressFormat.JPEG, quality, outStream)
-      encoded = outStream.toByteArray()
-      if (encoded.size <= maxBytes || quality <= 35) break
-      quality -= 12
+    var encoded = encodeJpegWithinBytes(bitmap, maxBytes, outStream)
+    var shrinks = 0
+    while (encoded.size > maxBytes && shrinks < 3) {
+      val scale = sqrt(maxBytes.toDouble() / encoded.size.toDouble()) * 0.9
+      val nextW = max(1, (bitmap.width * scale).toInt())
+      val nextH = max(1, (bitmap.height * scale).toInt())
+      if (nextW >= bitmap.width && nextH >= bitmap.height) break
+      val scaled = Bitmap.createScaledBitmap(bitmap, nextW, nextH, true)
+      if (scaled !== bitmap) bitmap.recycle()
+      bitmap = scaled
+      encoded = encodeJpegWithinBytes(bitmap, maxBytes, outStream)
+      shrinks += 1
+    }
+    if (encoded.size > maxBytes) {
+      bitmap.recycle()
+      return null
     }
 
     val fileName = "${UUID.randomUUID()}.jpg"
@@ -263,6 +284,21 @@ internal object AttachmentImporter {
       height = finalH.toDouble(),
       thumbnailPath = thumbRel,
     )
+  }
+
+  private fun encodeJpegWithinBytes(
+    bitmap: Bitmap,
+    maxBytes: Long,
+    outStream: ByteArrayOutputStream,
+  ): ByteArray {
+    var quality = 88
+    while (true) {
+      outStream.reset()
+      bitmap.compress(Bitmap.CompressFormat.JPEG, quality, outStream)
+      val encoded = outStream.toByteArray()
+      if (encoded.size <= maxBytes || quality <= 35) return encoded
+      quality -= 12
+    }
   }
 
   private fun writeThumbnail(bitmap: Bitmap, outDir: File): String {
@@ -305,14 +341,14 @@ internal object AttachmentImporter {
     }
   }
 
-  private fun decodeSampledBitmap(rawBytes: ByteArray, targetEdge: Int): Bitmap? {
+  private fun decodeSampledBitmap(file: File, targetEdge: Int): Bitmap? {
     val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, opts)
+    BitmapFactory.decodeFile(file.path, opts)
     var sample = 1
     val longest = max(opts.outWidth, opts.outHeight)
     while (longest / (sample * 2) >= targetEdge) sample *= 2
     val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
-    return BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, decodeOpts)
+    return BitmapFactory.decodeFile(file.path, decodeOpts)
   }
 
   private fun applyExifRotation(bitmap: Bitmap, orientation: Int): Bitmap {
@@ -328,13 +364,9 @@ internal object AttachmentImporter {
     return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
   }
 
-  private fun readUriBytes(context: Context, uri: Uri): ByteArray? =
-    if (uri.scheme == "file" || uri.scheme == null) {
-      val path = uri.path ?: return null
-      File(path).takeIf { it.isFile }?.readBytes()
-    } else {
-      context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-    }
+  private fun moveFile(source: File, dest: File) {
+    if (!source.renameTo(dest)) throw IllegalStateException("Could not move ${source.name}")
+  }
 
   private fun copyUriToFile(context: Context, uri: Uri, dest: File) {
     if (uri.scheme == "file" || uri.scheme == null) {
