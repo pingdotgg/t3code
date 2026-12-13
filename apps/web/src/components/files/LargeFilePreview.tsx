@@ -7,6 +7,7 @@ import { ChunkedMarkdown } from "./ChunkedMarkdown";
 import { FileSurfaceLoading } from "./fileSurfaceChrome";
 import {
   estimatedLines,
+  HIGHLIGHT_MAX_LINES,
   shouldHighlightFile,
   useFullFileMarkdown,
   useFullFileText,
@@ -48,9 +49,8 @@ export default function LargeFilePreview(props: {
 
 function FullTextPreview(props: Parameters<typeof LargeFilePreview>[0]) {
   const file = useFullFileText(props.src, props.preview);
-  // Deciding from the full text would highlight the preview, then drop it once the file arrives.
-  const highlight = shouldHighlightFile(estimatedLines(props.preview, props.sizeBytes));
   if (file === "too-large" || file === "failed") return <PlainViewer {...props} />;
+  const highlight = shouldHighlightFile(estimatedLines(props.preview, props.sizeBytes), file.lines);
   return (
     <>
       <CopyText copyContents={props.copyContents} text={file.done ? file.text : null} />
@@ -62,7 +62,7 @@ function FullTextPreview(props: Parameters<typeof LargeFilePreview>[0]) {
           text={file.text}
           onPostRender={props.onPostRender?.(file.done)}
           wordWrap={props.wordWrap}
-          tokenizeMaxLength={highlight ? Number.POSITIVE_INFINITY : 0}
+          tokenizeMaxLength={highlight ? HIGHLIGHT_MAX_LINES : 0}
           {...(props.onQuoteSelection ? { onQuoteSelection: props.onQuoteSelection } : {})}
         />
       )}

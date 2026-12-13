@@ -112,10 +112,12 @@ interface EncodedRow {
   readonly length: number;
 }
 
+const MAX_THREAD_WRITE_TICKETS = 4_096;
+
 /**
  * Thread saves yield while encoding, so they can finish after a later save, a
- * removal, or an environment clear. Each takes a ticket when it starts; a save
- * writes only while no newer ticket exists for its thread or environment.
+ * removal, or an environment clear. Tickets are never reused, so deleting one
+ * invalidates the pending save even if the thread is opened again.
  */
 export function makeThreadCacheWriteOrder() {
   let latest = 0;
@@ -126,14 +128,19 @@ export function makeThreadCacheWriteOrder() {
     beginSave: (environmentId: string, threadId: string) => {
       const ticket = ++latest;
       const key = threadKey(environmentId, threadId);
+      tickets.delete(key);
       tickets.set(key, ticket);
-      return () => tickets.get(key) === ticket && (tickets.get(environmentId) ?? 0) < ticket;
+      if (tickets.size > MAX_THREAD_WRITE_TICKETS) tickets.delete(tickets.keys().next().value!);
+      return () => tickets.get(key) === ticket;
     },
     removeThread: (environmentId: string, threadId: string) => {
-      tickets.set(threadKey(environmentId, threadId), ++latest);
+      tickets.delete(threadKey(environmentId, threadId));
     },
     clearEnvironment: (environmentId: string) => {
-      tickets.set(environmentId, ++latest);
+      const prefix = threadKey(environmentId, "");
+      for (const key of tickets.keys()) {
+        if (key.startsWith(prefix)) tickets.delete(key);
+      }
     },
   };
 }

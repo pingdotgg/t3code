@@ -36,14 +36,13 @@ function countLineBreaks(text: string, prevCr = false): number {
 // Pierre keeps every token of a highlighted file in memory: a 320k-line log took about 280 MB.
 export const HIGHLIGHT_MAX_LINES = DEFAULT_TOKENIZE_MAX_LENGTH;
 
-/** Estimates the whole file's lines from the preview, so highlighting is decided once. */
 export function estimatedLines(preview: string, sizeBytes: number): number {
   const lines = 1 + countLineBreaks(preview);
   return (lines / Math.max(1, new TextEncoder().encode(preview).length)) * sizeBytes;
 }
 
-export function shouldHighlightFile(estimate: number, _lines?: number): boolean {
-  return estimate <= HIGHLIGHT_MAX_LINES;
+export function shouldHighlightFile(estimate: number, lines: number): boolean {
+  return estimate <= HIGHLIGHT_MAX_LINES && lines <= HIGHLIGHT_MAX_LINES;
 }
 
 // Past either cap the main thread cannot hold or lay the text out.
@@ -119,22 +118,23 @@ const fullFileTextAtom = Atom.family((src: string) =>
 );
 
 export type FullFileText =
-  | { readonly text: string; readonly done: boolean }
+  | { readonly text: string; readonly lines: number; readonly done: boolean }
   | "too-large"
   | "failed";
+
+const previewText = (text: string) => ({ text, lines: 1 + countLineBreaks(text), done: false });
 
 /** A file past the 1 MB read: the preview at once, then the full file as it downloads. */
 export function useFullFileText(src: string, preview: string): FullFileText {
   const result = useAtomValue(fullFileTextAtom(src));
   if (AsyncResult.isFailure(result)) return "failed";
-  if (!AsyncResult.isSuccess(result)) return { text: preview, done: false };
+  if (!AsyncResult.isSuccess(result)) return previewText(preview);
   if (tooLarge(result.value)) return "too-large";
-  if (!result.waiting) return { text: result.value.text, done: true };
-  // Whole lines only, so the last row does not flicker as it fills in; the first swap can still
-  // hold less than the preview already shows.
-  const raw = result.value.text;
+  const { text: raw, lines } = result.value;
+  if (!result.waiting) return { text: raw, lines, done: true };
+  // Keep the last line break, so trimming the unfinished row preserves the line count.
   const text = raw.slice(0, Math.max(raw.lastIndexOf("\n"), raw.lastIndexOf("\r")) + 1);
-  return { text: text.length >= preview.length ? text : preview, done: false };
+  return text.length >= preview.length ? { text, lines, done: false } : previewText(preview);
 }
 
 /** The finished text's Markdown pieces, kept as long as its text; splitting 12 MB takes 0.5 s. */

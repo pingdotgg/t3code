@@ -16,12 +16,10 @@ import { useShallow } from "zustand/react/shallow";
 import { isWildcardHost } from "@t3tools/shared/hostClassification";
 import { normalizePreviewUrl } from "@t3tools/shared/preview";
 import {
-  previewStateAtom,
-  previewThreadRefsAtom,
+  subscribePreviewChanges,
   readThreadPreviewState,
   type ThreadPreviewState,
 } from "~/previewStateStore";
-import { appAtomRegistry } from "~/rpc/atomRegistry";
 import {
   readProject,
   readProjects,
@@ -690,30 +688,11 @@ function recordPreviewTitles(
 
 /** Records settled page titles for every thread with previews, for the life of the page. */
 export function startPreviewTitleRecording(): () => void {
-  const followed = new Map<string, () => void>();
-  const followNewThreads = (refs: ReadonlyMap<string, ScopedThreadRef>) => {
-    for (const [threadKey, threadRef] of refs) {
-      if (followed.has(threadKey)) continue;
-      const atom = previewStateAtom(threadKey);
-      let previousSessions = appAtomRegistry.get(atom).sessions;
-      followed.set(
-        threadKey,
-        appAtomRegistry.subscribe(atom, (next) => {
-          if (next.sessions === previousSessions) return;
-          const changedSince = previousSessions;
-          previousSessions = next.sessions;
-          recordPreviewTitles(threadRef, next, { changedSince });
-        }),
-      );
+  return subscribePreviewChanges((ref, next, previous) => {
+    if (next.sessions !== previous.sessions) {
+      recordPreviewTitles(ref, next, { changedSince: previous.sessions });
     }
-  };
-  const stopIndex = appAtomRegistry.subscribe(previewThreadRefsAtom, followNewThreads, {
-    immediate: true,
   });
-  return () => {
-    stopIndex();
-    for (const stop of followed.values()) stop();
-  };
 }
 
 export function removeUrlForThread(ref: ScopedThreadRef, url: string): void {

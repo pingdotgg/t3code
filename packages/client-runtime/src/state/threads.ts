@@ -29,7 +29,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { HttpClient } from "effect/http";
-import { Atom } from "effect/reactivity";
+import { Atom, type AtomRegistry } from "effect/reactivity";
 
 import { observeServerTime } from "../clock.ts";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
@@ -204,6 +204,69 @@ interface ThreadResumeSnapshot {
 interface ThreadResumeCache {
   snapshot: ThreadResumeSnapshot | undefined;
   owner: object | undefined;
+  readonly onClear?: () => void;
+}
+
+function clearResumeSnapshot(cache: ThreadResumeCache) {
+  cache.snapshot = undefined;
+  cache.onClear?.();
+}
+
+const MAX_RETAINED_IDLE_THREAD_SNAPSHOTS = 12;
+const MAX_RETAINED_IDLE_THREAD_SNAPSHOT_BYTES = 16 * 1024 * 1024;
+
+function estimateThreadResumeSnapshotBytes(snapshot: ThreadResumeSnapshot): number {
+  if (Option.isNone(snapshot.state.data)) return 0;
+  const { messages, turnItems, visibleTurnItems, plans, runs, subagents } =
+    snapshot.state.data.value;
+  // Visible rows can share a turn item or carry a separate inherited one.
+  const pending: object[] = [messages, turnItems, visibleTurnItems, plans, runs, subagents];
+  const seen = new Set<object>();
+  let bytes = 0;
+  while (pending.length > 0 && bytes <= MAX_RETAINED_IDLE_THREAD_SNAPSHOT_BYTES) {
+    const row = pending.pop()!;
+    if (seen.has(row)) continue;
+    seen.add(row);
+    const fields: readonly unknown[] = Array.isArray(row) ? row : Object.values(row);
+    bytes += 32 + 8 * fields.length;
+    for (const field of fields) {
+      if (typeof field === "string") bytes += 2 * field.length;
+      else if (typeof field === "object" && field !== null) pending.push(field);
+    }
+  }
+  return bytes;
+}
+
+class IdleThreadSnapshots {
+  private readonly entries = new Map<ThreadResumeCache, number>();
+  private totalBytes = 0;
+
+  remove(cache: ThreadResumeCache) {
+    const bytes = this.entries.get(cache);
+    if (bytes === undefined) return;
+    this.entries.delete(cache);
+    this.totalBytes -= bytes;
+  }
+
+  retain(cache: ThreadResumeCache) {
+    this.remove(cache);
+    if (cache.snapshot === undefined) return;
+    const bytes = estimateThreadResumeSnapshotBytes(cache.snapshot);
+    if (bytes > MAX_RETAINED_IDLE_THREAD_SNAPSHOT_BYTES) {
+      cache.snapshot = undefined;
+      return;
+    }
+    this.entries.set(cache, bytes);
+    this.totalBytes += bytes;
+    while (
+      this.entries.size > MAX_RETAINED_IDLE_THREAD_SNAPSHOTS ||
+      this.totalBytes > MAX_RETAINED_IDLE_THREAD_SNAPSHOT_BYTES
+    ) {
+      const oldest = this.entries.keys().next().value!;
+      this.remove(oldest);
+      oldest.snapshot = undefined;
+    }
+  }
 }
 
 function matchesThreadSnapshot(
@@ -425,8 +488,10 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             )
               return;
             committed = { ...committed, persisted: true };
-            if (resumeCache?.owner === owner) {
-              resumeCache.snapshot = registered ? committed : undefined;
+            // A final save can finish after the idle snapshot was evicted.
+            if (resumeCache?.owner === owner && resumeCache.snapshot !== undefined) {
+              if (registered) resumeCache.snapshot = committed;
+              else clearResumeSnapshot(resumeCache);
             }
           }),
         ),
@@ -446,7 +511,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   yield* Effect.addFinalizer(() =>
     Effect.gen(function* () {
       if (!(yield* isEnvironmentRegistered)) {
-        if (resumeCache?.owner === owner) resumeCache.snapshot = undefined;
+        if (resumeCache?.owner === owner) clearResumeSnapshot(resumeCache);
         return;
       }
       const { state: current, sequence: snapshotSequence } = committed;
@@ -1717,7 +1782,8 @@ const environmentRemovals = (environmentId: EnvironmentIdType) =>
 function threadStateChanges(
   environmentId: EnvironmentIdType,
   threadId: ThreadIdType,
-  resumeCache?: ThreadResumeCache,
+  resumeCache: ThreadResumeCache,
+  idle: IdleThreadSnapshots,
 ) {
   return Stream.merge(
     followStreamInEnvironment(
@@ -1729,10 +1795,9 @@ function threadStateChanges(
     environmentRemovals(environmentId).pipe(
       Stream.tap(() =>
         Effect.sync(() => {
-          if (resumeCache !== undefined) {
-            resumeCache.snapshot = undefined;
-            resumeCache.owner = undefined;
-          }
+          idle.remove(resumeCache);
+          resumeCache.snapshot = undefined;
+          resumeCache.owner = undefined;
         }),
       ),
       Stream.as(EMPTY_ENVIRONMENT_THREAD_STATE),
@@ -1749,13 +1814,27 @@ export function createEnvironmentThreadStateAtoms<R, E>(
     E
   >,
 ) {
+  const idleByRegistry = new WeakMap<AtomRegistry.AtomRegistry, IdleThreadSnapshots>();
   // Cache definitions must outlive collectible live-atom definitions. The
   // registry retains these nodes without retaining environment or RPC scopes.
   const resumeFamily = Atom.family((key: string) =>
-    Atom.make((): ThreadResumeCache => ({
-      snapshot: undefined,
-      owner: undefined,
-    })).pipe(
+    Atom.make((get) => {
+      let idle = idleByRegistry.get(get.registry);
+      if (!idle) {
+        idle = new IdleThreadSnapshots();
+        idleByRegistry.set(get.registry, idle);
+      }
+      const resume: ThreadResumeCache = {
+        snapshot: undefined,
+        owner: undefined,
+        onClear: () => idle.remove(resume),
+      };
+      get.addFinalizer(() => {
+        idle.remove(resume);
+        resume.snapshot = undefined;
+      });
+      return { resume, idle, mounts: 0 };
+    }).pipe(
       Atom.setIdleTTL(THREAD_SNAPSHOT_IDLE_TTL_MS),
       Atom.withLabel(`environment-thread-resume:${key}`),
     ),
@@ -1767,8 +1846,15 @@ export function createEnvironmentThreadStateAtoms<R, E>(
       .atom(
         (get) => {
           get.mount(resumeAtom);
-          const resume = get.once(resumeAtom);
-          const live = threadStateChanges(environmentId, threadId, resume);
+          const entry = get.once(resumeAtom);
+          const { resume, idle } = entry;
+          // Closing the old stream can synchronously mount its replacement before this finalizer.
+          entry.mounts++;
+          idle.remove(resume);
+          get.addFinalizer(() => {
+            if (--entry.mounts === 0) idle.retain(resume);
+          });
+          const live = threadStateChanges(environmentId, threadId, resume, idle);
           return resume.snapshot === undefined
             ? live
             : Stream.concat(Stream.succeed(cachedThreadState(resume.snapshot.state)), live);
