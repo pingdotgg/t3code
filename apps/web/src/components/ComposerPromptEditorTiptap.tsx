@@ -1510,10 +1510,23 @@ function ComposerPromptEditorTiptapInner(
       const nested = ["listItem", "taskItem", "blockquote"].some((name) =>
         hasAncestor($paste, name),
       );
+      // A list pasted at the start of an item of the same kind of list continues that list.
+      const listAtCaret =
+        !onNewLine &&
+        $paste.parentOffset === 0 &&
+        $paste.depth >= 3 &&
+        ["listItem", "taskItem"].includes($paste.node(-1).type.name)
+          ? $paste.node(-2).type.name
+          : undefined;
+      const options = { styling: richText, literalText, literalLength, isKnownModel };
+      const parsedBlocks =
+        listAtCaret === undefined ? [] : buildTiptapContent(text, skillLabelFor, options);
+      const pastedList = parsedBlocks.length === 1 && parsedBlocks[0]?.type === listAtCaret;
+      const listIndent = pastedList ? String($paste.node(-1).attrs.indent ?? "") : "";
       insertMarkdownParagraphs(
         text,
         skillLabelFor,
-        { styling: richText, blocks: !nested, literalText, literalLength, isKnownModel },
+        { ...options, blocks: !nested || pastedList },
         (content) => {
           editorInstance
             .chain()
@@ -1529,8 +1542,17 @@ function ComposerPromptEditorTiptapInner(
             .command(collapseShownMarkdownSource)
             .command(({ tr, commands }) => {
               const nodes = Array.isArray(content)
-                ? content.map((json) => tr.doc.type.schema.nodeFromJSON(json))
+                ? content.map((json) =>
+                    tr.doc.type.schema.nodeFromJSON(
+                      pastedList ? indentListItems(json, listIndent) : json,
+                    ),
+                  )
                 : [];
+              if (pastedList) {
+                // Open edges join the first item to the caret's item and the last to the rest of it.
+                tr.replaceSelection(Slice.maxOpen(Fragment.from(nodes)));
+                return true;
+              }
               if (nodes.length < 2 || !nodes.every((node) => node.isBlock)) {
                 return commands.insertContent(content);
               }
@@ -2556,6 +2578,19 @@ function insertMarkdownParagraphs(
     return;
   }
   insertContent(blocks as JSONContent[]);
+}
+
+/** Item indents are absolute source whitespace, so items pasted into a nested list take its indent. */
+function indentListItems(node: JSONContent, indent: string): JSONContent {
+  if (!indent) return node;
+  const isItem = node.type === "listItem" || node.type === "taskItem";
+  return {
+    ...node,
+    ...(isItem ? { attrs: { ...node.attrs, indent: `${indent}${node.attrs?.indent ?? ""}` } } : {}),
+    ...(node.content
+      ? { content: node.content.map((child) => indentListItems(child, indent)) }
+      : {}),
+  };
 }
 
 /** Placing the caret can show Markdown markers, so place it again in the shown source. */
