@@ -11,6 +11,7 @@ import {
   type GuestRedeemRequest,
   type GuestStreamEvent,
   type GuestSubmitRequest,
+  guestShareAccess,
   type OrchestrationV2AppThread,
   type OrchestrationV2CommandOutputFrame,
   type OrchestrationV2DomainEvent,
@@ -104,6 +105,7 @@ const GUEST_ACCESS_MESSAGES = {
   too_large: "Attached files can total up to 10 MB per message.",
   unsupported_file: "This file cannot be attached. Images must be PNG, JPEG, GIF, or WebP.",
   files_busy: GUEST_FAILURE.filesBusy,
+  read_only: GUEST_FAILURE.readOnly,
 } as const;
 
 /** What a guest is told. The message comes from `reason`, never from a cause. */
@@ -123,6 +125,7 @@ export class GuestShareAccessError extends Schema.TaggedError<GuestShareAccessEr
       "too_large",
       "unsupported_file",
       "files_busy",
+      "read_only",
     ]),
     cause: Schema.optional(Schema.Defect()),
   },
@@ -141,7 +144,9 @@ const guestFailureReason = (cause: unknown): GuestShareAccessError["reason"] =>
         ? "busy"
         : cause === GUEST_FAILURE.filesBusy
           ? "files_busy"
-          : "rejected";
+          : cause === GUEST_FAILURE.readOnly
+            ? "read_only"
+            : "rejected";
 
 const SessionClaims = Schema.Struct({
   kind: Schema.Literal("session"),
@@ -410,6 +415,8 @@ const make = Effect.gen(function* () {
         shareId,
         host,
         expiresAt,
+        // Until full-access guests can act, a full link is made as a propose link.
+        ...(input.access === "view" ? { access: input.access } : {}),
       })
       .pipe(
         // oxlint-disable-next-line t3code/require-error-cause -- RPC wire error that carries only a reason code clients match on
@@ -514,6 +521,9 @@ const make = Effect.gen(function* () {
     const { thread, share } = yield* authorize(session, "session");
     if (request.shareId !== share.id) {
       return yield* new GuestShareAccessError({ reason: "stale_page" });
+    }
+    if (guestShareAccess(share) === "view") {
+      return yield* new GuestShareAccessError({ reason: "read_only" });
     }
     if (request.text === "" && uploads.length === 0) {
       return yield* new GuestShareAccessError({ reason: "empty" });
