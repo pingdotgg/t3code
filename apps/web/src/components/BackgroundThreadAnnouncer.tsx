@@ -53,7 +53,9 @@ export function startBackgroundThreadAnnouncements(
     const snapshots: BackgroundThreadSnapshot[] = [];
     // Title failures collect before the listed-thread filter: side chats get
     // initial title generation too, even though their runs announce via the parent.
-    const titleFailureThreads: Array<Pick<BackgroundThreadSnapshot, "key" | "title" | "initialTitleFailure">> = [];
+    const titleFailureThreads: Array<
+      Pick<BackgroundThreadSnapshot, "key" | "title" | "initialTitleFailure">
+    > = [];
     for (const thread of threads) {
       if (thread.archivedAt !== null) continue;
       if (!liveEnvironmentIds.has(thread.environmentId)) continue;
@@ -77,7 +79,10 @@ export function startBackgroundThreadAnnouncements(
     const next = nextBackgroundThreadAnnouncement(memory, snapshots, openThreadKey);
     memory = next.memory;
     if (next.announcement !== null) backgroundThreadLiveRegion.announce(next.announcement);
-    const titleFailures = nextInitialTitleFailures(initialTitleFailureMemory, titleFailureThreads);
+    const titleFailures = nextInitialTitleFailures(
+      initialTitleFailureMemory,
+      titleFailureThreads,
+    );
     initialTitleFailureMemory = titleFailures.memory;
     for (const failure of titleFailures.failures) {
       toastManager.add(

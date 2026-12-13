@@ -52,7 +52,7 @@ export function resolveBackgroundThreadRequest(
   return { request: null, requestId: null };
 }
 
-/** Manual regeneration already reports through its own waiter, so only initial failures surface here. */
+/** Manual regeneration reports through its own waiter; only initial failures surface here. */
 export function resolveInitialTitleFailure(thread: {
   readonly source: Pick<OrchestrationV2ThreadShell, "lastTitleRegeneration">;
 }): { readonly requestId: string; readonly message: string | undefined } | null {
@@ -153,7 +153,10 @@ export function nextInitialTitleFailures(
   threads: ReadonlyArray<
     Pick<BackgroundThreadSnapshot, "key" | "title" | "initialTitleFailure">
   >,
-): { readonly memory: InitialTitleFailureMemory; readonly failures: ReadonlyArray<InitialTitleFailure> } {
+): {
+  readonly memory: InitialTitleFailureMemory;
+  readonly failures: ReadonlyArray<InitialTitleFailure>;
+} {
   const memory = new Map<string, string>();
   const failures: InitialTitleFailure[] = [];
   for (const thread of threads) {
