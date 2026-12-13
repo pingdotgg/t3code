@@ -855,7 +855,9 @@ const loadImmutableBuildAssets = Effect.gen(function* () {
   );
 });
 
-const openStaticFile = Effect.fn("openStaticFile")(function* (filePath: string) {
+const openStaticFile = Effect.fn("openStaticFile", { attributes: routineSpan })(function* (
+  filePath: string,
+) {
   const fileSystem = yield* FileSystem.FileSystem;
   const pathInfo = yield* fileSystem.stat(filePath).pipe(Effect.orElseSucceed(() => null));
   if (pathInfo?.type !== "File") return null;
@@ -889,7 +891,9 @@ const SPA_FRAME_HEADERS = {
   "X-Frame-Options": "DENY",
 };
 
-const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
+const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest", {
+  attributes: routineSpan,
+})(
   function* (immutableBuildAssets: ReadonlySet<string>) {
     const request = yield* HttpServerRequest.HttpServerRequest;
     const url = requestUrl(request);
