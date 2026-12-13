@@ -1,0 +1,85 @@
+name: Moorage iPhone pictures
+
+# Builds the phone app for the iPhone and iPad simulators on one of GitHub's standard Macs and
+# photographs the Work screens. It only runs by hand: from the Actions page, or by giving a pull
+# request the label "iphone pictures".
+on:
+  workflow_dispatch:
+  pull_request:
+    types: [labeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: moorage-iphone-pictures-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pictures:
+    name: iPhone and iPad
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'iphone pictures'
+    runs-on: xcode-27
+    timeout-minutes: 150
+    env:
+      NODE_OPTIONS: --max-old-space-size=4096
+      T3_NATIVE_CLIENT_BUILD: local
+      T3_NATIVE_CLIENT_CACHE: "off"
+      T3_NATIVE_CLIENT_VERBOSE: "1"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: Show the machine
+        run: |
+          sw_vers; sysctl -n hw.ncpu hw.memsize; df -h /
+          xcodebuild -version; ls -d /Applications/Xcode*.app
+          xcrun simctl list runtimes; xcrun simctl list devices available | head -40
+
+      - name: Setup Vite+
+        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
+        with:
+          node-version-file: package.json
+          cache: true
+          run-install: |
+            args:
+              - --filter=@t3tools/mobile...
+              - --filter=@t3tools/scripts...
+
+      # The native app changes far less often than its screens, so a later run skips the long build.
+      - name: Restore the built app
+        id: app
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/t3code/native-clients/artifacts
+          key: moorage-ios-app-${{ hashFiles('apps/mobile/app.config.ts', 'apps/mobile/package.json', 'apps/mobile/modules/**', 'apps/mobile/plugins/**', 'apps/mobile/assets/**', 'patches/**', 'pnpm-lock.yaml', 'scripts/mobile-native-client.ts') }}
+
+      - name: Build the app
+        run: node scripts/mobile-native-client.ts ensure ios --prepare
+
+      - name: Save the built app
+        if: steps.app.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/t3code/native-clients/artifacts
+          key: ${{ steps.app.outputs.cache-primary-key }}
+
+      - name: Install AXe
+        # Homebrew refuses third-party tap formulae until they are trusted; older releases have no
+        # trust command and install them as is.
+        run: |
+          brew tap cameroncooke/axe
+          if brew commands | grep -qx trust; then brew trust --formula cameroncooke/axe/axe; fi
+          brew install cameroncooke/axe/axe
+
+      - name: Take the pictures
+        run: scripts/moorage-next/iphone-pictures.sh "$RUNNER_TEMP/pictures"
+
+      - name: Upload the pictures
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: iphone-pictures
+          path: ${{ runner.temp }}/pictures
+          if-no-files-found: warn
+          retention-days: 14

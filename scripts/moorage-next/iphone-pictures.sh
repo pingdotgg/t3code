@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# Photographs the Work screens of the built phone app on an iPhone and an iPad simulator.
+#
+#   scripts/moorage-next/iphone-pictures.sh <folder for the pictures>
+#
+# Needs a Mac with Xcode, AXe, and the app built by `node scripts/mobile-native-client.ts ensure ios
+# --prepare`. The screens show sample data, so no server is started.
+set -euo pipefail
+
+out=$1
+mkdir -p "$out"
+repo=$(cd "$(dirname "$0")/../.." && pwd)
+bundle=com.moorage.next.dev
+port=8081
+app=$(ls -dt "$HOME"/.cache/t3code/native-clients/artifacts/ios/*/*/MoorageNext.app | head -1)
+
+(cd "$repo/apps/mobile" && APP_VARIANT=development EXPO_NO_TELEMETRY=1 CI=1 \
+  node_modules/.bin/expo start --dev-client --scheme moorage-next-dev --localhost --port "$port") \
+  >"$out/metro.log" 2>&1 &
+metro=$!
+trap 'kill "$metro" 2>/dev/null || true' EXIT
+for _ in $(seq 1 90); do curl -sf "http://127.0.0.1:$port/status" >/dev/null && break; sleep 2; done
+curl --fail --silent --show-error --max-time 900 --output /dev/null \
+  "http://127.0.0.1:$port/apps/mobile/index.bundle?platform=ios&dev=true&minify=false"
+
+# Prints "x y" of the first element whose label starts with the text, or nothing.
+centre() {
+  axe describe-ui --udid "$udid" 2>/dev/null | python3 -c '
+import json, sys
+want = sys.argv[1]
+def walk(node):
+    if isinstance(node, list):
+        for child in node: yield from walk(child)
+    elif isinstance(node, dict):
+        yield node
+        yield from walk(node.get("children") or [])
+for node in walk(json.load(sys.stdin)):
+    label = node.get("AXLabel") or ""
+    frame = node.get("frame") or {}
+    if label.startswith(want) and frame.get("width", 0) > 0:
+        print(int(frame["x"] + frame["width"] / 2), int(frame["y"] + frame["height"] / 2)); break
+' "$1" || true
+}
+
+# Taps it, waiting for it to appear: a first launch compiles and loads for a while.
+tap() {
+  local spot=""
+  for _ in $(seq 1 "${2:-30}"); do
+    spot=$(centre "$1")
+    [ -n "$spot" ] && break
+    sleep 2
+  done
+  if [ -z "$spot" ]; then
+    echo "Nothing labelled '$1' on $name" >&2
+    picture "missing"
+    axe describe-ui --udid "$udid" >"$out/$name-missing.json" 2>&1 || true
+    return 1
+  fi
+  axe tap -x "${spot% *}" -y "${spot#* }" --udid "$udid"
+  sleep 3
+}
+
+picture() { xcrun simctl io "$udid" screenshot "$out/$name-$1.png"; }
+
+photograph() {
+  name=$1
+  udid=$(xcrun simctl list devices available -j | python3 -c '
+import json, re, sys
+runtimes = json.load(sys.stdin)["devices"]
+for runtime in sorted(runtimes, key=lambda r: [int(n) for n in re.findall(r"\d+", r)], reverse=True):
+    if ".iOS-" not in runtime: continue
+    for device in runtimes[runtime]:
+        if re.search(sys.argv[1], device["name"]): print(device["udid"]); sys.exit()
+' "$2")
+  [ -n "$udid" ] || { echo "No simulator matches $2" >&2; return 1; }
+  xcrun simctl boot "$udid" || true
+  xcrun simctl bootstatus "$udid" -b
+  xcrun simctl status_bar "$udid" override --time 9:41 --batteryState charged --batteryLevel 100
+  xcrun simctl install "$udid" "$app"
+  xcrun simctl launch "$udid" "$bundle" --initialUrl \
+    "http://127.0.0.1:$port?disableOnboarding=1&disableFab=1&disableAutoLaunch=1"
+  tap "Work" 150
+  picture "1-work"
+  tap "128, A trip can be shared"
+  picture "2-item"
+  if [ "$name" = iphone ]; then tap "Back"; fi
+  tap "Milestones"
+  picture "3-milestones"
+  xcrun simctl shutdown "$udid"
+}
+
+photograph iphone '^iPhone [0-9]+( Pro)?$'
+photograph ipad '^iPad Pro 1[13]'

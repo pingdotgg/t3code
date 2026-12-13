@@ -40,6 +40,22 @@ fork's file.
 Internal names stay upstream's: package scopes (`@t3tools/*`), the `t3` command, `T3CODE_*`
 environment variables and ids.
 
+## GitHub Actions
+
+The repository is public, so GitHub's standard Linux, Windows and Mac machines cost nothing. T3
+Code's workflows need paid runners and their secrets, so each one is disabled on this repository.
+Only ours run, all named `moorage-*.yml`:
+
+- `moorage-checks.yml`: the checks for a pull request's changed files.
+- `moorage-iphone-pictures.yml`: pictures of the phone app on an iPhone and an iPad simulator. It
+  runs only by hand, from the Actions page or by giving a pull request the label `iphone pictures`.
+
+A workflow that arrives with an upstream merge starts out enabled. After each merge, list them with
+`gh workflow list` and turn off any that is not ours with `gh workflow disable <name>`.
+
+Never use a runner label outside GitHub's standard ones: larger runners are billed for public
+repositories too.
+
 ## The installation on this machine
 
 Moorage Next runs as its own user service beside the official T3 Code (`t3code.service`, `~/.t3`),
