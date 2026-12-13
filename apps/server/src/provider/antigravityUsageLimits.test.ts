@@ -53,6 +53,7 @@ const USAGE_OUTPUT = {
 };
 
 const USER_HOME = "/t3-test-user-home";
+const USAGE_TOKEN = ["usage-home", ".gemini", "antigravity-cli", "antigravity-oauth-token"];
 
 const shellQuote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
 
@@ -84,7 +85,10 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
       version: input.version === undefined ? "1.5.22" : input.version,
     }),
   });
-  return yield* usage.probe;
+  const limits = yield* usage.probe;
+  const copy = path.join(profileDirectory, ...USAGE_TOKEN);
+  expect(yield* fs.exists(copy)).toBe(false);
+  return limits;
 });
 
 // The fake agy is a POSIX shell script.
@@ -141,6 +145,28 @@ describe("Antigravity usage limits", () => {
         });
         expect(limits.unavailable).toBeUndefined();
         expect(limits.windows).toHaveLength(3);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("discards an old usage copy when the profile reopens with a different sign-in", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profileDirectory = yield* fs.makeTempDirectoryScoped();
+        const token = path.join(profileDirectory, "antigravity-acp", "antigravity-oauth-token");
+        const copy = path.join(profileDirectory, ...USAGE_TOKEN);
+        yield* fs.makeDirectory(path.dirname(token), { recursive: true, mode: 0o700 });
+        yield* fs.makeDirectory(path.dirname(copy), { recursive: true, mode: 0o700 });
+        yield* fs.writeFileString(token, "current", { mode: 0o600 });
+        yield* fs.writeFileString(copy, "previous", { mode: 0o600 });
+        yield* makeAntigravityUsageProbe({
+          profileDirectory,
+          authMethod: "gemini-api-key",
+          environment: {},
+          executable: Effect.die("No quota read expected"),
+        });
+        expect(yield* fs.exists(copy)).toBe(false);
+        expect(yield* fs.readFileString(token)).toBe("current");
       }).pipe(Effect.scoped),
     );
 

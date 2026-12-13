@@ -141,6 +141,7 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     readonly safe?: boolean;
     readonly probeUsage?: Effect.Effect<ServerProviderUsageLimits>;
     readonly usageAccess?: Effect.Effect<boolean>;
+    readonly readAccountEmail?: Effect.Effect<string | undefined>;
     readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
   } = {},
 ) {
@@ -158,6 +159,7 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
       stampIdentity: (snapshot) => Effect.succeed({ ...snapshot, instanceId, driver }),
       ...(options.auth ? { auth: options.auth } : {}),
       ...(options.probeUsage ? { probeUsage: options.probeUsage } : {}),
+      ...(options.readAccountEmail ? { readAccountEmail: options.readAccountEmail } : {}),
       usageAccess: options.usageAccess ?? Effect.succeed(true),
       ...(options.rememberedRuntimeModes
         ? { rememberedRuntimeModes: options.rememberedRuntimeModes }
@@ -657,6 +659,61 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         expect(
           updatedAfterFresh.models.find((model) => model.slug === "carbon")?.aliases,
         ).toContain(ANTIGRAVITY_DEFAULT_MODEL);
+      }),
+  );
+
+  it.effect.each(["session", "health check"] as const)(
+    "a delayed session cannot restore the previous account after a newer %s",
+    (update) =>
+      Effect.gen(function* () {
+        const captured = yield* Deferred.make<void>();
+        const resume = yield* Deferred.make<void>();
+        let email = "alice@example.com";
+        let pauseNextRead = false;
+        const harness = yield* makeHarness({
+          readAccountEmail: Effect.gen(function* () {
+            const address = email;
+            if (pauseNextRead) {
+              pauseNextRead = false;
+              yield* Deferred.succeed(captured, undefined);
+              yield* Deferred.await(resume);
+            }
+            return address;
+          }),
+          probeUsage: Effect.sync(() => ({
+            checkedAt: "2026-10-09T12:00:00.000Z",
+            windows: [
+              {
+                id: "gemini-weekly",
+                kind: "weekly" as const,
+                label: "Weekly",
+                usedPercent: email === "alice@example.com" ? 10 : 60,
+              },
+            ],
+          })),
+        });
+        const first = yield* harness.nextPublish(
+          (s) => s.usageLimits?.windows[0]?.usedPercent === 10,
+        );
+        yield* harness.initialize;
+        yield* first;
+        pauseNextRead = true;
+        const earlier = yield* harness.provider
+          .onSessionStarted(started, "/earlier")
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(captured);
+        email = "bob@example.com";
+        const second = yield* harness.nextPublish(
+          (s) => s.auth.email === email && s.usageLimits?.windows[0]?.usedPercent === 60,
+        );
+        if (update === "session") yield* harness.provider.onSessionStarted(started, "/later");
+        else yield* harness.provider.snapshot.refresh;
+        yield* second;
+        yield* Deferred.succeed(resume, undefined);
+        yield* Fiber.join(earlier);
+        const snapshot = yield* harness.provider.snapshot.getSnapshot;
+        expect(snapshot.auth.email).toBe(email);
+        expect(snapshot.usageLimits?.windows[0]?.usedPercent).toBe(60);
       }),
   );
 
