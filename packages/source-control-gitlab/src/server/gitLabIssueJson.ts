@@ -396,16 +396,27 @@ export function decodeLabelEventsJson(
 /** Closes and reopens. Only GitLab before 13.2 recorded these as system notes. */
 export function decodeStateEventsJson(
   raw: string,
-): Result.Result<ReadonlyArray<IssueEvent>, DecodeFailure> {
-  return Result.map(decodeUnknownList(raw), (rows) =>
-    rows.flatMap((entry) => {
+): Result.Result<
+  { readonly events: ReadonlyArray<IssueEvent>; readonly rawCount: number },
+  DecodeFailure
+> {
+  return Result.map(decodeUnknownList(raw), (rows) => {
+    const events: IssueEvent[] = [];
+    for (const entry of rows) {
       const event = decodeStateEventEntry(entry);
-      if (Exit.isFailure(event)) return [];
+      if (Exit.isFailure(event)) continue;
       const { id, state, user, created_at: createdAt } = event.value;
-      if (state !== "closed" && state !== "reopened") return [];
-      return [{ id: `state-${id}`, kind: state, actor: toActor(user), createdAt, detail: null }];
-    }),
-  );
+      if (state !== "closed" && state !== "reopened") continue;
+      events.push({
+        id: `state-${id}`,
+        kind: state,
+        actor: toActor(user),
+        createdAt,
+        detail: null,
+      });
+    }
+    return { events, rawCount: rows.length };
+  });
 }
 
 function toPullRequestState(value: string | null | undefined): PullRequestState {
