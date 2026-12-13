@@ -1,21 +1,15 @@
-import {
-  legacyThreadPullRequestKey,
-  threadPullRequestKeyOf,
-} from "@t3tools/client-runtime/thread-pull-requests";
-import {
-  composerPullRequestsFromLinks,
-  filterComposerPullRequestMatches,
-  withLinkedComposerPullRequestsFirst,
-} from "@t3tools/shared/composerPullRequestMatches";
-import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
+import { threadPullRequestKeyOf } from "@t3tools/client-runtime/thread-pull-requests";
+import { composerPullRequestSuggestions } from "@t3tools/shared/composerPullRequestMatches";
 import { resolveFilesystemReadAccess } from "@t3tools/client-runtime/state/filesystem";
 import { environmentSession } from "./session";
 import { useEnvironmentPresentation } from "./presentation";
 import { mergeBranchRefPages, type VcsRefTarget } from "@t3tools/client-runtime/state/vcs";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type {
   EnvironmentId,
   OrchestrationV2ProjectedTurnItem,
   ProjectId,
+  ThreadId,
   ThreadPullRequestLink,
   VcsListRefsInput,
   VcsListRefsResult,
@@ -43,12 +37,11 @@ import { useEffect, useMemo, useState } from "react";
 
 import { appAtomRegistry } from "./atom-registry";
 import { orchestrationEnvironment } from "./orchestration";
-import { olderSettledThreads, threadFamilies } from "./threads";
+import { environmentThreadShells, olderSettledThreads, threadFamilies } from "./threads";
 import { projectEnvironment } from "./projects";
 import { useEnvironmentQuery } from "./query";
 import { msg, useMessages } from "gt-react-native";
 import { vcsEnvironment } from "./vcs";
-import { composerPullRequests } from "./pull-requests";
 import {
   buildCheckpointDiffTargets,
   type CheckpointDiffTarget,
@@ -114,109 +107,40 @@ export function useDebouncedValue<A>(value: A, delayMs: number): A {
   return debounced;
 }
 
+const NO_THREAD_SHELLS = Atom.make<ReadonlyArray<EnvironmentThreadShell>>([]);
+
+/**
+ * `#` suggestions from the pull requests already linked to the project's threads, the open thread's
+ * first. It never reads the host: listing a project there reads every repository it tracks.
+ */
 export function useComposerPullRequestSearch(input: {
   environmentId: EnvironmentId | null;
   projectId: ProjectId | null;
-  repository: string | null;
+  threadId?: ThreadId | null | undefined;
   threadPullRequests?: ReadonlyArray<ThreadPullRequestLink> | undefined;
   query: string | null;
 }) {
-  const query = useDebouncedValue(input.query, 180);
-  const linked =
-    input.projectId === null
-      ? []
-      : composerPullRequestsFromLinks(input.threadPullRequests ?? [], input.projectId);
-  const ready =
-    query === input.query &&
-    query !== null &&
-    input.environmentId !== null &&
-    input.projectId !== null &&
-    input.repository !== null;
-  const numeric = query !== null && /^\d*$/.test(query);
-  const list = useEnvironmentQuery(
-    ready
-      ? composerPullRequests.list({
-          environmentId: input.environmentId!,
-          input: {
-            projectId: input.projectId!,
-            state: "all",
-            limit: 200,
-            ...(!numeric && query ? { query } : {}),
-          },
-        })
-      : null,
+  const shells = useAtomValue(
+    input.query === null ? NO_THREAD_SHELLS : environmentThreadShells.visibleThreadShellsAtom,
   );
-  const number = numeric && query ? Number(query) : null;
-  const hasExact = list.data?.entries.some(
-    (entry) =>
-      entry.number === number && entry.repository.toLowerCase() === input.repository?.toLowerCase(),
-  );
-  const exact = useEnvironmentQuery(
-    ready && number !== null && Number.isSafeInteger(number) && number > 0 && !hasExact
-      ? composerPullRequests.detail({
-          environmentId: input.environmentId!,
-          input: { projectId: input.projectId!, repository: input.repository!, number },
-        })
-      : null,
-  );
-  // Only the host: the URL's full repository path would not match the project's selector.
-  const exactEntry = exact.data
-    ? { ...exact.data, host: legacyThreadPullRequestKey(exact.data).host }
-    : null;
-  const entries = (() => {
-    if (input.query === null || input.projectId === null || input.repository === null) return [];
-    if (/^\d*$/.test(input.query)) {
-      return filterComposerPullRequestMatches({
-        keyOf: threadPullRequestKeyOf,
-        entries: ready ? [...(exactEntry ? [exactEntry] : []), ...(list.data?.entries ?? [])] : [],
-        linked,
-        projectId: input.projectId,
-        repository: input.repository,
-        query: input.query,
-        limit: 20,
-      });
-    }
-    if (!ready) {
-      return withLinkedComposerPullRequestsFirst({
-        keyOf: threadPullRequestKeyOf,
-        matches: [],
-        linked,
-        query: input.query,
-        limit: 20,
-      });
-    }
-    const words = foldPullRequestCompletionSearch(query ?? "")
-      .split(/\s+/)
-      .filter(Boolean);
-    const found = [...(exactEntry ? [exactEntry] : []), ...(list.data?.entries ?? [])].filter(
-      (entry) =>
-        entry.projectId === input.projectId &&
-        entry.repository.toLowerCase() === input.repository?.toLowerCase() &&
-        words.every((word) =>
-          foldPullRequestCompletionSearch(
-            `${entry.title} ${entry.headBranch} ${entry.baseBranch}`,
-          ).includes(word),
-        ),
-    );
-    const unique = new Map<string, (typeof found)[number]>();
-    for (const entry of found) {
-      const key = threadPullRequestKeyOf(entry);
-      if (!unique.has(key)) unique.set(key, entry);
-    }
-    return withLinkedComposerPullRequestsFirst({
-      keyOf: threadPullRequestKeyOf,
-      matches: [...unique.values()].sort((left, right) =>
-        right.updatedAt.localeCompare(left.updatedAt),
-      ),
-      linked,
-      query: query ?? "",
-      limit: 20,
-    });
-  })();
   return {
-    entries,
-    isPending: input.query !== null && (query !== input.query || list.isPending || exact.isPending),
-    error: list.error ?? list.data?.errors[0]?.message ?? exact.error,
+    entries:
+      input.query === null || input.projectId === null
+        ? []
+        : composerPullRequestSuggestions({
+            keyOf: threadPullRequestKeyOf,
+            threadLinks: input.threadPullRequests ?? [],
+            projectLinks: shells.flatMap((shell) =>
+              shell.environmentId === input.environmentId &&
+              shell.projectId === input.projectId &&
+              shell.id !== input.threadId
+                ? (shell.pullRequests ?? [])
+                : [],
+            ),
+            projectId: input.projectId,
+            query: input.query,
+            limit: 20,
+          }),
   };
 }
 

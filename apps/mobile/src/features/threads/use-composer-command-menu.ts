@@ -382,7 +382,7 @@ export function useComposerCommandMenu({
   const pullRequestSearch = useComposerPullRequestSearch({
     environmentId,
     projectId: pullRequestProjectId,
-    repository: pullRequestRepository,
+    threadId: currentThreadId,
     threadPullRequests,
     query: trigger?.kind === "pull-request" ? trigger.query : null,
   });
@@ -722,13 +722,11 @@ export function useComposerCommandMenu({
     trigger,
     items,
     skills,
-    isLoading:
-      trigger?.kind === "pull-request" ? pullRequestSearch.isPending : pathSearch.isPending,
+    isLoading: trigger?.kind !== "pull-request" && pathSearch.isPending,
     error:
-      trigger?.kind === "pull-request"
-        ? pullRequestProjectId === null || pullRequestRepository === null
-          ? gt`Pull requests are unavailable for this project.`
-          : pullRequestSearch.error
+      trigger?.kind === "pull-request" &&
+      (pullRequestProjectId === null || pullRequestRepository === null)
+        ? gt`Pull requests are unavailable for this project.`
         : null,
     onSelect,
   };

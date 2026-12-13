@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import type { ThreadPullRequestKey, ThreadPullRequestLink } from "@t3tools/contracts";
 
 import {
+  composerPullRequestSuggestions,
   composerPullRequestsFromLinks,
   filterComposerPullRequestMatches,
   withLinkedComposerPullRequestsFirst,
@@ -25,7 +26,6 @@ describe("filterComposerPullRequestMatches", () => {
       keyOf,
       entries: [entry(1234, "2026-01-03"), entry(123, "2026-01-01"), entry(1230, "2026-01-02")],
       projectId: "p1",
-      repository: "owner/repo",
       query: "123",
       limit: 10,
     });
@@ -61,10 +61,9 @@ describe("linked pull requests", () => {
   it("offers a linked pull request from another repository above the project's own", () => {
     const result = filterComposerPullRequestMatches({
       keyOf,
-      entries: [entry(4, "2026-01-03"), { ...entry(4, "2026-01-04"), repository: "owner/other" }],
+      entries: [entry(4, "2026-01-03"), { ...entry(4, "2026-01-04"), projectId: "p2" }],
       linked: composerPullRequestsFromLinks([link("owner/repo-b", 4)], "p1"),
       projectId: "p1",
-      repository: "owner/repo",
       query: "4",
       limit: 10,
     });
@@ -109,6 +108,47 @@ describe("linked pull requests", () => {
       entry(8, "2026-01-03"),
       linked[2],
       entry(9, "2026-01-05"),
+    ]);
+  });
+
+  it("suggests the thread's pull requests, then the project's other threads', from any repository", () => {
+    const suggest = (query: string) =>
+      composerPullRequestSuggestions({
+        keyOf,
+        threadLinks: [link("owner/repo", 12), link("owner/repo", 7, { snapshot: null })],
+        projectLinks: [
+          link("owner/repo-b", 2909, {
+            snapshot: { ...link("owner/repo-b", 2909).snapshot!, title: "Fix login" },
+          }),
+          link("owner/repo", 12),
+          link("owner/repo-c", 129, {
+            snapshot: {
+              ...link("owner/repo-c", 129).snapshot!,
+              updatedAt: "2026-01-03T00:00:00.000Z",
+            },
+          }),
+          link("owner/repo", 7),
+          link("owner/repo-c", 5, { source: "stack-dismissed" }),
+        ],
+        projectId: "p1",
+        query,
+        limit: 10,
+      }).map((match) => `${match.repository}#${match.number}`);
+
+    expect(suggest("")).toEqual([
+      "owner/repo#12",
+      "owner/repo-c#129",
+      "owner/repo-b#2909",
+      "owner/repo#7",
+    ]);
+    expect(suggest("2909")).toEqual(["owner/repo-b#2909"]);
+    expect(suggest("29")).toEqual(["owner/repo-c#129", "owner/repo-b#2909"]);
+    expect(suggest("login")).toEqual(["owner/repo-b#2909"]);
+    expect(suggest("repo")).toEqual([
+      "owner/repo#12",
+      "owner/repo-c#129",
+      "owner/repo-b#2909",
+      "owner/repo#7",
     ]);
   });
 });

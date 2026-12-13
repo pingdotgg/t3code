@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   pullRequestListAtom: {},
   searchEntries: vi.fn((): unknown => mocks.searchEntriesAtom),
   pullRequestList: vi.fn((): unknown => mocks.pullRequestListAtom),
+  pullRequestDetail: vi.fn((): unknown => ({})),
   listRefs: vi.fn(),
   threadSearch: vi.fn(),
   refresh: vi.fn(),
@@ -35,7 +36,7 @@ vi.mock("./presentation", () => ({
   }),
 }));
 vi.mock("./pull-requests", () => ({
-  composerPullRequests: { list: mocks.pullRequestList, detail: () => ({}) },
+  composerPullRequests: { list: mocks.pullRequestList, detail: mocks.pullRequestDetail },
 }));
 vi.mock("./projects", () => ({
   projectEnvironment: { searchEntries: mocks.searchEntries },
@@ -46,6 +47,36 @@ vi.mock("./orchestration", () => ({
 }));
 vi.mock("./vcs", () => ({ vcsEnvironment: { listRefs: mocks.listRefs } }));
 vi.mock("./threads", () => ({
+  // Another thread of the project links a pull request outside the project's root repository.
+  environmentThreadShells: {
+    visibleThreadShellsAtom: Atom.make([
+      {
+        environmentId: "test-environment",
+        projectId: "project-1",
+        id: "other-thread",
+        pullRequests: [
+          {
+            host: "github.com",
+            repository: "owner/other",
+            number: 2909,
+            url: "https://github.com/owner/other/pull/2909",
+            source: "agent",
+            linkedAt: "2026-07-01T00:00:00.000Z",
+            snapshot: {
+              state: "open",
+              title: "Fix login",
+              headBranch: "fix/login",
+              baseBranch: "main",
+              isDraft: false,
+              updatedAt: "2026-07-02T00:00:00.000Z",
+              syncedAt: "2026-07-02T00:00:00.000Z",
+            },
+            stack: null,
+          },
+        ],
+      },
+    ]),
+  },
   olderSettledThreads: { olderSettledAtom: () => Atom.make(null) },
   threadFamilies: { mountRows: () => () => {} },
 }));
@@ -384,15 +415,17 @@ it("# builds suggestions without asking the server to list the project's pull re
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.useFakeTimers();
   mocks.pullRequestList.mockClear();
+  mocks.pullRequestDetail.mockClear();
   const root = createRoot(document.createElement("div"));
+  const shown: Array<ReadonlyArray<string>> = [];
   function Probe({ query }: { readonly query: string }) {
-    useComposerPullRequestSearch({
+    const search = useComposerPullRequestSearch({
       environmentId: EnvironmentId.make("test-environment"),
       projectId: ProjectId.make("project-1"),
-      repository: "owner/repo",
       threadPullRequests: [],
       query,
     });
+    shown.push(search.entries.map((entry) => `${entry.repository}#${entry.number}`));
     return null;
   }
   act(() => root.render(<Probe query="" />));
@@ -402,6 +435,9 @@ it("# builds suggestions without asking the server to list the project's pull re
   act(() => root.unmount());
   vi.useRealTimers();
 
+  expect(shown.at(0)).toEqual(["owner/other#2909"]);
+  expect(shown.at(-1)).toEqual(["owner/other#2909"]);
   // The project-wide listing reads every tracked repository from the host.
   expect(mocks.pullRequestList).not.toHaveBeenCalled();
+  expect(mocks.pullRequestDetail).not.toHaveBeenCalled();
 });
