@@ -1,11 +1,11 @@
-export const SIDEBAR_WIDGETS_STORAGE_KEY = "cue:right-sidebar-widgets:v2";
+export const SIDEBAR_WIDGETS_STORAGE_KEY = "cue:right-sidebar-widgets:v3";
 const SIDEBAR_WIDGETS_CHANGE_EVENT = "cue:right-sidebar-widgets-change";
 
 export const SIDEBAR_WIDGET_IDS = [
   "needsYou",
   "working",
-  "deployQueue",
-  "recent",
+  "readyToDeploy",
+  "deploying",
   "schedules",
 ] as const;
 export type SidebarWidgetId = (typeof SIDEBAR_WIDGET_IDS)[number];
@@ -13,17 +13,16 @@ export type SidebarWidgetId = (typeof SIDEBAR_WIDGET_IDS)[number];
 export interface SidebarWidgetPreferences {
   readonly needsYou: boolean;
   readonly working: boolean;
-  readonly deployQueue: boolean;
-  readonly recent: boolean;
+  readonly readyToDeploy: boolean;
+  readonly deploying: boolean;
   readonly schedules: boolean;
 }
 
-/** Recent and Schedules stay off by default so the right sidebar stays focused on live work. */
 export const DEFAULT_SIDEBAR_WIDGETS: SidebarWidgetPreferences = {
   needsYou: true,
   working: true,
-  deployQueue: true,
-  recent: false,
+  readyToDeploy: true,
+  deploying: true,
   schedules: false,
 };
 
@@ -41,11 +40,14 @@ export function parseSidebarWidgets(raw: string | null): SidebarWidgetPreference
         typeof record.needsYou === "boolean" ? record.needsYou : DEFAULT_SIDEBAR_WIDGETS.needsYou,
       working:
         typeof record.working === "boolean" ? record.working : DEFAULT_SIDEBAR_WIDGETS.working,
-      deployQueue:
-        typeof record.deployQueue === "boolean"
-          ? record.deployQueue
-          : DEFAULT_SIDEBAR_WIDGETS.deployQueue,
-      recent: typeof record.recent === "boolean" ? record.recent : DEFAULT_SIDEBAR_WIDGETS.recent,
+      readyToDeploy:
+        typeof record.readyToDeploy === "boolean"
+          ? record.readyToDeploy
+          : DEFAULT_SIDEBAR_WIDGETS.readyToDeploy,
+      deploying:
+        typeof record.deploying === "boolean"
+          ? record.deploying
+          : DEFAULT_SIDEBAR_WIDGETS.deploying,
       schedules:
         typeof record.schedules === "boolean"
           ? record.schedules
@@ -60,8 +62,8 @@ export function isDefaultSidebarWidgets(prefs: SidebarWidgetPreferences): boolea
   return (
     prefs.needsYou === DEFAULT_SIDEBAR_WIDGETS.needsYou &&
     prefs.working === DEFAULT_SIDEBAR_WIDGETS.working &&
-    prefs.deployQueue === DEFAULT_SIDEBAR_WIDGETS.deployQueue &&
-    prefs.recent === DEFAULT_SIDEBAR_WIDGETS.recent &&
+    prefs.readyToDeploy === DEFAULT_SIDEBAR_WIDGETS.readyToDeploy &&
+    prefs.deploying === DEFAULT_SIDEBAR_WIDGETS.deploying &&
     prefs.schedules === DEFAULT_SIDEBAR_WIDGETS.schedules
   );
 }
@@ -82,12 +84,12 @@ export function readSidebarWidgets(): SidebarWidgetPreferences {
 export function writeSidebarWidgets(next: SidebarWidgetPreferences): void {
   if (typeof window === "undefined") return;
   try {
-    const serialized = JSON.stringify(next);
     if (isDefaultSidebarWidgets(next)) {
       window.localStorage.removeItem(SIDEBAR_WIDGETS_STORAGE_KEY);
       cachedRaw = null;
       cachedSnapshot = DEFAULT_SIDEBAR_WIDGETS;
     } else {
+      const serialized = JSON.stringify(next);
       window.localStorage.setItem(SIDEBAR_WIDGETS_STORAGE_KEY, serialized);
       cachedRaw = serialized;
       cachedSnapshot = next;

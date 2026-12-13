@@ -1,10 +1,8 @@
 import { presentThreadShell } from "@t3tools/client-runtime/state/models";
-import type { EnvironmentThreadStructure } from "@t3tools/client-runtime/state/models";
+import { partitionThreadList } from "@t3tools/client-runtime/state/thread-list";
 import {
   EnvironmentId,
-  NodeId,
   ProjectId,
-  ProviderDriverKind,
   ProviderInstanceId,
   RunId,
   ThreadId,
@@ -14,22 +12,16 @@ import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  buildSubagentStatusHints,
   CUE_USER_DISPLAY_NAME_STORAGE_KEY,
-  describeThreadPlainly,
-  extractActiveProjectionSubagents,
+  deriveRightSidebarActivity,
   extractLatestSnippet,
-  extractWorkingActivityDetail,
   formatSidebarGreeting,
-  groupLiveThreads,
   inferUserFirstName,
-  isReadyToShipThread,
   isSubagentThread,
   readSavedUserDisplayName,
   resolveSidebarGreetingPeriod,
   sanitizeUserDisplayName,
   subscribeUserDisplayName,
-  summarizeLiveThreadsStatus,
   writeSavedUserDisplayName,
 } from "./cueThreadStatus.ts";
 
@@ -37,6 +29,7 @@ const ENV = EnvironmentId.make("env-1");
 const PROJECT = ProjectId.make("proj-1");
 const PROVIDER = ProviderInstanceId.make("antigravity");
 const NOW = DateTime.makeUnsafe("2026-11-28T08:45:00.000Z");
+const NOW_ISO = "2026-11-28T08:45:00.000Z";
 
 function makeShell(id: string, overrides: Partial<OrchestrationV2ThreadShell> = {}) {
   const threadId = ThreadId.make(id);
@@ -82,7 +75,7 @@ function makeShell(id: string, overrides: Partial<OrchestrationV2ThreadShell> = 
   return presentThreadShell(ENV, raw);
 }
 
-function makeNativeSubagentShell(
+function makeSubagentShell(
   id: string,
   parentId: string,
   overrides: Partial<OrchestrationV2ThreadShell> = {},
@@ -103,446 +96,257 @@ function makeNativeSubagentShell(
   });
 }
 
-describe("describeThreadPlainly", () => {
-  it("reports running provider-native subagents as Working using parent subagent hints", () => {
-    const child = makeNativeSubagentShell("sub-running", "parent-1");
-    expect(child.runtime).toBeNull();
-    expect(child.latestRun).toBeNull();
-
-    const state = describeThreadPlainly(child, {
-      subagentHint: { status: "running", startedAt: "2026-11-28T08:44:00.000Z" },
-    });
-    expect(state).toMatchObject({
-      label: "Working",
-      tone: "working",
-      active: true,
-      startedAt: "2026-11-28T08:44:00.000Z",
-    });
-
-    expect(describeThreadPlainly(child, { subagentHint: { status: "pending" } })).toMatchObject({
-      label: "Working",
-      tone: "working",
-      active: true,
-    });
-  });
-
-  it("reports running provider-native subagents via parent pendingBackgroundTasks when detail is unloaded", () => {
-    const child = makeNativeSubagentShell("sub-bg", "parent-1");
-    const parent = makeShell("parent-1", {
-      latestRunId: RunId.make("run-1"),
-      status: "completed",
-      pendingBackgroundTasks: [
-        {
-          taskId: "call-1",
-          kind: "subagent",
-          childThreadId: child.id,
-          description: "Voice Failure Debugger",
-        },
-      ],
-    });
-
-    expect(describeThreadPlainly(child, { parentShell: parent })).toMatchObject({
-      label: "Working",
-      tone: "working",
-      active: true,
-    });
-  });
-
-  it("reports finished provider-native subagents as Done (never Idle), including Antigravity idle status", () => {
-    const child = makeNativeSubagentShell("sub-done", "parent-1");
-
-    expect(describeThreadPlainly(child, { subagentHint: { status: "idle" } })).toMatchObject({
-      label: "Done",
-      tone: "done",
-      active: false,
-    });
-
-    expect(describeThreadPlainly(child, { subagentHint: { status: "completed" } })).toMatchObject({
-      label: "Done",
-      tone: "done",
-      active: false,
-    });
-
-    // Unloaded finished parent with no pending background tasks still shows Done, never Idle.
-    expect(describeThreadPlainly(child)).toMatchObject({
-      label: "Done",
-      tone: "done",
-      active: false,
-    });
-  });
-
-  it("reports failed and stopped provider-native subagents accurately", () => {
-    const child = makeNativeSubagentShell("sub-err", "parent-1");
-
-    expect(describeThreadPlainly(child, { subagentHint: { status: "failed" } })).toMatchObject({
-      label: "Error",
-      tone: "error",
-      active: false,
-    });
-
-    expect(describeThreadPlainly(child, { subagentHint: { status: "cancelled" } })).toMatchObject({
-      label: "Stopped",
-      tone: "idle",
-      active: false,
-    });
-  });
-
-  it("handles app-owned delegated subagents with real runs", () => {
-    const running = makeShell("delegated-run", {
-      createdBy: "agent",
-      creationSource: "mcp",
-      lineage: {
-        rootThreadId: ThreadId.make("parent-1"),
-        parentThreadId: ThreadId.make("parent-1"),
-        relationshipToParent: "subagent",
-      },
-      latestRunId: RunId.make("run-1"),
-      activeRunId: RunId.make("run-1"),
-      activityRunStatus: "running",
-      status: "running",
-    });
-    expect(describeThreadPlainly(running)).toMatchObject({
-      label: "Working",
-      tone: "working",
-      active: true,
-    });
-
-    const completed = makeShell("delegated-done", {
-      createdBy: "agent",
-      creationSource: "mcp",
-      lineage: {
-        rootThreadId: ThreadId.make("parent-1"),
-        parentThreadId: ThreadId.make("parent-1"),
-        relationshipToParent: "subagent",
-      },
-      latestRunId: RunId.make("run-2"),
-      status: "completed",
-    });
-    expect(describeThreadPlainly(completed)).toMatchObject({
-      label: "Done",
-      tone: "done",
-      active: false,
-    });
-
-    const failed = makeShell("delegated-fail", {
-      createdBy: "agent",
-      creationSource: "mcp",
-      lineage: {
-        rootThreadId: ThreadId.make("parent-1"),
-        parentThreadId: ThreadId.make("parent-1"),
-        relationshipToParent: "subagent",
-      },
-      latestRunId: RunId.make("run-3"),
-      status: "failed",
-      lastError: "boom",
-    });
-    expect(describeThreadPlainly(failed)).toMatchObject({
-      label: "Error",
-      tone: "error",
-      active: false,
-    });
-  });
-
-  it("prefers live progress over prompt for active subagents", () => {
-    const child = makeNativeSubagentShell("sub-progress", "parent-1", {
-      title: "Subagent: Voice Debugger",
-    });
-
-    const state = describeThreadPlainly(child, {
-      subagentHint: {
-        status: "running",
-        progress: "Running `vp test run` on voiceBriefing.test.ts",
-        prompt: "Investigate neural TTS fallback regressions",
-      },
-    });
-
-    expect(state).toMatchObject({
-      label: "Working",
-      tone: "working",
-      active: true,
-      activityDetail: "Running vp test run on voiceBriefing.test.ts",
-    });
-  });
-
-  it("uses cleaned 1-line prompt for active Antigravity/ACP subagents without progress", () => {
-    const child = makeNativeSubagentShell("sub-prompt", "parent-1", {
-      title: "Subagent: Sidebar Subtitle Worker",
-    });
-
-    const state = describeThreadPlainly(child, {
-      subagentHint: {
-        status: "running",
-        progress: null,
-        prompt:
-          "- Update [cueThreadStatus.ts](file:///repo/cueThreadStatus.ts)\n- Add `activityDetail` subtitle support",
-      },
-    });
-
-    expect(state).toMatchObject({
-      label: "Working",
-      tone: "working",
-      active: true,
-      activityDetail: "Update cueThreadStatus.ts Add activityDetail subtitle support",
-    });
-  });
-
-  it("falls back to parent pendingBackgroundTasks description when hint has no progress or prompt", () => {
-    const child = makeNativeSubagentShell("sub-pending-desc", "parent-1", {
-      title: "Subagent: Codebase Researcher",
-    });
-    const parent = makeShell("parent-1", {
-      latestRunId: RunId.make("run-1"),
-      status: "completed",
-      pendingBackgroundTasks: [
-        {
-          taskId: "call-42",
-          kind: "subagent",
-          childThreadId: child.id,
-          description: "Inspecting provider projection wiring in `entities.ts`",
-        },
-      ],
-    });
-
-    const state = describeThreadPlainly(child, { parentShell: parent });
-    expect(state).toMatchObject({
-      label: "Working",
-      tone: "working",
-      active: true,
-      activityDetail: "Inspecting provider projection wiring in entities.ts",
-    });
-  });
-
-  it("uses result or lastError as activityDetail for failed subagents", () => {
-    const nativeFailed = makeNativeSubagentShell("sub-fail-result", "parent-1", {
-      title: "Subagent: Test Runner",
-    });
-    expect(
-      describeThreadPlainly(nativeFailed, {
-        subagentHint: {
-          status: "failed",
-          result: "AssertionError: expected 2 to be 3",
-          progress: "Running unit tests",
-          prompt: "Run unit tests",
-        },
-      }),
-    ).toMatchObject({
-      label: "Error",
-      tone: "error",
-      active: false,
-      activityDetail: "AssertionError: expected 2 to be 3",
-    });
-
-    const delegatedFailed = makeShell("delegated-fail-err", {
-      createdBy: "agent",
-      creationSource: "mcp",
-      title: "Subagent: Migration Runner",
-      lineage: {
-        rootThreadId: ThreadId.make("parent-1"),
-        parentThreadId: ThreadId.make("parent-1"),
-        relationshipToParent: "subagent",
-      },
-      latestRunId: RunId.make("run-9"),
-      status: "failed",
-      lastError: "SQLITE_BUSY: database is locked",
-    });
-    expect(describeThreadPlainly(delegatedFailed)).toMatchObject({
-      label: "Error",
-      tone: "error",
-      active: false,
-      activityDetail: "SQLITE_BUSY: database is locked",
-    });
-  });
-
-  it("drops activityDetail when it duplicates shell.title or its formatted display title", () => {
-    const child = makeNativeSubagentShell("sub-dedup", "parent-1", {
-      title: "Subagent: Voice Failure Debugger",
-    });
-
-    expect(
-      describeThreadPlainly(child, {
-        subagentHint: {
-          status: "running",
-          prompt: "  voice failure debugger  ",
-        },
-      }).activityDetail,
-    ).toBeNull();
-
-    expect(
-      describeThreadPlainly(child, {
-        subagentHint: {
-          status: "running",
-          prompt: "Subagent: Voice Failure Debugger",
-        },
-      }).activityDetail,
-    ).toBeNull();
-  });
-
-  it("classifies top-level threads and does not treat user forks as subagents", () => {
-    const fork = makeShell("fork-1", {
-      lineage: {
-        rootThreadId: ThreadId.make("parent-1"),
-        parentThreadId: ThreadId.make("parent-1"),
-        relationshipToParent: "fork",
-      },
-    });
-    expect(isSubagentThread(fork)).toBe(false);
-    expect(describeThreadPlainly(fork)).toMatchObject({
-      label: "Idle",
-      tone: "idle",
-      active: false,
-    });
-
-    const waitingOnBg = makeShell("parent-bg", {
-      latestRunId: RunId.make("run-1"),
-      status: "completed",
-      pendingBackgroundTasks: [{ taskId: "bg-1", kind: "subagent", description: "Worker" }],
-    });
-    expect(describeThreadPlainly(waitingOnBg)).toMatchObject({
-      label: "Waiting",
-      tone: "waiting",
-      active: true,
-    });
-  });
-});
-
-describe("buildSubagentStatusHints & summarizeLiveThreadsStatus", () => {
-  it("extracts hints from parent projections and counts running native subagents in spoken status", () => {
-    const parentId = ThreadId.make("parent-1");
-    const runningChild = makeNativeSubagentShell("sub-1", "parent-1");
-    const finishedChild = makeNativeSubagentShell("sub-2", "parent-1");
-    const parent = makeShell("parent-1", {
-      latestRunId: RunId.make("run-1"),
-      activeRunId: RunId.make("run-1"),
-      activityRunStatus: "running",
-      status: "running",
-    });
-
-    const parentStructure = {
-      environmentId: ENV,
-      projection: {
-        thread: {
-          id: parentId,
-          creationSource: "web",
-          lineage: parent.lineage,
-        },
-        nodes: [],
-        subagents: [
-          {
-            id: NodeId.make("n-1"),
-            childThreadId: runningChild.id,
-            status: "running",
-            progress: "Checking sidebar status rendering",
-            prompt: "Add live subagent activity subtitles",
-            result: null,
-            startedAt: NOW,
-            updatedAt: NOW,
-          },
-          {
-            id: NodeId.make("n-2"),
-            childThreadId: finishedChild.id,
-            status: "idle",
-            progress: null,
-            prompt: "",
-            result: "Completed verification",
-            startedAt: NOW,
-            updatedAt: NOW,
-          },
-        ],
-      },
-    } as unknown as EnvironmentThreadStructure;
-
-    const hints = buildSubagentStatusHints([parentStructure]);
-    expect(hints.get(`${ENV}:${runningChild.id}`)).toMatchObject({
-      status: "running",
-      progress: "Checking sidebar status rendering",
-      prompt: "Add live subagent activity subtitles",
-      result: null,
-    });
-    expect(hints.get(`${ENV}:${finishedChild.id}`)).toMatchObject({
-      status: "idle",
-      progress: null,
-      prompt: null,
-      result: "Completed verification",
-    });
-
-    expect(summarizeLiveThreadsStatus([parent, runningChild, finishedChild], hints)).toEqual({
-      workingThreads: 1,
-      waitingThreads: 0,
-      errorThreads: 0,
-      runningSubagents: 1,
-    });
-  });
-
-  it("groups live threads into Needs you, Working, and Recent buckets", () => {
-    const approvalThread = makeShell("t-approval", {
+describe("deriveRightSidebarActivity", () => {
+  it("routes real user decisions into Needs you and excludes completed, idle, settled, bot, and snoozed threads", () => {
+    const approval = makeShell("t-approval", {
       title: "Approval thread",
       pendingRuntimeRequest: {
-        kind: "approval",
-        requestId: "req-1",
+        id: "req-1",
+        kind: "command_approval",
         createdAt: NOW,
       } as unknown as OrchestrationV2ThreadShell["pendingRuntimeRequest"],
     });
-    const inputThread = makeShell("t-input", {
+    const input = makeShell("t-input", {
       title: "Input thread",
       pendingRuntimeRequest: {
+        id: "req-2",
         kind: "user_input",
-        requestId: "req-2",
         createdAt: NOW,
       } as unknown as OrchestrationV2ThreadShell["pendingRuntimeRequest"],
     });
-    const errorThread = makeShell("t-error", {
+    const guest = makeShell("t-guest", {
+      title: "Guest question",
+      pendingGuestMessageCount: 1,
+    });
+    const plan = makeShell("t-plan", {
+      title: "Plan ready",
+      interactionMode: "plan",
+      status: "completed",
+      latestRunId: RunId.make("run-plan"),
+      hasActionableProposedPlan: true,
+    });
+    const unseenError = makeShell("t-error", {
       title: "Failed thread",
       status: "failed",
       latestRunId: RunId.make("run-err"),
+      lastError: "Build failed",
     });
-    const workingThread = makeShell("t-working", {
-      title: "Working thread",
-      status: "running",
-      activityRunStatus: "running",
-      activeRunId: RunId.make("run-work"),
-      latestRunId: RunId.make("run-work"),
+    const seenError = makeShell("t-seen-error", {
+      title: "Inspected failure",
+      status: "failed",
+      latestRunId: RunId.make("run-seen"),
+      latestRunCompletedAt: DateTime.makeUnsafe("2026-11-28T08:40:00.000Z"),
+      lastVisitedAt: DateTime.makeUnsafe("2026-11-28T08:44:00.000Z"),
     });
-    const waitingBgThread = makeShell("t-bg", {
-      title: "Waiting on subagent",
-      pendingBackgroundTasks: [
-        {
-          id: "bg-1",
-          kind: "subagent",
-          childThreadId: ThreadId.make("c-1"),
-          description: "Running tests",
-          startedAt: NOW,
-        },
-      ] as unknown as OrchestrationV2ThreadShell["pendingBackgroundTasks"],
-    });
-    const doneThread = makeShell("t-done", {
-      title: "Done thread",
+    const completed = makeShell("t-done", {
+      title: "Finished thread",
       status: "completed",
       latestRunId: RunId.make("run-done"),
     });
+    const settledError = makeShell("t-settled", {
+      title: "Settled failure",
+      status: "failed",
+      latestRunId: RunId.make("run-set"),
+      settledOverride: "settled",
+      settledAt: NOW,
+    });
+    const botThread = makeShell("bot-chat:helper", {
+      title: "Bot helper",
+      status: "running",
+      activityRunStatus: "running",
+      latestRunId: RunId.make("run-bot"),
+      activeRunId: RunId.make("run-bot"),
+    });
+    const snoozed = makeShell("t-snoozed", {
+      title: "Snoozed plan",
+      hasActionableProposedPlan: true,
+      snoozedAt: DateTime.makeUnsafe("2026-11-28T08:00:00.000Z"),
+      snoozedUntil: DateTime.makeUnsafe("2026-11-28T10:00:00.000Z"),
+    });
 
-    const entries = [
-      approvalThread,
-      inputThread,
-      errorThread,
-      workingThread,
-      waitingBgThread,
-      doneThread,
-    ].map((shell) => ({ shell, state: describeThreadPlainly(shell) }));
+    const result = deriveRightSidebarActivity(
+      [
+        snoozed,
+        botThread,
+        settledError,
+        completed,
+        seenError,
+        unseenError,
+        plan,
+        guest,
+        input,
+        approval,
+      ],
+      NOW_ISO,
+    );
 
-    const grouped = groupLiveThreads(entries);
-    expect(grouped.needsYou.map((item) => item.shell.id)).toEqual([
-      approvalThread.id,
-      inputThread.id,
-      errorThread.id,
+    expect(result.needsYou.map((entry) => [entry.shell.id, entry.kind, entry.requestId])).toEqual([
+      [approval.id, "approval", "req-1"],
+      [input.id, "user_input", null],
+      [guest.id, "guest_request", null],
+      [plan.id, "plan_ready", null],
+      [unseenError.id, "error", null],
     ]);
-    expect(grouped.working.map((item) => item.shell.id)).toEqual([
-      workingThread.id,
-      waitingBgThread.id,
-    ]);
-    expect(grouped.recent.map((item) => item.shell.id)).toEqual([doneThread.id]);
+    expect(result.working).toEqual([]);
   });
 
-  it("formats compact greetings, infers user first name, and detects ready-to-ship & plan-ready threads", () => {
+  it("keeps actively running threads in Working even with stale lastError or proposed plan", () => {
+    const running = makeShell("t-running", {
+      title: "Active run",
+      status: "running",
+      activityRunStatus: "running",
+      activeRunId: RunId.make("run-1"),
+      latestRunId: RunId.make("run-1"),
+      lastError: "Old error from earlier turn",
+      hasActionableProposedPlan: true,
+    });
+    const remote = {
+      ...makeShell("t-remote", { title: "Remote delegated thread" }),
+      remoteWorking: true,
+    };
+
+    const result = deriveRightSidebarActivity([running, remote], NOW_ISO);
+    expect(result.needsYou).toEqual([]);
+    expect(result.working.map((entry) => entry.shell.id)).toEqual([running.id, remote.id]);
+    expect(result.workingThreadKeys.has(`${ENV}:${running.id}`)).toBe(true);
+    expect(result.workingThreadKeys.has(`${ENV}:${remote.id}`)).toBe(true);
+  });
+
+  it("surfaces checkout labels and checkout queue owner for starting/queued threads", () => {
+    const owner = makeShell("t-owner", {
+      title: "Refactor auth",
+      status: "running",
+      activityRunStatus: "running",
+      activeRunId: RunId.make("run-owner"),
+      latestRunId: RunId.make("run-owner"),
+      branch: "main",
+      worktreePath: null,
+      updatedAt: DateTime.makeUnsafe("2026-11-28T08:45:00.000Z"),
+    });
+    const waiting = makeShell("t-queued", {
+      title: "Update tests",
+      status: "starting",
+      activityRunStatus: "starting",
+      activeRunId: RunId.make("run-wait"),
+      latestRunId: RunId.make("run-wait"),
+      branch: "main",
+      worktreePath: null,
+      updatedAt: DateTime.makeUnsafe("2026-11-28T08:44:00.000Z"),
+    });
+    const worktree = makeShell("t-wt", {
+      title: "Worktree feature",
+      status: "running",
+      activityRunStatus: "running",
+      activeRunId: RunId.make("run-wt"),
+      latestRunId: RunId.make("run-wt"),
+      branch: "feat/clean-sidebar",
+      worktreePath: "/Users/luke/.cue/worktrees/cue/feat-clean-sidebar",
+      goal: {
+        objective: "Rewrite right sidebar",
+        status: "active",
+      },
+      updatedAt: DateTime.makeUnsafe("2026-11-28T08:43:00.000Z"),
+    });
+
+    const result = deriveRightSidebarActivity([waiting, owner, worktree], NOW_ISO);
+    expect(result.working.map((entry) => entry.shell.id)).toEqual([
+      owner.id,
+      waiting.id,
+      worktree.id,
+    ]);
+    expect(result.working[0]).toMatchObject({
+      checkoutLabel: null,
+      checkoutIsLocal: true,
+      waitingForTitle: null,
+    });
+    expect(result.working[1]).toMatchObject({
+      checkoutLabel: null,
+      checkoutIsLocal: true,
+      waitingForTitle: "Refactor auth",
+      detail: null,
+    });
+    expect(result.working[2]).toMatchObject({
+      checkoutLabel: "feat/clean-sidebar",
+      checkoutIsLocal: false,
+      waitingForTitle: null,
+      detail: "Rewrite right sidebar",
+    });
+  });
+
+  it("attaches active child subagents and pending background tasks to working parents without projections", () => {
+    const childShell = makeSubagentShell("sub-1", "parent-1", {
+      title: "Subagent: Codebase Researcher",
+    });
+    const delegatedChild = makeSubagentShell("sub-2", "parent-1", {
+      title: "Subagent: Test Runner",
+      creationSource: "mcp",
+      latestRunId: RunId.make("run-sub-2"),
+      activeRunId: RunId.make("run-sub-2"),
+      activityRunStatus: "running",
+      status: "running",
+    });
+    const orphanChild = makeSubagentShell("sub-orphan", "parent-done", {
+      title: "Subagent: Background Sweeper",
+      creationSource: "mcp",
+      latestRunId: RunId.make("run-orphan"),
+      activeRunId: RunId.make("run-orphan"),
+      activityRunStatus: "running",
+      status: "running",
+    });
+    const parent = makeShell("parent-1", {
+      title: "Parent task",
+      status: "completed",
+      latestRunId: RunId.make("run-parent"),
+      runningSubagentCount: 3,
+      pendingBackgroundTasks: [
+        {
+          taskId: "bg-1",
+          kind: "subagent",
+          childThreadId: childShell.id,
+          description: "Inspecting `Sidebar.tsx` left-path wiring",
+        },
+        {
+          taskId: "bg-pending-only",
+          kind: "subagent",
+          description: "Checking release queue",
+        },
+      ],
+    });
+    const userFork = makeShell("fork-1", {
+      lineage: {
+        rootThreadId: parent.id,
+        parentThreadId: parent.id,
+        relationshipToParent: "fork",
+      },
+    });
+    expect(isSubagentThread(userFork)).toBe(false);
+
+    const result = deriveRightSidebarActivity(
+      [parent, childShell, delegatedChild, orphanChild, userFork],
+      NOW_ISO,
+    );
+    expect(result.working).toHaveLength(1);
+    expect(result.working[0]?.shell.id).toBe(parent.id);
+    expect(result.working[0]?.status).toBe("waiting");
+    expect(result.working[0]?.subagentCount).toBe(3);
+    expect(result.working[0]?.subagents.map((s) => [s.title, s.detail])).toEqual([
+      ["Codebase Researcher", "Inspecting Sidebar.tsx left-path wiring"],
+      ["Test Runner", null],
+      ["Checking release queue", null],
+    ]);
+    expect(result.orphanSubagents.map((s) => s.title)).toEqual(["Background Sweeper"]);
+  });
+
+  it("extracts clean latest snippets and formats greetings", () => {
+    const shell = makeShell("t-snippet", {
+      latestVisibleMessage: {
+        id: "msg-1" as never,
+        role: "assistant",
+        text: "**Finished** updating the sidebar layout.",
+        updatedAt: NOW,
+      },
+    });
+    expect(extractLatestSnippet(shell)).toBe("Finished updating the sidebar layout.");
     expect(inferUserFirstName(["/Users/luke/Development/cue"])).toBe("Luke");
     expect(inferUserFirstName(["/home/ubuntu/app", "/Users/root/test"])).toBeNull();
     expect(resolveSidebarGreetingPeriod(9, false)).toBe("morning");
@@ -554,64 +358,59 @@ describe("buildSubagentStatusHints & summarizeLiveThreadsStatus", () => {
     expect(formatSidebarGreeting(20, "Luke", false)).toBe("Evening, Luke.");
     expect(formatSidebarGreeting(14, "Luke", true)).toBe("Welcome back, Luke.");
     expect(formatSidebarGreeting(9, null, false)).toBe("Good morning.");
+  });
 
-    const planThread = makeShell("t-plan", {
-      title: "Plan review",
-      hasActionableProposedPlan: true,
+  it("moves a completed thread out of right Working and back into the left active list", () => {
+    const olderIdle = makeShell("t-older", {
+      title: "Earlier thread",
+      createdAt: DateTime.makeUnsafe("2026-11-28T08:00:00.000Z"),
+      updatedAt: DateTime.makeUnsafe("2026-11-28T08:00:00.000Z"),
     });
-    const planState = describeThreadPlainly(planThread);
-    expect(planState.label).toBe("Plan ready");
-    expect(planState.needsUser).toBe(true);
+    const working = makeShell("t-job", {
+      title: "Finish rewrite",
+      status: "running",
+      activityRunStatus: "running",
+      activeRunId: RunId.make("run-job"),
+      latestRunId: RunId.make("run-job"),
+      createdAt: DateTime.makeUnsafe("2026-11-28T08:10:00.000Z"),
+      updatedAt: DateTime.makeUnsafe("2026-11-28T08:40:00.000Z"),
+    });
 
-    const branchDone = makeShell("t-branch-done", {
-      title: "Feature branch",
-      status: "completed",
-      branch: "feat/sidebar" as OrchestrationV2ThreadShell["branch"],
-      latestVisibleMessage: {
-        id: "msg-1" as never,
-        role: "assistant",
-        text: "**Finished** updating the sidebar layout.",
-        updatedAt: NOW,
-      },
+    const whileWorkingRight = deriveRightSidebarActivity([olderIdle, working], NOW_ISO);
+    const whileWorkingLeft = partitionThreadList({
+      threads: [olderIdle, working],
+      now: NOW_ISO,
+      workingShelfEnabled: true,
     });
-    const plainDone = makeShell("t-plain-done", {
-      title: "Chat only",
+    expect(whileWorkingRight.working.map((entry) => entry.shell.id)).toEqual([working.id]);
+    expect(whileWorkingRight.needsYou).toEqual([]);
+    expect(whileWorkingLeft.workingThreads.map((entry) => entry.id)).toEqual([working.id]);
+    expect(whileWorkingLeft.activeThreads.map((entry) => entry.id)).toEqual([olderIdle.id]);
+
+    const completed = makeShell("t-job", {
+      title: "Finish rewrite",
       status: "completed",
+      activityRunStatus: null,
+      activeRunId: null,
+      latestRunId: RunId.make("run-job"),
+      latestRunCompletedAt: DateTime.makeUnsafe("2026-11-28T08:44:00.000Z"),
+      createdAt: DateTime.makeUnsafe("2026-11-28T08:10:00.000Z"),
+      updatedAt: DateTime.makeUnsafe("2026-11-28T08:44:00.000Z"),
     });
-    expect(
-      isReadyToShipThread({ shell: branchDone, state: describeThreadPlainly(branchDone) }),
-    ).toBe(true);
-    expect(
-      isReadyToShipThread(
-        { shell: branchDone, state: describeThreadPlainly(branchDone) },
-        { hasDeployScript: true, undeployedCommits: 1, deploying: false },
-      ),
-    ).toBe(true);
-    expect(
-      isReadyToShipThread(
-        { shell: branchDone, state: describeThreadPlainly(branchDone) },
-        { hasDeployScript: true, undeployedCommits: 0, deploying: false },
-      ),
-    ).toBe(false);
-    expect(
-      isReadyToShipThread(
-        { shell: branchDone, state: describeThreadPlainly(branchDone) },
-        { hasDeployScript: false, undeployedCommits: 2, deploying: false },
-      ),
-    ).toBe(false);
-    expect(
-      isReadyToShipThread(
-        { shell: branchDone, state: describeThreadPlainly(branchDone) },
-        { hasDeployScript: true, undeployedCommits: 2, deploying: true },
-      ),
-    ).toBe(false);
-    expect(
-      isReadyToShipThread({ shell: branchDone, state: describeThreadPlainly(branchDone) }, null),
-    ).toBe(false);
-    expect(isReadyToShipThread({ shell: plainDone, state: describeThreadPlainly(plainDone) })).toBe(
-      false,
-    );
-    expect(extractLatestSnippet(branchDone)).toBe("Finished updating the sidebar layout.");
+
+    const afterDoneRight = deriveRightSidebarActivity([olderIdle, completed], NOW_ISO);
+    const afterDoneLeft = partitionThreadList({
+      threads: [olderIdle, completed],
+      now: NOW_ISO,
+      workingShelfEnabled: true,
+    });
+    expect(afterDoneRight.working).toEqual([]);
+    expect(afterDoneRight.needsYou).toEqual([]);
+    expect(afterDoneLeft.workingThreads).toEqual([]);
+    expect(afterDoneLeft.activeThreads.map((entry) => entry.id)).toEqual([
+      completed.id,
+      olderIdle.id,
+    ]);
   });
 });
 
@@ -678,203 +477,32 @@ describe("user display name persistence", () => {
       expect(readSavedUserDisplayName()).toBe("Alex Rivera");
       expect(notifications).toBe(1);
 
-      // Clearing to blank persists "" so callers can opt out of an OS-inferred fallback.
       writeSavedUserDisplayName("   ");
       expect(storage.get(CUE_USER_DISPLAY_NAME_STORAGE_KEY)).toBe("");
       expect(readSavedUserDisplayName()).toBe("");
       expect(notifications).toBe(2);
 
-      writeSavedUserDisplayName("");
-      expect(storage.get(CUE_USER_DISPLAY_NAME_STORAGE_KEY)).toBe("");
-      expect(readSavedUserDisplayName()).toBe("");
-      expect(notifications).toBe(3);
-
-      writeSavedUserDisplayName("Sam");
-      expect(readSavedUserDisplayName()).toBe("Sam");
-      expect(notifications).toBe(4);
-
-      // Passing null removes the key and restores the unset (fallback) state.
       writeSavedUserDisplayName(null);
       expect(storage.has(CUE_USER_DISPLAY_NAME_STORAGE_KEY)).toBe(false);
       expect(readSavedUserDisplayName()).toBeNull();
-      expect(notifications).toBe(5);
+      expect(notifications).toBe(3);
 
       const relevantStorageEvent = Object.assign(new Event("storage"), {
         key: CUE_USER_DISPLAY_NAME_STORAGE_KEY,
       });
       target.dispatchEvent(relevantStorageEvent);
-      expect(notifications).toBe(6);
+      expect(notifications).toBe(4);
 
       const unrelatedStorageEvent = Object.assign(new Event("storage"), {
         key: "other:key",
       });
       target.dispatchEvent(unrelatedStorageEvent);
-      expect(notifications).toBe(6);
+      expect(notifications).toBe(4);
 
       unsubscribe();
       writeSavedUserDisplayName("Taylor");
       expect(readSavedUserDisplayName()).toBe("Taylor");
-      expect(notifications).toBe(6);
+      expect(notifications).toBe(4);
     });
-  });
-});
-
-describe("extractWorkingActivityDetail & extractActiveProjectionSubagents", () => {
-  it("extracts live step detail for top-level working threads from turn items and fallbacks", () => {
-    const runId = RunId.make("run-live");
-    const workingShell = makeShell("thread-working", {
-      latestRunId: runId,
-      activeRunId: runId,
-      activityRunStatus: "running",
-      status: "running",
-      goal: {
-        objective: "Verify sidebar rendering",
-        status: "active",
-      },
-    });
-
-    const withCommand = {
-      environmentId: ENV,
-      projection: {
-        thread: { id: ThreadId.make("thread-working") },
-        subagents: [],
-        turnItems: [
-          {
-            type: "command_execution",
-            runId,
-            input: "vp test run apps/web/src/components/Sidebar.logic.test.ts\n",
-          },
-        ],
-      },
-    } as unknown as EnvironmentThreadStructure;
-
-    expect(describeThreadPlainly(workingShell, { projection: withCommand }).activityDetail).toBe(
-      "$ vp test run apps/web/src/components/Sidebar.logic.test.ts",
-    );
-
-    const withFileEdit = {
-      environmentId: ENV,
-      projection: {
-        thread: { id: ThreadId.make("thread-working") },
-        subagents: [],
-        turnItems: [
-          {
-            type: "file_change",
-            runId,
-            fileName: "apps/web/src/components/sidebar/SidebarThreadRow.tsx",
-          },
-        ],
-      },
-    } as unknown as EnvironmentThreadStructure;
-
-    expect(extractWorkingActivityDetail(workingShell, withFileEdit)).toBe(
-      "Editing SidebarThreadRow.tsx",
-    );
-
-    const withDynamicTool = {
-      environmentId: ENV,
-      projection: {
-        thread: { id: ThreadId.make("thread-working") },
-        subagents: [],
-        turnItems: [
-          {
-            type: "dynamic_tool",
-            runId,
-            toolName: "mcp_t3-code_preview_snapshot",
-            input: { toolSummary: "Inspect rendered sidebar layout" },
-          },
-        ],
-      },
-    } as unknown as EnvironmentThreadStructure;
-
-    expect(extractWorkingActivityDetail(workingShell, withDynamicTool)).toBe(
-      "Inspect rendered sidebar layout",
-    );
-
-    // Without a loaded projection, falls back to the shell's active goal objective.
-    expect(extractWorkingActivityDetail(workingShell, null)).toBe("Verify sidebar rendering");
-  });
-
-  it("extracts active projection subagents directly even without a child shell", () => {
-    const now = DateTime.makeUnsafe("2026-12-03T00:05:00.000Z");
-    const remoteEnv = EnvironmentId.make("env-remote");
-    const parentStructure = {
-      environmentId: ENV,
-      projection: {
-        thread: { id: ThreadId.make("parent-live") },
-        subagents: [
-          {
-            id: NodeId.make("sub-node-1"),
-            childThreadId: null,
-            driver: ProviderDriverKind.make("claudeAgent"),
-            providerInstanceId: ProviderInstanceId.make("claudeAgent"),
-            title: "Subagent: Codebase Researcher",
-            prompt: "Audit SidebarThreadRow layout",
-            progress: "Reading SidebarThreadRow.tsx",
-            status: "running",
-            startedAt: now,
-            updatedAt: now,
-            result: null,
-          },
-          {
-            id: NodeId.make("sub-node-remote"),
-            childThreadId: null,
-            remoteChild: {
-              environmentId: remoteEnv,
-              threadId: ThreadId.make("remote-child-1"),
-              label: "ai-vps",
-            },
-            driver: ProviderDriverKind.make("antigravity"),
-            providerInstanceId: ProviderInstanceId.make("codex"),
-            title: "Subagent: VPS Deploy Worker",
-            prompt: "Deploy branch",
-            progress: null,
-            status: "running",
-            startedAt: now,
-            updatedAt: now,
-            result: null,
-          },
-          {
-            id: NodeId.make("sub-node-2"),
-            childThreadId: ThreadId.make("child-done"),
-            driver: ProviderDriverKind.make("codex"),
-            providerInstanceId: ProviderInstanceId.make("codex"),
-            title: "Subagent: Linter",
-            prompt: "Run lint",
-            progress: null,
-            status: "completed",
-            startedAt: now,
-            updatedAt: now,
-            result: "Clean",
-          },
-        ],
-        turnItems: [],
-      },
-    } as unknown as EnvironmentThreadStructure;
-
-    expect(extractActiveProjectionSubagents(parentStructure)).toEqual([
-      {
-        key: `${ENV}:sub:sub-node-1`,
-        id: null,
-        environmentId: ENV,
-        providerEnvironmentId: ENV,
-        providerInstanceId: ProviderInstanceId.make("claudeAgent"),
-        driver: ProviderDriverKind.make("claudeAgent"),
-        title: "Codebase Researcher",
-        detail: "Reading SidebarThreadRow.tsx",
-        tone: "working",
-      },
-      {
-        key: `${ENV}:sub:sub-node-remote`,
-        id: null,
-        environmentId: ENV,
-        providerEnvironmentId: remoteEnv,
-        providerInstanceId: ProviderInstanceId.make("codex"),
-        driver: null,
-        title: "VPS Deploy Worker",
-        detail: "Deploy branch",
-        tone: "working",
-      },
-    ]);
   });
 });

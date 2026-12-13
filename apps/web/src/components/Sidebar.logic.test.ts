@@ -15,6 +15,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-status";
 import {
   shouldCreateNewThreadInCurrentProject,
+  shouldHideLeftWorkingShelf,
   resolveScopedNewThreadProjectRef,
   deleteSelectedThreadEntries,
   getFallbackThreadIdAfterDelete,
@@ -955,5 +956,38 @@ describe("resolveScopedNewThreadProjectRef", () => {
         viewed: { environmentId: "env-remote", projectId: "api-remote" },
       }),
     ).toBe(remote);
+  });
+});
+
+describe("shouldHideLeftWorkingShelf", () => {
+  it("hides the left Working shelf only on Cue when the right Working widget and Cue surface are enabled", () => {
+    expect(
+      shouldHideLeftWorkingShelf({
+        surface: "cue",
+        rightWorkingWidgetEnabled: true,
+        hiddenRightPanelSurfaces: [],
+      }),
+    ).toBe(true);
+    expect(
+      shouldHideLeftWorkingShelf({
+        surface: "cue",
+        rightWorkingWidgetEnabled: false,
+        hiddenRightPanelSurfaces: [],
+      }),
+    ).toBe(false);
+    expect(
+      shouldHideLeftWorkingShelf({
+        surface: "cue",
+        rightWorkingWidgetEnabled: true,
+        hiddenRightPanelSurfaces: ["tasks"],
+      }),
+    ).toBe(false);
+    expect(
+      shouldHideLeftWorkingShelf({
+        surface: "upstream",
+        rightWorkingWidgetEnabled: true,
+        hiddenRightPanelSurfaces: [],
+      }),
+    ).toBe(false);
   });
 });

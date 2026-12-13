@@ -15,6 +15,7 @@ import {
   parseSidebarWidgets,
   readSidebarWidgets,
   resetSidebarWidgets,
+  SIDEBAR_WIDGET_IDS,
   SIDEBAR_WIDGETS_STORAGE_KEY,
   subscribeSidebarWidgets,
   toggleSidebarWidget,
@@ -60,14 +61,27 @@ function withMockBrowserWindow(
 }
 
 describe("sidebarWidgets", () => {
-  it("defaults Recent and Schedules off and live monitor widgets on with v2 storage key", () => {
-    withMockBrowserWindow(() => {
-      expect(SIDEBAR_WIDGETS_STORAGE_KEY).toBe("cue:right-sidebar-widgets:v2");
+  it("exposes focused v3 widgets with Schedules off and no right-side Recent widget", () => {
+    withMockBrowserWindow(({ storage }) => {
+      // Stale v2 prefs (including old recent:true or working:false) must not carry over.
+      storage.set(
+        "cue:right-sidebar-widgets:v2",
+        JSON.stringify({ needsYou: false, working: false, recent: true, deployQueue: false }),
+      );
+
+      expect(SIDEBAR_WIDGETS_STORAGE_KEY).toBe("cue:right-sidebar-widgets:v3");
+      expect(SIDEBAR_WIDGET_IDS).toEqual([
+        "needsYou",
+        "working",
+        "readyToDeploy",
+        "deploying",
+        "schedules",
+      ]);
       expect(DEFAULT_SIDEBAR_WIDGETS).toEqual({
         needsYou: true,
         working: true,
-        deployQueue: true,
-        recent: false,
+        readyToDeploy: true,
+        deploying: true,
         schedules: false,
       });
       expect(readSidebarWidgets()).toEqual(DEFAULT_SIDEBAR_WIDGETS);
@@ -75,16 +89,21 @@ describe("sidebarWidgets", () => {
     });
   });
 
-  it("parses partial and invalid JSON safely", () => {
+  it("parses partial, stale, and invalid JSON safely while dropping removed keys", () => {
     expect(parseSidebarWidgets(null)).toEqual(DEFAULT_SIDEBAR_WIDGETS);
     expect(parseSidebarWidgets("not-json")).toEqual(DEFAULT_SIDEBAR_WIDGETS);
-    expect(parseSidebarWidgets('{"schedules":true,"deployQueue":false,"recent":"bad"}')).toEqual({
+    const parsed = parseSidebarWidgets(
+      '{"schedules":true,"readyToDeploy":false,"recent":true,"deployQueue":false,"deploying":"bad"}',
+    );
+    expect(parsed).toEqual({
       needsYou: true,
       working: true,
-      deployQueue: false,
-      recent: false,
+      readyToDeploy: false,
+      deploying: true,
       schedules: true,
     });
+    expect("recent" in parsed).toBe(false);
+    expect(isDefaultSidebarWidgets(parseSidebarWidgets('{"recent":true}'))).toBe(true);
   });
 
   it("toggles, persists, notifies subscribers, and resets cleanly", () => {
@@ -98,14 +117,13 @@ describe("sidebarWidgets", () => {
       expect(storage.get(SIDEBAR_WIDGETS_STORAGE_KEY)).toBeDefined();
       expect(listener).toHaveBeenCalledTimes(1);
 
-      const enabledRecent = toggleSidebarWidget("recent");
-      expect(enabledRecent.recent).toBe(true);
-      expect(isDefaultSidebarWidgets(enabledRecent)).toBe(false);
+      const hiddenReady = toggleSidebarWidget("readyToDeploy");
+      expect(hiddenReady.readyToDeploy).toBe(false);
+      expect(isDefaultSidebarWidgets(hiddenReady)).toBe(false);
       expect(listener).toHaveBeenCalledTimes(2);
 
-      const hiddenDeployQueue = toggleSidebarWidget("deployQueue");
-      expect(hiddenDeployQueue.deployQueue).toBe(false);
-      expect(isDefaultSidebarWidgets(hiddenDeployQueue)).toBe(false);
+      const hiddenDeploying = toggleSidebarWidget("deploying");
+      expect(hiddenDeploying.deploying).toBe(false);
       expect(listener).toHaveBeenCalledTimes(3);
 
       writeSidebarWidgets(DEFAULT_SIDEBAR_WIDGETS);
@@ -165,6 +183,7 @@ describe("summarizeDeployQueue", () => {
       dismissedDeployKeys: new Set(),
     });
     expect(summary.totalCount).toBe(0);
+    expect(summary.deployingCount).toBe(0);
     expect(summary.activeCount).toBe(0);
     expect(summary.readyItems).toEqual([]);
   });
@@ -232,11 +251,11 @@ describe("summarizeDeployQueue", () => {
     expect(summary.queuedJobs.map((j) => j.id)).toEqual(["rel-q"]);
     expect(summary.restartJobs.map((j) => j.id)).toEqual(["rel-restart"]);
     expect(summary.failedJobs.map((j) => j.id)).toEqual(["rel-fail"]);
-    // proj-1 is suppressed while rel-run is active, while proj-3 remains universally visible.
     expect(summary.readyItems).toHaveLength(1);
     expect(summary.readyItems[0]?.projectTitle).toBe("Parley");
     expect(summary.readyItems[0]?.canMergeBranch).toBe(true);
     expect(summary.activeCount).toBe(2);
+    expect(summary.deployingCount).toBe(4);
     expect(summary.totalCount).toBe(5);
   });
 

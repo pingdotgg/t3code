@@ -186,6 +186,7 @@ import { environmentPresentations } from "../state/presentation";
 import { allReachableShellsLiveAtom } from "../state/shell";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { isProductFeatureShown, productSurface } from "../product/productFlags";
+import { useHiddenRightPanelSurfaces } from "../product/rightPanelSurfaceVisibility";
 import { environmentProjects } from "../state/projects";
 import { threadEnvironment } from "../state/threads";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../state/olderSettledShelf";
@@ -244,6 +245,7 @@ import {
   resolveSidebarReorderableThreadKeys,
   shouldCreateNewThreadInCurrentProject,
   resolveScopedNewThreadProjectRef,
+  shouldHideLeftWorkingShelf,
   shouldNavigateAfterThreadPark,
   sidebarListItemId,
   sidebarThreadKeyAtY,
@@ -1493,10 +1495,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     readSidebarWidgets,
     () => DEFAULT_SIDEBAR_WIDGETS,
   );
-  // In Cue, the permanent right-hand Cue Monitor owns Working whenever its Working widget is on,
-  // so the left sidebar stays a pure attention inbox regardless of the active right-panel tab or route.
-  const rightMonitorShowingWorking =
-    productSurface("sidebarProjects") === "cue" && rightMonitorWidgets.working;
+  const { hidden: hiddenRightPanelSurfaces } = useHiddenRightPanelSurfaces();
+  const rightMonitorShowingWorking = shouldHideLeftWorkingShelf({
+    surface: productSurface("sidebarProjects"),
+    rightWorkingWidgetEnabled: rightMonitorWidgets.working,
+    hiddenRightPanelSurfaces,
+  });
 
   const {
     pinnedThreads,

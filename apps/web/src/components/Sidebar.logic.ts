@@ -154,6 +154,23 @@ export function filterSidebarThreadsBySettledEnvironment<
     ? threads
     : threads.filter((thread) => settledEnvironmentIds.has(thread.environmentId));
 }
+
+/**
+ * In Cue, hide the left Working shelf only when the right Cue sidebar's Working
+ * section is enabled and its surface is available; completed threads always return
+ * to the left inbox list.
+ */
+export function shouldHideLeftWorkingShelf(input: {
+  readonly surface: "upstream" | "cue";
+  readonly rightWorkingWidgetEnabled: boolean;
+  readonly hiddenRightPanelSurfaces: readonly string[];
+}): boolean {
+  return (
+    input.surface === "cue" &&
+    input.rightWorkingWidgetEnabled &&
+    !input.hiddenRightPanelSurfaces.includes("tasks")
+  );
+}
 import { legacyProjectCwdPreferenceKey } from "../uiStateStore";
 import { isElectron } from "../env";
 import { shouldShowThreadJumpHintsForModifiers } from "../keybindings";

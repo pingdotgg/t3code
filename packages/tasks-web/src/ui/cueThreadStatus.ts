@@ -1,66 +1,67 @@
-import type {
-  EnvironmentThreadShell,
-  EnvironmentThreadStructure,
-} from "@t3tools/client-runtime/state/models";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
   formatSubagentDisplayTitle,
   subagentCardDetail,
 } from "@t3tools/client-runtime/state/subagent-display";
-import { deriveProviderSubagentStatus } from "@t3tools/client-runtime/state/thread-execution";
+import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
 import {
-  isOrchestrationV2WorkActive,
-  isProviderNativeSubagentThread,
-  type EnvironmentId,
-  type ProviderDriverKind,
-  type ProviderInstanceId,
-} from "@t3tools/contracts";
+  effectiveSnoozed,
+  hasUnseenRunFailure,
+} from "@t3tools/client-runtime/state/thread-settled";
+import type { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
-import * as DateTime from "effect/DateTime";
-
-export interface SubagentStatusHint {
-  readonly status:
-    | "pending"
-    | "running"
-    | "waiting"
-    | "idle"
-    | "completed"
-    | "failed"
-    | "cancelled"
-    | "interrupted"
-    | "rolled_back";
-  readonly startedAt?: string | null;
-  readonly progress?: string | null;
-  readonly prompt?: string | null;
-  readonly result?: string | null;
-  readonly driver?: ProviderDriverKind | null;
-  readonly providerInstanceId?: ProviderInstanceId | null;
-}
-
-export interface ThreadPlainState {
-  readonly label: string;
-  readonly tone: "working" | "waiting" | "done" | "error" | "idle";
-  readonly active: boolean;
-  readonly rank: number;
-  readonly needsUser?: boolean;
-  readonly startedAt?: string | null;
-  readonly activityDetail?: string | null;
-}
-
-export interface LiveThreadEntry {
-  readonly shell: EnvironmentThreadShell;
-  readonly state: ThreadPlainState;
-}
-
-export interface GroupedLiveThreads {
-  readonly needsYou: ReadonlyArray<LiveThreadEntry>;
-  readonly working: ReadonlyArray<LiveThreadEntry>;
-  readonly recent: ReadonlyArray<LiveThreadEntry>;
-}
 
 export const CUE_USER_DISPLAY_NAME_STORAGE_KEY = "cue:user-display-name";
 
 const CUE_USER_DISPLAY_NAME_EVENT = "cue:user-display-name-change";
 const MAX_USER_DISPLAY_NAME_LENGTH = 32;
+const MAX_NEEDS_YOU_THREADS = 24;
+const MAX_WORKING_THREADS = 24;
+const MAX_ORPHAN_SUBAGENTS = 24;
+
+export type NeedsYouKind = "approval" | "user_input" | "guest_request" | "plan_ready" | "error";
+
+export interface NeedsYouThreadEntry {
+  readonly key: string;
+  readonly kind: NeedsYouKind;
+  readonly shell: EnvironmentThreadShell;
+  readonly rank: number;
+  readonly requestId: string | null;
+  readonly snippet: string | null;
+}
+
+export interface WorkingSubagentItem {
+  readonly key: string;
+  readonly id: ThreadId | null;
+  readonly environmentId: EnvironmentId;
+  readonly providerInstanceId: ProviderInstanceId | null;
+  readonly title: string;
+  readonly detail: string | null;
+  readonly tone: "working" | "waiting";
+}
+
+export type WorkingThreadStatus = "thinking" | "queued" | "working" | "waiting";
+
+export interface WorkingThreadEntry {
+  readonly key: string;
+  readonly shell: EnvironmentThreadShell;
+  readonly status: WorkingThreadStatus;
+  readonly tone: "working" | "waiting";
+  readonly startedAt: string | null;
+  readonly checkoutLabel: string | null;
+  readonly checkoutIsLocal: boolean;
+  readonly waitingForTitle: string | null;
+  readonly detail: string | null;
+  readonly subagents: ReadonlyArray<WorkingSubagentItem>;
+  readonly subagentCount: number;
+}
+
+export interface RightSidebarActivity {
+  readonly needsYou: ReadonlyArray<NeedsYouThreadEntry>;
+  readonly working: ReadonlyArray<WorkingThreadEntry>;
+  readonly orphanSubagents: ReadonlyArray<WorkingSubagentItem>;
+  readonly workingThreadKeys: ReadonlySet<string>;
+}
 
 export function sanitizeUserDisplayName(raw: string): string | null {
   const collapsed = raw.trim().replaceAll(/\s+/g, " ");
@@ -134,7 +135,6 @@ const GENERIC_USERNAMES = new Set([
   "default",
 ]);
 
-/** Infers a personal first name from local home paths like /Users/alex/... when available. */
 export function inferUserFirstName(paths: ReadonlyArray<string | null | undefined>): string | null {
   for (const raw of paths) {
     if (!raw) continue;
@@ -162,7 +162,6 @@ export function resolveSidebarGreetingPeriod(
   return "evening";
 }
 
-/** Compact editorial greeting for the top of the right sidebar. */
 export function formatSidebarGreeting(
   hour: number,
   firstName: string | null,
@@ -180,30 +179,22 @@ export function formatSidebarGreeting(
   }
 }
 
-/** True when a recently finished, unsettled thread sits on a branch or worktree ready to merge/deploy. */
-export function isReadyToShipThread(
-  entry: LiveThreadEntry,
-  deployStatus?: {
-    readonly hasDeployScript: boolean;
-    readonly undeployedCommits: number;
-    readonly deploying: boolean;
-  } | null,
-): boolean {
-  if (
-    entry.state.tone !== "done" ||
-    entry.shell.settledAt !== null ||
-    (entry.shell.branch === null && entry.shell.worktreePath === null)
-  ) {
-    return false;
-  }
-  if (deployStatus === undefined) return true;
-  if (deployStatus === null) return false;
-  return (
-    deployStatus.hasDeployScript && deployStatus.undeployedCommits > 0 && !deployStatus.deploying
-  );
+export function isBotThreadId(id: string): boolean {
+  return id.startsWith("bot-chat:") || id.startsWith("bot-chat-");
 }
 
-/** Single-line context snippet from the thread's latest error or visible message. */
+export function isSubagentThread(
+  shell: Pick<EnvironmentThreadShell, "lineage" | "delegatedFrom">,
+): boolean {
+  return shell.lineage.relationshipToParent === "subagent" || shell.delegatedFrom !== null;
+}
+
+export function checkoutKey(
+  shell: Pick<EnvironmentThreadShell, "environmentId" | "worktreePath" | "projectId">,
+): string {
+  return `${shell.environmentId}\0${shell.worktreePath ?? shell.projectId}`;
+}
+
 export function extractLatestSnippet(shell: EnvironmentThreadShell, maxLength = 96): string | null {
   const raw =
     shell.runtime?.lastError ??
@@ -222,32 +213,7 @@ export function extractLatestSnippet(shell: EnvironmentThreadShell, maxLength = 
     : collapsed;
 }
 
-/** Splits top-level live threads into Needs you / Working / Recent buckets for the Live sidebar. */
-export function groupLiveThreads(entries: ReadonlyArray<LiveThreadEntry>): GroupedLiveThreads {
-  const needsYou: LiveThreadEntry[] = [];
-  const working: LiveThreadEntry[] = [];
-  const recent: LiveThreadEntry[] = [];
-
-  for (const entry of entries) {
-    if (entry.state.needsUser || entry.state.tone === "error") {
-      needsYou.push(entry);
-    } else if (entry.state.active) {
-      working.push(entry);
-    } else {
-      recent.push(entry);
-    }
-  }
-
-  return { needsYou, working, recent };
-}
-
-export interface DescribeThreadContext {
-  readonly subagentHint?: SubagentStatusHint | null;
-  readonly parentShell?: EnvironmentThreadShell | null;
-  readonly projection?: EnvironmentThreadStructure | null;
-}
-
-function collapseLine(raw: string | null | undefined, maxLength = 72): string | null {
+function collapseLine(raw: string | null | undefined, maxLength = 68): string | null {
   if (!raw) return null;
   const firstNonEmpty = raw
     .split(/\r?\n/)
@@ -267,206 +233,6 @@ function basenameOfPath(raw: string): string {
   return slash >= 0 ? normalized.slice(slash + 1) : normalized;
 }
 
-function extractDynamicToolDetail(
-  toolName: string | null,
-  input: unknown,
-  viewedImagePath?: string,
-): string | null {
-  if (viewedImagePath) {
-    return `Viewing ${basenameOfPath(viewedImagePath)}`;
-  }
-  if (input && typeof input === "object") {
-    const record = input as Record<string, unknown>;
-    if (typeof record.toolSummary === "string" && record.toolSummary.trim()) {
-      return collapseLine(record.toolSummary);
-    }
-    const targetPath =
-      typeof record.Path === "string"
-        ? record.Path
-        : typeof record.path === "string"
-          ? record.path
-          : typeof record.file_path === "string"
-            ? record.file_path
-            : null;
-    if (targetPath && toolName) {
-      const lower = toolName.toLowerCase();
-      const base = basenameOfPath(targetPath);
-      if (lower.includes("read")) return `Reading ${base}`;
-      if (lower.includes("edit") || lower.includes("write")) return `Editing ${base}`;
-      return `${toolName}: ${base}`;
-    }
-    const query =
-      typeof record.query === "string"
-        ? record.query
-        : typeof record.Query === "string"
-          ? record.Query
-          : typeof record.pattern === "string"
-            ? record.pattern
-            : null;
-    if (query) {
-      return collapseLine(`Searching ${query}`);
-    }
-    const command =
-      typeof record.CommandLine === "string"
-        ? record.CommandLine
-        : typeof record.command === "string"
-          ? record.command
-          : null;
-    if (command) {
-      return collapseLine(`$ ${command}`);
-    }
-  }
-  if (!toolName) return null;
-  const cleanName = toolName.replace(/^mcp_[^_]+_/, "").replaceAll("_", " ");
-  return collapseLine(`Running ${cleanName}`);
-}
-
-/** Extracts a concise, human-readable current step for a live working thread. */
-export function extractWorkingActivityDetail(
-  shell: EnvironmentThreadShell,
-  projection?: EnvironmentThreadStructure | null,
-): string | null {
-  const activeRunId = shell.runtime?.activeRunId ?? shell.latestRun?.runId ?? null;
-  const turnItems = projection?.projection.turnItems;
-  if (turnItems && turnItems.length > 0) {
-    let fallbackDetail: string | null = null;
-    for (let i = turnItems.length - 1; i >= 0; i -= 1) {
-      const item = turnItems[i];
-      if (!item) continue;
-      if (activeRunId && item.runId !== null && item.runId !== activeRunId) {
-        if (fallbackDetail) break;
-        continue;
-      }
-      switch (item.type) {
-        case "command_execution": {
-          const cmd = collapseLine(item.input, 68);
-          if (cmd) return `$ ${cmd}`;
-          break;
-        }
-        case "file_change": {
-          return `Editing ${basenameOfPath(item.fileName)}`;
-        }
-        case "file_search": {
-          const pattern = collapseLine(item.pattern, 56);
-          return pattern ? `Searching ${pattern}` : "Searching files";
-        }
-        case "web_search": {
-          const query = collapseLine(item.patterns?.[0], 56);
-          return query ? `Searching web: ${query}` : "Searching web";
-        }
-        case "subagent": {
-          const detail = subagentCardDetail(item.progress ?? item.prompt);
-          return detail ? `Subagent: ${collapseLine(detail, 58) ?? detail}` : "Running subagent";
-        }
-        case "todo_list": {
-          const runningStep = item.steps.find((step) => step.status === "running");
-          const stepText = collapseLine(runningStep?.text ?? item.explanation, 68);
-          if (stepText) return stepText;
-          break;
-        }
-        case "dynamic_tool": {
-          const detail = extractDynamicToolDetail(item.toolName, item.input, item.viewedImagePath);
-          if (detail) return detail;
-          break;
-        }
-        case "approval_request":
-          return "Waiting for approval";
-        case "user_input_request":
-          return "Waiting for your reply";
-        case "assistant_message":
-          if (item.streaming && !fallbackDetail) fallbackDetail = "Writing reply…";
-          break;
-        case "reasoning":
-          if (!fallbackDetail) fallbackDetail = "Thinking…";
-          break;
-        default:
-          break;
-      }
-    }
-    if (fallbackDetail) return fallbackDetail;
-  }
-
-  const runningSubagent = projection?.projection.subagents.find((subagent) =>
-    isOrchestrationV2WorkActive(subagent.status),
-  );
-  if (runningSubagent) {
-    const label = collapseLine(
-      runningSubagent.progress ?? runningSubagent.title ?? runningSubagent.prompt,
-      60,
-    );
-    return label ? `Subagent: ${label}` : "Running subagent";
-  }
-
-  const pendingTask = shell.pendingBackgroundTasks.find((task) => task.description?.trim());
-  if (pendingTask?.description) {
-    return collapseLine(pendingTask.description, 68);
-  }
-
-  if (shell.goal?.lastCheck?.trim()) {
-    return collapseLine(shell.goal.lastCheck, 68);
-  }
-  if (shell.goal?.objective?.trim()) {
-    return collapseLine(shell.goal.objective, 68);
-  }
-
-  return null;
-}
-
-export interface InlineSubagentEntry {
-  readonly key: string;
-  readonly id: EnvironmentThreadShell["id"] | null;
-  readonly environmentId: EnvironmentThreadShell["environmentId"];
-  readonly providerEnvironmentId: EnvironmentId;
-  readonly providerInstanceId: ProviderInstanceId | null;
-  readonly driver: ProviderDriverKind | null;
-  readonly title: string;
-  readonly detail: string | null;
-  readonly tone: ThreadPlainState["tone"];
-}
-
-/** Collects active subagents declared directly on a parent projection (even before a child shell exists). */
-export function extractActiveProjectionSubagents(
-  projection: EnvironmentThreadStructure | null | undefined,
-): ReadonlyArray<InlineSubagentEntry> {
-  if (!projection) return [];
-  const entries: InlineSubagentEntry[] = [];
-  for (const subagent of projection.projection.subagents) {
-    if (!isOrchestrationV2WorkActive(subagent.status)) continue;
-    const rawTitle = subagent.title?.trim() || subagent.prompt.trim() || "Subagent";
-    const title = formatSubagentDisplayTitle(rawTitle);
-    const rawDetail = subagentCardDetail(subagent.progress ?? subagent.prompt);
-    const detail =
-      rawDetail && rawDetail.trim().toLowerCase() !== title.trim().toLowerCase()
-        ? collapseLine(rawDetail, 64)
-        : null;
-    entries.push({
-      key: subagent.childThreadId
-        ? `${projection.environmentId}:${subagent.childThreadId}`
-        : `${projection.environmentId}:sub:${subagent.id}`,
-      id: subagent.childThreadId,
-      environmentId: projection.environmentId,
-      providerEnvironmentId: subagent.remoteChild?.environmentId ?? projection.environmentId,
-      providerInstanceId:
-        subagent.modelSelection?.instanceId ?? subagent.providerInstanceId ?? null,
-      driver: subagent.remoteChild === undefined ? (subagent.driver ?? null) : null,
-      title,
-      detail,
-      tone: subagent.status === "waiting" ? "waiting" : "working",
-    });
-  }
-  return entries;
-}
-
-export function isBotThreadId(id: string): boolean {
-  return id.startsWith("bot-chat:") || id.startsWith("bot-chat-");
-}
-
-export function isSubagentThread(
-  shell: Pick<EnvironmentThreadShell, "lineage" | "delegatedFrom">,
-): boolean {
-  return shell.lineage.relationshipToParent === "subagent" || shell.delegatedFrom !== null;
-}
-
 function isActiveRunStatus(status: string | null | undefined): boolean {
   return (
     status === "preparing" ||
@@ -477,330 +243,326 @@ function isActiveRunStatus(status: string | null | undefined): boolean {
   );
 }
 
-function isActiveHintStatus(status: SubagentStatusHint["status"] | null | undefined): boolean {
-  return status === "pending" || status === "running" || status === "waiting";
+function isCheckoutRunningStatus(status: string | null | undefined): boolean {
+  return status === "running" || status === "waiting";
 }
 
-function isStoppedStatus(status: string | null | undefined): boolean {
-  return status === "interrupted" || status === "cancelled" || status === "rolled_back";
-}
-
-function parentTracksChildAsPending(
-  parentShell: EnvironmentThreadShell | null | undefined,
-  childShell: EnvironmentThreadShell,
+function isSettledShell(
+  shell: Pick<EnvironmentThreadShell, "settledOverride" | "settledAt">,
 ): boolean {
-  if (!parentShell) return false;
-  return parentShell.pendingBackgroundTasks.some(
-    (task) => task.kind === "subagent" && task.childThreadId === childShell.id,
-  );
+  return shell.settledOverride === "settled" || shell.settledAt !== null;
 }
 
-/**
- * Extracts live native subagent statuses from loaded parent (or child) thread projections.
- * Provider-native subagents have no Orchestrator runs, so their status lives on the parent's
- * `projection.subagents` and the child's runless `root_turn` node rather than its shell.
- */
-export function buildSubagentStatusHints(
-  projections: ReadonlyArray<EnvironmentThreadStructure | null | undefined>,
-): ReadonlyMap<string, SubagentStatusHint> {
-  const hints = new Map<
-    string,
-    { readonly hint: SubagentStatusHint; readonly updatedMs: number }
-  >();
-
-  const record = (key: string, hint: SubagentStatusHint, updatedMs: number) => {
-    const existing = hints.get(key);
-    if (!existing) {
-      hints.set(key, { hint, updatedMs });
-      return;
-    }
-    const existingActive = isOrchestrationV2WorkActive(existing.hint.status);
-    const nextActive = isOrchestrationV2WorkActive(hint.status);
-    if (nextActive && !existingActive) {
-      hints.set(key, { hint, updatedMs });
-      return;
-    }
-    if (existingActive && !nextActive) return;
-    if (updatedMs >= existing.updatedMs) {
-      hints.set(key, { hint, updatedMs });
-    }
-  };
-
-  for (const entry of projections) {
-    if (!entry) continue;
-    const { environmentId, projection } = entry;
-    for (const subagent of projection.subagents) {
-      if (subagent.childThreadId === null) continue;
-      record(
-        `${environmentId}:${subagent.childThreadId}`,
-        {
-          status: subagent.status,
-          startedAt: subagent.startedAt === null ? null : DateTime.formatIso(subagent.startedAt),
-          progress: subagent.progress ?? null,
-          prompt: subagent.prompt || null,
-          result: subagent.result ?? null,
-          driver: subagent.driver ?? null,
-          providerInstanceId:
-            subagent.modelSelection?.instanceId ?? subagent.providerInstanceId ?? null,
-        },
-        DateTime.toEpochMillis(subagent.updatedAt),
-      );
-    }
-
-    if (isProviderNativeSubagentThread(projection.thread)) {
-      const nativeStatus = deriveProviderSubagentStatus(projection);
-      if (nativeStatus !== null) {
-        const key = `${environmentId}:${projection.thread.id}`;
-        if (!hints.has(key)) {
-          hints.set(key, {
-            hint: {
-              status: nativeStatus.status,
-              startedAt: nativeStatus.startedAt,
-            },
-            updatedMs: 0,
-          });
-        }
-      }
-    }
-  }
-
-  return new Map(Array.from(hints, ([key, value]) => [key, value.hint]));
-}
-
-function resolveSubagentActivityDetail(
-  shell: EnvironmentThreadShell,
-  state: Pick<ThreadPlainState, "tone" | "active">,
-  context?: DescribeThreadContext,
+function cleanSubagentDetail(
+  candidate: string | null | undefined,
+  shellTitle: string,
+  displayTitle: string,
 ): string | null {
-  const hint = context?.subagentHint ?? null;
-  const rawTitle = shell.title.trim().toLowerCase();
-  const sourceTitle = shell.source.title.trim().toLowerCase();
-  const displayTitle = formatSubagentDisplayTitle(shell.title).trim().toLowerCase();
-
-  const pick = (candidate: string | null | undefined): string | null => {
-    const cleaned = subagentCardDetail(candidate);
-    if (!cleaned) return null;
-    const normalized = cleaned.trim().toLowerCase();
-    const normalizedDisplay = formatSubagentDisplayTitle(cleaned).trim().toLowerCase();
-    if (
-      normalized === rawTitle ||
-      normalized === sourceTitle ||
-      normalized === displayTitle ||
-      normalizedDisplay === displayTitle
-    ) {
-      return null;
-    }
-    return cleaned;
-  };
-
-  if (state.tone === "error") {
-    return (
-      pick(hint?.result) ??
-      pick(shell.runtime?.lastError) ??
-      pick(shell.source.lastError) ??
-      pick(hint?.progress) ??
-      pick(hint?.prompt)
-    );
+  const cleaned = subagentCardDetail(candidate);
+  if (!cleaned) return null;
+  const normalized = cleaned.trim().toLowerCase();
+  const normalizedDisplay = formatSubagentDisplayTitle(cleaned).trim().toLowerCase();
+  if (
+    normalized === shellTitle.trim().toLowerCase() ||
+    normalized === displayTitle.trim().toLowerCase() ||
+    normalizedDisplay === displayTitle.trim().toLowerCase()
+  ) {
+    return null;
   }
+  return collapseLine(cleaned, 64);
+}
 
-  if (state.active) {
-    const matchingPendingTask = context?.parentShell?.pendingBackgroundTasks.find(
-      (task) => task.kind === "subagent" && task.childThreadId === shell.id,
-    );
-    return pick(hint?.progress) ?? pick(hint?.prompt) ?? pick(matchingPendingTask?.description);
+function extractShellWorkingDetail(shell: EnvironmentThreadShell): string | null {
+  if (shell.latestRun?.providerStartingLabel?.trim()) {
+    return collapseLine(shell.latestRun.providerStartingLabel, 68);
   }
-
+  const pendingTask = shell.pendingBackgroundTasks.find((task) => task.description?.trim());
+  if (pendingTask?.description) {
+    return collapseLine(pendingTask.description, 68);
+  }
+  if (shell.goal?.lastCheck?.trim()) {
+    return collapseLine(shell.goal.lastCheck, 68);
+  }
+  if (shell.goal?.objective?.trim()) {
+    return collapseLine(shell.goal.objective, 68);
+  }
   return null;
 }
 
-function describeThreadPlainlyBase(
-  shell: EnvironmentThreadShell,
-  context?: DescribeThreadContext,
-): ThreadPlainState {
-  const hint = context?.subagentHint ?? null;
-  const runStatus =
-    shell.source.activityRunStatus ??
-    shell.runtime?.status ??
-    shell.latestRun?.status ??
-    shell.source.status ??
-    "idle";
-
-  if (
-    runStatus === "failed" ||
-    shell.latestRun?.status === "failed" ||
-    Boolean(shell.runtime?.lastError) ||
-    Boolean(shell.source.lastError) ||
-    hint?.status === "failed"
-  ) {
-    return { label: "Error", tone: "error", active: false, rank: 0, needsUser: true };
-  }
-  if (shell.hasPendingApprovals || shell.pendingSubagentRequest === "approval") {
-    return { label: "Needs approval", tone: "waiting", active: true, rank: 1, needsUser: true };
-  }
-  if (shell.hasPendingUserInput || shell.pendingSubagentRequest === "user_input") {
-    return { label: "Waiting on you", tone: "waiting", active: true, rank: 1, needsUser: true };
-  }
-  if (shell.hasActionableProposedPlan && !isSubagentThread(shell)) {
-    return { label: "Plan ready", tone: "waiting", active: false, rank: 1, needsUser: true };
-  }
-
-  const holdsBackground = backgroundWorkHoldsCompletion(shell.pendingBackgroundTasks);
-
-  if (isSubagentThread(shell)) {
-    const hasOwnRun = shell.latestRun !== null || shell.source.activityRunStatus != null;
-
-    if (
-      isActiveRunStatus(shell.source.activityRunStatus ?? shell.runtime?.status) ||
-      holdsBackground
-    ) {
-      return {
-        label: "Working",
-        tone: "working",
-        active: true,
-        rank: 2,
-        startedAt:
-          shell.runtime?.activityStartedAt ?? shell.latestRun?.startedAt ?? shell.createdAt,
-      };
-    }
-
-    if (
-      isActiveHintStatus(hint?.status) ||
-      parentTracksChildAsPending(context?.parentShell, shell)
-    ) {
-      return {
-        label: "Working",
-        tone: "working",
-        active: true,
-        rank: 2,
-        startedAt: hint?.startedAt ?? shell.createdAt,
-      };
-    }
-
-    if (hasOwnRun) {
-      const ownStatus = shell.runtime?.status ?? shell.latestRun?.status;
-      if (isActiveRunStatus(ownStatus)) {
-        return {
-          label: "Working",
-          tone: "working",
-          active: true,
-          rank: 2,
-          startedAt:
-            shell.runtime?.activityStartedAt ?? shell.latestRun?.startedAt ?? shell.createdAt,
-        };
-      }
-      if (isStoppedStatus(ownStatus)) {
-        return { label: "Stopped", tone: "idle", active: false, rank: 4 };
-      }
-      return { label: "Done", tone: "done", active: false, rank: 3 };
-    }
-
-    if (isStoppedStatus(hint?.status)) {
-      return { label: "Stopped", tone: "idle", active: false, rank: 4 };
-    }
-
-    // Provider-native subagents report "idle" (Antigravity) or "completed" when finished,
-    // and have no shell runs once settled.
-    return { label: "Done", tone: "done", active: false, rank: 3 };
-  }
-
-  if (runStatus === "preparing" || runStatus === "starting") {
-    return {
-      label: "Thinking",
-      tone: "working",
-      active: true,
-      rank: 2,
-      startedAt: shell.runtime?.activityStartedAt ?? shell.latestRun?.startedAt ?? null,
-    };
-  }
-  if (runStatus === "running" || runStatus === "queued" || runStatus === "waiting") {
-    return {
-      label: "Working",
-      tone: "working",
-      active: true,
-      rank: 2,
-      startedAt: shell.runtime?.activityStartedAt ?? shell.latestRun?.startedAt ?? null,
-    };
-  }
-  if (holdsBackground) {
-    return {
-      label: "Waiting",
-      tone: "waiting",
-      active: true,
-      rank: 2,
-      startedAt: shell.runtime?.activityStartedAt ?? shell.latestRun?.startedAt ?? null,
-    };
-  }
-  if (runStatus === "completed" || shell.latestRun?.status === "completed") {
-    return { label: "Done", tone: "done", active: false, rank: 3 };
-  }
-  if (isStoppedStatus(runStatus)) {
-    return { label: "Stopped", tone: "idle", active: false, rank: 4 };
-  }
-  return { label: "Idle", tone: "idle", active: false, rank: 5 };
-}
-
-export function describeThreadPlainly(
-  shell: EnvironmentThreadShell,
-  context?: DescribeThreadContext,
-): ThreadPlainState {
-  const state = describeThreadPlainlyBase(shell, context);
-  if (isSubagentThread(shell)) {
-    return {
-      ...state,
-      activityDetail: resolveSubagentActivityDetail(shell, state, context),
-    };
-  }
-  if (!state.active) return state;
-  return {
-    ...state,
-    activityDetail: extractWorkingActivityDetail(shell, context?.projection),
-  };
-}
-
-export function summarizeLiveThreadsStatus(
-  shells: ReadonlyArray<EnvironmentThreadShell>,
-  subagentHints?: ReadonlyMap<string, SubagentStatusHint>,
-): {
-  readonly workingThreads: number;
-  readonly waitingThreads: number;
-  readonly errorThreads: number;
-  readonly runningSubagents: number;
+function resolveWorkingStatus(shell: EnvironmentThreadShell): {
+  readonly status: WorkingThreadStatus;
+  readonly tone: "working" | "waiting";
 } {
-  const shellByKey = new Map<string, EnvironmentThreadShell>();
-  for (const shell of shells) {
-    shellByKey.set(`${shell.environmentId}:${shell.id}`, shell);
+  const rawStatus = shell.source.activityRunStatus ?? shell.runtime?.status ?? null;
+  if (rawStatus === "queued") return { status: "queued", tone: "working" };
+  if (rawStatus === "preparing" || rawStatus === "starting") {
+    return { status: "thinking", tone: "working" };
   }
+  if (
+    shell.blockedOnThreadWait === true ||
+    rawStatus === "waiting" ||
+    shell.runtime?.status === "idle" ||
+    backgroundWorkHoldsCompletion(shell.pendingBackgroundTasks)
+  ) {
+    return { status: "waiting", tone: "waiting" };
+  }
+  return { status: "working", tone: "working" };
+}
 
-  let workingThreads = 0;
-  let waitingThreads = 0;
-  let errorThreads = 0;
-  let runningSubagents = 0;
+function isUnseenFailure(shell: EnvironmentThreadShell): boolean {
+  if (hasUnseenRunFailure(shell)) return true;
+  // Runtime failure before any run record existed still needs inspection.
+  return shell.runtime?.status === "failed" && shell.latestRun === null;
+}
+
+/**
+ * Derives the focused right-sidebar activity (Needs you and Working) directly from
+ * quiet thread shells in a single linear pass — no full history projections, no per-row
+ * turn-item scans, and no right-side Recent bucket (completed threads return to the left).
+ */
+export function deriveRightSidebarActivity(
+  shells: ReadonlyArray<EnvironmentThreadShell>,
+  nowIso?: string,
+): RightSidebarActivity {
+  const needsYou: NeedsYouThreadEntry[] = [];
+  const workingShells: Array<{
+    readonly key: string;
+    readonly shell: EnvironmentThreadShell;
+  }> = [];
+  const subagentShells: EnvironmentThreadShell[] = [];
+  const checkoutOwners = new Map<string, EnvironmentThreadShell>();
+  const workingThreadKeys = new Set<string>();
+  const workingParentByKey = new Map<string, EnvironmentThreadShell>();
+
+  let cachedNowIso = nowIso;
+  const resolveNowIso = () => {
+    cachedNowIso ??= new Date().toISOString();
+    return cachedNowIso;
+  };
 
   for (const shell of shells) {
-    if (isBotThreadId(shell.id) || shell.archivedAt !== null) continue;
-    const key = `${shell.environmentId}:${shell.id}`;
-    const parentShell = shell.lineage.parentThreadId
-      ? (shellByKey.get(`${shell.environmentId}:${shell.lineage.parentThreadId}`) ?? null)
-      : null;
-    const state = describeThreadPlainly(shell, {
-      subagentHint: subagentHints?.get(key) ?? null,
-      parentShell,
-    });
-
-    if (isSubagentThread(shell)) {
-      if (state.active) runningSubagents += 1;
+    if (
+      shell.archivedAt !== null ||
+      shell.deletedAt !== null ||
+      shell.sidebarHidden === true ||
+      isBotThreadId(shell.id)
+    ) {
       continue;
     }
 
-    if (shell.settledAt !== null && !state.active && state.tone !== "error") continue;
-    if (state.tone === "error") {
-      errorThreads += 1;
-    } else if (state.tone === "waiting") {
-      waitingThreads += 1;
-    } else if (state.active) {
-      workingThreads += 1;
+    if (isSubagentThread(shell)) {
+      subagentShells.push(shell);
+      continue;
+    }
+
+    const key = `${shell.environmentId}:${shell.id}`;
+    const hasApproval = shell.hasPendingApprovals || shell.pendingSubagentRequest === "approval";
+    const hasInput = shell.hasPendingUserInput || shell.pendingSubagentRequest === "user_input";
+    const hasGuestRequest = (shell.pendingGuestMessageCount ?? 0) > 0;
+    const isWorking =
+      isThreadWorking(shell) || backgroundWorkHoldsCompletion(shell.pendingBackgroundTasks);
+
+    // Snoozed threads stay quiet unless they raise their hand (handled inside effectiveSnoozed).
+    if (shell.snoozedUntil !== null && effectiveSnoozed(shell, { now: resolveNowIso() })) {
+      continue;
+    }
+
+    if (hasApproval) {
+      const directReq = shell.source.pendingRuntimeRequest;
+      const requestId =
+        directReq && directReq.kind !== "user_input" && directReq.kind !== "auth_refresh"
+          ? directReq.id
+          : null;
+      needsYou.push({
+        key: `thread:${key}`,
+        kind: "approval",
+        shell,
+        rank: 0,
+        requestId,
+        snippet: extractLatestSnippet(shell),
+      });
+      continue;
+    }
+
+    if (hasInput) {
+      needsYou.push({
+        key: `thread:${key}`,
+        kind: "user_input",
+        shell,
+        rank: 1,
+        requestId: null,
+        snippet: extractLatestSnippet(shell),
+      });
+      continue;
+    }
+
+    if (hasGuestRequest) {
+      needsYou.push({
+        key: `thread:${key}`,
+        kind: "guest_request",
+        shell,
+        rank: 2,
+        requestId: null,
+        snippet: extractLatestSnippet(shell),
+      });
+      continue;
+    }
+
+    if (isWorking) {
+      workingShells.push({ key, shell });
+      workingThreadKeys.add(key);
+      workingParentByKey.set(key, shell);
+      if (isCheckoutRunningStatus(shell.source.activityRunStatus ?? shell.runtime?.status)) {
+        const cKey = checkoutKey(shell);
+        if (!checkoutOwners.has(cKey)) {
+          checkoutOwners.set(cKey, shell);
+        }
+      }
+      continue;
+    }
+
+    if (isSettledShell(shell)) continue;
+
+    if (shell.hasActionableProposedPlan) {
+      needsYou.push({
+        key: `thread:${key}`,
+        kind: "plan_ready",
+        shell,
+        rank: 3,
+        requestId: null,
+        snippet: extractLatestSnippet(shell),
+      });
+      continue;
+    }
+
+    if (isUnseenFailure(shell)) {
+      needsYou.push({
+        key: `thread:${key}`,
+        kind: "error",
+        shell,
+        rank: 4,
+        requestId: null,
+        snippet: extractLatestSnippet(shell),
+      });
     }
   }
 
-  return { workingThreads, waitingThreads, errorThreads, runningSubagents };
+  // Index active subagents against their working parent using shells + parent pendingBackgroundTasks.
+  const subagentsByParent = new Map<string, WorkingSubagentItem[]>();
+  const seenSubagentKeys = new Set<string>();
+  const orphanSubagents: WorkingSubagentItem[] = [];
+
+  for (const child of subagentShells) {
+    const parentId = child.lineage.parentThreadId;
+    const parentKey = parentId ? `${child.environmentId}:${parentId}` : null;
+    const parentShell = parentKey ? (workingParentByKey.get(parentKey) ?? null) : null;
+    const matchingPendingTask = parentShell?.pendingBackgroundTasks.find(
+      (task) => task.kind === "subagent" && task.childThreadId === child.id,
+    );
+    const childStatus = child.source.activityRunStatus ?? child.runtime?.status ?? null;
+    const active =
+      isActiveRunStatus(childStatus) ||
+      backgroundWorkHoldsCompletion(child.pendingBackgroundTasks) ||
+      matchingPendingTask !== undefined;
+    if (!active) continue;
+
+    const childKey = `${child.environmentId}:${child.id}`;
+    seenSubagentKeys.add(childKey);
+    const displayTitle = formatSubagentDisplayTitle(child.title);
+    const detail = cleanSubagentDetail(matchingPendingTask?.description, child.title, displayTitle);
+    const item: WorkingSubagentItem = {
+      key: childKey,
+      id: child.id,
+      environmentId: child.environmentId,
+      providerInstanceId:
+        child.runtime?.providerInstanceId ??
+        child.modelSelection.instanceId ??
+        child.providerInstanceId ??
+        null,
+      title: displayTitle,
+      detail,
+      tone: childStatus === "waiting" ? "waiting" : "working",
+    };
+
+    if (parentKey && workingThreadKeys.has(parentKey)) {
+      const list = subagentsByParent.get(parentKey) ?? [];
+      list.push(item);
+      subagentsByParent.set(parentKey, list);
+    } else if (orphanSubagents.length < MAX_ORPHAN_SUBAGENTS) {
+      orphanSubagents.push(item);
+    }
+  }
+
+  // Include pending subagent tasks declared on a working parent before a child shell arrives.
+  for (const [parentKey, parentShell] of workingParentByKey) {
+    for (const task of parentShell.pendingBackgroundTasks) {
+      if (task.kind !== "subagent") continue;
+      const itemKey = task.childThreadId
+        ? `${parentShell.environmentId}:${task.childThreadId}`
+        : `${parentShell.environmentId}:bg:${parentShell.id}:${task.taskId}`;
+      if (seenSubagentKeys.has(itemKey)) continue;
+      seenSubagentKeys.add(itemKey);
+      const title = formatSubagentDisplayTitle(task.description?.trim() || "Subagent");
+      const list = subagentsByParent.get(parentKey) ?? [];
+      list.push({
+        key: itemKey,
+        id: task.childThreadId ?? null,
+        environmentId: parentShell.environmentId,
+        providerInstanceId:
+          parentShell.runtime?.providerInstanceId ??
+          parentShell.modelSelection.instanceId ??
+          parentShell.providerInstanceId ??
+          null,
+        title,
+        detail: null,
+        tone: "working",
+      });
+      subagentsByParent.set(parentKey, list);
+    }
+  }
+
+  needsYou.sort((a, b) => a.rank - b.rank || b.shell.updatedAt.localeCompare(a.shell.updatedAt));
+
+  const working: WorkingThreadEntry[] = workingShells.map(({ key, shell }) => {
+    const { status, tone } = resolveWorkingStatus(shell);
+    const rawActivityStatus = shell.source.activityRunStatus ?? shell.runtime?.status ?? null;
+    const owner =
+      rawActivityStatus === "starting" || rawActivityStatus === "queued"
+        ? checkoutOwners.get(checkoutKey(shell))
+        : undefined;
+    const waitingForTitle = owner && owner.id !== shell.id ? owner.title : null;
+    const checkoutLabel = shell.worktreePath
+      ? (shell.branch ?? basenameOfPath(shell.worktreePath))
+      : null;
+    const checkoutIsLocal = shell.worktreePath === null && shell.branch !== null;
+    const subagents = subagentsByParent.get(key) ?? [];
+    const subagentCount = Math.max(subagents.length, shell.runningSubagentCount ?? 0);
+
+    return {
+      key,
+      shell,
+      status,
+      tone,
+      startedAt:
+        shell.runtime?.activityStartedAt ??
+        shell.latestRun?.startedAt ??
+        shell.latestRun?.requestedAt ??
+        null,
+      checkoutLabel,
+      checkoutIsLocal,
+      waitingForTitle,
+      detail: waitingForTitle ? null : extractShellWorkingDetail(shell),
+      subagents,
+      subagentCount,
+    };
+  });
+
+  working.sort((a, b) => b.shell.updatedAt.localeCompare(a.shell.updatedAt));
+
+  return {
+    needsYou: needsYou.slice(0, MAX_NEEDS_YOU_THREADS),
+    working: working.slice(0, MAX_WORKING_THREADS),
+    orphanSubagents,
+    workingThreadKeys,
+  };
 }
