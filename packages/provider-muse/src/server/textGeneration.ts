@@ -28,6 +28,7 @@ import {
   investigationUnsupported,
   timeoutResponse,
   TranscriptionPostProcessingOutput,
+  CoordinatorSummaryOutput,
 } from "@t3tools/provider-core/server/textGenerationOperations";
 import {
   buildBranchNamePrompt,
@@ -395,6 +396,15 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
         modelSelection: input.modelSelection,
       });
     });
+  const generateCoordinatorSummary: ProviderTextGeneration["generateCoordinatorSummary"] =
+    Effect.fn("MuseTextGeneration.generateCoordinatorSummary")(function* (input) {
+      return yield* runMuseJson({
+        operation: "generateCoordinatorSummary",
+        prompt: input.prompt,
+        outputSchema: CoordinatorSummaryOutput,
+        modelSelection: input.modelSelection,
+      });
+    });
   const generateReviewGuide: ProviderTextGeneration["generateReviewGuide"] = () =>
     Effect.fail(investigationUnsupported("generateReviewGuide", "Muse Code"));
   return {
@@ -404,5 +414,6 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
     generateThreadTitle,
     generateReviewGuide,
     generateTranscriptionPostProcessing,
+    generateCoordinatorSummary,
   } satisfies ProviderTextGeneration;
 });
