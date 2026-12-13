@@ -646,6 +646,57 @@ describe("AcpRegistrySupport", () => {
     );
   });
 
+  it.effect("removes superseded binary versions once newer ones are installed", () => {
+    const makeBinaryAgent = (version: string) => ({
+      ...makeAgent({
+        binary: {
+          "linux-x86_64": {
+            archive: `https://registry.test/example-agent-${version}.bin`,
+            cmd: "./bin/example-agent",
+          },
+        },
+      }),
+      version,
+    });
+    let agent = makeBinaryAgent("1.2.3");
+    return Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const cacheDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-acp-registry-superseded-",
+      });
+      const options = { cacheDir, toolsDir: `${cacheDir}/tools`, registryUrl };
+      const resolver = yield* AcpRegistrySupport.makeAcpRegistryCatalog(options);
+      for (const version of ["1.2.3", "1.2.4", "1.2.5"]) {
+        agent = makeBinaryAgent(version);
+        yield* TestClock.adjust("6 minutes");
+        yield* resolver.search({ query: "example" });
+        yield* resolver.resolve(settings(), "/workspace", {});
+      }
+      // A later server start, with no session running any version.
+      const restarted = yield* AcpRegistrySupport.makeAcpRegistryCatalog(options);
+      const resolved = yield* restarted.resolve(settings(), "/workspace", {});
+
+      expect(resolved.spawn.command).toContain("/tools/example-agent/1.2.5/");
+      expect(yield* fileSystem.exists(`${cacheDir}/tools/example-agent/1.2.3`)).toBe(false);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        layerResolver((request) =>
+          Effect.succeed(
+            HttpClientResponse.fromWeb(
+              request,
+              new Response(
+                request.url === registryUrl
+                  ? makeRegistry(agent)
+                  : `#!/bin/sh\necho ${agent.version}\n`,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  });
+
   it.effect(
     "prepares the registry version despite an older PATH binary and permits explicit overrides",
     () => {
