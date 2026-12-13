@@ -223,7 +223,18 @@ function PoolWindowRow(props: {
       <View layout={{ flexDirection: "row", gap: 4 }}>
         {pool.columns.map((member, index) => {
           if (!member.window) {
-            return <View key={member.account.key} layout={{ flex: 1, height: 28 }} />;
+            return (
+              <View
+                key={member.account.key}
+                layout={{ flex: 1, height: 28, alignItems: "center", justifyContent: "center" }}
+              >
+                {pool.kind === "session" ? (
+                  <Text fontSize={12} color={theme.secondary}>
+                    {String(index + 1)}
+                  </Text>
+                ) : null}
+              </View>
+            );
           }
           const { account, window } = member;
           const remaining = remainingPercent(window);
@@ -328,7 +339,24 @@ function PoolWindowRow(props: {
       {summary}
       <View>
         {pool.columns.map(({ account, window }, index) => {
-          if (!window) return null;
+          if (!window) {
+            return pool.kind === "session" ? (
+              <View
+                key={account.key}
+                layout={{ minHeight: 44, flexDirection: "row", alignItems: "center", gap: 8 }}
+              >
+                <Text fontSize={12} color={theme.secondary} layout={{ width: 20 }}>
+                  {String(index + 1)}
+                </Text>
+                <Text fontSize={14} color={theme.foreground} numberOfLines={1} layout={{ flex: 1 }}>
+                  {accountName(account, m)}
+                </Text>
+                <Text fontSize={14} color={theme.secondary}>
+                  {m(msg("Not reported"))}
+                </Text>
+              </View>
+            ) : null;
+          }
           const color = normalizeProviderAccentColor(account.accentColor) ?? props.color;
           const reset = resetLabels(window, now, m);
           return (
