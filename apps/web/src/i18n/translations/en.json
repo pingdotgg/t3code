@@ -6563,6 +6563,7 @@
   "518bcedca1107e81": "Pin project",
   "48ac658eee08010e": "Project settings",
   "7bb1f03cc97c271a": "Failed to add project",
+  "49bebc42afdc9546": "This folder's name ends in whitespace, which project paths cannot keep. Rename the folder, then choose it again.",
   "26e917e1e9996511": "Windows-style paths are only supported on Windows.",
   "2f2d2f8df1924538": "Relative paths require an active project.",
   "d147f1131d17866e": "Failed to unarchive project",
@@ -8305,6 +8306,7 @@
   "5c6a6009aedbf1d0": "Select all",
   "24c98c5086b8e76e": "Select none",
   "bbc5a6605d82655d": [["status"], ": ", ["title"]],
+  "d5fee41d56b41893": "File excerpt",
   "ebabfd5ade14ab44": "Review comment",
   "46514921584caa25": [
     [
@@ -10874,6 +10876,16 @@
   "3a02a2fef4bc8115": "Activity",
   "2e3883e61e916493": "image",
   "ba2e438fdf4bed98": "Tool calls",
+  "63765670d612e2c0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " active agent"],
+        "other": [["count"], " active agents"]
+      }
+    ]
+  ],
   "f4863adc6ba72b82": "Setup script",
   "573cc24c455d486e": [
     "Background setup is still running: ",
@@ -12006,6 +12018,7 @@
   "3c36a7c887389a2b": "Screenshot capture failed. Try again.",
   "d42b8c628ac8a27d": "Unexpected Android fold response.",
   "c586847a4804bd0e": ["Fold command failed (", ["status"], ")."],
+  "1d693f240f41851d": "Quote",
   "f3722f25e8b86480": "Delete comment",
   "af7899e312a4e8a6": "Add a comment…",
   "2460963f1dc69e20": ["Comment on lines ", ["rangeLabel"]],
@@ -12209,6 +12222,9 @@
     },
     ". Check the link's path or locate the file in Files."
   ],
+  "dcb66ca96253d444": "Quote selection in composer",
+  "d1e9fedec3944e77": "Comment on selection",
+  "742ebcf8df19d4d8": "Comment",
   "a88409ec4e4a99a3": "The font could not be loaded.",
   "e57f07999371a29c": "Font previews are limited to 10 MB.",
   "2e6b284aee404f34": "The font is unavailable.",
@@ -14382,18 +14398,8 @@
   "0bfeccb3889fefd7": "Comment",
   "c92c71007261fb79": "Review submitted",
   "1549a5d96bbb3b25": "Approve",
-  "30f9faf608c0b074": [
-    [
-      "term",
-      "select",
-      {
-        "cr": "Change request",
-        "mr": "Merge request",
-        "other": "Pull request"
-      }
-    ],
-    " approved"
-  ],
+  "f398801cdffd7c63": "You approved",
+  "7a05b13179a956f4": "Without write access, your approval is visible but doesn't count toward required reviews.",
   "0521b5748d7f17ca": "Request changes",
   "3b15f9504d621ef8": "The review could not be submitted",
   "796008d45d7ae861": "The host refused the review. Your draft is still here to try again.",
@@ -20391,8 +20397,21 @@
   "e63d54d19bfab6c5": ["Removed ", ["server"]],
   "3945df5ce3096fc9": ["Sign out of ", ["server"]],
   "ca1bdac0c5379462": ["Check ", ["server"], " again"],
-  "4f9386d0bebc066a": ["More for ", ["server"]],
   "68175de4e6df4d1d": ["Remove ", ["server"], "?"],
+  "88159ef0732ea254": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " MCP server needs attention"],
+        "other": [["count"], " MCP servers need attention"]
+      }
+    ]
+  ],
+  "7acaee18e3a7470e": [["provider"], " needs a sign-in"],
+  "30a9a76e5bc07697": ["Failed to start in ", ["provider"]],
+  "961326a902d7b9df": ["Remove ", ["server"], " from T3 Code"],
+  "84f36e855a325b37": "Agents in T3 Code will stop loading this server. The original config stays in place. You can turn it back on under Found in your agents.",
   "ed16b7112186fcee": "Found in your agents",
   "ac0e43322ffe0fa7": "Show servers from",
   "79a8700babd53540": "Already in T3 Code.",
@@ -20427,7 +20446,7 @@
   "09699211838572a5": "Needs sign-in",
   "4cfc9c05b5b568d7": "Other servers",
   "ce3e67b64d87bb9c": "Signing out…",
-  "b8754f7527d78d38": "Agents stop getting it from T3 Code, and T3 Code signs out of it.",
+  "1982fcdabf3508e7": "T3 Code signs out unless another configuration uses this sign-in.",
   "e1c877654d08f0ac": "Agents stop getting it from T3 Code.",
   "871c4d2ef9412bb1": "Servers from your agents' own configs. Adding one copies it to T3 Code without changing their files.",
   "7d15dc75ec276b91": "Reading your agents' configs…",
@@ -23002,6 +23021,10 @@
   "39b83a62239554fc": "Reset usage limit bar direction to default",
   "1d28859f957f9a4b": "Used",
   "4817dcff4ca87b3a": [["elapsed"], "% used by now"],
+  "291741e84bb0c0fd": "Resize image attachments",
+  "0385e3e3daecde0e": "Scale attached images to at most 2000px on the longest edge. Turn off to keep original dimensions up to 10 MB; some providers reject oversized images in long threads. Saved on this device.",
+  "1665f300c7036112": "Reset image attachment resizing to default",
+  "299583213d216715": "downscale scale 2000px original full resolution photo screenshot upload composer",
   "ade31d8f3cd4a6ba": [
     "Copy ",
     [
@@ -23117,6 +23140,7 @@
   "f706aecb14cff5d5": ["Input: ", ["tokens"], ", ", ["cached"], " cached"],
   "4dfea773d58f15a8": ["Input: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Output: ", ["tokens"]],
+  "eaf3beb8101eccd9": "None selected",
   "f5738dd4762a44ce": "Stream text smoothly",
   "a1e82d802ace399e": "Show text as it arrives, even within a paragraph or code block."
 }

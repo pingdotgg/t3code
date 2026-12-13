@@ -60,6 +60,11 @@ import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProjectConfig from "../vcs/VcsProjectConfig.ts";
 import * as GitWorkflowService from "./GitWorkflowService.ts";
+import {
+  withGitCheckoutLease,
+  withWorkspaceLease,
+  withTurnStartLease,
+} from "../workspace/workspaceLease.ts";
 import type {
   SourceControlProvider,
   SourceControlRefSelector,
@@ -2616,6 +2621,62 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       }),
   );
 
+  it.effect(
+    "allows worktree turn startup after checkout while push still excludes branch changes and cleanup",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const cwd = yield* fs.realPath(yield* makeTempDir("t3code-git-manager-"));
+        yield* initRepo(cwd);
+        yield* runGit(cwd, ["remote", "add", "origin", yield* createBareRemote()]);
+        yield* fs.writeFileString(NodePath.join(cwd, "feature.txt"), "feature\n");
+        const gate = {
+          matches: (args: ReadonlyArray<string>) => args.includes("push"),
+          reached: yield* Deferred.make<void>(),
+          release: yield* Deferred.make<void>(),
+        };
+        const { manager } = yield* makeManager({ gitSpawnGate: gate });
+        const workflow = yield* GitWorkflowService.make.pipe(
+          Effect.provideService(GitManager.GitManager, manager),
+          Effect.provide(VcsDriverRegistry.layer.pipe(Layer.provide(VcsProjectConfig.layer))),
+        );
+
+        const events: string[] = [];
+        const record = (name: string) => Effect.sync(() => events.push(name));
+        const action = yield* workflow
+          .runStackedAction(
+            { cwd, actionId: "publish", action: "commit_push", featureBranch: true },
+            {
+              beforeCheckout: Effect.gen(function* () {
+                yield* withTurnStartLease(cwd, record("start")).pipe(
+                  Effect.forkChild({ startImmediately: true }),
+                );
+                events.push("checkout");
+              }),
+            },
+          )
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(gate.reached);
+        const checkout = yield* withGitCheckoutLease(cwd, record("switch")).pipe(
+          Effect.forkChild({ startImmediately: true }),
+        );
+        const later = yield* withTurnStartLease(cwd, record("later")).pipe(
+          Effect.forkChild({ startImmediately: true }),
+        );
+        const cleanup = yield* withWorkspaceLease(cwd, record("cleanup")).pipe(
+          Effect.forkChild({ startImmediately: true }),
+        );
+        const duringPush = [...events];
+        yield* Deferred.succeed(gate.release, undefined);
+        expect((yield* Fiber.join(action)).push.status).toBe("pushed");
+        yield* Fiber.join(checkout);
+        yield* Fiber.join(later);
+        yield* Fiber.join(cleanup);
+        expect(duringPush).toEqual(["checkout", "start"]);
+        expect(events.indexOf("switch")).toBeLessThan(events.indexOf("later"));
+      }),
+  );
+
   it.effect("pushes existing commits without committing dirty worktree changes", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");
@@ -3613,6 +3674,92 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         expect(yield* remoteHead("feature/idle")).toBe("");
         expect(yield* remoteHead("feature/thread")).toBe("");
       }),
+  );
+
+  it.effect("createPullRequest opens a pushed branch excluded from the fetch refspec", () =>
+    Effect.gen(function* () {
+      const cwd = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(cwd);
+      const remote = yield* createBareRemote();
+      yield* runGit(cwd, ["remote", "add", "-t", "main", "origin", remote]);
+      yield* runGit(cwd, ["push", "-u", "origin", "main"]);
+      const branch = "feature/restricted";
+      yield* runGit(cwd, ["checkout", "-b", branch]);
+      yield* runGit(cwd, ["commit", "--allow-empty", "-m", "Feature"]);
+      const open = {
+        number: 7,
+        title: "Feature",
+        url: "https://github.com/pingdotgg/codething-mvp/pull/7",
+        baseRefName: "main",
+        headRefName: branch,
+      };
+      const { manager, providerCalls } = yield* makeManager({
+        providerScenario: { prListSequence: [[], [open], [open]] },
+      });
+      const request = {
+        cwd,
+        projectId: ProjectId.make("project-1"),
+        baseBranch: "main",
+        title: "Feature",
+        body: "Body",
+      };
+
+      expect(yield* manager.createPullRequest(request)).toMatchObject({
+        status: "created",
+        number: 7,
+      });
+      expect((yield* runGit(cwd, ["status", "--porcelain=2", "--branch"])).stdout).not.toContain(
+        "# branch.ab",
+      );
+      expect((yield* runGit(cwd, ["ls-remote", "origin", `refs/heads/${branch}`])).stdout).toBe(
+        `${(yield* runGit(cwd, ["rev-parse", "HEAD"])).stdout.trim()}	refs/heads/${branch}
+`,
+      );
+      expect(yield* manager.createPullRequest(request)).toMatchObject({
+        status: "opened_existing",
+        number: 7,
+      });
+      expect(created(providerCalls)).toMatchObject([{ headSelector: branch }]);
+    }),
+  );
+
+  it.effect("createPullRequest requires the expected remote ref without an upstream", () =>
+    Effect.gen(function* () {
+      const cwd = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(cwd);
+      const fetchRemote = yield* createBareRemote();
+      const pushRemote = yield* createBareRemote();
+      yield* runGit(cwd, ["remote", "add", "-t", "main", "origin", fetchRemote]);
+      yield* runGit(cwd, ["push", "-u", "origin", "main"]);
+      yield* runGit(cwd, ["remote", "set-url", "--push", "origin", pushRemote]);
+      const branch = "feature/restricted";
+      const headRef = `refs/heads/${branch}`;
+      yield* runGit(cwd, ["checkout", "-b", branch]);
+      yield* runGit(cwd, ["commit", "--allow-empty", "-m", "Feature"]);
+
+      const { manager, providerCalls } = yield* makeManager();
+      const open = () =>
+        manager.createPullRequest({
+          cwd,
+          projectId: ProjectId.make("project-1"),
+          baseBranch: "main",
+          title: "Feature",
+          body: "Body",
+        });
+
+      yield* runGit(cwd, ["push", fetchRemote, `HEAD:refs/heads/nested/${headRef}`]);
+      expect(yield* open().pipe(Effect.flip)).toMatchObject({ cause: { reason: "not-pushed" } });
+      const localHead = (yield* runGit(cwd, ["rev-parse", "HEAD"])).stdout.trim();
+      expect((yield* runGit(cwd, ["ls-remote", pushRemote, headRef])).stdout.trim()).toBe(
+        `${localHead}\t${headRef}`,
+      );
+
+      yield* runGit(cwd, ["push", fetchRemote, `refs/heads/main:${headRef}`]);
+      expect(yield* open().pipe(Effect.flip)).toMatchObject({
+        cause: { reason: "unpushed-commits" },
+      });
+      expect(created(providerCalls)).toEqual([]);
+    }),
   );
 
   it.effect("createPullRequest pushes the branch before opening its PR", () =>

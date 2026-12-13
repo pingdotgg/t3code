@@ -952,6 +952,20 @@ export const ProviderEvents = {
       }),
     ),
 
+  restartPromptRecorded: (threadId: ThreadId) =>
+    builder(threadId, "restart prompt recorded", (turn) =>
+      Effect.succeed({
+        events: turn.carriedSteerMessageIds.map((messageId) => ({
+          type: "steer.updated" as const,
+          driver: turn.driver,
+          threadId,
+          runId: turn.runId,
+          messageId,
+          status: "completed" as const,
+        })),
+      }),
+    ),
+
   /** The provider reports the thread's latest steer as queued (`pending`) or read (`completed`). */
   steerUpdated: (
     threadId: ThreadId,
