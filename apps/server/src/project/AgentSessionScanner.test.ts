@@ -814,7 +814,11 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         const codexHomePath = yield* makeTempDir("t3code-codex-home-");
         const repo = yield* makeTempDir("t3code-workspace-repo-");
         const branch = "feat\u00a0";
-        const worktree = path.join(repo, ".claude", "worktrees", "feature\u2028tools");
+        // POSIX Git accepts a trailing space in the worktree folder; the transcript uses it verbatim.
+        const worktreeDir = (yield* HostProcess.isWindows)
+          ? "feature\u2028tools"
+          : "feature\u2028tools ";
+        const worktree = path.join(repo, ".claude", "worktrees", worktreeDir);
         yield* Effect.sync(() => {
           const git = (...args: string[]) =>
             NodeChildProcess.execFileSync("git", ["-C", repo, ...args], { stdio: "ignore" });
