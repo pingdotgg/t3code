@@ -41,6 +41,7 @@ fragment CheckContext on StatusCheckRollupContext {
     detailsUrl
     isRequired(pullRequestNumber: $number) @include(if: $required)
     checkSuite {
+      id
       workflowRun {
         event
         runNumber
