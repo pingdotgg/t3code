@@ -949,6 +949,9 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         yield* turn.awaitTerminal();
         const pt = thread.currentProviderThread();
         assert.isTrue(yield* session.hasPendingBackgroundWorkForThread!(pt));
+        const initialShell = pt.pendingBackgroundTasks?.find((t) => t.taskId === shellID);
+        assert.isDefined(initialShell);
+        assert.isUndefined(initialShell?.awaited);
         for (const awaited of [true, false, true]) {
           const seen = new Set(harness.events());
           assert.deepEqual(
@@ -2919,6 +2922,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         const rollbackHeld = yield* Deferred.make<void>();
         const releaseRollback = yield* Deferred.make<void>();
         let listCount = 0;
+        let promptRequests = 0;
         const { harness, thread } = yield* openResumed(
           [
             ...promptSeq(),
@@ -2961,12 +2965,14 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             execOk(),
           ],
           {
-            beforeResponse: (p) =>
-              p.endsWith("/message") && ++listCount === 3
+            beforeResponse: (p) => {
+              if (p.includes("/prompt")) promptRequests++;
+              return p.endsWith("/message") && ++listCount === 3
                 ? Deferred.succeed(rollbackHeld, undefined).pipe(
                     Effect.andThen(Deferred.await(releaseRollback)),
                   )
-                : Effect.void,
+                : Effect.void;
+            },
           },
         );
         yield* thread.turn("hi");
@@ -2987,11 +2993,15 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           )
           .pipe(Effect.forkScoped);
         yield* Deferred.await(rollbackHeld);
+        const turnsBefore = harness.providerTurns().length;
+        const promptsBefore = promptRequests;
         const competingTurn = yield* thread
           .startTurn("hi", { providerTurnOrdinal: 1 })
           .pipe(Effect.forkScoped);
         yield* Effect.yieldNow;
         assert.isUndefined(competingTurn.pollUnsafe());
+        assert.equal(harness.providerTurns().length, turnsBefore);
+        assert.equal(promptRequests, promptsBefore);
         yield* Deferred.succeed(releaseRollback, undefined);
         yield* Fiber.join(rb);
         const turn = yield* Fiber.join(competingTurn);

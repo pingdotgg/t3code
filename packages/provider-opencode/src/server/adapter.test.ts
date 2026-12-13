@@ -1172,7 +1172,7 @@ it.layer(testLayer)("OpenCodeAdapterV2", (it) => {
           requestId: req.id,
           answers: { "question-0-drinks": ["Tea", "Water"] },
         });
-        assert.deepInclude(delivered, { answers: [["Tea", "Water"]] });
+        assert.deepInclude(delivered, { requestID: "question", answers: [["Tea", "Water"]] });
 
         const { harness, thread, push } = yield* openHarness({ suffix: "tool-lifecycle" });
         yield* thread.startTurn("hello");
@@ -2331,6 +2331,10 @@ it.layer(testLayer)("OpenCodeAdapterV2", (it) => {
           else h.sessions.set(h.sourceId, [...source, nUser("msg-6", "one more thing")]);
         };
         assert.isNull(yield* h.apply());
+        if (change === "gains a message") {
+          yield* h.thread.startTurn("next");
+          assert.equal(h.calls.promptAsync.at(-1)?.sessionID, h.sourceId);
+        }
       }),
   );
 
