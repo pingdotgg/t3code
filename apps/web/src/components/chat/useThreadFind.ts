@@ -47,18 +47,19 @@ export function useThreadFind({
   providerInstanceId?: ProviderInstanceId | null;
   skills?: readonly InlineSkill[];
 }) {
-  // Read here rather than passed in: a streamed delta re-renders only the find
-  // provider, which refreshes open results from it.
-  const content = useThreadProjection(enabled ? thread : null)?.projection;
+  const isOpen = useThreadFindOpen(thread, enabled);
+  // Read here rather than passed in: while find is open, a streamed delta re-renders
+  // only the find provider, which refreshes open results from it.
+  const content = useThreadProjection(isOpen ? thread : null)?.projection;
   const skillsKey = serverSkills
     ? skills.map(({ name, displayName }) => `${name}\0${displayName ?? ""}`).join("\n")
     : "";
-  const lastContentRef = useRef(content);
+  // Null while closed, so the projection arriving on open is not a streamed change.
+  const lastContentRef = useRef(isOpen ? content : null);
   const lastSkillsKeyRef = useRef(skillsKey);
   const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const refreshAfterSearchRef = useRef(false);
   const threadKey = thread ? scopedThreadKey(thread) : null;
-  const isOpen = useThreadFindOpen(thread, enabled);
   const store = threadFindStoreOf(useOwnerWindow());
   const stored = useStore(store);
   const state = isOpen ? stored : CLOSED_THREAD_FIND;
@@ -228,10 +229,10 @@ export function useThreadFind({
   }, [remote.isPending, remote.error]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts a debounce timer to refresh find results when streamed thread content or server skill catalogs change
   useEffect(() => {
-    const contentChanged = lastContentRef.current !== content;
+    const contentChanged = lastContentRef.current !== null && lastContentRef.current !== content;
+    lastContentRef.current = isOpen ? content : null;
     const skillsChanged = serverSkills && lastSkillsKeyRef.current !== skillsKey;
     if (!contentChanged && !skillsChanged) return;
-    lastContentRef.current = content;
     lastSkillsKeyRef.current = skillsKey;
     if (!isOpen || !state.query.trim() || refreshTimerRef.current !== null) return;
     refreshTimerRef.current = setTimeout(() => {
