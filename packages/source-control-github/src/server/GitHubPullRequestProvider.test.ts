@@ -135,8 +135,8 @@ describe("gitHubViewerPermissions", () => {
     });
   });
 
-  it("withholds an immediate merge GitHub reports as blocked but keeps auto-merge", () => {
-    const { actions } = gitHubViewerPermissions({
+  it("withholds an immediate merge GitHub reports as blocked but keeps auto-merge and editing", () => {
+    const { actions, editChangeRequest } = gitHubViewerPermissions({
       canWrite: true,
       canTriage: true,
       canUpdate: true,
@@ -147,6 +147,7 @@ describe("gitHubViewerPermissions", () => {
     });
     expect(actions).not.toContain("merge");
     expect(actions).toContain("enable-auto-merge");
+    expect(editChangeRequest).toBe(true);
   });
 
   it("leaves a passer-by on a repository they can only read nothing but the review", () => {
