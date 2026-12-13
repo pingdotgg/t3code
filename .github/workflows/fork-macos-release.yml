@@ -87,13 +87,34 @@ jobs:
         with:
           toolchain: stable
 
+      - name: Set up Intel ripgrep
+        if: steps.meta.outputs.skip != 'true'
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          if command -v rg >/dev/null 2>&1; then
+            exit 0
+          fi
+          # The Intel runner may lack Homebrew bottles and build ripgrep's dependencies from source.
+          version=15.1.0
+          distribution="ripgrep-${version}-x86_64-apple-darwin"
+          archive="${distribution}.tar.gz"
+          sha256=64811cb24e77cac3057d6c40b63ac9becf9082eedd54ca411b475b755d334882
+          directory=$(mktemp -d "$RUNNER_TEMP/ripgrep.XXXXXX")
+          curl --fail --silent --show-error --location --retry 2 --connect-timeout 10 --max-time 60 \
+            --output "$directory/$archive" "https://github.com/BurntSushi/ripgrep/releases/download/$version/$archive"
+          (
+            cd "$directory"
+            printf '%s  %s\n' "$sha256" "$archive" | shasum -a 256 -c -
+            tar -xzf "$archive" "$distribution/rg"
+          )
+          "$directory/$distribution/rg" --version
+          printf '%s\n' "$directory/$distribution" >> "$GITHUB_PATH"
+
       - name: Install dependencies and verify compatibility
         if: steps.meta.outputs.skip != 'true'
         run: |
           set -euo pipefail
-          if ! command -v rg >/dev/null 2>&1; then
-            HOMEBREW_NO_AUTO_UPDATE=1 brew install ripgrep
-          fi
           node -e "if (require('./apps/desktop/package.json').dependencies.electron !== '43.6.0') throw Error('Compatibility Electron pin changed')"
           vp install --filter=t3... --filter=@t3tools/web... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
           vp run --filter @t3tools/desktop ensure:electron
