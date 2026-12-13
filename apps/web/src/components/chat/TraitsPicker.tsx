@@ -267,12 +267,7 @@ export function getReasoningTraitStep(input: {
   );
   if (selected.modelIsUnavailable || selected.ultrathinkInBodyText) return null;
   const descriptor = selected.selectDescriptors.find(isReasoningSelect);
-  // Cycling effort should never opt a thread into a long-running mode.
-  const choices = descriptor
-    ? selectableProviderOptionChoices(descriptor).filter(
-        (choice) => descriptor.id !== "reasoningEffort" || choice.id !== "persistent",
-      )
-    : [];
+  const choices = descriptor ? selectableProviderOptionChoices(descriptor) : [];
   if (!descriptor || choices.length < 2) return null;
   const isPrimary = descriptor.id === selected.primarySelectDescriptor?.id;
   const current =
@@ -290,7 +285,9 @@ export function getReasoningTraitStep(input: {
       .map((value) => ordered.findIndex((option) => option.id === value))
       .find((index) => index >= 0) ?? -1;
   const next = [...ordered.slice(position + 1), ...ordered.slice(0, Math.max(position, 0))].find(
-    (option) => choices.includes(option),
+    // A long-running turn requires an explicit pick, even when cycling past Ultra.
+    (option) =>
+      choices.includes(option) && !(input.provider === "codex" && option.id === "persistent"),
   );
   const change = next && getTraitSelectChange(selected, descriptor, input.prompt, next.id);
   return change?.modelOptions ? { prompt: change.prompt, modelOptions: change.modelOptions } : null;
@@ -344,9 +341,9 @@ export function useTraitsSelection({
     setProviderModelOptions(threadTarget, provider, nextOptions, {
       ...(instanceId ? { instanceId } : {}),
       model,
-      persistSticky: !nextOptions?.some(
-        (option) => option.id === "reasoningEffort" && option.value === "persistent",
-      ),
+      persistSticky:
+        provider !== "codex" ||
+        !nextOptions?.some(({ id, value }) => id === "reasoningEffort" && value === "persistent"),
     });
     persistence.onDraftModelOptionsChange?.();
   };

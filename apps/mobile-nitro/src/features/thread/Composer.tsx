@@ -109,19 +109,7 @@ import {
   useQueuedRunEditSaving,
 } from "../../state/threadRun.ts";
 import { pendingReviewCommentsAtom, takeReviewComments } from "../../state/reviewComments.ts";
-import {
-  getPersistentMode,
-  parsePersistentCommand,
-  pickPersistentMode,
-  persistentUnavailable,
-  type PreviousEffort,
-} from "@t3tools/client-runtime/model-traits";
-import {
-  environmentProjects,
-  environmentThreadShells,
-  selectThreadModel,
-  sendMessage,
-} from "../../state/threads.ts";
+import { environmentProjects, environmentThreadShells, sendMessage } from "../../state/threads.ts";
 import {
   ComposerEditor,
   type ComposerEditorHandle,
@@ -402,49 +390,6 @@ function ComposerSurface(props: { readonly radius: number; readonly children: Re
   );
 }
 
-const LEVEL_PILL_WIDTH = 160;
-const LEVEL_PILL_HEIGHT = 36;
-// Clears the native scroll-to-latest button: on iOS it is centered in the 50 points above the composer.
-const LEVEL_PILL_GAP = 60;
-const LEVEL_PILL_BAR_HEIGHT = 20;
-
-/**
- * The level for a draft that already had text when dictation began. It hangs above the composer
- * column out of flow, so the column's bounds, which set the conversation's inset, do not change.
- */
-function DictationLevelPill(props: { readonly levels: ReadonlyArray<number> }) {
-  return (
-    <View
-      isUserInteractionEnabled={false}
-      layout={{
-        position: "absolute",
-        left: 0,
-        right: 0,
-        top: -(LEVEL_PILL_HEIGHT + LEVEL_PILL_GAP),
-        alignItems: "center",
-      }}
-    >
-      <ComposerSurface radius={LEVEL_PILL_HEIGHT / 2}>
-        <View
-          layout={{
-            width: LEVEL_PILL_WIDTH,
-            height: LEVEL_PILL_HEIGHT,
-            marginLeft: 12,
-            marginRight: 12,
-          }}
-        >
-          <Waveform
-            levels={props.levels}
-            width={LEVEL_PILL_WIDTH}
-            top={(LEVEL_PILL_HEIGHT - LEVEL_PILL_BAR_HEIGHT) / 2}
-            height={LEVEL_PILL_BAR_HEIGHT}
-          />
-        </View>
-      </ComposerSurface>
-    </View>
-  );
-}
-
 /** A line above the composer, as apps/mobile's floating notices; `onDismiss` adds its close button. */
 function ComposerNotice(props: {
   readonly icon: string;
@@ -645,11 +590,6 @@ export function Composer(props: {
   const savingEdit = useQueuedRunEditSaving(props.threadRef);
   const local = useComposerLocalCommands(props.threadRef, props.run !== undefined);
   const picks = useThreadPicks(props.threadRef);
-  const previousEffort = useRef<PreviousEffort>(null);
-  const persistentMode =
-    queuedEdit === null && !props.run?.approvals.length
-      ? getPersistentMode(local.provider, picks.selection)
-      : null;
   const { cwd } = useComposerWorkspace(props.threadRef, props.run !== undefined);
   // What the draft's `$skill` and `model:` mentions chip as.
   const skillLabels = new Map(
@@ -724,14 +664,7 @@ export function Composer(props: {
 
   const latestMenuEdit = useRef<ComposerMenuEdit>(() => {});
   useLayoutEffect(() => {
-    latestMenuEdit.current = (menuTrigger, replacement, togglePersistent) => {
-      if (togglePersistent) {
-        if (!persistentMode) return;
-        selectThreadModel(
-          props.threadRef,
-          pickPersistentMode(persistentMode, composerKey, previousEffort, false),
-        );
-      }
+    latestMenuEdit.current = (menuTrigger, replacement) => {
       const result = replaceTextRange(
         draftRef.current,
         menuTrigger.rangeStart,
@@ -742,7 +675,8 @@ export function Composer(props: {
     };
   });
   const [menuEdit] = useState(() => {
-    const edit: ComposerMenuEdit = (...args) => latestMenuEdit.current(...args);
+    const edit: ComposerMenuEdit = (menuTrigger, replacement) =>
+      latestMenuEdit.current(menuTrigger, replacement);
     return edit;
   });
 
@@ -799,10 +733,9 @@ export function Composer(props: {
   const recording = phase === "recording";
   const transcribing = phase === "transcribing" || phase === "post-processing";
   const dictating = phase === "preparing" || phase === "recording" || transcribing;
-  // The bars stand in for an empty draft until the transcript lands, so stopping never flashes the
-  // placeholder. A draft that already had text stays readable, and its level floats above instead.
+  // Keep the bars over an empty draft until the transcript lands so the placeholder never flashes.
   const coversDraft = !dictation.draftHadText && (recording || transcribing);
-  const levelFloats = dictation.draftHadText && (recording || phase === "transcribing");
+  const inlineLevel = dictation.draftHadText && (recording || phase === "transcribing");
   const dictationBusy = phase === "preparing" || transcribing;
   const keptAttachments = queuedEdit?.existingAttachments ?? [];
   const attachmentBlock = attachmentSendBlockReason(
@@ -876,28 +809,7 @@ export function Composer(props: {
     if (!canSend) return;
     setError(null);
     const sending = attachments;
-    const draftText = trimMessageText(draftRef.current);
-    const command =
-      local.provider?.driver === "codex" && !props.run?.approvals.length
-        ? parsePersistentCommand(draftText)
-        : null;
-    let modelSelection = picks.selection;
-    if (command) {
-      if (!persistentMode) {
-        setError(m(persistentUnavailable));
-        return;
-      }
-      modelSelection = pickPersistentMode(
-        persistentMode,
-        composerKey,
-        previousEffort,
-        command.prompt.length > 0,
-      );
-      selectThreadModel(props.threadRef, modelSelection);
-      replaceDraft(command.prompt);
-      if (!command.prompt) return;
-    }
-    const text = command?.prompt ?? draftText;
+    const text = trimMessageText(draftRef.current);
     const records = composerDraftContext(composerKey, text);
     const approvals = props.run?.approvals ?? [];
     // A redirect's text answers its approval, so a command there is that text.
@@ -1069,7 +981,7 @@ export function Composer(props: {
       ...(controls ? { canSteer: controls.canSteer } : {}),
       ...(freshContext ? { freshContext: true } : {}),
       ...(compactFirst ? { compactFirst: true } : {}),
-      modelSelection,
+      modelSelection: picks.selection,
     });
     const failure =
       result === null
@@ -1282,7 +1194,14 @@ export function Composer(props: {
     }
   };
 
-  const attachButton = (
+  // Attachments are disabled during dictation. Reuse that space without reflowing the draft.
+  const leadingControl = inlineLevel ? (
+    <View layout={{ width: BUTTON, height: BUTTON, alignItems: "center" }}>
+      <View layout={{ width: 28, height: BUTTON }}>
+        <Waveform levels={dictation.levels} width={28} top={TEXT_INSET} height={LINE_HEIGHT} />
+      </View>
+    </View>
+  ) : (
     <AttachButton
       size={BUTTON}
       enabled={editable && !dictating}
@@ -1378,10 +1297,8 @@ export function Composer(props: {
         trigger={dictating || !editable ? null : trigger}
         atPromptStart={trigger !== null && isTriggerAtPromptStart(draft, trigger)}
         hasThread={props.run !== undefined}
-        persistentActive={persistentMode?.active ?? null}
         onEdit={menuEdit}
       />
-      {levelFloats ? <DictationLevelPill levels={dictation.levels} /> : null}
       {props.accessory}
       {props.run?.userInput ? (
         <PendingUserInputCard
@@ -1518,7 +1435,7 @@ export function Composer(props: {
           }}
         >
           <View layout={{ flexDirection: "row", alignItems: "flex-end", gap: 2 }}>
-            {expanded ? null : attachButton}
+            {expanded ? null : leadingControl}
             <View
               layout={{
                 flex: 1,
@@ -1655,7 +1572,7 @@ export function Composer(props: {
           </View>
           {expanded ? (
             <View layout={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
-              {attachButton}
+              {leadingControl}
               {trailingControls}
             </View>
           ) : null}

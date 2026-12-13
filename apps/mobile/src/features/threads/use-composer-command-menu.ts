@@ -1,4 +1,3 @@
-import { persistentModeDescription } from "@t3tools/client-runtime/model-traits";
 import { threadPullRequestKeyOf } from "@t3tools/client-runtime/thread-pull-requests";
 import * as Dialog from "../../components/ui/Dialog";
 import type {
@@ -128,7 +127,6 @@ export function buildComposerSlashCommandItems(
     readonly offersUsageLimits?: boolean;
     /** T3's `/clear` replaces the provider's, which would clear a session T3 still treats as live. */
     readonly offersFreshSession?: boolean;
-    readonly persistentActive?: boolean | null;
     readonly offersSideChat?: boolean;
     readonly selectedProviderStatus: Pick<ServerProvider, "driver" | "slashCommands"> | null;
   },
@@ -147,17 +145,9 @@ export function buildComposerSlashCommandItems(
       ]
     : [];
 
-  // Only the model picker works mid-message.
+  // Providers expand commands only at the start of a message. T3 commands
+  // change local state and do not have this restriction, except `/clear`.
   if (!input.atMessageStart) return items;
-  if (input.persistentActive != null && "persistent".includes(query)) {
-    items.push({
-      id: "cmd:persistent",
-      type: "slash-command",
-      command: "persistent",
-      label: "/persistent",
-      description: persistentModeDescription(input.persistentActive, resolve),
-    });
-  }
   if (input.offersSideChat) {
     for (const [command, description] of [
       ["side", resolve(msg("Ask a side question in a new side chat"))],
@@ -295,8 +285,6 @@ export function useComposerCommandMenu({
   onOpenModelPicker,
   modelOptions,
   modelProviders,
-  persistentActive = null,
-  onPersistent,
   onFreshSession,
   offersSideChat = false,
 }: {
@@ -324,8 +312,6 @@ export function useComposerCommandMenu({
   readonly onOpenModelPicker: () => void;
   readonly modelOptions?: ReadonlyArray<ModelOption>;
   readonly modelProviders?: ReadonlyArray<ServerProvider>;
-  readonly persistentActive?: boolean | null;
-  readonly onPersistent?: () => void;
   /** Arms a fresh session for the next message; absent where `/clear` is unavailable. */
   readonly onFreshSession?: () => void;
   readonly offersSideChat?: boolean;
@@ -436,7 +422,6 @@ export function useComposerCommandMenu({
           hasThread,
           hasCompactableConversation,
           offersUsageLimits,
-          persistentActive,
           offersFreshSession: onFreshSession !== undefined,
           offersSideChat,
           selectedProviderStatus: selectedProviderStatus
@@ -711,10 +696,6 @@ export function useComposerCommandMenu({
     };
     if (item.type === "slash-command" && item.command === "model") {
       clearTriggerThen(onOpenModelPicker);
-      return;
-    }
-    if (item.type === "slash-command" && item.command === "persistent" && onPersistent) {
-      clearTriggerThen(onPersistent);
       return;
     }
     if (item.type === "slash-command" && item.command === "clear" && onFreshSession) {

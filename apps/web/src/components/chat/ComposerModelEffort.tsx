@@ -8,13 +8,7 @@ import type { ProviderOptionDescriptor, RuntimeMode } from "@t3tools/contracts";
 import type { EffortDisplay } from "@t3tools/contracts/settings";
 import { getProviderOptionCurrentLabel } from "@t3tools/shared/model";
 import { msg, T, useGT, useMessages } from "gt-react";
-import {
-  CheckIcon,
-  ChevronRightIcon,
-  ChevronUpIcon,
-  InfinityIcon,
-  WorkflowIcon,
-} from "lucide-react";
+import { CheckIcon, ChevronRightIcon, ChevronUpIcon, WorkflowIcon } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, use, useRef, useState } from "react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
@@ -118,14 +112,14 @@ export function describeComposerEffort(
     columnControls(visibility.selectDescriptors, visibility.booleanDescriptors).effort
       ?.descriptor ?? null;
   const ultrathink = visibility.ultrathinkPromptControlled && reasoning === primary;
-  const current =
-    reasoning?.type === "select"
-      ? getDescriptorStringValue(reasoning, modelSelection, traits.reportedModelSelection)
-      : null;
-  const persistent = reasoning?.id === "reasoningEffort" && current === "persistent";
   const glyph =
     reasoning?.type === "select"
-      ? resolveEffortGlyph(reasoning, ultrathink ? "ultrathink" : current)
+      ? resolveEffortGlyph(
+          reasoning,
+          ultrathink
+            ? "ultrathink"
+            : getDescriptorStringValue(reasoning, modelSelection, traits.reportedModelSelection),
+        )
       : null;
   // Workflow levels such as Ultracode always show their name; the setting names every level.
   const word = glyph
@@ -165,10 +159,7 @@ export function describeComposerEffort(
         )}
       >
         {word ? (
-          <span
-            data-composer-control-label
-            className={cn("max-w-24 truncate", persistent && "font-medium text-persistent")}
-          >
+          <span data-composer-control-label className="max-w-24 truncate">
             {word}
           </span>
         ) : glyph ? (
@@ -205,7 +196,6 @@ function ColumnRow(props: {
   /** The column's one tab stop: the selected level, else the first when none shows as selected. */
   tabStop: boolean;
   isDefault?: boolean | undefined;
-  persistent?: boolean;
   disabled?: boolean;
   onPick: () => void;
 }) {
@@ -220,20 +210,11 @@ function ColumnRow(props: {
     "data-effort-level": props.label,
     // Up and Down move between rows.
     tabIndex: props.tabStop ? 0 : -1,
-    className: cn(
-      COLUMN_ROW,
-      props.persistent && [
-        "mt-1 font-medium",
-        props.selected && "bg-persistent/12 text-persistent hover:bg-persistent/18",
-      ],
-    ),
+    className: COLUMN_ROW,
     onClick: props.onPick,
   } as const;
   const content = (
     <>
-      {props.persistent ? (
-        <InfinityIcon aria-hidden="true" className="size-4 text-persistent" />
-      ) : null}
       <span className="min-w-0 flex-1 truncate">{props.label}</span>
       {props.selected ? (
         <>
@@ -380,26 +361,18 @@ function EffortRows(props: { control: ColumnControl; traits: TraitsSelection; lo
           {messages(ULTRATHINK_IN_BODY_NOTE)}
         </div>
       ) : null}
-      {choices.map((option, index) => {
-        const persistent = descriptor.id === "reasoningEffort" && option.id === "persistent";
-        return (
-          <ColumnRow
-            key={option.id}
-            label={option.label}
-            selected={option.id === value}
-            tabStop={shown ? option.id === value : index === 0}
-            persistent={persistent}
-            description={
-              persistent
-                ? gt`Keeps working through multiple steps. May use up your limits faster.`
-                : option.description
-            }
-            isDefault={option.isDefault}
-            disabled={locked}
-            onPick={() => traits.changeSelect(control.descriptor, option.id)}
-          />
-        );
-      })}
+      {choices.map((option, index) => (
+        <ColumnRow
+          key={option.id}
+          label={option.label}
+          selected={option.id === value}
+          tabStop={shown ? option.id === value : index === 0}
+          description={option.description}
+          isDefault={option.isDefault}
+          disabled={locked}
+          onPick={() => traits.changeSelect(control.descriptor, option.id)}
+        />
+      ))}
     </div>
   );
 }
