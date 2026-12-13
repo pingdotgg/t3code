@@ -2168,9 +2168,7 @@ const make = Effect.gen(function* () {
                 parentThreadId: input.threadId,
                 taskId: task.id,
                 status: "interrupted",
-                ...(owners && task.remoteChild.runId !== undefined
-                  ? { stopScope: "run", disposeDelivery: true }
-                  : {}),
+                ...(owners ? { stopScope: "run", disposeDelivery: true } : {}),
                 result:
                   input.reason === undefined
                     ? "Stopped with its parent."

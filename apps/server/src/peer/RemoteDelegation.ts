@@ -1,6 +1,7 @@
 import {
   CommandId,
   type EnvironmentId,
+  MessageId,
   NodeId,
   OrchestratorMcpCapabilitiesInput,
   OrchestratorMcpCapabilitiesResult,
@@ -681,20 +682,41 @@ const make = Effect.gen(function* () {
    * messages, pull request watches and delegated tasks. `key` names the stop (the follower
    * sends one, each cancel its own), and each is recorded there once however often it is sent.
    */
-  const stopThere = (
-    scope: ThreadScope,
-    remote: OrchestrationV2RemoteTaskChild,
-    key: string,
-    reason?: string,
-  ) =>
+  const stopThere = (scope: ThreadScope, remote: OrchestrationV2RemoteTaskChild, key: string) =>
     forwarding
       .interruptThread(scope, remote.environmentId, {
         threadId: remote.threadId,
         stop: true,
-        ...(reason === undefined ? {} : { reason }),
         clientRequestId: `${key}:${remote.threadId}`,
       })
       .pipe(Effect.asVoid);
+
+  // A launch uses the same ID for its thread and initial message. Older rows
+  // can lack the run ID. Never substitute the thread's current turn.
+  const legacyLaunchRun = Effect.fn("RemoteDelegation.legacyLaunchRun")(function* (
+    scope: ThreadScope,
+    remote: OrchestrationV2RemoteTaskChild,
+  ) {
+    const { items } = yield* forwarding.readThread(scope, remote.environmentId, {
+      threadId: remote.threadId,
+      afterPosition: -1,
+      limit: 1,
+      runLimit: 1,
+      maxCharsPerItem: 1,
+    });
+    const first = items[0];
+    if (
+      first?.runId == null ||
+      first.messageId !== MessageId.make(remote.threadId) ||
+      first.createdBy !== "agent"
+    ) {
+      return yield* new OrchestratorMcpFailure({
+        code: "run_not_found",
+        message: "This older task has no identifiable launch run. Check the linked thread.",
+      });
+    }
+    return first.runId;
+  });
 
   /**
    * Always names the run. Only a peer that checks ownership under its lock can also
@@ -705,10 +727,10 @@ const make = Effect.gen(function* () {
   const stopRunThere = Effect.fn("RemoteDelegation.stopRunThere")(function* (
     scope: ThreadScope,
     remote: OrchestrationV2RemoteTaskChild,
-    runId: RunId,
     key?: string,
     reason?: string,
   ) {
+    const runId = remote.runId ?? (yield* legacyLaunchRun(scope, remote));
     const result = yield* forwarding.interruptThread(
       { ...scope, linkedTaskStop: scope.linkedTaskStop ?? "run" },
       remote.environmentId,
@@ -837,29 +859,30 @@ const make = Effect.gen(function* () {
     const count = remote.stopCount === undefined ? "stop" : `stop-${remote.stopCount}`;
     const key = cancelKey ?? (runId === undefined ? count : `${count}:${runId}`);
     // A row Stop can be retried with a fresh command after a refusal. It never widens.
-    if (cancelKey === undefined && remote.stopScope === "run" && runId !== undefined) {
-      return yield* stopRunThere(scope, remote, runId);
+    if (cancelKey === undefined && remote.stopScope === "run") {
+      return yield* stopRunThere(scope, remote);
     }
     const stopped = cancelKey === undefined ? undefined : cancelNote(parentId, key, "stopped");
     if (stopped && (yield* stopped.kept)) return true;
     const run = cancelKey === undefined ? undefined : cancelNote(parentId, key, "run");
     if (
-      runId !== undefined &&
-      (remote.stopScope === "run" ||
-        (run && (remote.answeringRunId !== undefined || (yield* run.kept))) ||
-        (yield* stopsRunAlone(
-          scope,
-          remote,
-          runId,
-          cancelKey === undefined ? "parent-stop" : "cancel",
-        )) ||
-        (run && (yield* hasLiveSibling(parentId, taskId, remote))))
+      runId === undefined
+        ? cancelKey !== undefined
+        : remote.stopScope === "run" ||
+          (run && (remote.answeringRunId !== undefined || (yield* run.kept))) ||
+          (yield* stopsRunAlone(
+            scope,
+            remote,
+            runId,
+            cancelKey === undefined ? "parent-stop" : "cancel",
+          )) ||
+          (run && (yield* hasLiveSibling(parentId, taskId, remote)))
     ) {
       if (run) yield* run.keep;
-      const ended = yield* stopRunThere(scope, remote, runId, key);
+      const ended = yield* stopRunThere(scope, remote, key);
       if (ended !== undefined) return;
     } else if (cancelKey !== undefined && runId !== undefined) {
-      const ended = yield* stopRunThere({ ...scope, linkedTaskStop: "thread" }, remote, runId, key);
+      const ended = yield* stopRunThere({ ...scope, linkedTaskStop: "thread" }, remote, key);
       if (ended !== undefined) return;
     } else {
       yield* stopThere(scope, remote, key);
@@ -1349,7 +1372,8 @@ const make = Effect.gen(function* () {
       // An earlier send named the task's run alone, and so does every repeat: by now that run
       // has ended, and stopping its thread would stop another task's run.
       let runAlone =
-        !reached && runId !== undefined && notes !== undefined && (yield* recorded(notes.run.kept));
+        runId === undefined ||
+        (!reached && notes !== undefined && (yield* recorded(notes.run.kept)));
       // A follow-up on the same linked thread has its own task. Even when this run is active
       // or already finished, a thread stop would also interrupt or hold that sibling.
       if (!reached && !runAlone && runId !== undefined) {
@@ -1382,12 +1406,9 @@ const make = Effect.gen(function* () {
             runAlone = yield* notes.run.kept;
           }
         }
-        if (runId === undefined)
-          return yield* stopThere(there, remote, key, reason).pipe(Effect.as(undefined));
         return yield* stopRunThere(
           { ...there, linkedTaskStop: runAlone ? "run" : "thread" },
           remote,
-          runId,
           key,
           reason,
         );
