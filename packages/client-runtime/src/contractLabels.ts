@@ -23,6 +23,7 @@ import type { M } from "gt-i18n";
 
 // Contracts decides each stage's English label; this table only makes that text translatable.
 const WORKTREE_SETUP_STAGE_LABELS: Readonly<Record<string, string>> = {
+  "Check project and base branch": msg("Check project and base branch"),
   "Fetch base branch": msg("Fetch base branch"),
   "Check out files": msg("Check out files"),
   "Init submodules": msg("Init submodules"),

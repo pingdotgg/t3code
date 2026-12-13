@@ -386,6 +386,46 @@ it.live("bounds concurrent first launches to one thread per command and replays 
   ),
 );
 
+it.live(
+  "a client without a base can launch in a plain folder but must choose a branch in a Git repository",
+  () =>
+    withGitRepo("launch-check-project-", ({ tmp, repo }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const plain = (yield* Path.Path).join(tmp, "plain");
+        yield* fs.makeDirectory(plain);
+        const request = { projectId, workspaceStrategy: { type: "worktree" } } as const;
+        const resolve = Effect.flatMap(ThreadLaunch.ThreadLaunchService, (launches) =>
+          launches.resolveClientWorkspaceStrategy(request),
+        );
+        assert.deepEqual(
+          yield* resolve.pipe(Effect.provide(makeLaunchFixture({ workspaceRoot: plain }).layer)),
+          { type: "root" },
+        );
+        const error = yield* resolve.pipe(
+          Effect.provide(makeLaunchFixture({ workspaceRoot: repo }).layer),
+          Effect.flip,
+        );
+        assert.instanceOf(error, ThreadLaunch.ThreadLaunchBaseRefRequiredError);
+        const selected = yield* Effect.flatMap(ThreadLaunch.ThreadLaunchService, (launches) =>
+          launches.resolveClientWorkspaceStrategy({
+            projectId,
+            workspaceStrategy: {
+              type: "worktree",
+              plainProjectBaseRef: "release",
+              repositories: [{ path: repo }],
+            },
+          }),
+        ).pipe(Effect.provide(makeLaunchFixture({ workspaceRoot: tmp }).layer));
+        assert.deepEqual(selected, {
+          type: "worktree",
+          baseRef: "release",
+          repositories: [{ path: repo }],
+        });
+      }),
+    ),
+);
+
 it.live("an agent's launch never starts work above the modes it asks for", () =>
   withGitRepo("launch-mode-ceiling-", ({ repo }) => {
     const fixture = makeLaunchFixture({ workspaceRoot: repo });
