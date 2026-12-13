@@ -165,6 +165,7 @@ describe("resolveCodexFileCitationLink", () => {
     "/workspace/notes:final.txt",
     "C:\\Users\\test\\report.md",
     "C:/Users/test/report.md",
+    "sandbox:C:/Users/test/report.md",
   ])("preserves supported URIs, absolute paths, and Windows drive paths: %s", (path) => {
     expect(resolveCodexFileCitationLink({ path })?.href).toBe(path);
   });
