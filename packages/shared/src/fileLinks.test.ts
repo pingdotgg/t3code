@@ -118,6 +118,9 @@ describe("resolvePathLinkTarget", () => {
     ["./reports/draft.md:2", "/home/jane/project", "/home/jane/project/reports/draft.md:2"],
     ["~/notes.md:3", "/root/project", "/root/notes.md:3"],
     ["~/notes.md:3", "/rootfs/project", "~/notes.md:3"],
+    [String.raw`.\src\index.ts`, String.raw`C:\repo`, String.raw`C:\repo\src\index.ts`],
+    [String.raw`.\.\src/index.ts`, String.raw`C:\repo`, String.raw`C:\repo\src\index.ts`],
+    [String.raw`.\src\index.ts`, "/repo", "/repo/.\\src\\index.ts"],
     // A terminal path keeps `..`: through a symlinked `link` it names a file the text does not.
     ["link/../only.txt", "/workspace", "/workspace/link/../only.txt"],
   ])("resolves %s using the connected environment cwd %s", (path, cwd, expected) => {

@@ -134,7 +134,11 @@ export function resolvePathLinkTarget(rawPath: string, cwd: string): string {
     }
   } else if (!isAbsolutePath(path)) {
     const separator: "/" | "\\" = isWindowsAbsolutePath(cwd) ? "\\" : "/";
-    resolvedPath = joinPath(cwd, path.replace(/^(?:\.\/)+/, ""), separator);
+    resolvedPath = joinPath(
+      cwd,
+      path.replace(separator === "\\" ? /^(?:\.[\\/])+/ : /^(?:\.\/)+/, ""),
+      separator,
+    );
   }
 
   return formatFilePathPosition({ ...position, path: resolvedPath });
