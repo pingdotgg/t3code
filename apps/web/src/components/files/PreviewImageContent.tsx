@@ -60,14 +60,13 @@ export default function PreviewImageContent(props: {
   // A trackpad pinch arrives as a ctrl wheel (Chromium, Electron) or as gesture events with a
   // cumulative scale (Safari). Without these the browser zooms the whole app instead of the image.
   const gestureScale = useRef(1);
-  const pinchZoom = useEffectEvent((event: Event) => {
+  const wheelZoom = useEffectEvent((event: WheelEvent) => {
+    if (!event.ctrlKey || !natural.width) return;
+    event.preventDefault();
+    changeZoom(Math.exp(-Math.max(-25, Math.min(25, event.deltaY)) / 100));
+  });
+  const gestureZoom = useEffectEvent((event: Event) => {
     if (!natural.width) return;
-    if (event instanceof WheelEvent) {
-      if (!event.ctrlKey) return;
-      event.preventDefault();
-      changeZoom(Math.exp(-Math.max(-25, Math.min(25, event.deltaY)) / 100));
-      return;
-    }
     event.preventDefault();
     const next = (event as Event & { scale?: number }).scale;
     if (typeof next !== "number" || !Number.isFinite(next) || next <= 0) return;
@@ -79,12 +78,15 @@ export default function PreviewImageContent(props: {
     if (error) return;
     const node = ref.current;
     if (!node) return;
-    const onPinch = (event: Event) => pinchZoom(event);
-    for (const type of ["wheel", "gesturestart", "gesturechange"])
-      node.addEventListener(type, onPinch, { passive: false });
+    const onWheel = (event: WheelEvent) => wheelZoom(event);
+    const onGesture = (event: Event) => gestureZoom(event);
+    node.addEventListener("wheel", onWheel, { passive: false });
+    node.addEventListener("gesturestart", onGesture, { passive: false });
+    node.addEventListener("gesturechange", onGesture, { passive: false });
     return () => {
-      for (const type of ["wheel", "gesturestart", "gesturechange"])
-        node.removeEventListener(type, onPinch);
+      node.removeEventListener("wheel", onWheel);
+      node.removeEventListener("gesturestart", onGesture);
+      node.removeEventListener("gesturechange", onGesture);
     };
   }, [error]);
   if (error)
