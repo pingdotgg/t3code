@@ -513,6 +513,7 @@ function usePullRequestSearch(input: {
           environmentId: input.environmentId,
           input: {
             projectId: input.projectId!,
+            rootRepositoryOnly: true,
             state: "all",
             limit: 200,
             ...(!numeric && settled ? { query: settled.slice(0, 200) } : {}),

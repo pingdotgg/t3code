@@ -158,6 +158,7 @@ export function useComposerMenuItems({
   const pullRequestListTargets =
     composerTriggerKind !== "pull-request" ||
     pullRequestProjectId === null ||
+    pullRequestRepository === null ||
     (pullRequestTextQuery !== null && settledPullRequestTextQuery === null)
       ? EMPTY_PULL_REQUEST_LIST_TARGETS
       : [
@@ -166,6 +167,7 @@ export function useComposerMenuItems({
             input: {
               state: "all" as const,
               projectId: pullRequestProjectId,
+              rootRepositoryOnly: true,
               limit: COMPOSER_PULL_REQUEST_LIST_LIMIT,
               ...(settledPullRequestTextQuery === null
                 ? {}
