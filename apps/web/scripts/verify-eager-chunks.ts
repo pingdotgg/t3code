@@ -23,12 +23,37 @@ const Manifest = Schema.Record(
 type Manifest = typeof Manifest.Type;
 const decodeManifest = Schema.decodeEffect(Schema.fromJsonString(Manifest));
 
-export class EagerChunkBudgetError extends Schema.TaggedError<EagerChunkBudgetError>()(
-  "EagerChunkBudgetError",
-  { detail: Schema.String, cause: Schema.optional(Schema.Defect()) },
+export class ManifestReadError extends Schema.TaggedError<ManifestReadError>()(
+  "ManifestReadError",
+  { manifestPath: Schema.String, cause: Schema.Defect() },
 ) {
   override get message(): string {
-    return this.detail;
+    return `No build manifest at ${this.manifestPath}. Run the web build first.`;
+  }
+}
+
+export class MissingManifestEntryError extends Schema.TaggedError<MissingManifestEntryError>()(
+  "MissingManifestEntryError",
+  { entryKey: Schema.String },
+) {
+  override get message(): string {
+    return `The build manifest has no entry for ${this.entryKey}.`;
+  }
+}
+
+export class EagerChunkBudgetError extends Schema.TaggedError<EagerChunkBudgetError>()(
+  "EagerChunkBudgetError",
+  { files: Schema.Array(Schema.String), budget: Schema.Number },
+) {
+  override get message(): string {
+    return [
+      `The app loads ${this.files.length} chunks at startup, over the budget of ${this.budget}:`,
+      ...this.files.map((file) => `  ${file}`),
+      "",
+      "A common cause is an import() in a module that a second entry (epub-preview.html) also",
+      "bundles: Rolldown then moves the main bundle's modules into shared chunks. Compare these",
+      "chunks with main's build and move the import() into code only the main app reaches.",
+    ].join("\n");
   }
 }
 
@@ -41,9 +66,7 @@ export const eagerChunkFiles = Effect.fn("verifyEagerChunks.eagerChunkFiles")(fu
     if (eager.has(key)) continue;
     const chunk = manifest[key];
     if (chunk === undefined) {
-      return yield* new EagerChunkBudgetError({
-        detail: `The build manifest has no entry for ${key}.`,
-      });
+      return yield* new MissingManifestEntryError({ entryKey: key });
     }
     eager.add(key);
     pending.push(...(chunk.imports ?? []));
@@ -57,29 +80,14 @@ export const verifyEagerChunks = Effect.fn("verifyEagerChunks")(function* () {
   const manifestPath = yield* path.fromFileUrl(
     new URL("../dist/.vite/manifest.json", import.meta.url),
   );
-  const raw = yield* fs.readFileString(manifestPath).pipe(
-    Effect.mapError(
-      (cause) =>
-        new EagerChunkBudgetError({
-          detail: `No build manifest at ${manifestPath}. Run the web build first.`,
-          cause,
-        }),
-    ),
-  );
+  const raw = yield* fs
+    .readFileString(manifestPath)
+    .pipe(Effect.mapError((cause) => new ManifestReadError({ manifestPath, cause })));
   const manifest = yield* decodeManifest(raw);
   const files = yield* eagerChunkFiles(manifest);
   yield* Console.log(`The app loads ${files.length} chunks at startup (budget ${maxEagerChunks}).`);
   if (files.length > maxEagerChunks) {
-    return yield* new EagerChunkBudgetError({
-      detail: [
-        `Over budget by ${files.length - maxEagerChunks}:`,
-        ...files.map((file) => `  ${file}`),
-        "",
-        "A common cause is an import() in a module that a second entry (epub-preview.html) also",
-        "bundles: Rolldown then moves the main bundle's modules into shared chunks. Compare these",
-        "chunks with main's build and move the import() into code only the main app reaches.",
-      ].join("\n"),
-    });
+    return yield* new EagerChunkBudgetError({ files, budget: maxEagerChunks });
   }
 });
 
