@@ -254,7 +254,10 @@ const make = Effect.gen(function* () {
       if (cause._tag === "DiskSpaceCheckError") {
         return new DatabaseReclaimError({ reason: cause.message });
       }
-      if (cause._tag === "DatabaseInsufficientSpaceError") {
+      if (
+        cause._tag === "DatabaseInsufficientSpaceError" ||
+        cause._tag === "DatabaseInsufficientInodesError"
+      ) {
         return new DatabaseReclaimError({
           reason: cause.messageFor("on this machine"),
         });

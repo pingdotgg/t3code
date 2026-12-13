@@ -171,6 +171,19 @@ export class DatabaseInsufficientSpaceError extends Schema.TaggedError<DatabaseI
   }
 }
 
+class DatabaseInsufficientInodesError extends Schema.TaggedError<DatabaseInsufficientInodesError>()(
+  "DatabaseInsufficientInodesError",
+  { directory: Schema.String, needed: Schema.Number, free: Schema.Number },
+) {
+  override get message() {
+    return this.messageFor(`in ${this.directory}`);
+  }
+
+  messageFor(location: string) {
+    return `Only ${this.free} of the ${this.needed} file entries (inodes) needed for repair are free ${location}.`;
+  }
+}
+
 type LegacyOnlyRecords = { readonly projects: number; readonly threads: number };
 
 type RepairTarget = {
@@ -227,6 +240,7 @@ export class DatabaseMaintenance extends Context.Service<
       | DatabaseRepairExpiredError
       | DiskSpaceCheckError
       | DatabaseInsufficientSpaceError
+      | DatabaseInsufficientInodesError
       | DatabaseCompactError
       | Migrator.MigrationError
     >;
@@ -252,6 +266,7 @@ const isDomainError = Schema.is(
     DatabaseRepairExpiredError,
     DiskSpaceCheckError,
     DatabaseInsufficientSpaceError,
+    DatabaseInsufficientInodesError,
   ]),
 );
 
@@ -766,6 +781,8 @@ const readVolume = Effect.fn("DatabaseMaintenance.readVolume")(function* (direct
     allocationSize,
     singleBlock,
     freeBytes: stats.bavail * stats.bsize,
+    // Unlimited tmpfs reports both inode counts as zero.
+    freeInodes: stats.files > 0 ? stats.ffree : Infinity,
   };
 });
 
@@ -851,5 +868,15 @@ export const checkReclaimSpace = Effect.fn("DatabaseMaintenance.checkReclaimSpac
   if (lock && lock.dev !== database.dev && lock.dev !== temp.dev) {
     yield* check(lock, lock.allocationSize);
   }
-  return neededBytes < ordinaryBytes;
+  if (neededBytes === ordinaryBytes) return false;
+
+  // Staging needs the directory, owner, verifier, copy and two SQLite sidecars.
+  // Before shutdown, also allow for the server lock and its journal on their volume.
+  const checkInodes = ({ directory, freeInodes }: typeof database, needed: number) =>
+    freeInodes < needed
+      ? Effect.fail(new DatabaseInsufficientInodesError({ directory, needed, free: freeInodes }))
+      : Effect.void;
+  yield* checkInodes(database, lock?.dev === database.dev ? 8 : 6);
+  if (lock && lock.dev !== database.dev) yield* checkInodes(lock, 2);
+  return true;
 });
