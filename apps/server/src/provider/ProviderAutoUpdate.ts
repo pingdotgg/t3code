@@ -28,17 +28,6 @@ const isAutoUpdateCandidate = (provider: ServerProvider): boolean =>
 const attemptKey = (provider: ServerProvider) =>
   `${provider.instanceId}\0${provider.versionAdvisory?.latestVersion ?? ""}`;
 
-const hasActiveRun = Effect.gen(function* () {
-  const sql = yield* SqlClient.SqlClient;
-  const rows = yield* sql<{ readonly active: number }>`
-    SELECT EXISTS (
-      SELECT 1 FROM orchestration_v2_projection_runs
-      WHERE status IN ('queued', 'preparing', 'starting', 'running')
-    ) AS active
-  `.pipe(NodeSqliteClient.readOnly);
-  return rows[0]?.active === 1;
-});
-
 /**
  * Updates each eligible instance once per latest version, so a failure stays on its card until a
  * newer release appears or the server restarts. Stops as soon as a run starts or the setting turns off.
@@ -47,30 +36,58 @@ export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (attempted:
   const settings = yield* Settings.ServerSettingsService;
   const registry = yield* ProviderRegistry.ProviderRegistry;
   const runner = yield* ProviderMaintenanceRunner.ProviderMaintenanceRunner;
-  while (true) {
+  const sql = yield* SqlClient.SqlClient;
+  const canStart = Effect.gen(function* () {
     const current = yield* settings.getSettings;
-    if (!current.autoUpdateProviders || !current.enableProviderUpdateChecks) return;
-    if (yield* hasActiveRun) return;
+    if (!current.autoUpdateProviders || !current.enableProviderUpdateChecks) return false;
+    const rows = yield* sql<{ readonly active: number }>`
+      SELECT EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_runs
+        WHERE status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+      ) AS active
+    `.pipe(NodeSqliteClient.readOnly);
+    return rows[0]?.active === 0;
+  }).pipe(
+    Effect.catch((error) =>
+      Effect.logWarning("Could not check provider update eligibility", { error }).pipe(
+        Effect.as(false),
+      ),
+    ),
+  );
+  while (yield* canStart) {
     // Re-read each time: an update also refreshes siblings that share its installation.
     const next = (yield* registry.getProviders).find(
       (provider) => isAutoUpdateCandidate(provider) && !attempted.has(attemptKey(provider)),
     );
     if (next === undefined) return;
-    attempted.add(attemptKey(next));
+    let deferred = false;
     yield* Effect.logInfo("auto-updating provider", {
       provider: next.driver,
       instanceId: next.instanceId,
       latestVersion: next.versionAdvisory?.latestVersion,
     });
-    yield* runner.updateProvider({ provider: next.driver, instanceId: next.instanceId }).pipe(
-      Effect.catch((error) =>
-        Effect.logWarning("provider auto-update was refused", {
-          provider: next.driver,
-          instanceId: next.instanceId,
-          reason: error.reason,
-        }),
-      ),
-    );
+    yield* runner
+      .updateProvider({
+        provider: next.driver,
+        instanceId: next.instanceId,
+        canStart: canStart.pipe(
+          Effect.map((allowed) => {
+            deferred = !allowed;
+            return allowed;
+          }),
+        ),
+      })
+      .pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("provider auto-update was refused", {
+            provider: next.driver,
+            instanceId: next.instanceId,
+            reason: error.reason,
+          }),
+        ),
+      );
+    if (deferred) return;
+    attempted.add(attemptKey(next));
   }
 });
 

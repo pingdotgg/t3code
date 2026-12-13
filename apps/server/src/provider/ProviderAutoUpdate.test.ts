@@ -8,15 +8,12 @@ import {
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
-import * as Stream from "effect/Stream";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as Settings from "../serverSettings.ts";
 import * as ProviderAutoUpdate from "./ProviderAutoUpdate.ts";
 import * as ProviderMaintenanceRunner from "./providerMaintenanceRunner.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
-
-const updated: string[] = [];
 
 const provider = (
   name: string,
@@ -63,27 +60,9 @@ const providers = Effect.succeed([
   }),
 ]);
 
-const registry: ProviderRegistry.ProviderRegistry["Service"] = {
-  getProviders: providers,
-  refresh: () => providers,
-  refreshInstance: () => providers,
-  reloadSecretsAndRefresh: () => providers,
-  rebuildMissingAndRefresh: providers,
-  applySecretAndRefresh: () => providers,
-  prepareUpdate: () => Effect.void,
-  refreshAfterUpdate: () => providers,
-  refreshWorkspaceSnapshot: () => providers,
-  runtimeModeLimits: () => Effect.succeed([]),
-  invalidateModelCaches: () => Effect.void,
-  refreshModelCatalog: Effect.void,
-  refreshUsageLimits: () => Effect.void,
-  getProviderMaintenanceCapabilitiesForInstance: () => Effect.die("unused"),
-  setProviderMaintenanceActionState: () => providers,
-  streamChanges: Stream.empty,
-};
-
-it.effect("updates eligible providers once while no run is active", () =>
-  Effect.gen(function* () {
+it.effect("updates eligible providers once while no run is active", () => {
+  const updated: string[] = [];
+  return Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const settings = yield* Settings.ServerSettingsService;
     const attempted = new Set<string>();
@@ -101,7 +80,15 @@ it.effect("updates eligible providers once while no run is active", () =>
     yield* run;
     assert.deepStrictEqual(updated, []);
 
+    yield* sql`UPDATE orchestration_v2_projection_runs SET status = 'waiting'`;
+    yield* run;
+    assert.deepStrictEqual(updated, []);
+
     yield* sql`UPDATE orchestration_v2_projection_runs SET status = 'completed'`;
+    yield* settings.updateSettings({ enableProviderUpdateChecks: false });
+    yield* run;
+    assert.deepStrictEqual(updated, []);
+    yield* settings.updateSettings({ enableProviderUpdateChecks: true });
     yield* run;
     yield* run;
     assert.deepStrictEqual(updated, ["codex"]);
@@ -110,7 +97,13 @@ it.effect("updates eligible providers once while no run is active", () =>
       Layer.mergeAll(
         SqlitePersistence.layerMemory,
         Settings.ServerSettingsService.layerTest(),
-        Layer.succeed(ProviderRegistry.ProviderRegistry, registry),
+        Layer.effect(
+          ProviderRegistry.ProviderRegistry,
+          Effect.map(ProviderRegistry.ProviderRegistry, (registry) => ({
+            ...registry,
+            getProviders: providers,
+          })),
+        ).pipe(Layer.provide(ProviderRegistry.layerEmpty)),
         Layer.succeed(
           ProviderMaintenanceRunner.ProviderMaintenanceRunner,
           ProviderMaintenanceRunner.ProviderMaintenanceRunner.of({
@@ -123,5 +116,5 @@ it.effect("updates eligible providers once while no run is active", () =>
         ),
       ),
     ),
-  ),
-);
+  );
+});

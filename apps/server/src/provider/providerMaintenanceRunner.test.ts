@@ -302,6 +302,12 @@ describe("providerMaintenanceRunner", () => {
       const { registry, updateStatesRef } = yield* makeRegistry(baseNativeCliProvider);
       const updater = yield* makeTestRunner(registry);
 
+      yield* updater.updateProvider({
+        provider: NATIVE_CLI_DRIVER,
+        canStart: Effect.succeed(false),
+      });
+      assert.deepStrictEqual(calls, []);
+      yield* Ref.set(updateStatesRef, []);
       const result = yield* updater.updateProvider(NATIVE_CLI_DRIVER);
       assert.deepStrictEqual(calls, [
         {

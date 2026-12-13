@@ -67,6 +67,7 @@ export interface ProviderMaintenanceRunnerShape {
           readonly provider: ProviderDriverKind;
           readonly instanceId?: ProviderInstanceId | undefined;
           readonly targetVersion?: string | undefined;
+          readonly canStart?: Effect.Effect<boolean>;
         },
   ) => Effect.Effect<ServerProviderUpdatedPayload, ServerProviderUpdateError>;
 }
@@ -484,6 +485,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
         ? defaultInstanceIdForDriver(provider)
         : (target.instanceId ?? defaultInstanceIdForDriver(provider));
     const targetVersion = typeof target === "string" ? undefined : target.targetVersion;
+    const canStart = typeof target === "string" ? undefined : target.canStart;
     const capabilities = yield* providerRegistry.getProviderMaintenanceCapabilitiesForInstance(
       instanceId,
       provider,
@@ -721,6 +723,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                             return MANAGED_UPDATE_SUCCEEDED;
                           }
                         }
+                        if (canStart && !(yield* canStart)) return null;
                         yield* providerRegistry.prepareUpdate(sharingInstances);
                         yield* setRunningMessage(`Running ${describeCommand(command)}`);
                         return yield* runMaintenanceCommand(command, setRunningMessage);
@@ -729,11 +732,17 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                   ),
                 )
               : // A managed install lands beside the runtime that open sessions hold, so nothing drains.
-                setRunningMessage("Installing the latest version").pipe(
-                  Effect.andThen(managedUpdate!.run(setRunningMessage)),
-                  Effect.as(MANAGED_UPDATE_SUCCEEDED),
-                );
+                canStart && !(yield* canStart)
+                ? Effect.succeed(null)
+                : setRunningMessage("Installing the latest version").pipe(
+                    Effect.andThen(managedUpdate!.run(setRunningMessage)),
+                    Effect.as(MANAGED_UPDATE_SUCCEEDED),
+                  );
             const finishedAt = yield* nowIso;
+            if (result === null) {
+              yield* Ref.set(settled, true);
+              return { providers: yield* setUpdateState(null) };
+            }
             if (postDrainFailure !== null) {
               return yield* finish(
                 makeUpdateState({

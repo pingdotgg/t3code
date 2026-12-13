@@ -1123,7 +1123,11 @@ export function EnvironmentProviderSettings({
             control={
               <Switch
                 checked={settings.autoUpdateProviders}
-                disabled={readOnly || !canWriteSettings || !settings.enableProviderUpdateChecks}
+                disabled={
+                  readOnly ||
+                  !canWriteSettings ||
+                  (!settings.enableProviderUpdateChecks && !settings.autoUpdateProviders)
+                }
                 onCheckedChange={(checked) =>
                   updateSettings({ autoUpdateProviders: Boolean(checked) })
                 }
