@@ -16,6 +16,7 @@ import {
   useRememberedWorktreeRepositories,
   useWorktreeBaseBranch,
 } from "../worktreeRepositoryChoiceStore";
+import { textDirection } from "../textDirection";
 import { cn } from "../lib/utils";
 import { ComposerContextLabel } from "./ComposerContextLabel";
 import { ComposerControl } from "./chat/ComposerControl";
@@ -102,6 +103,7 @@ export const WorktreeRepositoriesControl = memo(function WorktreeRepositoriesCon
         {choices.length > FILTER_ABOVE_CHOICES ? (
           <MenuSearchInput
             autoFocus
+            dir={textDirection(filter) ?? "auto"}
             value={filter}
             onChange={(event) => setFilter(event.currentTarget.value)}
             placeholder={gt("Filter repositories")}
@@ -139,7 +141,7 @@ export const WorktreeRepositoriesControl = memo(function WorktreeRepositoriesCon
               }
             >
               <span className="flex min-w-0 items-baseline gap-2">
-                <MenuItemLabel>{choice.name}</MenuItemLabel>
+                <MenuItemLabel dir={textDirection(choice.name)}>{choice.name}</MenuItemLabel>
                 {choice.relativePath !== undefined && choice.relativePath !== choice.name ? (
                   <MenuItemDetail>{choice.relativePath}</MenuItemDetail>
                 ) : null}
