@@ -10,6 +10,8 @@ import * as Effect from "effect/Effect";
 
 import { indexEntryStat, parseIndex, restatIndex } from "./gitIndexStat.ts";
 
+const BOM_FILENAME = "\uFEFFnotes.txt";
+
 const git = (cwd: string, args: ReadonlyArray<string>, env: NodeJS.ProcessEnv = {}) =>
   NodeChildProcess.execFileSync("git", args, {
     cwd,
@@ -29,6 +31,7 @@ const makeCopiedCheckout = Effect.acquireRelease(
     NodeFS.writeFileSync(NodePath.join(repo, ".gitattributes"), "*.txt filter=probe\n");
     NodeFS.mkdirSync(NodePath.join(repo, "nested"));
     NodeFS.writeFileSync(NodePath.join(repo, "a.txt"), "alpha\n");
+    NodeFS.writeFileSync(NodePath.join(repo, BOM_FILENAME), "notes\n");
     NodeFS.writeFileSync(NodePath.join(repo, "nested", "b.txt"), "beta\n");
     NodeFS.writeFileSync(NodePath.join(repo, "run.sh"), "#!/bin/sh\n", { mode: 0o755 });
     NodeFS.symlinkSync("a.txt", NodePath.join(repo, "link"));
@@ -45,7 +48,7 @@ const makeCopiedCheckout = Effect.acquireRelease(
       env,
     );
     // Old mtimes keep every entry clear of Git's racy-clean re-read.
-    for (const name of ["a.txt", "nested/b.txt", "run.sh", ".gitattributes"]) {
+    for (const name of ["a.txt", "nested/b.txt", "run.sh", ".gitattributes", BOM_FILENAME]) {
       NodeFS.utimesSync(NodePath.join(source, name), 1_000_000, 1_000_000);
     }
     git(
@@ -79,7 +82,14 @@ describe.skipIf(!symlinksSupported)("restatIndex", () => {
       const parsed = parseIndex(NodeFS.readFileSync(sourceIndex));
       assert.isNotNull(parsed);
       const paths = parsed!.entries.map((entry) => entry.path);
-      assert.deepStrictEqual(paths, [".gitattributes", "a.txt", "link", "nested/b.txt", "run.sh"]);
+      assert.deepStrictEqual(paths, [
+        ".gitattributes",
+        "a.txt",
+        "link",
+        "nested/b.txt",
+        "run.sh",
+        BOM_FILENAME,
+      ]);
 
       const restated = restatIndex(parsed!, statAll(copy, paths), { verify: true });
       assert.isNotNull(restated);
