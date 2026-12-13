@@ -848,6 +848,24 @@ describe("checkpoint ref cleanup", () => {
     ),
   );
 
+  it.live("keeps a deleted thread's checkpoint rows while its repository is offline", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const { service, sql, repo, addThread, listRefs } = yield* checkpointCleanupFixture();
+        yield* addThread("deleted", { deleted: true });
+        const fs = yield* FileSystem.FileSystem;
+        yield* fs.rename(repo, `${repo}-offline`);
+        yield* service.runNow;
+        const scopes = sql`SELECT thread_id FROM orchestration_v2_projection_checkpoint_scopes`;
+        expect(yield* scopes).toHaveLength(1);
+        yield* fs.rename(`${repo}-offline`, repo);
+        yield* service.runNow;
+        expect(yield* listRefs()).toEqual([]);
+        expect(yield* scopes).toHaveLength(0);
+      }).pipe(Effect.provide(Sqlite.layerMemory)),
+    ),
+  );
+
   it.live("cleans many deleted checkpoint scopes without removing live refs", () =>
     runCleanupTest(
       Effect.gen(function* () {

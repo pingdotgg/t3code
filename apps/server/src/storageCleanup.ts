@@ -2386,7 +2386,9 @@ const make = Effect.gen(function* () {
         )
     `.pipe(NodeSqliteClient.readOnly);
     const targets = new Map<string, { prefixes: Set<string>; threadIds: Set<string> }>();
-    // A thread's checkpoint rows name its refs, so they go only once no repository kept them.
+    // A thread's checkpoint rows name its refs, so they go only once a repository holding them
+    // was reached and none failed. An offline checkout keeps them for the next sweep.
+    const reachedThreads = new Set<string>();
     const unfinishedThreads = new Set<string>();
     for (const row of rows) {
       // Derive ownership from tombstones, never from absence in this database:
@@ -2434,7 +2436,10 @@ const make = Effect.gen(function* () {
           threadIds: new Set<string>(),
         };
         for (const prefix of prefixes) repository.prefixes.add(prefix);
-        for (const threadId of threadIds) repository.threadIds.add(threadId);
+        for (const threadId of threadIds) {
+          repository.threadIds.add(threadId);
+          reachedThreads.add(threadId);
+        }
         repositories.set(commonDir, repository);
       }).pipe(
         Effect.catch((cause) =>
@@ -2487,7 +2492,7 @@ const make = Effect.gen(function* () {
       );
     }
     for (const threadId of new Set(rows.map((row) => row.threadId))) {
-      if (unfinishedThreads.has(threadId)) continue;
+      if (!reachedThreads.has(threadId) || unfinishedThreads.has(threadId)) continue;
       // A re-import can restore the thread between the read above and these statements.
       const stillDeleted = sql`EXISTS (
         SELECT 1 FROM orchestration_v2_projection_threads
