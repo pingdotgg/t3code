@@ -1280,6 +1280,113 @@ it.effect(
     }),
 );
 
+it.effect(
+  "ProviderSessionManagerV2 keeps an outdated session that another thread is starting a turn on",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const gate = yield* ProviderInstallationGate.ProviderInstallationGate.pipe(
+        Effect.provide(ProviderInstallationGate.layer),
+      );
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+        const now = yield* DateTime.now;
+        const starting = ThreadId.make("thread-provider-session-manager-update-starting");
+        const sibling = ThreadId.make("thread-provider-session-manager-update-joining");
+        const providerSessionId = idAllocator.derive.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+        });
+        const runId = idAllocator.derive.run({ threadId: starting, ordinal: 1 });
+        const messageId = yield* idAllocator.allocate.message({ threadId: starting, ordinal: 1 });
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({ idAllocator, threadId: starting, now }),
+            yield* makeThreadCreatedEvent({ idAllocator, threadId: sibling, now }),
+          ],
+        });
+        // Turn start records its run as starting before it opens the session.
+        yield* eventSink.write({
+          events: [
+            {
+              id: yield* idAllocator.allocate.event({ threadId: starting }),
+              type: "run.created",
+              threadId: starting,
+              runId,
+              providerInstanceId: modelSelection.instanceId,
+              occurredAt: now,
+              payload: {
+                id: runId,
+                threadId: starting,
+                ordinal: 1,
+                providerInstanceId: modelSelection.instanceId,
+                modelSelection,
+                providerThreadId: null,
+                userMessageId: messageId,
+                rootNodeId: null,
+                activeAttemptId: null,
+                status: "starting",
+                queuePosition: null,
+                requestedAt: now,
+                startedAt: now,
+                completedAt: null,
+                checkpointId: null,
+                contextHandoffId: null,
+              },
+            },
+          ],
+        });
+        const open = (threadId: ThreadId) =>
+          manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+        const runtime = yield* open(starting);
+
+        // The update lands, and another thread opens, before the first thread's turn starts.
+        yield* gate.update([modelSelection.instanceId], Effect.void);
+        assert.strictEqual(yield* open(sibling), runtime);
+        assert.equal((yield* Ref.get(state)).closeCount, 0);
+
+        yield* runtime.startTurn({
+          appThread: (yield* projectionStore.getThreadProjection(starting)).thread,
+          threadId: starting,
+          runId,
+          runOrdinal: 1,
+          providerTurnOrdinal: 1,
+          attemptId: idAllocator.derive.runAttempt({ runId, attemptOrdinal: 1 }),
+          rootNodeId: idAllocator.derive.rootNode({ runId }),
+          providerThread: makeProviderThread({
+            idAllocator,
+            threadId: starting,
+            providerSessionId,
+            now,
+            nativeThreadId: `native-${starting}`,
+          }),
+          message: {
+            createdBy: "user",
+            creationSource: "web",
+            messageId,
+            text: "turn",
+            attachments: [],
+          },
+          modelSelection,
+          runtimePolicy,
+        });
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 60_000,
+            installationGateLayer: Layer.succeed(
+              ProviderInstallationGate.ProviderInstallationGate,
+              gate,
+            ),
+          }),
+        ),
+      );
+    }),
+);
+
 it.effect("ProviderSessionManagerV2 opens a duplicate session only once", () =>
   Effect.gen(function* () {
     const state = yield* Ref.make(emptyState);

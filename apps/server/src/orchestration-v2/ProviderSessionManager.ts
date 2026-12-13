@@ -2706,6 +2706,7 @@ export const layerWithOptions = (
       /** Reopens a runtime once nothing would be lost when an update may have replaced the files it runs from. */
       const releaseIfOutdated = Effect.fn("ProviderSessionManager.releaseIfOutdated")(function* (
         entry: LiveSessionEntry,
+        openingThreadId: ThreadId,
       ) {
         if (entry.runtime.canResumeAfterRestart === false || entry.busyTurns.size > 0) return;
         const installationUpdated =
@@ -2723,14 +2724,19 @@ export const layerWithOptions = (
               );
         if (hasPendingWork || (yield* hasListeningAgentServerFor(entry.attachedThreadIds))) return;
         // Checked under the request permit so a runless request mid-persist is not cancelled.
+        // Another thread's run that is starting may already hold this runtime, before its turn marks it busy.
         const hasUnfinishedRecords = Effect.forEach(entry.attachedThreadIds, (threadId) =>
-          projectionStore.getThreadRecords(threadId, ["runtimeRequests", "providerThreads"], {
-            runtimeRequestStatuses: ["pending"],
-          }),
+          projectionStore
+            .getThreadRecords(threadId, ["runtimeRequests", "providerThreads", "runs"], {
+              runtimeRequestStatuses: ["pending"],
+            })
+            .pipe(Effect.map((projection) => ({ threadId, projection }))),
         ).pipe(
-          Effect.map((projections) =>
-            projections.some(
-              (projection) =>
+          Effect.map((records) =>
+            records.some(
+              ({ threadId, projection }) =>
+                (threadId !== openingThreadId &&
+                  projection.runs.some((run) => WORKING_RUN_STATUSES.has(run.status))) ||
                 projection.runtimeRequests.some(
                   (request) =>
                     request.responseCapability.type === "live" &&
@@ -3601,7 +3607,7 @@ export const layerWithOptions = (
               }
               const key = sessionKey(input.providerSessionId);
               const live = (yield* Ref.get(sessions)).get(key);
-              if (live !== undefined) yield* releaseIfOutdated(live);
+              if (live !== undefined) yield* releaseIfOutdated(live, input.threadId);
               const existing = (yield* Ref.get(sessions)).get(key);
               const target = {
                 providerSessionId: input.providerSessionId,
