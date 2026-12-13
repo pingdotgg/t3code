@@ -185,7 +185,7 @@ export class ThreadLaunchRefusedError extends Schema.TaggedError<ThreadLaunchRef
 ) {
   override get message(): string {
     if (this.reason === "preparing")
-      return "Workspace setup is incomplete. Retry the launch without a prompt to finish setup first.";
+      return "Retry after workspace setup finishes. If setup stopped, retry the original workspace launch without a prompt.";
     return this.reason === "invalid-draft"
       ? "This launch requires an empty active thread in the target project."
       : launchResultUnavailableMessage;
@@ -1752,6 +1752,15 @@ const make = Effect.gen(function* () {
             });
       const claim = yield* Effect.result(claimDispatch);
       if (Result.isFailure(claim)) {
+        if (
+          claim.failure._tag === "OrchestratorCommandRejectedError" &&
+          EventSink.isLaunchDraftChangedError(claim.failure.cause)
+        ) {
+          return yield* new ThreadLaunchRefusedError({
+            threadId: candidateThreadId,
+            reason: claim.failure.cause.reason,
+          });
+        }
         // Two servers can both allocate before either stores the claim. Resolve the winner
         // through the normal project and receipt checks. Never substitute a caller's id.
         if (
@@ -1827,7 +1836,7 @@ const make = Effect.gen(function* () {
               Effect.mapError((error) =>
                 error._tag === "OrchestratorCommandRejectedError" &&
                 EventSink.isLaunchDraftChangedError(error.cause)
-                  ? new ThreadLaunchRefusedError({ threadId, reason: "invalid-draft" })
+                  ? new ThreadLaunchRefusedError({ threadId, reason: error.cause.reason })
                   : mapError(input, "dispatch-message", threadId)(error),
               ),
             );

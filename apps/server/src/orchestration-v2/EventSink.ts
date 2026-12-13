@@ -46,11 +46,12 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 
-class LaunchDraftChangedError extends Schema.TaggedError<LaunchDraftChangedError>()(
+export class LaunchDraftChangedError extends Schema.TaggedError<LaunchDraftChangedError>()(
   "LaunchDraftChangedError",
-  { threadId: ThreadId },
+  { threadId: ThreadId, reason: Schema.Literals(["invalid-draft", "preparing"]) },
 ) {
   override get message(): string {
+    if (this.reason === "preparing") return "This thread is still preparing its worktree.";
     return "The first prompt requires an empty active thread in the target project.";
   }
 }
@@ -1106,12 +1107,21 @@ const layerBase: Layer.Layer<
             return { ...existing, committed: false as const, cancelledEffectIds: [] };
           }
 
-          // An accepted first message replays above. Another writer may have used
-          // the draft since planning, so check it while holding the SQLite write lock.
-          if (input.requireEmptyThreadInProject !== undefined) {
-            const [draft] = yield* sql`
-              SELECT 1 FROM orchestration_v2_projection_threads
-              WHERE thread_id = ${input.threadId} AND project_id = ${input.requireEmptyThreadInProject}
+          // Existing commands replay above. Serialize first prompts and draft claims
+          // with other servers' setup, including the gap before an owner takes it.
+          if (
+            input.requireEmptyThreadInProject !== undefined ||
+            (input.commandType === "thread.metadata.update" && input.launchResult !== undefined)
+          ) {
+            const [draft] = yield* sql<{ readonly preparing: number }>`
+              SELECT EXISTS (
+                SELECT 1 FROM orchestration_command_receipts
+                WHERE aggregate_kind = 'thread' AND aggregate_id = ${input.threadId}
+                  AND json_type(NULLIF(launch_result, ''), '$.setupOwner') IS NOT NULL
+              ) AS preparing
+              FROM orchestration_v2_projection_threads
+              WHERE thread_id = ${input.threadId}
+                ${input.requireEmptyThreadInProject === undefined ? sql`` : sql`AND project_id = ${input.requireEmptyThreadInProject}`}
                 AND archived_at IS NULL AND deleted_at IS NULL
                 AND NOT EXISTS (
                   SELECT 1 FROM orchestration_v2_projection_runs WHERE thread_id = ${input.threadId}
@@ -1120,7 +1130,12 @@ const layerBase: Layer.Layer<
                   SELECT 1 FROM orchestration_v2_projection_messages WHERE thread_id = ${input.threadId}
                 )
             `;
-            if (!draft) return yield* new LaunchDraftChangedError({ threadId: input.threadId });
+            if (!draft || draft.preparing) {
+              return yield* new LaunchDraftChangedError({
+                threadId: input.threadId,
+                reason: draft ? "preparing" : "invalid-draft",
+              });
+            }
           }
 
           // Planning does not lock the source. Once deletion commits, maintenance

@@ -180,7 +180,7 @@ import {
   isBufferedProviderNotification,
   isUndeliveredMailboxSteer,
 } from "./NotificationMailbox.ts";
-import { EventSinkV2, isLaunchDraftChangedError } from "./EventSink.ts";
+import { EventSinkV2, LaunchDraftChangedError, isLaunchDraftChangedError } from "./EventSink.ts";
 import {
   decideGuestMessageSend,
   guestShareAfterCancelledSend,
@@ -8179,7 +8179,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   });
 
   const dispatchMessage = Effect.fn("Orchestrator.dispatchMessage")(function* (
-    command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+    command: Extract<ThreadCommand, { readonly type: "message.dispatch" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
   ) {
@@ -9017,9 +9017,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (
       activeRun === undefined &&
       worktreeMissingRun === undefined &&
-      (dispatchMode.type === "queue_after_active" || dispatchMode.type === "start_immediately") &&
+      (command.requireEmptyThreadInProject !== undefined ||
+        dispatchMode.type === "queue_after_active" ||
+        dispatchMode.type === "start_immediately") &&
       (yield* worktreeSetupTracker.workspaceIsHeld(command.threadId))
     ) {
+      if (command.requireEmptyThreadInProject !== undefined) {
+        return yield* new OrchestratorCommandRejectedError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: new LaunchDraftChangedError({ threadId: command.threadId, reason: "preparing" }),
+        });
+      }
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
         commandType: command.type,
@@ -18775,9 +18784,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
       Effect.catch((cause) =>
         Effect.gen(function* () {
-          // Refusals depend on modes or an open question the user can change; a recorded rejection
-          // would block the retry.
+          // A recorded rejection would block retries after setup finishes, modes change
+          // or the user answers an open question.
           if (
+            (cause._tag === "OrchestratorCommandRejectedError" &&
+              isLaunchDraftChangedError(cause.cause)) ||
             cause._tag === "OrchestratorThreadAboveModeLimitError" ||
             cause._tag === "OrchestratorRuntimeModeAboveCeilingError" ||
             cause._tag === "OrchestratorSteerBlockedByQuestionError"
