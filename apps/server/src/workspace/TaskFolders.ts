@@ -351,7 +351,7 @@ const layoutRefusedDetail = (refusal: string) =>
  * The bindings whose path is `worktreePath` or inside it, as written or once both sides are
  * resolved: a thread can store the worktree through a symbolic link.
  */
-export const findWorktreeThreadIds = Effect.fn("TaskFolders.findWorktreeThreadIds")(function* (
+const findWorktreeThreadIds = Effect.fn("TaskFolders.findWorktreeThreadIds")(function* (
   bindings: ReadonlyArray<{ readonly threadId: ThreadId; readonly worktreePath: string }>,
   worktreePath: string,
 ) {
