@@ -57,6 +57,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -1334,7 +1335,16 @@ const make = Effect.gen(function* () {
     if (initial.settled) return settledResult(initial);
 
     // A declined continuation records no event, so its effect settling wakes
-    // the wait too.
+    // the wait too. A failed start can queue one after the wait began.
+    const watched = new Set<OrchestrationV2Run["id"]>();
+    const continuations = yield* Queue.unbounded<OrchestrationV2Run>();
+    const watchContinuation = (current: { run: OrchestrationV2Run; pending: boolean }) =>
+      Effect.suspend(() => {
+        if (!current.pending || watched.has(current.run.id)) return Effect.void;
+        watched.add(current.run.id);
+        return Queue.offer(continuations, current.run).pipe(Effect.asVoid);
+      });
+    yield* watchContinuation(initial);
     const wait = Stream.merge(
       Stream.mergeAll(
         (
@@ -1367,11 +1377,15 @@ const make = Effect.gen(function* () {
             stored.event.payload.restartContinuationOfRunId !== undefined,
         ),
       ),
-      initial.pending
-        ? Stream.fromEffect(orchestrator.awaitRestartContinuation(initial.run))
-        : Stream.empty,
+      Stream.fromQueue(continuations).pipe(
+        Stream.flatMap((run) => Stream.fromEffect(orchestrator.awaitRestartContinuation(run)), {
+          concurrency: "unbounded",
+        }),
+      ),
     ).pipe(
-      Stream.mapEffect(() => readRuns.pipe(Effect.flatMap(evaluate))),
+      Stream.mapEffect(() =>
+        readRuns.pipe(Effect.flatMap(evaluate), Effect.tap(watchContinuation)),
+      ),
       Stream.filter((current) => current.settled),
       Stream.runHead,
       Effect.timeoutOption(Duration.millis(Math.max(1, input.timeoutMs))),
