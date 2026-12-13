@@ -447,7 +447,9 @@ export function ProvidersSection(props: { readonly environmentId: EnvironmentId 
       {config.providers
         .filter((provider) => provider.enabled)
         .map((provider) => {
-          const name = resolveProviderInstanceDisplayName(provider);
+          const name =
+            config.settings.providerInstances[provider.instanceId]?.displayName ??
+            resolveProviderInstanceDisplayName(provider);
           const installed = provider.installed
             ? (provider.version ?? m(msg("Version unknown")))
             : m(msg("Not installed"));
