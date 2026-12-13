@@ -68,13 +68,18 @@ describe("HtmlRenderToolkit subagent guard", () => {
     () =>
       Effect.gen(function* () {
         let published = 0;
-        const htmlRenderLayer = Layer.mock(HtmlRender.HtmlRender)({
-          publish: () =>
-            Effect.sync(() => {
-              published += 1;
-              return { attachmentId: "att:1", title: "Chart", height: 320 };
-            }),
-        });
+        const htmlRenderLayer = Layer.succeed(
+          HtmlRender.HtmlRender,
+          HtmlRender.HtmlRender.of({
+            prepare: () => Effect.die("unused"),
+            publish: () =>
+              Effect.sync(() => {
+                published += 1;
+                return { attachmentId: "att:1", title: "Chart", height: 320 };
+              }),
+            preview: () => Effect.die("unused"),
+          }),
+        );
         const baseLayer = Layer.mergeAll(liveThreadsLayer, htmlRenderLayer);
         yield* Effect.gen(function* () {
           const toolkit = yield* HtmlRenderToolkit.pipe(
