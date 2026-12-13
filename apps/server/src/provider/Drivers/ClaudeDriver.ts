@@ -29,7 +29,11 @@ import {
 } from "../../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
 import { ProviderDriverError } from "../Errors.ts";
 import { claudeUsageReader } from "./claudeUsage.ts";
-import { makeClaudeScopedLimitNames, recordClaudeUsageResponse } from "../claudeUsageLimits.ts";
+import {
+  claimClaudeScopedLimitNames,
+  makeClaudeScopedLimitNames,
+  recordClaudeUsageResponse,
+} from "../claudeUsageLimits.ts";
 import * as ClaudeResetCredits from "../claudeResetCredits.ts";
 import * as ResetCreditCoordinator from "../resetCreditCoordinator.ts";
 import {
@@ -167,22 +171,6 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     });
 
     const scopedLimitNames = yield* makeClaudeScopedLimitNames;
-    let readCurrentSnapshot: Effect.Effect<ServerProvider | undefined> = Effect.undefined;
-    const isAccountSwitch = (identity: {
-      readonly email?: string | undefined;
-      readonly workspaceId?: string | undefined;
-    }) =>
-      readCurrentSnapshot.pipe(
-        Effect.map(
-          (current) =>
-            (identity.email !== undefined &&
-              current?.auth.email !== undefined &&
-              identity.email.toLowerCase() !== current.auth.email.toLowerCase()) ||
-            (identity.workspaceId !== undefined &&
-              current?.auth.workspaceId !== undefined &&
-              identity.workspaceId !== current.auth.workspaceId),
-        ),
-      );
     // The SDK's user source is the host's home, not a custom one; same rule as the adapter.
     const customHome =
       effectiveConfig.homePath.trim().length > 0 ||
@@ -316,19 +304,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
           Effect.flatMap((catalog) =>
             checkClaudeProviderStatus(
               effectiveConfig,
-              // A failed usage probe keeps the scoped name, which must not carry over to another account.
-              () =>
-                resolveCapabilities.pipe(
-                  Effect.tap((capabilities) =>
-                    isAccountSwitch(capabilities).pipe(
-                      Effect.flatMap((switched) =>
-                        switched
-                          ? Ref.set(scopedLimitNames, { overageIncluded: undefined })
-                          : Effect.void,
-                      ),
-                    ),
-                  ),
-                ),
+              () => resolveCapabilities,
               processEnv,
               stateDir,
               catalog,
@@ -349,10 +325,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
           ),
           Effect.tap((provider) =>
             provider.auth.status === "unauthenticated"
-              ? // The next sign-in may be another account the snapshot can no longer tell apart.
-                Cache.invalidateAll(capabilitiesProbeCache).pipe(
-                  Effect.andThen(Ref.set(scopedLimitNames, { overageIncluded: undefined })),
-                )
+              ? Cache.invalidateAll(capabilitiesProbeCache)
               : Effect.void,
           ),
           Effect.map(stampIdentity),
@@ -365,6 +338,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       Effect.provideService(Path.Path, path),
     );
 
+    let readCurrentSnapshot: Effect.Effect<ServerProvider | undefined> = Effect.undefined;
     const checkUsageLimits = Effect.gen(function* () {
       if (!effectiveConfig.enabled) return undefined;
       const current = yield* readCurrentSnapshot;
@@ -392,9 +366,19 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
               ...(workspaceId ? { workspaceId } : {}),
             }
           : undefined;
-      if (yield* isAccountSwitch({ email: capabilities.email, workspaceId })) {
+      const switchedAccount =
+        (capabilities.email !== undefined &&
+          current?.auth.email !== undefined &&
+          capabilities.email.toLowerCase() !== current.auth.email.toLowerCase()) ||
+        (workspaceId !== undefined &&
+          current?.auth.workspaceId !== undefined &&
+          workspaceId !== current.auth.workspaceId);
+      yield* claimClaudeScopedLimitNames(scopedLimitNames, {
+        email: capabilities.email,
+        workspaceId,
+      });
+      if (switchedAccount) {
         yield* Ref.set(lastGoodCapabilities, undefined);
-        yield* Ref.set(scopedLimitNames, { overageIncluded: undefined });
         yield* Cache.invalidateAll(capabilitiesProbeCache);
       }
       if (!capabilities.usage) {

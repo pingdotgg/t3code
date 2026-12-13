@@ -4,6 +4,7 @@ import * as Ref from "effect/Ref";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  claimClaudeScopedLimitNames,
   claudeRateLimitEventToUpdate,
   claudeUsageResponseToLimits,
   makeClaudeScopedLimitNames,
@@ -217,24 +218,32 @@ describe("claudeRateLimitEventToUpdate", () => {
     });
   });
 
-  effectIt.effect("keeps the probed model name through a failed probe", () =>
-    Effect.gen(function* () {
-      const ref = yield* makeClaudeScopedLimitNames;
-      yield* recordClaudeUsageResponse(ref, {
-        checkedAt,
-        response: {
-          rate_limits_available: true,
-          rate_limits: {
-            model_scoped: [{ display_name: "Fable", utilization: 10, resets_at: null }],
-          } as never,
-        },
-      });
-      yield* recordClaudeUsageResponse(ref, {
-        checkedAt,
-        response: { rate_limits_available: true, rate_limits: null },
-      });
-      expect(yield* Ref.get(ref)).toEqual({ overageIncluded: "Fable" });
-    }),
+  effectIt.effect(
+    "keeps the probed model name through a failed probe on the same account only",
+    () =>
+      Effect.gen(function* () {
+        const ref = yield* makeClaudeScopedLimitNames;
+        const probe = (email: string | undefined, rate_limits: unknown) =>
+          claimClaudeScopedLimitNames(ref, { email, workspaceId: "org-1" }).pipe(
+            Effect.andThen(
+              recordClaudeUsageResponse(ref, {
+                checkedAt,
+                response: { rate_limits_available: true, rate_limits: rate_limits as never },
+              }),
+            ),
+            Effect.andThen(Ref.get(ref)),
+            Effect.map((names) => names.overageIncluded),
+          );
+        const named = {
+          model_scoped: [{ display_name: "Fable", utilization: 10, resets_at: null }],
+        };
+        expect(yield* probe("a@example.com", named)).toBe("Fable");
+        expect(yield* probe("A@example.com", null)).toBe("Fable");
+        // Signed out, or a status check that lost the identity, is not the account the name came from.
+        expect(yield* probe(undefined, null)).toBeUndefined();
+        expect(yield* probe("a@example.com", named)).toBe("Fable");
+        expect(yield* probe("b@example.com", null)).toBeUndefined();
+      }),
   );
 
   it("keeps one row per window when a warning frame also carries unifiedWindows", () => {

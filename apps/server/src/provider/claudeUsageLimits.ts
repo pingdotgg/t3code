@@ -54,6 +54,8 @@ const decodeUnifiedWindows = Schema.decodeUnknownOption(
 
 export interface ClaudeScopedLimitNames {
   readonly overageIncluded: string | undefined;
+  /** The account the names came from, so a failed probe on another account cannot inherit them. */
+  readonly account?: string;
 }
 
 export const makeClaudeScopedLimitNames = Ref.make<ClaudeScopedLimitNames>({
@@ -270,6 +272,17 @@ export function claudeUsageResponseToLimits(input: {
   };
 }
 
+/** Names learned on another account are dropped before this account's probe is recorded. */
+export const claimClaudeScopedLimitNames = (
+  namesRef: Ref.Ref<ClaudeScopedLimitNames>,
+  identity: { readonly email?: string | undefined; readonly workspaceId?: string | undefined },
+): Effect.Effect<void> => {
+  const account = `${identity.email?.toLowerCase() ?? ""}\0${identity.workspaceId ?? ""}`;
+  return Ref.update(namesRef, (names) =>
+    names.account === account ? names : { overageIncluded: undefined, account },
+  );
+};
+
 export const recordClaudeUsageResponse = (
   namesRef: Ref.Ref<ClaudeScopedLimitNames>,
   input: Parameters<typeof claudeUsageResponseToLimits>[0],
@@ -277,5 +290,5 @@ export const recordClaudeUsageResponse = (
   const { limits, names } = claudeUsageResponseToLimits(input);
   // A failed probe keeps the last known names so streamed buckets still land on the named row.
   if (limits.unavailable) return Effect.succeed(limits);
-  return Ref.set(namesRef, names).pipe(Effect.as(limits));
+  return Ref.update(namesRef, (current) => ({ ...current, ...names })).pipe(Effect.as(limits));
 };
