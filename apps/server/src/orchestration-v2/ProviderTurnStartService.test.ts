@@ -43,6 +43,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
 import {
+  makeWorkspaceWriters,
   withCheckpointRestoreReservation,
   withWorkspaceLease,
 } from "../workspace/workspaceLease.ts";
@@ -211,6 +212,7 @@ function startWithMissingWorktree(
         layerWorktreeLocation(),
         layerNoTaskFolders,
         Layer.mock(GitWorkflow.GitWorkflowService)({
+          currentBranch: () => Effect.succeed("feature/restore"),
           pruneWorktrees,
           createWorktree,
           listLocalBranchNames,
@@ -541,6 +543,7 @@ function makeLocalCommandHarness(input: {
   readonly worktreePath?: string;
   readonly worktreesDir?: string;
   readonly workspaceRoot?: string;
+  readonly currentBranch?: string;
   readonly gitWorkflow?: GitWorkflow.GitWorkflowService["Service"];
   readonly fileSystem?: FileSystem.FileSystem;
   readonly runSetup?: ProjectSetupScriptRunner.ProjectSetupScriptRunner["Service"]["runForThread"];
@@ -1348,7 +1351,7 @@ function makeLocalCommandHarness(input: {
   const resolveRuntimePolicy = vi.fn(
     ({ thread }: Parameters<RuntimePolicy.RuntimePolicyV2Shape["resolve"]>[0]) =>
       Effect.succeed({
-        cwd: thread.worktreePath ?? "/tmp/native-account-command",
+        cwd: thread.worktreePath ?? input.workspaceRoot ?? "/tmp/native-account-project",
         runtimeMode: thread.runtimeMode,
       } as never),
   );
@@ -1472,6 +1475,7 @@ function makeLocalCommandHarness(input: {
           : Layer.succeed(FileSystem.FileSystem, input.fileSystem),
         input.gitWorkflow === undefined
           ? Layer.mock(GitWorkflow.GitWorkflowService)({
+              currentBranch: () => Effect.succeed(input.currentBranch ?? "feature/restore"),
               pruneWorktrees: () => Effect.void,
               listLocalBranchNames: () => Effect.succeed(["feature/restore"]),
               createWorktree,
@@ -2710,32 +2714,58 @@ effectIt.effect.each([
   }),
 );
 
-effectIt.effect("starts another provider in the same checkout while a turn is pending", () =>
-  Effect.gen(function* () {
-    const worktreePath = "/tmp/provider-start-shared-checkout";
-    const turnEntered = yield* Deferred.make<void>();
-    const releaseTurn = yield* Deferred.make<void>();
-    const first = makeLocalCommandHarness({
-      text: "Continue",
-      worktreePath,
-      failReadsAfterRunning: true,
-    });
-    const second = makeLocalCommandHarness({
-      text: "Continue",
-      worktreePath,
-      failReadsAfterRunning: true,
-    });
-    first.startRootRun.mockImplementation(() =>
-      Deferred.succeed(turnEntered, undefined).pipe(Effect.andThen(Deferred.await(releaseTurn))),
-    );
-    const pending = yield* first.start.pipe(Effect.forkChild({ startImmediately: true }));
-    yield* Deferred.await(turnEntered);
-    yield* second.start;
-    expect(second.startRootRun).toHaveBeenCalledOnce();
-    expect(second.projection().runs.at(-1)?.status).toBe("running");
-    yield* Deferred.succeed(releaseTurn, undefined);
-    yield* Fiber.join(pending);
-  }),
+effectIt.effect(
+  "holds the writer through provider completion and keeps sibling worktrees independent",
+  () =>
+    Effect.gen(function* () {
+      const fs = FileSystem.makeNoop({
+        realPath: (candidate) => Effect.succeed(candidate.replace("/alias/", "/repo/")),
+      });
+      const write = makeWorkspaceWriters(fs, yield* Path.Path);
+      const order: string[] = [];
+      const finish = yield* write("/repo/tree", "first", false, (writer) =>
+        Effect.sync(() => writer.transfer()),
+      );
+      const next = yield* write("/alias/tree/src", "second", false, () =>
+        Effect.sync(() => order.push("second")),
+      ).pipe(Effect.forkChild({ startImmediately: true }));
+      yield* write("/repo/tree-2", "other", false, () => Effect.sync(() => order.push("other")));
+      const blocked = yield* write("/repo/tree", "helper", true, (writer) =>
+        Effect.succeed(writer.blocked),
+      );
+      expect(blocked).toBe(true);
+      expect(order).toEqual(["other"]);
+      const cancelled = yield* write("/repo/tree", "cancelled", false, () =>
+        Effect.sync(() => order.push("cancelled")),
+      ).pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Fiber.interrupt(cancelled);
+      finish();
+      yield* Fiber.join(next);
+      expect(order).toEqual(["other", "second"]);
+      yield* write("/repo/tree", "failed", false, () => Effect.fail("startup failed")).pipe(
+        Effect.flip,
+      );
+      expect(
+        yield* write("/repo/tree", "retry", true, (writer) => Effect.succeed(writer.blocked)),
+      ).toBe(false);
+    }).pipe(Effect.provide(Path.layer)),
+);
+
+effectIt.effect(
+  "refuses a worktree that has switched to another thread's branch before opening a provider",
+  () =>
+    Effect.gen(function* () {
+      const harness = makeLocalCommandHarness({
+        text: "Continue",
+        worktreePath: "/tmp/other-worktree",
+        currentBranch: "other",
+      });
+      yield* harness.start;
+      expect(harness.open).not.toHaveBeenCalled();
+      expect(harness.startRootRun).not.toHaveBeenCalled();
+      expect(harness.projection().runs.at(-1)?.status).toBe("failed");
+      expect(JSON.stringify(harness.events)).toContain("feature/restore");
+    }),
 );
 
 effectIt.effect("terminalizes a starting run when its provider session cannot open", () =>

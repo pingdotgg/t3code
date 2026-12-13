@@ -3236,11 +3236,10 @@ const make = Effect.gen(function* () {
         input.interactionMode,
       );
       let workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined;
-      if (
-        input.isolation === "worktree" &&
-        !isRetryOfAcceptedDelegation &&
-        (yield* threadLaunch.isNonGitProject(parent.thread.projectId))
-      ) {
+      const prepareCheckout = !isRetryOfAcceptedDelegation && input.isolation !== "shared";
+      const plainFolder =
+        prepareCheckout && (yield* threadLaunch.isNonGitProject(parent.thread.projectId));
+      if (plainFolder && input.isolation === "worktree") {
         const repositories = yield* threadLaunch
           .childWorktreeRepositories({
             projectId: parent.thread.projectId,
@@ -3261,7 +3260,7 @@ const make = Effect.gen(function* () {
           baseRef: parent.thread.branch ?? "HEAD",
           ...(repositories === undefined ? {} : { repositories }),
         };
-      } else if (input.isolation === "worktree" && !isRetryOfAcceptedDelegation) {
+      } else if (prepareCheckout && !plainFolder) {
         const project = yield* requireProject(parent.thread.projectId);
         const base = yield* gitDriver
           .resolveCommit({
@@ -3342,7 +3341,7 @@ const make = Effect.gen(function* () {
                   ? threadManagementFailure(error)
                   : failure(
                       "orchestration_error",
-                      `Unable to create delegated task: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
+                      `Couldn't start the helper: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}. Try again.`,
                     ),
               ),
             );

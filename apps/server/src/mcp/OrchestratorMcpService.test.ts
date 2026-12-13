@@ -84,7 +84,11 @@ import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAda
 const decodeTarget = Schema.decodeUnknownEffect(OrchestratorMcpTarget);
 
 const layerOrchestratorService = OrchestratorMcpService.layer.pipe(
-  Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
+  Layer.provide(
+    Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+      isNonGitProject: () => Effect.succeed(true),
+    }),
+  ),
   Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
 );
 
@@ -2713,7 +2717,7 @@ describe("OrchestratorMcpService provider resolution", () => {
   // docs/user/multi-repo-projects.md: each repository starts from the thread's base branch
   // where it has one, so the child's launch has to carry the parent's branch, not only its commit.
   it.live(
-    "names the parent's branch as a worktree child's base so other repositories can match it",
+    "isolates a local Git child by default on the parent branch so other repositories can match it",
     () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
@@ -2791,7 +2795,6 @@ describe("OrchestratorMcpService provider resolution", () => {
           const service = yield* OrchestratorMcpService.OrchestratorMcpService;
           yield* service.delegateTask(scope, {
             task: "Change a and b together.",
-            isolation: "worktree",
             mode: "async",
             clientRequestId: "worktree-parent-branch",
           });
@@ -3260,6 +3263,7 @@ describe("OrchestratorMcpService provider resolution", () => {
         const layerService = OrchestratorMcpService.layer.pipe(
           Layer.provide(
             Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+              isNonGitProject: () => Effect.succeed(true),
               prepareRun: (input) =>
                 input.runId === childRunId ? Deferred.succeed(prepared, undefined) : Effect.void,
             }),
@@ -3992,7 +3996,11 @@ describe("OrchestratorMcpService provider resolution", () => {
       created?: Ref.Ref<ReadonlyArray<ScheduledTask>>,
     ) =>
       OrchestratorMcpService.layer.pipe(
-        Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
+        Layer.provide(
+          Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+            isNonGitProject: () => Effect.succeed(true),
+          }),
+        ),
         Layer.provide(
           Layer.mock(GitVcsDriver.GitVcsDriver)({
             resolvePrimaryRemoteName: () => Effect.succeed("origin"),
@@ -4200,7 +4208,11 @@ describe("OrchestratorMcpService provider resolution", () => {
       } = { project: existing.modelSelection },
     ) =>
       OrchestratorMcpService.layer.pipe(
-        Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
+        Layer.provide(
+          Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+            isNonGitProject: () => Effect.succeed(true),
+          }),
+        ),
         Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)(git)),
         Layer.provide(
           Layer.mergeAll(
@@ -5140,6 +5152,7 @@ describe("OrchestratorMcpService thread stop", () => {
           parentThreadId: threadId,
           parentRunId: runningRun.id,
           parentNodeId: runningRun.rootNodeId!,
+          workspaceStrategy: { type: "root" },
           task: "child work",
           modelSelection,
           runtimeMode: "full-access",
@@ -5148,10 +5161,17 @@ describe("OrchestratorMcpService thread stop", () => {
           createdBy: "agent",
           creationSource: "mcp",
         });
-        yield* worker.drain();
-        yield* Fiber.join(childRunning);
         const childThreadId = (yield* orchestrator.getThreadProjection(threadId)).subagents[0]!
           .childThreadId!;
+        const prepared = (yield* orchestrator.getThreadProjection(childThreadId)).runs[0]!;
+        yield* orchestrator.dispatch({
+          type: "prepared-run.release",
+          commandId: CommandId.make("release-child"),
+          threadId: childThreadId,
+          runId: prepared.id,
+        });
+        yield* worker.drain();
+        yield* Fiber.join(childRunning);
 
         const stopped = yield* service.interruptThread(client, {
           threadId,

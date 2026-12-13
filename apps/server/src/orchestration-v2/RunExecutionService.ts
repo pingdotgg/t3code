@@ -633,6 +633,7 @@ export const RunExecutionServiceV2Error = Schema.Union([
 export type RunExecutionServiceV2Error = typeof RunExecutionServiceV2Error.Type;
 
 export interface RunExecutionServiceV2StartRootRunInput {
+  readonly takeWorkspaceWriter?: (() => () => void) | undefined;
   readonly commandId: CommandId;
   readonly appThread: OrchestrationV2AppThread;
   readonly providerSessionId: ProviderSessionId;
@@ -2287,6 +2288,8 @@ export const layer: Layer.Layer<
             Effect.ensuring(eventSubscription.close),
             Effect.forkDetach,
           );
+        // The provider continues after startRootRun returns. Its event stream owns the checkout.
+        if (input.takeWorkspaceWriter) providerEventFiber.addObserver(input.takeWorkspaceWriter());
 
         // A provider turn is a sign that the session is still alive. Keep
         // its already-issued MCP credential valid even when the agent goes

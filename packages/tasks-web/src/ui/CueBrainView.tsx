@@ -1,7 +1,6 @@
 import {
   ProjectId,
   type EnvironmentId,
-  type ParallelWorkWarning,
   type ProviderDriverKind,
   type ProviderInstanceId,
   type ScheduledTask,
@@ -21,7 +20,7 @@ import {
   CheckIcon,
   ChevronDownIcon,
   ChevronRightIcon,
-  FileWarningIcon,
+  GitBranchIcon,
   PlayIcon,
   RocketIcon,
   SlidersHorizontalIcon,
@@ -116,7 +115,6 @@ import {
   summarizeDeployQueue,
 } from "./SidebarDeployQueueSection.tsx";
 import { isActionableFailedSchedule } from "./sidebarSchedules.logic.ts";
-import { type ParallelWorkCard, parallelWorkCards } from "./parallelWorkCards.ts";
 import { SidebarSchedulesSection } from "./SidebarSchedulesSection.tsx";
 import {
   DEFAULT_SIDEBAR_WIDGETS,
@@ -132,8 +130,11 @@ import { startThreadRelease, useCueReleases } from "./useCueReleases.ts";
 const RECENT_FINISHED_WINDOW_MS = 20 * 60 * 1000;
 const IDLE_RETURN_THRESHOLD_MS = 15 * 60 * 1000;
 const WELCOME_BACK_WINDOW_MS = 3 * 60 * 1000;
+function checkoutKey(shell: EnvironmentThreadShell) {
+  return JSON.stringify([shell.environmentId, shell.worktreePath ?? shell.projectId]);
+}
+
 const EMPTY_SCHEDULED_TASKS: ReadonlyArray<ScheduledTask> = [];
-const EMPTY_PARALLEL_WORK: ReadonlyArray<ParallelWorkWarning> = [];
 const EMPTY_TRACKED_DEPLOY_STATUSES: ReadonlyArray<TrackedThreadDeployStatus> = [];
 const MAX_DEPLOY_PROBE_THREADS = 12;
 
@@ -221,11 +222,6 @@ type ProactiveCard =
       readonly snippet: string | null;
     }
   | {
-      readonly kind: "parallel_work";
-      readonly key: string;
-      readonly card: ParallelWorkCard;
-    }
-  | {
       readonly kind: "schedule_failed";
       readonly key: string;
       readonly task: ScheduledTask;
@@ -282,18 +278,6 @@ export function CueBrainView(props: CueBrainViewProps) {
       ? serverEnvironment.scheduledTasksLive({ environmentId: props.environmentId, input: {} })
       : null,
     messages,
-  );
-  const parallelWorkQuery = useEnvironmentQuery(
-    widgets.needsYou
-      ? serverEnvironment.parallelWorkLive({ environmentId: props.environmentId, input: {} })
-      : null,
-    messages,
-  );
-  const parallelWarnings = widgets.needsYou
-    ? (parallelWorkQuery.data?.warnings ?? EMPTY_PARALLEL_WORK)
-    : EMPTY_PARALLEL_WORK;
-  const [dismissedParallelWork, setDismissedParallelWork] = useState<ReadonlySet<string>>(
-    () => new Set(),
   );
   const runScheduledTaskNow = useAtomCommand(serverEnvironment.runScheduledTaskNow, {
     label: "sidebar schedule retry",
@@ -502,6 +486,17 @@ export function CueBrainView(props: CueBrainViewProps) {
       map.set(`${shell.environmentId}:${shell.id}`, shell);
     }
     return map;
+  }, [allShells]);
+
+  const checkoutOwners = useMemo(() => {
+    const owners = new Map<string, EnvironmentThreadShell>();
+    for (const shell of allShells) {
+      const status = shell.source.activityRunStatus;
+      if ((status === "running" || status === "waiting") && shell.archivedAt === null) {
+        owners.set(checkoutKey(shell), shell);
+      }
+    }
+    return owners;
   }, [allShells]);
 
   const projectionByKey = useMemo(() => {
@@ -840,17 +835,7 @@ export function CueBrainView(props: CueBrainViewProps) {
       }
     }
 
-    // 2. Threads in other checkouts editing the same lines.
-    for (const card of parallelWorkCards({
-      environmentId: props.environmentId,
-      warnings: parallelWarnings,
-      shellByKey,
-      dismissed: dismissedParallelWork,
-    })) {
-      cards.push({ kind: "parallel_work", key: card.key, card });
-    }
-
-    // 3. Failed scheduled tasks.
+    // 2. Failed scheduled tasks.
     for (const task of failedSchedules) {
       cards.push({
         kind: "schedule_failed",
@@ -862,14 +847,11 @@ export function CueBrainView(props: CueBrainViewProps) {
 
     return { proactiveCards: cards, quietRecent: groupedThreads.recent };
   }, [
-    dismissedParallelWork,
     failedSchedules,
     groupedThreads.needsYou,
     groupedThreads.recent,
-    parallelWarnings,
     projectNameByKey,
     props.environmentId,
-    shellByKey,
   ]);
 
   const openThread = useCallback(
@@ -1436,76 +1418,6 @@ export function CueBrainView(props: CueBrainViewProps) {
                     );
                   }
 
-                  if (card.kind === "parallel_work") {
-                    const { left, right, paths } = card.card;
-                    const [firstPath] = paths;
-                    return (
-                      <div
-                        key={card.key}
-                        className="flex flex-col gap-1 rounded-lg border border-border bg-card px-2.5 py-2 text-xs"
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                            <div className="flex min-w-0 items-center gap-2">
-                              <FileWarningIcon
-                                className={cn(
-                                  "size-3.5 shrink-0",
-                                  card.card.level === "conflict"
-                                    ? "text-error-foreground"
-                                    : "text-amber-500",
-                                )}
-                              />
-                              <span className="truncate text-[13px] leading-snug font-medium text-foreground">
-                                {card.card.level === "conflict"
-                                  ? gt`Edits will conflict`
-                                  : gt`Edits overlap`}
-                              </span>
-                            </div>
-                            {firstPath ? (
-                              <span className="truncate pl-5.5 font-mono text-[11px] text-muted-foreground">
-                                {paths.length > 1
-                                  ? gt`${{ path: firstPath.path }} and ${{ count: paths.length - 1 }} more`
-                                  : firstPath.path}
-                              </span>
-                            ) : null}
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setDismissedParallelWork((current) =>
-                                new Set(current).add(card.card.dismissKey),
-                              )
-                            }
-                            aria-label={gt`Dismiss`}
-                            className="shrink-0 rounded p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-                          >
-                            <XIcon className="size-3.5" />
-                          </button>
-                        </div>
-                        <div className="flex min-w-0 items-center gap-1 pl-5.5">
-                          {[left, right].map((shell) => (
-                            <button
-                              key={shell.id}
-                              type="button"
-                              onPointerDown={(event) =>
-                                startThreadContextPointerDrag(
-                                  event.nativeEvent,
-                                  { environmentId: shell.environmentId, threadId: shell.id },
-                                  shell.title,
-                                )
-                              }
-                              onClick={() => openThread(shell.environmentId, shell.id)}
-                              className="inline-flex min-w-0 flex-1 items-center gap-1 rounded-md border border-border bg-card/80 px-2 py-1 text-xs font-medium text-foreground transition-colors hover:bg-accent"
-                            >
-                              <span className="truncate">{shell.title}</span>
-                              <ArrowUpRightIcon className="size-3 shrink-0 text-muted-foreground" />
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    );
-                  }
-
                   // Failed scheduled task
                   return (
                     <div
@@ -1679,15 +1591,25 @@ export function CueBrainView(props: CueBrainViewProps) {
                   const isCurrent =
                     shell.environmentId === props.environmentId && shell.id === props.threadId;
                   const activeChildren = activeSubagentsByParent.get(threadKey) ?? [];
-                  const stepLabel =
-                    state.activityDetail ??
-                    (state.label === "Thinking"
-                      ? gt`Thinking…`
-                      : state.label === "Waiting"
-                        ? gt`Waiting on background work…`
-                        : state.label === "Working"
-                          ? gt`Working…`
-                          : state.label);
+                  const checkout = shell.worktreePath
+                    ? (shell.branch ?? shell.worktreePath.split(/[\\/]/).at(-1))
+                    : shell.branch
+                      ? gt`Local checkout`
+                      : null;
+                  const owner =
+                    shell.source.activityRunStatus === "starting"
+                      ? checkoutOwners.get(checkoutKey(shell))
+                      : undefined;
+                  const stepLabel = owner
+                    ? gt`Waiting for ${{ step: owner.title }}`
+                    : (state.activityDetail ??
+                      (state.label === "Thinking"
+                        ? gt`Thinking…`
+                        : state.label === "Waiting"
+                          ? gt`Waiting on background work…`
+                          : state.label === "Working"
+                            ? gt`Working…`
+                            : state.label));
                   const subagentCountLabel =
                     activeChildren.length === 1
                       ? gt`1 subagent`
@@ -1728,6 +1650,21 @@ export function CueBrainView(props: CueBrainViewProps) {
                                 {shell.title}
                               </span>
                             </div>
+                            {checkout ? (
+                              <Tooltip>
+                                <TooltipTrigger
+                                  render={
+                                    <span className="flex max-w-[36%] min-w-0 items-center gap-1 text-[11px] text-muted-foreground" />
+                                  }
+                                >
+                                  <GitBranchIcon className="size-3 shrink-0" />
+                                  <span className="truncate">{checkout}</span>
+                                </TooltipTrigger>
+                                <TooltipPopup>
+                                  {[shell.branch, shell.worktreePath].filter(Boolean).join(" · ")}
+                                </TooltipPopup>
+                              </Tooltip>
+                            ) : null}
                             <ElapsedLabel
                               startedAt={
                                 state.startedAt ??

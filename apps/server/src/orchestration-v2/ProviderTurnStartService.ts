@@ -41,7 +41,12 @@ import * as EffectAcpErrors from "effect-acp/errors";
 
 import * as ServerConfig from "../config.ts";
 import { CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL } from "./Adapters/ClaudeAdapterV2.ts";
-import { withTurnStartReservation, withWorkspaceLease } from "../workspace/workspaceLease.ts";
+import {
+  makeWorkspaceWriters,
+  type WorkspaceWriter,
+  withTurnStartReservation,
+  withWorkspaceLease,
+} from "../workspace/workspaceLease.ts";
 import { deliveredTurnContextMarker, turnContextFor } from "./TurnContext.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -435,6 +440,8 @@ export const layer: Layer.Layer<
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
+    const writers = makeWorkspaceWriters(fileSystem, path);
+    const gitWorkflow = yield* GitWorkflowService.GitWorkflowService;
     const projects = yield* ProjectService.ProjectService;
     const setupScripts = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
     const providerAuth = yield* ProviderAuthService.ProviderAuthService;
@@ -686,6 +693,7 @@ export const layer: Layer.Layer<
         readonly willRetry?: boolean;
       },
       captureStartingRun: (run: OrchestrationV2Run) => void,
+      writer: WorkspaceWriter | undefined,
     ) {
       const { runId, threadId } = input;
       const projection = yield* projectionStore.getTurnStartContext(input.threadId, runId);
@@ -1054,6 +1062,17 @@ export const layer: Layer.Layer<
           return;
         }
       }
+      if (writer?.blocked) {
+        const message =
+          "Another agent is working in this folder. Start the helper in a separate worktree or wait until the folder is free.";
+        yield* settleStartFailure({
+          signal: "checkout-busy",
+          title: "Checkout in use",
+          error: new Error(message),
+          message,
+        });
+        return;
+      }
       const recreateResult = yield* Effect.result(restoreMissingWorktree(projection.thread));
       if (recreateResult._tag === "Failure") {
         if (input.willRetry === true) return yield* recreateResult.failure;
@@ -1286,6 +1305,40 @@ export const layer: Layer.Layer<
       }
       const resolvedRuntimePolicy = resolvedPolicy.success;
       if (!(yield* isCurrentAttemptInStatus("starting"))) return;
+      if (writer && resolvedRuntimePolicy.cwd) {
+        const assigned = path.resolve(resolvedRuntimePolicy.cwd);
+        const actual = yield* fileSystem
+          .realPath(assigned)
+          .pipe(Effect.orElseSucceed(() => assigned));
+        const { worktreePath, branch } = projection.thread;
+        let problem =
+          actual !== writer.cwd
+            ? "This thread changed folders while waiting. Retry in the current folder."
+            : null;
+        if (
+          !problem &&
+          worktreePath &&
+          branch &&
+          (yield* fileSystem
+            .exists(path.join(actual, ".git"))
+            .pipe(Effect.orElseSucceed(() => false)))
+        ) {
+          const current = yield* gitWorkflow
+            .currentBranch(actual)
+            .pipe(Effect.orElseSucceed(() => null));
+          if (current !== branch)
+            problem = `This thread expects branch ${branch} in ${actual}. ${current ? "The checkout is on " + current + "." : "The branch could not be verified."} Check the worktree before retrying.`;
+        }
+        if (problem) {
+          yield* settleStartFailure({
+            signal: "checkout-changed",
+            title: "Check this thread’s worktree",
+            error: new Error(problem),
+            message: problem,
+          });
+          return;
+        }
+      }
       const existingSessionProjection = projection.providerSessions.find(
         (candidate) => candidate.id === providerSessionId,
       );
@@ -3065,6 +3118,7 @@ export const layer: Layer.Layer<
           ? makeDeliverySession(session, startWithHandoffs)
           : session;
       return runExecution.startRootRun({
+        takeWorkspaceWriter: writer?.transfer,
         commandId: CommandId.make(`command:effect:provider-turn.start:${run.id}`),
         appThread: projection.thread,
         providerSessionId,
@@ -3145,41 +3199,53 @@ export const layer: Layer.Layer<
             (yield* projects
               .getById(thread.projectId, { includeDeleted: true })
               .pipe(Effect.map((project) => Option.getOrUndefined(project)?.workspaceRoot)));
-          // Settling a turn a restart cut off changes what a start reads, so it starts once more.
-          const startSettled = start(input, captureStartingRun).pipe(
-            Effect.filterOrElse(
-              (started) => started !== CUT_TURN_SETTLED,
-              () => start(input, captureStartingRun),
-            ),
-            Effect.map((started) => (started === CUT_TURN_SETTLED ? undefined : started)),
-          );
-          const providerTurn = yield* cwd === undefined
-            ? startSettled
-            : withTurnStartReservation(
-                fileSystem,
-                path,
-                path.resolve(cwd),
-                thread.worktreePath === null
-                  ? startSettled
-                  : withWorkspaceLease(path.resolve(thread.worktreePath), startSettled),
-              );
-          if (providerTurn !== undefined && "worktreeSetup" in providerTurn) {
-            yield* providerTurn.worktreeSetup;
-          } else if (providerTurn !== undefined) {
-            // Run execution owns finalization after the running write. A later
-            // failure must not settle a replacement attempt committed by steering.
-            yield* providerTurn.pipe(
-              Effect.catchCauseIf(
-                (cause) => !Cause.hasInterruptsOnly(cause),
-                (cause) =>
-                  Effect.logWarning(
-                    "Run execution failed after starting",
-                    { runId: input.runId },
-                    cause,
-                  ),
+          const begin = Effect.fn("ProviderTurnStartService.begin")(function* (
+            writer?: WorkspaceWriter,
+          ) {
+            // Settling a turn a restart cut off changes what a start reads, so it starts once more.
+            const startSettled = start(input, captureStartingRun, writer).pipe(
+              Effect.filterOrElse(
+                (started) => started !== CUT_TURN_SETTLED,
+                () => start(input, captureStartingRun, writer),
               ),
+              Effect.map((started) => (started === CUT_TURN_SETTLED ? undefined : started)),
             );
-          }
+            const providerTurn = yield* cwd === undefined
+              ? startSettled
+              : withTurnStartReservation(
+                  fileSystem,
+                  path,
+                  path.resolve(cwd),
+                  thread.worktreePath === null
+                    ? startSettled
+                    : withWorkspaceLease(path.resolve(thread.worktreePath), startSettled),
+                );
+            if (providerTurn !== undefined && "worktreeSetup" in providerTurn) {
+              yield* providerTurn.worktreeSetup;
+            } else if (providerTurn !== undefined) {
+              // Run execution owns finalization after the running write. A later
+              // failure must not settle a replacement attempt committed by steering.
+              yield* providerTurn.pipe(
+                Effect.catchCauseIf(
+                  (cause) => !Cause.hasInterruptsOnly(cause),
+                  (cause) =>
+                    Effect.logWarning(
+                      "Run execution failed after starting",
+                      { runId: input.runId },
+                      cause,
+                    ),
+                ),
+              );
+            }
+          });
+          return yield* cwd === undefined
+            ? begin()
+            : writers(
+                cwd,
+                input.threadId,
+                thread.lineage?.relationshipToParent === "subagent",
+                begin,
+              );
         }).pipe(
           Effect.catchCauseIf(
             (cause) => !Cause.hasInterruptsOnly(cause),

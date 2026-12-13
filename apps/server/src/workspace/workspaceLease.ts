@@ -112,3 +112,61 @@ export const withCheckpointRestoreReservation = withReservation("restore");
 
 /** Waits out overlapping restores; turn startups never wait on each other. */
 export const withTurnStartReservation = withReservation("turn-start");
+
+export interface WorkspaceWriter {
+  readonly cwd: string;
+  readonly blocked: boolean;
+  readonly transfer: () => () => void;
+}
+
+/** A provider can write through its own shell. Reserve the entire working folder before startup. */
+export function makeWorkspaceWriters(fileSystem: FileSystem.FileSystem, path: Path.Path) {
+  const active = new Set<{ cwd: string; threadId: string; done: Deferred.Deferred<void> }>();
+  return <A, E, R>(
+    cwd: string,
+    threadId: string,
+    child: boolean,
+    use: (writer: WorkspaceWriter) => Effect.Effect<A, E, R>,
+  ) =>
+    Effect.gen(function* () {
+      const resolved = yield* canonicalize(fileSystem, path, path.resolve(cwd));
+      const entry = { cwd: resolved, threadId, done: Deferred.makeUnsafe<void>() };
+      let transferred = false;
+      const release = () => {
+        if (active.delete(entry)) Deferred.doneUnsafe(entry.done, Effect.void);
+      };
+      const acquire = Effect.gen(function* () {
+        for (;;) {
+          const owner = [...active].find(
+            (other) =>
+              other.threadId !== threadId &&
+              (contains(path, other.cwd, resolved) || contains(path, resolved, other.cwd)),
+          );
+          if (!owner) {
+            active.add(entry);
+            return false;
+          }
+          // A parent can be waiting for this child. Waiting for the parent would deadlock.
+          if (child) return true;
+          yield* Deferred.await(owner.done);
+        }
+      });
+      return yield* acquire.pipe(
+        Effect.flatMap((blocked) =>
+          use({
+            cwd: resolved,
+            blocked,
+            transfer: () => {
+              transferred = true;
+              return release;
+            },
+          }),
+        ),
+        Effect.ensuring(
+          Effect.sync(() => {
+            if (!transferred) release();
+          }),
+        ),
+      );
+    });
+}
