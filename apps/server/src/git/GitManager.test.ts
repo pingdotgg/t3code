@@ -3,7 +3,9 @@ import {
   type PullRequestDetail,
   SourceControlProviderKind,
 } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 // @effect-diagnostics nodeBuiltinImport:off
+import * as NodeOS from "node:os";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeChildProcess from "node:child_process";
@@ -160,9 +162,18 @@ const created = (calls: ReadonlyArray<FakeProviderCall>) =>
 
 type FakeGitTextGeneration = TextGeneration.TextGeneration["Service"];
 
+// A global pushInsteadOf rule can override a fixture's local insteadOf URL.
+const fixtureEnv = {
+  ...HostProcess.Environment.defaultValue(),
+  GIT_CONFIG_NOSYSTEM: "1",
+  GIT_CONFIG_GLOBAL: NodeOS.devNull,
+  GIT_ALLOW_PROTOCOL: "file",
+};
+
 function runGitSyncForFakeCheckout(cwd: string, args: readonly string[]): void {
   const result = NodeChildProcess.spawnSync("git", args, {
     cwd,
+    env: fixtureEnv,
     encoding: "utf8",
   });
   if (result.status === 0) {
@@ -435,7 +446,7 @@ function createFakeSourceControlProvider(scenario: FakeProviderScenario = {}): {
     const existingBranch = NodeChildProcess.spawnSync(
       "git",
       ["show-ref", "--verify", "--quiet", `refs/heads/${headBranch}`],
-      { cwd },
+      { cwd, env: fixtureEnv },
     );
     if (scenario.syncCheckoutWithPullHead) {
       runGitSyncForFakeCheckout(cwd, [
@@ -802,6 +813,7 @@ const layerGitManagerTest = layerGitFixtureTemplates.pipe(
   Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-git-manager-test-" })),
   Layer.provideMerge(VcsProcess.layer),
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  Layer.provideMerge(Layer.succeed(HostProcess.Environment, fixtureEnv)),
 );
 
 it.layer(layerGitManagerTest)("GitManager", (it) => {
