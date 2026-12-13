@@ -337,6 +337,22 @@ function turnFailure(
     : reusable(failure);
 }
 
+const IN_PROGRESS_ITEM = /^[ \t]*(?:[-*+]|\d+[.)])[ \t]+(?:\[ \][ \t]+)?.*\bin[ -]progress\b/im;
+const DONE_ITEM = /^[ \t]*(?:[-*+]|\d+[.)])[ \t]+\[[xX]\]/m;
+// A closing question can sit inside Markdown emphasis, code, quotes or brackets.
+const ENDS_WITH_QUESTION = /\?[\s*_~`"')\]]*$/;
+
+/**
+ * Gemini can answer a task with only its plan, a step marked in progress, and no tool call.
+ * Antigravity ends the turn on any reply without a tool call, so the work never starts.
+ */
+export function continueAntigravityPlanOnlyReply(reply: string): string | undefined {
+  const text = reply.trim();
+  return IN_PROGRESS_ITEM.test(text) && !DONE_ITEM.test(text) && !ENDS_WITH_QUESTION.test(text)
+    ? "continue"
+    : undefined;
+}
+
 const conversationSegments = ["antigravity-acp", "conversations"];
 
 type PromptOutcomeCheck = (
