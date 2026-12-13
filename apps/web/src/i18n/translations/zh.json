@@ -16282,6 +16282,7 @@
   "76a8833c0b11039e": "无法读取 context-agent 应用的设置。",
   "b8e9d13dbb407707": "context-agent 应用没有响应。请确认它正在运行；它一响应，此页面就会跟上。",
   "da53fb0350e4dc12": "已经没有使用此 ID 的 context-agent 提供方。",
+  "9e4f5b5c644713d4": "Manage providers & local endpoints",
   "5acaf61225717fe3": "使用默认值",
   "d35e2b5ea1ece01f": "图像生成",
   "12aa224a858dd229": "/image 命令会根据其后写的描述用 OpenAI 生成图像，每次生成前都会先询问。每张图像都要收费，context-agent 应用需要 OpenAI API 密钥。其他情况下不会生成图像。",

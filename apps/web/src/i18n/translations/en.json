@@ -17289,6 +17289,7 @@
   "76a8833c0b11039e": "Could not read the context-agent app's settings.",
   "b8e9d13dbb407707": "The context-agent app did not answer. Check that it is running; this page follows it once it answers.",
   "da53fb0350e4dc12": "No context-agent provider has this id any more.",
+  "9e4f5b5c644713d4": "Manage providers & local endpoints",
   "5acaf61225717fe3": "Use default",
   "d35e2b5ea1ece01f": "Image generation",
   "12aa224a858dd229": "The /image command makes an image with OpenAI from what you write after it, and asks before each one. Every image costs money, and the context-agent app needs an OpenAI API key. Nothing else makes images.",

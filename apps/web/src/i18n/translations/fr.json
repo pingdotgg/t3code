@@ -17583,6 +17583,7 @@
   "76a8833c0b11039e": "Impossible de lire les réglages de l’app context-agent.",
   "b8e9d13dbb407707": "L’app context-agent n’a pas répondu. Vérifiez qu’elle tourne ; cette page la suit dès qu’elle répond.",
   "da53fb0350e4dc12": "Aucun fournisseur context-agent n’a plus cet identifiant.",
+  "9e4f5b5c644713d4": "Manage providers & local endpoints",
   "5acaf61225717fe3": "Utiliser la valeur par défaut",
   "d35e2b5ea1ece01f": "Génération d’images",
   "12aa224a858dd229": "La commande /image crée une image avec OpenAI à partir de ce que vous écrivez après, et demande avant chacune. Chaque image est payante, et l’app context-agent a besoin d’une clé d’API OpenAI. Rien d’autre ne crée d’images.",
