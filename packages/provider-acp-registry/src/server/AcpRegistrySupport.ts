@@ -792,6 +792,8 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
   // Dev servers share <baseDir>/tools with the app, so other servers see a lease as a marker file.
   const sessionMarker = (versionRoot: string) =>
     path.join(versionRoot, `${BINARY_SESSION_MARKER_PREFIX}${process.pid}`);
+  // A release's marker delete must not land after the next acquire rewrote the marker.
+  const leaseMarkerPermit = Semaphore.makeUnsafe(1);
   const leaseBinaryVersion = (versionRoot: string) =>
     Effect.acquireRelease(
       Effect.gen(function* () {
@@ -799,14 +801,14 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
         binaryVersionLeases.set(versionRoot, count + 1);
         if (count === 0)
           yield* fileSystem.writeFileString(sessionMarker(versionRoot), "").pipe(Effect.ignore);
-      }),
+      }).pipe(leaseMarkerPermit.withPermits(1)),
       () =>
         Effect.gen(function* () {
           const remaining = (binaryVersionLeases.get(versionRoot) ?? 1) - 1;
           if (remaining > 0) return binaryVersionLeases.set(versionRoot, remaining);
           binaryVersionLeases.delete(versionRoot);
           yield* fileSystem.remove(sessionMarker(versionRoot), { force: true }).pipe(Effect.ignore);
-        }),
+        }).pipe(leaseMarkerPermit.withPermits(1)),
     );
 
   const runtimeTempDir = input.runtimeTempDir;
