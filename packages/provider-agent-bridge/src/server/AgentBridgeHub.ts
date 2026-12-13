@@ -142,6 +142,7 @@ interface OpenTask {
 export interface DirectTask {
   readonly notice?: AgentBridgeTurn["notice"];
   readonly attachmentThreadId?: ThreadId;
+  readonly ownerDirect?: boolean;
   readonly projectId: ProjectId;
   readonly title: string;
   readonly attachments: ReadonlyArray<ChatAttachment>;

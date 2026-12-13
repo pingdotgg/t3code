@@ -60,6 +60,28 @@ it.effect("keeps companies off by default and file sharing separate from text", 
 );
 
 it.effect(
+  "allows direct owner threads filed under a company even when company agent access is off",
+  () =>
+    Effect.gen(function* () {
+      const c = yield* setup;
+      const fail = () => Effect.die("unexpected disclosure");
+      assert.match(yield* c.run(id, task, fail).pipe(Effect.flip), /off/);
+      assert.equal(
+        yield* c.run(id, { ...task, ownerDirect: true, attachments: [file] }, () =>
+          Effect.succeed("owner-ok"),
+        ),
+        "owner-ok",
+      );
+      yield* c.configure("review");
+      assert.equal(
+        yield* c.run(id, { ...task, ownerDirect: true }, () => Effect.succeed("owner-direct")),
+        "owner-direct",
+      );
+      assert.deepEqual((yield* c.get(a))!.reviews, []);
+    }),
+);
+
+it.effect(
   "holds replies privately across mode changes and only releases a matching approved review",
   () =>
     Effect.gen(function* () {

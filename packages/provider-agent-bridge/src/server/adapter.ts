@@ -560,12 +560,14 @@ export const makeAgentBridgeAdapterV2 = Effect.fn("makeAgentBridgeAdapterV2")(fu
             message.creationSource === "mcp" &&
             message.senderThreadId !== undefined &&
             message.bridgeSenderVerified === true;
+          const ownerDirect =
+            owner &&
+            !message.scheduledTaskId &&
+            !appThread.bot &&
+            appThread.createdBy !== "agent" &&
+            appThread.lineage.relationshipToParent !== "subagent";
           const allowed = personal
-            ? owner &&
-              !message.scheduledTaskId &&
-              !appThread.bot &&
-              appThread.createdBy !== "agent" &&
-              appThread.lineage.relationshipToParent !== "subagent"
+            ? ownerDirect
             : direct.companies &&
               (owner ||
                 agent ||
@@ -592,6 +594,7 @@ export const makeAgentBridgeAdapterV2 = Effect.fn("makeAgentBridgeAdapterV2")(fu
           pending = yield* direct
             .request(turnInput.threadId, directText, {
               notice,
+              ownerDirect,
               projectId: appThread.projectId,
               title: appThread.title,
               attachments: message.attachments,

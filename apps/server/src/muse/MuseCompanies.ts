@@ -111,7 +111,8 @@ export const makeCompanies = Effect.fn("MuseCompanies.make")(function* (
     deliver: (authorize: () => Promise<boolean>) => Effect.Effect<string, string>,
   ) {
     const { projectId } = task;
-    if (projectId === personalId) return yield* deliver(() => Promise.resolve(true));
+    if (projectId === personalId || task.ownerDirect === true)
+      return yield* deliver(() => Promise.resolve(true));
     const id = yield* random.uuidV4();
     const state = {
       projectId,

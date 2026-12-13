@@ -554,9 +554,42 @@ it.effect.each([true, false])(
         if (same) {
           assert.equal(sent[0]?.attachmentThreadId, parent);
           assert.deepEqual(sent[0]?.attachments, [file]);
+          assert.isFalse(sent[0]?.ownerDirect);
         }
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.scoped, Effect.provide(AgentBridgeHub.layer)),
+);
+
+it.effect("marks direct owner messages in a company thread as ownerDirect", () =>
+  Effect.gen(function* () {
+    const base = yield* AgentBridgeHub.AgentBridgeHub;
+    const sent: AgentBridgeHub.DirectTask[] = [];
+    const hub = AgentBridgeHub.AgentBridgeHub.of({
+      ...base,
+      direct: {
+        instanceId,
+        projectId: "personal",
+        companies: { get: () => Effect.succeed(null), change: () => Effect.void },
+        request: (_id, _text, task) =>
+          Effect.sync(() => {
+            sent.push(task);
+            return "answer";
+          }),
+      },
+    });
+    const { layer, start } = yield* harness("agent-bridge-owner-company").pipe(
+      Effect.provideService(AgentBridgeHub.AgentBridgeHub, hub),
+    );
+    yield* Effect.gen(function* () {
+      const settled = yield* watch(
+        (event) => event.type === "run.updated" && event.payload.status === "completed",
+      );
+      yield* start(threadId, "File this under company");
+      yield* Fiber.join(settled);
+      assert.lengthOf(sent, 1);
+      assert.isTrue(sent[0]?.ownerDirect);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.scoped, Effect.provide(AgentBridgeHub.layer)),
 );
 
 it.effect("changes the waiting notice to collected only when MCP takes the task", () =>
