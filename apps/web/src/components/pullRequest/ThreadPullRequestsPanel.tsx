@@ -229,7 +229,15 @@ function LinkRowImpl({
         <PullRequestRowLines
           number={
             <SharedTooltipTrigger
-              render={<span className={PULL_REQUEST_ROW_NUMBER_CLASS} />}
+              // The number and the title beside it share a baseline; the row's glyphs stay centered.
+              render={
+                <span
+                  className={cn(
+                    PULL_REQUEST_ROW_NUMBER_CLASS,
+                    "self-baseline [&+span]:self-baseline",
+                  )}
+                />
+              }
               label={
                 <span className="flex flex-col gap-0.5">
                   <span>{link.repository}</span>
@@ -330,7 +338,11 @@ function LinkRowImpl({
                       render={<span className="flex min-w-0 max-w-32 font-mono" />}
                       label={link.repository}
                     >
-                      <MiddleTruncate value={link.repository} showTitle={false} />
+                      <MiddleTruncate
+                        value={link.repository}
+                        showTitle={false}
+                        variant="cap-aligned"
+                      />
                     </SharedTooltipTrigger>
                   ) : null}
                   <PullRequestRowBranches head={status.headBranch} base={status.baseBranch} />
