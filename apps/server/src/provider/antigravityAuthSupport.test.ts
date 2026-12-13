@@ -511,7 +511,9 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
         yield* prepareAntigravityProfile({ profileDirectory, userHome });
         expect(yield* fs.exists(path.join(profileDirectory, "AGENTS.md"))).toBe(false);
         expect(yield* fs.exists(path.join(profileDirectory, "config", "skills.json"))).toBe(false);
-        expect(yield* fs.exists(profileMcpOAuthTokens)).toBe(false);
+        expect(
+          Result.isFailure(yield* fs.readLink(profileMcpOAuthTokens).pipe(Effect.result)),
+        ).toBe(true);
         expect(yield* fs.readFileString(path.join(profileDirectory, "GEMINI.md"))).toBe(
           "profile's own rule",
         );
