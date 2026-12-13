@@ -96,6 +96,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import {
   SUBAGENT_RESULT_TURN_ITEM_TYPES,
@@ -3397,7 +3398,7 @@ const make = Effect.gen(function* () {
             .dispatch({
               type: "delegated_task.request",
               ...(workspaceStrategy
-                ? { workspaceSetup: ThreadLaunchService.runSetup(commandId) }
+                ? { workspaceSetup: yield* threadLaunch.runSetup(commandId) }
                 : {}),
               createdBy: "agent",
               creationSource: "mcp",
@@ -3431,31 +3432,50 @@ const make = Effect.gen(function* () {
               stored.event.type === "subagent.updated" &&
               stored.event.payload.origin === "app_owned",
           );
-          if (taskEvent?.event.type !== "subagent.updated") {
+          // Task and run identities outlive the creation events. Recover the
+          // original task within this parent, never a follow-up on the child.
+          const taskId =
+            taskEvent?.event.type === "subagent.updated"
+              ? taskEvent.event.payload.id
+              : IdAllocator.derive.delegatedTaskNode({ commandId });
+          const task =
+            taskEvent?.event.type === "subagent.updated"
+              ? taskEvent.event.payload
+              : result.replayed
+                ? (yield* loadTasks(scope.thread.threadId, [taskId])).find(
+                    (candidate) => candidate.id === taskId && candidate.origin === "app_owned",
+                  )
+                : undefined;
+          if (!task) {
             return yield* failure(
               "orchestration_error",
               "Delegated task command did not produce a task projection.",
             );
           }
-          const taskId = taskEvent.event.payload.id;
-          const childThreadId = taskEvent.event.payload.childThreadId;
+          const childThreadId = task.childThreadId;
           const childRunEvent = result.storedEvents.find(
             (stored) =>
               stored.event.type === "run.created" && stored.event.threadId === childThreadId,
           );
-          if (
-            childThreadId !== null &&
-            childRunEvent?.event.type === "run.created" &&
-            childRunEvent.event.payload.workspacePreparation !== undefined
-          ) {
-            yield* threadLaunch
-              .prepareRun({
-                commandId,
-                workspaceSetup: result.workspaceSetup,
-                threadId: childThreadId,
-                runId: childRunEvent.event.payload.id,
-              })
-              .pipe(Effect.mapError((error) => failure("orchestration_error", error.message)));
+          if (childThreadId !== null) {
+            const childRun =
+              childRunEvent?.event.type === "run.created"
+                ? childRunEvent.event.payload
+                : result.replayed
+                  ? (yield* loadThreadRecords(childThreadId, ["runs"], {
+                      runIds: [IdAllocator.derive.run({ threadId: childThreadId, ordinal: 1 })],
+                    })).runs[0]
+                  : undefined;
+            if (childRun?.workspacePreparation !== undefined) {
+              yield* threadLaunch
+                .prepareRun({
+                  commandId,
+                  workspaceSetup: result.workspaceSetup,
+                  threadId: childThreadId,
+                  runId: childRun.id,
+                })
+                .pipe(Effect.mapError((error) => failure("orchestration_error", error.message)));
+            }
           }
           return yield* input.mode === "wait"
             ? awaitTask(scope, taskId, key, input.timeoutMs, restore)

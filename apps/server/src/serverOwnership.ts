@@ -6,6 +6,7 @@ import * as NodeSqlite from "node:sqlite";
 import { SERVER_EXIT_CODE_STATE_DIR_OWNED } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -254,6 +255,12 @@ export const holdServerOwnershipLock = Effect.fn("holdServerOwnershipLock")(func
   );
 });
 
+/** Only the server holding the exclusive state directory lock can identify its predecessor. */
+export const ExclusiveServerLockId = Context.Reference<string | undefined>(
+  "t3/serverOwnership/ExclusiveServerLockId",
+  { defaultValue: () => undefined },
+);
+
 /** Hold an exclusive lock on the state directory until the scope closes. */
 export const acquireServerOwnership = Effect.fn("acquireServerOwnership")(function* (
   statePath: string,
@@ -327,6 +334,10 @@ export const acquireServerOwnership = Effect.fn("acquireServerOwnership")(functi
   }).pipe(Effect.forkScoped);
 
   return {
+    lockId:
+      lock.replacedDuringAcquire || lock.identity.ino === 0n
+        ? undefined
+        : `${lock.identity.dev}:${lock.identity.ino}`,
     publish: (state: PersistedServerRuntimeState) =>
       persistServerRuntimeState({ path: statePath, state: { ...state, ownerId } }),
   };

@@ -2367,6 +2367,8 @@ describe("OrchestratorMcpService provider resolution", () => {
         const layerService = OrchestratorMcpService.layer.pipe(
           Layer.provide(
             Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+              runSetup: (commandId) =>
+                Effect.succeed({ commandId, owner: null, previousPath: null }),
               isNonGitProject: () => Effect.succeed(true),
               childWorktreeRepositories: () => Effect.succeed([{ path: `${workspaceRoot}/a` }]),
             }),
@@ -2473,6 +2475,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           Layer.mock(RemoteDelegation.RemoteDelegation)({}),
           Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
           Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+            runSetup: (commandId) => Effect.succeed({ commandId, owner: null, previousPath: null }),
             isNonGitProject: () => Effect.succeed(false),
           }),
           Layer.succeed(GitVcsDriver.GitVcsDriver, git),

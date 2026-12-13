@@ -64,6 +64,7 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { processOwnerIsLive } from "../serverRuntimeState.ts";
+import { ExclusiveServerLockId } from "../serverOwnership.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EventSink from "./EventSink.ts";
@@ -350,6 +351,7 @@ export class ThreadLaunchService extends Context.Service<
       | Orchestrator.OrchestratorV2Error
       | ThreadManagement.ThreadManagementProviderInstanceDisabledError
     >;
+    readonly runSetup: (commandId: CommandId) => Effect.Effect<EventSink.RunSetup>;
     readonly prepareRun: (
       input: ThreadLaunchPreparationInput,
     ) => Effect.Effect<void, Orchestrator.OrchestratorProjectionError>;
@@ -367,13 +369,9 @@ function failureDetail(error: unknown): string {
   return `Workspace preparation failed: ${error instanceof Error ? error.message : String(error)}`;
 }
 
-// Containers can reuse the same PID on every restart. Services in this
-// process share a time origin, even if they open separate connections.
-const setupOwner = { pid: process.pid, startedAt: performance.timeOrigin };
-export const runSetup = (
-  commandId: CommandId,
-  previousPath: string | null = null,
-): EventSink.RunSetup => ({ commandId, previousPath, owner: setupOwner });
+// Services can close without their process exiting, even when an outage
+// prevents the final write that releases their setup claims.
+const liveLaunchServices = new Set<string>();
 
 const make = Effect.gen(function* () {
   const processRunner = yield* ProcessRunner.make();
@@ -401,12 +399,34 @@ const make = Effect.gen(function* () {
     strategy.type === "root" && strategy.branch === undefined
       ? git.currentBranch(workspaceRoot).pipe(Effect.orElseSucceed(() => null))
       : Effect.succeed(strategy.branch ?? null);
+  const lockId = yield* ExclusiveServerLockId;
+  const serviceId = yield* randomUuidV4;
+  const setupOwner = {
+    pid: process.pid,
+    startedAt: performance.timeOrigin,
+    serviceId,
+    ...(lockId === undefined ? {} : { lockId }),
+  };
+  const runSetup = (commandId: CommandId, previousPath: string | null = null) =>
+    Effect.succeed({ commandId, previousPath, owner: setupOwner });
+  const ownerIsLive = (owner: typeof setupOwner) => {
+    if (owner.pid === setupOwner.pid) {
+      return Effect.succeed(
+        owner.startedAt === setupOwner.startedAt && liveLaunchServices.has(owner.serviceId),
+      );
+    }
+    // Another process cannot still hold this exact lock file. Different
+    // state directories can share a database, so no other lock proves exit.
+    if (lockId !== undefined && lockId === owner.lockId) return Effect.succeed(false);
+    return processOwnerIsLive(processRunner, owner);
+  };
   const preparationScope = yield* Scope.make("sequential");
-  const ownerIsLive = (owner: typeof setupOwner) =>
-    owner.pid === setupOwner.pid
-      ? Effect.succeed(owner.startedAt === setupOwner.startedAt)
-      : processOwnerIsLive(processRunner, owner);
-  yield* Effect.addFinalizer(() => Scope.close(preparationScope, Exit.void));
+  liveLaunchServices.add(serviceId);
+  yield* Effect.addFinalizer(() =>
+    Scope.close(preparationScope, Exit.void).pipe(
+      Effect.ensuring(Effect.sync(() => liveLaunchServices.delete(serviceId))),
+    ),
+  );
 
   const mapError =
     (input: PreparationInput, operation: ThreadLaunchError["operation"], threadId?: ThreadId) =>
@@ -1726,7 +1746,7 @@ const make = Effect.gen(function* () {
             })
           : threads.dispatch({
               type: "thread.create",
-              ...(initialMessage ? { workspaceSetup: runSetup(input.commandId) } : {}),
+              ...(initialMessage ? { workspaceSetup: yield* runSetup(input.commandId) } : {}),
               ...emptyLaunch,
               commandId: input.commandId,
               threadId: candidateThreadId,
@@ -1821,7 +1841,7 @@ const make = Effect.gen(function* () {
               threadId,
               requireEmptyThreadInProject: input.projectId,
               ...(claimed.launchResult !== "empty"
-                ? { workspaceSetup: runSetup(input.commandId) }
+                ? { workspaceSetup: yield* runSetup(input.commandId) }
                 : {}),
               modelSelection: input.modelSelection,
               dispatchMode:
@@ -1981,7 +2001,7 @@ const make = Effect.gen(function* () {
       const dispatched = yield* threads
         .dispatch({
           type: "prepared-run.retry",
-          workspaceSetup: runSetup(input.commandId, previous?.previousPath),
+          workspaceSetup: yield* runSetup(input.commandId, previous?.previousPath),
           commandId: input.commandId,
           threadId: input.threadId,
           runId: input.runId,
@@ -2005,7 +2025,7 @@ const make = Effect.gen(function* () {
       if (previous?.owner && (yield* ownerIsLive(previous.owner))) return;
       // A replay can recover a dead owner, but it must use the current retry's
       // workspace, progress and release command ids, even after event pruning.
-      claim = runSetup(previous?.commandId ?? input.commandId, previous?.previousPath);
+      claim = yield* runSetup(previous?.commandId ?? input.commandId, previous?.previousPath);
       if (!(yield* eventSink.changeRunSetup(runId, previous, claim))) return;
     }
     // Success and failure clear ownership in their commit. Interruption
@@ -2141,6 +2161,7 @@ const make = Effect.gen(function* () {
     childWorktreeRepositories,
     resolveClientWorkspaceStrategy,
     retryPreparation,
+    runSetup,
     prepareRun,
   });
 });

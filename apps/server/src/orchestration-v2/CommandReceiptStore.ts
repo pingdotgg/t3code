@@ -41,7 +41,12 @@ export const CommandReceiptV2Status = Schema.Literals(["accepted", "rejected"]);
 export type CommandReceiptV2Status = typeof CommandReceiptV2Status.Type;
 
 export const SetupOwner = Schema.NullOr(
-  Schema.Struct({ pid: Schema.Int, startedAt: Schema.Number }),
+  Schema.Struct({
+    pid: Schema.Int,
+    startedAt: Schema.Number,
+    serviceId: Schema.String,
+    lockId: Schema.optionalKey(Schema.String),
+  }),
 );
 
 // A draft claim still needs a separate message. An empty launch accepts one
