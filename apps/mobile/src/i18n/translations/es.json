@@ -2498,6 +2498,13 @@
   "ff0fdf3c51df20b5": "Mostrar agentes en ejecución y aprobaciones pendientes en una notificación continua",
   "abc04b5094bd38d5": "Mostrar agentes en ejecución y aprobaciones pendientes en la pantalla de bloqueo y Dynamic Island",
   "1d8d992f311ad550": "Actividad de agentes",
+  "a1ec8f1b8a1475bb": [
+    "Las notificaciones de ",
+    ["hosts"],
+    " están desactivadas. En el host, activa «Publicar la actividad de los agentes» en Ajustes → Compartir y acceso o ejecuta ",
+    ["command"],
+    "."
+  ],
   "4bc673fc6e560b1e": "Notificaciones del dispositivo",
   "cf478ef4da4e52df": "Aprobaciones, preguntas y trabajo terminado de todos los entornos de tu cuenta",
   "e23d70029f516309": "Desactivar la preferencia de Actividad en directo",

@@ -1,4 +1,5 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { hostsWithActivityPublishingOff } from "@t3tools/client-runtime/state/presentation";
 import { msg, useGT, useMessages } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
@@ -9,6 +10,7 @@ import {
 } from "@t3tools/contracts";
 import { readEnvironmentScope } from "../../state/session";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { useAuth } from "@clerk/expo";
@@ -223,6 +225,10 @@ function ConfiguredSettingsNotificationsRouteScreen() {
   const navigation = useNavigation();
   const { getToken, isLoaded, isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
   const { savedConnectionsById } = useSavedRemoteConnections();
+  const hosts = useAtomValue(
+    environmentPresentations.presentationsAtom,
+    hostsWithActivityPublishingOff,
+  );
   const notificationStatus = useAtomValue(notificationStatusAtom);
   const setNotificationStatus = useAtomSet(notificationStatusAtom);
   // A write in progress or a failed one shows its own status until the auth or
@@ -578,7 +584,16 @@ function ConfiguredSettingsNotificationsRouteScreen() {
           paddingBottom: Math.max(insets.bottom, 18) + 18,
         }}
       >
-        <SettingsSection title={gt`Agent activity`}>
+        <SettingsSection
+          title={gt`Agent activity`}
+          footer={
+            isSignedIn && hosts
+              ? m(
+                  msg`Notifications from ${{ hosts }} are off. On the host, turn on “Publish agent activity” in Settings → Sharing & access or run ${{ command: "t3 connect publish" }}.`,
+                )
+              : undefined
+          }
+        >
           <SettingsSwitchRow
             icon="bell.badge"
             label={gt`Device Notifications`}

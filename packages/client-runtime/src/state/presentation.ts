@@ -246,6 +246,24 @@ export function createEnvironmentPresentationAtoms<E>(input: {
   };
 }
 
+/** A disconnected host can still have a cached config. Older hosts omit the flag. */
+export function hostsWithActivityPublishingOff(
+  environments: ReadonlyMap<EnvironmentId, EnvironmentPresentation>,
+): string {
+  const labels: string[] = [];
+  for (const { entry, connection, serverConfig } of environments.values()) {
+    if (
+      entry.enabled &&
+      connection.phase === "connected" &&
+      serverConfig?.environment.capabilities.agentActivityPublishing === false &&
+      hasRelayRoute(entry)
+    ) {
+      labels.push(entry.target.label);
+    }
+  }
+  return labels.join(", ");
+}
+
 export interface EnvironmentConnectionSummary {
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;

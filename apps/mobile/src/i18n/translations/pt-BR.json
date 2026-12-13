@@ -2506,6 +2506,13 @@
   "ff0fdf3c51df20b5": "Mostrar agentes em execução e aprovações pendentes em uma notificação contínua",
   "abc04b5094bd38d5": "Mostrar agentes em execução e aprovações pendentes na Tela Bloqueada e na Dynamic Island",
   "1d8d992f311ad550": "Atividade dos agentes",
+  "a1ec8f1b8a1475bb": [
+    "As notificações de ",
+    ["hosts"],
+    " estão desativadas. No host, ative “Publicar atividade dos agentes” em Configurações → Compartilhamento e acesso ou execute ",
+    ["command"],
+    "."
+  ],
   "4bc673fc6e560b1e": "Notificações do dispositivo",
   "cf478ef4da4e52df": "Aprovações, perguntas e trabalho concluído de todos os ambientes da sua conta",
   "e23d70029f516309": "Desativar preferência de Live Activity",
