@@ -53,6 +53,7 @@ import {
   type ThreadGuestMessage,
 } from "@t3tools/contracts";
 import { formatModelSlugName } from "@t3tools/shared/model";
+import { backgroundWorkNeedsUserAction } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
@@ -158,7 +159,7 @@ import {
   showThreadHostPressureNote,
   useThreadHostPressureNote,
 } from "./ThreadHostPressureIcon.tsx";
-import { ThreadSideChatsRow } from "./ThreadSideChatsRow.tsx";
+import { sideChatRequest, ThreadSideChatsRow } from "./ThreadSideChatsRow.tsx";
 import { MissingWorkspaceCard } from "./ThreadWorkspaceSheet.tsx";
 import { useCanMoveThreadWorkspace, useMissingWorkspace } from "./useThreadWorkspace.ts";
 import {
@@ -705,8 +706,49 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     shell.handoff?.state !== "departed" &&
     shell.handoff?.state !== "departing";
 
+  const sideChats = useAtomValue(environmentThreadShells.sideChatsAtom(threadRef));
+  const pendingSideChats = sideChats.filter(sideChatRequest);
+  const backgroundTasks = shell?.pendingBackgroundTasks ?? [];
+  const hasComposer = !isProviderSubagent && !handoffClosesComposer;
+  const backgroundNeedsAction = backgroundWorkNeedsUserAction(backgroundTasks);
+  const canShowBackground = hasComposer && backgroundTasks.length > 0 && !backgroundNeedsAction;
+  const canShowSideChats = hasComposer && sideChats.length > pendingSideChats.length;
+  const [accessory, setAccessory] = useState<"side-chats" | "background" | null>(null);
+  if (
+    (accessory === "side-chats" && !canShowSideChats) ||
+    (accessory === "background" && !canShowBackground)
+  ) {
+    setAccessory(null);
+  }
+  const hideAccessory = () => setAccessory(null);
+  const activityMenuItems = [
+    ...(canShowSideChats
+      ? [
+          {
+            id: "thread-side-chats",
+            title: m(msg("Side chats")),
+            icon: "bubble.left.and.bubble.right",
+            selected: accessory === "side-chats",
+            onPress: () => setAccessory(accessory === "side-chats" ? null : "side-chats"),
+          },
+        ]
+      : []),
+    ...(canShowBackground
+      ? [
+          {
+            id: "thread-background-work",
+            title: m(msg("Background work")),
+            icon: "terminal",
+            selected: accessory === "background",
+            onPress: () => setAccessory(accessory === "background" ? null : "background"),
+          },
+        ]
+      : []),
+  ];
+
   // apps/mobile reaches these from its command palette and the thread row; Nitro has no palette.
   const threadMenuItems = [
+    ...activityMenuItems,
     ...(hasDevin && editorCwd !== null
       ? [
           {
@@ -1416,7 +1458,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     worktreeSetupProps,
   ]);
 
-  const canQuote = !isProviderSubagent && !handoffClosesComposer && canOperate;
+  const canQuote = hasComposer && canOperate;
   useEffect(
     () => navigation.addListener("blur", () => workRowCopyRef.current?.cancel()),
     [navigation],
@@ -1523,7 +1565,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                     : projectTitle),
             }}
             {...(inspectorPreview !== undefined
-              ? {}
+              ? { menu: { title: m(msg("More actions")), items: activityMenuItems } }
               : {
                   menus: [
                     {
@@ -1568,10 +1610,9 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                         else navigation.push("ThreadTerminal", { environmentId, threadId });
                       } else if (id === "inspector") {
                         toggleInspectorMode(activeInspectorMode);
-                      } else if (canUseInspector) {
-                        toggleInspectorMode("files");
-                      } else {
-                        navigation.push("ThreadFiles", { environmentId, threadId });
+                      } else if (id === "files") {
+                        if (canUseInspector) toggleInspectorMode("files");
+                        else navigation.push("ThreadFiles", { environmentId, threadId });
                       }
                     },
                   },
@@ -1676,8 +1717,16 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                   ) : null}
                   <ChildThreadApprovals threadRef={threadRef} />
                   <ThreadGuestShareBar threadRef={threadRef} canOperateThread={canOperate} />
-                  <ThreadSideChatsRow environmentId={environmentId} threadId={threadId} />
-                  <BackgroundWorkLine threadRef={threadRef} canOperate={canOperate} />
+                  <ThreadSideChatsRow
+                    sideChats={accessory === "side-chats" ? sideChats : pendingSideChats}
+                    onClose={accessory === "side-chats" ? hideAccessory : null}
+                  />
+                  <BackgroundWorkLine
+                    threadRef={threadRef}
+                    canOperate={canOperate}
+                    visible={backgroundNeedsAction || accessory === "background"}
+                    onClose={accessory === "background" ? hideAccessory : null}
+                  />
                   <ThreadInlineWorkflowCards threadRef={threadRef} />
                   <QueuedPill target={threadRef} count={runControls.queuedCount} />
                   <PendingReviewComments
