@@ -88,7 +88,7 @@ export class WorkflowThreads extends Context.Service<
     readonly machines?: (input: {
       readonly project: string;
       readonly instanceId: string;
-    }) => Effect.Effect<ReadonlyArray<PlacementMachines.Candidate>>;
+    }) => Effect.Effect<ReadonlyArray<PlacementMachines.Candidate>, WorkflowThreadError>;
   }
 >()("t3/workflows/WorkflowThreads") {}
 

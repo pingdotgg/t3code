@@ -319,7 +319,12 @@ Nothing new leaves them.
   it.
 - **When no machine qualifies**, the run is refused with each machine's reason. It is never sent here anyway.
 
-The rule and the record's fields come first; until a run reads its machines and asks `placeBot`, every run goes here.
+A run reads its machines (`threads.machines`) and asks `placeBot` once, in the step that reads its record, and keeps the
+answer, so picked up again it stays where it went; a run recorded before placement runs here. When its machines can't
+be read at all, the run is refused, not run here anyway. A run that goes to a linked machine says so in its title
+("· on Ultra", which the Bots panel shows), and its report starts "Ran on Ultra: …". There its task's thread makes its
+own worktree from `base`, and nothing is made here. Until a branch or pull request can be delivered from another
+machine, only bots that deliver an answer go to one.
 
 ## Spend
 
