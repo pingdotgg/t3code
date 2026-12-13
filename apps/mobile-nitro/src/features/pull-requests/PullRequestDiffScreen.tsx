@@ -207,7 +207,7 @@ export function PullRequestDiffScreen() {
               <PullRequestFilesScreen
                 inspector={{
                   params,
-                  diff,
+                  diff: { ...diff, refresh: reload },
                   selectedPath:
                     data.files.find((file) => file.id === selectedFileId)?.path ??
                     target?.path ??
