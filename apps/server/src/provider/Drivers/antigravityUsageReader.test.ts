@@ -417,4 +417,28 @@ describe("readAntigravityUsage", () => {
         assert.isFalse(reloadedCache.databases.has(path.join(dir, "cached-session.db")));
       }).pipe(Effect.provide(NodeServices.layer)),
   );
+
+  it.effect("an empty WAL left by the reader's own read-only open keeps the cache valid", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* tempDir;
+      const file = path.join(dir, "wal-session.db");
+      yield* seedDatabase(file, (db) =>
+        Effect.gen(function* () {
+          yield* db.exec("PRAGMA journal_mode=WAL");
+          yield* createTables(db);
+        }),
+      );
+      assert.isFalse(yield* fs.exists(`${file}-wal`));
+
+      const cache = makeAntigravityUsageCache();
+      yield* readAntigravityUsage(dir, 0, cache);
+      assert.strictEqual((yield* fs.stat(`${file}-wal`)).size, 0n);
+
+      cache.dirty = false;
+      yield* readAntigravityUsage(dir, 0, cache);
+      assert.isFalse(cache.dirty);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
 });
