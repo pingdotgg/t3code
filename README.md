@@ -51,6 +51,8 @@ It works with Claude Code, Codex, OpenCode, Grok Build, Antigravity, Kiro, Pi, M
 | Nix            | `nix profile add github:NixOS/nixpkgs/nixos-unstable#t3code`         |
 | Debian, Ubuntu | `.deb` from [Releases](https://github.com/pingdotgg/t3code/releases) |
 
+If you haven't added the Extras bucket, run `scoop bucket add extras` before installing with Scoop.
+
 ### Command line
 
 This installs the `t3` command. Run `t3` to start the server and open the web app.

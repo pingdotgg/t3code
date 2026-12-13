@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - the suite seeds and grows real
+// oxlint-disable effecttsgo/node-builtin-import -- the suite seeds and grows real
 // transcript trees on disk, outside the service's Effect FileSystem.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
@@ -2456,7 +2456,10 @@ describe("UsageService", () => {
           const first = yield* service.readSummary(window);
           assert.strictEqual(totalOutputTokens(first), 15);
           yield* service.awaitPersisted;
-          yield* Effect.promise(() => Promise.all(files.map((file) => NodeFSP.rm(file.path))));
+          yield* Effect.forEach(files, (file) => Effect.promise(() => NodeFSP.rm(file.path)), {
+            concurrency: "unbounded",
+            discard: true,
+          });
           const restarted = yield* UsageService.make;
           const saved = yield* restarted.readSummary(window);
           assert.strictEqual(totalOutputTokens(saved), expected);
@@ -3024,6 +3027,70 @@ describe("UsageService", () => {
         assert.isTrue(
           strict.buckets.some((bucket) => bucket.provider === "pi"),
           "Pi usage must remain present when sharing a directory with Claude",
+        );
+      }),
+  );
+
+  it.effect(
+    "returns a deterministic revision, omits buckets on matching ifRevision, coalesces conditional and plain scans, and works with maxStaleMs",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-08-02T15:00:00Z"));
+        const { transcript, home, settings } = yield* setup;
+        yield* Effect.promise(() => NodeFSP.writeFile(transcript, claudeLine(1, 5)));
+        yield* Effect.gen(function* () {
+          const service = yield* UsageService.make;
+          const first = yield* service.readSummary(WINDOW);
+          assert.isString(first.revision);
+          assert.isUndefined(first.notModified);
+          assert.isAbove(first.buckets.length, 0);
+
+          const unchanged = yield* service.readSummary({
+            ...WINDOW,
+            ifRevision: first.revision,
+          });
+          assert.strictEqual(unchanged.revision, first.revision);
+          assert.strictEqual(unchanged.notModified, true);
+          assert.deepStrictEqual(unchanged.buckets, []);
+          assert.isAbove(unchanged.sources.length, 0);
+
+          const [conditionalConcurrent, plainConcurrent] = yield* Effect.all(
+            [
+              service.readSummary({ ...WINDOW, ifRevision: first.revision }),
+              service.readSummary(WINDOW),
+            ],
+            { concurrency: "unbounded" },
+          );
+          assert.strictEqual(conditionalConcurrent.notModified, true);
+          assert.deepStrictEqual(conditionalConcurrent.buckets, []);
+          assert.isUndefined(plainConcurrent.notModified);
+          assert.deepStrictEqual(plainConcurrent.buckets, first.buckets);
+
+          // Cached summary reuse under maxStaleMs preserves revision and honors ifRevision.
+          yield* Effect.promise(() => NodeFSP.appendFile(transcript, claudeLine(2, 15)));
+          yield* TestClock.adjust("10 seconds");
+          const staleNotModified = yield* service.readSummary({
+            ...WINDOW,
+            maxStaleMs: 60_000,
+            ifRevision: first.revision,
+          });
+          assert.strictEqual(staleNotModified.revision, first.revision);
+          assert.strictEqual(staleNotModified.notModified, true);
+          assert.deepStrictEqual(staleNotModified.buckets, []);
+
+          // Explicit fresh read (no maxStaleMs) sees the new disk record and returns full buckets.
+          const changed = yield* service.readSummary({
+            ...WINDOW,
+            ifRevision: first.revision,
+          });
+          assert.isString(changed.revision);
+          assert.notStrictEqual(changed.revision, first.revision);
+          assert.isUndefined(changed.notModified);
+          assert.isAbove(changed.buckets.length, 0);
+          assert.strictEqual(totalOutputTokens(changed), 20);
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(layerService({ prefix: "usage-service-revision-test", home, settings })),
         );
       }),
   );

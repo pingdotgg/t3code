@@ -499,7 +499,7 @@ it.effect("loads Forgejo pull request references from files and commits views", 
 
 it.effect("reads only the changed front of a Gitea pull request list it has read before", () => {
   const repo = { full_name: "maria/project", owner: { login: "maria" } };
-  const fork = { full_name: "alice/renamed", owner: { login: "alice" } };
+  const fork = { full_name: "Alice/renamed", owner: { login: "Alice" } };
   const pull = (number: number, updatedSecond: number, head: string, state = "open") => ({
     number,
     title: `PR ${number}`,
@@ -1100,6 +1100,47 @@ it.effect("sends a repository named without its server where Settings says it go
     ),
   );
 });
+
+it.effect("ignores stale fj logins and uses a matching gt login only when gt is installed", () =>
+  Effect.gen(function* () {
+    const spec = yield* ForgejoSourceControlProvider.makeDiscovery;
+    assert.strictEqual(spec.type, "managed-cli");
+    if (spec.type !== "managed-cli") return;
+    const refine = spec.refineUnknownRemote({
+      cwd: "/repo",
+      context: {
+        provider: {
+          kind: SourceControlProviderKind.make("unknown"),
+          name: "forgejo.test",
+          baseUrl: "https://forgejo.test",
+        },
+        remoteName: "origin",
+        remoteUrl: "https://forgejo.test/git/maria/project.git",
+      },
+    });
+    assert.isNull(
+      yield* refine.pipe(Effect.provideService(SpawnExecutableResolution, () => undefined)),
+    );
+    const provider = yield* refine.pipe(
+      Effect.provideService(SpawnExecutableResolution, (command) =>
+        command === "gt" ? onPath(command) : undefined,
+      ),
+    );
+    assert.strictEqual(provider?.baseUrl, "https://forgejo.test/git");
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        TestSourceControlHost.layer(),
+        Layer.mock(ForgejoCli.ForgejoCli)({
+          listLogins: ({ command }) => {
+            const url = command === "fj" ? "https://forgejo.test" : "https://forgejo.test/git";
+            return Effect.succeed([{ name: "maria", url, user: "maria", default: "true" }]);
+          },
+        }),
+      ),
+    ),
+  ),
+);
 
 it.effect(
   "treats a gt that is not the Gitea CLI as not installed, and a broken one as unknown",

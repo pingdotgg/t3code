@@ -15,14 +15,17 @@ import {
 import { runStopRequested } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   type ChatAttachment,
+  type ComposerContextRecord,
   type EnvironmentId,
   MessageId,
   type ModelSelection,
+  type OrchestrationMessageContext,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   type RunId,
   type ThreadId,
 } from "@t3tools/contracts";
 import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
+import { trimMessageText } from "@t3tools/shared/model";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 
@@ -147,11 +150,19 @@ export function removeQueuedRun(ref: ThreadRef, runId: RunId) {
   });
 }
 
+export function reorderQueuedRun(ref: ThreadRef, runId: RunId, beforeRunId: RunId | null) {
+  return runAtomCommand(appAtomRegistry, threadEnvironment.reorderQueuedRun, {
+    environmentId: ref.environmentId,
+    input: { threadId: ref.threadId, runId, beforeRunId },
+  });
+}
+
 export interface QueuedRunEdit {
   readonly runId: RunId;
   readonly messageId: MessageId;
   readonly originalText: string;
   readonly existingAttachments: ReadonlyArray<ChatAttachment>;
+  readonly context?: OrchestrationMessageContext | undefined;
   readonly modelSelection: ModelSelection;
   readonly followsThreadSelection: boolean;
 }
@@ -207,13 +218,14 @@ export function removeQueuedRunEditAttachment(ref: ThreadRef, attachmentId: stri
 }
 
 /**
- * Saves the composer's text over the queued message, its kept attachments followed by `added`;
- * resolves an error to show, or null.
+ * Saves the composer's text over the queued message, its kept attachments followed by `added`,
+ * with the mentions the composer sent; resolves an error to show, or null.
  */
 export async function saveQueuedRunEdit(
   ref: ThreadRef,
   text: string,
-  added: ReadonlyArray<ChatAttachment> = [],
+  added: ReadonlyArray<ChatAttachment>,
+  addedRecords: ReadonlyArray<ComposerContextRecord>,
 ): Promise<string | null> {
   const key = threadKey(ref);
   const edit = queuedRunEdits.get(key);
@@ -227,6 +239,12 @@ export async function saveQueuedRunEdit(
       msg`Remove attachments until there are at most ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }}.`,
     );
   }
+  // The composer draft holds only the chips added while editing; the message keeps its own.
+  const keptRecords = (edit.context?.records ?? []).filter(
+    (record) =>
+      !("attachmentId" in record) ||
+      attachments.some((attachment) => attachment.id === record.attachmentId),
+  );
   const finish = queuedRunEdits.startSave(key);
   if (finish === null) return null;
   const result = await runAtomCommand(appAtomRegistry, threadEnvironment.editQueuedRun, {
@@ -234,9 +252,26 @@ export async function saveQueuedRunEdit(
     input: {
       threadId: ref.threadId,
       runId: edit.runId,
-      text: restoreAttachmentOnlyBootstrapPrompt(text.trim(), attachments.length > 0),
+      text: restoreAttachmentOnlyBootstrapPrompt(trimMessageText(text), attachments.length > 0),
       ...(edit.followsThreadSelection ? {} : { modelSelection: edit.modelSelection }),
-      edit: { messageId: edit.messageId, attachments },
+      edit: {
+        messageId: edit.messageId,
+        attachments,
+        ...(addedRecords.length === 0
+          ? {}
+          : {
+              context: {
+                version: 1,
+                records: [
+                  ...new Map(
+                    [...keptRecords, ...addedRecords].map(
+                      (record) => [record.contextId, record] as const,
+                    ),
+                  ).values(),
+                ],
+              },
+            }),
+      },
     },
   });
   if (result._tag === "Success") {

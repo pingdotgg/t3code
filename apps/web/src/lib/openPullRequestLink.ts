@@ -33,7 +33,11 @@ import { usePrimaryEnvironmentId } from "../state/environments";
 import { reviewEnvironment } from "../state/review";
 import { useAtomQueryRunner } from "../state/use-atom-query-runner";
 
-export function usePullRequestPreviewTarget(environmentId: EnvironmentId | null, url: string) {
+export function usePullRequestPreviewTarget(
+  environmentId: EnvironmentId | null,
+  url: string,
+  projectId: ProjectId | undefined,
+) {
   const projects = useProjects();
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   return resolvePullRequestPreviewTarget({
@@ -41,6 +45,7 @@ export function usePullRequestPreviewTarget(environmentId: EnvironmentId | null,
     projects,
     pullRequestsEnabled: serverConfig !== null,
     url,
+    projectId,
   });
 }
 
@@ -205,7 +210,7 @@ export function useOpenChangeRequestLink(
       });
       const baseRef = selectThreadBranchBaseRef(useDiffPanelStore.getState(), resolvedThreadRef);
       const selection = selectThreadDiffPanelSelection(
-        useDiffPanelStore.getState().byThreadKey,
+        useDiffPanelStore.getState(),
         resolvedThreadRef,
       );
       void readDiffPreview({
@@ -224,10 +229,8 @@ export function useOpenChangeRequestLink(
             scopedThreadKey(rightPanelHostRef(clickedThreadRef)) !== hostKey ||
             useRightPanelStore.getState().getUserActionRevision(resolvedThreadRef) !==
               userActionRevision ||
-            selectThreadDiffPanelSelection(
-              useDiffPanelStore.getState().byThreadKey,
-              resolvedThreadRef,
-            ) !== selection
+            selectThreadDiffPanelSelection(useDiffPanelStore.getState(), resolvedThreadRef) !==
+              selection
           )
             return;
           if (

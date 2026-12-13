@@ -282,15 +282,27 @@ describe("GitHubIssueTracker", () => {
             response = NO_STATUSES;
           } else if (operation === "IssueNodeId" || operation === "IssueCommentScope") {
             expect(variables).toMatchObject({ owner: "acme", name: "web" });
+            const missing = variables["number"] !== 42;
             response = {
               data: {
                 repository: {
-                  issue: variables["number"] === 42 ? { id: "I_42", ...issueState } : null,
+                  issue: missing ? null : { id: "I_42", ...issueState },
                 },
                 ...(operation === "IssueCommentScope"
                   ? { node: { __typename: "IssueComment", issue: { id: "I_other" } } }
                   : {}),
               },
+              ...(missing
+                ? {
+                    errors: [
+                      {
+                        type: "NOT_FOUND",
+                        path: ["repository", "issue"],
+                        message: `Could not resolve to an Issue with the number of ${String(variables["number"])}.`,
+                      },
+                    ],
+                  }
+                : {}),
             };
           } else {
             expect(["AddReaction", "RemoveReaction"]).toContain(operation);
@@ -734,6 +746,57 @@ Redact secrets before uploading.`);
         reason: "failed",
         detail: "GitHub returned incomplete issue template contents.",
       });
+    }),
+  );
+
+  it.effect("accepts YAML scalars and null optional keys in issue forms and config", () =>
+    Effect.gen(function* () {
+      const blob = (text: string) => ({ __typename: "Blob", isTruncated: false, text });
+      const config = blob("blank_issues_enabled:\n");
+      const form = `name: Runtime bug
+description: Report a runtime bug.
+title:
+labels: [bug, 2.5]
+assignees:
+body:
+  - { type: dropdown, id: , attributes: { label: Node, description: , options: [20, 3.11, false], default: 0, multiple: }, validations: { required: } }
+  - { type: checkboxes, attributes: { label: Flags, options: [{ label: 20, required: true }, { label: false, required: }] } }
+  - { type: input, attributes: { label: Count, placeholder: 1.5, value: 0, render: } }
+  - { type: textarea, attributes: , validations: }`;
+      const nonFinite =
+        "name: Bad\ndescription: Bad\nbody: [{ type: input, attributes: { value: .nan } }]";
+      const nullOption =
+        "name: Bad\ndescription: Bad\nbody: [{ type: dropdown, attributes: { options: [20, null] } }]";
+      const api = yield* tracker(() => {}, {
+        issueTemplates: [],
+        templateDirectory: {
+          __typename: "Tree",
+          entries: [
+            { name: "config.yml", object: config },
+            { name: "scalars.yml", object: blob(form) },
+            { name: "non_finite.yml", object: blob(nonFinite) },
+            { name: "null_option.yml", object: blob(nullOption) },
+          ],
+        },
+      });
+      const input = { cwd: "/w", host: "github.com", scope: "acme/web" };
+      const result = yield* api.listTemplates!(input);
+      expect(result).toEqual({
+        blankIssuesEnabled: true,
+        templates: [
+          {
+            key: "scalars.yml",
+            name: "Runtime bug",
+            about: "Report a runtime bug.",
+            title: "",
+            labels: ["bug", "2.5"],
+            assignees: [],
+            body: "### Node\n\nChoose one:\n\n- 20 (default)\n- 3.11\n- false\n\n### Flags\n\n- [ ] 20 (required)\n- [ ] false\n\n### Count\n\nExample:\n> 1.5\n\n0\n\n### textarea",
+          },
+        ],
+      });
+      config.text = 'blank_issues_enabled: "yes"\n';
+      expect(yield* Effect.flip(api.listTemplates!(input))).toMatchObject({ reason: "failed" });
     }),
   );
 

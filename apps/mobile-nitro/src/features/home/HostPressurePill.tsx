@@ -173,6 +173,7 @@ export function HostPressurePill(props: {
             fontWeight="medium"
             color={theme.warningForeground}
             numberOfLines={1}
+            iosRenderer="label"
             layout={{ flex: 1, minWidth: 0 }}
           >
             {title}
@@ -265,7 +266,7 @@ function machinesTitle(resolve: MessageResolver, strained: ReadonlyArray<Straine
   if (groups.size > 1) return resolve(msg`${{ count }} machines need attention`);
   switch ([...groups][0]!) {
     case "memory":
-      return resolve(msg`Memory is slowing agents on ${{ count }} machines`);
+      return resolve(msg`${{ count }} machines are low on memory`);
     case "disk":
       return resolve(msg`${{ count }} machines are almost out of disk space`);
     default:
@@ -277,8 +278,8 @@ function kindTitle(resolve: MessageResolver, kind: HostPressureKind, name: strin
   switch (kind) {
     case "memory":
       return name === null
-        ? resolve(msg("Memory is slowing agents down"))
-        : resolve(msg`Memory is slowing agents on ${{ name }}`);
+        ? resolve(msg("Low on memory"))
+        : resolve(msg`${{ name }} is low on memory`);
     case "disk":
       return name === null
         ? resolve(msg("Almost out of disk space"))
@@ -463,7 +464,7 @@ function HostPressureAgentRow(props: {
         }}
         layout={{ flex: 1, minWidth: 0 }}
       >
-        <Text fontSize={13} color={theme.foreground} numberOfLines={1}>
+        <Text fontSize={13} color={theme.foreground} numberOfLines={1} iosRenderer="label">
           {name}
         </Text>
       </Pressable>
