@@ -833,6 +833,14 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
           title: item.tool ?? null,
         };
         if (item.kind === "subagent") {
+          // Stop can end the turn without another usage report after this child starts.
+          const usage = turn.providerTurn.turnTokenUsage;
+          if (usage?.hasSubagents === false) {
+            turn.providerTurn = {
+              ...turn.providerTurn,
+              turnTokenUsage: { ...usage, hasSubagents: true },
+            };
+          }
           yield* publishNativeSubagent(turn, item, base, status, time);
           return;
         }
