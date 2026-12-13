@@ -4,6 +4,7 @@ import { FolderGit2Icon, FolderIcon, GitBranchIcon } from "lucide-react";
 import { ProjectFavicon, type ProjectFaviconProject } from "./ProjectFavicon";
 import { ProviderInstanceIcon } from "./chat/ProviderInstanceIcon";
 import { cn } from "~/lib/utils";
+import { textDirection } from "~/textDirection";
 
 import { MiddleTruncate } from "./ui/middle-truncate";
 
@@ -66,11 +67,17 @@ export function ThreadCommandSubtitle(props: {
       {projectLabel && props.project ? (
         <ProjectFavicon project={props.project} className="size-3 shrink-0" />
       ) : null}
-      {projectLabel ? <span className="max-w-max flex-1 truncate">{projectLabel}</span> : null}
+      {projectLabel ? (
+        <span className="max-w-max flex-1 truncate" dir={textDirection(projectLabel)}>
+          {projectLabel}
+        </span>
+      ) : null}
       {projectLabel && props.environmentLabel ? (
         <>
           <CommandPaletteMetaDot />
-          <span className="max-w-max flex-1 truncate">{props.environmentLabel}</span>
+          <span className="max-w-max flex-1 truncate" dir={textDirection(props.environmentLabel)}>
+            {props.environmentLabel}
+          </span>
         </>
       ) : null}
 
