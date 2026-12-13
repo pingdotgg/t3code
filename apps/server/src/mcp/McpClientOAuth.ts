@@ -148,6 +148,28 @@ function parsePasted(text: string): URL | undefined {
 const sameIdentifier = (left: string, right: string) =>
   left.replace(/\/$/, "") === right.replace(/\/$/, "");
 
+const TEMPLATE_SEGMENT = /^\{[^/{}]+\}$/;
+
+/**
+ * Whether metadata fetched for `requested` names it. A multi-tenant issuer (Microsoft Entra's
+ * `/common/v2.0`) names a template such as `/{tenantid}/v2.0`: a whole path segment in braces
+ * stands for the requested one; scheme, host and every other segment must still match.
+ */
+const namesIssuer = (named: string, requested: string) => {
+  if (sameIdentifier(named, requested)) return true;
+  const namedParts = named.replace(/\/$/, "").split("/");
+  const requestedParts = requested.replace(/\/$/, "").split("/");
+  // Indexes 0-2 are the scheme and host of `scheme://host/...`.
+  return (
+    namedParts.length === requestedParts.length &&
+    namedParts.every(
+      (part, index) =>
+        part === requestedParts[index] ||
+        (index > 2 && requestedParts[index] !== "" && TEMPLATE_SEGMENT.test(part)),
+    )
+  );
+};
+
 const configuredOAuth = (server: ResolvedMcpServer) =>
   server.transport.type === "http" ? server.transport.oauth : undefined;
 const configuredSecret = (server: ResolvedMcpServer) =>
@@ -205,7 +227,7 @@ function discoveryFrom(
   // The metadata must name the issuer it was fetched for, or another server's endpoints could
   // stand in for it (RFC 8414 §3.3).
   const named = stringOf(authServer?.issuer);
-  if (named === undefined || !sameIdentifier(named, issuer)) return null;
+  if (named === undefined || !namesIssuer(named, issuer)) return null;
   // Codes, verifiers, client secrets and refresh tokens go to these, so each must pass the
   // same policy as the server itself; a discovery document can name any address.
   const endpoint = (value: unknown) => {
