@@ -20,6 +20,7 @@ import {
 } from "@t3tools/shared/htmlRender";
 import { hostPreviewMimeTypeFromExtension } from "@t3tools/shared/filePreview";
 import { decodeOtlpTraceRecords } from "@t3tools/shared/observability";
+import { routineSpan } from "@t3tools/shared/routineSpan";
 import * as HttpObservability from "@t3tools/shared/httpObservability";
 import * as ByteSize from "effect/ByteSize";
 import * as Context from "effect/Context";
@@ -578,7 +579,7 @@ export const layerServerEnvironmentHttpApi = HttpApiBuilder.group(
     const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
     return handlers.handle(
       "descriptor",
-      Effect.fn("environment.metadata.descriptor")(function* (args) {
+      Effect.fn("environment.metadata.descriptor", { attributes: routineSpan })(function* (args) {
         yield* annotateEnvironmentRequest(args.endpoint.identifier);
         return yield* serverEnvironment.getDescriptor;
       }),
@@ -854,7 +855,9 @@ const loadImmutableBuildAssets = Effect.gen(function* () {
   );
 });
 
-const openStaticFile = Effect.fn("openStaticFile")(function* (filePath: string) {
+const openStaticFile = Effect.fn("openStaticFile", { attributes: routineSpan })(function* (
+  filePath: string,
+) {
   const fileSystem = yield* FileSystem.FileSystem;
   const pathInfo = yield* fileSystem.stat(filePath).pipe(Effect.orElseSucceed(() => null));
   if (pathInfo?.type !== "File") return null;
@@ -888,7 +891,9 @@ const SPA_FRAME_HEADERS = {
   "X-Frame-Options": "DENY",
 };
 
-const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
+const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest", {
+  attributes: routineSpan,
+})(
   function* (immutableBuildAssets: ReadonlySet<string>) {
     const request = yield* HttpServerRequest.HttpServerRequest;
     const url = requestUrl(request);

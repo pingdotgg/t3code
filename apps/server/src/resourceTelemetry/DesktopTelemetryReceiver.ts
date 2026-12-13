@@ -16,6 +16,7 @@ import {
 } from "@t3tools/contracts";
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { routineSpan } from "@t3tools/shared/routineSpan";
 import { applyShellEnvironment } from "@t3tools/shared/shell";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -318,6 +319,7 @@ function initialDesktopTelemetryContactAt(
 
 const recordDesktopTelemetrySampleHealth = Effect.fn(
   "resourceTelemetry.desktopTelemetryReceiver.recordSampleHealth",
+  { attributes: routineSpan },
 )(function* (
   health: Ref.Ref<DesktopTelemetryReceiverHealth>,
   healthChanges: PubSub.PubSub<DesktopTelemetryReceiverHealth>,

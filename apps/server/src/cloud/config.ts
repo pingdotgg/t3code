@@ -5,6 +5,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import { routineSpan } from "@t3tools/shared/routineSpan";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 
@@ -51,7 +52,9 @@ export function isAgentActivityPublishingEnabledValue(value: string | null): boo
  */
 export const readAgentActivityPublishingActive: (
   secrets: ServerSecretStore.ServerSecretStore["Service"],
-) => Effect.Effect<boolean> = Effect.fn("config.readAgentActivityPublishingActive")(
+) => Effect.Effect<boolean> = Effect.fn("config.readAgentActivityPublishingActive", {
+  attributes: routineSpan,
+})(
   function* (secrets: ServerSecretStore.ServerSecretStore["Service"]) {
     const readSecretString = (name: string) =>
       secrets

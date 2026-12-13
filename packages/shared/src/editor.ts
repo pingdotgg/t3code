@@ -7,6 +7,7 @@ import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import * as HostProcess from "./HostProcess.ts";
+import { routineSpan } from "./routineSpan.ts";
 import { isCommandAvailable, resolveCommandPath, resolveCommandPaths } from "./shell.ts";
 
 type Editor = (typeof EDITORS)[number];
@@ -29,7 +30,9 @@ const isVersionedBundle = (entry: string, name: string) => {
 
 // OpenZFS's event daemon is also named zed, and the Cursor Agent CLI installs a cursor script
 // that fails without an IDE behind it; both reject `--version` instead of starting.
-const isEditorCommand = Effect.fn("editor.isEditorCommand")(
+const isEditorCommand = Effect.fn("editor.isEditorCommand", {
+  attributes: routineSpan,
+})(
   function* (command: string, isZed: boolean) {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const handle = yield* spawner.spawn(
@@ -53,7 +56,9 @@ const isEditorCommand = Effect.fn("editor.isEditorCommand")(
 );
 
 // The IDE launcher's `bin` sits beside or in `resources/app`; only Kiro's router needs `ide`.
-const isKiroIdeLauncher = Effect.fn("editor.isKiroIdeLauncher")(function* (command: string) {
+const isKiroIdeLauncher = Effect.fn("editor.isKiroIdeLauncher", {
+  attributes: routineSpan,
+})(function* (command: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const real = yield* fs.realPath(command).pipe(Effect.orElseSucceed(() => command));
@@ -64,10 +69,9 @@ const isKiroIdeLauncher = Effect.fn("editor.isKiroIdeLauncher")(function* (comma
     .pipe(Effect.orElseSucceed(() => false));
 });
 
-export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(function* (
-  editor: Editor,
-  env: NodeJS.ProcessEnv,
-) {
+export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand", {
+  attributes: routineSpan,
+})(function* (editor: Editor, env: NodeJS.ProcessEnv) {
   if (editor.commands === null) return Option.none();
   const baseArgs = "baseArgs" in editor ? editor.baseArgs : [];
   const platform = yield* HostProcess.Platform;

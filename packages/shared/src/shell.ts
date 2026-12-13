@@ -561,10 +561,9 @@ export const resolveSpawnCommand = Effect.fnUntraced(function* (
   };
 });
 
-export const isCommandAvailable = Effect.fn("shell.isCommandAvailable")(function* (
-  command: string,
-  options: CommandAvailabilityOptions = {},
-) {
+export const isCommandAvailable = Effect.fn("shell.isCommandAvailable", {
+  attributes: routineSpan,
+})(function* (command: string, options: CommandAvailabilityOptions = {}) {
   return (yield* resolveCommandPath(command, options)) !== null;
 });
 

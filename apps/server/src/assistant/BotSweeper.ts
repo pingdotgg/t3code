@@ -15,6 +15,7 @@ import {
   isBotLaneThreadId,
 } from "@t3tools/contracts";
 import { modelSelectionCommandType, modelSelectionsEqual } from "@t3tools/shared/model";
+import { routineSpan } from "@t3tools/shared/routineSpan";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -522,7 +523,9 @@ const make = Effect.gen(function* () {
     }
   });
 
-  const sweepAuthoredPullRequests = Effect.fn("BotSweeper.sweepAuthoredPullRequests")(function* () {
+  const sweepAuthoredPullRequests = Effect.fn("BotSweeper.sweepAuthoredPullRequests", {
+    attributes: routineSpan,
+  })(function* () {
     const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
     if (settings === null || !settings.botEnabled || settings.botThreadId === null) {
       return;
@@ -673,7 +676,9 @@ const make = Effect.gen(function* () {
     }
   });
 
-  const sweepStaleRuns = Effect.fn("BotSweeper.sweepStaleRuns")(function* () {
+  const sweepStaleRuns = Effect.fn("BotSweeper.sweepStaleRuns", {
+    attributes: routineSpan,
+  })(function* () {
     const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
     if (settings === null || !settings.botEnabled || settings.botThreadId === null) {
       return;

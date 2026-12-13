@@ -1,3 +1,4 @@
+import { routineSpan } from "@t3tools/shared/routineSpan";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -29,7 +30,9 @@ export const makeStaleWhileRevalidate = Effect.fn("StaleWhileRevalidate.make")(f
   const scope = yield* Effect.scope;
   const state = yield* Ref.make<Entry<A>>({ _tag: "Empty" });
 
-  const settle = Effect.fn("StaleWhileRevalidate.settle")(function* (exit: Exit.Exit<A>) {
+  const settle = Effect.fn("StaleWhileRevalidate.settle", {
+    attributes: routineSpan,
+  })(function* (exit: Exit.Exit<A>) {
     const now = yield* Clock.monotonicTimeNanos;
     const previous = yield* Ref.getAndUpdate(state, (entry): Entry<A> =>
       Exit.isSuccess(exit)
@@ -73,7 +76,9 @@ export const makeStaleWhileRevalidate = Effect.fn("StaleWhileRevalidate.make")(f
     Ref.get(state).pipe(Effect.map((entry) => (entry._tag === "Ready" ? entry.value : fallback)));
 
   // `settled` joins or claims an expired entry's refresh and waits for that one attempt.
-  const lookup = Effect.fn("StaleWhileRevalidate.lookup")(function* (settled: boolean) {
+  const lookup = Effect.fn("StaleWhileRevalidate.lookup", {
+    attributes: routineSpan,
+  })(function* (settled: boolean) {
     const now = yield* Clock.monotonicTimeNanos;
     // Claiming a scan and starting it are one uninterruptible step: a caller
     // interrupted between them would leave a claimed scan that never runs.
