@@ -101,7 +101,9 @@ export function ThreadDetailsUsage({
     })),
     ...quotas.map((quota) => ({ ...quota, driver: provider?.driver })),
   ];
-  const groups = groupBy(rows, ({ driver }): string => driver ?? "");
+  const groups = groupBy(rows, ({ driver, accountLabel }) =>
+    JSON.stringify([driver, accountLabel]),
+  );
 
   return (
     <ThreadDetailsSection
@@ -131,19 +133,15 @@ export function ThreadDetailsUsage({
             opensUsage
           />
         ) : null}
-        {Object.values(groups).map((group) => {
-          const { driver } = group[0];
+        {Object.entries(groups).map(([key, group]) => {
+          const { driver, accountLabel, window: first } = group[0];
+          const pool = "columns" in first ? first : null;
           const label =
-            (driver === provider?.driver &&
-              resolved?.kind !== "pool" &&
-              provider?.displayName?.trim()) ||
+            (driver === provider?.driver && !pool && provider?.displayName?.trim()) ||
             (driver ? (providerClients.get(driver)?.label ?? driver) : gt`Usage limits`);
-          const count = group.reduce(
-            (max, { window }) => ("columns" in window ? Math.max(max, window.columns.length) : max),
-            1,
-          );
+          const count = pool?.columns.length ?? 1;
           return (
-            <div key={driver ?? "limits"} className="col-span-3 min-w-0 px-1">
+            <div key={key} className="col-span-3 min-w-0 px-1">
               <div className="flex min-h-6 items-center gap-2 px-1.5 text-muted-foreground">
                 {driver ? (
                   <ProviderInstanceIcon
@@ -154,7 +152,9 @@ export function ThreadDetailsUsage({
                   />
                 ) : null}
                 <span className="truncate">{label}</span>
-                {count > 1 ? (
+                {accountLabel ? (
+                  <span className="truncate">{accountLabel}</span>
+                ) : count > 1 ? (
                   <span className="truncate">
                     {m(
                       msg`${plural(
@@ -174,7 +174,7 @@ export function ThreadDetailsUsage({
                 </span>
               </div>
               <div className="flex flex-wrap gap-x-3 gap-y-0.5">
-                {group.map(({ key, accountLabel, window }) => (
+                {group.map(({ key, window }) => (
                   <LimitRow
                     key={key}
                     anchor={limitsRef}
@@ -347,7 +347,7 @@ function LimitRow({
   const ahead =
     pace === "ahead" && left > 0 && untilReset !== null && left < untilReset && untilReset < 100;
   const tone = limitTone(left, ahead);
-  const resetsAt = "members" in window ? next?.member.window.resetsAt : window.resetsAt;
+  const resetsAt = "resetsAt" in window ? window.resetsAt : next?.member.window.resetsAt;
   const resetAt = resetsAt ? Date.parse(resetsAt) : Number.NaN;
   const reset =
     resetsAt && resetAt > now
@@ -390,7 +390,7 @@ function LimitRow({
             }
             aria-describedby={details.length > 0 ? descriptionId : undefined}
             className={cn(
-              "flex min-h-7 min-w-[min(7rem,100%)] grow items-center justify-between gap-1 rounded-lg px-1.5 outline-none hover:bg-black/[0.035] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-popup-open:bg-black/[0.035] dark:hover:bg-white/[0.08] dark:data-popup-open:bg-white/[0.08]",
+              "flex min-h-7 min-w-[min(7rem,100%)] grow items-center justify-between gap-1 rounded-lg px-1.5 outline-none hover:bg-black/[0.035] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring active:bg-black/[0.06] data-popup-open:bg-black/[0.035] dark:hover:bg-white/[0.08] dark:active:bg-white/[0.12] dark:data-popup-open:bg-white/[0.08]",
               wide ? "basis-full" : "basis-[45%]",
             )}
           />
