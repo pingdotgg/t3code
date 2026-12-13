@@ -1130,12 +1130,14 @@ final class ChatController: UIViewController {
         composer.destination = checkoutLabel
         // Find hides the controls, including the connection banner.
         let status: String?
+        var working = false
         if let bannerMessage {
             status = finding ? bannerMessage : nil
         } else if !prompts.isHidden {
             status = String(localized: "Needs attention")
         } else {
-            status = thread?.isRunning == true ? String(localized: "Working") : nil
+            working = thread?.isRunning == true && warning == nil
+            status = working ? String(localized: "Working") : nil
         }
         let subtitle = [host, warning?.title ?? status, projectName, host == nil ? thread?.branch : nil]
             .compactMap { $0 }.joined(separator: " · ")
@@ -1161,8 +1163,18 @@ final class ChatController: UIViewController {
         let size = min(18, UIFont.preferredFont(forTextStyle: .subheadline).pointSize)
         config.attributedTitle = AttributedString(title, attributes: AttributeContainer()
             .font(UIFont.systemFont(ofSize: size, weight: .semibold)).foregroundColor(UIColor.label))
-        var caption = AttributedString(subtitle, attributes: AttributeContainer()
-            .font(UIFont.navigationCaption).foregroundColor(UIColor.secondaryLabel))
+        var caption = AttributedString(subtitle)
+        // Keep the project beside the machine while a reply grows. The full
+        // status stays in the accessible title and the large content viewer.
+        if working, let host, workspace?.isCollapsed == true,
+           let image = UIImage(systemName: "progress.indicator", withConfiguration: UIImage.SymbolConfiguration(pointSize: 10)) {
+            let mark = NSTextAttachment()
+            mark.image = image.withTintColor(.additionInk, renderingMode: .alwaysOriginal)
+            caption = AttributedString(host + " ") + AttributedString(buttonTitle: NSAttributedString(attachment: mark))
+                + AttributedString(" " + projectName)
+        }
+        caption.font = .navigationCaption
+        caption.foregroundColor = .secondaryLabel
         if let host { caption.emphasizeMachine(host) }
         config.attributedSubtitle = caption
         heading.configuration = config
