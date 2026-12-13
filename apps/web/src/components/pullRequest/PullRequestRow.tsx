@@ -209,6 +209,7 @@ function PullRequestRowImpl({
 }) {
   const { Icon, providerName, terminology } = getSourceControlPresentationForKind(entry.provider);
   const resolve = useMessages();
+  const reference = pullRequestPanelReference({ ...entry, host: entry.host.toLowerCase() });
   return (
     <div
       ref={statsRef}
@@ -271,12 +272,7 @@ function PullRequestRowImpl({
               {entry.stack ? (
                 <PullRequestStackPopover
                   environmentId={entry.environmentId}
-                  reference={{
-                    projectId: entry.projectId,
-                    host: entry.host,
-                    repository: entry.repository,
-                    number: entry.number,
-                  }}
+                  reference={reference}
                   membership={entry.stack}
                   onSelect={(target) =>
                     onSelect({ ...target, host: entry.host, environmentId: entry.environmentId })
@@ -285,12 +281,7 @@ function PullRequestRowImpl({
               ) : null}
               <PullRequestChangeBreakdownStat
                 environmentId={entry.environmentId}
-                reference={{
-                  projectId: entry.projectId,
-                  host: entry.host,
-                  repository: entry.repository,
-                  number: entry.number,
-                }}
+                reference={reference}
                 additions={entry.additions}
                 deletions={entry.deletions}
                 className="font-mono"
