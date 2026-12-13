@@ -29,13 +29,15 @@ type CheckoutThread = Pick<
   | "pendingBackgroundTasks"
 >;
 
-// Watchers don't operate on the checkout. A delegated child has its own shell and may
-// be working in a separate worktree. Native agents and commands can outlive a turn.
+// Only a bound app delegate has its own checkout guard. A provider can give a
+// native agent a child thread for the transcript while it works in the parent.
 const usesCheckout = (thread: CheckoutThread) =>
   thread.activityRunStatus != null ||
   thread.status === "queued" ||
   thread.pendingBackgroundTasks?.some(
-    (task) => task.kind !== "monitor" && (task.kind !== "subagent" || task.childThreadId == null),
+    (task) =>
+      task.kind !== "monitor" &&
+      !(task.kind === "subagent" && task.origin === "app_owned" && task.childThreadId != null),
   ) === true;
 
 const samePath = (left: string, right: string) => workspaceRelativeFilePath(left, right) === ".";

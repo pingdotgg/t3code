@@ -185,9 +185,10 @@ extension Project {
 }
 
 extension ThreadSummary {
-    // Passive watches don't use the checkout. A delegated child reports its own workspace.
+    // A provider-native child can have a transcript but still work in its parent's checkout.
     static func usesCheckout(_ task: JSON) -> Bool {
-        task["kind"] != "monitor" && !(task["kind"] == "subagent" && task["childThreadId"].string != nil)
+        if task["kind"] == "monitor" { return false }
+        return task["kind"] != "subagent" || task["origin"] != "app_owned" || task["childThreadId"].string == nil
     }
 
     static let liveStatuses: Set<String> = ["queued", "preparing", "starting", "running", "waiting"]

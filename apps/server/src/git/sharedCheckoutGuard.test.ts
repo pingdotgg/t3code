@@ -165,23 +165,25 @@ describe("assertCheckoutIdle", () => {
 
   it.effect("holds the checkout for work that outlives a turn but not a passive watch", () =>
     Effect.gen(function* () {
-      const finished = (title: string, kind: OrchestrationV2PendingBackgroundTask["kind"]) =>
-        thread(title, {
-          activityRunStatus: null,
-          pendingBackgroundTasks: [{ taskId: title, kind }],
-        });
-      const watch = finished("Checks", "monitor");
+      const finished = (title: string, task: OrchestrationV2PendingBackgroundTask) =>
+        thread(title, { activityRunStatus: null, pendingBackgroundTasks: [task] });
+      const watch = finished("Checks", { taskId: "watch", kind: "monitor" });
+      const child = {
+        taskId: "agent",
+        kind: "subagent",
+        childThreadId: ThreadId.make("child"),
+      } as const;
       const check = (threads: ReadonlyArray<ReturnType<typeof thread>>) =>
         assertCheckoutIdle("test", "/repo").pipe(
           Effect.provide(guardLayer({ repositoryRoot: "/repo", threads })),
         );
       const error = yield* check([
         watch,
-        finished("Build", "command"),
-        finished("Edit", "subagent"),
+        finished("Build", { taskId: "build", kind: "command" }),
+        finished("Edit", { ...child, origin: "provider_native" }),
       ]).pipe(Effect.flip);
       expect(error.detail).toContain("'Build' and 'Edit' are still working");
-      yield* check([watch]);
+      yield* check([watch, finished("Other worktree", { ...child, origin: "app_owned" })]);
     }),
   );
 
