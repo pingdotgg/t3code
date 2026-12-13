@@ -683,11 +683,32 @@ describe("AcpRegistrySupport", () => {
       expect(yield* fileSystem.exists(versionRoot("1.2.3"))).toBe(true);
 
       yield* Scope.close(oldSession, Exit.void);
-      // Another server sharing the tools directory still runs 1.2.3.
-      const otherServerMarker = path.join(versionRoot("1.2.3"), `.session-${process.ppid}`);
-      yield* fileSystem.writeFileString(otherServerMarker, "");
+      const oldBinDirectory = path.join(versionRoot("1.2.3"), "linux-x86_64", "bin");
+      const hostSettings = yield* TestProviderHost.TestProviderHostSettings;
+      yield* hostSettings.set({
+        ...DEFAULT_SERVER_SETTINGS,
+        providerInstances: {
+          [ProviderInstanceId.make("pinned")]: {
+            driver: ProviderDriverKind.make("acpRegistry"),
+            enabled: true,
+            config: { commandPath: path.join(oldBinDirectory, "example-agent") },
+          },
+        },
+      });
       yield* resolver.resolve(settings(), "/workspace", {});
       expect(yield* fileSystem.exists(versionRoot("1.2.3"))).toBe(true);
+      yield* hostSettings.set(DEFAULT_SERVER_SETTINGS);
+
+      // A terminal or another server sharing the tools directory still has 1.2.3.
+      yield* AcpRegistrySupport.markAcpRegistryBinaryDirectoriesInUse({
+        toolsDir,
+        directories: [oldBinDirectory],
+        pid: process.ppid,
+      });
+      yield* resolver.resolve(settings(), "/workspace", {});
+      expect(yield* fileSystem.exists(versionRoot("1.2.3"))).toBe(true);
+
+      const otherServerMarker = path.join(versionRoot("1.2.3"), `.session-${process.ppid}`);
 
       yield* fileSystem.rename(
         otherServerMarker,
