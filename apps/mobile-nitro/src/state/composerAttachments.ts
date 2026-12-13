@@ -39,7 +39,7 @@ import { msg } from "gt-i18n";
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { type MessageResolver, m as mNow } from "../i18n/messages.ts";
 import { randomUUID, t3Platform } from "../platform/native.ts";
-import { showAlert } from "../ui/uikit.ts";
+import { showAlert, showCameraError } from "../ui/uikit.ts";
 import { assetEnvironment } from "./assets.ts";
 import { environmentPresentations } from "./environments.ts";
 import { readPreferences } from "./preferences.ts";
@@ -489,6 +489,7 @@ function pickerOptions(selectionLimit: number, includeVideos: boolean) {
       ? IMAGE_ATTACHMENT_MAX_EDGE
       : UNBOUNDED_IMAGE_ATTACHMENT_MAX_EDGE,
     imageMimeTypes: [...PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES],
+    shutterLabel: mNow(msg("Take Photo")),
   };
 }
 
@@ -652,13 +653,12 @@ export async function pickDraftAttachments(input: {
           ? await picker.takePhoto(options)
           : await picker.pickDocuments(options);
   } catch {
+    if (source === "camera") return showCameraError(title);
     void showAlert(
       title,
       source === "media"
         ? mNow(msg("Could not open the photo library."))
-        : source === "camera"
-          ? mNow(msg("Could not open the camera."))
-          : mNow(msg("Could not open the file picker.")),
+        : mNow(msg("Could not open the file picker.")),
     );
     return;
   }
