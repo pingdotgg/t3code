@@ -279,6 +279,8 @@ function makeService(input: {
 
 it.effect("bounds identity discovery across tracked folders and overlapping reads", () =>
   Effect.gen(function* () {
+    const folderStarted = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
     let peak = 0;
     let active = 0;
     const roots = new Set<string>();
@@ -296,11 +298,16 @@ it.effect("bounds identity discovery across tracked folders and overlapping read
         Effect.gen(function* () {
           roots.add(cwd);
           peak = Math.max(peak, ++active);
-          yield* Effect.sleep(1);
+          // Project roots must resolve before their tracked folders can start.
+          if (!projects.some((project) => project.workspaceRoot === cwd)) {
+            yield* Deferred.succeed(folderStarted, undefined);
+            yield* Deferred.await(release);
+          }
           active--;
           return null;
         }),
     });
+    // Start both reads eagerly so an uncapped resolver can exceed 12 before we release it.
     const reads = yield* Effect.forEach(
       [0, 2],
       (start) =>
@@ -309,8 +316,9 @@ it.effect("bounds identity discovery across tracked folders and overlapping read
           projectIds: projects.slice(start, start + 2).map((p) => p.id),
         }),
       { concurrency: 2 },
-    ).pipe(Effect.forkChild);
-    yield* TestClock.adjust(100);
+    ).pipe(Effect.forkChild({ startImmediately: true }));
+    yield* Deferred.await(folderStarted);
+    yield* Deferred.succeed(release, undefined);
     yield* Fiber.join(reads);
     assert.equal(roots.size, 44);
     assert.isAtMost(peak, 12);
