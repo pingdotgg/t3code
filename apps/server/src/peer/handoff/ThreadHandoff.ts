@@ -6,6 +6,7 @@ import {
   type ProjectId,
   type ThreadId,
 } from "@t3tools/contracts/baseSchemas";
+import { pendingGuestMessageCount } from "@t3tools/contracts/guestShare";
 import { repositoryGroupingKeyOf } from "@t3tools/contracts/environment";
 import {
   isCompactionCommandMessage,
@@ -145,6 +146,8 @@ const stillFenced = (threadId: ThreadId) =>
 
 const SUBAGENTS_STILL_WORK =
   "Background subagents are still working in this thread. Move it once they finish, or stop them and move it: it brings their reports and, where it can, the files they changed so far.";
+
+const GUEST_MESSAGES_WAIT = "Send or dismiss the waiting guest messages, then move the thread.";
 
 const MAX_SUBAGENTS_CARRIED = 500;
 const MAX_SUBAGENT_REPORT_CHARS = 8_000;
@@ -307,6 +310,14 @@ const make = Effect.gen(function* () {
           (error) => new ThreadHandoffError({ reason: "refused", message: error.message }),
         ),
       );
+
+  const guestMessagesWait = Effect.fn("ThreadHandoff.guestMessagesWait")(
+    function* (threadId: ThreadId) {
+      const { thread } = yield* threads.getThreadRecords(threadId, []);
+      return pendingGuestMessageCount(thread.guestShare) > 0;
+    },
+    Effect.orElseSucceed(() => false),
+  );
 
   /**
    * Ends a move as failed. An agent whose request the user accepted ended its turn to wait for
@@ -1461,6 +1472,9 @@ const make = Effect.gen(function* () {
           message: stillFenced(thread.id),
         });
       }
+      if (pendingGuestMessageCount(thread.guestShare) > 0) {
+        return yield* new ThreadHandoffError({ reason: "refused", message: GUEST_MESSAGES_WAIT });
+      }
       const current = thread.handoff?.state ?? null;
       if (current === "pending" || current === "departing" || current === "departed") {
         return yield* new ThreadHandoffError({
@@ -1547,7 +1561,26 @@ const make = Effect.gen(function* () {
           });
         }
         const moving: OrchestrationV2ThreadHandoff = { state: "departing", ...base };
-        yield* setHandoff(input.threadId, current, moving, "departing", undefined, request?.id);
+        yield* setHandoff(
+          input.threadId,
+          current,
+          moving,
+          "departing",
+          undefined,
+          request?.id,
+        ).pipe(
+          Effect.catch((error) =>
+            guestMessagesWait(input.threadId).pipe(
+              Effect.flatMap((waits) =>
+                Effect.fail(
+                  waits
+                    ? new ThreadHandoffError({ reason: "refused", message: GUEST_MESSAGES_WAIT })
+                    : error,
+                ),
+              ),
+            ),
+          ),
+        );
         if (request === undefined) {
           yield* closeOpenRequests(input.threadId).pipe(Effect.ignoreCause({ log: true }));
         }
@@ -1654,17 +1687,26 @@ const make = Effect.gen(function* () {
           yield* setHandoff(threadId, "pending", null, "cancel-by-user", handoff.handoffId);
           return;
         }
+        const { acceptedAt: _a, projectId: _p, continuationPrompt: _c, ...failed } = handoff;
+        const fail = (lastError: string) =>
+          failMove(threadId, "pending", { ...failed, state: "failed", lastError });
+        if (pendingGuestMessageCount(records.thread.guestShare) > 0) {
+          yield* fail(GUEST_MESSAGES_WAIT);
+          return;
+        }
         if (yield* subagentsStillWork(threadId)) {
-          const { acceptedAt: _a, projectId: _p, continuationPrompt: _c, ...failed } = handoff;
-          yield* failMove(threadId, "pending", {
-            ...failed,
-            state: "failed",
-            lastError: SUBAGENTS_STILL_WORK,
-          });
+          yield* fail(SUBAGENTS_STILL_WORK);
           return;
         }
         const { acceptedAt: _accepted, ...moving } = handoff;
-        yield* setHandoff(threadId, "pending", { ...moving, state: "departing" }, "departing");
+        // A guest can write between the check above and this command, whose refusal is final.
+        yield* setHandoff(threadId, "pending", { ...moving, state: "departing" }, "departing").pipe(
+          Effect.catch((error) =>
+            guestMessagesWait(threadId).pipe(
+              Effect.flatMap((waits) => (waits ? fail(GUEST_MESSAGES_WAIT) : Effect.fail(error))),
+            ),
+          ),
+        );
       }
       const now = yield* threads.getThreadRecords(threadId, []);
       if (now.thread.handoff?.state === "departing") {

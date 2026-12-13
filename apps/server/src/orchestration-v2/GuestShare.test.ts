@@ -1,6 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
+  EnvironmentId,
   GuestMessageId,
   GuestShareId,
   MessageId,
@@ -258,4 +259,62 @@ it.effect("brings a settled thread back when its guest sends a request", () =>
     assert.isNull(thread.settledOverride);
     assert.isNull(thread.settledAt);
   }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
+  "moves a shared thread only once its guest's messages are answered, then ends the link",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* setup;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const submit = (id: string) =>
+        orchestrator.dispatch({
+          type: "thread.guest-message.submit",
+          commandId: CommandId.make(`submit-${id}`),
+          threadId,
+          shareId,
+          guestMessageId: GuestMessageId.make(id),
+          text: "Why?",
+        });
+      const base = {
+        handoffId: "move",
+        environmentId: EnvironmentId.make("environment:laptop"),
+        label: "Laptop",
+      };
+      const depart = (id: string) =>
+        orchestrator.dispatch({
+          type: "thread.handoff.update",
+          commandId: CommandId.make(id),
+          threadId,
+          expected: null,
+          handoff: { ...base, state: "departing" },
+        });
+      yield* orchestrator.dispatch({
+        type: "thread.guest-share.redeem",
+        commandId: CommandId.make("redeem"),
+        threadId,
+        shareId,
+        guestName: "Sam",
+      });
+      yield* submit("waiting");
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(depart("depart-early"))));
+
+      yield* orchestrator.dispatch({
+        type: "thread.guest-message.dismiss",
+        commandId: CommandId.make("dismiss"),
+        threadId,
+        guestMessageId: GuestMessageId.make("waiting"),
+      });
+      yield* depart("depart");
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(submit("late"))));
+
+      yield* orchestrator.dispatch({
+        type: "thread.handoff.update",
+        commandId: CommandId.make("departed"),
+        threadId,
+        expected: "departing",
+        handoff: { ...base, state: "departed", threadId: ThreadId.make("thread:on-laptop") },
+      });
+      assert.isNull((yield* projections.getThread(threadId)).guestShare ?? null);
+    }).pipe(Effect.provide(layerTest)),
 );

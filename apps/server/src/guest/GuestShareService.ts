@@ -8,6 +8,7 @@ import {
 import { type ChatAttachment, ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
 import {
   GUEST_SHARE_TTL_MS,
+  guestShareAccess,
   GuestShareCreateError,
   type GuestShareCreateInput,
   type GuestShareCreateResult,
@@ -136,6 +137,16 @@ export class GuestShareAccessError extends Schema.TaggedError<GuestShareAccessEr
   }
 }
 
+/** A view-only link's guest tried to send a message. */
+export class GuestShareReadOnlyError extends Schema.TaggedError<GuestShareReadOnlyError>()(
+  "GuestShareReadOnlyError",
+  {},
+) {
+  override get message(): string {
+    return GUEST_FAILURE.readOnly;
+  }
+}
+
 const guestFailureReason = (cause: unknown): GuestShareAccessError["reason"] =>
   cause === GUEST_FAILURE.inactive
     ? "inactive"
@@ -172,12 +183,16 @@ export class GuestShareService extends Context.Service<
     >;
     /** Succeeds while the session can still open its share. */
     readonly check: (session: string) => Effect.Effect<void, GuestShareAccessError>;
+    /** Like `check`, for a guest about to send: fails on a view-only link. */
+    readonly checkSubmit: (
+      session: string,
+    ) => Effect.Effect<void, GuestShareAccessError | GuestShareReadOnlyError>;
     /** Stores the guest's files as the thread's attachments and records the message with them. */
     readonly submit: (
       session: string,
       request: GuestSubmitRequest,
       uploads: ReadonlyArray<GuestUpload>,
-    ) => Effect.Effect<void, GuestShareAccessError>;
+    ) => Effect.Effect<void, GuestShareAccessError | GuestShareReadOnlyError>;
     readonly stream: (
       session: string,
       options?: {
@@ -417,6 +432,7 @@ const make = Effect.gen(function* () {
         shareId,
         host,
         expiresAt,
+        ...(input.access === undefined ? {} : { access: input.access }),
       })
       .pipe(
         // oxlint-disable-next-line t3code/require-error-cause -- RPC wire error that carries only a reason code clients match on
@@ -450,6 +466,18 @@ const make = Effect.gen(function* () {
 
   const check = Effect.fn("GuestShareService.check")(function* (session: string) {
     yield* authorize(session, "session");
+  });
+
+  const authorizeSubmit = Effect.fn("GuestShareService.authorizeSubmit")(function* (
+    session: string,
+  ) {
+    const authorized = yield* authorize(session, "session");
+    if (guestShareAccess(authorized.share) === "view") return yield* new GuestShareReadOnlyError();
+    return authorized;
+  });
+
+  const checkSubmit = Effect.fn("GuestShareService.checkSubmit")(function* (session: string) {
+    yield* authorizeSubmit(session);
   });
 
   const uploadFailed = new GuestShareAccessError({ reason: "rejected" });
@@ -518,7 +546,7 @@ const make = Effect.gen(function* () {
     request: GuestSubmitRequest,
     uploads: ReadonlyArray<GuestUpload>,
   ) {
-    const { thread, share } = yield* authorize(session, "session");
+    const { thread, share } = yield* authorizeSubmit(session);
     if (request.shareId !== share.id) {
       return yield* new GuestShareAccessError({ reason: "stale_page" });
     }
@@ -920,6 +948,7 @@ const make = Effect.gen(function* () {
     create,
     redeem,
     check,
+    checkSubmit,
     submit,
     stream,
     render,

@@ -19,7 +19,7 @@ import {
   type ChatAttachment,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
 } from "@t3tools/contracts/chatAttachment";
-import type { GuestShareListResult } from "@t3tools/contracts/guestShare";
+import { type GuestShareListResult, pendingGuestMessageCount } from "@t3tools/contracts/guestShare";
 import { threadIssueKeysEqual } from "@t3tools/contracts/issue";
 import { managedRuntimeModeCeilingMessage } from "@t3tools/contracts/managedPolicy";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
@@ -13015,6 +13015,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     function* (
       command: Extract<OrchestrationV2InternalCommand, { readonly type: "thread.handoff.update" }>,
       events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+      effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
     ) {
       const projection = yield* projectionStore
         .getThreadRecords(command.threadId, ["runs"], {
@@ -13044,6 +13045,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const next = command.handoff?.state ?? null;
       if (next === "departing" && projection.runs.length > 0) {
         return yield* reject("A thread moves only while no turn runs or waits on it.");
+      }
+      // The move ends the guest link, which would drop these with their files. A move an older
+      // server started keeps going, so it can finish.
+      if (
+        next === "departing" &&
+        current !== "departing" &&
+        pendingGuestMessageCount(thread.guestShare) > 0
+      ) {
+        return yield* reject("A thread moves only once its guest's messages are answered.");
       }
       const now = yield* DateTime.now;
       if (command.acceptRequestId !== undefined) {
@@ -13148,6 +13158,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
       }
       const { handoff: _previous, ...rest } = thread;
+      // The thread continues on the other machine, so a guest link here ends with the move. A link
+      // there is the owner's to make.
       yield* emit(
         events,
         command,
@@ -13159,9 +13171,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         payload: {
           ...rest,
           ...(command.handoff === null ? {} : { handoff: command.handoff }),
+          ...(next === "departed" ? { guestShare: null } : {}),
           updatedAt: now,
         },
       });
+      if (next === "departed") {
+        yield* releaseGuestAttachments(command, thread.guestShare, null, effects);
+      }
     },
   );
 
@@ -20602,7 +20618,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* dispatchRemoteDelegatedTaskRequest(command, events);
         break;
       case "thread.handoff.update":
-        yield* dispatchThreadHandoffUpdate(command, events);
+        yield* dispatchThreadHandoffUpdate(command, events, effects);
         break;
       case "thread.link-origin.adopt":
         yield* dispatchThreadLinkOriginAdopt(command, events);

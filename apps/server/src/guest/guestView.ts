@@ -1,3 +1,4 @@
+import { guestShareAccess } from "@t3tools/contracts/guestShare";
 import type { GuestShareView, GuestThreadModel } from "@t3tools/contracts/guestStream";
 import type { OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2";
 import type { ServerProvider } from "@t3tools/contracts/server";
@@ -28,6 +29,7 @@ export function guestShareView(
     shareId: share.id,
     title: thread.title,
     guestName: share.guestName,
+    access: guestShareAccess(share),
     expiresAt: share.expiresAt,
     messages: share.messages,
     model,

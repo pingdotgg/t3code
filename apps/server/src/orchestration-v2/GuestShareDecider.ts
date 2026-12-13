@@ -7,6 +7,7 @@ import {
   GUEST_PENDING_ATTACHMENT_BYTES_LIMIT,
   GUEST_PENDING_MESSAGE_LIMIT,
   GUEST_RESOLVED_MESSAGE_LIMIT,
+  guestShareAccess,
   type ThreadGuestMessage,
   type ThreadGuestShare,
 } from "@t3tools/contracts/guestShare";
@@ -35,7 +36,11 @@ export const GUEST_FAILURE = {
   used: "This guest link was already used.",
   busy: "Wait for the owner to answer your earlier messages.",
   filesBusy: "Wait for the owner to answer your earlier messages before you attach more files.",
+  readOnly: "This link lets you watch the thread, not send messages.",
 } as const;
+
+const isMovingAway = (thread: OrchestrationV2AppThread) =>
+  thread.handoff?.state === "departing" || thread.handoff?.state === "departed";
 
 const isExpired = (share: ThreadGuestShare, now: DateTime.Utc) =>
   DateTime.toEpochMillis(now) >= Date.parse(share.expiresAt);
@@ -117,11 +122,13 @@ export function decideGuestShareCommand(input: {
   switch (command.type) {
     case "thread.guest-share.open": {
       if (thread.archivedAt !== null) return Result.fail("Archived threads cannot be shared.");
+      if (isMovingAway(thread)) return Result.fail("Share this thread on the machine it moved to.");
       if (share?.messages.some((message) => message.status === "pending")) {
         return Result.fail("Answer or dismiss waiting guest messages before replacing this link.");
       }
       return withShare({
         id: command.shareId,
+        ...(command.access === undefined ? {} : { access: command.access }),
         host: command.host,
         createdAt: DateTime.formatIso(now),
         expiresAt: command.expiresAt,
@@ -153,10 +160,12 @@ export function decideGuestShareCommand(input: {
         share === null ||
         share.id !== command.shareId ||
         share.guestName === null ||
-        isExpired(share, now)
+        isExpired(share, now) ||
+        isMovingAway(thread)
       ) {
         return Result.fail(GUEST_FAILURE.inactive);
       }
+      if (guestShareAccess(share) === "view") return Result.fail(GUEST_FAILURE.readOnly);
       if (
         share.messages.filter((message) => message.status === "pending").length >=
         GUEST_PENDING_MESSAGE_LIMIT

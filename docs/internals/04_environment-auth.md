@@ -26,7 +26,8 @@ login nor a socket handshake authorizes an RPC. Check each method in
 
 - [Guest shares](../../apps/server/src/guest/GuestShareService.ts) never authorize sessions, RPC,
   sockets or MCP. Require the active share and a hostname still served by Connect.
-  Closing, replacing or archiving invalidates every token.
+  Closing, replacing, archiving or moving the thread to another machine invalidates every token.
+  Only the owner's Send runs a turn. `view` links reject messages before reading the body.
 - [Outside MCP](../../apps/server/src/auth/McpOAuth.ts) uses PKCE and stateless registration.
   Reject this audience outside `/mcp` except dedicated [peer routes](05_remote.md#peer-links).
   Declare [tool access](../../apps/server/src/mcp/McpToolAccess.ts) and enforce thread-only access
