@@ -3148,19 +3148,21 @@ export const make = Effect.gen(function* () {
     });
   });
 
-  const openPrFromBranch = Effect.fn("openPrFromBranch")(function* <E>(
+  const openPrFromBranch = Effect.fn("openPrFromBranch")(function* <E = never>(
     cwd: string,
     fallbackBranch: string | null,
     emit: GitActionProgressEmitter,
     pushRemoteRef: { readonly remoteName: string; readonly upstreamRef: string } | undefined,
     requestedBase: string | undefined,
     draft: boolean,
-    content: (input: {
-      readonly provider: SourceControlProvider.SourceControlProvider["Service"];
-      readonly baseBranch: string;
-      readonly baseRef: string;
-      readonly headBranch: string;
-    }) => Effect.Effect<{ readonly title: string; readonly body: string }, E>,
+    content:
+      | { readonly title: string; readonly body: string }
+      | ((input: {
+          readonly provider: SourceControlProvider.SourceControlProvider["Service"];
+          readonly baseBranch: string;
+          readonly baseRef: string;
+          readonly headBranch: string;
+        }) => Effect.Effect<{ readonly title: string; readonly body: string }, E>),
     expectedBranch?: string,
   ) {
     const provider = yield* sourceControlProvider(cwd);
@@ -3189,10 +3191,12 @@ export const make = Effect.gen(function* () {
         phase: "pr",
         label: `Submitting ${terms.singular}...`,
       });
+      const explicitContent = typeof content === "function" ? undefined : content;
       const review = yield* provider.submitCommitForReview({
         cwd,
         branch,
         baseBranch,
+        ...(explicitContent ? { title: explicitContent.title, body: explicitContent.body } : {}),
         ...(draft ? { draft: true } : {}),
       });
       return {
@@ -3253,12 +3257,15 @@ export const make = Effect.gen(function* () {
     }
     const resolved = yield* resolvePrBase(cwd, branch, details.upstreamRef, headContext);
     const baseBranch = requestedBase ?? resolved.baseBranch;
-    const generated = yield* content({
-      provider,
-      baseBranch,
-      baseRef: requestedBase ?? resolved.baseRef,
-      headBranch: headContext.headBranch,
-    });
+    const generated =
+      typeof content === "function"
+        ? yield* content({
+            provider,
+            baseBranch,
+            baseRef: requestedBase ?? resolved.baseRef,
+            headBranch: headContext.headBranch,
+          })
+        : content;
     const bodyFile = path.join(
       tempDir,
       `t3code-pr-body-${process.pid}-${yield* randomUUIDv4(cwd)}.md`,
@@ -3614,7 +3621,7 @@ export const make = Effect.gen(function* () {
           : undefined,
         input.baseBranch,
         input.draft === true,
-        () => Effect.succeed({ title: input.title, body: input.body }),
+        { title: input.title, body: input.body },
         input.headBranch,
       );
       if (reviewPush) {

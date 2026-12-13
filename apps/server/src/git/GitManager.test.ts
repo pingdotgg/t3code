@@ -152,6 +152,8 @@ type FakeProviderCall =
       readonly operation: "submitCommitForReview";
       readonly baseBranch: string;
       readonly branch: string;
+      readonly title?: string;
+      readonly body?: string;
       readonly draft?: boolean;
     }
   | { readonly operation: "getChangeRequest"; readonly reference: string }
@@ -512,6 +514,8 @@ function createFakeSourceControlProvider(scenario: FakeProviderScenario = {}): {
                 operation: "submitCommitForReview",
                 baseBranch: input.baseBranch,
                 branch: input.branch,
+                ...(input.title === undefined ? {} : { title: input.title }),
+                ...(input.body === undefined ? {} : { body: input.body }),
                 ...(input.draft === undefined ? {} : { draft: input.draft }),
               }).pipe(Effect.map(() => scenario.submitCommitForReview!)),
           }),
@@ -6331,6 +6335,17 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           pushHooks: { approvedDigest: refused.digest },
         });
         expect(createdPr.number).toBe(88);
+        expect(
+          onTopic.providerCalls.filter((call) => call.operation === "submitCommitForReview"),
+        ).toEqual([
+          {
+            operation: "submitCommitForReview",
+            baseBranch: "main",
+            branch: "feature/review-ref",
+            title: "Topic review",
+            body: "Details",
+          },
+        ]);
         expect(
           (yield* runGit(repoDir, [
             "ls-remote",

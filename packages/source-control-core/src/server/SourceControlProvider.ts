@@ -234,13 +234,15 @@ export class SourceControlProvider extends Context.Service<
     /**
      * Pushes the checked-out commit directly to a review ref (such as Gerrit's `refs/for/<base>`),
      * replacing both the normal upstream branch push and `createChangeRequest`. Absent on
-     * branch-based hosts.
+     * branch-based hosts. `title` and `body` are forwarded when explicitly supplied by the caller.
      */
     readonly submitCommitForReview?: (input: {
       readonly cwd: string;
       readonly context?: SourceControlProviderContext;
       readonly branch: string;
       readonly baseBranch: string;
+      readonly title?: string;
+      readonly body?: string;
       readonly draft?: boolean;
     }) => Effect.Effect<
       {
