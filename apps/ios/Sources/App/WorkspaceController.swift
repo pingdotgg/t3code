@@ -932,7 +932,16 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     func initialLayout(in timeline: TimelineViewController, thread id: String) -> TimelineViewController.Opening? {
         let pane = inboxDestination != nil ? sessions?.active?.viewIfLoaded : (isCollapsed ? viewIfLoaded : detailNavigation.viewIfLoaded)
         guard let pane, pane.bounds.width > 0, bookmarks[find: id] == nil else { return nil }
-        let metrics = TimelineMetrics(width: pane.bounds.width, category: pane.traitCollection.preferredContentSizeCategory,
+        var width = pane.bounds.width
+        // Before the first layout, the detail stack still has UIKit's provisional width.
+        // A saved tool puts the conversation on the leading side of the fold.
+        if geometry == nil, !isCollapsed, viewIfLoaded?.window != nil {
+            let (layout, hinge) = measureWorkspace()
+            if hinge, layout.supportsInspectorColumn, toolBookmarks.contains(where: { $0.threadID == id }) {
+                width = view.bounds.inset(by: view.safeAreaInsets).width - layout.inspector
+            }
+        }
+        let metrics = TimelineMetrics(width: width, category: pane.traitCollection.preferredContentSizeCategory,
                                       previews: true, workspacePreviews: environment.permissions.contains("filesystem:read"),
                                       sizes: .forTimeline)
         return timeline.opening(at: bookmarks[id], metrics: metrics)
