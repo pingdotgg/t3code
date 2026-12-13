@@ -7,6 +7,9 @@ import type { VectorBitmap, VectorRequest } from "./vector-pictures";
 /** An embedded image's source, which names a part of the package the session reads. */
 const mediaToken = /^media:(0|[1-9]\d*)$/u;
 
+/** Prefixes intrinsic-size vector requests so tiled fills keep their own bitmap alongside stretched ones. */
+const intrinsicPrefix = "intrinsic:";
+
 /** How many bytes of decoded images stay for repaints; the least recently drawn go first past it. */
 const budget = 256 * 1024 * 1024;
 
@@ -16,8 +19,8 @@ type Decoded = {
   image: Promise<CanvasImageSource | null>;
   /** The decoded image once it is one; the shared placeholder is never closed. */
   bitmap: ImageBitmap | undefined;
-  /** An SVG picture, which the window rasterizes into `bitmap`; `failed` once it could not. */
-  vector: { readonly blob: Blob; failed: boolean } | undefined;
+  /** An SVG picture, which the window rasterizes into `bitmap` (sized) or `intrinsic` (tiled); `failed` once it could not. */
+  vector: { readonly blob: Blob; failed: boolean; intrinsic: ImageBitmap | undefined } | undefined;
 };
 
 /**
@@ -43,7 +46,7 @@ export function createBitmapImageResolver(media: (token: string) => YrsMediaSour
 
     return blob.then((decoded) => {
       if (decoded.type === "image/svg+xml") {
-        entry.vector = { blob: decoded, failed: false };
+        entry.vector = { blob: decoded, failed: false, intrinsic: undefined };
 
         return null;
       }
@@ -55,7 +58,7 @@ export function createBitmapImageResolver(media: (token: string) => YrsMediaSour
     });
   };
 
-  const resolve: ImageResolver = (source) => {
+  const resolve = (source: string, intrinsic: boolean): ReturnType<ImageResolver> => {
     if (!mediaToken.test(source) && !source.startsWith("blob:") && !source.startsWith("data:"))
       return null;
 
@@ -66,11 +69,15 @@ export function createBitmapImageResolver(media: (token: string) => YrsMediaSour
       cache.delete(source);
       cache.set(source, cached);
 
-      if (cached.vector) drawn.add(source);
+      if (cached.vector) {
+        drawn.add(source);
 
-      return cached.vector
-        ? Promise.resolve(cached.bitmap ?? (cached.vector.failed ? placeholder : null))
-        : cached.image;
+        const bitmap = intrinsic ? cached.vector.intrinsic : cached.bitmap;
+
+        return Promise.resolve(bitmap ?? (cached.vector.failed ? placeholder : null));
+      }
+
+      return cached.image;
     }
 
     const entry: Decoded = { image: Promise.resolve(null), bitmap: undefined, vector: undefined };
@@ -88,19 +95,29 @@ export function createBitmapImageResolver(media: (token: string) => YrsMediaSour
   };
 
   return {
-    resolve,
+    resolveFor(sizes: ReadonlyMap<string, Size | undefined>): ImageResolver {
+      return (source) => resolve(source, !sizes.get(source));
+    },
     /**
      * The SVG pictures the paints since the last call drew without a bitmap, or with one smaller than `sizes` asks, at
      * the size to rasterize them; a picture absent from `sizes` (or mapped to `undefined`) rasterizes at its own size.
      */
     vectors(sizes: ReadonlyMap<string, Size | undefined>): VectorRequest[] {
-      const requests = [...drawn].flatMap((source) => {
+      const requests = [...drawn].flatMap<VectorRequest>((source) => {
         const entry = cache.get(source);
         const size = sizes.get(source);
 
         if (!entry?.vector || entry.vector.failed) return [];
 
-        if (entry.bitmap && (!size || covers(entry.bitmap, size))) return [];
+        if (!size) {
+          if (entry.vector.intrinsic) return [];
+
+          return [
+            { asset: `${intrinsicPrefix}${source}`, blob: entry.vector.blob, size: undefined },
+          ];
+        }
+
+        if (entry.bitmap && covers(entry.bitmap, size)) return [];
 
         return [{ asset: source, blob: entry.vector.blob, size }];
       });
@@ -112,15 +129,32 @@ export function createBitmapImageResolver(media: (token: string) => YrsMediaSour
     /** Keeps the window's rasterized SVG pictures in place of coarser ones. */
     provide(bitmaps: readonly VectorBitmap[]) {
       for (const { asset, bitmap } of bitmaps) {
-        const entry = cache.get(asset);
+        const intrinsic = asset.startsWith(intrinsicPrefix);
+        const source = intrinsic ? asset.slice(intrinsicPrefix.length) : asset;
+        const entry = cache.get(source);
 
-        if (!entry?.vector || (bitmap && entry.bitmap && covers(entry.bitmap, bitmap))) {
+        if (!entry?.vector) {
           bitmap?.close();
           continue;
         }
 
         if (!bitmap) {
-          entry.vector.failed = !entry.bitmap;
+          entry.vector.failed = true;
+          continue;
+        }
+
+        if (intrinsic) {
+          if (entry.vector.intrinsic) {
+            bitmap.close();
+            continue;
+          }
+
+          entry.vector.intrinsic = bitmap;
+          continue;
+        }
+
+        if (entry.bitmap && covers(entry.bitmap, bitmap)) {
+          bitmap.close();
           continue;
         }
 
@@ -131,15 +165,16 @@ export function createBitmapImageResolver(media: (token: string) => YrsMediaSour
     /** Closes the least recently drawn images past the budget. Call it between paints, never during one. */
     trim() {
       const size = (entry: Decoded) =>
-        entry.bitmap ? entry.bitmap.width * entry.bitmap.height * 4 : 0;
+        bitmapBytes(entry.bitmap) + bitmapBytes(entry.vector?.intrinsic);
 
       [...cache].reduce(
         (total, [source, entry]) => {
-          if (total <= budget || !entry.bitmap) return total;
+          if (total <= budget || (!entry.bitmap && !entry.vector?.intrinsic)) return total;
 
           const freed = size(entry);
 
-          entry.bitmap.close();
+          entry.bitmap?.close();
+          entry.vector?.intrinsic?.close();
           cache.delete(source);
 
           return total - freed;
@@ -148,6 +183,10 @@ export function createBitmapImageResolver(media: (token: string) => YrsMediaSour
       );
     },
   };
+}
+
+function bitmapBytes(bitmap: ImageBitmap | undefined) {
+  return bitmap ? bitmap.width * bitmap.height * 4 : 0;
 }
 
 function covers(bitmap: Size, size: Size) {

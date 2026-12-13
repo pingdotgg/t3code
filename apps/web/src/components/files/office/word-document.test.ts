@@ -1,7 +1,8 @@
 import type { DisplayPage, DisplayPrimitive } from "@betteroffice/docx/layout/render";
-import { describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { maxImageSide } from "./vector-pictures";
 import { pictureSizes } from "./word-document";
+import { createBitmapImageResolver } from "./word-images";
 
 function makePage(primitives: DisplayPrimitive[]): DisplayPage {
   return { pageIndex: 0, width: 720, height: 700, primitives };
@@ -117,5 +118,58 @@ describe("pictureSizes", () => {
     expect(sizes.get("media:0")).toBeUndefined();
     expect(sizes.has("media:1")).toBe(true);
     expect(sizes.get("media:1")).toBeUndefined();
+  });
+});
+
+describe("createBitmapImageResolver", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("keeps tiled intrinsic SVG bitmaps separate from stretched bitmaps across pages", async () => {
+    vi.stubGlobal(
+      "OffscreenCanvas",
+      class {
+        getContext() {
+          return null;
+        }
+      },
+    );
+    vi.stubGlobal("ImageBitmap", function FakeImageBitmap() {});
+
+    const svgBytes = new TextEncoder().encode('<svg width="24" height="24"/>');
+    const resolver = createBitmapImageResolver((token) =>
+      token === "media:0" ? { bytes: svgBytes, mimeType: "image/svg+xml" } : null,
+    );
+
+    const stretchedSizes = new Map<string, { width: number; height: number } | undefined>([
+      ["media:0", { width: 480, height: 240 }],
+    ]);
+    const tiledSizes = new Map<string, { width: number; height: number } | undefined>([
+      ["media:0", undefined],
+    ]);
+
+    expect(await resolver.resolveFor(stretchedSizes)("media:0")).toBeNull();
+    const first = resolver.vectors(stretchedSizes);
+    expect(first).toHaveLength(1);
+    expect(first[0]?.size).toEqual({ width: 480, height: 240 });
+
+    const stretchedBitmap = { width: 480, height: 240, close: vi.fn() } as unknown as ImageBitmap;
+    resolver.provide([{ asset: first[0]!.asset, bitmap: stretchedBitmap }]);
+    expect(await resolver.resolveFor(stretchedSizes)("media:0")).toBe(stretchedBitmap);
+
+    expect(await resolver.resolveFor(tiledSizes)("media:0")).toBeNull();
+    const second = resolver.vectors(tiledSizes);
+    expect(second).toHaveLength(1);
+    expect(second[0]?.size).toBeUndefined();
+
+    const intrinsicBitmap = { width: 24, height: 24, close: vi.fn() } as unknown as ImageBitmap;
+    resolver.provide([{ asset: second[0]!.asset, bitmap: intrinsicBitmap }]);
+
+    expect(await resolver.resolveFor(tiledSizes)("media:0")).toBe(intrinsicBitmap);
+    expect(resolver.vectors(tiledSizes)).toEqual([]);
+    expect(await resolver.resolveFor(stretchedSizes)("media:0")).toBe(stretchedBitmap);
+    expect(resolver.vectors(stretchedSizes)).toEqual([]);
+    expect(stretchedBitmap.close).not.toHaveBeenCalled();
   });
 });

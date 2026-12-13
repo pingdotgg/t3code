@@ -296,15 +296,17 @@ export async function openWordDocument(bytes: Uint8Array, fonts: FontFaceSet | u
 
       if (context) context.imageSmoothingQuality = "medium";
 
+      const sizes = pictureSizes(paintable, ratio * scale);
+
       await rasterizeDisplayPageToBackBuffer(
         surface,
         paintable,
-        { glyphCache, resolveImage: images.resolve },
+        { glyphCache, resolveImage: images.resolveFor(sizes) },
         ratio,
         scale,
       );
 
-      const vectors = images.vectors(pictureSizes(paintable, ratio * scale));
+      const vectors = images.vectors(sizes);
 
       images.trim();
 
