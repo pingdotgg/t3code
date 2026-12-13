@@ -1,4 +1,4 @@
-import type { BrowserSearchEngine } from "@t3tools/contracts";
+import type { BrowserNavigationTarget, BrowserSearchEngine } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
 import { isLocalLoopbackHost, isWildcardHost, normalizeHostname } from "./hostClassification.ts";
@@ -201,6 +201,12 @@ export function resolveAddressBarInput(
     }
   }
   return fillSearchUrlTemplate(searchUrlTemplate, trimmed);
+}
+
+export function browserTargetUrl(target: BrowserNavigationTarget): string {
+  if (target.kind === "url") return target.url;
+  const path = target.path ?? "";
+  return `${target.protocol ?? "http"}://localhost:${target.port}${path.startsWith("/") || path === "" ? path : `/${path}`}`;
 }
 
 export function normalizePreviewUrl(rawUrl: string): string {

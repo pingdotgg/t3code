@@ -785,6 +785,57 @@ const T3_TOOL_SENTENCES: ReadonlyMap<string, T3ToolSentence> = new Map<string, T
     },
   ],
   [
+    "Run\nRunning\nRan\nbrowser actions",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Running browser actions",
+            completed: "Ran browser actions",
+            failed: "Failed to run browser actions",
+            declined: "Declined to run browser actions",
+            stopped: "Stopped running browser actions",
+            other: "Running browser actions",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Inspect\nInspecting\nInspected\nthe browser page",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Inspecting the browser page",
+            completed: "Inspected the browser page",
+            failed: "Failed to inspect the browser page",
+            declined: "Declined to inspect the browser page",
+            stopped: "Stopped inspecting the browser page",
+            other: "Inspecting the browser page",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Capture\nCapturing\nCaptured\na browser screenshot",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Capturing a browser screenshot",
+            completed: "Captured a browser screenshot",
+            failed: "Failed to capture a browser screenshot",
+            declined: "Declined to capture a browser screenshot",
+            stopped: "Stopped capturing a browser screenshot",
+            other: "Capturing a browser screenshot",
+          },
+        )}`,
+    },
+  ],
+  [
     "Get\nGetting\nGot\npreview browser status",
     {
       detail: ({ status }: { status: string }) =>

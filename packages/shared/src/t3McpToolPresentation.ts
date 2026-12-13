@@ -265,6 +265,17 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
     "worktree-handoff",
   ),
   t3_worktree_status: tool(["Get", "Getting", "Got", "thread worktree status"], "worktree-status"),
+  browser_run: tool(["Run", "Running", "Ran", "browser actions"], "browser", "browser"),
+  browser_snapshot: tool(
+    ["Inspect", "Inspecting", "Inspected", "the browser page"],
+    "browser",
+    "browser",
+  ),
+  browser_screenshot: tool(
+    ["Capture", "Capturing", "Captured", "a browser screenshot"],
+    "browser",
+    "browser",
+  ),
   preview_status: tool(["Get", "Getting", "Got", "preview browser status"], "browser", "browser"),
   preview_open: tool(
     ["Open", "Opening", "Opened", "a page in the preview browser"],

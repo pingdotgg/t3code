@@ -1489,6 +1489,10 @@ export const ServerSettings = Schema.Struct({
   ),
 
   enableAgentBrowserAccess: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  enableStagehandBrowser: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  stagehandBrowserExecutablePath: Schema.NullOr(TrimmedNonEmptyString).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
   /** Lets clients reach this machine's loopback ports over `/api/preview/tunnel`. */
   enablePreviewTunnel: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   cloudSpeechCredentials: CloudSpeechCredentials.pipe(
@@ -2127,6 +2131,7 @@ export const ServerSettingsOperation = Schema.Literals([
   "write-file",
   "prepare-directory",
   "write-managed-setting",
+  "invalid-stagehand-browser-path",
   "use-disallowed-provider",
 ]);
 export type ServerSettingsOperation = typeof ServerSettingsOperation.Type;
@@ -2153,6 +2158,9 @@ export class ServerSettingsError extends Schema.TaggedError<ServerSettingsError>
   override get message(): string {
     if (this.operation === "write-managed-setting") {
       return `${this.managedSetting ?? "This setting"} is managed by ${this.managedBy ?? "your organization"} and cannot be changed.`;
+    }
+    if (this.operation === "invalid-stagehand-browser-path") {
+      return "Enter an absolute browser executable path on the T3 host.";
     }
     if (this.operation === "use-disallowed-provider") {
       return disallowedProviderMessage(
@@ -2240,6 +2248,8 @@ export const ServerSettingsPatch = Schema.Struct({
   keepAwakeWhileAgentsWork: Schema.optionalKey(Schema.Boolean),
   requireConnectDeviceApproval: Schema.optionalKey(Schema.Boolean),
   enableAgentBrowserAccess: Schema.optionalKey(Schema.Boolean),
+  enableStagehandBrowser: Schema.optionalKey(Schema.Boolean),
+  stagehandBrowserExecutablePath: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
   enablePreviewTunnel: Schema.optionalKey(Schema.Boolean),
   cloudSpeechCredentials: Schema.optionalKey(
     Schema.Struct({
@@ -2427,6 +2437,10 @@ export function requiredScopesForServerSettingsPatch(
     if (value === undefined) continue;
     if (key === "requireConnectDeviceApproval" || key === "enablePreviewTunnel") {
       changesAccess = true;
+    } else if (key === "enableStagehandBrowser" || key === "stagehandBrowserExecutablePath") {
+      // Enabling Stagehand can launch an executable chosen by the host owner.
+      changesSettings = true;
+      changesProviders = true;
     } else if (
       key === "providers" ||
       key === "providerInstances" ||

@@ -1,4 +1,5 @@
 import {
+  OrchestratorMcpFailure,
   PREVIEW_AUTOMATION_V1_OPERATIONS,
   PreviewAutomationClientDisconnectedError,
   PreviewAutomationControlInterruptedError,
@@ -22,12 +23,18 @@ import {
   PreviewAutomationUnsupportedClientError,
   PreviewTabId,
   type PreviewAutomationError,
+  type PreviewAutomationNavigateInput,
+  type PreviewAutomationOpenInput,
   type PreviewAutomationOperation,
+  type PreviewAutomationStatus,
+  type StagehandBrowserAction,
+  type StagehandBrowserRunInput,
   type PreviewAutomationHost,
   type PreviewAutomationHostFocus,
   type PreviewAutomationResponse,
   type PreviewAutomationStreamEvent,
 } from "@t3tools/contracts";
+import { browserTargetUrl } from "@t3tools/shared/preview";
 import * as Context from "effect/Context";
 import type * as Cause from "effect/Cause";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -36,6 +43,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SynchronizedRef from "effect/SynchronizedRef";
@@ -59,6 +67,22 @@ export interface PreviewAutomationConnectOptions {
   readonly preferred?: boolean;
 }
 
+type BrowserWorkflowInput = Pick<PreviewAutomationOpenInput, "tabId" | "url" | "profileId"> &
+  Pick<PreviewAutomationNavigateInput, "target"> & {
+    readonly code?: string | undefined;
+    readonly actions?: readonly StagehandBrowserAction[] | undefined;
+    readonly background?: boolean | undefined;
+    readonly newTab?: boolean | undefined;
+    readonly close?: boolean | undefined;
+  };
+
+interface BrowserWorkflowResult {
+  readonly tabId?: PreviewTabId;
+  readonly value: unknown;
+  readonly closed?: boolean;
+  readonly closeError?: PreviewAutomationError;
+}
+
 export class PreviewAutomationBroker extends Context.Service<
   PreviewAutomationBroker,
   {
@@ -70,6 +94,10 @@ export class PreviewAutomationBroker extends Context.Service<
     readonly respond: (
       response: PreviewAutomationResponse,
     ) => Effect.Effect<void, PreviewAutomationError>;
+    readonly runBrowser: (
+      scope: McpInvocationContext.McpThreadInvocationScope,
+      input: BrowserWorkflowInput,
+    ) => Effect.Effect<BrowserWorkflowResult, PreviewAutomationError | OrchestratorMcpFailure>;
     readonly invoke: <A = unknown>(
       request: PreviewAutomationInvokeInput,
     ) => Effect.Effect<A, PreviewAutomationError>;
@@ -738,7 +766,70 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
     return result;
   });
 
-  return PreviewAutomationBroker.of({ connect, focusHost, respond, invoke });
+  const runBrowser: PreviewAutomationBroker["Service"]["runBrowser"] = Effect.fn(
+    "PreviewAutomationBroker.runBrowser",
+  )(function* (scope, { code, actions, tabId, url, target, profileId, background, newTab, close }) {
+    const run: StagehandBrowserRunInput | undefined =
+      code !== undefined ? { code } : actions !== undefined ? { actions } : undefined;
+    let selected = tabId === undefined ? {} : { tabId };
+    let open =
+      newTab === true || url !== undefined || target !== undefined || profileId !== undefined;
+    if (!run && !open && close) {
+      const value = yield* invoke({ scope, operation: "close", input: {}, ...selected });
+      return { ...selected, value: value ?? null, closed: true };
+    }
+    if (!open && code !== undefined && tabId === undefined) {
+      const current = yield* invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "status",
+        input: {},
+        updateCurrentTab: false,
+      });
+      open = !current.control?.ownedByCaller;
+    }
+
+    let opened: PreviewAutomationStatus | undefined;
+    if (!run || open) {
+      const initialUrl = target === undefined ? url : browserTargetUrl(target);
+      opened = yield* invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "open",
+        ...selected,
+        input: {
+          ...(initialUrl === undefined ? {} : { url: initialUrl }),
+          ...(profileId === undefined ? {} : { profileId }),
+          ...(background === undefined ? {} : { open: !background }),
+          ...(newTab === true ? { reuseExistingTab: false } : {}),
+        },
+      });
+      if (opened.tabId === null) {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: "The Browser panel did not open a tab.",
+        });
+      }
+      selected = { tabId: opened.tabId };
+    }
+
+    const executed = run
+      ? yield* invoke<{ tabId: PreviewTabId; value: unknown }>({
+          scope,
+          operation: "stagehandRun",
+          input: run,
+          ...selected,
+          timeoutMs: 60_000,
+        })
+      : { ...selected, value: opened };
+    if (!close || executed.tabId === undefined) return executed;
+    const closed = yield* Effect.result(
+      invoke({ scope, operation: "close", input: {}, tabId: executed.tabId }),
+    );
+    return Result.isSuccess(closed)
+      ? { ...executed, closed: true }
+      : { ...executed, closed: false, closeError: closed.failure };
+  });
+
+  return PreviewAutomationBroker.of({ connect, focusHost, respond, invoke, runBrowser });
 }).pipe(Effect.withSpan("PreviewAutomationBroker.make"));
 
 export const layer = Layer.effect(PreviewAutomationBroker, make);

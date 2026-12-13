@@ -66,6 +66,7 @@
   "devDependencies": {
     "@coderabbitai/config": "1.2.0",
     "@effect/tsgo": "0.76.2",
+    "@opentelemetry/api": "1.9.1",
     "@shadcn/lint": "0.1.5",
     "@types/node": "catalog:",
     "knip": "6.53.0",

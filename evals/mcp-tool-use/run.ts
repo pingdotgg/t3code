@@ -70,6 +70,7 @@ import { HtmlToolkit } from "../../apps/server/src/mcp/toolkits/html/tools.ts";
 import { IssuesToolkit } from "../../apps/server/src/mcp/toolkits/issues/tools.ts";
 import { MessageToolkit } from "../../apps/server/src/mcp/toolkits/message/tools.ts";
 import { OrchestratorToolkit } from "../../apps/server/src/mcp/toolkits/orchestrator/tools.ts";
+import { BrowserToolkit } from "../../apps/server/src/mcp/toolkits/browser/tools.ts";
 import { PreviewToolkit } from "../../apps/server/src/mcp/toolkits/preview/tools.ts";
 import { PreviewControlsToolkit } from "../../apps/server/src/mcp/toolkits/previewControls/tools.ts";
 import { ProjectToolkit } from "../../apps/server/src/mcp/toolkits/project/tools.ts";
@@ -325,6 +326,7 @@ const McpToolUseWorld = Schema.StructWithRest(
     deviceAgentAccess: Schema.optional(Schema.Boolean),
     /** false: agent browser access is off. T3 denies every preview call and drops its browser text. */
     browserAgentAccess: Schema.optional(Schema.Boolean),
+    stagehandBrowser: Schema.optional(Schema.Boolean),
     /** The Agent feedback mode; absent is off. On, T3 lists its tools and its text has the mode's line. */
     agentFeedback: Schema.optional(Contracts.AgentFeedbackMode),
     /** Every capture reaches T3 with adb screencap's warning ahead of the PNG: T3 reports 0×0. */
@@ -530,6 +532,7 @@ const t3SourceTools: ReadonlyArray<Tool.Any> = [
   EnvironmentToolkit,
   ThemeToolkit,
   FeedbackToolkit,
+  BrowserToolkit,
   PreviewControlsToolkit,
   WorktreeToolkit,
   PullRequestsToolkit,
@@ -559,6 +562,7 @@ const PREVIEW_TOOLS = new Set(
     Object.values(toolkit.tools).map((tool: Tool.Any) => tool.name),
   ),
 );
+const STAGEHAND_TOOLS = new Set(Object.keys(BrowserToolkit.tools));
 const decodePreviewError = Schema.decodeUnknownOption(PreviewAutomationError);
 const previewFailure = (mock: unknown) => Option.getOrUndefined(decodePreviewError(mock));
 const enabledWhen = (predicate: () => boolean) =>
@@ -610,6 +614,8 @@ const forgeToolNames = new Set(
 const forArm = (value: string, arm: Arm | undefined) =>
   arm === "raw" ? value.replace(`\n\n${PULL_REQUEST_LINKING_INSTRUCTIONS}`, "") : value;
 const visibleT3Tools = (options: {
+  readonly stagehandBrowser?: boolean;
+  readonly browserAccess?: boolean;
   readonly subagent?: boolean;
   readonly forge?: boolean;
   readonly agentFeedback?: Contracts.AgentFeedbackMode;
@@ -617,6 +623,11 @@ const visibleT3Tools = (options: {
 }) =>
   t3Tools.filter(
     (tool) =>
+      !(options.stagehandBrowser && PREVIEW_TOOLS.has(normalizeToolName(tool.name))) &&
+      !(
+        (!options.stagehandBrowser || options.browserAccess === false) &&
+        STAGEHAND_TOOLS.has(normalizeToolName(tool.name))
+      ) &&
       !(options.arm === "raw" && forgeToolNames.has(tool.name)) &&
       ((options.agentFeedback ?? "off") !== "off" || !hiddenWhileFeedbackOff.has(tool.name)) &&
       (options.forge !== false || !hiddenWithoutForge.has(tool.name)) &&
@@ -633,6 +644,7 @@ const claudeQueryOptions = (
   device = true,
   browser = true,
   agentFeedback: Contracts.AgentFeedbackMode = "off",
+  stagehandBrowser = false,
 ) => {
   // Refs whose text follows a capability read its flag; older ones ignore it.
   const input: Parameters<typeof makeClaudeQueryOptions>[0] & {
@@ -647,6 +659,7 @@ const claudeQueryOptions = (
     agentFeedback,
     deviceToolsAvailable: device,
     browserToolsAvailable: browser,
+    stagehandBrowser,
   };
   return makeClaudeQueryOptions(input);
 };
@@ -657,8 +670,15 @@ export const t3SystemAppend = (
   device = true,
   browser = true,
   agentFeedback: Contracts.AgentFeedbackMode = "off",
+  stagehandBrowser = false,
 ) => {
-  const { systemPrompt } = claudeQueryOptions(model, device, browser, agentFeedback);
+  const { systemPrompt } = claudeQueryOptions(
+    model,
+    device,
+    browser,
+    agentFeedback,
+    stagehandBrowser,
+  );
   if (isRecord(systemPrompt) && systemPrompt.type === "preset" && systemPrompt.append) {
     return systemPrompt.append;
   }
@@ -669,10 +689,15 @@ export const t3SystemAppend = (
  * The context T3's SubagentStart hooks give a native subagent, which gets none of the append.
  * Empty when T3 registers no such hook.
  */
-export const t3SubagentContext = async (model: Model, device = true, browser = true) => {
-  const hooks = (claudeQueryOptions(model, device, browser).hooks?.SubagentStart ?? []).flatMap(
-    (m) => m.hooks,
-  );
+export const t3SubagentContext = async (
+  model: Model,
+  device = true,
+  browser = true,
+  stagehandBrowser = false,
+) => {
+  const hooks = (
+    claudeQueryOptions(model, device, browser, "off", stagehandBrowser).hooks?.SubagentStart ?? []
+  ).flatMap((m) => m.hooks);
   const input = {
     hook_event_name: "SubagentStart" as const,
     session_id: "mcp-tool-use-eval",
@@ -701,12 +726,16 @@ export const t3SubagentContext = async (model: Model, device = true, browser = t
  */
 const t3ContextReport = (model: Model) => {
   const size = (chars: number) => `${chars} chars (~${Math.round(chars / 4)} tokens)`;
-  const descriptions = t3Tools.reduce((sum, tool) => sum + valueText(tool.description).length, 0);
-  const schemas = JSON.stringify(t3Tools).length;
+  const defaultTools = t3Tools.filter((tool) => !STAGEHAND_TOOLS.has(normalizeToolName(tool.name)));
+  const descriptions = defaultTools.reduce(
+    (sum, tool) => sum + valueText(tool.description).length,
+    0,
+  );
+  const schemas = JSON.stringify(defaultTools).length;
   return [
     `- T3 context: system text ${size((isCodex(model) ? JSON.stringify(buildCodexAdditionalContext({ model }, { browser: true, device: true })) : t3SystemAppend(model)).length)}`,
     `tool descriptions ${size(descriptions)}`,
-    `full tool schemas ${size(schemas)} across ${t3Tools.length} tools.`,
+    `full tool schemas ${size(schemas)} across ${defaultTools.length} tools.`,
   ].join(", ");
 };
 
@@ -747,6 +776,7 @@ export const buildBase = (
     readonly deviceAccess?: boolean;
     /** false: the thread has no agent browser access, so T3's text leaves the browser out. */
     readonly browserAccess?: boolean;
+    readonly stagehandBrowser?: boolean;
     /** The Agent feedback mode: on, T3 lists its tools and its text includes the mode's line. */
     readonly agentFeedback?: Contracts.AgentFeedbackMode;
     readonly arm?: Arm;
@@ -776,7 +806,13 @@ export const buildBase = (
   const append = options.nativeSubagent
     ? ""
     : forArm(
-        t3SystemAppend(model, options.deviceAccess, options.browserAccess, options.agentFeedback),
+        t3SystemAppend(
+          model,
+          options.deviceAccess,
+          options.browserAccess,
+          options.agentFeedback,
+          options.stagehandBrowser,
+        ),
         options.arm,
       );
   const modelLine = `You are powered by the model named ${MODELS[model]}. The exact model ID is ${model}.`;
@@ -847,12 +883,15 @@ const buildCodexBase = (
     readonly deviceAccess?: boolean;
     /** false: the thread has no agent browser access, so T3's text leaves the browser out. */
     readonly browserAccess?: boolean;
+    readonly stagehandBrowser?: boolean;
     /** The Agent feedback mode: on, T3 lists its tools and its text includes the mode's line. */
     readonly agentFeedback?: Contracts.AgentFeedbackMode;
     readonly arm?: Arm;
   },
 ): Base => {
-  const t3 = visibleT3Tools(options);
+  const visible = visibleT3Tools(options);
+  const direct = visible.filter((tool) => STAGEHAND_TOOLS.has(normalizeToolName(tool.name)));
+  const t3 = visible.filter((tool) => !direct.includes(tool));
   const contentText = (item: Block) =>
     Array.isArray(item.content)
       ? item.content.map((block: Block) => valueText(block.text)).join("\n")
@@ -883,13 +922,36 @@ const buildCodexBase = (
     if (item.role === "assistant") return [];
     return [JSON.parse(clean(JSON.stringify(item))) as Block];
   });
+  // Codex receives Stagehand tools directly, so their schemas are visible before the first call.
+  if (direct.length) {
+    input.push({
+      type: "additional_tools",
+      tools: [
+        {
+          type: "namespace",
+          name: "mcp__t3_code_direct",
+          tools: direct.map((tool) => ({
+            type: "function",
+            name: normalizeToolName(tool.name),
+            description: tool.description,
+            parameters: tool.input_schema,
+            strict: false,
+          })),
+        },
+      ],
+    });
+  }
   const context = buildCodexAdditionalContext(
     {
       model: options.model,
       reasoningEffort: effort,
       agentFeedback: options.agentFeedback ?? "off",
     },
-    { browser: options.browserAccess ?? true, device: options.deviceAccess ?? true },
+    {
+      browser: options.browserAccess ?? true,
+      stagehandBrowser: options.stagehandBrowser ?? false,
+      device: options.deviceAccess ?? true,
+    },
   );
   input.push(
     ...Object.entries(context).map(([key, entry]) =>
@@ -2507,7 +2569,7 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
     return failed("Give `themeId`, `appearance`, or both. `theme` needs a `themeId`.");
   }
   const mock = nextMock(sample, name, testCase.setup.mocks?.[name], input);
-  if (isT3Name(call.name) && PREVIEW_TOOLS.has(name)) {
+  if (isT3Name(call.name) && (PREVIEW_TOOLS.has(name) || STAGEHAND_TOOLS.has(name))) {
     if (testCase.setup.world?.browserAgentAccess === false)
       return failed(
         new PreviewAutomationUnavailableError({
@@ -3014,7 +3076,10 @@ const callCodex = Effect.fn("evaluateMcpToolUse.callCodex")(function* (
           {
             type: "tool_use",
             id: item.call_id,
-            name: item.name,
+            name:
+              item.namespace === "mcp__t3_code_direct"
+                ? T3_PREFIX + valueText(item.name)
+                : item.name,
             input:
               item.type === "custom_tool_call" ? item.input : JSON.parse(valueText(item.arguments)),
           },
@@ -3526,77 +3591,53 @@ const main = Effect.gen(function* () {
     templatePath.endsWith(".gz") ? NodeZlib.gunzipSync(templateBytes) : templateBytes,
   );
   const keepUserInstructions = flags["user-instructions"] === "keep";
+  const optionsFor = (setup?: McpToolUseCase["setup"]) => ({
+    model: flags.model,
+    keepUserInstructions,
+    subagent: setup?.role === "delegated-child",
+    nativeSubagent: !codex && setup?.role === "native-subagent",
+    forge: setup?.forge !== false,
+    deviceAccess: setup?.world?.deviceAgentAccess !== false,
+    browserAccess: setup?.world?.browserAgentAccess !== false,
+    stagehandBrowser: setup?.world?.stagehandBrowser === true,
+    agentFeedback: setup?.world?.agentFeedback ?? ("off" as const),
+    arm: flags.arm,
+  });
   const buildFor = (
-    role: McpToolUseCase["setup"]["role"],
-    deviceAccess: boolean,
-    browserAccess: boolean,
-    forge: boolean,
-    agentFeedback: Contracts.AgentFeedbackMode = "off",
+    options: ReturnType<typeof optionsFor>,
   ): Effect.Effect<Base, Schema.SchemaError> =>
     codex
       ? decodeCodexCapture(template).pipe(
           Effect.map((capture) =>
-            buildCodexBase(capture.request.provider_native, {
-              model: flags.model,
-              keepUserInstructions,
-              effort: flags.effort,
-              subagent: role === "delegated-child",
-              forge,
-              deviceAccess,
-              browserAccess,
-              agentFeedback,
-              arm: flags.arm,
-            }),
+            buildCodexBase(capture.request.provider_native, { ...options, effort: flags.effort }),
           ),
         )
       : decodeCapture(template).pipe(
           Effect.flatMap((capture) => {
-            const built = buildBase(capture.request.provider_native, {
-              model: flags.model,
-              keepUserInstructions,
-              subagent: role === "delegated-child",
-              nativeSubagent: role === "native-subagent",
-              forge,
-              deviceAccess,
-              browserAccess,
-              agentFeedback,
-              arm: flags.arm,
-            });
-            return role === "native-subagent"
+            const built = buildBase(capture.request.provider_native, options);
+            return options.nativeSubagent
               ? Effect.promise(() =>
-                  t3SubagentContext(flags.model, deviceAccess, browserAccess),
+                  t3SubagentContext(
+                    flags.model,
+                    options.deviceAccess,
+                    options.browserAccess,
+                    options.stagehandBrowser,
+                  ),
                 ).pipe(Effect.map((subagentContext): Base => ({ ...built, subagentContext })))
               : Effect.succeed(built);
           }),
         );
-  // Codex has no native subagents; its cases with that role run as top-level threads.
-  const baseKey = ({ setup }: McpToolUseCase) =>
-    `${codex && setup.role === "native-subagent" ? "top" : setup.role}:${setup.world?.deviceAgentAccess !== false}:${setup.world?.browserAgentAccess !== false}:${setup.forge !== false}:${setup.world?.agentFeedback ?? "off"}`;
-  const base = yield* buildFor("top", true, true, true);
-  const bases = new Map<string, Base>([["top:true:true:true:off", base]]);
-  for (const testCase of selected) {
-    const key = baseKey(testCase);
-    if (bases.has(key)) continue;
-    const [role, device, browser, forge, feedback] = key.split(":") as [
-      McpToolUseCase["setup"]["role"],
-      string,
-      string,
-      string,
-      string,
-    ];
-    bases.set(
-      key,
-      yield* buildFor(
-        role,
-        device === "true",
-        browser === "true",
-        forge === "true",
-        feedback as Contracts.AgentFeedbackMode,
-      ),
-    );
+  const baseKey = (options: ReturnType<typeof optionsFor>) => Object.values(options).join(":");
+  const defaults = optionsFor();
+  const base = yield* buildFor(defaults);
+  const bases = new Map<string, Base>([[baseKey(defaults), base]]);
+  for (const { setup } of selected) {
+    const options = optionsFor(setup);
+    const key = baseKey(options);
+    if (!bases.has(key)) bases.set(key, yield* buildFor(options));
   }
-  const baseFor = (testCase: McpToolUseCase) =>
-    inWorldCwd(bases.get(baseKey(testCase)) ?? base, testCase.setup.world?.cwd);
+  const baseFor = ({ setup }: McpToolUseCase) =>
+    inWorldCwd(bases.get(baseKey(optionsFor(setup))) ?? base, setup.world?.cwd);
   const effort = flags.effort ?? base.codex?.reasoning.effort ?? "high";
   if (flags["dry-run"]) {
     // One JSON line per case. Without --case this also checks that every case builds.
