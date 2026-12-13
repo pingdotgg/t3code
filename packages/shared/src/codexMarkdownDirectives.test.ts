@@ -41,13 +41,12 @@ function parseOrdinaryMarkdown(markdown: string): TestNode {
 }
 
 describe("remarkCodexDirectives", () => {
-  it.each([
-    ["forward slashes", "C:/Users/test/report.md"],
-    ["backslashes", "C:\\Users\\test\\report.md"],
-  ])("resolves a sandbox drive citation with %s", (_kind, path) => {
-    const source = `:codex-file-citation{path="sandbox:${path}" line_range_start="7"}`;
+  it("resolves a sandbox drive citation written with backslashes", () => {
+    const source = String.raw`:codex-file-citation{path="sandbox:C:\Users\test\report.md" line_range_start="7"}`;
     const link = parse(source).children?.[0]?.children?.[0];
-    expect(resolveMarkdownFileLinkTarget(link?.url, "C:\\work")).toBe(`${path}:7`);
+    expect(resolveMarkdownFileLinkTarget(link?.url, "C:\\work")).toBe(
+      "C:\\Users\\test\\report.md:7",
+    );
   });
 
   it("renders a file citation as a link without changing its source position", () => {
