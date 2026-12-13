@@ -23281,5 +23281,10 @@
   "f706aecb14cff5d5": ["Indata: ", ["tokens"], ", ", ["cached"], " cachade"],
   "4dfea773d58f15a8": ["Indata: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Utdata: ", ["tokens"]],
-  "eaf3beb8101eccd9": "Inget valt"
+  "eaf3beb8101eccd9": "Inget valt",
+  "025dcc42eb22e58a": "Öppna trådar vid ditt senaste meddelande",
+  "3b2d9ef9d4799c03": "Öppna trådar",
+  "a4b4399b75cd2179": "Visar ditt senaste meddelande överst med svaret under, i stället för att hoppa till slutet.",
+  "1b8cfc667adcf52e": "Återställ öppna trådar vid ditt senaste meddelande",
+  "e49e4b1059a2797c": "rulla position ankare hoppa botten slut senaste meddelande svar början läsa"
 }

@@ -17,6 +17,7 @@ import {
   ScheduledTaskId,
   ThreadId,
   type OrchestrationV2Subagent,
+  DEFAULT_CLIENT_SETTINGS,
 } from "@t3tools/contracts";
 import { type LegendListRef } from "@legendapp/list/react";
 import {
@@ -272,6 +273,12 @@ async function click(element: HTMLElement) {
   await act(async () => element.click());
 }
 
+/** For tests of opening at the live end, which this setting replaces by default. */
+function openThreadsAtEnd(): Disposable {
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, openThreadsAtLastUserMessage: false });
+  return { [Symbol.dispose]: () => __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS) };
+}
+
 function setup({ scheduledTasks = [] as ReadonlyArray<{ id: string; title: string }> } = {}) {
   environmentQuery.error = "Pull request not found";
   environmentQuery.data = { tasks: scheduledTasks };
@@ -337,6 +344,7 @@ it("opens Edit on the first destination prompt and only offers a conversation re
 
 describe("MessagesTimeline work rows", () => {
   it("stays at the end when a shorter question reveals an unmeasured earlier reply", async () => {
+    using _settings = openThreadsAtEnd();
     setup();
     const props = baseProps();
     const runId = RunId.make("active");
@@ -453,6 +461,7 @@ describe("MessagesTimeline work rows", () => {
   );
 
   it("keeps following a streaming turn after a heading is expanded at the bottom", async () => {
+    using _settings = openThreadsAtEnd();
     const props = { ...baseProps(), isWorking: true };
     const runId = RunId.make("live-run");
     const container = document.createElement("div");
@@ -489,6 +498,7 @@ describe("MessagesTimeline work rows", () => {
   });
 
   it("pins the live end immediately when the timeline narrows or shrinks during a turn", async () => {
+    using _settings = openThreadsAtEnd();
     const props = { ...baseProps(), isWorking: true };
     const runId = RunId.make("live-run");
     const container = document.createElement("div");
@@ -1030,6 +1040,7 @@ describe("MessagesTimeline messages", () => {
   });
 
   it("opens a working parent thread at its end without landing short", async () => {
+    using _settings = openThreadsAtEnd();
     setup();
     const props = baseProps();
     const parent = Array.from({ length: 30 }, (_, index) =>
@@ -1074,6 +1085,33 @@ describe("MessagesTimeline messages", () => {
     expect(shortfalls).toEqual(shortfalls.map(() => 0));
   });
 
+  it("opens at the last user message and lets go of the end when the reply overflows", async () => {
+    const props = baseProps();
+    const onIsAtEndChange = vi.fn();
+    await using screen = await renderElement(
+      <MessagesTimeline
+        {...props}
+        onIsAtEndChange={onIsAtEndChange}
+        timelineEntries={[
+          message("Earlier question.", {}, "question-0"),
+          message("Earlier answer.\n\n".repeat(40), { role: "assistant" }, "answer-0"),
+          message("Latest question.", {}, "question-1"),
+          message("Latest answer.\n\n".repeat(80), { role: "assistant" }, "answer-1"),
+        ]}
+      />,
+    );
+    const viewport = props.listRef.current!.getScrollableNode()!;
+    await vi.waitFor(() => {
+      const question = page.getByText("Latest question.").element();
+      const offset = question.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
+      expect(offset).toBeGreaterThanOrEqual(0);
+      expect(offset).toBeLessThan(80);
+      expect(viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop).toBeGreaterThan(1);
+      expect(onIsAtEndChange).toHaveBeenLastCalledWith(false);
+    });
+    expect(screen.text()).toContain("Latest answer.");
+  });
+
   it("renders unsafe user HTML as inert source text", async () => {
     const source =
       '<script>globalThis.__t3Xss = 1</script><img src="x" onerror="globalThis.__t3Xss = 2">';
@@ -1109,6 +1147,7 @@ describe("MessagesTimeline messages", () => {
 
   const disclosureModes = ["inline", "delayed"];
   it.each(disclosureModes)("keeps the scroll position when toggling %s output", async (mode) => {
+    using _settings = openThreadsAtEnd();
     const inline = mode === "inline" || mode === "at-end";
     setup();
     environmentQuery.data =

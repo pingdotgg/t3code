@@ -183,6 +183,8 @@ export interface Preferences {
   readonly projectGroupingEnabled?: boolean;
   readonly projectGroupingMode?: SidebarProjectGroupingMode;
   readonly toolCallVisibility?: ToolCallVisibility;
+  /** Unset means on: a thread opens at its last user message instead of its end. */
+  readonly openThreadsAtLastUserMessage?: boolean;
   /** Thread list card layout, stored like the web client's `sidebarRowLayout`. */
   readonly threadRowLayout?: Readonly<Record<string, ReadonlyArray<string>>>;
   readonly workingShelfEnabled?: boolean;
@@ -296,6 +298,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     projectGroupingEnabled?: boolean;
     projectGroupingMode?: SidebarProjectGroupingMode;
     toolCallVisibility?: ToolCallVisibility;
+    openThreadsAtLastUserMessage?: boolean;
     threadRowLayout?: Readonly<Record<string, ReadonlyArray<string>>>;
     workingShelfEnabled?: boolean;
     boringSidebarEnabled?: boolean;
@@ -482,6 +485,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (isToolCallVisibility(parsed.toolCallVisibility)) {
     preferences.toolCallVisibility = parsed.toolCallVisibility;
+  }
+  if (typeof parsed.openThreadsAtLastUserMessage === "boolean") {
+    preferences.openThreadsAtLastUserMessage = parsed.openThreadsAtLastUserMessage;
   }
   if (typeof parsed.threadRowLayout === "object" && parsed.threadRowLayout !== null) {
     preferences.threadRowLayout = Object.fromEntries(
