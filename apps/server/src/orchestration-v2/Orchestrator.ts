@@ -19761,7 +19761,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
       },
     ),
-    getPullRequestSnapshot: Effect.fn("OrchestratorV2.getPullRequestSnapshot")(function (options) {
+    getPullRequestSnapshot: Effect.fn("OrchestratorV2.getPullRequestSnapshot", {
+      attributes: routineSpan,
+    })(function (options) {
       return projectionStore
         .getPullRequestSnapshot(options)
         .pipe(Effect.mapError(shellProjectionError));

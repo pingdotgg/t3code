@@ -441,7 +441,9 @@ const make = Effect.gen(function* () {
         let current = yield* store.connection;
         if (!current?.enabled || current.generation !== connection.generation) return;
         if (current.enabledAt !== connection.enabledAt) {
-          yield* store.receive(current.generation, [], result.cursor);
+          if (result.cursor !== current.cursor) {
+            yield* store.receive(current.generation, [], result.cursor);
+          }
           return;
         }
         const enabledAt = current.enabledAt;
@@ -475,22 +477,22 @@ const make = Effect.gen(function* () {
 
         const contextToken = allowed.findLast((message) => message.context_token)?.context_token;
         if (contextToken) yield* saveCredential(current.generation, { ...auth, contextToken });
-        yield* store.receive(
-          current.generation,
-          allowed
-            .map((message) => ({
-              id: String(message.message_id),
-              text: message.item_list
-                .flatMap((item) => (item.type === 1 && item.text_item ? [item.text_item.text] : []))
-                .join("\n")
-                .trim(),
-            }))
-            .filter((message) => message.text.length > 0 && message.text.length <= 32000),
-          result.cursor,
-        );
+        const incoming = allowed
+          .map((message) => ({
+            id: String(message.message_id),
+            text: message.item_list
+              .flatMap((item) => (item.type === 1 && item.text_item ? [item.text_item.text] : []))
+              .join("\n")
+              .trim(),
+          }))
+          .filter((message) => message.text.length > 0 && message.text.length <= 32000);
+        const persist = incoming.length > 0 || result.cursor !== current.cursor;
+        if (persist) {
+          yield* store.receive(current.generation, incoming, result.cursor);
+        }
         error = null;
         runtimeStatus = "connected";
-        const processed = yield* processInbox((yield* store.connection)!);
+        const processed = yield* processInbox(persist ? (yield* store.connection)! : current);
         yield* publish();
         if (allowed.length > 0 || processed) yield* wakeUp;
       }),

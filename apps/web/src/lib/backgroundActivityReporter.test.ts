@@ -4,6 +4,7 @@ import {
   type SupervisorConnectionState,
 } from "@t3tools/client-runtime/connection";
 import { type ClientActivityReportInput, EnvironmentId, WS_METHODS } from "@t3tools/contracts";
+import { ROUTINE_ATTRIBUTE } from "@t3tools/shared/routineSpan";
 import { afterEach, beforeEach, describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -15,6 +16,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
+import * as Tracer from "effect/Tracer";
 import { vi } from "vite-plus/test";
 
 const reports = vi.hoisted((): Array<ClientActivityReportInput> => []);
@@ -180,8 +182,16 @@ describe("layer", () => {
 
   it.effect(
     "stays within the 120s server lease TTL while cutting 5-minute steady-state TX by >=60%",
-    () =>
-      Effect.gen(function* () {
+    () => {
+      const spans: Array<Tracer.NativeSpan> = [];
+      const tracer = Tracer.make({
+        span: (options) => {
+          const span = new Tracer.NativeSpan(options);
+          spans.push(span);
+          return span;
+        },
+      });
+      return Effect.gen(function* () {
         const entries = yield* SubscriptionRef.make(
           new Map([[EnvironmentId.make("environment-steady-test"), { enabled: true }]]),
         );
@@ -198,6 +208,16 @@ describe("layer", () => {
         yield* TestClock.adjust("1 second");
         expect(reports).toHaveLength(1);
         expect(reports[0]?.ttlMs).toBe(120_000);
+        expect(
+          spans
+            .find((span) => span.name === "web.backgroundActivity.report")
+            ?.attributes.get(ROUTINE_ATTRIBUTE),
+        ).toBe(true);
+        expect(
+          spans
+            .find((span) => span.name === "BackgroundActivityReporter.forkEnvironmentReport")
+            ?.attributes.get(ROUTINE_ATTRIBUTE),
+        ).toBe(true);
 
         // 5 minutes total: 5 reports at 75s intervals vs 13 previously at 25s intervals (61.5% fewer).
         yield* TestClock.adjust("300 seconds");
@@ -207,7 +227,8 @@ describe("layer", () => {
           const currentAt = DateTime.toEpochMillis(reports[index]!.observedAt);
           expect(currentAt - previousAt).toBeLessThan(reports[index - 1]!.ttlMs!);
         }
-      }),
+      }).pipe(Effect.withTracer(tracer));
+    },
   );
 
   it.effect(

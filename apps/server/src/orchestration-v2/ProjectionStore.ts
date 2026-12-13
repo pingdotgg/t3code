@@ -11349,7 +11349,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       includeArchived: new Set<string>(),
     };
     const getThreadsWithPullRequests: ProjectionStoreV2Shape["getThreadsWithPullRequests"] =
-      Effect.fn("ProjectionStore.getThreadsWithPullRequests")(
+      Effect.fn("ProjectionStore.getThreadsWithPullRequests", { attributes: routineSpan })(
         function* (threadId, options) {
           // Keep the pull request filter identical to migration 123's WHERE so sweeps walk that index.
           const rows = yield* sql<PayloadRow & { readonly thread_id: string }>`
@@ -11773,6 +11773,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
     const getPullRequestSnapshot: ProjectionStoreV2Shape["getPullRequestSnapshot"] = Effect.fn(
       "ProjectionStore.getPullRequestSnapshot",
+      { attributes: routineSpan },
     )(function* ({ threadId, unsettledOnly = false }) {
       const { rows, sequenceRows } = yield* sql.withTransaction(
         Effect.gen(function* () {

@@ -5,12 +5,14 @@ import {
   type HostPowerSnapshot,
   type ClientActivityReportInput,
 } from "@t3tools/contracts";
+import { ROUTINE_ATTRIBUTE } from "@t3tools/shared/routineSpan";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import * as Tracer from "effect/Tracer";
 
 import * as EventLoopMonitor from "../observability/EventLoopMonitor.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -73,11 +75,23 @@ function layerFor(
 describe("BackgroundPolicy", () => {
   it.effect("removes all leases for a disconnected websocket connection", () =>
     Effect.gen(function* () {
+      const spans: Array<Tracer.NativeSpan> = [];
+      const tracer = Tracer.make({
+        span: (options) => {
+          const span = new Tracer.NativeSpan(options);
+          spans.push(span);
+          return span;
+        },
+      });
       const policy = yield* BackgroundPolicy.BackgroundPolicy;
-      yield* policy.reportClientActivity(
-        AuthSessionId.make("session-1"),
-        RpcClientId.make(1),
-        makeReport(),
+      yield* policy
+        .reportClientActivity(AuthSessionId.make("session-1"), RpcClientId.make(1), makeReport())
+        .pipe(Effect.withTracer(tracer));
+      assert.equal(
+        spans
+          .find((span) => span.name === "BackgroundPolicy.reportClientActivity")
+          ?.attributes.get(ROUTINE_ATTRIBUTE),
+        true,
       );
       yield* policy.removeRpcClient(AuthSessionId.make("session-1"), RpcClientId.make(1));
 
