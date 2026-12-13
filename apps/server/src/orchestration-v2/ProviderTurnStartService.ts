@@ -309,6 +309,11 @@ const refusedBeforePrompt = (error: unknown): boolean =>
     error.detail === CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL) ||
   (Predicate.hasProperty(error, "cause") && refusedBeforePrompt(error.cause));
 
+// An agent that let its startup handshake time out is stuck; another attempt waits out the same timeout.
+const startupUnanswered = (error: unknown): boolean =>
+  Predicate.isTagged(error, "AcpRequestTimeoutError") ||
+  (Predicate.hasProperty(error, "cause") && startupUnanswered(error.cause));
+
 // The provider may have acted on a request it never answered, so a retry could duplicate it.
 const OUTCOME_UNKNOWN_TAGS = ["CodexAppServerUnresponsiveError"] as const;
 
@@ -328,6 +333,7 @@ const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
 // A lost connection names no method; startTurn fails before the prompt, so the reload never finished.
 const ACP_CONNECTION_LOST_TAGS = [
   "AcpTransportError",
+  "AcpRequestTimeoutError",
   "AcpProcessExitedError",
   "AcpInputStreamEndedError",
 ] as const;
@@ -1530,7 +1536,14 @@ export const layer: Layer.Layer<
           isProviderAdapterOpenSessionError(failure.cause) &&
           failure.cause.requiresSignIn === true;
         const workspaceMissing = failure._tag === "ProviderWorkspaceMissingError";
-        if (input.willRetry === true && !requiresSignIn && !workspaceMissing) return yield* failure;
+        if (
+          input.willRetry === true &&
+          !requiresSignIn &&
+          !workspaceMissing &&
+          !startupUnanswered(failure)
+        ) {
+          return yield* failure;
+        }
         yield* settleStartFailure({
           signal: "provider-session-open-failure",
           title: "Provider session failed to open",

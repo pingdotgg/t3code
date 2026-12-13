@@ -1436,11 +1436,9 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         duration: startupRequestTimeout,
         orElse: () =>
           Effect.fail(
-            new EffectAcpErrors.AcpTransportError({
-              operation: "call-rpc",
+            new EffectAcpErrors.AcpRequestTimeoutError({
               method,
-              detail: `${method} timed out waiting for RPC response`,
-              cause: undefined,
+              timeoutSeconds: Duration.toSeconds(startupRequestTimeout),
             }),
           ),
       }),

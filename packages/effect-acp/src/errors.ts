@@ -252,6 +252,18 @@ export class AcpTransportError extends Schema.TaggedError<AcpTransportError>()(
   }
 }
 
+export class AcpRequestTimeoutError extends Schema.TaggedError<AcpRequestTimeoutError>()(
+  "AcpRequestTimeoutError",
+  {
+    method: Schema.String,
+    timeoutSeconds: Schema.Int,
+  },
+) {
+  override get message() {
+    return `ACP agent did not answer ${this.method} within ${this.timeoutSeconds} seconds.`;
+  }
+}
+
 export class AcpInputStreamEndedError extends Schema.TaggedError<AcpInputStreamEndedError>()(
   "AcpInputStreamEndedError",
   {},
@@ -448,6 +460,7 @@ export const AcpError = Schema.Union([
   AcpProcessExitedError,
   AcpProtocolParseError,
   AcpTransportError,
+  AcpRequestTimeoutError,
   AcpInputStreamEndedError,
 ]);
 

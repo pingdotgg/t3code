@@ -212,6 +212,13 @@ function curatedCauseMessages(cause: unknown): {
             category: categoryMessage(),
           };
         }
+        case "AcpRequestTimeoutError": {
+          const stage = category === undefined ? "" : `${category.summary}. `;
+          return {
+            known: `${stage}${stringField(cause, "message") ?? ""} It may be stuck or slowed down, for example by low memory. Retry the turn; if it keeps failing, check the provider and server logs.`,
+            category: categoryMessage(),
+          };
+        }
         // ACP reserves -32000 for auth_required; the agent's own text is not shown.
         case "AcpRequestError":
           if ((cause as Record<string, unknown>).code !== -32000) break;
