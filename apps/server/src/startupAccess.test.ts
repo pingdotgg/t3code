@@ -316,6 +316,17 @@ describe("headlessServeOutput", () => {
     }),
   );
 
+  it.effect(
+    "says the bound address only pairs this machine when Tailscale Serve did not publish",
+    () =>
+      Effect.gen(function* () {
+        const { fiber } = yield* serveOutput(Effect.succeed(false));
+        const text = yield* Fiber.join(fiber);
+        expect(text).toContain("Pairing URL: http://127.0.0.1:3773/pair#token=FIXTURECODE1");
+        expect(text).toContain("t3 pair --tailscale");
+      }),
+  );
+
   it.effect("prints the address and the pair command for the background service", () =>
     Effect.gen(function* () {
       const { text, issued } = yield* output(true);
