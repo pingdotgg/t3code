@@ -9,6 +9,11 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 
 import { pullRequestDetailToVcsStatus } from "@t3tools/client-runtime/state/pull-requests";
 import {
+  findNamedThreadPullRequest,
+  foldSearchQuery,
+  referencesNameLink,
+} from "@t3tools/shared/paletteSearch";
+import {
   threadSearchPullRequests,
   visibleThreadPullRequests,
 } from "@t3tools/shared/threadPullRequests";
@@ -1436,7 +1441,11 @@ export function ThreadSearchPullRequestNumber({
   enabled?: boolean;
   settled?: boolean;
 }) {
-  const matched = pullRequestMatchesSearchQuery(thread, query);
+  const match = findNamedThreadPullRequest(
+    foldSearchQuery(query),
+    threadSearchPullRequests(thread),
+  );
+  const matched = match !== undefined || pullRequestMatchesSearchQuery(thread, query);
   const supportsMultiplePullRequests = useSupportsMultiplePullRequests(thread.environmentId);
   const linked = useLinkedThreadPullRequest(
     thread.environmentId,
@@ -1462,37 +1471,43 @@ export function ThreadSearchPullRequestNumber({
     current ??
     [thread.linkedPullRequest, thread.branchPullRequest].find(
       (reference) =>
-        reference != null && pullRequestMatchesSearchQuery({ linkedPullRequest: reference }, query),
+        reference != null &&
+        (match
+          ? referencesNameLink(match.references, reference.url)
+          : pullRequestMatchesSearchQuery({ linkedPullRequest: reference }, query)),
     );
   const currentNumber = pr?.number ?? stored?.number;
-  const digits = /^#?(\d+)$/.exec(query.trim())?.[1];
-  const match = digits
-    ? threadSearchPullRequests(thread).find((link) => String(link.number) === digits)
-    : undefined;
   const number = match?.number ?? currentNumber;
-  // A branch PR can match search without belonging to the linked group.
+  const url = pr?.url ?? stored?.url;
+  const matchesCurrent =
+    match === undefined || (url !== undefined && referencesNameLink(match.references, url));
+  // A branch PR can match search without belonging to the linked group, even at the same number.
   const inGroup =
-    number === currentNumber ||
-    visibleThreadPullRequests(thread.pullRequests ?? []).some((link) => link.number === number);
+    matchesCurrent ||
+    visibleThreadPullRequests(thread.pullRequests ?? []).some(
+      (link) => match !== undefined && referencesNameLink(match.references, link.url),
+    );
   const presentation = resolveThreadPullRequestBadgePresentation(
     {
       badge: inGroup ? badge : null,
-      number: currentNumber,
-      url: pr?.url ?? stored?.url,
-      status: prStatusIndicator(pr, linked?.sourceControlProvider, m),
+      number,
+      url: matchesCurrent
+        ? url
+        : match?.references.find((reference) => /^https?:\/\//.test(reference)),
+      status: matchesCurrent ? prStatusIndicator(pr, linked?.sourceControlProvider, m) : null,
     },
     m,
   );
   if (presentation === null) return null;
-  // Only stacks omit the current number. A branch match can differ even with one linked PR.
-  let label = presentation.label;
-  if (number !== undefined && (badge?.kind === "stack" || number !== currentNumber)) {
-    label = presentation.more > 0 ? `#${number}, ${presentation.label}` : `#${number}`;
-  }
+  // Only stacks omit the number in their accessible label.
+  const label =
+    number !== undefined && inGroup && badge?.kind === "stack"
+      ? `#${number}, ${presentation.label}`
+      : presentation.label;
   const state =
     badge && presentation.more > 0
       ? badge.state
-      : pr === null || number !== pr.number
+      : pr === null || !matchesCurrent
         ? null
         : pr.state === "open" && pr.isDraft
           ? "draft"
