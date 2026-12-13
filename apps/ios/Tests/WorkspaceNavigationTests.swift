@@ -207,7 +207,7 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
             await layout(root)
             XCTAssertTrue(root.visibleWorkspace === root)
             XCTAssertTrue(root.chat === draft)
-            XCTAssertEqual(ComposerDrafts.read(first.id + "/new/project").text, "Keep my draft")
+            XCTAssertEqual(try ComposerDrafts.read(first.id + "/new/project").text, "Keep my draft")
         }
     }
 
@@ -336,7 +336,7 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
             XCTAssertNotNil(chat.viewIfLoaded?.window)
             XCTAssertTrue(workspace.viewController(for: .secondary) === nav)
             XCTAssertTrue(nav.topViewController === chat)
-            XCTAssertEqual(ComposerDrafts.read(workspace.environment.id + "/new/project").text, "Keep this draft")
+            XCTAssertEqual(try ComposerDrafts.read(workspace.environment.id + "/new/project").text, "Keep this draft")
 
             await resize(workspace, .compact)
             workspace.show(.primary)
@@ -369,7 +369,7 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
             XCTAssertTrue(workspace.chat === chat)
             XCTAssertNotNil(editor.viewIfLoaded?.window)
             XCTAssertTrue(nav.topViewController === editor)
-            XCTAssertEqual(ComposerDrafts.read(chat.draftID).text, "Keep this draft!")
+            XCTAssertEqual(try ComposerDrafts.read(chat.draftID).text, "Keep this draft!")
         }
     }
 
@@ -448,8 +448,8 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
             XCTAssertNotNil(child.viewIfLoaded?.window)
             child.insert("Child text")
             let prefix = workspace.environment.id + "/thread/"
-            XCTAssertEqual(ComposerDrafts.read(prefix + "parent").text, "Parent text")
-            XCTAssertEqual(ComposerDrafts.read(prefix + "child").text, "Child text")
+            XCTAssertEqual(try ComposerDrafts.read(prefix + "parent").text, "Parent text")
+            XCTAssertEqual(try ComposerDrafts.read(prefix + "child").text, "Child text")
             XCTAssertEqual(UserDefaults.standard.string(forKey: "openThread/" + workspace.environment.id), "child")
             workspace.showChat(nested, linked: true)
             await layout(workspace)
@@ -608,7 +608,7 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
             XCTAssertTrue(workspace.chat === chat)
             XCTAssertNotNil(chat.viewIfLoaded?.window)
             XCTAssertNil(UserDefaults.standard.string(forKey: "openThread/" + id))
-            XCTAssertEqual(ComposerDrafts.read(id + "/new/project").text, "Keep this draft")
+            XCTAssertEqual(try ComposerDrafts.read(id + "/new/project").text, "Keep this draft")
         }
     }
 }

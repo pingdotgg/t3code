@@ -61,7 +61,7 @@ final class ComposerTests: XCTestCase {
         update(reopened, settled, mode: "approval-required")
         XCTAssertThrowsError(try reopened.validateLaunch(submitted))
         XCTAssertEqual(reopened.selection?.runtimeMode, "approval-required")
-        XCTAssertEqual(ComposerDrafts.read(key).text, "Check the changes again")
+        XCTAssertEqual(try ComposerDrafts.read(key).text, "Check the changes again")
         await rpc.close()
     }
 
@@ -83,13 +83,13 @@ final class ComposerTests: XCTestCase {
         composer.configure(draftID: key, rpc: rpc)
         // The saved preview has no model. Only the project catalog has arrived.
         composer.update(catalog: catalog, selection: nil, isRunning: false, canSend: false)
-        XCTAssertEqual(ComposerDrafts.read(key).choice, picked)
+        XCTAssertEqual(try ComposerDrafts.read(key).choice, picked)
         composer.update(catalog: catalog, selection: picked, isRunning: false, canSend: true)
         composer.insert("Review the change")
         composer.update(catalog: catalog, selection: other, isRunning: false, canSend: true)
         XCTAssertEqual(composer.selection, picked)
 
-        let message = ComposerDrafts.read(key).message
+        let message = try ComposerDrafts.read(key).message
         _ = try composer.beginSend(message, threadID: "t", workspace: nil, selection: picked)
         composer.update(catalog: catalog, selection: picked, isRunning: false, canSend: true)
         try composer.acknowledge(message)
@@ -250,17 +250,17 @@ final class ComposerTests: XCTestCase {
         let reopened = ComposerViewController()
         reopened.configure(draftID: environment + "/new", rpc: rpc)
         XCTAssertEqual(reopened.selectedWorkspace, worktree)
-        reopened.promoteDraft(to: environment + "/thread")
+        try reopened.acknowledge(ComposerDraft().message, movingTo: environment + "/thread")
         ComposerDrafts.persist()
         XCTAssertEqual(reopened.selection, draft.choice)
         XCTAssertNil(reopened.selectedWorkspace)
         var promoted = draft
         promoted.modelHint = DraftModel(instanceId: "devReplay", model: "multi-turn", name: "Multi-turn", providerName: "Replay")
-        XCTAssertEqual(ComposerDrafts.read(environment + "/thread"), promoted)
-        XCTAssertEqual(ComposerDrafts.read(environment + "/new"), ComposerDraft())
+        XCTAssertEqual(try ComposerDrafts.read(environment + "/thread"), promoted)
+        XCTAssertEqual(try ComposerDrafts.read(environment + "/new"), ComposerDraft())
         ComposerDrafts.remove(environmentID: environment)
-        XCTAssertEqual(ComposerDrafts.read(environment + "/thread"), ComposerDraft())
-        XCTAssertEqual(ComposerDrafts.read(other + "/new"), draft)
+        XCTAssertEqual(try ComposerDrafts.read(environment + "/thread"), ComposerDraft())
+        XCTAssertEqual(try ComposerDrafts.read(other + "/new"), draft)
         await rpc.close()
     }
 
@@ -418,12 +418,12 @@ final class ComposerTests: XCTestCase {
         composer.updateQueuedRuns([run], items: [item])
         composer.editQueued(run: run, item: item)
         composer.insert(" revised")
-        XCTAssertEqual(ComposerDrafts.read(key).text, "Unsent message")
+        XCTAssertEqual(try ComposerDrafts.read(key).text, "Unsent message")
         composer.updateQueuedRuns([], items: [])
-        let original = ComposerDrafts.read(key)
+        let original = try ComposerDrafts.read(key)
         XCTAssertEqual(original.message.text, "Unsent message")
         XCTAssertEqual(original.savedMessages?.first?.message.text, "Queued message revised")
-        XCTAssertNil(ComposerDrafts.read(key + "/edit").edit)
+        XCTAssertNil(try ComposerDrafts.read(key + "/edit").edit)
         await rpc.close()
     }
 
@@ -482,7 +482,7 @@ final class ComposerTests: XCTestCase {
         item["attachments"] = [["id": "remote", "name": "remote.txt"]]
         composer.updateQueuedRuns([run], items: [item])
         ComposerDrafts.persist()
-        var recovered = ComposerDrafts.read(key)
+        var recovered = try ComposerDrafts.read(key)
         XCTAssertNil(composer.editingQueuedRunID)
         let saved = try XCTUnwrap(recovered.savedMessages?.first)
         XCTAssertEqual(saved.message, localEdit.message)

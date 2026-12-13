@@ -82,7 +82,7 @@ extension ChatController {
             }
             items.insert(action, at: 0)
         }
-        if canCompose, let stop = composer.stopAction { items.insert(stop, at: 0) }
+        if canDirectTurn, let stop = composer.stopAction { items.insert(stop, at: 0) }
         if let scroll = timeline.readingAction { items.insert(scroll, at: 0) }
         let reading = workspace.menuActions([.find, .messages, .threadSettings], from: self)
         if !reading.isEmpty { items.append(UIMenu(options: .displayInline, children: reading)) }

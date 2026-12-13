@@ -659,6 +659,9 @@
 "Couldn’t discard this draft." = "Det gick inte att kasta utkastet.";
 "Couldn’t open No project on this machine." = "Det gick inte att öppna ”Inget projekt” på den här datorn.";
 "Couldn’t read linked thread" = "Det gick inte att läsa den länkade tråden";
+"Couldn’t load the draft." = "Det gick inte att läsa in utkastet.";
+"Couldn’t cancel. The message is still queued." = "Det gick inte att avbryta. Meddelandet står kvar i kön.";
+"Message sent. Couldn’t save the draft." = "Meddelandet har skickats. Det gick inte att spara utkastet.";
 "Couldn’t save" = "Kunde inte spara";
 "Couldn’t save file" = "Kunde inte spara filen";
 "Couldn’t save reaction" = "Kunde inte spara reaktionen";

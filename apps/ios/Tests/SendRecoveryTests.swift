@@ -2,6 +2,36 @@ import XCTest
 @testable import T3Code
 
 final class SendRecoveryTests: XCTestCase {
+    func testMigratedSendDoesNotReturnAfterMovingToItsThread() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let folder = FileManager.default.temporaryDirectory.appending(path: suite)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let file = folder.appending(path: "Drafts.sqlite")
+        let source = "mac/new/project"
+        let destination = "mac/thread/initial"
+        let preference = "composer.draft." + source
+        let send = PendingSend(threadID: "initial", workspace: ["type": "root"], message: ComposerDraft(text: "Run").message)
+        let pending = try JSONEncoder().encode(ComposerDraft(text: "Next", pendingSend: send))
+        let followUp = try JSONEncoder().encode(ComposerDraft(text: "Next"))
+        defaults.set(pending, forKey: preference)
+        do {
+            let store = try DraftStore(at: file, defaults: defaults)
+            XCTAssertEqual(try store.read(source), pending)
+            XCTAssertNil(defaults.data(forKey: preference))
+            try store.write([source: nil, destination: followUp])
+        }
+
+        // Preferences can still contain the old delivery ID after an interrupted migration.
+        defaults.set(pending, forKey: preference)
+        let reopened = try DraftStore(at: file, defaults: defaults)
+        XCTAssertNil(try reopened.read(source))
+        XCTAssertEqual(try reopened.read(destination), followUp)
+    }
+
     @MainActor
     func testReopeningKeepsLaunchIDsAndAcknowledgesOnlyTheOriginalDraft() async throws {
         let environment = UUID().uuidString
@@ -33,12 +63,11 @@ final class SendRecoveryTests: XCTestCase {
                              "messageId": .string(attempt.messageID)]]
         }
         XCTAssertTrue(accepted)
-        try reopened.acknowledge(pending.message)
         let destination = environment + "/thread/" + pending.threadID
         ComposerDrafts.save(ComposerDraft(text: "Already here"), for: destination)
-        reopened.promoteDraft(to: destination)
-        XCTAssertEqual(ComposerDrafts.read(destination), ComposerDraft(text: "Already here\n\nNext"))
-        XCTAssertEqual(ComposerDrafts.read(key), ComposerDraft())
+        try reopened.acknowledge(pending.message, movingTo: destination)
+        XCTAssertEqual(try ComposerDrafts.read(destination), ComposerDraft(text: "Already here\n\nNext"))
+        XCTAssertEqual(try ComposerDrafts.read(key), ComposerDraft())
         await rpc.close()
     }
 
@@ -57,7 +86,7 @@ final class SendRecoveryTests: XCTestCase {
         draft.outbox = reply
         ComposerDrafts.save(draft, for: reply.key)
         ComposerDrafts.persist()
-        XCTAssertEqual(ComposerDrafts.read(reply.key).text, "")
+        XCTAssertEqual(try ComposerDrafts.read(reply.key).text, "")
         XCTAssertTrue(ComposerViewController.transition(reply, to: .sending))
         XCTAssertFalse(ComposerViewController.transition(reply, to: .sending))
 
@@ -68,7 +97,7 @@ final class SendRecoveryTests: XCTestCase {
         XCTAssertThrowsError(try reopened.beginSend(draft.message, threadID: "t", workspace: nil))
         reopened.insert("Check again")
         XCTAssertTrue(ComposerViewController.transition(reply, to: .sent))
-        XCTAssertEqual(ComposerDrafts.read(reply.key).text, "Check again")
+        XCTAssertEqual(try ComposerDrafts.read(reply.key).text, "Check again")
         XCTAssertNil(reopened.pendingSend)
         await rpc.close()
     }
@@ -89,13 +118,13 @@ final class SendRecoveryTests: XCTestCase {
         XCTAssertTrue(ComposerViewController.transition(reply, to: .unconfirmed))
         XCTAssertTrue(ComposerViewController.transition(reply, to: .checking))
         XCTAssertTrue(ComposerViewController.transition(reply, to: .retry))
-        draft = ComposerDrafts.read(reply.key)
+        draft = try ComposerDrafts.read(reply.key)
         XCTAssertEqual(draft.queue.first?.attempt, attempt)
         draft.queue[0].paused = false
         ComposerDrafts.save(draft, for: reply.key)
         XCTAssertTrue(ComposerViewController.transition(reply, to: .sending))
         XCTAssertTrue(ComposerViewController.transition(reply, to: .rejected(.checkout)))
-        let saved = ComposerDrafts.read(reply.key)
+        let saved = try ComposerDrafts.read(reply.key)
         reply = try XCTUnwrap(saved.queue.first)
         XCTAssertTrue(reply.paused)
         XCTAssertEqual(reply.pauseReason, .checkout)
@@ -128,8 +157,8 @@ final class SendRecoveryTests: XCTestCase {
         let created = ThreadSummary(id: "t", projectId: "p", title: "Work", branch: "fix", worktreePath: "/new/tree")
         XCTAssertTrue(ComposerViewController.transition(entries[0], to: .sent, created: created))
         let target = environment + "/thread/t"
-        XCTAssertEqual(ComposerDrafts.read(key), ComposerDraft())
-        let restored = ComposerDrafts.read(target)
+        XCTAssertEqual(try ComposerDrafts.read(key), ComposerDraft())
+        let restored = try ComposerDrafts.read(target)
         XCTAssertEqual(restored.text, draft.text)
         XCTAssertEqual(restored.queue.map { $0.attempt.messageID }, entries.dropFirst().map { $0.attempt.messageID })
         XCTAssertEqual(restored.queue.first?.key, target)
@@ -138,11 +167,11 @@ final class SendRecoveryTests: XCTestCase {
         let next = try XCTUnwrap(restored.queue.first)
         XCTAssertTrue(ComposerViewController.transition(next, to: .sending))
         XCTAssertTrue(ComposerViewController.transition(next, to: .unconfirmed))
-        XCTAssertFalse(ComposerDrafts.read(target).waitingToSend)
+        XCTAssertFalse(try ComposerDrafts.read(target).waitingToSend)
         XCTAssertFalse(ComposerViewController.transition(next, to: .sending))
         XCTAssertTrue(ComposerViewController.transition(next, to: .checking))
         XCTAssertTrue(ComposerViewController.transition(next, to: .sent))
-        XCTAssertEqual(ComposerDrafts.read(target).queue.first?.attempt.message.text, "Last")
+        XCTAssertEqual(try ComposerDrafts.read(target).queue.first?.attempt.message.text, "Last")
         XCTAssertEqual(ComposerDrafts.unusedFiles([file]), [file])
     }
 
@@ -198,7 +227,7 @@ final class SendRecoveryTests: XCTestCase {
         let replacement = try reopened.beginSend(ComposerDrafts.read(key).message, threadID: "t", workspace: nil)
         XCTAssertNotEqual(replacement.messageID, original.messageID)
         XCTAssertThrowsError(try first.acknowledge(original.message))
-        XCTAssertEqual(ComposerDrafts.read(key).pendingSend, replacement)
+        XCTAssertEqual(try ComposerDrafts.read(key).pendingSend, replacement)
         await rpc.close()
     }
 

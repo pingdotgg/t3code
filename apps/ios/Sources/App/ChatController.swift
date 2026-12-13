@@ -66,7 +66,8 @@ final class ChatController: UIViewController {
     let composer: ComposerViewController
     let prompts = PromptBar()
     let agents = AgentBar()
-    var canCompose: Bool {
+    var canCompose: Bool { canDirectTurn && !composer.draftUnavailable }
+    var canDirectTurn: Bool {
         guard canWrite, thread?.isProviderAgent != true else { return false }
         let state = thread?.raw["handoff"]["state"].string
         return state != "departing" && state != "departed"
@@ -307,7 +308,14 @@ final class ChatController: UIViewController {
         view.addSubview(empty)
 
         banner.isHidden = true
-        banner.addAction(UIAction { [weak self] _ in self?.workspace?.retry() }, for: .touchUpInside)
+        banner.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            guard needsDraftRetry else { workspace?.retry(); return }
+            loadComposer()
+            if workspace?.sidebar.draftError != nil { workspace?.retry() }
+            updateBanner()
+            refreshComposer()
+        }, for: .touchUpInside)
         stopNotice.isHidden = true
         stopNotice.addAction(UIAction { [weak self] _ in
             guard let self, let workspace, let thread, let forceStop else { return }
@@ -378,13 +386,17 @@ final class ChatController: UIViewController {
             keyboardBottom, restingBottom, bottomClearance
         ])
         updateBarButtons()
-        composer.view.isHidden = !canCompose
-        composer.configure(draftID: draftID, rpc: rpc)
-        if threadID == nil { reviewOrigin = composer.reviewOrigin }
+        loadComposer()
         wireActions()
         workspace?.restoreReadingPosition(of: self)
         updateHeading()
         setConnectionMessage(workspace?.connectionMessage)
+    }
+
+    private func loadComposer() {
+        composer.configure(draftID: draftID, rpc: rpc)
+        composer.view.isHidden = !canCompose
+        if threadID == nil { reviewOrigin = composer.reviewOrigin }
     }
 
     override func viewWillLayoutSubviews() {
@@ -858,19 +870,21 @@ final class ChatController: UIViewController {
             } else { throw WorkspaceError.unavailable }
         }
         if workspace?.hasReplacement(for: self, sentTo: attempt.threadID) == true { return }
-        try composer.acknowledge(attempt.message)
         if let created {
             guard selectedWorkspace == attempt.workspace else {
                 throw ComposerProblem("The previous message was sent. Check the new workspace before sending again.")
             }
+            try composer.acknowledge(attempt.message, movingTo: environment.id + "/thread/" + created.id)
             adopt(created, attempt: attempt)
-        } else { timeline.followAfterSend() }
+        } else {
+            try composer.acknowledge(attempt.message)
+            timeline.followAfterSend()
+        }
     }
 
     func adopt(_ created: ThreadSummary, attempt: PendingSend) {
         let previousDraftID = draftID
         thread = created
-        composer.promoteDraft(to: draftID)
         linkReviewAfterSend(attempt.message.text)
         workspace?.selectCreated(created.id, replacing: previousDraftID, from: self)
         updateHeading()
@@ -1229,7 +1243,10 @@ final class ChatController: UIViewController {
             workspace?.shellReady == true && activeSubscription == nil
     }
 
+    private var needsDraftRetry: Bool { canDirectTurn && composer.draftUnavailable }
+
     private var bannerMessage: String? {
+        if needsDraftRetry { return String(localized: "Couldn’t load the draft.") }
         if let error = streamError ?? connectionMessage { return error }
         if syncingThread && !syncingOnOpen { return String(localized: "Syncing this chat…") }
         return showingCache ? String(localized: "Showing saved messages") : nil
@@ -1239,7 +1256,7 @@ final class ChatController: UIViewController {
         goal.update()
         updateBarButtons()
         var message = bannerMessage
-        if streamError == nil, workspace?.isReconnecting == true {
+        if !needsDraftRetry, streamError == nil, workspace?.isReconnecting == true {
             message = String(localized: "Reconnecting… Retry now")
         }
         guard (banner.isHidden ? nil : banner.configuration?.title) != message else { return }
@@ -1247,7 +1264,7 @@ final class ChatController: UIViewController {
         controls.includeVisibleRows()
         updateHeading()
         guard let message else { return }
-        let syncing = syncingThread
+        let syncing = !needsDraftRetry && syncingThread
         var config = UIButton.Configuration.plain()
         config.title = message
         config.image = UIImage(systemName: syncing ? "hourglass" : "arrow.clockwise")
@@ -1258,7 +1275,8 @@ final class ChatController: UIViewController {
         banner.menu = workspace?.recoveryRoutes.map { UIMenu(children: [$0]) }
         banner.isUserInteractionEnabled = !syncing
         banner.accessibilityTraits = syncing ? .staticText : .button
-        banner.accessibilityHint = syncing ? nil : String(localized: "Retry connection")
+        banner.accessibilityHint = needsDraftRetry ? String(localized: "Retry")
+            : syncing ? nil : String(localized: "Retry connection")
     }
 
     private var forceStop: ForceStop? {
@@ -1310,7 +1328,7 @@ final class ChatController: UIViewController {
         composer.threadID = threadID
         updateDirectory()
         composer.update(catalog: catalog, selection: choice, isRunning: thread?.isRunning == true,
-                        canSend: canCompose && canOperate && thread?.archivedAt == nil && workspace?.catalogReady == true,
+                        canSend: canDirectTurn && canOperate && thread?.archivedAt == nil && workspace?.catalogReady == true,
                         catalogReady: workspace?.catalogReady == true,
                         lockedProviderID: detail?.lockedProviderID,
                         supportsSteer: detail?.supportsSteer, redirectingApproval: prompts.redirectingApproval)
@@ -1319,7 +1337,7 @@ final class ChatController: UIViewController {
 
     func updateWorkspaceTitle() {
         fileRecovery.update()
-        let newDraft = thread == nil && canWrite
+        let newDraft = thread == nil && canCompose
         let missing = newDraft && workspace?.shellReady == true && workspace?.project(project.id)?.raw["archivedAt"] != .null
         start.isHidden = !newDraft || missing || project.isScratch(root: workspace?.catalog?.scratchWorkspaceRoot)
         copyProject.isHidden = !newDraft || workspace?.sidebar.canDraft != true || workspace?.requiresSignIn == true

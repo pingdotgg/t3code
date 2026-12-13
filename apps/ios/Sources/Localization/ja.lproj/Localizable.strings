@@ -659,6 +659,9 @@
 "Couldn’t discard this draft." = "この下書きを破棄できませんでした。";
 "Couldn’t open No project on this machine." = "このマシンで「プロジェクトなし」を開けませんでした。";
 "Couldn’t read linked thread" = "リンク先のスレッドを読み込めませんでした";
+"Couldn’t load the draft." = "下書きを読み込めませんでした。";
+"Couldn’t cancel. The message is still queued." = "キャンセルできませんでした。メッセージは送信待ちのままです。";
+"Message sent. Couldn’t save the draft." = "メッセージを送信しました。下書きを保存できませんでした。";
 "Couldn’t save" = "保存できませんでした";
 "Couldn’t save file" = "ファイルを保存できませんでした";
 "Couldn’t save reaction" = "リアクションを保存できませんでした";

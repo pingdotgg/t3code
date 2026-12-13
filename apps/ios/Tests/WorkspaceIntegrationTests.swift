@@ -252,7 +252,7 @@ final class WorkspaceIntegrationTests: XCTestCase {
         let imported = try await SharedItemsController.importEntry(entry, files: [], directory: directory) { opened }
         workspace.revealImport(imported)
         XCTAssertEqual(try inbox.ids(), [])
-        XCTAssertTrue(ComposerDrafts.read(chat.draftID).text.isEmpty)
+        XCTAssertTrue(try ComposerDrafts.read(chat.draftID).text.isEmpty)
         opened.view.endEditing(true)
         await resize(960, .regular)
         let image = UIGraphicsImageRenderer(bounds: workspace.view.bounds).image { _ in
@@ -280,6 +280,6 @@ final class WorkspaceIntegrationTests: XCTestCase {
         await resize(960, .regular)
         XCTAssertTrue(workspace.chat === chat)
         XCTAssertNotNil(chat.viewIfLoaded?.window)
-        XCTAssertEqual(ComposerDrafts.read(environment.id + "/thread/" + childID).text, "What would you change here?")
+        XCTAssertEqual(try ComposerDrafts.read(environment.id + "/thread/" + childID).text, "What would you change here?")
     }
 }

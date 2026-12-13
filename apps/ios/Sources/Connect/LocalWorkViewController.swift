@@ -48,7 +48,7 @@ final class LocalWorkViewController: SettingsList {
         let targets = try await machines()
         var groups: [Section] = []
         for target in targets {
-            var rows = messageRows(on: target)
+            var rows = try messageRows(on: target)
             for review in ReviewDrafts.saved(environmentID: target.id) {
                 let notes = review.comments.map { [$0.location, $0.code, $0.body].joined(separator: "\n") }
                 let text = ([review.summary] + notes).filter { !$0.isEmpty }.joined(separator: "\n\n")
@@ -74,11 +74,11 @@ final class LocalWorkViewController: SettingsList {
         sections = [Section(nil, [Row(hint)])] + groups
     }
 
-    private func messageRows(on target: SavedEnvironment) -> [Row] {
+    private func messageRows(on target: SavedEnvironment) throws -> [Row] {
         var rows: [Row] = []
         var seen = Set<UUID>()
-        let drafts = ComposerDrafts.keys(startingWith: target.id + "/").sorted().compactMap { key -> (String, ComposerDraft)? in
-            let draft = ComposerDrafts.read(key)
+        let drafts = try ComposerDrafts.keys(startingWith: target.id + "/").sorted().compactMap { key -> (String, ComposerDraft)? in
+            let draft = try ComposerDrafts.read(key)
             return draft.hasUnsentWork ? (key, draft) : nil
         }
         var destinations: [String: String] = [:]

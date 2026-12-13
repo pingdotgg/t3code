@@ -659,6 +659,9 @@
 "Couldn’t discard this draft." = "Não foi possível descartar este rascunho.";
 "Couldn’t open No project on this machine." = "Não foi possível abrir “Sem projeto” nesta máquina.";
 "Couldn’t read linked thread" = "Não foi possível ler a thread vinculada";
+"Couldn’t load the draft." = "Não foi possível carregar o rascunho.";
+"Couldn’t cancel. The message is still queued." = "Não foi possível cancelar. A mensagem ainda está na fila.";
+"Message sent. Couldn’t save the draft." = "Mensagem enviada. Não foi possível salvar o rascunho.";
 "Couldn’t save" = "Não foi possível salvar";
 "Couldn’t save file" = "Não foi possível salvar o arquivo";
 "Couldn’t save reaction" = "Não foi possível salvar a reação";

@@ -659,6 +659,9 @@
 "Couldn’t discard this draft." = "无法放弃此草稿。";
 "Couldn’t open No project on this machine." = "无法在这台机器上打开“无项目”。";
 "Couldn’t read linked thread" = "无法读取关联会话";
+"Couldn’t load the draft." = "无法载入草稿。";
+"Couldn’t cancel. The message is still queued." = "无法取消。消息仍在队列中。";
+"Message sent. Couldn’t save the draft." = "消息已发送。无法存储草稿。";
 "Couldn’t save" = "无法保存";
 "Couldn’t save file" = "无法保存文件";
 "Couldn’t save reaction" = "无法保存表情回应";

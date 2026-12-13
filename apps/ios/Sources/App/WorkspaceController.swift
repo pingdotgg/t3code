@@ -651,7 +651,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         HomeShortcuts.removeThread(id, in: environment.id)
         sidebar.removeSearchResults([id])
         // Replies typed during deletion are still recoverable under local drafts.
-        if !draft.hasContent, ComposerDrafts.readIfValid(key) == draft {
+        if !draft.hasUnsentWork, ComposerDrafts.readIfValid(key) == draft {
             ComposerDrafts.save(.init(), for: key)
             ComposerDrafts.persist()
         }
@@ -1448,7 +1448,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         (chat?.threadTools?.topViewController as? SourceFileViewController)?.refreshAgentActivity()
         updateWorkspaceButtons()
         for page in openChats { page.threadTools?.updateButtons() }
-        sidebar.statusMessage = transportError ?? shellError ?? catalogError ?? cachedMessage
+        sidebar.statusMessage = transportError ?? shellError ?? catalogError ?? sidebar.draftError ?? cachedMessage
         sessions?.changed(self, status: true)
         chat?.setConnectionMessage(connectionMessage)
         if let target = pendingThread, target.fromWidget, shellReady, catalogReady { openThread(target) }
@@ -1476,6 +1476,11 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
 
     func retry() {
         if requiresSignIn { onReconnect?(); return }
+        if sidebar.draftError != nil {
+            sidebar.loadDrafts()
+            updateConnectionActivity()
+            updateStatus()
+        }
         wake()
         if shellError != nil || catalogError != nil { subscribe(); updateStatus() }
         chat?.retryIfNeeded()

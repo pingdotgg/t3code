@@ -48,7 +48,7 @@ final class NewConversationTests: XCTestCase {
         XCTAssertEqual(resumed.preview.target, .project(project.id, key: nil))
         XCTAssertNil(SavedDraft.read(environment + "/" + key, environmentID: environment))
         let changed: JSON = ["type": "existing_worktree", "worktreePath": "/other", "branch": "other"]
-        var draft = ComposerDrafts.read(environment + "/" + key)
+        var draft = try ComposerDrafts.read(environment + "/" + key)
         XCTAssertEqual(draft.workspace, root)
         draft.workspace = changed
         ComposerDrafts.save(draft, for: environment + "/" + key)
@@ -64,12 +64,12 @@ final class NewConversationTests: XCTestCase {
         XCTAssertEqual(recovered.preview.target, .project(project.id, key: key))
         XCTAssertNotNil(SavedDraft.read(environment + "/" + next, environmentID: environment))
         XCTAssertFalse(recovered.discard(open: []))
-        XCTAssertEqual(ComposerDrafts.read(recovered.preview.id), draft)
-        XCTAssertEqual(ComposerDrafts.read(ordinary), original)
+        XCTAssertEqual(try ComposerDrafts.read(recovered.preview.id), draft)
+        XCTAssertEqual(try ComposerDrafts.read(ordinary), original)
     }
 
     @MainActor
-    func testSidebarTracksOnlyThisMachinesDraftsThroughPromotion() async {
+    func testSidebarTracksOnlyThisMachinesDraftsThroughPromotion() async throws {
         let id = UUID().uuidString
         let host = SavedEnvironment(id: id, name: "Desk", baseURL: URL(string: "https://example.invalid")!,
                                     isCloud: true, permissions: ["orchestration:read", "orchestration:operate"])
@@ -96,7 +96,7 @@ final class NewConversationTests: XCTestCase {
         XCTAssertEqual(Set(sidebar.drafts.map(\.id)), [key, id + "/new/p"])
         let composer = ComposerViewController()
         composer.configure(draftID: key, rpc: workspace.rpc)
-        composer.promoteDraft(to: id + "/thread/t")
+        try composer.acknowledge(ComposerDraft().message, movingTo: id + "/thread/t")
         sidebar.select(threadID: "t")
         XCTAssertEqual(sidebar.drafts.map(\.target), [.reply("t")])
     }
@@ -127,8 +127,8 @@ final class NewConversationTests: XCTestCase {
         XCTAssertEqual(saved.messages.first?.attachments, [file])
         XCTAssertFalse(saved.canCopy)
         XCTAssertFalse(saved.discard(open: []))
-        XCTAssertEqual(ComposerDrafts.read(key).pendingSend, pending)
-        XCTAssertEqual(ComposerDrafts.read(id + "/new/new"), ComposerDraft())
+        XCTAssertEqual(try ComposerDrafts.read(key).pendingSend, pending)
+        XCTAssertEqual(try ComposerDrafts.read(id + "/new/new"), ComposerDraft())
     }
 
     @MainActor
@@ -158,14 +158,14 @@ final class NewConversationTests: XCTestCase {
         let environment = UUID().uuidString
         defer { ComposerDrafts.remove(environmentID: environment) }
         let ordinary = environment + "/new/p"
-        XCTAssertNil(SavedDraft.start(environmentID: environment, projectID: "p", open: []))
+        XCTAssertNil(try SavedDraft.start(environmentID: environment, projectID: "p", open: []))
         let key = try XCTUnwrap(SavedDraft.start(environmentID: environment, projectID: "p",
                                                  checkout: ["type": "root"], open: []))
         let id = environment + "/" + key
         let next = try XCTUnwrap(SavedDraft.start(environmentID: environment, projectID: "p", open: [ordinary, id]))
         XCTAssertNotEqual(next, key)
-        XCTAssertEqual(SavedDraft.start(environmentID: environment, projectID: "p", open: [ordinary]), key)
-        XCTAssertEqual(ComposerDrafts.read(id), ComposerDraft())
+        XCTAssertEqual(try SavedDraft.start(environmentID: environment, projectID: "p", open: [ordinary]), key)
+        XCTAssertEqual(try ComposerDrafts.read(id), ComposerDraft())
     }
 
     @MainActor
@@ -187,11 +187,11 @@ final class NewConversationTests: XCTestCase {
         let selected = try XCTUnwrap(SavedDraft.read(id, environmentID: environment))
         XCTAssertEqual(selected.preview.title, local.name)
         XCTAssertFalse(selected.discard(open: [id]))
-        var changed = ComposerDrafts.read(id)
+        var changed = try ComposerDrafts.read(id)
         changed.text = "Added after the picker opened"
         ComposerDrafts.save(changed, for: id)
         XCTAssertFalse(selected.discard(open: []))
-        XCTAssertEqual(ComposerDrafts.read(id), changed)
+        XCTAssertEqual(try ComposerDrafts.read(id), changed)
 
         let message = ComposerDraft(attachments: [pending]).message
         let send = PendingSend(threadID: "t", workspace: nil, message: message)

@@ -39,7 +39,7 @@ final class SharedImportTests: XCTestCase {
         XCTAssertEqual(try inbox.ids(), [])
         let reopened = ChatController(workspace: workspace, project: page.project, thread: nil)
         XCTAssertEqual(reopened.selectedWorkspace, checkout)
-        let saved = ComposerDrafts.read(reopened.draftID)
+        let saved = try ComposerDrafts.read(reopened.draftID)
         XCTAssertEqual(saved.text, "Check this\n\nKeep the labels")
         XCTAssertEqual(saved.choice, model)
         XCTAssertNil(saved.pendingSend)
@@ -62,13 +62,13 @@ final class SharedImportTests: XCTestCase {
             XCTFail("This host has no file support.")
         } catch is ComposerProblem {}
         XCTAssertEqual(try inbox.ids(), [entry.id])
-        XCTAssertEqual(ComposerDrafts.read(page.draftID), ComposerDraft())
+        XCTAssertEqual(try ComposerDrafts.read(page.draftID), ComposerDraft())
         _ = try await SharedItemsController.importEntry(entry, files: [], directory: root) { page }
         do {
             _ = try await SharedItemsController.importEntry(entry, files: [], directory: root) { page }
             XCTFail("A stale selection must not append the same text twice.")
         } catch {}
-        XCTAssertEqual(ComposerDrafts.read(page.draftID), ComposerDraft(text: "Please review"))
+        XCTAssertEqual(try ComposerDrafts.read(page.draftID), ComposerDraft(text: "Please review"))
         XCTAssertEqual(try inbox.ids(), [])
     }
 
@@ -92,8 +92,8 @@ final class SharedImportTests: XCTestCase {
             _ = try await SharedItemsController.importEntry(entry, files: [], directory: root) { current }
             XCTFail("The original send still needs confirmation.")
         } catch is ComposerProblem {}
-        XCTAssertEqual(ComposerDrafts.read(page.draftID).pendingSend, pending)
-        XCTAssertEqual(ComposerDrafts.read(page.draftID).text, newer.text)
+        XCTAssertEqual(try ComposerDrafts.read(page.draftID).pendingSend, pending)
+        XCTAssertEqual(try ComposerDrafts.read(page.draftID).text, newer.text)
         XCTAssertEqual(try inbox.ids(), [entry.id])
     }
 
@@ -108,6 +108,6 @@ final class SharedImportTests: XCTestCase {
             XCTFail("A read-only machine cannot receive a draft.")
         } catch WorkspaceError.readOnly {}
         XCTAssertEqual(try inbox.ids(), [entry.id])
-        XCTAssertEqual(ComposerDrafts.read(page.draftID), ComposerDraft())
+        XCTAssertEqual(try ComposerDrafts.read(page.draftID), ComposerDraft())
     }
 }

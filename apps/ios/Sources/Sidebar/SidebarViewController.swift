@@ -104,6 +104,7 @@ final class SidebarViewController: ThreadListViewController {
     private var preview: ShellSnapshot?
     private weak var picker: MachineCompose?
     private var savedDrafts: [String: SidebarDraft] = [:]
+    private(set) var draftError: String?
     private var selectedDraft: SidebarDraft?
     private var selectedID: String?
     private var filter = SidebarFilter()
@@ -265,10 +266,24 @@ final class SidebarViewController: ThreadListViewController {
         let state = QueuedTriage.load(environmentID)
         queued = state.pending
         missedActions = state.notices
-        for id in ComposerDrafts.keys(startingWith: environmentID + "/") {
-            savedDrafts[id] = SavedDraft.read(id, environmentID: environmentID)?.preview
-        }
+        loadDrafts()
         NotificationCenter.default.addObserver(self, selector: #selector(draftsChanged), name: ComposerDrafts.didPersist, object: nil)
+    }
+
+    func loadDrafts() {
+        guard canDraft else { return }
+        draftError = nil
+        do {
+            let keys = try ComposerDrafts.keys(startingWith: environmentID + "/")
+            savedDrafts.removeAll(keepingCapacity: true)
+            for id in keys {
+                guard let draft = ComposerDrafts.readIfValid(id) else {
+                    draftError = String(localized: "Couldn’t load the draft.")
+                    continue
+                }
+                savedDrafts[id] = SavedDraft.read(id, environmentID: environmentID, value: draft)?.preview
+            }
+        } catch { draftError = String(localized: "Couldn’t load the draft.") }
     }
 
     func stop() {

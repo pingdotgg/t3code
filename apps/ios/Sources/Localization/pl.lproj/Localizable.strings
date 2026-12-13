@@ -659,6 +659,9 @@
 "Couldn’t discard this draft." = "Nie udało się odrzucić tego szkicu.";
 "Couldn’t open No project on this machine." = "Nie udało się otworzyć „Brak projektu” na tym komputerze.";
 "Couldn’t read linked thread" = "Nie udało się odczytać powiązanego wątku";
+"Couldn’t load the draft." = "Nie udało się wczytać wersji roboczej.";
+"Couldn’t cancel. The message is still queued." = "Nie udało się anulować wysyłania. Wiadomość nadal jest w kolejce.";
+"Message sent. Couldn’t save the draft." = "Wiadomość wysłano. Nie udało się zapisać wersji roboczej.";
 "Couldn’t save" = "Nie udało się zapisać";
 "Couldn’t save file" = "Nie udało się zapisać pliku";
 "Couldn’t save reaction" = "Nie udało się zapisać reakcji";

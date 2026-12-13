@@ -659,6 +659,9 @@
 "Couldn’t discard this draft." = "Не удалось удалить этот черновик.";
 "Couldn’t open No project on this machine." = "Не удалось открыть «Без проекта» на этом компьютере.";
 "Couldn’t read linked thread" = "Не удалось прочитать связанный тред";
+"Couldn’t load the draft." = "Не удалось загрузить черновик.";
+"Couldn’t cancel. The message is still queued." = "Не удалось отменить отправку. Сообщение осталось в очереди.";
+"Message sent. Couldn’t save the draft." = "Сообщение отправлено. Не удалось сохранить черновик.";
 "Couldn’t save" = "Не удалось сохранить";
 "Couldn’t save file" = "Не удалось сохранить файл";
 "Couldn’t save reaction" = "Не удалось сохранить реакцию";

@@ -659,6 +659,9 @@
 "Couldn’t discard this draft." = "No se pudo descartar este borrador.";
 "Couldn’t open No project on this machine." = "No se pudo abrir «Sin proyecto» en este equipo.";
 "Couldn’t read linked thread" = "No se pudo leer el hilo vinculado";
+"Couldn’t load the draft." = "No se pudo cargar el borrador.";
+"Couldn’t cancel. The message is still queued." = "No se pudo cancelar el envío. El mensaje sigue en la cola.";
+"Message sent. Couldn’t save the draft." = "Mensaje enviado. No se pudo guardar el borrador.";
 "Couldn’t save" = "No se pudo guardar";
 "Couldn’t save file" = "No se pudo guardar el archivo";
 "Couldn’t save reaction" = "No se pudo guardar la reacción";

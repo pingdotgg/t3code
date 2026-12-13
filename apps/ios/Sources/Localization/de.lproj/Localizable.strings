@@ -659,6 +659,9 @@
 "Couldn’t discard this draft." = "Dieser Entwurf konnte nicht verworfen werden.";
 "Couldn’t open No project on this machine." = "„Kein Projekt“ konnte auf diesem Rechner nicht geöffnet werden.";
 "Couldn’t read linked thread" = "Verknüpfter Thread konnte nicht gelesen werden";
+"Couldn’t load the draft." = "Entwurf konnte nicht geladen werden.";
+"Couldn’t cancel. The message is still queued." = "Abbrechen fehlgeschlagen. Die Nachricht ist noch in der Warteschlange.";
+"Message sent. Couldn’t save the draft." = "Nachricht gesendet. Der Entwurf konnte nicht gesichert werden.";
 "Couldn’t save" = "Speichern fehlgeschlagen";
 "Couldn’t save file" = "Datei konnte nicht gespeichert werden";
 "Couldn’t save reaction" = "Reaktion konnte nicht gespeichert werden";

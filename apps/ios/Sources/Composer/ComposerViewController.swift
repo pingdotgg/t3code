@@ -80,6 +80,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
     var editingQueuedRunID: String? { draft.edit?.runID }
 
     private var target: (id: String, rpc: RPCClient)?
+    private(set) var draftUnavailable = false
     // An import can span a new thread's first send, which changes its storage key.
     private var draftIdentity = UUID()
     private var draft = ComposerDraft()
@@ -171,8 +172,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
     func configure(draftID: String, rpc: RPCClient) {
         Self.live.add(self)
         let changed = target?.id != draftID
-        target = (draftID, rpc)
-        guard changed else { return }
+        guard changed else { target = (draftID, rpc); return }
         draftIdentity = UUID()
         loadViewIfNeeded()
         current = nil
@@ -189,8 +189,16 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         workspaceCommands.invalidate()
         queuedRuns = nil
         queuedItems = []
-        let edit = ComposerDrafts.read(draftID + "/edit")
-        draft = edit.edit == nil ? ComposerDrafts.read(draftID) : edit
+        do {
+            let edit = try ComposerDrafts.read(draftID + "/edit")
+            draft = edit.edit == nil ? try ComposerDrafts.read(draftID) : edit
+            target = (draftID, rpc)
+            draftUnavailable = false
+        } catch {
+            target = nil
+            draft = ComposerDraft()
+            draftUnavailable = true
+        }
         lastDefault = draft.modelHint
         displayDraftText()
         editor.selectedRange = NSRange(location: draft.text.utf16.count, length: 0)
@@ -217,11 +225,6 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
             if composer.draftKey == destination { composer.applyDelivery(value) }
         }
         return true
-    }
-
-    func promoteDraft(to draftID: String) {
-        guard let oldID = target?.id, oldID != draftID else { return }
-        _ = Self.promote(draft, from: oldID, to: draftID)
     }
 
     enum DeliveryState: Equatable {
@@ -389,13 +392,23 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
 
     private func restoreOffline(_ send: OfflineSend) {
         let first = draft.queue.first == send
+        var restored = draft
         guard let key = draftKey, !sendBusy, editor.markedTextRange == nil,
-              ComposerDrafts.readIfValid(key) == draft, draft.restoreOffline(send) else { return }
+              restored.restoreOffline(send) else { return }
+        guard ComposerDrafts.readIfValid(key) == draft else {
+            error(String(localized: "The chat changed. Select the message again."))
+            return
+        }
+        // A restart can deliver the old row until this transaction succeeds.
+        guard ComposerDrafts.commit([key: restored]) else {
+            error(String(localized: "Couldn’t cancel. The message is still queued."))
+            return
+        }
+        draft = restored
         let workspace = (parent as? ChatController)?.workspace
         if first { workspace?.offlineSends.removeValue(forKey: key)?.cancel() }
         showSwitchedDraft()
         if threadID == nil { (parent as? ChatController)?.updateWorkspaceTitle() }
-        persist()
         workspace?.deliverOfflineSends()
     }
 
@@ -419,10 +432,12 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
             let retry = UIAction(title: String(localized: "Try again"), image: UIImage(systemName: "arrow.clockwise"),
                                  attributes: enabled && !paused ? [] : .disabled) { [weak self] _ in
                 guard let self, let key = draftKey, draft.queue.first == first, ComposerDrafts.readIfValid(key) == draft else { return }
-                draft.queue[0].paused = false
-                draft.queue[0].pauseReason = nil
-                save()
-                persist()
+                var resumed = draft
+                resumed.queue[0].paused = false
+                resumed.queue[0].pauseReason = nil
+                guard ComposerDrafts.commit([key: resumed]) else { return }
+                draft = resumed
+                error(nil)
                 renderControls()
                 (parent as? ChatController)?.workspace?.deliverOfflineSends()
             }
@@ -531,7 +546,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
     func beginSend(_ message: DraftMessage, threadID: String?, workspace: JSON?,
                    selection: ChatSelection? = nil) throws -> PendingSend {
         guard let target else { throw WorkspaceError.unavailable }
-        guard !deliveringMessage, draft.queue.isEmpty, ComposerDrafts.read(target.id) == draft else { throw CancellationError() }
+        guard !deliveringMessage, draft.queue.isEmpty, try ComposerDrafts.read(target.id) == draft else { throw CancellationError() }
         let choiceSubmitted: Bool? = selection != nil && draft.choice == selection ? true : nil
         let pending: PendingSend
         if let previous = draft.pendingSend, previous.message == message, previous.workspace == workspace,
@@ -558,9 +573,11 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
     func rejectedSend(_ pending: PendingSend) {
         guard let target, draft.pendingSend == pending,
               ComposerDrafts.readIfValid(target.id) == draft else { return }
-        draft.pendingSend = nil
-        save()
-        persist()
+        var rejected = draft
+        rejected.pendingSend = nil
+        rejected.choiceSubmitted = nil
+        guard ComposerDrafts.commit([target.id: rejected]) else { return }
+        draft = rejected
         ComposerDrafts.removeUnused(pending.message.attachments)
     }
 
@@ -578,18 +595,28 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         return accepted
     }
 
-    func acknowledge(_ submitted: DraftMessage, clearPending: Bool = true) throws {
+    func acknowledge(_ submitted: DraftMessage, clearPending: Bool = true, movingTo destination: String? = nil) throws {
         guard let target else { throw CancellationError() }
-        let latest = ComposerDrafts.read(target.id)
+        var latest = try ComposerDrafts.read(target.id)
         guard latest.pendingSend?.messageID == draft.pendingSend?.messageID else { throw CancellationError() }
-        draft = latest
-        draft.acknowledge(submitted)
+        latest.acknowledge(submitted)
+        if clearPending { latest.pendingSend = nil }
+        // Until the follow-up is safe in the new thread, keep the delivery ID
+        // in the old draft so reopening can check the original send.
+        if let destination {
+            guard Self.promote(latest, from: target.id, to: destination) else {
+                throw ComposerProblem("Message sent. Couldn’t save the draft.")
+            }
+        } else {
+            guard ComposerDrafts.commit([target.id: latest]) else {
+                throw ComposerProblem("Message sent. Couldn’t save the draft.")
+            }
+            draft = latest
+            if canFollowThread || draft.modelHint != modelHint { save() }
+        }
         if !submitted.attachments.isEmpty || submitted.references != nil {
             editor.undoManager?.removeAllActions(withTarget: editor)
         }
-        if clearPending { draft.pendingSend = nil }
-        save()
-        persist()
         ComposerDrafts.removeUnused(submitted.attachments)
         if editor.text != draft.text {
             let caret = editor.selectedRange
@@ -718,7 +745,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         running = isRunning
         enabled = canSend
         if provider?.checkingModels != true { confirmedDuringDiscovery = false }
-        if let draftKey, canFollowThread || draft.modelHint != modelHint, ComposerDrafts.read(draftKey) == draft {
+        if let draftKey, canFollowThread || draft.modelHint != modelHint, ComposerDrafts.readIfValid(draftKey) == draft {
             save()
         }
         modelPicker?.lockedProviderID = lockedProviderID
@@ -730,7 +757,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
     }
 
     var hasFocus: Bool { editor.isFirstResponder }
-    func focus() { editor.becomeFirstResponder() }
+    func focus() { if !draftUnavailable { editor.becomeFirstResponder() } }
 
     func insertQuote(_ text: String) {
         guard !isRewinding, !savingEdit, !text.isEmpty else { return }
@@ -749,7 +776,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
     }
 
     func insert(_ text: String) {
-        guard !savingEdit else { return }
+        guard !draftUnavailable, !savingEdit else { return }
         focus()
         let range = editor.selectedRange
         if editor.isFirstResponder {
@@ -857,7 +884,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
     func importShared(_ text: String, files: [ComposerAttachment], maxFileBytes: Int?) throws {
         guard !isRewinding, let target else { throw WorkspaceError.unavailable }
         try validateRestore(files)
-        guard ComposerDrafts.read(target.id) == draft else { throw WorkspaceError.unavailable }
+        guard try ComposerDrafts.read(target.id) == draft else { throw WorkspaceError.unavailable }
         guard draft.pendingSend == nil && draft.queue.isEmpty else {
             throw ComposerProblem("Check the previous send before changing this draft.")
         }
@@ -869,9 +896,9 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         guard merged.text.utf16.count <= ComposerDraft.maxInputLength else {
             throw ComposerProblem("Messages can contain up to 120,000 characters.")
         }
+        guard ComposerDrafts.commit([target.id: merged]) else { throw ComposerProblem("Couldn’t save") }
         draft = merged
         showDraft(focusEditor: false)
-        persist()
     }
 
     private func showDraft(focusEditor: Bool = true) {
@@ -894,6 +921,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
     }
 
     func validateRestore(_ attachments: [ComposerAttachment]) throws {
+        guard !draftUnavailable else { throw ComposerProblem("Couldn’t load the draft.") }
         guard draft.edit == nil else { throw ComposerProblem("Finish editing the queued message first.") }
         guard !importing, sending.isEmpty else { throw ComposerProblem("Wait for the current message or file import to finish.") }
         try ComposerAttachment.validate(draft.attachments + attachments)
@@ -1774,7 +1802,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
             (parent as? ChatController)?.thread?.archivedAt == nil && problem == nil
         let readyForMessage = threadID == nil ? canLaunch : selection != nil && (parent as? ChatController)?.workspaceMissing != true
         let online = enabled && draft.queue.isEmpty && (editing || readyForMessage)
-        let ready = !busy && hasContent && problem == nil && (offline ? canQueue : online)
+        let ready = !draftUnavailable && !busy && hasContent && problem == nil && (offline ? canQueue : online)
         editor.submitTitle = offline ? String(localized: "Send when connected")
             : editing ? String(localized: "Update queued message") : followUp?.title ?? String(localized: "Send")
         send.accessibilityLabel = editor.submitTitle
@@ -2000,12 +2028,19 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
     private func interrupt() {
         guard running, stop.isEnabled, let onInterrupt else { return }
         let id = target?.id
+        let run = (parent as? ChatController)?.thread?.activeRunId
         stopping = true
         stop.isEnabled = false
         Task {
+            guard target?.id == id else { return }
+            defer { if target?.id == id { stopping = false; stop.isEnabled = enabled } }
+            guard running, enabled, (parent as? ChatController)?.thread?.activeRunId == run else { return }
             do { try await onInterrupt() }
-            catch { if target?.id == id { self.error(error.localizedDescription) } }
-            if target?.id == id { stopping = false; stop.isEnabled = enabled }
+            catch {
+                guard target?.id == id else { return }
+                if draftUnavailable { parent?.reportFailure(error) }
+                else { self.error(error.localizedDescription) }
+            }
         }
     }
 
@@ -2581,19 +2616,19 @@ extension ComposerViewController {
 
     private func takeSavedDraft(_ item: ComposerDraft.SavedMessage, key: String, discard: Bool) {
         guard draftKey == key else { return }
+        var next = draft
         guard !sendBusy, editor.markedTextRange == nil, ComposerDrafts.readIfValid(key) == draft,
-              draft.takeSavedMessage(item, discard: discard, current: current) else {
+              next.takeSavedMessage(item, discard: discard, current: current) else {
             error(String(localized: "The chat changed. Select the message again."))
             return
         }
+        guard ComposerDrafts.commit([key: next]) else { return }
+        draft = next
         if discard {
-            save()
             updateSend()
-            persist()
             ComposerDrafts.removeUnused(item.message.attachments)
         } else {
             showSwitchedDraft()
-            persist()
         }
     }
 
@@ -2613,10 +2648,9 @@ extension ComposerViewController {
         if keepChanges {
             original.savedMessages = [.init(draft)] + (original.savedMessages ?? [])
         }
-        ComposerDrafts.save(.init(), for: target.id + "/edit")
+        guard ComposerDrafts.commit([target.id: original, target.id + "/edit": .init()]) else { return }
         draft = original
         showSwitchedDraft(focusEditor: focusEditor)
-        persist()
         if keepChanges { UIAccessibility.post(notification: .announcement, argument: savedDraft.configuration?.title) }
         else { ComposerDrafts.removeUnused(editedFiles) }
     }

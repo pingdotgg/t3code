@@ -136,8 +136,8 @@ final class WorkspaceSessionsTests: XCTestCase {
         await display(window)
         XCTAssertTrue(first.inbox === inbox)
         XCTAssertTrue(first.chat === draft)
-        XCTAssertEqual(ComposerDrafts.read(a.id + "/new/same").text, "Draft on Studio")
-        XCTAssertEqual(ComposerDrafts.read(b.id + "/new/same").text, "Draft on Laptop")
+        XCTAssertEqual(try ComposerDrafts.read(a.id + "/new/same").text, "Draft on Studio")
+        XCTAssertEqual(try ComposerDrafts.read(b.id + "/new/same").text, "Draft on Laptop")
         XCTAssertTrue(first.view.window === window)
         XCTAssertTrue(first.view.bounds.size == window.bounds.size)
         let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in

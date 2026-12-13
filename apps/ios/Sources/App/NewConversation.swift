@@ -162,16 +162,22 @@ extension ComposerReference {
 
     // Links, reviews and shares target new/<project>. Only use a numbered slot for
     // a specific checkout or when the ordinary draft is already in use.
-    static func start(environmentID: String, projectID: String, checkout: JSON? = nil, open: Set<String>) -> String? {
+    static func start(environmentID: String, projectID: String, checkout: JSON? = nil, open: Set<String>) throws -> String? {
+        func candidate(_ id: String) throws -> ComposerDraft? {
+            guard !open.contains(id) else { return nil }
+            // Skip one damaged row. A database failure must stop the entire search.
+            do { return try ComposerDrafts.read(id) }
+            catch is DecodingError { return nil }
+        }
         let ordinary = environmentID + "/new/" + projectID
-        if checkout == nil, !open.contains(ordinary), ComposerDrafts.readIfValid(ordinary) == ComposerDraft() {
+        if checkout == nil, try candidate(ordinary) == ComposerDraft() {
             return nil
         }
         var slot = 0
         while true {
             let key = "checkout/\(slot)/\(projectID)"
             let id = environmentID + "/" + key
-            if !open.contains(id), ComposerDrafts.readIfValid(id)?.untouched == true {
+            if try candidate(id)?.untouched == true {
                 ComposerDrafts.save(ComposerDraft(workspace: checkout, initialWorkspace: checkout), for: id)
                 return key
             }
@@ -263,13 +269,15 @@ extension ComposerReference {
             throw ComposerProblem("This item is no longer available.")
         }
         let environment = target.environment.id
-        let key = Self.start(environmentID: environment, projectID: project.id, open: target.reservedDraftIDs)
-        let id = environment + "/" + (key ?? "new/" + project.id)
-        guard ComposerDrafts.commit([id: copy]) else {
+        do {
+            let key = try Self.start(environmentID: environment, projectID: project.id, open: target.reservedDraftIDs)
+            let id = environment + "/" + (key ?? "new/" + project.id)
+            guard ComposerDrafts.commit([id: copy]) else { throw ComposerProblem("Couldn’t save") }
+            return id
+        } catch {
             copy.attachments.forEach { $0.remove() }
-            throw ComposerProblem("Couldn’t save")
+            throw error
         }
-        return id
     }
 
     func discard(open: Set<String>) -> Bool {
@@ -344,10 +352,13 @@ extension WorkspaceController {
 
     private func openFreshDraft(_ project: Project, checkout: JSON?) {
         cancelOpening()
-        let next = ChatController(workspace: self, project: project, thread: nil)
-        next.newDraftKey = SavedDraft.start(environmentID: environment.id, projectID: project.id,
+        do {
+            let key = try SavedDraft.start(environmentID: environment.id, projectID: project.id,
                                            checkout: checkout, open: reservedDraftIDs)
-        showChat(next, linked: false)
+            let next = ChatController(workspace: self, project: project, thread: nil)
+            next.newDraftKey = key
+            showChat(next, linked: false)
+        } catch { reportFailure(error) }
     }
 
     func draftRoute(_ id: String) -> SidebarDraft.Route? {

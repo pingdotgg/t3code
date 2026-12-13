@@ -659,22 +659,23 @@ final class DraftStore: @unchecked Sendable {
     private static var changes: [String: Change] = [:]
     private static var flush: Task<Void, Never>?
 
-    static func keys(startingWith start: String) -> [String] {
-        let saved = (try? DraftStore.open().keys()) ?? []
+    static func keys(startingWith start: String) throws -> [String] {
+        let saved = try DraftStore.open().keys()
         return saved.union(changes.keys).filter { $0.hasPrefix(start) }
     }
 
-    static func read(_ key: String) -> ComposerDraft {
-        readIfValid(key) ?? .init()
+    static func readIfValid(_ key: String) -> ComposerDraft? {
+        try? read(key)
     }
 
-    static func readIfValid(_ key: String) -> ComposerDraft? {
+    // Only a missing row means the editor may start with a blank draft.
+    static func read(_ key: String) throws -> ComposerDraft {
         if let change = changes[key] { return change.draft }
         let bytes: Data?
         do { bytes = try DraftStore.open().read(key) }
-        catch { return nil }
+        catch { throw ComposerProblem("Couldn’t load the draft.") }
         guard let bytes else { return .init() }
-        guard var draft = try? JSONDecoder().decode(ComposerDraft.self, from: bytes) else { return nil }
+        var draft = try JSONDecoder().decode(ComposerDraft.self, from: bytes)
         if let old = draft.outbox, draft.queue.isEmpty {
             draft.outbox = nil
             draft.queue = [old]
@@ -730,6 +731,8 @@ final class DraftStore: @unchecked Sendable {
         guard !files.isEmpty else { return [] }
         var unused = Set(files.map(\.id)).subtracting(DraftUndoFiles.holds.keys)
         guard !unused.isEmpty else { return [] }
+        // A failed save can leave a file referenced only by the last on-disk draft.
+        guard persist() else { return nil }
         guard let saved = try? DraftStore.open().keys() else { return nil }
         for id in saved.union(changes.keys) where id != key {
             guard let saved = readIfValid(id) else { return nil }
@@ -749,7 +752,7 @@ final class DraftStore: @unchecked Sendable {
         var files: [ComposerAttachment] = []
         var cleared: [String: ComposerDraft] = [:]
         for id in saved.union(changes.keys) where id.hasPrefix(environmentID + "/") {
-            files += read(id).localFiles
+            files += readIfValid(id)?.localFiles ?? []
             cleared[id] = .init()
         }
         guard commit(cleared) else { return false }

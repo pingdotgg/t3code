@@ -659,6 +659,9 @@
 "Couldn’t discard this draft." = "Impossible d’abandonner ce brouillon.";
 "Couldn’t open No project on this machine." = "Impossible d’ouvrir « Aucun projet » sur cette machine.";
 "Couldn’t read linked thread" = "Impossible de lire le fil lié";
+"Couldn’t load the draft." = "Impossible de charger le brouillon.";
+"Couldn’t cancel. The message is still queued." = "Échec de l’annulation. Le message est toujours en attente d’envoi.";
+"Message sent. Couldn’t save the draft." = "Message envoyé. Impossible d’enregistrer le brouillon.";
 "Couldn’t save" = "Impossible d’enregistrer";
 "Couldn’t save file" = "Impossible d’enregistrer le fichier";
 "Couldn’t save reaction" = "Impossible d’enregistrer la réaction";
