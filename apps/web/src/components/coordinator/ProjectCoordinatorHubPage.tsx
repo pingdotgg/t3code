@@ -37,7 +37,6 @@ import { cn, newThreadId } from "~/lib/utils";
 import { workspaceAreaProps } from "~/lib/workspaceFocus";
 import {
   deriveProviderEntriesByEnvironment,
-  getDefaultProviderInstanceModel,
   type ProviderInstanceEntry,
 } from "~/providerInstances";
 import {
@@ -163,7 +162,9 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
   const [rightPaneMode, setRightPaneMode] = useState<CoordinatorRightPaneMode>({ kind: "board" });
   const [creatingCoordinator, setCreatingCoordinator] = useState(false);
   const [stoppingCardId, setStoppingCardId] = useState<string | null>(null);
-  const [selectedSetupInstanceId, setSelectedSetupInstanceId] = useState<string | null>(null);
+  const [setupChoice, setSetupChoice] = useState<{ projectKey: string; instanceId: string } | null>(
+    null,
+  );
   const [softBannerDismissedKey, setSoftBannerDismissedKey] = useState<string | null>(null);
 
   const { copyToClipboard, isCopied: isHookCommandCopied } = useCopyToClipboard({
@@ -214,17 +215,25 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
     coordinatorThread?.environmentId ?? primaryProject?.environmentId ?? null;
   const canOperate = useEnvironmentScope(targetEnvironmentId, AuthOrchestrationOperateScope);
 
-  const environmentProviders = targetEnvironmentId
-    ? (providersByEnvironment.get(targetEnvironmentId) ?? [])
+  const creationEnvironmentId = primaryProject?.environmentId;
+  const canCreate = useEnvironmentScope(
+    creationEnvironmentId ?? null,
+    AuthOrchestrationOperateScope,
+  );
+  const environmentProviders = creationEnvironmentId
+    ? (providersByEnvironment.get(creationEnvironmentId) ?? [])
     : [];
   const environmentSettings =
-    (targetEnvironmentId ? serverConfigs.get(targetEnvironmentId)?.settings : undefined) ??
+    (creationEnvironmentId ? serverConfigs.get(creationEnvironmentId)?.settings : undefined) ??
     DEFAULT_SERVER_SETTINGS;
+  const explicitInstanceId =
+    setupChoice?.projectKey === props.projectKey ? setupChoice.instanceId : null;
   const providerCandidate = resolveCoordinatorProviderCandidate({
     providers: environmentProviders,
     settings: environmentSettings,
     projectId: primaryProject?.id ?? null,
-    preferredInstanceId: selectedSetupInstanceId ?? preferredProviderInstanceId,
+    explicitInstanceId,
+    preferredInstanceId: preferredProviderInstanceId,
   });
 
   const activeCoordinatorProviderEntry =
@@ -285,27 +294,9 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
     });
   };
 
-  const handleCreateCoordinatorThread = async (explicitInstanceId?: string) => {
-    if (!projectGroup || !primaryProject || creatingCoordinator || !canOperate) return;
-    const requestedInstanceId =
-      explicitInstanceId ??
-      selectedSetupInstanceId ??
-      providerCandidate.selectedEntry?.instanceId ??
-      null;
-    const modelSelection =
-      requestedInstanceId !== null
-        ? (() => {
-            const selectedEntry = providerCandidate.entries.find(
-              (entry) => entry.instanceId === requestedInstanceId,
-            );
-            const slug = selectedEntry
-              ? getDefaultProviderInstanceModel(environmentProviders, selectedEntry.instanceId)
-              : undefined;
-            return selectedEntry && slug
-              ? { instanceId: selectedEntry.instanceId, model: slug }
-              : providerCandidate.defaultModelSelection;
-          })()
-        : providerCandidate.defaultModelSelection;
+  const handleCreateCoordinatorThread = async () => {
+    if (!projectGroup || !primaryProject || creatingCoordinator || !canCreate) return;
+    const modelSelection = providerCandidate.defaultModelSelection;
 
     if (!modelSelection) {
       toastManager.add({
@@ -334,7 +325,10 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
     if (result._tag === "Success") {
       const nextRef = scopeThreadRef(primaryProject.environmentId, threadId);
       useCoordinatorHubStore.getState().setProjectCoordinator(projectGroup.projectKey, nextRef);
-      useCoordinatorHubStore.getState().setPreferredProviderInstanceId(modelSelection.instanceId);
+      if (explicitInstanceId === modelSelection.instanceId) {
+        useCoordinatorHubStore.getState().setPreferredProviderInstanceId(modelSelection.instanceId);
+      }
+      setSetupChoice((current) => (current === setupChoice ? null : current));
       await waitForThreadShell(nextRef, 4_000);
       setRightPaneMode({ kind: "board" });
     } else if (!isAtomCommandInterrupted(result)) {
@@ -371,6 +365,7 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
         scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)) === threadKeyValue,
     );
     if (!matched) return;
+    setSetupChoice(null);
     useCoordinatorHubStore
       .getState()
       .setProjectCoordinator(
@@ -461,12 +456,9 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
       ? `${entry.displayName} (${entry.instanceId})`
       : entry.displayName;
 
-  const setupInstanceId =
-    selectedSetupInstanceId ?? providerCandidate.selectedEntry?.instanceId ?? "";
-  const selectedSetupEntry = selectableProviders.find(
-    (entry) => entry.instanceId === setupInstanceId,
-  );
-  const setupIsHardReadOnly = isHardReadOnlyCoordinatorProvider(selectedSetupEntry);
+  const setupInstanceId = providerCandidate.selectedEntry?.instanceId ?? "";
+  const selectedSetupEntry = providerCandidate.selectedEntry ?? undefined;
+  const setupIsHardReadOnly = providerCandidate.isHardReadOnly;
 
   const activeThreadLabel = coordinatorThread
     ? (() => {
@@ -575,7 +567,7 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
                         ) : null}
                         {selectableProjectRootThreads.length > 0 ? <MenuSeparator /> : null}
                         <MenuItem
-                          disabled={creatingCoordinator || !canOperate}
+                          disabled={creatingCoordinator || !canCreate}
                           onClick={() => void handleCreateCoordinatorThread()}
                         >
                           <PlusIcon aria-hidden />
@@ -639,7 +631,7 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
                     size="icon-xs"
                     variant="ghost-muted"
                     aria-label={gt`New Coordinator`}
-                    disabled={creatingCoordinator || !canOperate}
+                    disabled={creatingCoordinator || !canCreate}
                     onClick={() => void handleCreateCoordinatorThread()}
                   >
                     {creatingCoordinator ? <Spinner size="xs" /> : <PlusIcon aria-hidden />}
@@ -650,6 +642,25 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
               />
             ) : null}
 
+            <SharedTooltipTrigger
+              render={
+                <Button
+                  render={
+                    <Link
+                      to="/projects/$projectKey"
+                      params={{ projectKey: projectGroup.projectKey }}
+                    />
+                  }
+                  size="icon-xs"
+                  variant="ghost-muted"
+                  aria-label={gt`Project settings`}
+                >
+                  <SettingsIcon aria-hidden />
+                </Button>
+              }
+              label={gt`Project settings`}
+              side="bottom"
+            />
             {!boardOpen ? (
               <SharedTooltipTrigger
                 render={
@@ -811,7 +822,8 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
                   <Select
                     value={setupInstanceId || null}
                     onValueChange={(value) => {
-                      if (value) setSelectedSetupInstanceId(value);
+                      if (value)
+                        setSetupChoice({ projectKey: props.projectKey, instanceId: value });
                     }}
                   >
                     <SelectTrigger size="sm">
@@ -892,10 +904,8 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
                   <Button
                     size="default"
                     className="flex-1"
-                    disabled={
-                      creatingCoordinator || !canOperate || selectableProviders.length === 0
-                    }
-                    onClick={() => void handleCreateCoordinatorThread(setupInstanceId || undefined)}
+                    disabled={creatingCoordinator || !canCreate || selectableProviders.length === 0}
+                    onClick={() => void handleCreateCoordinatorThread()}
                   >
                     {creatingCoordinator ? <Spinner size="xs" /> : <PlusIcon aria-hidden />}
                     <T>Start Project Coordinator</T>

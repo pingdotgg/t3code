@@ -16,6 +16,7 @@ import {
   groupWorkerCardsByColumn,
   isCoordinatorProviderEntry,
   isHardReadOnlyCoordinatorProvider,
+  resolveCoordinatorProviderCandidate,
   resolveProjectCoordinatorThread,
   stripCoordinatorTitlePrefix,
 } from "./coordinatorHub.logic";
@@ -80,6 +81,56 @@ function makeShell(
     ...rest,
   };
 }
+
+describe("resolveCoordinatorProviderCandidate", () => {
+  const instanceId = ProviderInstanceId.make("antigravity_anticoordinator");
+  const saved = { instanceId, model: "project-model", options: [{ id: "effort", value: "high" }] };
+  const input = {
+    projectId: PROJ,
+    preferredInstanceId: "codex",
+    settings: {
+      providerInstances: {
+        [instanceId]: { driver: ProviderDriverKind.make("antigravity"), enabled: true },
+        codex: { driver: ProviderDriverKind.make("codex"), enabled: true },
+      },
+      projectSettingsOverrides: { [PROJ]: { defaultModelSelection: saved } },
+    },
+    providers: [instanceId, ProviderInstanceId.make("codex")].map((id) => ({
+      instanceId: id,
+      driver: ProviderDriverKind.make(id === instanceId ? "antigravity" : "codex"),
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready" as const,
+      auth: { status: "authenticated" as const },
+      checkedAt: "2026-01-01T00:00:00.000Z",
+      models: ["base", "project-model"].map((slug) => ({
+        slug,
+        name: slug,
+        isCustom: false,
+        capabilities: {},
+      })),
+      slashCommands: [],
+      skills: [],
+    })),
+  };
+
+  it("keeps the project model and options ahead of the last used instance", () => {
+    expect(resolveCoordinatorProviderCandidate(input).defaultModelSelection).toEqual(saved);
+  });
+
+  it("honors a manual choice and falls back when the project instance is absent", () => {
+    for (const override of [
+      { explicitInstanceId: "codex" },
+      { providers: input.providers.slice(1) },
+      { projectId: ProjectId.make("other") },
+    ]) {
+      expect(
+        resolveCoordinatorProviderCandidate({ ...input, ...override }).defaultModelSelection,
+      ).toEqual({ instanceId: "codex", model: "base" });
+    }
+  });
+});
 
 describe("coordinatorHub.logic", () => {
   it("detects dedicated read-only Antigravity and Claude Coordinator provider instances", () => {

@@ -100,6 +100,7 @@ export function resolveCoordinatorProviderCandidate(input: {
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly settings: Pick<ServerSettings, "providerInstances" | "projectSettingsOverrides">;
   readonly projectId: ProjectId | null;
+  readonly explicitInstanceId?: string | null;
   readonly preferredInstanceId: string | null;
 }): {
   readonly entries: ReadonlyArray<ProviderInstanceEntry>;
@@ -116,6 +117,11 @@ export function resolveCoordinatorProviderCandidate(input: {
     entries.find((entry) => isHardReadOnlyCoordinatorProvider(entry)) ??
     null;
 
+  const projectDefault = input.projectId
+    ? input.settings.projectSettingsOverrides[input.projectId]?.defaultModelSelection
+    : null;
+  const explicit = selectable.find((entry) => entry.instanceId === input.explicitInstanceId);
+  const projectEntry = selectable.find((entry) => entry.instanceId === projectDefault?.instanceId);
   const preferred =
     input.preferredInstanceId !== null
       ? selectable.find((entry) => entry.instanceId === input.preferredInstanceId)
@@ -130,6 +136,8 @@ export function resolveCoordinatorProviderCandidate(input: {
     selectable.find(isProviderInstancePickerReady) ?? selectable[0] ?? undefined;
 
   const selectedEntry =
+    explicit ??
+    projectEntry ??
     preferred ??
     readyCoordinator ??
     antigravityFallback ??
@@ -140,9 +148,11 @@ export function resolveCoordinatorProviderCandidate(input: {
     ? getDefaultProviderInstanceModel(input.providers, selectedEntry.instanceId)
     : undefined;
   const defaultModelSelection =
-    selectedEntry && defaultModel
-      ? { instanceId: selectedEntry.instanceId, model: defaultModel }
-      : null;
+    projectDefault && projectDefault.instanceId === selectedEntry?.instanceId
+      ? projectDefault
+      : selectedEntry && defaultModel
+        ? { instanceId: selectedEntry.instanceId, model: defaultModel }
+        : null;
 
   return {
     entries,
