@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { environmentTurnedOff } from "@t3tools/client-runtime/state/connections";
 import {
   threadAwaitsAdoption,
   threadHandoffClosesComposer,
@@ -14,6 +15,7 @@ import { msg, useGT } from "gt-react";
 import { ArrowUpRightIcon, MonitorUpIcon, TriangleAlertIcon } from "lucide-react";
 import { useState } from "react";
 
+import { environmentCatalog } from "~/connection/catalog";
 import { m, type MessageResolver } from "~/i18n/messages";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useConnectedEnvironmentIds } from "~/state/environments";
@@ -49,7 +51,7 @@ export function threadHandoffSendBlockReason(
 /**
  * Takes the client to where a moved thread continues, so the conversation reads as one thread:
  * its own connection to that machine when it has one, else a view over the link that pairs
- * with the machine by itself.
+ * with the machine by itself. A machine the user switched off is not followed: this copy stays.
  */
 export function ThreadHandoffFollower({
   shell,
@@ -57,8 +59,10 @@ export function ThreadHandoffFollower({
   readonly shell: HandoffShell | null | undefined;
 }) {
   const connected = useConnectedEnvironmentIds();
+  const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
   const handoff = shell?.handoff;
   if (shell == null || handoff?.state !== "departed") return null;
+  if (environmentTurnedOff(catalog, handoff.environmentId)) return null;
   const there = scopeThreadRef(handoff.environmentId, handoff.threadId);
   return connected.includes(handoff.environmentId) ? (
     <Navigate to="/$environmentId/$threadId" params={buildThreadRouteParams(there)} replace />

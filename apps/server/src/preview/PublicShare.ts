@@ -244,10 +244,11 @@ const make = Effect.gen(function* () {
           Option.filter((ip) => NodeNet.isIPv4(ip)),
           Effect.fromOption,
           Effect.mapError(
-            () =>
+            (cause) =>
               new PreviewPublicShareError({
                 reason: "unavailable",
                 diagnostics: PreviewPublicShareError.diagnosticsOf(output.stderr),
+                cause,
               }),
           ),
         ),

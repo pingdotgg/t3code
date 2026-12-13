@@ -148,7 +148,6 @@ const runDelegation = (input: {
       ProviderAdapterRegistry.layerSingle(adapter),
       {
         runEffectWorker: false,
-        runContinuationWorker: true,
         wrapProjectionStore: (store) => ({
           ...store,
           getThreadRecords: (threadId, fields, filter) =>
@@ -470,7 +469,7 @@ it.effect("stopping a delegated child with a queued message does not report the 
     const layerTest = ProviderReplayHarness.layerWithRegistry(
       { name: "delegated-stop-race" },
       ProviderAdapterRegistry.layerSingle(adapter),
-      { runEffectWorker: false, runContinuationWorker: true },
+      { runEffectWorker: false },
     );
 
     return yield* Effect.gen(function* () {
@@ -612,7 +611,7 @@ it.effect("a parent hears a profile delegate's usage limit only once placement l
     const layerTest = ProviderReplayHarness.layerWithRegistry(
       { name: "delegated-placement-hold" },
       ProviderAdapterRegistry.layerSingle(adapter),
-      { runEffectWorker: false, runContinuationWorker: true },
+      { runEffectWorker: false },
     );
     const book = makePlacementBook();
 

@@ -348,9 +348,9 @@ function themeInspectorCandidates(): ReadonlyArray<Element> {
   );
 }
 
-// One dark:, light:, focus-visible: or data-[name=value]: variant; the data-* value is optional.
-const THEME_VARIANT_UTILITY =
-  /^(dark|light|focus-visible|data-\[([\w-]+)(?:=([\w-]+))?\]):([^:]+)$/;
+// One leading dark:, light:, focus-visible: or data-* variant, optionally not-.
+const THEME_VARIANT_PREFIX =
+  /^(not-)?(dark|light|focus-visible|data-(?:([\w-]+)|\[([\w-]+)(?:=([\w-]+))?\])):/;
 // Ring and outline colors paint nothing without a non-zero width utility beside them.
 const THEME_PAINT_WIDTH_UTILITY = /^(ring|outline)(?:-[1-9]\d*|-\[\d[^\]]*\])?$/;
 // Palette, keyword and arbitrary colors; widths, sides and clips (ring-2, border-l, bg-clip-*) are not.
@@ -368,20 +368,27 @@ function isColorUtility(className: string, prefix: string): boolean {
 
 function activeVariantUtilities(element: Element): ReadonlyArray<string> {
   const isDark = element.closest(".dark") !== null;
-  return [...element.classList].flatMap((className) => {
-    const [, variant, attribute, value, utility] = THEME_VARIANT_UTILITY.exec(className) ?? [];
-    if (utility === undefined) return [];
-    if (variant === "dark" || variant === "light") {
-      return (variant === "dark") === isDark ? [utility] : [];
-    }
-    if (variant === "focus-visible") return element.matches(":focus-visible") ? [utility] : [];
+  const isActive = (variant: string, attribute: string, value: string | undefined) => {
+    if (variant === "dark" || variant === "light") return (variant === "dark") === isDark;
+    if (variant === "focus-visible") return element.matches(":focus-visible");
     const attributeValue = element.getAttribute(`data-${attribute}`);
-    if (attributeValue === null) return [];
-    return value === undefined || attributeValue === value ? [utility] : [];
+    return attributeValue !== null && (value === undefined || attributeValue === value);
+  };
+  return [...element.classList].flatMap((className) => {
+    let utility = className;
+    let active = true;
+    for (let match; (match = THEME_VARIANT_PREFIX.exec(utility));) {
+      const [prefix, negated, variant = "", bareAttribute, attribute, value] = match;
+      utility = utility.slice(prefix.length);
+      active &&=
+        (negated !== undefined) !== isActive(variant, bareAttribute ?? attribute ?? "", value);
+    }
+    // Any variant left (hover:, in-data-*:, [&...]:) is one the inspector cannot evaluate.
+    return active && utility !== className && !utility.includes(":") ? [utility] : [];
   });
 }
 
-function themeRoleFromUtilities(element: Element): ThemeColorRole | null {
+function themeRoleFromUtilities(element: Element): ThemeColorRole | "unknown" | null {
   const base = [...element.classList].filter((className) => !className.includes(":"));
   const variants = activeVariantUtilities(element);
   const paintedWidths = new Set(
@@ -391,13 +398,17 @@ function themeRoleFromUtilities(element: Element): ThemeColorRole | null {
     for (const prefix of THEME_UTILITY_PREFIXES[kind]) {
       const utility = prefix.slice(0, -1);
       if ((utility === "ring" || utility === "outline") && !paintedWidths.has(utility)) continue;
-      // Tailwind emits variant utilities after base ones, so an active variant color wins.
-      const variantColor = variants.find((className) => isColorUtility(className, prefix));
-      for (const className of variantColor === undefined ? base : [variantColor]) {
-        if (!className.startsWith(prefix)) continue;
+      // Variant colors beat base ones; within a tier CSS order decides, so a disagreement must probe.
+      const variantColors = variants.filter((className) => isColorUtility(className, prefix));
+      const roles = new Set<ThemeColorRole | undefined>();
+      for (const className of variantColors.length > 0 ? variantColors : base) {
+        if (!isColorUtility(className, prefix)) continue;
         const role = THEME_UTILITY_ROLES[className.slice(prefix.length).split("/", 1)[0] ?? ""];
-        if (role) return role;
+        roles.add(role);
       }
+      if (roles.size > 1) return "unknown";
+      const [onlyRole] = roles;
+      if (onlyRole) return onlyRole;
     }
   }
   return null;
@@ -419,6 +430,7 @@ export function inspectThemeRoleFromUtilitiesAtElement(
   if (initialElement.closest("[data-theme-editor-panel]")) return null;
   for (const candidate of themeInspectionCandidates(initialElement)) {
     const role = themeRoleFromUtilities(candidate);
+    if (role === "unknown") return null;
     if (role) return { element: candidate, role };
   }
   return null;

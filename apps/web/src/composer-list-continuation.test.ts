@@ -80,6 +80,46 @@ describe("composer list indentation", () => {
       expect(edit.cursorAfter).toBe(cursor);
     },
   );
+
+  // regression: #54824 Tab over a multi-line selection must indent every selected item
+  it("indents every selected bullet line by one level", () => {
+    const value = "- test\n- test\n- test\n  - test\n    - test";
+    const end = value.indexOf("\n", 7);
+    const edit = listIndentForTab(value, 0, end);
+    expect(edit).not.toBeNull();
+    expect(applyEdit(value, edit!)).toBe("  - test\n  - test\n- test\n  - test\n    - test");
+  });
+
+  it.each([
+    ["- a\n- b\n  - c\n- d", "- a\n  - b\n    - c\n- d"],
+    ["1. a\n2. b\n3. c\n4. d", "1. a\n   1. b\n   2. c\n2. d"],
+  ])("nests the selected lines of %j and undoes it with Shift+Tab", (value, expected) => {
+    const start = value.indexOf("b");
+    const end = value.indexOf("c") + 1;
+    const nest = listIndentForTab(value, start, end)!;
+    const nested = applyEdit(value, nest);
+    expect(nested).toBe(expected);
+    expect(nest.cursorAfter).toBe(expected.indexOf("c") + 1);
+    const outdent = listOutdentForTab(nested, nested.indexOf("b"), nest.cursorAfter)!;
+    expect(applyEdit(nested, outdent)).toBe(value);
+  });
+
+  it.each([
+    ["10. a\n- b\n  - c", "10. a\n    - b\n      - c"],
+    ["- a\n  - b\n- c", "- a\n    - b\n  - c"],
+    ["1. a\n2. b\n   1. c\n   2. d\n3. e", "1. a\n   1. b\n      1. c\n   2. d\n2. e"],
+  ])("keeps the nesting of the selected lines of %j", (value, expected) => {
+    const edit = listIndentForTab(value, value.indexOf("b"), value.indexOf("c") + 1)!;
+    expect(applyEdit(value, edit)).toBe(expected);
+  });
+
+  it("keeps the caret off a renumbered marker when the selection ends at a line start", () => {
+    const value = "8. a\n   1. b\n9. c";
+    const edit = listOutdentForTab(value, value.indexOf("b"), value.indexOf("9"))!;
+    const result = applyEdit(value, edit);
+    expect(result).toBe("8. a\n9. b\n10. c");
+    expect(edit.cursorAfter).toBe(result.indexOf("10."));
+  });
 });
 
 describe("nextOrderedMarkerText", () => {

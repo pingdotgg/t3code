@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - a build step script, not app code.
+// oxlint-disable effecttsgo/node-builtin-import -- a build step script, not app code.
 // Hashes the inputs that decide the native app, so a binary built for one hash runs any checkout
 // with the same hash: JavaScript changes keep it, native changes do not. It reads tracked and
 // untracked files that git does not ignore, and needs no installed dependencies:
