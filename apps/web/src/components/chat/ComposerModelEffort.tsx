@@ -25,7 +25,7 @@ import { Switch } from "../ui/switch";
 import type { ComposerControlSize } from "./ComposerControl";
 import { ComposerPermissionsSection, type RuntimeModeOption } from "./ComposerFooterControls";
 import { composerFloatingLayerProps, focusCheckedPermission } from "./composerEventScope";
-import { EffortGlyph, FastBolt, PersistentIcon, resolveEffortGlyph } from "./EffortGlyph";
+import { EffortGlyph, FastBolt, resolveEffortGlyph } from "./EffortGlyph";
 import { DockedPickerContext } from "./ProviderModelPicker";
 import {
   getTraitsSectionVisibility,
@@ -112,14 +112,15 @@ export function describeComposerEffort(
     columnControls(visibility.selectDescriptors, visibility.booleanDescriptors).effort
       ?.descriptor ?? null;
   const ultrathink = visibility.ultrathinkPromptControlled && reasoning === primary;
-  const effort = ultrathink
-    ? "ultrathink"
-    : getDescriptorStringValue(
-        reasoning?.type === "select" ? reasoning : null,
-        modelSelection,
-        traits.reportedModelSelection,
-      );
-  const glyph = reasoning?.type === "select" ? resolveEffortGlyph(reasoning, effort) : null;
+  const glyph =
+    reasoning?.type === "select"
+      ? resolveEffortGlyph(
+          reasoning,
+          ultrathink
+            ? "ultrathink"
+            : getDescriptorStringValue(reasoning, modelSelection, traits.reportedModelSelection),
+        )
+      : null;
   // Workflow levels such as Ultracode always show their name; the setting names every level.
   const word = glyph
     ? (glyph.special ?? (effortDisplay === "label" ? glyph.label : null))
@@ -164,7 +165,6 @@ export function describeComposerEffort(
         ) : glyph ? (
           <EffortGlyph count={glyph.count} filled={glyph.filled} size={size} />
         ) : null}
-        {effort === "persistent" ? <PersistentIcon /> : null}
         {fast ? <FastBolt ultra={display.speedLabel === "Ultrafast"} /> : null}
         {display.ultracode ? (
           <WorkflowIcon aria-hidden="true" data-composer-control-icon className="size-3" />
@@ -190,7 +190,6 @@ const COLUMN_LABEL = "px-2 pt-1.5 pb-1 font-medium text-muted-foreground text-xs
 
 function ColumnRow(props: {
   label: string;
-  icon?: ReactNode;
   /** Shown on hover; the column is too narrow to print it under the label. */
   description?: string | undefined;
   selected: boolean;
@@ -216,10 +215,7 @@ function ColumnRow(props: {
   } as const;
   const content = (
     <>
-      <span className="flex min-w-0 flex-1 items-center gap-1.5">
-        <span className="truncate">{props.label}</span>
-        {props.icon}
-      </span>
+      <span className="min-w-0 flex-1 truncate">{props.label}</span>
       {props.selected ? (
         <>
           {props.isDefault ? (
@@ -369,7 +365,6 @@ function EffortRows(props: { control: ColumnControl; traits: TraitsSelection; lo
         <ColumnRow
           key={option.id}
           label={option.label}
-          icon={option.id === "persistent" ? <PersistentIcon /> : null}
           selected={option.id === value}
           tabStop={shown ? option.id === value : index === 0}
           description={option.description}

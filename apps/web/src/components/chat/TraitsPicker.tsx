@@ -40,7 +40,6 @@ import { m, type MessageResolver } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import { Badge } from "../ui/badge";
 import { ComposerControl, ComposerControlIcon, type ComposerControlSize } from "./ComposerControl";
-import { PersistentIcon } from "./EffortGlyph";
 import { useComposerMenuState } from "./useComposerMenuState";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -459,9 +458,6 @@ const TraitsMenuContent = memo(function TraitsMenuContentImpl(props: TraitsSelec
                   <span className="flex w-full min-w-0 flex-col">
                     <span className="flex min-w-0 items-center gap-1">
                       <span className="min-w-0 truncate">{option.label}</span>
-                      {descriptor.id === "reasoningEffort" && option.id === "persistent" ? (
-                        <PersistentIcon />
-                      ) : null}
                       {option.isDefault ? <DefaultBadge /> : null}
                     </span>
                     {option.description ? (
