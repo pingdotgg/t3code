@@ -161,7 +161,7 @@ export interface McpInvocationScope {
   readonly requestNamespace: string;
   readonly thread: McpThreadCaller | undefined;
   readonly client: McpClientCaller | undefined;
-  /** False while the Linked environments beta is off here; `/mcp` reads it per request. */
+  /** False while a managed policy turns links off here. */
   readonly linkedEnvironments?: boolean;
   /** The broadest runtime mode an administrator lets a thread run in here. Unset is full access. */
   readonly runtimeModeCeiling?: RuntimeMode | undefined;
@@ -254,7 +254,7 @@ export const linkedCallersOnly = (): boolean => {
   return scope?.client?.linked === true;
 };
 
-/** `McpSchema.EnabledWhen` for tools that only serve links, hidden while the beta is off. */
+/** `McpSchema.EnabledWhen` for tools that only serve links, hidden while a policy turns them off. */
 export const hiddenWhileLinksOff = (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);

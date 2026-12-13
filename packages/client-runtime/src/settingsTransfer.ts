@@ -127,7 +127,6 @@ const applicationServerSettingsTransferPolicy = {
   hiddenThreadTags: "portable",
   hideTaggedThreads: "portable",
   guestSharingEnabled: "portable",
-  linkedEnvironmentsEnabled: "portable",
   threadGroupsEnabled: "portable",
   workflowsEnabled: "local",
   workflowSkippedRunsKept: "local",

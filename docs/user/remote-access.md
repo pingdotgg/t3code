@@ -117,7 +117,7 @@ open the environment in **Settings → Environments**, choose the matching code 
 
 ### Link two hosts over Noise
 
-Enable **Settings → Environments → Enable linked environments** on both hosts. Run
+Run
 `t3 auth connect-device noise-pin` on each and exchange the environment IDs
 and public keys through a channel you trust. Generate one shared token for
 this pair with `node -p "require('node:crypto').randomBytes(32).toString('base64url')"`.
@@ -402,16 +402,10 @@ This installs an AppArmor profile for Chrome's sandbox plus missing libraries an
 
 ## Link another environment
 
-Link two T3 Code machines (beta) so agents on one can launch, message, delegate to, and manage threads on the other.
+Link two T3 Code machines so agents on one can launch, message, delegate to, and manage threads on the other.
 
-Linked environments is enabled by default. Manage it for both machines in **Settings →
-Environments**. On mobile, open each machine's details from that page. On a headless
-server, open its address in a browser and pair to reach the same settings page, or add `"linkedEnvironmentsEnabled": true` to `settings.json` in its
-`userdata` directory, such as `~/.t3/userdata/settings.json`; a running server
-picks it up. While it is
-off on either machine, agents start nothing over a link between them. A task
-already running on the other machine still finishes, and if that machine has it
-off, its result arrives once it is back on.
+1. On the source machine, open **Settings → Environments → Linked environments → Link** (or drag from one machine's `+` to another on the Environments map, or run `t3 environment link <address> --pairing-code <code> --access <mode>`). Use **Link several…** or `--from <file>` for batch linking. Update both machines first: older versions refuse links unless **Settings → Labs → Linked environments** is on (or `"linkedEnvironmentsEnabled": true` in `userdata/settings.json`).
+2. Links are one-way (tick **Also link … back** for two-way) and do not chain. Links expire after 30 days of inactivity and can be revoked in **Settings → Sharing & access** or **Forget**.
 
 - **Access boundary**: Agents never get more permissions on the target than the link's access level or their own thread mode. Below Full access, linked agents can only modify threads they started and skip project setup scripts.
 - **Delegation**: Agents can target a linked machine with `delegate_task`, or ask you to link an unlinked machine via an in-thread approval card.

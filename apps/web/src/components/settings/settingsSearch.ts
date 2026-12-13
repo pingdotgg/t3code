@@ -707,12 +707,6 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("beta share guest invite link teammate watch t3 connect tunnel")],
   },
   {
-    id: "linked-environments-beta",
-    title: msg("Enable linked environments"),
-    to: "/settings/connections",
-    searchTerms: [msg("beta link another machine vps peer agents work there delegate")],
-  },
-  {
     id: "workflows-beta",
     title: msg("Workflows"),
     to: "/settings/labs",

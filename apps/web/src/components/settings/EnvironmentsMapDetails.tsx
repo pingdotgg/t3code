@@ -631,13 +631,24 @@ function Reconnect({ environment }: { readonly environment: EnvironmentPresentat
   );
 }
 
-function linksNote(node: FleetEnvironmentNode, gt: GT): string | null {
+function linksNote(
+  node: FleetEnvironmentNode,
+  environment: EnvironmentPresentation | undefined,
+  gt: GT,
+): string | null {
   if (node.phase !== "connected") {
     return gt`Not connected, so its links are not shown.`;
   }
   switch (node.outgoing) {
-    case "off":
-      return gt`To link from ${{ label: node.label }}, enable linking for it above.`;
+    case "off": {
+      const policy = environment?.serverConfig?.managedPolicy;
+      if (policy?.limits?.linkedEnvironments === false) {
+        return policy.organization
+          ? gt`Linked environments is turned off on ${{ label: node.label }} by ${{ organization: policy.organization }}'s policy.`
+          : gt`Linked environments is turned off on ${{ label: node.label }} by policy.`;
+      }
+      return gt`Linked environments is not available on ${{ label: node.label }}. Update T3 Code there to link from it.`;
+    }
     case "unknown":
       return gt`This app may not read the links ${{ label: node.label }} holds.`;
     case "error":
@@ -782,7 +793,7 @@ function NodeDetails({
   }
   const environment = environments.find((entry) => entry.environmentId === node.environmentId);
   const saved = environment ? renderSavedEnvironment(environment) : null;
-  const note = linksNote(node, gt);
+  const note = linksNote(node, environment, gt);
   const loaded = node.outgoing === "loaded";
   return (
     <>

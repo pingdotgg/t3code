@@ -121,7 +121,7 @@ describe("EnvironmentsMap", () => {
     });
   });
 
-  it("points above the map when linked environments is disabled on a selected machine", async () => {
+  it("explains when linked environments is unavailable on a selected machine", async () => {
     const graph = buildFleetGraph({
       clientLabel: "This browser",
       environments: [
@@ -157,7 +157,11 @@ describe("EnvironmentsMap", () => {
     );
 
     await expect
-      .element(screen.getByText("To link from hub, enable linking for it above."))
+      .element(
+        screen.getByText(
+          "Linked environments is not available on hub. Update T3 Code there to link from it.",
+        ),
+      )
       .toBeVisible();
   });
 });

@@ -51,9 +51,7 @@ import { EnvironmentIconMenu } from "./EnvironmentIconPicker";
 import { RenameEnvironmentDialog } from "./RenameEnvironmentDialog";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
 import { EnvironmentsMap } from "./EnvironmentsMap";
-import { LinkedEnvironmentEnableSettings } from "./LinkedEnvironmentEnableSettings";
 import { LinkedEnvironmentsSettings } from "./LinkedEnvironmentsSettings";
-import { supportsPeerLinks, useEnvironmentSettingTargets } from "./useEnvironmentSettingTargets";
 import { type AddEnvironmentPrefill, addEnvironmentPrefillAtom } from "~/state/linkedThreadView";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
@@ -212,10 +210,6 @@ function ConnectionsSettingsContent({
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
   const m = useMessages();
-  const linkingTargets = useEnvironmentSettingTargets(
-    ["linkedEnvironmentsEnabled"],
-    (environment) => view === "environments" && supportsPeerLinks(environment),
-  );
   const desktopBridge = window.desktopBridge;
   const { environments } = useEnvironments();
   const primaryEnvironment = usePrimaryEnvironment();
@@ -1415,13 +1409,11 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
 
   return (
     <SettingsPageContainer>
-      <SettingsSection
-        id={hasLocalEnvironmentSetting ? "this-app" : "linked-environment-settings"}
-        title={hasLocalEnvironmentSetting ? t("This app") : gt`Linking between environments`}
-      >
-        {hasLocalEnvironmentSetting ? <LocalEnvironmentSetting /> : null}
-        <LinkedEnvironmentEnableSettings settingTargets={linkingTargets} />
-      </SettingsSection>
+      {hasLocalEnvironmentSetting ? (
+        <SettingsSection id="this-app" title={t("This app")}>
+          <LocalEnvironmentSetting />
+        </SettingsSection>
+      ) : null}
       <SettingsSection
         {...searchableSetting("remote-environments")}
         title={t("Environments")}
