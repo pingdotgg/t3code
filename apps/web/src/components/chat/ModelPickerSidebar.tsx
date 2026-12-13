@@ -78,9 +78,9 @@ const ModelPickerSidebarItem = memo(function ModelPickerSidebarItem(props: {
   const button = (
     <Toolbar.Button
       className={cn(
-        "relative isolate flex shrink-0 cursor-pointer items-center justify-center transition-colors hover:bg-foreground/10 focus-visible:bg-foreground/10 focus-visible:outline-none",
+        "relative isolate flex shrink-0 cursor-pointer items-center justify-center transition-colors hover:bg-foreground/[0.06] focus-visible:bg-foreground/[0.08] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
         props.horizontal
-          ? "size-9 rounded-lg aria-pressed:bg-foreground/[0.11]"
+          ? "size-8 rounded-md aria-pressed:bg-foreground/[0.08] not-focus-visible:aria-pressed:ring-1 not-focus-visible:aria-pressed:ring-inset not-focus-visible:aria-pressed:ring-border/50"
           : "aspect-square w-full rounded-md",
         isDisabled && "opacity-50 cursor-not-allowed hover:bg-transparent",
       )}
@@ -111,8 +111,8 @@ const ModelPickerSidebarItem = memo(function ModelPickerSidebarItem(props: {
         acpRegistryAgentId={props.entry.acpRegistryAgentId}
         acpRegistryIconUrl={props.entry.acpRegistryIconUrl}
         showBadge={showInstanceBadge}
-        className="size-6 z-30"
-        iconClassName="size-5"
+        className={props.horizontal ? "size-5 z-30" : "size-6 z-30"}
+        iconClassName={props.horizontal ? "size-4.5" : "size-5"}
         indicatorBackground={
           props.hovered && !isDisabled
             ? "var(--muted)"
@@ -175,9 +175,9 @@ function FavoritesTab(props: { selected: boolean; horizontal: boolean; onSelect:
           render={
             <Toolbar.Button
               className={cn(
-                "relative isolate flex shrink-0 cursor-pointer items-center justify-center transition-colors hover:bg-foreground/10 focus-visible:bg-foreground/10 focus-visible:outline-none",
+                "relative isolate flex shrink-0 cursor-pointer items-center justify-center transition-colors hover:bg-foreground/[0.06] focus-visible:bg-foreground/[0.08] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                 props.horizontal
-                  ? "size-9 rounded-lg aria-pressed:bg-foreground/[0.11] aria-pressed:text-primary"
+                  ? "size-8 rounded-md text-muted-foreground hover:text-foreground aria-pressed:bg-foreground/[0.08] aria-pressed:text-primary not-focus-visible:aria-pressed:ring-1 not-focus-visible:aria-pressed:ring-inset not-focus-visible:aria-pressed:ring-border/50"
                   : "aspect-square w-full rounded-md",
               )}
               onClick={props.onSelect}
@@ -185,7 +185,14 @@ function FavoritesTab(props: { selected: boolean; horizontal: boolean; onSelect:
               aria-label={t("Favorites")}
               aria-pressed={props.selected}
             >
-              <StarIcon className="size-5 fill-current shrink-0" aria-hidden />
+              <StarIcon
+                className={cn(
+                  "shrink-0",
+                  props.horizontal ? "size-4" : "size-5 fill-current",
+                  props.horizontal && props.selected && "fill-current",
+                )}
+                aria-hidden
+              />
             </Toolbar.Button>
           }
         />
@@ -249,12 +256,12 @@ function HorizontalModelPickerSidebar(props: SidebarProps & { onFocusList?: () =
             <TooltipTrigger
               render={
                 <Toolbar.Button
-                  className="relative isolate flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground focus-visible:bg-foreground/10 focus-visible:text-foreground focus-visible:outline-none"
+                  className="relative isolate flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground/75 transition-colors hover:bg-foreground/[0.06] hover:text-foreground focus-visible:bg-foreground/[0.08] focus-visible:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                   onClick={props.onAddProvider}
                   type="button"
                   aria-label={m(msg("Add provider"))}
                 >
-                  <PlusIcon className="size-5 shrink-0" aria-hidden />
+                  <PlusIcon className="size-4 shrink-0" aria-hidden />
                 </Toolbar.Button>
               }
             />
