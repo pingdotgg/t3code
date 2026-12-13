@@ -201,6 +201,10 @@ export const withInvincibleAgent = Effect.fn("withInvincibleAgent")(function* (
   const latestCache = yield* Ref.make<
     { readonly at: number; readonly release: Option.Option<Release> } | undefined
   >(undefined);
+  // What the last lookup found, which a fresh maintenance read leaves: shown while checks are off.
+  const lastFound = yield* Ref.make<
+    { readonly at: number; readonly release: Option.Option<Release> } | undefined
+  >(undefined);
   const { fail } = options;
 
   const agentDirectory = path.join(options.toolsDir, INVINCIBLE_AGENT_ID);
@@ -567,6 +571,7 @@ export const withInvincibleAgent = Effect.fn("withInvincibleAgent")(function* (
     }
     const found = { at: now, release: yield* fetchLatest };
     yield* Ref.set(latestCache, found);
+    if (Option.isSome(found.release)) yield* Ref.set(lastFound, found);
     return found;
   });
 
@@ -634,7 +639,7 @@ export const withInvincibleAgent = Effect.fn("withInvincibleAgent")(function* (
       Effect.map((settings) => settings.enableProviderUpdateChecks),
       Effect.orElseSucceed(() => true),
     );
-    const found = checks ? yield* latest(false) : undefined;
+    const found = checks ? yield* latest(false) : yield* Ref.get(lastFound);
     const advisory = createProviderVersionAdvisory({
       driver: provider.driver,
       currentVersion: provider.version,

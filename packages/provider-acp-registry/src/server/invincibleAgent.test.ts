@@ -716,6 +716,35 @@ describe("Invincible-Agent in a server's agent catalog", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("with update checks off, offers the version a check the user asked for found", () =>
+    Effect.gen(function* () {
+      const toolchain = yield* makeToolchain({ INVINCIBLE_AGENT_MODEL: "deepseek-flash" });
+      let asked = 0;
+      const npm = () => {
+        asked += 1;
+        return npmLatest("0.3.0")();
+      };
+      yield* Effect.gen(function* () {
+        const managed = yield* managedVersion;
+        // The check, as the maintenance runner makes it: maintenance read afresh, then the lookup.
+        const maintenance = yield* managed.maintenance({ fresh: true });
+        expect(yield* maintenance.lookupLatestVersion!).toBe("0.3.0");
+        expect(asked).toBe(1);
+        const offered = yield* managed.withVersionAdvisory(readySnapshot(INVINCIBLE_AGENT_VERSION));
+        expect(offered.versionAdvisory).toMatchObject({
+          status: "behind_latest",
+          latestVersion: "0.3.0",
+          canUpdate: true,
+        });
+        // A later refresh reads maintenance afresh too, and still asks npm nothing.
+        yield* managed.maintenance({ fresh: true });
+        const later = yield* managed.withVersionAdvisory(readySnapshot(INVINCIBLE_AGENT_VERSION));
+        expect(later.versionAdvisory).toMatchObject({ latestVersion: "0.3.0" });
+        expect(asked).toBe(1);
+      }).pipe(Effect.provide(catalogLayer(toolchain.environment, undefined, npm)));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("offers no update while the npm registry can't be reached, and runs the pin", () =>
     Effect.gen(function* () {
       const toolchain = yield* makeToolchain({ INVINCIBLE_AGENT_MODEL: "deepseek-flash" });
