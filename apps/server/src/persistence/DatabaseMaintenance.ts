@@ -12,9 +12,11 @@ import * as Schema from "effect/Schema";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodeURL from "node:url";
+import type * as Migrator from "effect/sql/Migrator";
 import * as SqlClient from "effect/sql/SqlClient";
 import { isSqlError } from "effect/sql/SqlError";
 
+import { checkMigrations, checkDatabaseFile } from "./Migrations.ts";
 import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
 import { rebuildMessageSearch } from "../orchestration-v2/messageSearchIndex.ts";
 
@@ -146,14 +148,17 @@ export class DatabaseMaintenance extends Context.Service<
         readonly deletedEventCount: number;
         readonly deletedReceiptCount: number;
       },
-      DatabaseMissingError | DatabaseInUseError | DatabaseCompactError
+      DatabaseMissingError | DatabaseInUseError | DatabaseCompactError | Migrator.MigrationError
     >;
     /** Deletes only the pre-0.1.0 database; earlier versions still use it. */
     readonly removeLegacyDatabase: (
       databasePath: string,
     ) => Effect.Effect<
       void,
-      DatabaseInUseError | LegacyDatabaseRemoveError | LegacyDatabaseHasUnmigratedRecordsError
+      | Migrator.MigrationError
+      | DatabaseInUseError
+      | LegacyDatabaseRemoveError
+      | LegacyDatabaseHasUnmigratedRecordsError
     >;
   }
 >()("t3/persistence/DatabaseMaintenance") {}
@@ -193,6 +198,7 @@ const lockExclusively = Effect.fn("DatabaseMaintenance.lockExclusively")(functio
     ),
   );
   yield* sql`COMMIT`;
+  yield* checkMigrations();
 });
 
 const make = Effect.gen(function* () {
@@ -263,6 +269,7 @@ const make = Effect.gen(function* () {
       onStep: (step: DatabaseCompactStep) => Effect.Effect<void> = () => Effect.void,
     ) {
       yield* locate(databasePath);
+      yield* checkDatabaseFile(databasePath);
       const beforeBytes = Number((yield* fs.stat(databasePath)).size);
       const result = yield* Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
@@ -297,7 +304,9 @@ const make = Effect.gen(function* () {
     (effect, databasePath) =>
       effect.pipe(
         Effect.mapError((cause) =>
-          isDomainError(cause) ? cause : new DatabaseCompactError({ path: databasePath, cause }),
+          isDomainError(cause) || cause._tag === "MigrationError"
+            ? cause
+            : new DatabaseCompactError({ path: databasePath, cause }),
         ),
       ),
   );
@@ -306,6 +315,8 @@ const make = Effect.gen(function* () {
     function* (databasePath: string) {
       const legacy = legacyPath(databasePath);
       if (!(yield* fs.exists(legacy))) return;
+      yield* checkDatabaseFile(databasePath);
+      yield* checkDatabaseFile(legacy);
       // Delete the database before WAL to preserve commits if unlink fails.
       const removeFiles = Effect.forEach(
         ["", "-wal", "-shm"],
@@ -332,6 +343,7 @@ const make = Effect.gen(function* () {
     (effect, databasePath) =>
       effect.pipe(
         Effect.mapError((cause) =>
+          cause._tag === "MigrationError" ||
           cause._tag === "DatabaseInUseError" ||
           cause._tag === "LegacyDatabaseHasUnmigratedRecordsError"
             ? cause
