@@ -155,7 +155,7 @@ export function publishRepairWal(
   source: NodeFS.BigIntStats,
   wal: string,
   verified: NodeFS.BigIntStats,
-  onCommit: () => void,
+  onState: (state: "linked" | "removed" | "committed") => void,
 ) {
   const directory = NodePath.dirname(resolved);
   syncDirectory(directory);
@@ -198,7 +198,9 @@ export function publishRepairWal(
     NodeFS.fsyncSync(fd);
     const incomplete = NodeFS.fstatSync(fd, { bigint: true });
     NodeFS.linkSync(wal, target);
-    // Linking changes ctime. A restore can preserve mtime even when it changes the bytes.
+    onState("linked");
+    // Linking changes ctime. If this first stat fails, a later sample cannot
+    // rule out an intervening restore that preserved mtime. Leave recovery to SQLite.
     const linkedCtime = NodeFS.fstatSync(fd, { bigint: true }).ctimeNs;
     const ownsLink = () => {
       const linked = NodeFS.lstatSync(target, { bigint: true, throwIfNoEntry: false });
@@ -221,10 +223,13 @@ export function publishRepairWal(
         throw new Error("Could not complete repair WAL");
       }
     } catch (cause) {
-      if (ownsLink()) NodeFS.unlinkSync(target);
+      if (ownsLink()) {
+        NodeFS.unlinkSync(target);
+        onState("removed");
+      }
       throw cause;
     }
-    onCommit();
+    onState("committed");
     NodeFS.fsyncSync(fd);
   } finally {
     NodeFS.closeSync(fd);

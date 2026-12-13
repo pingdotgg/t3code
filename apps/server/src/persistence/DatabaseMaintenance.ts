@@ -70,11 +70,19 @@ export class DatabaseInspectError extends Schema.TaggedError<DatabaseInspectErro
 
 export class DatabaseCompactError extends Schema.TaggedError<DatabaseCompactError>()(
   "DatabaseCompactError",
-  { path: Schema.String, cause: Schema.Defect(), committed: Schema.optional(Schema.Boolean) },
+  {
+    path: Schema.String,
+    cause: Schema.Defect(),
+    committed: Schema.optional(Schema.Boolean),
+    incompleteWal: Schema.optional(Schema.Boolean),
+  },
 ) {
   override get message() {
     if (this.committed) {
       return "SQLite committed the repair, but the final checks or checkpoint failed. Keep the database and its write-ahead log together. Close other apps using the database and check free disk space before restarting.";
+    }
+    if (this.incompleteWal) {
+      return "Repair stopped before commit. An incomplete write-ahead log may still take up disk space. Keep it with the database. Start the T3 Code server normally so SQLite can recover before you retry.";
     }
     return "Database compaction failed. Check that no other process has the database open and enough disk space is available.";
   }
@@ -390,12 +398,15 @@ const repairWithWal = Effect.fn("DatabaseMaintenance.repairWithWal")(function* (
   const [mode] = yield* sql<{ journal_mode: string }>`PRAGMA journal_mode = DELETE`;
   if (mode?.journal_mode !== "delete") return yield* failed("Could not close the previous WAL");
   let committed = false;
+  let incompleteWal = false;
   yield* Effect.try({
     try: () =>
-      publishRepairWal(databasePath, resolved, source, wal, staged, () => {
-        committed = true;
+      publishRepairWal(databasePath, resolved, source, wal, staged, (state) => {
+        committed = state === "committed";
+        incompleteWal = state === "linked";
       }),
-    catch: (cause) => new DatabaseCompactError({ path: databasePath, cause, committed }),
+    catch: (cause) =>
+      new DatabaseCompactError({ path: databasePath, cause, committed, incompleteWal }),
   });
   yield* fs
     .remove(wal)
