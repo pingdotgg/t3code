@@ -34,6 +34,7 @@ import { type ReviewCommentContext } from "../../reviewCommentContext";
 import { collapseExpandedComposerCursor } from "../../composer-logic";
 import { restoreTrailingTokenSpace } from "@t3tools/shared/composerInlineTokens";
 import { collectComposerPromptInlineTokens } from "@t3tools/client-runtime/composer-editor/mentions";
+import { composerVimClaimsMapping } from "../../composer-vim";
 import { readResizeImageAttachments } from "../../hooks/useResizeImageAttachments";
 import { compressImageForStash } from "../../lib/imageCompression";
 import {
@@ -985,16 +986,7 @@ export function useComposerStash(input: {
         // A side chat's composer claims the keys pressed in its pane or its popups; the main one takes the rest.
         when: (event) => {
           if (isSideChatShortcutTarget(event.target) !== embedded) return false;
-          if (
-            event.ctrlKey &&
-            !event.metaKey &&
-            !event.altKey &&
-            event.target instanceof HTMLElement
-          ) {
-            const claimed = event.target.closest("[data-vim-ctrl]")?.getAttribute("data-vim-ctrl");
-            if (claimed?.split(",").includes(event.key.toLowerCase())) return false;
-          }
-          return true;
+          return !composerVimClaimsMapping(event);
         },
       },
     );

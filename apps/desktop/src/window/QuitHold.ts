@@ -34,7 +34,7 @@ export interface QuitShortcutOptions {
 
 export function makeQuitShortcutHandler(
   options: QuitShortcutOptions,
-): (event: { preventDefault: () => void }, input: QuitHoldKeyInput) => void {
+): (event: { preventDefault: () => void }, input: QuitHoldKeyInput, claimed?: boolean) => void {
   const modifierKey = options.platform === "darwin" ? "meta" : "control";
   let watchdog: NodeJS.Timeout | undefined;
   let holding = false;
@@ -90,7 +90,7 @@ export function makeQuitShortcutHandler(
     watchdog = setTimeout(quitNow, quietPeriodMs);
   };
 
-  return (event, input) => {
+  return (event, input, claimed = false) => {
     const key = input.key.toLowerCase();
     // A non-Latin letter falls back to its physical key, as the menu's quit accelerator does.
     // Punctuation on the Q key (Dvorak's ') does not.
@@ -134,7 +134,7 @@ export function makeQuitShortcutHandler(
       return;
     }
 
-    if (!modifierDown || extraModifierDown || !isQ) {
+    if (claimed || !modifierDown || extraModifierDown || !isQ) {
       if (key === modifierKey && !extraModifierDown) return;
 
       // release() also runs on fresh keydown after a missing macOS keyUp.

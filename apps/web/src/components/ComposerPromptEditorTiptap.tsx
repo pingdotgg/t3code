@@ -193,6 +193,7 @@ import {
   type ComposerVimHooks,
   composerVimController,
   enableComposerVim,
+  handleComposerVimKeyDown,
   readComposerVimMode,
   readComposerVimState,
   setComposerVimState,
@@ -1448,11 +1449,6 @@ function ComposerPromptEditorTiptapInner(
         event,
       ) ?? false,
     isAppShortcut: (event) => hasCommandForKeyDown(event),
-    indentList: (more) =>
-      readCallbacks().onCommandKeyDown?.(
-        "Tab",
-        new KeyboardEvent("keydown", { key: "Tab", shiftKey: !more }),
-      ) ?? false,
   };
   const vimPanelRef = useRef<HTMLDivElement>(null);
 
@@ -1775,10 +1771,7 @@ function ComposerPromptEditorTiptapInner(
               code: event.code,
               shiftKey: event.key === "Enter" && event.shiftKey,
             };
-            if (
-              !view.composing &&
-              composerVimController(view)?.handleKeyDown(event, composerVimHooks)
-            ) {
+            if (!view.composing && handleComposerVimKeyDown(view, event, composerVimHooks)) {
               event.preventDefault();
               event.stopPropagation();
               return true;
@@ -2805,7 +2798,7 @@ function ComposerPromptEditorTiptapInner(
                 <div
                   ref={vimPanelRef}
                   hidden
-                  className="composer-vim-panel col-start-1 row-start-2 flex min-w-0 items-center gap-1 font-mono text-xs text-muted-foreground"
+                  className="composer-vim-panel col-start-1 row-start-2 flex max-h-40 min-w-0 items-center gap-1 overflow-y-auto font-mono text-xs text-muted-foreground"
                 />
               </>
             ) : null}

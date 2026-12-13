@@ -158,7 +158,7 @@ function isVimCtrlEscapeTarget(event: KeyboardEvent) {
     !event.altKey &&
     (event.key === "[" || event.code === "BracketLeft") &&
     event.target instanceof HTMLElement &&
-    event.target.closest("[data-vim-enabled], .composer-vim-panel") !== null
+    event.target.closest('[data-vim-enabled][contenteditable="true"], .composer-vim-panel') !== null
   );
 }
 

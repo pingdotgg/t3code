@@ -10,12 +10,13 @@ import {
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 import type { ComposerContextClipboardFragment } from "@t3tools/contracts";
 
+import { isElementOfAnyWindow } from "./lib/ownerWindow";
 import {
   composerVimOffset,
   composerVimPosition,
   projectComposerVimDocument,
 } from "./composer-vim-projection";
-import type { VimMode } from "./vim/vimBuffer";
+import { type VimMode, vimSearchPattern } from "./vim/vimBuffer";
 
 export interface ComposerVimState {
   readonly mode: VimMode;
@@ -52,12 +53,11 @@ export interface ComposerVimHooks {
   history(direction: "backward" | "forward", event: KeyboardEvent): boolean;
   /** True when an app shortcut is bound to this key. */
   isAppShortcut(event: KeyboardEvent): boolean;
-  /** Indents or outdents the list item at the cursor the way Tab does; true when it did. */
-  indentList(more: boolean): boolean;
 }
 
 export interface ComposerVimController {
   handleKeyDown(event: KeyboardEvent, hooks: ComposerVimHooks): boolean;
+  claimsMapping(event: KeyboardEvent): boolean;
   /** Handles text produced by dead-key sequences in non-insert vim modes. */
   handleTextInput(text: string): boolean;
   /** Updates vim mode when the editor transitions between disabled and editable. */
@@ -84,11 +84,30 @@ export interface ComposerVimOptions {
   readonly vimrc: string;
 }
 
-const controllers = new WeakMap<EditorView, ComposerVimController>();
+const controllers = new WeakMap<Element, ComposerVimController>();
+const loading = new WeakMap<EditorView, { escape: boolean }>();
 
 /** The vim controller attached to an editor, once its engine has loaded. */
 export function composerVimController(view: EditorView): ComposerVimController | undefined {
-  return controllers.get(view);
+  return controllers.get(view.dom);
+}
+
+export function composerVimClaimsMapping(event: KeyboardEvent): boolean {
+  const editor = isElementOfAnyWindow(event.target) && event.target.closest("[data-vim-enabled]");
+  return !!editor && controllers.get(editor)?.claimsMapping(event) === true;
+}
+
+export function handleComposerVimKeyDown(
+  view: EditorView,
+  event: KeyboardEvent,
+  hooks: ComposerVimHooks,
+) {
+  const controller = composerVimController(view);
+  if (controller) return controller.handleKeyDown(event, hooks);
+  const pending = loading.get(view);
+  if (!pending || event.key !== "Escape" || !view.editable || event.isComposing) return false;
+  if (!hooks.dismiss(event)) pending.escape = true;
+  return true;
 }
 
 /** Outside insert mode, typed text never reaches the draft. */
@@ -104,18 +123,24 @@ export function blocksComposerVimTextInput(state: EditorState): boolean {
 export function enableComposerVim(editor: Editor, options: ComposerVimOptions): () => void {
   let cancelled = false;
   const view = editor.view;
+  const dom = view.dom;
+  const pending = { escape: false };
+  loading.set(view, pending);
   void import("./composer-vim-controller")
     .then(({ createComposerVimController }) => {
       if (cancelled || editor.isDestroyed) return;
-      controllers.set(view, createComposerVimController(editor, options));
+      loading.delete(view);
+      controllers.set(dom, createComposerVimController(editor, options, pending.escape));
     })
     .catch((error) => {
+      if (!cancelled) loading.delete(view);
       console.error("Failed to load composer vim mode", error);
     });
   return () => {
     cancelled = true;
-    controllers.get(view)?.destroy();
-    controllers.delete(view);
+    loading.delete(view);
+    controllers.get(dom)?.destroy();
+    controllers.delete(dom);
   };
 }
 
@@ -158,7 +183,7 @@ function searchDecorations(state: EditorState, query: RegExp): Decoration[] {
   const cached = searchDecorationCache.get(state.doc);
   if (cached?.query === query) return cached.decorations;
   const projection = projectComposerVimDocument(state.doc);
-  const pattern = new RegExp(query.source, query.global ? query.flags : `${query.flags}g`);
+  const pattern = vimSearchPattern(query);
   const decorations: Decoration[] = [];
   let steps = 0;
   for (const match of projection.text.matchAll(pattern)) {

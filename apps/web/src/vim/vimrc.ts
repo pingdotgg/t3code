@@ -43,8 +43,10 @@ const KEY_NAMES: Record<string, string> = {
   right: "Right",
   home: "Home",
   end: "End",
-  lt: "lt",
-  bar: "Bar",
+  pageup: "PageUp",
+  pagedown: "PageDown",
+  lt: "<",
+  bar: "|",
 };
 
 function contextsFor(prefix: string, bang: boolean): EngineContext[] {
@@ -69,6 +71,7 @@ function canonicalKey(written: string): string {
   }
   let key: string;
   if (name.length === 1) {
+    if (modifiers.length === 1 && modifiers[0] === "S") return name.toUpperCase();
     if (modifiers.includes("S")) key = name.toUpperCase();
     else if (modifiers.length > 0 && /^[a-zA-Z]$/.test(name)) key = name.toLowerCase();
     else key = name;
@@ -135,7 +138,7 @@ export function parseVimrc(source: string) {
         report("unsupported", lhs);
         return;
       }
-      const mapping = { rhs: keys(split[2]!), noremap: Boolean(nore) };
+      const mapping = { rhs: keys(split[2]!).replace(/<nop>/gi, ""), noremap: Boolean(nore) };
       for (const context of contextsFor(prefix, bang === "!")) {
         mappings[context].set(lhs, mapping);
       }

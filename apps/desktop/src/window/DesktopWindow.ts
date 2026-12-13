@@ -905,14 +905,20 @@ export const make = Effect.gen(function* () {
         void runPromise(electronApp.quit);
       },
     });
-    const syncMenuShortcuts = (contents: Electron.WebContents, input: Electron.Input) => {
+    const handleWindowShortcut = (
+      target: Electron.BrowserWindow,
+      event: Electron.Event,
+      input: Electron.Input,
+    ) => {
+      const contents = target.webContents;
       const mac = environment.platform === "darwin";
       const plainModifier = (mac ? input.meta : input.control) && !input.alt && !input.shift;
       const key = input.key.toLowerCase();
+      const claimed = !mac && plainModifier && isVimMenuKeyClaimed(contents.id, key);
+      quitShortcutHandler(event, input, claimed);
+      if (target.isDestroyed()) return;
       contents.setIgnoreMenuShortcuts(
-        plainModifier &&
-          ((contents === window.webContents && key === "w") ||
-            (!mac && isVimMenuKeyClaimed(contents.id, key))),
+        claimed || (plainModifier && target === window && key === "w"),
       );
     };
     window.webContents.on("did-create-window", (popout, { frameName }) => {
@@ -945,8 +951,7 @@ export const make = Effect.gen(function* () {
       // A focused pop-out must not let the quit shortcut skip its confirmation.
       const popoutContentsId = popout.webContents.id;
       popout.webContents.on("before-input-event", (event, input) => {
-        quitShortcutHandler(event, input);
-        if (!popout.isDestroyed()) syncMenuShortcuts(popout.webContents, input);
+        handleWindowShortcut(popout, event, input);
       });
       // The document must stay the empty one the app draws into.
       popout.webContents.on("will-navigate", (event, url) => {
@@ -1004,10 +1009,9 @@ export const make = Effect.gen(function* () {
       }
     });
     window.webContents.on("before-input-event", (event, input) => {
-      quitShortcutHandler(event, input);
+      handleWindowShortcut(window, event, input);
       if (window.isDestroyed()) return;
       altMenuTap?.onKey(input);
-      syncMenuShortcuts(window.webContents, input);
       // A held Cmd/Ctrl+W closes one tab or terminal, not each one behind it.
       if (input.type !== "keyDown" || !input.isAutoRepeat) return;
       const modifier = environment.platform === "darwin" ? input.meta : input.control;

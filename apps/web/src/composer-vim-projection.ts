@@ -21,40 +21,55 @@ const LAST_ATOM_CODE = 0xdfff;
 const MAX_ATOM_SLOTS = LAST_ATOM_CODE - FIRST_ATOM_CODE + 1;
 // Unicode mode skips the low half of real surrogate pairs.
 export const COMPOSER_VIM_ATOM = /[\udc00-\udfff]/gu;
-const atomByCharacter = new Map<string, ProseMirrorNode>();
+// Projections and registers retain their bindings. Only reuse a slot once neither can read it.
+const atomByCharacter = new Map<string, WeakRef<ProseMirrorNode>>();
 const characterByAtom = new Map<string, string>();
 const atomJsonKeyCache = new WeakMap<ProseMirrorNode, string>();
 
-function atomCharacter(node: ProseMirrorNode): string {
+function atomCharacter(node: ProseMirrorNode, atoms: Set<ProseMirrorNode>): string {
   let key = atomJsonKeyCache.get(node);
   if (key === undefined) {
     key = JSON.stringify(node.toJSON());
     atomJsonKeyCache.set(node, key);
   }
   const existing = characterByAtom.get(key);
-  if (existing) {
-    characterByAtom.delete(key);
-    characterByAtom.set(key, existing);
+  const bound = existing && atomByCharacter.get(existing)?.deref();
+  if (existing && bound) {
+    atoms.add(bound);
     return existing;
   }
-  let character: string;
-  if (characterByAtom.size < MAX_ATOM_SLOTS) {
+  let character = existing;
+  if (!character && characterByAtom.size < MAX_ATOM_SLOTS) {
     character = String.fromCharCode(FIRST_ATOM_CODE + characterByAtom.size);
-  } else {
-    const oldestKey = characterByAtom.keys().next().value!;
-    character = characterByAtom.get(oldestKey)!;
-    characterByAtom.delete(oldestKey);
-    // Invalidate cached projections so no document keeps a recycled code pointing at another atom.
-    projections = new WeakMap();
+  }
+  if (!character) {
+    for (const [oldKey, code] of characterByAtom) {
+      if (atomByCharacter.get(code)?.deref()) continue;
+      characterByAtom.delete(oldKey);
+      character = code;
+      break;
+    }
+    // The object replacement character is never decoded as another chip.
+    if (!character) return "\ufffc";
   }
   characterByAtom.set(key, character);
-  atomByCharacter.set(character, node);
+  atomByCharacter.set(character, new WeakRef(node));
+  atoms.add(node);
   return character;
+}
+
+export function registerAtoms(text: string): ProseMirrorNode[] {
+  const atoms = new Set<ProseMirrorNode>();
+  for (const match of text.matchAll(COMPOSER_VIM_ATOM)) {
+    const node = atomByCharacter.get(match[0])?.deref();
+    if (node) atoms.add(node);
+  }
+  return [...atoms];
 }
 
 /** The atom a character stands for, when it exists in this schema. */
 function composerVimAtom(character: string, schema: Schema): ProseMirrorNode | null {
-  const node = atomByCharacter.get(character);
+  const node = atomByCharacter.get(character)?.deref();
   if (!node) return null;
   if (node.type.schema === schema) return node;
   try {
@@ -68,7 +83,7 @@ function composerVimAtom(character: string, schema: Schema): ProseMirrorNode | n
 /** A chip reads as its prompt reference on the clipboard and in code blocks. */
 export function expandComposerVimAtoms(text: string): string {
   return text.replace(COMPOSER_VIM_ATOM, (character) => {
-    const node = atomByCharacter.get(character);
+    const node = atomByCharacter.get(character)?.deref();
     if (!node) return "";
     const { schema } = node.type;
     const block = node.isInline ? schema.nodes.paragraph!.create(null, node) : node;
@@ -94,7 +109,7 @@ export function composerVimInlineContent(
   return Fragment.from(nodes);
 }
 
-let projections = new WeakMap<ProseMirrorNode, ComposerVimProjection>();
+const projections = new WeakMap<ProseMirrorNode, ComposerVimProjection>();
 
 export function projectComposerVimDocument(
   doc: ProseMirrorNode,
@@ -105,6 +120,7 @@ export function projectComposerVimDocument(
     if (cached) return cached;
   }
   let text = "";
+  const atoms = new Set<ProseMirrorNode>();
   const positions: number[] = [];
   const blockBreaks = new Set<number>();
   let lineEnd: number | null = null;
@@ -124,7 +140,7 @@ export function projectComposerVimDocument(
           for (let index = 0; index < child.text!.length; index += 1) positions.push(start + index);
           return;
         }
-        text += child.type.name === "hardBreak" ? "\n" : atomCharacter(child);
+        text += child.type.name === "hardBreak" ? "\n" : atomCharacter(child, atoms);
         positions.push(start);
       });
       lineEnd = position + 1 + node.content.size;
@@ -132,7 +148,7 @@ export function projectComposerVimDocument(
     }
     if (node.isLeaf && node.isBlock) {
       startLine();
-      text += atomCharacter(node);
+      text += atomCharacter(node, atoms);
       positions.push(position);
       lineEnd = position + node.nodeSize;
       return false;
@@ -144,7 +160,7 @@ export function projectComposerVimDocument(
   for (let index = text.indexOf("\n"); index !== -1; index = text.indexOf("\n", index + 1)) {
     lineStarts.push(index + 1);
   }
-  const projection = { text, lineStarts, positions, blockBreaks };
+  const projection = { text, lineStarts, positions, blockBreaks, atoms };
   if (cache) projections.set(doc, projection);
   return projection;
 }
