@@ -111,6 +111,8 @@ export const makeClaudeAuth = Effect.fn("ClaudeAuth.make")(function* (options: {
   readonly environment: NodeJS.ProcessEnv;
   /** Re-probes the provider after its sign-in changed. */
   readonly onChanged: Effect.Effect<void>;
+  /** Called only after the in-app sign-in flow confirms a signed-in account. */
+  readonly onAuthenticated?: Effect.Effect<void>;
 }) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const fileSystem = yield* FileSystem.FileSystem;
@@ -362,6 +364,7 @@ export const makeClaudeAuth = Effect.fn("ClaudeAuth.make")(function* (options: {
         "Claude Code did not report a signed-in account. Start sign-in again.",
       );
     }
+    yield* options.onAuthenticated ?? Effect.void;
   });
 
   const logout = Effect.gen(function* () {

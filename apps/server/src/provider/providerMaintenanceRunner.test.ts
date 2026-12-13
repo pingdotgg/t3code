@@ -2,6 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import { describe, it, assert } from "@effect/vitest";
 import {
+  DEFAULT_SERVER_SETTINGS,
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
@@ -32,6 +33,7 @@ import * as Settings from "../serverSettings.ts";
 import * as ProviderAutoUpdate from "./ProviderAutoUpdate.ts";
 import * as ProviderInstallationGate from "./ProviderInstallationGate.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as ModelManifest from "./ModelManifest.ts";
 import { machineHasWork, workLease } from "./providerMaintenanceCommandCoordinator.ts";
 import * as ProviderMaintenanceRunner from "./providerMaintenanceRunner.ts";
@@ -269,6 +271,11 @@ const makeTestRunner = (
     })),
   },
   latestVersions: Layer.Layer<ProviderLatestVersions.ProviderLatestVersions> = ProviderLatestVersions.layer,
+  configuredInstanceIds: ReadonlyArray<ProviderInstanceId> = [
+    CODEX_INSTANCE_ID,
+    NATIVE_CLI_INSTANCE_ID,
+    OPENCODE_INSTANCE_ID,
+  ],
 ) => {
   const readManifest = Effect.sync(() => (typeof manifest === "function" ? manifest() : manifest));
   return Layer.build(
@@ -276,6 +283,14 @@ const makeTestRunner = (
       Layer.provide(
         Layer.mergeAll(
           Layer.succeed(ProviderRegistry.ProviderRegistry, registry),
+          Layer.succeed(ServerSettings.ServerSettingsService, {
+            getSettings: Effect.succeed({
+              ...DEFAULT_SERVER_SETTINGS,
+              providerInstances: Object.fromEntries(
+                configuredInstanceIds.map((instanceId) => [instanceId, { driver: CODEX_DRIVER }]),
+              ),
+            }),
+          } as unknown as ServerSettings.ServerSettingsService["Service"]),
           Layer.succeed(ModelManifest.ModelManifest, {
             current: readManifest,
             refresh: readManifest,
@@ -304,6 +319,89 @@ function replaceServerEnv(values: Record<string, string | undefined>) {
 }
 
 describe("providerMaintenanceRunner", () => {
+  it.effect("does not update an unauthenticated provider installation", () => {
+    const calls: Array<{ command: string; args: ReadonlyArray<string> }> = [];
+    return Effect.gen(function* () {
+      const { registry } = yield* makeRegistry({
+        ...baseProvider,
+        auth: { status: "unauthenticated" },
+      });
+      const updater = yield* makeTestRunner(registry);
+
+      const result = yield* Effect.exit(updater.updateProvider(CODEX_DRIVER));
+      assert.isTrue(Exit.isFailure(result));
+      assert.deepStrictEqual(calls, []);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          layerNonWindowsPlatform,
+          layerLatestVersionHttpClient("1.0.0"),
+          layerMockSpawner((command, args) => {
+            calls.push({ command, args });
+            return { stdout: "updated" };
+          }),
+        ),
+      ),
+    );
+  });
+
+  it.effect("does not update a default provider that is not configured in T3", () => {
+    const calls: Array<{ command: string; args: ReadonlyArray<string> }> = [];
+    return Effect.gen(function* () {
+      const { registry } = yield* makeRegistry(baseProvider);
+      const updater = yield* makeTestRunner(registry, undefined, ProviderLatestVersions.layer, []);
+
+      const result = yield* Effect.exit(updater.updateProvider(CODEX_DRIVER));
+      assert.isTrue(Exit.isFailure(result));
+      assert.deepStrictEqual(calls, []);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          layerNonWindowsPlatform,
+          layerLatestVersionHttpClient("1.0.0"),
+          layerMockSpawner((command, args) => {
+            calls.push({ command, args });
+            return { stdout: "updated" };
+          }),
+        ),
+      ),
+    );
+  });
+
+  it.effect("rechecks authentication after the pre-update refresh", () => {
+    const calls: Array<{ command: string; args: ReadonlyArray<string> }> = [];
+    return Effect.gen(function* () {
+      const { registry, providersRef } = yield* makeRegistry(baseProvider);
+      const updater = yield* makeTestRunner({
+        ...registry,
+        refreshInstance: () =>
+          Ref.updateAndGet(providersRef, (providers) =>
+            providers.map((candidate) => ({
+              ...candidate,
+              enabled: true,
+              auth: { status: "unauthenticated" },
+            })),
+          ),
+      });
+
+      const result = yield* updater.updateProvider(CODEX_DRIVER);
+      assert.strictEqual(result.providers[0]?.updateState?.status, "failed");
+      assert.match(result.providers[0]?.updateState?.message ?? "", /authenticate this provider/);
+      assert.deepStrictEqual(calls, []);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          layerNonWindowsPlatform,
+          layerLatestVersionHttpClient("1.0.0"),
+          layerMockSpawner((command, args) => {
+            calls.push({ command, args });
+            return { stdout: "updated" };
+          }),
+        ),
+      ),
+    );
+  });
+
   it.effect("runs the allowlisted provider update command and records success", () => {
     const calls: Array<{ command: string; args: ReadonlyArray<string> }> = [];
     return Effect.gen(function* () {

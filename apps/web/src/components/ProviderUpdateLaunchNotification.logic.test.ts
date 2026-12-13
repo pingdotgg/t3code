@@ -27,6 +27,7 @@ function provider(input: {
   readonly updateCommand?: string | null;
   readonly updateState?: ServerProvider["updateState"];
   readonly advisoryStatus?: NonNullable<ServerProvider["versionAdvisory"]>["status"];
+  readonly authStatus?: ServerProvider["auth"]["status"];
 }): ServerProvider {
   const result: ServerProvider = {
     instanceId: input.instanceId ?? instanceId(String(input.driver)),
@@ -35,7 +36,7 @@ function provider(input: {
     installed: true,
     version: input.version ?? "1.0.0",
     status: "ready",
-    auth: { status: "authenticated" },
+    auth: { status: input.authStatus ?? "authenticated" },
     checkedAt,
     models: [],
     slashCommands: [],
@@ -87,6 +88,16 @@ describe("provider update launch notification logic", () => {
       at("codex-b", "2026-04-23T10:02:00.000Z"),
     ]);
     expect(refreshedB.map((candidate) => candidate.instanceId)).toEqual(["codex-b"]);
+  });
+
+  it("does not offer bulk updates for providers without authentication", () => {
+    const unauthenticated = provider({
+      driver: driver("claudeAgent"),
+      authStatus: "unauthenticated",
+    });
+
+    expect(isProviderUpdateCandidate(unauthenticated)).toBe(false);
+    expect(isProviderSettingsUpdateCandidate(unauthenticated)).toBe(false);
   });
 
   it("offers one-click updates for a managed runtime that has no update command", () => {
