@@ -34,6 +34,17 @@ final class AttachmentButton: UIButton {
     }
 }
 
+private final class TimelineHeaderButton: UIButton {
+    weak var cell: TimelineCell?
+
+    override func accessibilityElementDidBecomeFocused() {
+        super.accessibilityElementDidBecomeFocused()
+        guard let cell, let list = cell.superview as? UICollectionView else { return }
+        cell.onRead?()
+        list.scrollRectToVisible(convert(bounds, to: list), animated: false)
+    }
+}
+
 final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
     var activate: (() -> Void)?
     var openSender: (() -> Void)?
@@ -48,7 +59,7 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
     var workspaceThumbnail: ((URL) async -> UIImage?)?
 
     private let bubble = UIView()
-    private let headerButton = UIButton(type: .system)
+    private let headerButton = TimelineHeaderButton(type: .system)
     private let chevron = UIImageView()
     private var body = MarkdownTextView()
     private var recovery: UIButton?
@@ -80,6 +91,7 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
         bubble.layer.cornerCurve = .continuous
         bubble.isUserInteractionEnabled = false
         contentView.addSubview(bubble)
+        headerButton.cell = self
         headerButton.contentHorizontalAlignment = .leading
         headerButton.addAction(UIAction { [weak self] _ in
             if let button = self?.recovery { button.sendActions(for: .touchUpInside) }

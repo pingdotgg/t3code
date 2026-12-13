@@ -968,6 +968,7 @@
 "Issues Assigned to Me" = "나에게 할당된 이슈";
 "Its agents will stop. You cannot resume this run." = "에이전트가 중지되며 이 실행은 재개할 수 없습니다.";
 "Jump to change" = "변경 사항으로 이동";
+"Latest" = "최신";
 "Jump to latest message" = "최근 메시지로 이동";
 "Jump to latest output" = "최신 출력으로 이동";
 "Keep both, draft first" = "둘 다 유지(초안 먼저)";

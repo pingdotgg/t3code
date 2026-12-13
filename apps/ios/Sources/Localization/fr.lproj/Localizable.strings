@@ -968,6 +968,7 @@
 "Issues Assigned to Me" = "Tickets qui me sont assignés";
 "Its agents will stop. You cannot resume this run." = "Ses agents s’arrêtent et l’exécution ne pourra pas être reprise.";
 "Jump to change" = "Aller à la modification";
+"Latest" = "Dernier";
 "Jump to latest message" = "Aller au dernier message";
 "Jump to latest output" = "Aller à la dernière sortie";
 "Keep both, draft first" = "Garder les deux, brouillon en premier";

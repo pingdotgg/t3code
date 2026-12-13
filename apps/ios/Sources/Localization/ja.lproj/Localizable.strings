@@ -968,6 +968,7 @@
 "Issues Assigned to Me" = "自分に割り当てられた Issue";
 "Its agents will stop. You cannot resume this run." = "エージェントは停止し、この実行は再開できなくなります。";
 "Jump to change" = "変更箇所へ移動";
+"Latest" = "最新";
 "Jump to latest message" = "最新のメッセージへ";
 "Jump to latest output" = "最新の出力に移動";
 "Keep both, draft first" = "両方を残す（下書きが先）";

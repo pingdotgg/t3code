@@ -66,6 +66,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
     private var findSession: TimelineFindSession?
     private var lastQuery: String?
     private var moreResults: UIButton?
+    private var latest: UIButton?
     private var match: TimelineMatch?
     private var pendingMatch = false
     private var items: [TimelineItem] = []
@@ -322,6 +323,48 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         beginReading()
         rememberPosition()
         onReadingStopped?()
+    }
+
+    // Keep the reader's line fixed as new text arrives. The shortcut stays
+    // with the conversation, including when the keyboard is out of view.
+    private func updateLatest() {
+        guard !followsEnd, !rows.isEmpty, findSession == nil, restoring == nil,
+              bottom - list.contentOffset.y > 4, liveReply || latest != nil else {
+            latest?.removeFromSuperview()
+            latest = nil
+            return
+        }
+        let moving = list.isDragging || list.isDecelerating
+        if let latest {
+            if latest.isHidden != moving { latest.isHidden = moving }
+            return
+        }
+        guard !moving else { return }
+        var config = UIButton.Configuration.filled()
+        config.title = String(localized: "Latest")
+        config.image = UIImage(systemName: "chevron.down")
+        config.imagePlacement = .trailing
+        config.preferredSymbolConfigurationForImage = .init(textStyle: .caption1, scale: .small)
+        config.imagePadding = 4
+        config.buttonSize = .small
+        config.baseBackgroundColor = .appPanel
+        config.baseForegroundColor = .appAccent
+        config.background.backgroundInsets = .init(top: 5, leading: 0, bottom: 5, trailing: 0)
+        let button = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in
+            self?.scrollToBottom()
+        })
+        button.accessibilityLabel = String(localized: "Jump to latest message")
+        button.accessibilityIdentifier = "thread.latest"
+        button.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(button)
+        let safe = view.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            button.topAnchor.constraint(equalTo: safe.topAnchor),
+            button.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -12),
+            button.widthAnchor.constraint(lessThanOrEqualTo: safe.widthAnchor, constant: -24),
+            button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44)
+        ])
+        latest = button
     }
 
     var readingAction: UIAction? {
@@ -651,6 +694,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
 
     private func rememberPosition(at requested: CGFloat? = nil) {
         recordedOffset = list.contentOffset.y
+        updateLatest()
         if let speech {
             if let cell = visibleCell(for: .item(speech.item.id)), let rect = cell.spokenRect {
                 speech.bar.away = !list.bounds.inset(by: list.contentInset).intersects(cell.convert(rect, to: list))
@@ -856,6 +900,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
     func scrollToBottom(animated: Bool = true) {
         beginReading()
         followsEnd = true
+        updateLatest()
         jumping = animated && !UIAccessibility.isReduceMotionEnabled && bottom - list.contentOffset.y > 1
         if jumping && bottom - list.contentOffset.y > viewport.height * 2 {
             list.contentOffset.y = bottom - viewport.height
@@ -902,10 +947,10 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
     }
 
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
-        if !decelerate { onReadingStopped?() }
+        if !decelerate { updateLatest(); onReadingStopped?() }
     }
 
-    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { onReadingStopped?() }
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { updateLatest(); onReadingStopped?() }
     func scrollViewDidScrollToTop(_ scrollView: UIScrollView) { onReadingStopped?() }
 
     func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
@@ -1511,6 +1556,7 @@ extension TimelineViewController {
                 listTop.constant = 0
             }
             onFindVisibility?(visible)
+            updateLatest()
             if visible { detachReadingAloud() } else { syncReadingAloud() }
         }
         findSession = session
