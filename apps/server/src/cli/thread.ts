@@ -1166,7 +1166,7 @@ const threadSendCommand = Command.make("send", {
   json: jsonFlag,
   mode: Flag.Literals("mode", ["queue", "auto", "steer", "restart"]).pipe(
     Flag.withDescription(
-      "queue (default) runs it after the running turn; steer adds it to that turn; restart stops that turn and starts over with it; auto steers a running turn or starts one.",
+      "queue (default) runs it after the running turn; steer adds it to that turn; restart stops that turn and starts over with it; auto starts an idle thread, steers a running turn, or queues when the provider can't steer. With --output-schema it never steers or restarts.",
     ),
     Flag.withDefault("queue"),
   ),
