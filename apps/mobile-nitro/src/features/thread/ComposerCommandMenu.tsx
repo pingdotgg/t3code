@@ -32,7 +32,6 @@ import {
   type ProjectId,
   type ProjectSearchEntriesResult,
   type PullRequestContextMetadata,
-  type PullRequestListResult,
   resolveEnvironmentMachineKind,
   type ScopedThreadRef,
   type ServerProvider,
@@ -79,7 +78,6 @@ import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { randomUUID } from "../../platform/native.ts";
 import { addComposerDraftRecord, setFreshSessionPending } from "../../state/composerDrafts.ts";
 import { environmentPresentations } from "../../state/environments.ts";
-import { pullRequests } from "../../state/forge.ts";
 import { peerLinkEnvironment } from "../../state/peerLinks.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { providerWorkspaceSnapshotRefresh } from "../../state/providerWorkspace.ts";
@@ -98,7 +96,6 @@ import { useComposerLocalCommands } from "./composerLocalCommands.ts";
 // apps/mobile's useComposerPathSearch.
 const PATH_SEARCH_DEBOUNCE_MS = 200;
 const PATH_SEARCH_LIMIT = 20;
-const PULL_REQUEST_SEARCH_DEBOUNCE_MS = 180;
 const MAX_LIST_HEIGHT = 180;
 
 type CommandItem =
@@ -175,7 +172,6 @@ const IDLE_REFRESH = Atom.make<unknown>(null);
 const NO_PROJECT = Atom.make(null);
 const NO_WORKTREE = Atom.make<string | null>(null);
 const NO_ENTRIES = Atom.make(AsyncResult.initial<ProjectSearchEntriesResult, never>(false));
-const NO_PULL_REQUESTS = Atom.make(AsyncResult.initial<PullRequestListResult, never>(false));
 const NO_SHELLS = Atom.make([]);
 const NO_PROJECTS = Atom.make([]);
 const NO_PRESENTATIONS = Atom.make(new Map());
@@ -486,87 +482,34 @@ function usePathSearch(environmentId: EnvironmentId, cwd: string | null, query: 
 }
 
 /**
- * apps/mobile's useComposerPullRequestSearch for `#`: the thread's linked pull requests first, then
- * the project's from its host, by number or by words of their title and branches.
+ * apps/mobile's useComposerPullRequestSearch for `#`: the thread's linked pull requests, by number
+ * or by words of their title and branch. Listing the project's would fan out across every repository.
  */
-function usePullRequestSearch(input: {
-  readonly environmentId: EnvironmentId;
+function pullRequestSearch(input: {
   readonly projectId: ProjectId | null;
   readonly repository: string | null;
   readonly links: ReadonlyArray<ThreadPullRequestLink>;
   readonly query: string | null;
 }) {
-  const [settled, setSettled] = useState(input.query);
-  useEffect(() => {
-    const timer = setTimeout(() => setSettled(input.query), PULL_REQUEST_SEARCH_DEBOUNCE_MS);
-    return () => clearTimeout(timer);
-  }, [input.query]);
-  const ready =
-    settled === input.query &&
-    settled !== null &&
-    input.projectId !== null &&
-    input.repository !== null;
-  const numeric = settled !== null && /^\d*$/.test(settled);
-  const result = useAtomValue(
-    ready
-      ? pullRequests.list({
-          environmentId: input.environmentId,
-          input: {
-            projectId: input.projectId!,
-            state: "all",
-            limit: 200,
-            ...(!numeric && settled ? { query: settled.slice(0, 200) } : {}),
-          },
-        })
-      : NO_PULL_REQUESTS,
-  );
-  if (input.query === null || input.projectId === null || input.repository === null) {
-    return { entries: [], pending: false };
-  }
-  const repository = input.repository.toLowerCase();
+  if (input.query === null || input.projectId === null || input.repository === null) return [];
   const linked = composerPullRequestsFromLinks(input.links, input.projectId);
-  const listed = ready ? (AsyncResult.getOrElse(result, () => null)?.entries ?? []) : [];
-  const pending = !ready || AsyncResult.isInitial(result) || result.waiting;
-  if (/^\d*$/.test(input.query)) {
-    return {
-      entries: filterComposerPullRequestMatches({
+  return /^\d*$/.test(input.query)
+    ? filterComposerPullRequestMatches({
         keyOf: threadPullRequestKeyOf,
-        entries: listed,
+        entries: [],
         linked,
         projectId: input.projectId,
         repository: input.repository,
         query: input.query,
         limit: 20,
-      }),
-      pending,
-    };
-  }
-  const words = input.query.toLowerCase().split(/\s+/).filter(Boolean);
-  const unique = new Map<string, (typeof listed)[number]>();
-  for (const entry of listed) {
-    if (
-      entry.projectId === input.projectId &&
-      entry.repository.toLowerCase() === repository &&
-      words.every((word) =>
-        `${entry.title} ${entry.headBranch} ${entry.baseBranch}`.toLowerCase().includes(word),
-      )
-    ) {
-      const key = threadPullRequestKeyOf(entry);
-      if (!unique.has(key)) unique.set(key, entry);
-    }
-  }
-  return {
-    entries: withLinkedComposerPullRequestsFirst({
-      keyOf: threadPullRequestKeyOf,
-      matches: [...unique.values()].sort((left, right) =>
-        right.updatedAt.localeCompare(left.updatedAt),
-      ),
-      linked,
-      query: input.query,
-      limit: 20,
-    }),
-    pending,
-  };
+      })
+    : withLinkedComposerPullRequestsFirst({
+        keyOf: threadPullRequestKeyOf,
+        matches: [],
+        linked,
+        query: input.query,
+        limit: 20,
+      });
 }
 
 const SKILL_SOURCE_SYMBOL: Record<ProviderSkillSourceKind, string> = {
@@ -719,8 +662,7 @@ function MenuPopover(props: {
       ? environmentThreadShells.threadShellAtom(props.threadRef)
       : NO_SHELL,
   );
-  const pullRequestSearch = usePullRequestSearch({
-    environmentId,
+  const pullRequestEntries = pullRequestSearch({
     projectId: props.projectId,
     repository: props.repository,
     links: threadShell?.pullRequests ?? [],
@@ -775,7 +717,7 @@ function MenuPopover(props: {
       : trigger.kind === "skill"
         ? skillItems(trigger, props.provider, props.cwd)
         : trigger.kind === "pull-request"
-          ? pullRequestSearch.entries.map((entry): CommandItem => ({
+          ? pullRequestEntries.map((entry): CommandItem => ({
               id: `pr:${entry.projectId}:${threadPullRequestKeyOf(entry)}`,
               type: "pull-request",
               pullRequest: {
@@ -838,9 +780,7 @@ function MenuPopover(props: {
       ? null
       : props.projectId === null || props.repository === null
         ? m(msg("Pull requests are unavailable for this project."))
-        : pullRequestSearch.pending
-          ? m(msg("Loading…"))
-          : m(msg("No matching pull requests."));
+        : m(msg("No matching pull requests."));
   if (items.length === 0 && pullRequestNotice === null) return null;
   const label = groupLabel(trigger.kind, items, m)?.toLocaleUpperCase() ?? null;
   // Mentions put their chip in the text and the record it names in the draft's context.

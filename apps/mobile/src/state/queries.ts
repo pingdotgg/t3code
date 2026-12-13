@@ -7,7 +7,6 @@ import {
   filterComposerPullRequestMatches,
   withLinkedComposerPullRequestsFirst,
 } from "@t3tools/shared/composerPullRequestMatches";
-import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
 import { resolveFilesystemReadAccess } from "@t3tools/client-runtime/state/filesystem";
 import { environmentSession } from "./session";
 import { useEnvironmentPresentation } from "./presentation";
@@ -126,49 +125,38 @@ export function useComposerPullRequestSearch(input: {
     input.projectId === null
       ? []
       : composerPullRequestsFromLinks(input.threadPullRequests ?? [], input.projectId);
-  const ready =
-    query === input.query &&
-    query !== null &&
-    input.environmentId !== null &&
-    input.projectId !== null &&
-    input.repository !== null;
-  const numeric = query !== null && /^\d*$/.test(query);
-  const list = useEnvironmentQuery(
-    ready
-      ? composerPullRequests.list({
-          environmentId: input.environmentId!,
-          input: {
-            projectId: input.projectId!,
-            state: "all",
-            limit: 200,
-            ...(!numeric && query ? { query } : {}),
-          },
-        })
-      : null,
-  );
-  const number = numeric && query ? Number(query) : null;
-  const hasExact = list.data?.entries.some(
-    (entry) =>
-      entry.number === number && entry.repository.toLowerCase() === input.repository?.toLowerCase(),
-  );
+  // Only an exact number reaches the forge: listing the project fans out across every repository.
+  const number = query !== null && /^\d+$/.test(query) ? Number(query) : null;
   const exact = useEnvironmentQuery(
-    ready && number !== null && Number.isSafeInteger(number) && number > 0 && !hasExact
+    query === input.query &&
+      input.environmentId !== null &&
+      input.projectId !== null &&
+      input.repository !== null &&
+      number !== null &&
+      Number.isSafeInteger(number) &&
+      number > 0 &&
+      !linked.some(
+        (entry) =>
+          entry.number === number &&
+          entry.repository.toLowerCase() === input.repository?.toLowerCase(),
+      )
       ? composerPullRequests.detail({
-          environmentId: input.environmentId!,
-          input: { projectId: input.projectId!, repository: input.repository!, number },
+          environmentId: input.environmentId,
+          input: { projectId: input.projectId, repository: input.repository, number },
         })
       : null,
   );
   // Only the host: the URL's full repository path would not match the project's selector.
-  const exactEntry = exact.data
-    ? { ...exact.data, host: legacyThreadPullRequestKey(exact.data).host }
-    : null;
+  const exactEntry =
+    exact.data && query === input.query
+      ? { ...exact.data, host: legacyThreadPullRequestKey(exact.data).host }
+      : null;
   const entries = (() => {
     if (input.query === null || input.projectId === null || input.repository === null) return [];
     if (/^\d*$/.test(input.query)) {
       return filterComposerPullRequestMatches({
         keyOf: threadPullRequestKeyOf,
-        entries: ready ? [...(exactEntry ? [exactEntry] : []), ...(list.data?.entries ?? [])] : [],
+        entries: exactEntry ? [exactEntry] : [],
         linked,
         projectId: input.projectId,
         repository: input.repository,
@@ -176,47 +164,18 @@ export function useComposerPullRequestSearch(input: {
         limit: 20,
       });
     }
-    if (!ready) {
-      return withLinkedComposerPullRequestsFirst({
-        keyOf: threadPullRequestKeyOf,
-        matches: [],
-        linked,
-        query: input.query,
-        limit: 20,
-      });
-    }
-    const words = foldPullRequestCompletionSearch(query ?? "")
-      .split(/\s+/)
-      .filter(Boolean);
-    const found = [...(exactEntry ? [exactEntry] : []), ...(list.data?.entries ?? [])].filter(
-      (entry) =>
-        entry.projectId === input.projectId &&
-        entry.repository.toLowerCase() === input.repository?.toLowerCase() &&
-        words.every((word) =>
-          foldPullRequestCompletionSearch(
-            `${entry.title} ${entry.headBranch} ${entry.baseBranch}`,
-          ).includes(word),
-        ),
-    );
-    const unique = new Map<string, (typeof found)[number]>();
-    for (const entry of found) {
-      const key = threadPullRequestKeyOf(entry);
-      if (!unique.has(key)) unique.set(key, entry);
-    }
     return withLinkedComposerPullRequestsFirst({
       keyOf: threadPullRequestKeyOf,
-      matches: [...unique.values()].sort((left, right) =>
-        right.updatedAt.localeCompare(left.updatedAt),
-      ),
+      matches: [],
       linked,
-      query: query ?? "",
+      query: input.query,
       limit: 20,
     });
   })();
   return {
     entries,
-    isPending: input.query !== null && (query !== input.query || list.isPending || exact.isPending),
-    error: list.error ?? list.data?.errors[0]?.message ?? exact.error,
+    isPending: input.query !== null && (query !== input.query || exact.isPending),
+    error: exact.error,
   };
 }
 
