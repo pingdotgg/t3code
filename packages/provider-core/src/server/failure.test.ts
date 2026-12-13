@@ -154,6 +154,27 @@ it("tells the user to sign in only when an ACP agent answers auth_required", () 
   assert.isUndefined(knownProviderFailureMessage(sessionOpenFailure(-32603)));
 });
 
+it("says which request an ACP agent left unanswered during startup", () => {
+  const failure = makeProviderFailure({
+    cause: Cause.fail({
+      _tag: "ProviderSessionOpenError",
+      cause: new ProviderAdapter.ProviderAdapterOpenSessionError({
+        driver: ProviderDriverKind.make("antigravity"),
+        providerSessionId: ProviderSessionId.make("provider-session:private-id"),
+        cause: {
+          _tag: "AcpRequestTimeoutError",
+          method: "initialize",
+          timeoutSeconds: 90,
+          message: "ACP agent did not answer initialize within 90 seconds.",
+        },
+      }),
+    }),
+  });
+
+  assert.include(failure.message, "did not answer initialize within 90 seconds");
+  assert.notInclude(failure.message, "private-id");
+});
+
 it("surfaces Codex managed requirements rejections for simple and compound policy variants", () => {
   const codexRejection = (message: string) =>
     new ProviderAdapter.ProviderAdapterTurnStartError({

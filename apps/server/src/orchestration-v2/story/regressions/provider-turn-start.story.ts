@@ -1,7 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import type { ThreadId } from "@t3tools/contracts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import * as EffectAcpErrors from "effect-acp/errors";
 import * as Duration from "effect/Duration";
 
 import { Provider, Story, Thread } from "../Story.ts";
@@ -46,39 +45,6 @@ describe("Regressions: Provider turn startup", () => {
         openError(true),
         Story.advance("2 seconds"),
         assertStartupFailure(thread, "Provider session failed to open"),
-      );
-    },
-  );
-
-  it.effect(
-    "[#54851] fails without retrying when the agent never answers its startup handshake",
-    () => {
-      const thread = Thread.ref("session-open-handshake-timeout");
-      return scripted(
-        Story.when(Thread.create(thread)),
-        Story.when(Thread.send(thread, "Start my work")),
-        Story.call(Provider.openSession, { threadId: thread }),
-        Story.fail(
-          Provider.openSession,
-          ({ driver, providerSessionId }) =>
-            new ProviderAdapter.ProviderAdapterOpenSessionError({
-              driver,
-              providerSessionId,
-              cause: new EffectAcpErrors.AcpRequestTimeoutError({
-                method: "initialize",
-                timeoutSeconds: 90,
-              }),
-            }),
-        ),
-        Story.advance("2 seconds"),
-        assertStartupFailure(thread, "Provider session failed to open"),
-        Story.projection(thread, ({ turnItems }) => {
-          const error = turnItems.findLast((item) => item.type === "error");
-          assert.include(
-            error?.type === "error" ? error.failure.message : "",
-            "did not answer initialize within 90 seconds",
-          );
-        }),
       );
     },
   );
