@@ -7,6 +7,7 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
+import { getQuestionAnswerHistory } from "@t3tools/shared/questionAnswer";
 import { searchableMessageSegments, searchablePlanSegments } from "@t3tools/shared/threadFindText";
 import {
   countThreadSearchOccurrences,
@@ -476,13 +477,21 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
             ),
           );
         // Answers rendered inside question cards must not appear as separate matches.
-        const foldedAnswerRunIds = new Map<string, OrchestrationV2TurnItem["runId"]>();
+        const questions = new Map<
+          string,
+          Extract<OrchestrationV2TurnItem, { type: "user_input_request" }>
+        >();
         for (const payload of payloads) {
           if (payload.type !== "user_input_request") continue;
           const { item } = yield* decode(payload);
           if (item.type === "user_input_request" && item.questionAnswer)
-            foldedAnswerRunIds.set(`async-answer:${item.questionAnswer.requestId}`, item.runId);
+            questions.set(`async-answer:${item.questionAnswer.requestId}`, item);
         }
+        const questionFor = (row: FindPayload) => {
+          if (row.type !== "user_message") return;
+          const question = questions.get(row.entryId);
+          return question?.threadId === row.sourceThreadId ? question : undefined;
+        };
         // The timeline hides an empty reply's fallback when its run shows an HTML render or MCP app.
         const embeddedResultRunIds = new Set<OrchestrationV2TurnItem["runId"]>();
         for (const payload of toolPayloads) {
@@ -497,9 +506,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         const rows =
           data.rendered ??
           payloads.filter(
-            (row) =>
-              row.type !== "user_input_request" &&
-              !(row.type === "user_message" && foldedAnswerRunIds.get(row.entryId) === row.runId),
+            (row) => row.type !== "user_input_request" && questionFor(row)?.runId !== row.runId,
           );
         const documents = new Map<number, FindDocument & RenderedDocument>();
         const count = Effect.fnUntraced(function* (row: FindPayload | RenderedDocument) {
@@ -510,16 +517,25 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
             rendered = row;
           } else {
             const decoded = yield* decode(row);
+            const question = questionFor(row);
             const key = textKey(decoded.item, cwd, input.skills ?? [], input.theme);
             const segments =
-              decoded.item.type === "assistant_message" &&
-              row.emptyText &&
-              embeddedResultRunIds.has(decoded.item.runId)
-                ? []
-                : yield* Cache.get(
-                    key.text.length <= 32_768 ? textCache.text : textCache.largeText,
-                    key,
-                  );
+              question?.questionAnswer &&
+              decoded.item.type === "user_message" &&
+              decoded.item.creationSource === "server" &&
+              decoded.item.runId !== null
+                ? getQuestionAnswerHistory(
+                    question.questionAnswer,
+                    question.questions,
+                  ).entries.flatMap(({ question, text }) => (question ? [question, text] : [text]))
+                : decoded.item.type === "assistant_message" &&
+                    row.emptyText &&
+                    embeddedResultRunIds.has(decoded.item.runId)
+                  ? []
+                  : yield* Cache.get(
+                      key.text.length <= 32_768 ? textCache.text : textCache.largeText,
+                      key,
+                    );
             rendered = { ...documentFor(decoded, 0), segments, sourceLength: key.text.length };
           }
           const document = {

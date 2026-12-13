@@ -632,6 +632,10 @@
       "types": "./src/markdownPipeline.ts",
       "import": "./src/markdownPipeline.ts"
     },
+    "./questionAnswer": {
+      "types": "./src/questionAnswer.ts",
+      "import": "./src/questionAnswer.ts"
+    },
     "./threadFindText": {
       "types": "./src/threadFindText.ts",
       "import": "./src/threadFindText.ts"
