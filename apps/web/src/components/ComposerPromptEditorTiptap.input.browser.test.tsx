@@ -813,7 +813,8 @@ describe("composer context undo lifetime", () => {
     using _timers = fakeTimers();
     const savedEditor = composer.editor();
     await composer.show("a", "draft-a");
-    vi.runAllTimers();
+    // Only the remount's scheduled destruction: background work can keep rescheduling timers.
+    vi.runOnlyPendingTimers();
     expect(savedEditor.isDestroyed).toBe(true);
     await composer.show("b", "draft-b");
     await composer.redo();
