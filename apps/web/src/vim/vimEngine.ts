@@ -1,9 +1,13 @@
 import { initVim, type Pos as VimPosition, type Register } from "@replit/codemirror-vim-core";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 
-import { COMPOSER_VIM_ATOM, expandComposerVimAtoms } from "../composer-vim-projection";
+import {
+  COMPOSER_VIM_ATOM,
+  expandComposerVimAtoms,
+  type registerAtoms,
+} from "../composer-vim-projection";
 import { isMacPlatform } from "~/lib/utils";
-import type { VimBuffer, VimMode } from "./vimBuffer";
+import { type VimBuffer, type VimMode, vimSearchPattern } from "./vimBuffer";
 import { parseVimrc, VIM_CONTEXTS } from "./vimrc";
 
 // The engine drives a CodeMirror 5 style editor. VimHost is that editor over a VimBuffer, modeled
@@ -380,6 +384,9 @@ export class VimHost {
   indentLine(line: number, more?: boolean) {
     this.buffer.indent(line, line, more === true);
   }
+  indentRange(start: number, end: number, more: boolean) {
+    this.buffer.indent(start, end, more);
+  }
   execCommand(name: string) {
     if (name in commands) {
       (commands as Record<string, ((host: VimHost) => void) | undefined>)[name]?.(this);
@@ -417,9 +424,23 @@ export class VimHost {
     this.buffer.setSearchHighlight(null);
   }
 
+  replaceRanges(edits: readonly { from: VimPosition; to: VimPosition; text: string }[]) {
+    let delta = 0;
+    let lastStart = 0;
+    const ranges = edits.map(({ from, to, text }) => {
+      const start = this.indexFromPos(from);
+      const end = this.indexFromPos(to);
+      lastStart = start + delta;
+      delta += text.length - (end - start);
+      return { from: start, to: end, text };
+    });
+    this.buffer.replaceRanges(ranges);
+    return this.posFromIndex(lastStart);
+  }
+
   getSearchCursor(query: RegExp, pos: VimPosition) {
     const host = this;
-    const pattern = new RegExp(query.source, query.global ? query.flags : `${query.flags}g`);
+    const pattern = vimSearchPattern(query);
     const firstOffset =
       pos.ch === undefined
         ? host.indexFromPos(new Pos(pos.line, Number.MAX_VALUE))
@@ -429,7 +450,7 @@ export class VimHost {
     const next = (from: number) => {
       const { text } = host.buffer;
       if (from > text.length) return null;
-      pattern.lastIndex = from;
+      pattern.lastIndex = splitsSurrogatePair(text, from) ? from + 1 : from;
       const match = pattern.exec(text);
       return match ? { from: match.index, to: match.index + match[0].length, match } : null;
     };
@@ -458,9 +479,10 @@ export class VimHost {
       },
       find(back?: boolean) {
         if (back) {
-          last = previous(last ? (afterEmptyMatch ? last.to - 1 : last.from) : firstOffset);
+          last = previous(last?.from ?? firstOffset);
         } else {
-          last = next(last ? (afterEmptyMatch ? last.to + 1 : last.to) : firstOffset);
+          const start = last?.to ?? firstOffset;
+          last = next(afterEmptyMatch ? start + codePointWidthAt(host.buffer.text, start) : start);
         }
         afterEmptyMatch = last ? last.from === last.to : false;
         return last?.match;
@@ -698,6 +720,7 @@ export class VimHost {
     const right = incoming?.markdown ?? registerKey(expandComposerVimAtoms(incomingText));
     return {
       markdown: [left, right].filter(Boolean).join(linewise || register.linewise ? "\n" : ""),
+      atoms: [...(existing?.atoms ?? []), ...(incoming?.atoms ?? [])],
       contextFragments: [
         ...(existing?.contextFragments ?? []),
         ...(incoming?.contextFragments ?? []),
@@ -758,6 +781,7 @@ VimHost.commands = commands;
 
 export interface RichRegisterEntry {
   readonly markdown: string;
+  readonly atoms: ReturnType<typeof registerAtoms>;
   readonly contextFragments: ReadonlyArray<string>;
 }
 
@@ -893,6 +917,7 @@ function openDialog(
 // The core patch exposes these lifecycle operations without simulating mappable keystrokes.
 export const Vim = initVim(VimHost as any) as ReturnType<typeof initVim> & {
   clearInputState(host: VimHost): void;
+  clearSearchHighlight(host: VimHost): void;
   enterInsertMode(host: VimHost): void;
 };
 
@@ -961,9 +986,7 @@ export function stopVimRecording(host: VimHost) {
 }
 
 export function clearVimSearch(host: VimHost) {
-  const vim = vimState(host);
-  host.removeOverlay();
-  vim.searchState_?.setOverlay(null);
+  Vim.clearSearchHighlight(host);
 }
 
 export function clearVimInputState(host: VimHost) {

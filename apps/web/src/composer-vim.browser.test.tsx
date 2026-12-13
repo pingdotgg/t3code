@@ -4,7 +4,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
-import { act, render } from "../test/render";
+import { act, fakeTimers, render } from "../test/render";
 
 import {
   ComposerPromptEditorTiptap as ComposerPromptEditor,
@@ -16,11 +16,15 @@ import { parseVimrc } from "./vim/vimrc";
 
 function Composer({
   value,
+  draftKey = "",
+  disabled = false,
   richTextEnabled = true,
   vimrc = "",
   onCommandKeyDown = () => false,
 }: {
   value: string;
+  draftKey?: string;
+  disabled?: boolean;
   richTextEnabled?: boolean;
   vimrc?: string;
   onCommandKeyDown?: ComposerPromptEditorProps["onCommandKeyDown"];
@@ -29,6 +33,7 @@ function Composer({
   return (
     <ComposerPromptEditor
       editorRef={{ current: null }}
+      draftKey={draftKey}
       value={prompt.value}
       cursor={prompt.cursor}
       richTextEnabled={richTextEnabled}
@@ -36,7 +41,7 @@ function Composer({
       vimrc={vimrc}
       contextRecords={new Map()}
       skills={[]}
-      disabled={false}
+      disabled={disabled}
       placeholder=""
       onChange={(nextValue, nextCursor) => setPrompt({ value: nextValue, cursor: nextCursor })}
       onPaste={() => {}}
@@ -147,6 +152,12 @@ it.each([
   { value: "a **bold** c", keys: "0wdw", expected: "a c" },
   { value: "**bold** text", keys: "0yyp", expected: "**bold** text\n**bold** text" },
   { value: "- one", keys: "otwo{Escape}", expected: "- one\n- two" },
+  { value: "- one\n- two\n- three", keys: "ggj2>>", expected: "- one\n  - two\n  - three" },
+  {
+    value: "- one\n  - two\n- source",
+    keys: "Gyykp",
+    expected: "- one\n  - two\n  - source\n- source",
+  },
   { value: "```\na\nb\n```", keys: "ggjdd", expected: "```\na\n```" },
   { value: "one two", keys: "0cwthree{Escape}w.", expected: "three three" },
   { value: "abc **bold** def", keys: "0wliZ{Escape}0.", expected: "Zabc **bZold** def" },
@@ -283,7 +294,7 @@ it("lands motions on inline chips and edits them without hitting neighbors", asy
 });
 
 it("undoes a bulk substitution as one edit", async () => {
-  const many = Array.from({ length: 130 }, (_, index) => `a${index}`).join("\n");
+  const many = `${"a".repeat(20_000)}\n${Array.from({ length: 130 }, (_, index) => `a${index}`).join("\n")}`;
   await using bulkScreen = await mountVimComposer({ value: many });
   await userEvent.keyboard("{Escape}:%s/a/bb/g{Enter}");
   expect(bulkScreen.value()).toBe(many.replaceAll("a", "bb"));
@@ -292,6 +303,19 @@ it("undoes a bulk substitution as one edit", async () => {
   await userEvent.keyboard(":%d{Enter}");
   expect(bulkScreen.value()).toBe("");
   expect(bulkScreen.mode()).toBe("normal");
+});
+
+it("substitutes whole code points across rich text boundaries", async () => {
+  await using screen = await mountVimComposer({ value: "**a**b🚀" });
+  await userEvent.keyboard("{Escape}:%s/./&/g{Enter}");
+  expect(screen.value()).toBe("**a**b🚀");
+  await userEvent.keyboard(":");
+  await userEvent.fill(
+    screen.container.querySelector<HTMLInputElement>(".composer-vim-panel input")!,
+    "s/ab/🚀/",
+  );
+  await userEvent.keyboard("{Enter}");
+  expect(screen.editor.state.doc.textContent).toBe("🚀🚀");
 });
 
 it("protects built-ins from unmap, canonicalizes vimrc keys, and cancels jk on caret move", async () => {
@@ -338,6 +362,25 @@ it("does not put a pending clipboard read into a replacement prompt", async () =
     await read.promise;
   });
   expect(screen.value()).toBe("recalled");
+  const moved = Promise.withResolvers<string>();
+  clipboard.mockReturnValue(moved.promise);
+  await userEvent.keyboard('0"+pl');
+  expect(clipboard).toHaveBeenCalledTimes(2);
+  await act(async () => {
+    moved.resolve("clipboard");
+    await moved.promise;
+  });
+  expect(screen.value()).toBe("recalled");
+  const disabled = Promise.withResolvers<string>();
+  clipboard.mockReturnValue(disabled.promise);
+  await userEvent.keyboard('"+p');
+  expect(clipboard).toHaveBeenCalledTimes(3);
+  await screen.rerender(<Composer value="recalled" disabled />);
+  await act(async () => {
+    disabled.resolve("clipboard");
+    await disabled.promise;
+  });
+  expect(screen.value()).toBe("recalled");
 });
 
 it("only restores a clipboard register's formatting while its text matches", async () => {
@@ -368,11 +411,10 @@ it("resets replace mode, marks, and macro recording on blur and draft swap", asy
     screen.editor.view.focus();
   });
   await userEvent.keyboard("{Escape}0maqa");
-  await act(async () => {
-    composerVimController(screen.editor.view)?.reset();
-  });
-  expect(screen.mode()).toBe("insert");
   const { Vim } = await import("./vim/vimEngine");
+  expect(Vim.getVimGlobalState_().macroModeState.isRecording).toBe(true);
+  await screen.rerender(<Composer value="hello" draftKey="next" />);
+  expect(screen.mode()).toBe("insert");
   expect(Vim.getVimGlobalState_().macroModeState.isRecording).toBe(false);
   await userEvent.keyboard("{Escape}qaA!");
   await using other = await mountVimComposer({ value: "second" });
@@ -388,25 +430,41 @@ it("does not submit on unfinished commands or visual Enter and keeps emoji intac
   const onCommandKeyDown = vi.fn<NonNullable<ComposerPromptEditorProps["onCommandKeyDown"]>>(
     (key) => key === "Enter",
   );
-  await using screen = await mountVimComposer({ value: "a🚀z", onCommandKeyDown });
-  await userEvent.keyboard("{Escape}d{Enter}v{Enter}{Escape}");
+  await using screen = await mountVimComposer({
+    value: "a🚀z",
+    onCommandKeyDown,
+    vimrc: "nnoremap dx yy",
+  });
+  await userEvent.keyboard("{Escape}");
+  {
+    using _timers = fakeTimers();
+    await userEvent.keyboard("d");
+    await act(() => vi.advanceTimersByTime(1000));
+    await userEvent.keyboard("{Enter}");
+  }
+  await userEvent.keyboard("v{Enter}{Escape}");
   expect(onCommandKeyDown).not.toHaveBeenCalledWith("Enter", expect.anything(), expect.anything());
   await userEvent.keyboard("0yllp");
   expect(screen.value()).toBe("a🚀az");
 });
 
-it("handles vimrc redefinition, per-mode data-vim-ctrl, and macro prefix replay", async () => {
+it("claims mapped shortcuts only in their mode and prefix, and replays macros", async () => {
   const vimrc = [
     "nnoremap x l",
     "nnoremap x h",
     "nunmap x",
     "nnoremap <C-r> dd",
+    "nnoremap g<C-s> x",
     "nnoremap dx yy",
     "inoremap jk <Esc>",
   ].join("\n");
   await using screen = await mountVimComposer({ value: "one two three", vimrc });
   // Normal-only Ctrl mapping is not claimed while in insert mode.
-  expect(screen.editor.view.dom.getAttribute("data-vim-ctrl")).toBeNull();
+  const claims = (key: string, code: string) =>
+    composerVimController(screen.editor.view)?.claimsMapping(
+      new KeyboardEvent("keydown", { key, code, ctrlKey: true }),
+    );
+  expect(claims("r", "KeyR")).toBe(false);
   // Non-Latin letters on physical J/K do not trigger `inoremap jk <Esc>`.
   await act(async () => {
     for (const [key, code] of [
@@ -420,7 +478,11 @@ it("handles vimrc redefinition, per-mode data-vim-ctrl, and macro prefix replay"
   });
   expect(screen.mode()).toBe("insert");
   await userEvent.keyboard("{Escape}");
-  expect(screen.editor.view.dom.getAttribute("data-vim-ctrl")).toBe("r");
+  expect(claims("r", "KeyR")).toBe(true);
+  expect(claims("s", "KeyS")).toBe(false);
+  await userEvent.keyboard("g");
+  expect(claims("ы", "KeyS")).toBe(true);
+  await userEvent.keyboard("{Escape}");
   // Redefined and unmapped `x` falls back to deleting, not moving right.
   await userEvent.keyboard("0x");
   expect(screen.value()).toBe("ne two three");
@@ -429,4 +491,27 @@ it("handles vimrc redefinition, per-mode data-vim-ctrl, and macro prefix replay"
   expect(screen.value()).toBe("two three");
   await userEvent.keyboard("@a");
   expect(screen.value()).toBe("three");
+});
+
+it("cancels a held delete on caret movement and replays a held insert synchronously", async () => {
+  await using screen = await mountVimComposer({
+    value: "abc",
+    vimrc: "nnoremap xq yy\nnnoremap ii dd",
+  });
+  await userEvent.keyboard("{Escape}0");
+  using _timers = fakeTimers();
+  await userEvent.keyboard("x");
+  await act(() => {
+    screen.editor.commands.setTextSelection(3);
+    vi.advanceTimersByTime(1000);
+  });
+  expect(screen.value()).toBe("abc");
+  await userEvent.keyboard("x");
+  await act(() => vi.advanceTimersByTime(1000));
+  expect(screen.value()).toBe("ab");
+  await userEvent.keyboard("0qai");
+  await act(() => vi.advanceTimersByTime(1000));
+  await userEvent.keyboard("Z{Escape}q@a");
+  expect(screen.value()).toBe("ZZab");
+  expect(screen.mode()).toBe("normal");
 });

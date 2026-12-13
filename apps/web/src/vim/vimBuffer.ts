@@ -1,3 +1,19 @@
+export interface VimReplacement {
+  readonly from: number;
+  readonly to: number;
+  readonly text: string;
+}
+
+export function vimSearchPattern(query: RegExp) {
+  const flags = query.global ? query.flags : `${query.flags}g`;
+  try {
+    return new RegExp(query.source, query.unicode || flags.includes("v") ? flags : `${flags}u`);
+  } catch {
+    // The core also constructs legacy expressions with identity escapes, such as \#.
+    return new RegExp(query.source, flags);
+  }
+}
+
 /**
  * The text a vim host edits, as plain lines joined by "\n". Offsets count UTF-16 code units of
  * that text. The owner maps them to its own document and reports changes back to the host.
@@ -12,6 +28,7 @@ export interface VimBuffer {
   readonly input: HTMLElement;
   setSelection(anchor: number, head: number): void;
   replace(from: number, to: number, text: string): void;
+  replaceRanges(edits: readonly VimReplacement[]): void;
   /** Breaks the line at the cursor the way Enter would, keeping list and code structure. */
   newline(): void;
   indent(fromLine: number, toLine: number, more: boolean): void;

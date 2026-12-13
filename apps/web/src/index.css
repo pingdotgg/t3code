@@ -2108,10 +2108,6 @@ code {
   background-color: color-mix(in oklab, var(--warning) 35%, transparent);
 }
 /* The engine colors every message red; most are information. */
-.composer-vim-panel {
-  max-height: 10rem;
-  overflow-y: auto;
-}
 .composer-vim-panel .cm-vim-message {
   color: var(--muted-foreground) !important;
   white-space: pre-wrap !important;

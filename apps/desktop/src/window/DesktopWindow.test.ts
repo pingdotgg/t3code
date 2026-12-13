@@ -581,7 +581,7 @@ describe("DesktopWindow", () => {
     }),
   );
 
-  it.effect("routes Ctrl+R to Vim only in the popout that claimed redo", () =>
+  it.effect("routes redo and quit shortcuts to Vim only in the popout that claimed them", () =>
     Effect.gen(function* () {
       const main = makeFakeBrowserWindow();
       const popout = makeFakeBrowserWindow(2);
@@ -601,24 +601,28 @@ describe("DesktopWindow", () => {
             { keys, threadPopoutName: frameName },
             { sender: main.window.webContents },
           );
-        const pressRedo = (target: typeof main) =>
+        const preventDefault = vi.fn();
+        const press = (target: typeof main, key: string) =>
           target.webContentsListeners.get("before-input-event")?.(
-            {},
+            { preventDefault },
             {
               type: "keyDown",
-              key: "r",
+              key,
               control: true,
               meta: false,
               shift: false,
               alt: false,
             },
           );
-        yield* claim(["r"]);
-        pressRedo(popout);
-        pressRedo(main);
+        yield* claim(["r", "q"]);
+        press(popout, "r");
+        press(main, "r");
+        press(popout, "q");
+        assert.equal(preventDefault.mock.calls.length, 0);
         yield* claim([]);
-        pressRedo(popout);
-        assert.deepEqual(popout.setIgnoreMenuShortcuts.mock.calls, [[true], [false]]);
+        press(popout, "q");
+        assert.equal(preventDefault.mock.calls.length, 1);
+        assert.deepEqual(popout.setIgnoreMenuShortcuts.mock.calls, [[true], [true], [false]]);
         assert.deepEqual(main.setIgnoreMenuShortcuts.mock.calls, [[false]]);
       }).pipe(Effect.provide(layer));
     }),

@@ -3,6 +3,7 @@ import StarterKit from "@tiptap/starter-kit";
 import { splitBlock } from "@tiptap/pm/commands";
 import { expect, it } from "vite-plus/test";
 import "~/index.css";
+import { render } from "../../test/render";
 
 import { createComposerVimController } from "../composer-vim-controller";
 import {
@@ -115,7 +116,6 @@ const HOOKS: ComposerVimHooks = {
   send: () => {},
   history: () => false,
   isAppShortcut: () => false,
-  indentList: () => false,
 };
 
 function paragraphs(value: string) {
@@ -131,7 +131,7 @@ function paragraphs(value: string) {
 function createEditor(
   place: HTMLElement,
   options: { value?: string },
-  disposables: Array<() => void>,
+  disposables: DisposableStack,
 ) {
   const element = document.createElement("div");
   place.append(element);
@@ -149,6 +149,7 @@ function createEditor(
       handleTextInput: (view) => blocksComposerVimTextInput(view.state),
     },
   });
+  disposables.defer(() => editor.destroy());
   const panel = document.createElement("div");
   element.append(panel);
   controller = createComposerVimController(editor, {
@@ -157,10 +158,7 @@ function createEditor(
     parseMarkdown: () => [],
     vimrc: "",
   });
-  disposables.push(() => {
-    controller?.destroy();
-    editor.destroy();
-  });
+  disposables.defer(() => controller?.destroy());
   const { host } = controller;
   Object.assign(host, {
     setSize() {},
@@ -188,10 +186,10 @@ type SuiteCase = { name: string; run: () => Promise<void>; expectedFail: boolean
 
 it("passes the vim engine's own suite", async () => {
   const { vimTests } = await import("@replit/codemirror-vim-core/test/vim_test.js");
-  const place = document.createElement("div");
+  await using screen = await render(null);
+  const place = screen.container;
   place.id = "testground";
-  document.body.append(place);
-  let caseDisposables: Array<() => void> = [];
+  let caseDisposables: DisposableStack;
   const CodeMirror = Object.assign(
     (target: HTMLElement, options: { value?: string }) =>
       createEditor(target, options, caseDisposables),
@@ -205,7 +203,9 @@ it("passes the vim engine's own suite", async () => {
   const failures: Array<{ name: string; message: string }> = [];
   for (const test of cases) {
     if (test.expectedFail || NOT_RUN.has(test.name)) continue;
-    caseDisposables = [];
+    using disposables = new DisposableStack();
+    caseDisposables = disposables;
+    disposables.defer(() => place.replaceChildren());
     try {
       await test.run();
     } catch (error) {
@@ -213,13 +213,8 @@ it("passes the vim engine's own suite", async () => {
         name: test.name,
         message: error instanceof Error ? error.message : String(error),
       });
-    } finally {
-      for (const dispose of caseDisposables) dispose();
-      caseDisposables = [];
-      place.replaceChildren();
     }
   }
-  place.remove();
   const failedNames = new Set(failures.map((entry) => entry.name));
   const unexpected = failures.filter((entry) => !KNOWN_DIFFERENCES.has(entry.name));
   const fixed = [...KNOWN_DIFFERENCES].filter((name) => !failedNames.has(name));
