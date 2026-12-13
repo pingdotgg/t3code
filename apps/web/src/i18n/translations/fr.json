@@ -23888,7 +23888,6 @@
   "7e47b16b7bf3a8de": "Utilisez des lettres minuscules, chiffres, tirets ou tirets bas, en commençant par une lettre ou un chiffre.",
   "24c5a5c9dbfd40e6": ["Sera enregistré sous « ", ["name"], " »."],
   "6fd077884cbcd0d8": "Identifiant transmis à delegate_task({ role }). Lettres minuscules, chiffres, tirets ou tirets bas.",
-  "f347776bc4696d97": "ex. auditer les frontières d’authentification, la validation des entrées et les secrets",
   "2eb18dd9c28b517b": "Fournisseur et modèle du rôle",
   "6778a5861f0956d6": "Hériter par défaut",
   "685e383838896b4e": "Modèle non sélectionné",
@@ -23906,7 +23905,6 @@
   "f662b51044e2821a": "Impossible d’enregistrer le rôle. Veuillez réessayer.",
   "dcbc3335a0af62ca": "Ajouter un rôle",
   "51e62fe4c9610eed": ["Description de ", ["role"]],
-  "9ac862793b98977d": "Brève description affichée à l’orchestrateur lors du choix d’un rôle.",
   "185a87da20764d14": ["Prompt de ", ["role"]],
   "58163ea7b5b2f605": "Fournisseur et modèle utilisés pour les tâches déléguées lorsqu’un rôle ne définit pas les siens.",
   "5e62a2307e1a185c": "Fournisseur et modèle utilisés pour les tâches déléguées lorsqu’un rôle ne définit pas les siens. Les projets peuvent les remplacer.",
@@ -23935,5 +23933,7 @@
   "b71c91a458973ad2": "sous-agent déléguer délégation rôle prompt fournisseur modèle personnalisé subagent delegate role provider model custom",
   "91ab6b1e4c443a50": ["Nom du rôle ", ["role"]],
   "cdbf872460f56f53": ["Modifier le rôle ", ["role"]],
-  "f9df3e966e1ff319": "Sélectionnez une seule cible pour renommer ce rôle."
+  "f9df3e966e1ff319": "Sélectionnez une seule cible pour renommer ce rôle.",
+  "84ec475cc2f531a5": "Quand l’orchestrateur doit-il utiliser ce rôle ?",
+  "ac2b82e968bbf0e9": "Les modifications s’appliquent aux nouveaux fils."
 }

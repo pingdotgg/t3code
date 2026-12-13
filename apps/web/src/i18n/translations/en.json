@@ -23478,7 +23478,6 @@
   "7e47b16b7bf3a8de": "Use lowercase letters, numbers, hyphens, or underscores, starting with a letter or number.",
   "24c5a5c9dbfd40e6": ["Will be saved as \"", ["name"], "\"."],
   "6fd077884cbcd0d8": "Identifier passed to delegate_task({ role }). Lowercase letters, numbers, hyphens, or underscores.",
-  "f347776bc4696d97": "e.g. audit auth boundaries, input validation, and secrets",
   "2eb18dd9c28b517b": "Role provider and model",
   "6778a5861f0956d6": "Inherit from default",
   "685e383838896b4e": "Model not selected",
@@ -23496,7 +23495,6 @@
   "f662b51044e2821a": "Could not save role. Try again.",
   "dcbc3335a0af62ca": "Add role",
   "51e62fe4c9610eed": [["role"], " description"],
-  "9ac862793b98977d": "Short description shown to the orchestrator when picking a role.",
   "185a87da20764d14": [["role"], " prompt"],
   "58163ea7b5b2f605": "Provider and model used for delegated tasks when a role does not set its own.",
   "5e62a2307e1a185c": "Provider and model used for delegated tasks when a role does not set its own. Projects can override it.",
@@ -23525,5 +23523,7 @@
   "b71c91a458973ad2": "subagent delegate role prompt provider model custom",
   "91ab6b1e4c443a50": [["role"], " role name"],
   "cdbf872460f56f53": ["Edit ", ["role"], " role"],
-  "f9df3e966e1ff319": "Select a single target to rename this role."
+  "f9df3e966e1ff319": "Select a single target to rename this role.",
+  "84ec475cc2f531a5": "When should the orchestrator use this role?",
+  "ac2b82e968bbf0e9": "Changes apply to new threads."
 }

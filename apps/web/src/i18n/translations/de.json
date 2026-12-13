@@ -23843,7 +23843,6 @@
   "7e47b16b7bf3a8de": "Kleinbuchstaben, Ziffern, Bindestriche oder Unterstriche verwenden, beginnend mit einem Buchstaben oder einer Ziffer.",
   "24c5a5c9dbfd40e6": ["Wird als „", ["name"], "“ gespeichert."],
   "6fd077884cbcd0d8": "Kennung, die an delegate_task({ role }) übergeben wird. Kleinbuchstaben, Ziffern, Bindestriche oder Unterstriche.",
-  "f347776bc4696d97": "z. B. Auth-Grenzen, Eingabevalidierung und Secrets prüfen",
   "2eb18dd9c28b517b": "Anbieter und Modell der Rolle",
   "6778a5861f0956d6": "Vom Standard erben",
   "685e383838896b4e": "Kein Modell ausgewählt",
@@ -23861,7 +23860,6 @@
   "f662b51044e2821a": "Rolle konnte nicht gespeichert werden. Bitte erneut versuchen.",
   "dcbc3335a0af62ca": "Rolle hinzufügen",
   "51e62fe4c9610eed": ["Beschreibung für ", ["role"]],
-  "9ac862793b98977d": "Kurze Beschreibung für den Orchestrator bei der Rollenauswahl.",
   "185a87da20764d14": ["Prompt für ", ["role"]],
   "58163ea7b5b2f605": "Anbieter und Modell für delegierte Aufgaben, wenn eine Rolle kein eigenes festlegt.",
   "5e62a2307e1a185c": "Anbieter und Modell für delegierte Aufgaben, wenn eine Rolle kein eigenes festlegt. Projekte können dies überschreiben.",
@@ -23890,5 +23888,7 @@
   "b71c91a458973ad2": "subagent delegieren delegierung rolle prompt anbieter modell benutzerdefiniert delegate role provider model custom",
   "91ab6b1e4c443a50": ["Rollenname für ", ["role"]],
   "cdbf872460f56f53": ["Rolle ", ["role"], " bearbeiten"],
-  "f9df3e966e1ff319": "Ein einzelnes Ziel auswählen, um diese Rolle umzubenennen."
+  "f9df3e966e1ff319": "Ein einzelnes Ziel auswählen, um diese Rolle umzubenennen.",
+  "84ec475cc2f531a5": "Wann soll der Orchestrator diese Rolle verwenden?",
+  "ac2b82e968bbf0e9": "Änderungen gelten für neue Threads."
 }

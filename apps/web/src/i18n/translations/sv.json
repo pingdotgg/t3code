@@ -23617,7 +23617,6 @@
   "7e47b16b7bf3a8de": "Använd små bokstäver, siffror, bindestreck eller understreck, och börja med en bokstav eller siffra.",
   "24c5a5c9dbfd40e6": ["Sparas som \"", ["name"], "\"."],
   "6fd077884cbcd0d8": "Identifierare som skickas till delegate_task({ role }). Små bokstäver, siffror, bindestreck eller understreck.",
-  "f347776bc4696d97": "t.ex. granska autentiseringsgränser, indatavalidering och hemligheter",
   "2eb18dd9c28b517b": "Rollens leverantör och modell",
   "6778a5861f0956d6": "Ärv från standard",
   "685e383838896b4e": "Ingen modell vald",
@@ -23635,7 +23634,6 @@
   "f662b51044e2821a": "Det gick inte att spara rollen. Försök igen.",
   "dcbc3335a0af62ca": "Lägg till roll",
   "51e62fe4c9610eed": ["Beskrivning för ", ["role"]],
-  "9ac862793b98977d": "Kort beskrivning som visas för orkestratorn vid val av roll.",
   "185a87da20764d14": ["Prompt för ", ["role"]],
   "58163ea7b5b2f605": "Leverantör och modell för delegerade uppgifter när en roll inte anger egna.",
   "5e62a2307e1a185c": "Leverantör och modell för delegerade uppgifter när en roll inte anger egna. Projekt kan åsidosätta detta.",
@@ -23664,5 +23662,7 @@
   "b71c91a458973ad2": "underagent delegera delegering roll prompt leverantör modell anpassad subagent delegate role provider model custom",
   "91ab6b1e4c443a50": ["Rollnamn för ", ["role"]],
   "cdbf872460f56f53": ["Redigera rollen ", ["role"]],
-  "f9df3e966e1ff319": "Välj ett enskilt mål för att byta namn på den här rollen."
+  "f9df3e966e1ff319": "Välj ett enskilt mål för att byta namn på den här rollen.",
+  "84ec475cc2f531a5": "När ska orkestratorn använda den här rollen?",
+  "ac2b82e968bbf0e9": "Ändringar gäller nya trådar."
 }

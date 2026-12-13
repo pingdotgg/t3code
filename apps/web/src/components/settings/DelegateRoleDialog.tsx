@@ -201,7 +201,7 @@ function DelegateRoleForm({
               id="delegate-role-description"
               value={descriptionText}
               onChange={(event) => setDescriptionText(event.target.value)}
-              placeholder={gt`e.g. audit auth boundaries, input validation, and secrets`}
+              placeholder={gt`When should the orchestrator use this role?`}
             />
             <p className="text-xs text-muted-foreground">
               <T>Short description shown to the orchestrator when picking a role.</T>

@@ -25473,7 +25473,6 @@
   "7e47b16b7bf3a8de": "Użyj małych liter, cyfr, myślników lub podkreśleń, zaczynając od litery lub cyfry.",
   "24c5a5c9dbfd40e6": ["Zostanie zapisana jako „", ["name"], "”."],
   "6fd077884cbcd0d8": "Identyfikator przekazywany do delegate_task({ role }). Małe litery, cyfry, myślniki lub podkreślenia.",
-  "f347776bc4696d97": "np. audyt granic uwierzytelniania, walidacji danych wejściowych i sekretów",
   "2eb18dd9c28b517b": "Dostawca i model roli",
   "6778a5861f0956d6": "Dziedzicz z domyślnego",
   "685e383838896b4e": "Nie wybrano modelu",
@@ -25491,7 +25490,6 @@
   "f662b51044e2821a": "Nie udało się zapisać roli. Spróbuj ponownie.",
   "dcbc3335a0af62ca": "Dodaj rolę",
   "51e62fe4c9610eed": ["Opis roli ", ["role"]],
-  "9ac862793b98977d": "Krótki opis wyświetlany orkiestratorowi przy wyborze roli.",
   "185a87da20764d14": ["Prompt roli ", ["role"]],
   "58163ea7b5b2f605": "Dostawca i model używane dla delegowanych zadań, gdy rola nie ustawia własnych.",
   "5e62a2307e1a185c": "Dostawca i model używane dla delegowanych zadań, gdy rola nie ustawia własnych. Projekty mogą to nadpisać.",
@@ -25520,5 +25518,7 @@
   "b71c91a458973ad2": "podagent delegowanie deleguj rola prompt dostawca model niestandardowy subagent delegate role provider model custom",
   "91ab6b1e4c443a50": ["Nazwa roli ", ["role"]],
   "cdbf872460f56f53": ["Edytuj rolę ", ["role"]],
-  "f9df3e966e1ff319": "Wybierz jeden cel, aby zmienić nazwę tej roli."
+  "f9df3e966e1ff319": "Wybierz jeden cel, aby zmienić nazwę tej roli.",
+  "84ec475cc2f531a5": "Kiedy orkiestrator powinien użyć tej roli?",
+  "ac2b82e968bbf0e9": "Zmiany dotyczą nowych wątków."
 }

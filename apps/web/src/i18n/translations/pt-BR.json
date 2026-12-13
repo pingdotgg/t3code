@@ -23789,7 +23789,6 @@
   "7e47b16b7bf3a8de": "Use letras minúsculas, números, hífens ou sublinhados, começando com uma letra ou número.",
   "24c5a5c9dbfd40e6": ["Será salva como \"", ["name"], "\"."],
   "6fd077884cbcd0d8": "Identificador passado para delegate_task({ role }). Letras minúsculas, números, hífens ou sublinhados.",
-  "f347776bc4696d97": "ex.: auditar limites de autenticação, validação de entrada e segredos",
   "2eb18dd9c28b517b": "Provedor e modelo da função",
   "6778a5861f0956d6": "Herdar do padrão",
   "685e383838896b4e": "Modelo não selecionado",
@@ -23807,7 +23806,6 @@
   "f662b51044e2821a": "Não foi possível salvar a função. Tente novamente.",
   "dcbc3335a0af62ca": "Adicionar função",
   "51e62fe4c9610eed": ["Descrição de ", ["role"]],
-  "9ac862793b98977d": "Descrição curta exibida ao orquestrador ao escolher uma função.",
   "185a87da20764d14": ["Prompt de ", ["role"]],
   "58163ea7b5b2f605": "Provedor e modelo usados para tarefas delegadas quando uma função não define os próprios.",
   "5e62a2307e1a185c": "Provedor e modelo usados para tarefas delegadas quando uma função não define os próprios. Projetos podem sobrescrever.",
@@ -23836,5 +23834,7 @@
   "b71c91a458973ad2": "subagente delegar delegação função papel prompt provedor modelo personalizado subagent delegate role provider model custom",
   "91ab6b1e4c443a50": ["Nome da função ", ["role"]],
   "cdbf872460f56f53": ["Editar função ", ["role"]],
-  "f9df3e966e1ff319": "Selecione um único destino para renomear esta função."
+  "f9df3e966e1ff319": "Selecione um único destino para renomear esta função.",
+  "84ec475cc2f531a5": "Quando o orquestrador deve usar esta função?",
+  "ac2b82e968bbf0e9": "As alterações se aplicam a novas threads."
 }

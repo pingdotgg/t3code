@@ -23780,7 +23780,6 @@
   "7e47b16b7bf3a8de": "Usa letras minúsculas, números, guiones o guiones bajos, empezando por una letra o un número.",
   "24c5a5c9dbfd40e6": ["Se guardará como «", ["name"], "»."],
   "6fd077884cbcd0d8": "Identificador pasado a delegate_task({ role }). Letras minúsculas, números, guiones o guiones bajos.",
-  "f347776bc4696d97": "p. ej., auditar límites de autenticación, validación de entrada y secretos",
   "2eb18dd9c28b517b": "Proveedor y modelo del rol",
   "6778a5861f0956d6": "Heredar del valor predeterminado",
   "685e383838896b4e": "Modelo no seleccionado",
@@ -23798,7 +23797,6 @@
   "f662b51044e2821a": "No se pudo guardar el rol. Inténtalo de nuevo.",
   "dcbc3335a0af62ca": "Añadir rol",
   "51e62fe4c9610eed": ["Descripción de ", ["role"]],
-  "9ac862793b98977d": "Descripción breve que se muestra al orquestador al elegir un rol.",
   "185a87da20764d14": ["Prompt de ", ["role"]],
   "58163ea7b5b2f605": "Proveedor y modelo usados para tareas delegadas cuando un rol no define los suyos.",
   "5e62a2307e1a185c": "Proveedor y modelo usados para tareas delegadas cuando un rol no define los suyos. Los proyectos pueden sobrescribirlo.",
@@ -23831,5 +23829,7 @@
   "b71c91a458973ad2": "subagente delegar delegación rol prompt proveedor modelo personalizado subagent delegate role provider model custom",
   "91ab6b1e4c443a50": ["Nombre del rol ", ["role"]],
   "cdbf872460f56f53": ["Editar el rol ", ["role"]],
-  "f9df3e966e1ff319": "Selecciona un único destino para renombrar este rol."
+  "f9df3e966e1ff319": "Selecciona un único destino para renombrar este rol.",
+  "84ec475cc2f531a5": "¿Cuándo debe usar este rol el orquestador?",
+  "ac2b82e968bbf0e9": "Los cambios se aplican a los nuevos hilos."
 }
