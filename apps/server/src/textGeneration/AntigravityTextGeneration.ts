@@ -58,6 +58,7 @@ type AntigravityTextRuntime = Pick<
 
 export interface AntigravityTextGenerationOptions {
   readonly profileDirectory: string;
+  readonly userHome: string;
   readonly defaultModel?: Effect.Effect<string | undefined>;
   readonly makeRuntime: (
     cwd: string,
@@ -68,14 +69,20 @@ export interface AntigravityTextGenerationOptions {
   ) => Effect.Effect<A, E | ProviderSetupError, R | Scope.Scope>;
 }
 
-/** Global hooks and MCP servers can run before a helper can deny a tool request. */
+/**
+ * Global hooks and MCP servers can run before a helper can deny a tool request. Reads ~/.gemini
+ * too: the profile mirrors it only when a session prepares the profile.
+ */
 export const isAntigravityTextGenerationAvailable = Effect.fn(
   "isAntigravityTextGenerationAvailable",
-)(function* (profileDirectory: string) {
+)(function* (input: { readonly profileDirectory: string; readonly userHome: string }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  for (const name of ["hooks.json", "mcp_config.json"]) {
-    const configurationPath = path.join(profileDirectory, "config", name);
+  const geminiDirectories = [input.profileDirectory, path.join(input.userHome, ".gemini")];
+  for (const configurationPath of geminiDirectories.flatMap((directory) =>
+    ["hooks.json", "mcp_config.json"].map((name) => path.join(directory, "config", name)),
+  )) {
+    const name = path.basename(configurationPath);
     if (!(yield* fs.exists(configurationPath))) {
       continue;
     }
@@ -137,7 +144,7 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
     return true;
   });
 
-  const available = isAntigravityTextGenerationAvailable(options.profileDirectory).pipe(
+  const available = isAntigravityTextGenerationAvailable(options).pipe(
     Effect.provideService(FileSystem.FileSystem, fs),
     Effect.provideService(Path.Path, path),
   );

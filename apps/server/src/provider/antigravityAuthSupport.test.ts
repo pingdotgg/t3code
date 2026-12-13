@@ -461,7 +461,8 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
       }),
   );
 
-  it.effect.skipIf(!symlinksSupported)(
+  // Windows copies rule files instead; the copy test below covers it.
+  it.effect.skipIf(!symlinksSupported || HostProcess.Platform.defaultValue() === "win32")(
     "links the user's global rule files and never replaces the profile's own",
     () =>
       Effect.gen(function* () {
@@ -482,10 +483,14 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
           path.join(userGemini, "config", "skills.json"),
           JSON.stringify({ entries: [{ path: "/tmp/shared-skills" }] }),
         );
+        yield* fs.writeFileString(path.join(userGemini, "config", "hooks.json"), "{}");
 
         yield* prepareAntigravityProfile({ profileDirectory, userHome });
         expect(yield* fs.readLink(path.join(profileDirectory, "AGENTS.md"))).toBe(
           path.join(userGemini, "AGENTS.md"),
+        );
+        expect(yield* fs.readLink(path.join(profileDirectory, "config", "hooks.json"))).toBe(
+          path.join(userGemini, "config", "hooks.json"),
         );
         expect(yield* fs.readLink(path.join(profileDirectory, "GEMINI.md"))).toBe(
           path.join(userGemini, "GEMINI.md"),
@@ -530,6 +535,9 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
       const profileGemini = path.join(profileDirectory, "GEMINI.md");
       const profileSkillsJson = path.join(profileDirectory, "config", "skills.json");
       const userSkillsJson = path.join(userGemini, "config", "skills.json");
+      const profileHooks = path.join(profileDirectory, "config", "hooks.json");
+      const userHooks = path.join(userGemini, "config", "hooks.json");
+      const gateHook = '{"issue-gate":{"PreToolUse":[]}}';
       yield* fs.makeDirectory(path.join(userGemini, "config", "rules"), { recursive: true });
       yield* fs.writeFileString(path.join(userGemini, "AGENTS.md"), "global agents rule");
       yield* fs.writeFileString(path.join(userGemini, "GEMINI.md"), "global gemini rule");
@@ -551,21 +559,26 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
         yield* fs.readFileString(path.join(profileDirectory, "config", "rules", "custom.md")),
       ).toBe("global custom rule");
       expect(yield* fs.readFileString(profileSkillsJson)).toBe('{"entries":[]}');
+      expect(yield* fs.exists(profileHooks)).toBe(false);
 
       yield* fs.writeFileString(path.join(userGemini, "AGENTS.md"), "edited agents rule");
       yield* fs.remove(path.join(userGemini, "GEMINI.md"));
       yield* fs.writeFileString(userSkillsJson, '{"entries":[{"path":"/skills"}]}');
+      yield* fs.writeFileString(userHooks, gateHook);
       yield* prepare;
       expect(yield* fs.readFileString(profileAgents)).toBe("edited agents rule");
       expect(yield* fs.exists(profileGemini)).toBe(false);
       expect(yield* fs.readFileString(profileSkillsJson)).toBe('{"entries":[{"path":"/skills"}]}');
+      expect(yield* fs.readFileString(profileHooks)).toBe(gateHook);
 
       yield* fs.writeFileString(profileGemini, "profile's own rule");
       yield* fs.writeFileString(path.join(userGemini, "GEMINI.md"), "global gemini rule");
       yield* fs.remove(userSkillsJson);
+      yield* fs.remove(userHooks);
       yield* prepare;
       expect(yield* fs.readFileString(profileGemini)).toBe("profile's own rule");
       expect(yield* fs.exists(profileSkillsJson)).toBe(false);
+      expect(yield* fs.exists(profileHooks)).toBe(false);
     }),
   );
 

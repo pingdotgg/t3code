@@ -60,6 +60,7 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
   const path = yield* Path.Path;
   const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-antigravity-text-test-" });
   const profileDirectory = path.join(root, "profile");
+  const userHome = path.join(root, "home");
   const projectDirectory = path.join(root, "project");
   const conversations = path.join(profileDirectory, "antigravity-acp", "conversations");
   const nativeSessionId = options.sessionId ?? SESSION_ID;
@@ -247,6 +248,7 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
 
   const textGeneration = yield* makeAntigravityTextGeneration({
     profileDirectory,
+    userHome,
     makeRuntime,
     withProcess,
   });
@@ -269,6 +271,7 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
     fs,
     path,
     profileDirectory,
+    userHome,
     projectDirectory,
     sessionBase,
     brainDirectory,
@@ -446,32 +449,43 @@ it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
       }),
   );
 
-  it.effect.each([
-    {
-      name: "hooks.json",
-      value: '{"default":{"PreInvocation":[{"command":"do-not-run"}]}}',
-      available: false,
-    },
-    {
-      name: "mcp_config.json",
-      value: '{"mcpServers":{"server":{"command":"do-not-run"}}}',
-      available: false,
-    },
-    { name: "hooks.json", value: "{}", available: true },
-  ])("checks $name before starting a helper, available=$available", ({ name, value, available }) =>
-    Effect.gen(function* () {
-      const fixture = yield* makeFixture();
-      const configDirectory = fixture.path.join(fixture.profileDirectory, "config");
-      yield* fixture.fs.makeDirectory(configDirectory, { recursive: true });
-      yield* fixture.fs.writeFileString(fixture.path.join(configDirectory, name), value);
-      expect(yield* isAntigravityTextGenerationAvailable(fixture.profileDirectory)).toBe(available);
-      const result = yield* fixture.textGeneration
-        .generateThreadTitle(fixture.titleInput)
-        .pipe(Effect.exit);
-      expect(Exit.isSuccess(result)).toBe(available);
-      expect(fixture.state.workspaces.length).toBe(available ? 1 : 0);
-      yield* fixture.assertCleaned;
-    }),
+  it.effect.each(
+    [
+      {
+        name: "hooks.json",
+        value: '{"default":{"PreInvocation":[{"command":"do-not-run"}]}}',
+        available: false,
+      },
+      {
+        name: "mcp_config.json",
+        value: '{"mcpServers":{"server":{"command":"do-not-run"}}}',
+        available: false,
+      },
+      { name: "hooks.json", value: "{}", available: true },
+    ].flatMap((entry) => [
+      { ...entry, location: "profile" as const },
+      // Not yet mirrored: no session has prepared the profile since the user added it.
+      { ...entry, location: "user" as const },
+    ]),
+  )(
+    "checks $location $name before starting a helper, available=$available",
+    ({ name, value, available, location }) =>
+      Effect.gen(function* () {
+        const fixture = yield* makeFixture();
+        const configDirectory =
+          location === "profile"
+            ? fixture.path.join(fixture.profileDirectory, "config")
+            : fixture.path.join(fixture.userHome, ".gemini", "config");
+        yield* fixture.fs.makeDirectory(configDirectory, { recursive: true });
+        yield* fixture.fs.writeFileString(fixture.path.join(configDirectory, name), value);
+        expect(yield* isAntigravityTextGenerationAvailable(fixture)).toBe(available);
+        const result = yield* fixture.textGeneration
+          .generateThreadTitle(fixture.titleInput)
+          .pipe(Effect.exit);
+        expect(Exit.isSuccess(result)).toBe(available);
+        expect(fixture.state.workspaces.length).toBe(available ? 1 : 0);
+        yield* fixture.assertCleaned;
+      }),
   );
 
   it.effect("closes all helper resources when stopped by caller", () =>
