@@ -565,6 +565,7 @@ const subjectScope = (subjectId: string, pullRequestId: string) => ({
 
 const checkRun = (fields: Record<string, unknown>) => ({
   __typename: "CheckRun",
+  id: "CR_first",
   name: "",
   status: "COMPLETED",
   conclusion: null,
@@ -3121,7 +3122,12 @@ layer("GitHubPullRequestApi.layer", (it) => {
         );
         mockedExecute.mockReturnValueOnce(
           Effect.succeed(
-            output(checkContextsPage([checkRun({ name: "last", conclusion: "FAILURE" })], null)),
+            output(
+              checkContextsPage(
+                [checkRun({ id: "CR_last", name: "last", conclusion: "FAILURE" })],
+                null,
+              ),
+            ),
           ),
         );
         const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
@@ -3138,6 +3144,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
             100, 0,
           ]);
         expect(detail.checks.map((check) => check.name).sort()).toEqual(["first", "last"]);
+        expect(detail.checks.find((check) => check.name === "last")?.attemptId).toBe("CR_last");
         expect(detail.checksState).toBe("failing");
         expect(detail.checksTruncated).toBe(false);
         expect(variablesOf("CheckContexts")).toEqual([

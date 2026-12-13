@@ -33,6 +33,7 @@ fragment CheckContext on StatusCheckRollupContext {
     isRequired(pullRequestNumber: $number) @include(if: $required)
   }
   ... on CheckRun {
+    id
     name
     status
     conclusion

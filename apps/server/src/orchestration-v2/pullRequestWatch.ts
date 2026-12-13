@@ -40,11 +40,6 @@ const isFailedCheck = (check: PullRequestCheck) =>
 
 // A GitHub Actions job's URL extends its workflow run's URL; their names need not match.
 const workflowRunOf = (url: string | null) => url?.match(/^.*\/actions\/runs\/\d+/)?.[0] ?? null;
-// A generic status link or a Forgejo /jobs/<index> URL does not identify an attempt.
-const actionsJobId = (check: PullRequestCheck) =>
-  check.url?.match(
-    /^https:\/\/[^/]+\/[^/]+\/[^/]+\/actions\/runs\/\d+\/job\/(\d{1,20})(?:[/?#]|$)/,
-  )?.[1] ?? null;
 const approvalKey = (check: PullRequestCheck) => workflowRunOf(check.url) ?? check.name;
 
 function isReviewAcknowledgement(remark: PullRequestComment): boolean {
@@ -80,7 +75,7 @@ export function evaluatePullRequestWatch(
 
   // Hosts can return no checks on read failure; preserve prior state.
   let failedChecks = headMoved ? [] : watch.failedChecks;
-  let failedJobIds = headMoved ? undefined : watch.failedJobIds;
+  let failedAttemptIds = headMoved ? undefined : watch.failedAttemptIds;
   let passed = headMoved ? false : watch.passed;
   let passedChecks = headMoved ? [] : watch.passedChecks;
   let owedChecks = headMoved ? [] : (watch.owedChecks ?? []);
@@ -96,13 +91,12 @@ export function evaluatePullRequestWatch(
   const failed = checks.filter(isFailedCheck);
   const awaiting = checks.filter((check) => check.status === "action-required");
   const failedBefore = failedChecks;
-  const jobs = failed.map(actionsJobId);
   // A retry can finish between sweeps. Older watches and some hosts know only the name.
-  const newlyFailed = failed.filter((check, index) => {
-    if (!failedBefore.includes(check.name)) return true;
-    const job = jobs[index];
-    if (job == null || !failedJobIds || failedJobIds.includes(job)) return false;
-    return failedBefore.some((name, i) => name === check.name && failedJobIds?.[i] != null);
+  const newlyFailed = failed.filter(({ name, attemptId }) => {
+    if (!failedBefore.includes(name)) return true;
+    if (attemptId === undefined || !failedAttemptIds) return false;
+    const prior = failedAttemptIds.filter((id, i) => id !== null && failedBefore[i] === name);
+    return prior.length > 0 && !prior.includes(attemptId);
   });
   let toldFailed = false;
   if (checks.length > 0) {
@@ -122,7 +116,9 @@ export function evaluatePullRequestWatch(
       approvalAnnounced = true;
     }
     failedChecks = failed.map((check) => check.name);
-    failedJobIds = jobs.some((id) => id !== null) ? jobs : undefined;
+    failedAttemptIds = failed.some((check) => check.attemptId !== undefined)
+      ? failed.map((check) => check.attemptId ?? null)
+      : undefined;
 
     // Approval reads can omit gated runs. Keep each hold until its jobs finish.
     const awaitingNow = [...new Set(awaiting.map(approvalKey))];
@@ -306,7 +302,7 @@ export function evaluatePullRequestWatch(
       startedAt: watch.startedAt,
       headSha,
       failedChecks,
-      ...(failedJobIds && { failedJobIds }),
+      ...(failedAttemptIds && { failedAttemptIds }),
       passed,
       passedChecks,
       owedChecks,

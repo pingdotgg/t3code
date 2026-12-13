@@ -190,6 +190,7 @@ export const serveFakeGitHub = Effect.fn("serverMetrics.serveFakeGitHub")(functi
                   nodes: [
                     {
                       __typename: "CheckRun",
+                      id: `CR_bench_${minute}`,
                       name: "test",
                       status: running ? "IN_PROGRESS" : "COMPLETED",
                       conclusion: running ? null : "SUCCESS",

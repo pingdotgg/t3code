@@ -318,6 +318,7 @@ describe("pull request detail decoding", () => {
         }
       : {
           __typename: "CheckRun",
+          id: "CR_test",
           name: "",
           status: "COMPLETED",
           conclusion: null,
