@@ -1202,6 +1202,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       : []),
   ] as const;
 
+  const updateRef = ["-c", "core.hooksPath=/dev/null", "update-ref"] as const;
+
   // Checkpoints must handle existing paths beyond Windows MAX_PATH, even when
   // core.longpaths is disabled in the user's Git configuration.
   const longPaths = hostPlatform === "win32" ? ["-c", "core.longpaths=true"] : [];
@@ -1363,19 +1365,51 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     "core.ignorestat=false",
   ];
 
-  // One read for sparse checkout and the config deciding the blobs of unchanged files.
-  const readCaptureConfig = (cwd: string) =>
-    execute({
+  // One read for sparse checkout, the config deciding the blobs of unchanged files, and the hooks
+  // a checkpoint ref write turns off. `git config` alone reads only the file GIT_CONFIG names.
+  const readCaptureConfig = Effect.fn("GitVcsDriver.readCaptureConfig")(function* (cwd: string) {
+    const hostEnv = yield* HostProcess.Environment;
+    const config = yield* execute({
       operation: VcsProcess.CHECKPOINT_CAPTURE_OPERATION,
       cwd,
       args: [
         "config",
         "--null",
         "--get-regexp",
-        "^(core\\.(sparsecheckout|autocrlf|eol|filemode|symlinks|ignorecase|precomposeunicode|checkstat|trustctime|ignorestat|attributesfile|checkroundtripencoding)|filter\\..*)$",
+        "^(core\\.(sparsecheckout|autocrlf|eol|filemode|symlinks|ignorecase|precomposeunicode|checkstat|trustctime|ignorestat|attributesfile|checkroundtripencoding)|filter\\..*|hook\\..*\\.event)$",
       ],
+      env: Object.fromEntries(
+        Object.keys(hostEnv)
+          .filter((key) => (hostPlatform === "win32" ? key.toUpperCase() : key) === "GIT_CONFIG")
+          .map((key) => [key, undefined]),
+      ),
       allowNonZeroExit: true,
     });
+    // Exit 1 means no key matched; any other failure could hide a hook.
+    const noMatch = config.exitCode === 1 && config.stdout === "";
+    if (config.stdoutTruncated || (config.exitCode !== 0 && !noMatch)) {
+      return yield* new VcsProcessExitError({
+        operation: VcsProcess.CHECKPOINT_CAPTURE_OPERATION,
+        command: "git config",
+        cwd,
+        exitCode: config.exitCode,
+        detail: "Could not read the repository's hook configuration.",
+      });
+    }
+    // Git 2.55's switch for the event and each hook Git 2.54 runs by name; env takes "=" in names.
+    const named = config.stdout
+      .split("\0")
+      .flatMap((record) => /^hook\.(.+)\.event(?:\n|$)/.exec(record)?.[1] ?? []);
+    const env: NodeJS.ProcessEnv = {};
+    for (const name of new Set(["reference-transaction", ...named])) {
+      const key = `hook.${name}.enabled`;
+      Object.assign(
+        env,
+        VcsProcess.gitConfigEnv({ ...hostEnv, ...env }, key, "false", hostPlatform),
+      );
+    }
+    return { ...config, refHooksOff: env };
+  });
 
   // The working-tree root is never ignored. Probe a subdirectory without the trailing slash
   // Git adds to ".", which a blank or whitespace-only ignore line matches as an empty pattern.
@@ -2200,7 +2234,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         yield* execute({
           operation,
           cwd: input.cwd,
-          args: [...durableWrite, "update-ref", input.checkpointRef, commitOid],
+          args: [...durableWrite, ...updateRef, input.checkpointRef, commitOid],
+          env: config.refHooksOff,
         });
         if (captureIndex !== undefined && keptIndex) {
           yield* captureIndexes.save({
@@ -2332,7 +2367,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         yield* execute({
           operation,
           cwd: input.cwd,
-          args: [...durableWrite, "update-ref", input.checkpointRef, commit.stdout.trim()],
+          args: [...durableWrite, ...updateRef, input.checkpointRef, commit.stdout.trim()],
+          env: (yield* readCaptureConfig(input.cwd)).refHooksOff,
         });
       },
     ),
@@ -2349,7 +2385,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         operation: VcsProcess.CHECKPOINT_CAPTURE_OPERATION,
         cwd: input.cwd,
         // An empty old value creates the ref only if it is absent.
-        args: [...durableWrite, "update-ref", input.toCheckpointRef, commit, ""],
+        args: [...durableWrite, ...updateRef, input.toCheckpointRef, commit, ""],
+        env: (yield* readCaptureConfig(input.cwd)).refHooksOff,
       }).pipe(
         Effect.as(true),
         Effect.catch((error) =>
@@ -2388,6 +2425,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         lines;
       // A capture keeps no index for an ignored folder; one left from before must not be read.
       if (yield* isWorkspaceIgnored(input.cwd, prefix)) return false;
+      const readConfig = yield* Effect.cached(readCaptureConfig(input.cwd));
       const unchanged = yield* captureIndexes.unchanged({
         location: captureIndexes.locate({
           gitCommonDir,
@@ -2395,7 +2433,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           cwd: input.cwd,
         }),
         fingerprint: Effect.gen(function* () {
-          const config = yield* readCaptureConfig(input.cwd);
+          const config = yield* readConfig;
           return yield* captureIndexes.fingerprint({
             cwd: input.cwd,
             config: `${config.exitCode}\0${config.stdout}`,
@@ -2430,7 +2468,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       yield* execute({
         operation,
         cwd: input.cwd,
-        args: [...durableWrite, "update-ref", input.toCheckpointRef, commit],
+        args: [...durableWrite, ...updateRef, input.toCheckpointRef, commit],
+        env: (yield* readConfig).refHooksOff,
       });
       return true;
     }),
@@ -3028,13 +3067,16 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
 
     deleteCheckpointRefs: Effect.fn("GitVcsDriver.checkpoints.deleteCheckpointRefs")(
       function* (input) {
+        if (input.checkpointRefs.length === 0) return;
+        const { refHooksOff } = yield* readCaptureConfig(input.cwd);
         yield* Effect.forEach(
           input.checkpointRefs,
           (checkpointRef) =>
             execute({
               operation: "GitVcsDriver.checkpoints.deleteCheckpointRefs",
               cwd: input.cwd,
-              args: ["update-ref", "-d", checkpointRef],
+              args: [...updateRef, "-d", checkpointRef],
+              env: refHooksOff,
               allowNonZeroExit: true,
             }),
           { discard: true },

@@ -799,8 +799,14 @@ describe("checkpoint ref cleanup", () => {
         yield* command(repo, ["update-ref", retained.at(-1)!, "HEAD"]);
         yield* command(repo, ["pack-refs", "--all"]);
         yield* command(repo, ["worktree", "remove", worktree]);
+        const hookMarker = `${repo}/.git/hook-ran`;
+        const hook = `${repo}/.git/hooks/reference-transaction`;
+        yield* fs.makeDirectory(`${repo}/.git/hooks`, { recursive: true });
+        yield* fs.writeFileString(hook, `#!/bin/sh\necho "$1" >> '${hookMarker}'\n`);
+        yield* fs.chmod(hook, 0o755);
         yield* service.runNow;
         expect(yield* listRefs()).toEqual(retained.sort());
+        expect(yield* fs.exists(hookMarker)).toBe(false);
         // A deleted thread's capture index goes with its refs; a live thread keeps its own.
         expect(yield* fs.exists(captureIndexOf(deleted.at(-1)!))).toBe(false);
         expect(yield* fs.exists(captureIndexOf(active.at(-1)!))).toBe(true);

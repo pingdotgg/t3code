@@ -661,5 +661,50 @@ it.layer(layerTest)("CheckpointStore.layer", (it) => {
         ).toContain("later.txt");
       }),
     );
+
+    it.effect("writes and deletes checkpoint refs without running the repository's hooks", () =>
+      Effect.gen(function* () {
+        const tmp = yield* makeTmpDir();
+        const marker = NodePath.join(yield* makeTmpDir(), "hook-ran");
+        const checkpointStore = yield* CheckpointStore.CheckpointStore;
+        yield* initRepoWithCommit(tmp);
+        const head = yield* git(tmp, ["rev-parse", "HEAD"]);
+        const fileSystem = yield* FileSystem.FileSystem;
+        const hooks = NodePath.join(tmp, ".git", "hooks");
+        yield* fileSystem.makeDirectory(hooks, { recursive: true });
+        const hook = NodePath.join(hooks, "reference-transaction");
+        yield* writeTextFile(hook, `#!/bin/sh\necho "$1" >> '${marker}'\n`);
+        yield* fileSystem.chmod(hook, 0o755);
+        // Git 2.54 also runs hooks named in config.
+        yield* git(tmp, ["config", "hook.audit.event", "reference-transaction"]);
+        yield* git(tmp, ["config", "hook.audit.command", `echo "$1" >> '${marker}'`]);
+        const ref = (name: string) => CheckpointRef.make(`refs/t3/test/hooks/${name}`);
+
+        yield* checkpointStore.captureCheckpoint({ cwd: tmp, checkpointRef: ref("captured") });
+        yield* checkpointStore.captureHeadCheckpoint({
+          cwd: tmp,
+          checkpointRef: ref("head"),
+          head,
+        });
+        const copy = { cwd: tmp, fromCheckpointRef: ref("captured") };
+        expect(
+          yield* checkpointStore.copyCheckpointRef({ ...copy, toCheckpointRef: ref("copy") }),
+        ).toBe(true);
+        expect(
+          yield* checkpointStore.copyCheckpointRefIfUnchanged({
+            ...copy,
+            toCheckpointRef: ref("unchanged"),
+          }),
+        ).toBe(true);
+        const refs = ["captured", "head", "copy", "unchanged"].map(ref);
+        expect(yield* git(tmp, ["for-each-ref", "--format=%(refname)", "refs/t3/test/hooks"])).toBe(
+          [...refs].sort().join("\n"),
+        );
+        yield* checkpointStore.deleteCheckpointRefs({ cwd: tmp, checkpointRefs: refs });
+
+        expect(yield* git(tmp, ["for-each-ref", "refs/t3/test/hooks"])).toBe("");
+        expect(yield* fileSystem.exists(marker)).toBe(false);
+      }),
+    );
   });
 });
