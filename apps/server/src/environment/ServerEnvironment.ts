@@ -10,18 +10,25 @@ import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { resolveServerInstallation } from "../cli/invocation.ts";
 import { readAlwaysOn } from "../cloud/alwaysOn.ts";
-import { readAgentActivityPublishingActive } from "../cloud/config.ts";
+import {
+  PUBLISH_AGENT_ACTIVITY_SECRET,
+  readAgentActivityPublishingActive,
+  RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
+  RELAY_URL_SECRET,
+} from "../cloud/config.ts";
 import { resolveServerSelfUpdateCapability } from "../cloud/selfUpdate.ts";
 import { resolveServiceLauncherMode } from "../cloud/serviceLauncherClient.ts";
 import * as ServerConfig from "../config.ts";
@@ -53,6 +60,7 @@ export class ServerEnvironment extends Context.Service<
   {
     readonly getEnvironmentId: Effect.Effect<EnvironmentId>;
     readonly getDescriptor: Effect.Effect<ExecutionEnvironmentDescriptor>;
+    readonly agentActivityPublishingChanges?: Stream.Stream<boolean>;
   }
 >()("t3/environment/ServerEnvironment") {}
 
@@ -186,6 +194,7 @@ const makeIdentity = Effect.gen(function* () {
 
 /** @public */
 export const make = Effect.gen(function* () {
+  const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const serverConfig = yield* ServerConfig.ServerConfig;
   const secrets = yield* ServerSecretStore.ServerSecretStore;
@@ -376,7 +385,34 @@ export const make = Effect.gen(function* () {
     Effect.orElseSucceed(() => lastEnvironmentName),
   );
 
+  // The CLI writes these files outside the server process. Read once the directory watch
+  // is active too, so a change between the initial snapshot and subscription isn't lost.
+  const publishingFiles = new Set(
+    [PUBLISH_AGENT_ACTIVITY_SECRET, RELAY_URL_SECRET, RELAY_ENVIRONMENT_CREDENTIAL_SECRET].map(
+      (name) => `${name}.bin`,
+    ),
+  );
+  const agentActivityPublishingChanges = yield* Stream.unwrap(
+    Effect.gen(function* () {
+      if (secrets.directory === undefined) return Stream.empty;
+      const ready = yield* Deferred.make<void>();
+      const onReady = () => Deferred.doneUnsafe(ready, Exit.void);
+      const changes = fileSystem.watch(secrets.directory, { onReady }).pipe(
+        Stream.filter((event) => publishingFiles.has(path.basename(event.path))),
+        Stream.as(undefined),
+        Stream.ignoreCause({ log: true }),
+        Stream.ensuring(Effect.sync(onReady)),
+      );
+      return Stream.merge(changes, Stream.fromEffect(Deferred.await(ready)));
+    }),
+  ).pipe(
+    Stream.mapEffect(() => readAgentActivityPublishingActive(secrets)),
+    Stream.changes,
+    Stream.share({ capacity: 1, strategy: "sliding", replay: 1 }),
+  );
+
   return ServerEnvironment.of({
+    agentActivityPublishingChanges,
     getEnvironmentId: Effect.succeed(environmentId),
     getDescriptor: Effect.gen(function* () {
       const [{ label: machineLabel, machine }, { agentActivityPublishing, alwaysOn }, name] =

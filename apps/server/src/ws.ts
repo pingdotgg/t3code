@@ -402,6 +402,7 @@ const withLateConfigDiscovery = <E, R>(
   remoteOpenTargets: Pick<RemoteOpenTargets.RemoteOpenTargets["Service"], "resolveTargets">,
   directEndpoints: Pick<DirectEndpoints.DirectEndpoints["Service"], "resolve">,
   environmentLabel: Effect.Effect<string>,
+  agentActivityPublishing: Stream.Stream<boolean>,
   scratchRoot: Effect.Effect<Option.Option<string>>,
   options?: { readonly discoveryDeltas?: boolean },
 ) => {
@@ -469,8 +470,11 @@ const withLateConfigDiscovery = <E, R>(
         )
       : Stream.empty;
 
+  const publishingUpdates = agentActivityPublishing.pipe(
+    Stream.map((enabled) => ({ type: "agentActivityPublishing" as const, enabled })),
+  );
   return Stream.merge(
-    labelledUpdates,
+    Stream.merge(labelledUpdates, publishingUpdates),
     Stream.merge(
       lateEditorConfig,
       Stream.merge(lateRemoteOpenTargets, Stream.merge(lateDirectEndpoints, lateScratchRoot)),
@@ -480,6 +484,22 @@ const withLateConfigDiscovery = <E, R>(
       (): ClientServerConfig => config,
       (current, event): readonly [ClientServerConfig, ReadonlyArray<ServerConfigStreamEvent>] => {
         switch (event.type) {
+          case "agentActivityPublishing": {
+            const { environment } = current;
+            if (environment.capabilities.agentActivityPublishing === event.enabled)
+              return [current, []];
+            const next = {
+              ...current,
+              environment: {
+                ...environment,
+                capabilities: {
+                  ...environment.capabilities,
+                  agentActivityPublishing: event.enabled,
+                },
+              },
+            };
+            return [next, [{ version: 1, type: "snapshot", config: next }]];
+          }
           case "editorsResolved": {
             const {
               availableEditors: _editors,
@@ -4631,6 +4651,9 @@ export const layerWsRpc = (
                 { resolveTargets: () => remoteOpenTargets.resolveSettledTargets() },
                 { resolve: () => directDiscovery.settled },
                 serverEnvironment.getDescriptor.pipe(Effect.map((descriptor) => descriptor.label)),
+                initialConfig.environment.capabilities.agentActivityPublishing === undefined
+                  ? Stream.empty
+                  : (serverEnvironment.agentActivityPublishingChanges ?? Stream.empty),
                 managedFolders.settledScratchRoot,
                 { discoveryDeltas: input.discoveryDeltas === true },
               );
