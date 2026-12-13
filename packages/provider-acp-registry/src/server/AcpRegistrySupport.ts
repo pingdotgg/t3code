@@ -625,7 +625,7 @@ const acquireInstallLock = Effect.fn("AcpRegistryCatalog.acquireInstallLock")(fu
   const fileSystem = yield* FileSystem.FileSystem;
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     const acquired = yield* Effect.acquireRelease(
-      fileSystem.writeFileString(lockPath, "", { flag: "wx" }),
+      fileSystem.writeFileString(lockPath, String(process.pid), { flag: "wx" }),
       () => fileSystem.remove(lockPath, { force: true }).pipe(Effect.ignore),
     ).pipe(
       Effect.as(true),
@@ -635,6 +635,12 @@ const acquireInstallLock = Effect.fn("AcpRegistryCatalog.acquireInstallLock")(fu
       ),
     );
     if (acquired) return;
+    // A server that exited while holding the lock left it behind; nobody is installing or pruning.
+    const owner = yield* fileSystem.readFileString(lockPath).pipe(Effect.orElseSucceed(() => ""));
+    if (/^\d+$/u.test(owner) && !isLiveProcess(Number(owner))) {
+      yield* fileSystem.remove(lockPath, { force: true });
+      continue;
+    }
     const now = yield* Clock.currentTimeMillis;
     const lockInfo = yield* fileSystem.stat(lockPath).pipe(Effect.option);
     const mtime = Option.flatMap(lockInfo, (info) => info.mtime);

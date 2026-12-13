@@ -1510,6 +1510,24 @@ describe("replaced ACP Registry binary versions", () => {
     }).pipe(Effect.scoped, Effect.provide(registry.layer));
   });
 
+  it.effect("launches a cached version whose install lock outlived the server that took it", () => {
+    const registry = publishedRegistry();
+    return Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const tools = yield* makeSharedTools();
+      const server = yield* tools.startServer;
+      yield* launch(server);
+      yield* fileSystem.writeFileString(
+        path.join(path.dirname(tools.binDirectory("1.2.3")) + ".lock"),
+        "2147483646",
+      );
+
+      const resolved = yield* launch(server);
+      expect(resolved.spawn.command).toContain(tools.binDirectory("1.2.3"));
+    }).pipe(Effect.scoped, Effect.provide(registry.layer));
+  });
+
   it.live("a launch of a cached version waits for a prune of it that is under way", () => {
     const registry = publishedRegistry();
     return Effect.gen(function* () {
