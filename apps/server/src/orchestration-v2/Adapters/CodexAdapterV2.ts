@@ -510,28 +510,20 @@ function isCodexGoalsUnsupportedError(error: unknown): boolean {
   );
 }
 
-// Codex's built-in permission profile for each sandbox an access mode can widen to.
-const CODEX_MODE_SANDBOX_PROFILES = {
-  dangerFullAccess: ":danger-full-access",
-  workspaceWrite: ":workspace",
-} as const;
-
 /**
- * Codex 0.176+ checks a turn's sandbox against managed `allowed_permission_profiles` and rejects
- * the turn before it starts. Read-only is never matched: the managed default could grant more.
+ * Codex 0.176+ rejects a turn whose sandbox maps to a profile managed `allowed_permission_profiles`
+ * leaves out. Only Full access may then keep the thread's managed sandbox, which cannot exceed it;
+ * a narrower mode keeps the rejection, since the retained sandbox could be wider than it allows.
  */
-function codexModeSandboxRejected(
+function codexFullAccessProfileRejected(
   error: unknown,
   sandboxPolicy: CodexSchema.V2TurnStartParams__SandboxPolicy | null | undefined,
 ): boolean {
-  if (sandboxPolicy?.type !== "dangerFullAccess" && sandboxPolicy?.type !== "workspaceWrite") {
-    return false;
-  }
-  const profile = CODEX_MODE_SANDBOX_PROFILES[sandboxPolicy.type];
   return (
+    sandboxPolicy?.type === "dangerFullAccess" &&
     isCodexAppServerRequestError(error) &&
     error.code === -32600 &&
-    error.errorMessage.includes(`managed requirements do not allow \`${profile}\``)
+    error.errorMessage.includes("managed requirements do not allow `:danger-full-access`")
   );
 }
 
@@ -8968,11 +8960,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             const { sandboxPolicy: _modeSandbox, ...managedSandboxParams } = startParams;
             const started = yield* client.request("turn/start", startParams).pipe(
               withAppServerDeadline("turn/start"),
-              // A policy that disallows the mode's profile gets the thread's managed default.
               Effect.catchIf(
                 (error) =>
+                  turnInput.runtimePolicy.runtimeMode === "full-access" &&
                   turnInput.runtimePolicy.sandboxPolicy === undefined &&
-                  codexModeSandboxRejected(error, startParams.sandboxPolicy),
+                  codexFullAccessProfileRejected(error, startParams.sandboxPolicy),
                 () =>
                   client
                     .request("turn/start", managedSandboxParams)

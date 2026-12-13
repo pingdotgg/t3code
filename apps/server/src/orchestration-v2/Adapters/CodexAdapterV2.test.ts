@@ -5875,6 +5875,73 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect.each([
+    { runtimeMode: "auto", approvalsReviewer: "auto_review" },
+    { runtimeMode: "auto-accept-edits", approvalsReviewer: "user" },
+  ] as const)(
+    "keeps the managed-profile rejection for $runtimeMode instead of retrying wider",
+    ({ runtimeMode, approvalsReviewer }) =>
+      Effect.gen(function* () {
+        const nativeThreadId = `managed-profile-${runtimeMode}-thread`;
+        const prompt = "Reply OK.";
+        const preamble = codexReplayPreamble({
+          nativeThreadId,
+          nativeTurnId: "unused-turn",
+          prompt,
+          turnPolicy: { approvalPolicy: "on-request", sandboxPolicy: { type: "workspaceWrite" } },
+        });
+        const turnStartIndex = preamble.findIndex(
+          (entry) => entry.type === "expect_outbound" && entry.label === "turn/start",
+        );
+        const turnStart = preamble[turnStartIndex];
+        assert(turnStart?.type === "expect_outbound" && Predicate.isObject(turnStart.frame));
+        const harness = yield* makeCodexReplayHarness(
+          makeCodexReplayTranscript({
+            scenario: `codex-managed-permission-profile-${runtimeMode}`,
+            entries: [
+              ...preamble.slice(0, turnStartIndex),
+              {
+                ...turnStart,
+                frame: {
+                  ...turnStart.frame,
+                  params: { ...(turnStart.frame.params as object), approvalsReviewer },
+                },
+              },
+              {
+                type: "emit_inbound",
+                label: "turn/start rejected",
+                frame: {
+                  id: 3,
+                  error: {
+                    code: -32600,
+                    message: "managed requirements do not allow `:workspace`",
+                  },
+                },
+              },
+            ],
+          }),
+        );
+        const turnInput = makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make(`managed-profile-${runtimeMode}-attempt`),
+          text: prompt,
+        });
+        const error = yield* Effect.flip(
+          harness.runtime.startTurn({
+            ...turnInput,
+            runtimePolicy: { ...turnInput.runtimePolicy, runtimeMode },
+          }),
+        );
+        assert.nestedPropertyVal(
+          error,
+          "cause.errorMessage",
+          "managed requirements do not allow `:workspace`",
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("reports a thread another Codex client is writing to as in use", () =>
     Effect.gen(function* () {
       const nativeThreadId = "thread-open-elsewhere";
