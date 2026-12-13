@@ -327,6 +327,22 @@ export function HtmlRenderDocument(props: {
       `${props.src.split("#", 1)[0]}${htmlRenderThemeFragment(theme)}${props.containScroll ? HTML_RENDER_CONTAIN_SCROLL_FRAGMENT : ""}`,
   );
   const [loaded, setLoaded] = useState(false);
+  // A report can measure just its text before its images load. Keep the reserved
+  // space until the load measurement arrives. An unchanged height isn't posted twice.
+  const pendingHeight = useRef<number | undefined>(undefined);
+  const flushHeight = useEffectEvent(() => {
+    if (pendingHeight.current !== undefined) {
+      props.onContentHeight?.(pendingHeight.current);
+      pendingHeight.current = undefined;
+    }
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- release the last frame measurement after load if the page sends no new size
+  useEffect(() => {
+    if (!loaded || pendingHeight.current === undefined) return;
+    const view = frameRef.current?.ownerDocument.defaultView ?? window;
+    const id = view.requestAnimationFrame(() => flushHeight());
+    return () => view.cancelAnimationFrame(id);
+  }, [loaded, frameRef]);
   const [expandedImage, setExpandedImage] = useState<ExpandedImagePreview | null>(null);
   const postTheme = () => {
     frameRef.current?.contentWindow?.postMessage(htmlRenderThemeMessage(theme), "*");
@@ -421,7 +437,8 @@ export function HtmlRenderDocument(props: {
   const onFrameMessage = useEffectEvent((frame: HTMLIFrameElement, event: MessageEvent) => {
     const height = readHtmlRenderContentHeight(event.data);
     if (height !== undefined) {
-      props.onContentHeight?.(height);
+      pendingHeight.current = height;
+      if (loaded) flushHeight();
       return;
     }
     if (frame.ownerDocument.activeElement !== frame) return;

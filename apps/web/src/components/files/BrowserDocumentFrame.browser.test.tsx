@@ -81,6 +81,41 @@ describe("HtmlRenderDocument", () => {
     await vi.waitFor(() => expect(onClose).toHaveBeenCalledOnce());
   });
 
+  it("keeps the reserved height until the report's images load", async () => {
+    const session = cdp();
+    const paused = vi.fn<(event: { requestId: string }) => void>();
+    session.on("Fetch.requestPaused", paused);
+    const image = new URL("/pending-report.svg", location.href).href;
+    const html = injectHtmlRenderBootstrap(
+      `<!doctype html><html style="padding:0"><head></head><body><div style="height:300px"></div><img style="display:block" src="${image}"></body>`,
+    );
+    const url = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+    try {
+      await session.send("Fetch.enable", { patterns: [{ urlPattern: image }] });
+      const heights: number[] = [];
+      await using _screen = await render(
+        <HtmlRenderDocument
+          src={url}
+          title="Report"
+          onContentHeight={(height) => heights.push(height)}
+        />,
+      );
+      await vi.waitFor(() => expect(paused).toHaveBeenCalledOnce());
+      await session.send("Fetch.fulfillRequest", {
+        requestId: paused.mock.calls[0]![0].requestId,
+        responseCode: 200,
+        responseHeaders: [{ name: "Content-Type", value: "image/svg+xml" }],
+        body: btoa('<svg xmlns="http://www.w3.org/2000/svg" width="100" height="250"/>'),
+      });
+      await vi.waitFor(() => expect(heights).toContain(550));
+      expect(heights).not.toContain(300);
+    } finally {
+      session.off("Fetch.requestPaused", paused);
+      await session.send("Fetch.disable");
+      URL.revokeObjectURL(url);
+    }
+  });
+
   it("reports the page's first height and ignores messages from other windows", async () => {
     using pageUrl = (() => {
       const page = `<script>parent.postMessage(${JSON.stringify(sizeChanged(321))}, "*");</script>`;
