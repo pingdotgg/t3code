@@ -10645,6 +10645,133 @@ describe("AcpAdapterV2", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
+  it.live("reports a steer the agent never read when the turn ends", () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("acp-test-steer-unread-fail");
+      const threadId = ThreadId.make("thread-acp-steer-unread-fail");
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const prompts: Array<string> = [];
+      const firstStarted = yield* Deferred.make<void>();
+      const firstGate = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
+      const steerQueued = yield* Deferred.make<void>();
+      const adapter = yield* makeAcpAdapterV2({
+        instanceId,
+        selfInvocation: yield* resolveSelfInvocation(),
+        flavor: {
+          driver: ACP_TEST_DRIVER,
+          capabilities: AcpProviderCapabilitiesV2,
+          steersWithPrompt: () => true,
+          promptSteerBoundary: () => ({
+            onSteerQueued: () => {
+              Deferred.doneUnsafe(steerQueued, Effect.void);
+              return "defer";
+            },
+          }),
+          makeRuntime: makeMockRuntime({
+            childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
+            mockAgentPath: yield* bundledMockAgentPath,
+            wrapRuntime: (runtime) => ({
+              ...runtime,
+              prompt: (payload, promptOptions) =>
+                Effect.gen(function* () {
+                  prompts.push(
+                    payload.prompt
+                      .flatMap((block) => (block.type === "text" ? [block.text] : []))
+                      .join("\n"),
+                  );
+                  if (prompts.length === 1) {
+                    if (promptOptions?.dispatched) {
+                      yield* Deferred.succeed(promptOptions.dispatched, undefined);
+                    }
+                    yield* Deferred.succeed(firstStarted, undefined);
+                    return yield* Deferred.await(firstGate);
+                  }
+                  // The agent refuses the steer before it ever reaches the wire.
+                  return yield* new EffectAcpErrors.AcpRequestError({
+                    code: -32603,
+                    errorMessage: "Agent is shutting down",
+                    method: "session/prompt",
+                  });
+                }),
+            }),
+          }),
+        },
+      });
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: process.cwd(),
+      });
+      const modelSelection = { instanceId, model: "default" } as const;
+      const runtime = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("provider-session-acp-steer-unread-fail"),
+        modelSelection,
+        runtimePolicy,
+      });
+      const providerThread = yield* runtime.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy,
+      });
+      const sessionId = providerThread.nativeThreadRef?.nativeId;
+      if (sessionId == null) return assert.fail("expected native session id");
+      yield* runtime.startTurn(
+        makeTurnInput({
+          threadId,
+          providerThread,
+          instanceId,
+          runtimePolicy,
+          now: yield* DateTime.now,
+          ordinal: 1,
+          messageText: "Start",
+        }),
+      );
+      yield* Deferred.await(firstStarted);
+      const providerTurnId = idAllocator.derive.providerTurn({
+        driver: ACP_TEST_DRIVER,
+        nativeTurnId: acpScopedNativeId(instanceId, `${sessionId}:turn:1`),
+      });
+      const steerId = MessageId.make("steer-unread-fail-1");
+      const steer = yield* Effect.forkChild(
+        runtime.steerTurn({
+          threadId,
+          runId: RunId.make(`run:${threadId}:1`),
+          providerThread,
+          providerTurnId,
+          message: {
+            createdBy: "user",
+            creationSource: "web",
+            messageId: steerId,
+            text: "Also say PINEAPPLE",
+            attachments: [],
+          },
+        }),
+      );
+      yield* Deferred.await(steerQueued);
+      // The turn ends before the agent reads the steer it was holding.
+      yield* Deferred.succeed(firstGate, { stopReason: "end_turn" });
+      const events = Array.from(
+        yield* runtime.events.pipe(
+          Stream.takeUntil((event) => event.type === "turn.terminal"),
+          Stream.runCollect,
+        ),
+      );
+      yield* Fiber.await(steer);
+
+      const steerStatuses = events.flatMap((event) =>
+        event.type === "steer.updated" && event.messageId === steerId
+          ? [[event.status, event.atPromptStart === true] as const]
+          : [],
+      );
+      assert.deepEqual(
+        steerStatuses,
+        [["pending", false]],
+        "a steer the agent never read must stay pending so the orchestrator resends it",
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.live(
     "delivers changed appContext on native flavor.steering and preserves undelivered notes on failure",
     () =>

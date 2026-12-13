@@ -4577,7 +4577,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         ) {
           context.completedPreSteerStep = null;
           for (const steer of context.pendingPromptSteers.splice(0)) {
-            const everDispatched = yield* Deferred.isDone(steer.dispatched);
             const inFlight =
               steer.attemptDispatched !== null && (yield* Deferred.isDone(steer.attemptDispatched));
             if (settledStatus === "completed" && inFlight) {
@@ -4587,8 +4586,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               continue;
             }
             // Interrupted, failed, cancelled, or unaccepted: leave pending so orchestration
-            // either reports delivery unconfirmed on Stop or requeues the unread steer.
-            if (everDispatched) yield* emitPendingSteer(context, steer);
+            // either reports delivery unconfirmed on Stop or requeues the unread steer. A steer
+            // still waiting behind the turn never reached the agent, so it must not look sent.
+            yield* emitPendingSteer(context, steer);
           }
         });
 
