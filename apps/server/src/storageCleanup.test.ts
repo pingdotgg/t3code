@@ -824,6 +824,30 @@ describe("checkpoint ref cleanup", () => {
     ),
   );
 
+  it.live("removes a deleted thread's checkpoint rows once its refs are gone", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const { service, sql, addThread, listRefs } = yield* checkpointCleanupFixture();
+        const active = yield* addThread("active");
+        yield* addThread("deleted", { deleted: true });
+        for (const id of ["active", "deleted"]) {
+          yield* sql`INSERT INTO orchestration_v2_projection_checkpoints
+            (checkpoint_id, thread_id, scope_id, node_id, ordinal_within_scope, status,
+              captured_at, payload_json)
+            VALUES (${`checkpoint:${id}`}, ${id}, ${`scope:${id}`}, ${`node:${id}`}, 0, 'ready',
+              '2026-01-01T00:00:00.000Z', '{}')`;
+        }
+        yield* service.runNow;
+        expect(yield* listRefs()).toEqual(active.toSorted());
+        const rows = (table: string) =>
+          sql<{ threadId: string }>`SELECT thread_id AS "threadId" FROM ${sql(table)}
+            ORDER BY thread_id`.pipe(Effect.map((result) => result.map((row) => row.threadId)));
+        expect(yield* rows("orchestration_v2_projection_checkpoint_scopes")).toEqual(["active"]);
+        expect(yield* rows("orchestration_v2_projection_checkpoints")).toEqual(["active"]);
+      }).pipe(Effect.provide(Sqlite.layerMemory)),
+    ),
+  );
+
   it.live("cleans many deleted checkpoint scopes without removing live refs", () =>
     runCleanupTest(
       Effect.gen(function* () {
