@@ -637,7 +637,7 @@ describe("MessagesTimeline work rows", () => {
           "## Follow-up\n**Result:** `#` starts a comment in <Config>",
         ),
       ];
-      using _threadAtom = vi.spyOn(environmentThreadDetails, "threadAtom").mockReturnValue(
+      using _threadAtom = vi.spyOn(environmentThreadDetails, "quietThreadAtom").mockReturnValue(
         Atom.make({
           projection: { subagents: tasks, turnItems: [], visibleTurnItems: [] },
         }) as never,
@@ -682,7 +682,7 @@ describe("MessagesTimeline work rows", () => {
   it("keeps the work disclosure per thread when a fork shares its agents", async () => {
     setup();
     using _threadAtom = vi
-      .spyOn(environmentThreadDetails, "threadAtom")
+      .spyOn(environmentThreadDetails, "quietThreadAtom")
       .mockReturnValue(Atom.make({ projection: { subagents: [] } }) as never);
     const subagent = (id: string) =>
       ({
