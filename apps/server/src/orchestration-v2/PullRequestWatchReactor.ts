@@ -45,6 +45,7 @@ import {
 } from "@t3tools/source-control-core/server/PullRequestProvider";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import { forkParked } from "../serverActivation.ts";
+import { isLaunchDraftChangedError } from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { isTerminalRunStatus } from "./ThreadManagementService.ts";
@@ -410,7 +411,13 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       },
     }).pipe(
       Effect.tap(() => woke(target)),
-      Effect.catch(() => record(target, null)),
+      // Keep the watch for the next sweep if its first message lost a draft race.
+      Effect.catchIf(
+        (error) =>
+          error._tag !== "OrchestratorCommandRejectedError" ||
+          !isLaunchDraftChangedError(error.cause),
+        () => record(target, null),
+      ),
       Effect.tap(() => ended(target, "unreadable")),
     );
   };
