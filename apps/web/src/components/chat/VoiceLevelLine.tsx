@@ -23,6 +23,8 @@ const MIN_DRAW_INTERVAL_MS = 15;
 
 // Ordinary speech sits low on the meter's scale, so the gain and curve lift it to fill the row.
 const lift = (level: number) => Math.min(1, Math.max(0, level) * LEVEL_GAIN) ** LEVEL_CURVE;
+const barCount = (width: number) =>
+  Math.max(1, Math.floor((width + BAR_PITCH - BAR_WIDTH) / BAR_PITCH));
 
 /**
  * One row of thin bars that scrolls the microphone level across its full width, in the text color
@@ -43,6 +45,7 @@ export function VoiceLevelLine(props: {
   const scroll = useRef({
     lastRevision: revision,
     arrivedAt: Number.NEGATIVE_INFINITY,
+    slideFrom: Number.NEGATIVE_INFINITY,
     interval: DEFAULT_LEVEL_INTERVAL_MS,
     drawnAt: Number.NEGATIVE_INFINITY,
     frame: 0,
@@ -66,6 +69,11 @@ export function VoiceLevelLine(props: {
       }
       state.lastRevision = revision;
       state.arrivedAt = now;
+      // A row of silent dots looks the same one bar over, so it holds still instead of sliding.
+      const height = canvas.clientHeight;
+      const visible = history.subarray(-(barCount(canvas.clientWidth) + 1));
+      const silent = visible.every((level) => lift(level) * height <= MIN_BAR_HEIGHT);
+      state.slideFrom = silent ? Number.NEGATIVE_INFINITY : now;
     }
     const color = view.getComputedStyle(canvas).color;
 
@@ -83,13 +91,13 @@ export function VoiceLevelLine(props: {
       context.setTransform(scale, 0, 0, scale, 0, 0);
       context.clearRect(0, 0, width, height);
       context.fillStyle = color;
-      const bars = Math.max(1, Math.floor((width + BAR_PITCH - BAR_WIDTH) / BAR_PITCH));
+      const bars = barCount(width);
       const span = Math.max(1, (bars - 1) * BAR_PITCH);
       // Reduced motion holds every bar still; otherwise the row starts one bar to the right when a
       // level lands and slides left until the next one, so consecutive frames line up exactly.
       const progress = prefersReducedMotion
         ? 1
-        : Math.min(1, Math.max(0, (time - state.arrivedAt) / state.interval));
+        : Math.min(1, Math.max(0, (time - state.slideFrom) / state.interval));
       const offset = (1 - progress) * BAR_PITCH;
       const current = lift(history[history.length - 1] ?? 0);
       // One extra bar past the oldest slot fills the gap that opens on the left while sliding.
