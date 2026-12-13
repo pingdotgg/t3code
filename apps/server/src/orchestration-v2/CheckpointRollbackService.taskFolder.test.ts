@@ -16,8 +16,11 @@ import {
   RunId,
   ThreadId,
 } from "@t3tools/contracts";
+import { Quiescence } from "@t3tools/shared/Quiescence";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -38,6 +41,7 @@ import {
   type TaskFoldersTestState,
 } from "../workspace/TaskFolders.testkit.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
+import { withTurnStartReservation } from "../workspace/workspaceLease.ts";
 import * as CheckpointCaptureService from "./CheckpointCaptureService.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import * as CheckpointService from "./CheckpointService.ts";
@@ -61,6 +65,7 @@ interface Options {
   readonly projectIsRepository: boolean;
   /** The worktrees directory is reached through a symlink. */
   readonly symlinkedWorktrees?: boolean;
+  readonly onProviderRollback?: Effect.Effect<void>;
 }
 
 /** What the test supplies before the layer is built; the last commit's events land in `committed`. */
@@ -181,7 +186,9 @@ const layerFor = (state: State, options: Options) => {
             open: () =>
               Effect.succeed({
                 rollbackThread: (input: { readonly providerThread: unknown }) =>
-                  Effect.succeed({ providerThread: input.providerThread }),
+                  Effect.as(options.onProviderRollback ?? Effect.void, {
+                    providerThread: input.providerThread,
+                  }),
               } as never),
           }),
           Layer.mock(RuntimePolicy.RuntimePolicyV2)({ resolve: () => Effect.succeed({} as never) }),
@@ -549,6 +556,47 @@ it.live.each([{ symlinkedWorktrees: false }])(
         });
       }),
     ),
+);
+
+it.live("a turn starting in a sibling repository keeps its files during a task folder rewind", () =>
+  Effect.gen(function* () {
+    const rollingBack = yield* Deferred.make<void>();
+    const resume = yield* Deferred.make<void>();
+    const onProviderRollback = Deferred.succeed(rollingBack, undefined).pipe(
+      Effect.andThen(Deferred.await(resume)),
+    );
+    yield* withThread({ projectIsRepository: true, onProviderRollback }, (thread) =>
+      Effect.gen(function* () {
+        const { web } = thread.folders;
+        const file = thread.path.join(web, "change.txt");
+        const next = thread.path.join(web, "new.txt");
+        yield* thread.turn(1, thread.write(file, "before"));
+        yield* thread.turn(2, thread.write(file, "after"));
+        const rewind = yield* Effect.forkChild(thread.rewind(1));
+        yield* Deferred.await(rollingBack);
+
+        // Resume once startup either waits for the restore or writes through it.
+        const tracker = yield* Quiescence;
+        const release = Deferred.succeed(resume, undefined);
+        const start = yield* withTurnStartReservation(
+          thread.fileSystem,
+          thread.path,
+          web,
+          thread.write(next, "new work").pipe(Effect.andThen(release)),
+        ).pipe(
+          Effect.provideService(Quiescence, {
+            ...tracker,
+            waiting: (wait) => Effect.andThen(release, wait),
+          }),
+          Effect.forkChild,
+        );
+        yield* Fiber.join(rewind);
+        yield* Fiber.join(start);
+        assert.equal(yield* thread.read(file), "before");
+        assert.equal(yield* thread.read(next), "new work");
+      }),
+    );
+  }),
 );
 
 it.live("rewinds a linked project folder's repositories to how each was before the turn", () =>

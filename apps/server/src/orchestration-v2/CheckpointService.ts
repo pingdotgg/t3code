@@ -93,25 +93,11 @@ export class CheckpointRestoreError extends Schema.TaggedError<CheckpointRestore
   }
 }
 
-export class CheckpointDeleteStaleRefsError extends Schema.TaggedError<CheckpointDeleteStaleRefsError>()(
-  "CheckpointDeleteStaleRefsError",
-  {
-    scopeId: CheckpointScopeId,
-    checkpointIds: Schema.Array(CheckpointId),
-    cause: Schema.Defect(),
-  },
-) {
-  override get message(): string {
-    return `Failed to delete stale checkpoint refs for scope ${this.scopeId}.`;
-  }
-}
-
 export const CheckpointServiceV2Error = Schema.Union([
   CheckpointRootScopePrepareError,
   CheckpointBaselineCaptureError,
   CheckpointCaptureError,
   CheckpointRestoreError,
-  CheckpointDeleteStaleRefsError,
 ]);
 export type CheckpointServiceV2Error = typeof CheckpointServiceV2Error.Type;
 
@@ -262,19 +248,9 @@ export interface CheckpointServiceV2Shape {
     /** Every folder of the thread with checkpoints of its own; a restore leaves the others' alone. */
     readonly scopes: ReadonlyArray<Pick<OrchestrationV2CheckpointScope, "id" | "cwd">>;
   }) => Effect.Effect<void, CheckpointServiceV2Error>;
-  readonly deleteStaleRefs: (input: {
-    readonly scope: OrchestrationV2CheckpointScope;
-    readonly checkpoints: ReadonlyArray<OrchestrationV2Checkpoint>;
-  }) => Effect.Effect<void, CheckpointServiceV2Error>;
-  /**
-   * Drops the snapshots the thread's tracked repositories took at these run ordinals. A rollback
-   * reuses the ordinals, and a snapshot left behind would pass for a later turn's baseline. Most
-   * have no checkpoint record, so they are found by ordinal. A failure is logged, not raised.
-   */
-  readonly discardRepositorySnapshots: (input: {
-    readonly rootScope: OrchestrationV2CheckpointScope;
-    readonly thread: Pick<OrchestrationV2AppThread, "projectId" | "worktreePath">;
-    readonly recorded: ReadonlyArray<OrchestrationV2CheckpointScope>;
+  /** Remove refs and cached baselines even when an unchanged repository recorded no event. */
+  readonly discardSnapshots: (input: {
+    readonly scopes: ReadonlyArray<OrchestrationV2CheckpointScope>;
     readonly ordinals: ReadonlyArray<number>;
   }) => Effect.Effect<void>;
 }
@@ -1180,46 +1156,42 @@ export const layer: Layer.Layer<
         : Option.some({ baseline, checkpoint });
     });
 
-    const discardRepositorySnapshots: CheckpointServiceV2Shape["discardRepositorySnapshots"] =
-      Effect.fn("CheckpointService.discardRepositorySnapshots")(function* (input) {
-        if (input.ordinals.length === 0) return;
-        // Unchanged repositories can hold a ref without a record. Removed worktrees
-        // can leave a record and a shared ref without a folder.
-        const reachable = yield* repositoryScopes({ rootScope: input.rootScope, ...input.thread });
-        const repositories = new Map(
-          [...input.recorded, ...reachable].map((scope) => [scope.id, scope]),
-        );
-        yield* Effect.forEach(
-          repositories.values(),
-          (scope) =>
-            withWorkspaceLock(
-              scope.cwd,
-              Effect.gen(function* () {
-                repositoryStates.delete(scope.id);
-                const cwd =
-                  scope.repositoryPath !== undefined &&
-                  scope.repositoryPath !== scope.cwd &&
-                  !(yield* fileSystem.exists(scope.cwd).pipe(Effect.orElseSucceed(() => true)))
-                    ? scope.repositoryPath
-                    : scope.cwd;
-                yield* checkpointStore.deleteCheckpointRefs({
-                  cwd,
-                  checkpointRefs: yield* Effect.forEach(input.ordinals, (ordinalWithinScope) =>
-                    checkpointRefFor({ scopeId: scope.id, ordinalWithinScope }),
-                  ),
-                });
+    const discardSnapshots: CheckpointServiceV2Shape["discardSnapshots"] = Effect.fn(
+      "CheckpointService.discardSnapshots",
+    )(function* (input) {
+      if (input.ordinals.length === 0) return;
+      const scopes = new Map(input.scopes.map((scope) => [scope.id, scope]));
+      yield* Effect.forEach(
+        scopes.values(),
+        (scope) =>
+          withWorkspaceLock(
+            scope.cwd,
+            Effect.gen(function* () {
+              repositoryStates.delete(scope.id);
+              const cwd =
+                scope.repositoryPath !== undefined &&
+                scope.repositoryPath !== scope.cwd &&
+                !(yield* fileSystem.exists(scope.cwd).pipe(Effect.orElseSucceed(() => true)))
+                  ? scope.repositoryPath
+                  : scope.cwd;
+              yield* checkpointStore.deleteCheckpointRefs({
+                cwd,
+                checkpointRefs: yield* Effect.forEach(input.ordinals, (ordinalWithinScope) =>
+                  checkpointRefFor({ scopeId: scope.id, ordinalWithinScope }),
+                ),
+              });
+            }),
+          ).pipe(
+            Effect.catch((cause) =>
+              Effect.logWarning("orchestration V2 stale checkpoint snapshots kept", {
+                scopeId: scope.id,
+                cause: String(cause),
               }),
-            ).pipe(
-              Effect.catch((cause) =>
-                Effect.logWarning("orchestration V2 stale repository snapshots kept", {
-                  scopeId: scope.id,
-                  cause: String(cause),
-                }),
-              ),
             ),
-          { concurrency: REPOSITORY_SCOPE_CONCURRENCY, discard: true },
-        );
-      });
+          ),
+        { concurrency: REPOSITORY_SCOPE_CONCURRENCY, discard: true },
+      );
+    });
 
     const captureBaseline: CheckpointServiceV2Shape["captureBaseline"] = Effect.fn(
       "CheckpointService.captureBaseline",
@@ -1248,24 +1220,6 @@ export const layer: Layer.Layer<
       if (Exit.isFailure(root)) return yield* Effect.failCause(root.cause);
     });
 
-    const deleteStaleRefs: CheckpointServiceV2Shape["deleteStaleRefs"] = (input) =>
-      withWorkspaceLock(
-        input.scope.cwd,
-        checkpointStore.deleteCheckpointRefs({
-          cwd: input.scope.cwd,
-          checkpointRefs: input.checkpoints.map((checkpoint) => checkpoint.ref),
-        }),
-      ).pipe(
-        Effect.mapError(
-          (cause) =>
-            new CheckpointDeleteStaleRefsError({
-              scopeId: input.scope.id,
-              checkpointIds: input.checkpoints.map((checkpoint) => checkpoint.id),
-              cause,
-            }),
-        ),
-      );
-
     return CheckpointServiceV2.of({
       prepareRootRunScope: (input) =>
         makeRootRunScope({ ...input, idAllocator }).pipe(
@@ -1287,8 +1241,7 @@ export const layer: Layer.Layer<
       capturesSoFar: (cwd: string) => Effect.sync(() => capturesSoFar(cwd)),
       captureRepository,
       restore,
-      deleteStaleRefs,
-      discardRepositorySnapshots,
+      discardSnapshots,
     } satisfies CheckpointServiceV2Shape);
   }),
 );

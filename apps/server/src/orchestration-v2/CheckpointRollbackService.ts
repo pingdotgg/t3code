@@ -211,9 +211,7 @@ export const layer: Layer.Layer<
           checkpointId: input.checkpointId,
         });
       }
-      const { providerThread, checkpoint, targetAttempt, runsToRollback, staleCheckpoints } =
-        context;
-      const scope = context.scopes.find((candidate) => candidate.id === input.scopeId);
+      const { providerThread, checkpoint, scope, targetAttempt, runsToRollback } = context;
       const restoreFiles = input.restoreFiles !== false;
       const { worktreePath, branch } = context.thread;
       const taskFolder = worktreePath === null ? null : yield* taskFolders.find(worktreePath);
@@ -516,9 +514,16 @@ export const layer: Layer.Layer<
         yield* checkpoints.restore({ targets: restoreTargets, scopes: [scope, ...repositories] });
       }
       // Lock against full-row thread writes that could restore the old native session after rollback.
-      yield* threadCommands.withLock(
+      const { checkpointScopes, checkpoints: staleCheckpoints } = yield* threadCommands.withLock(
         input.threadId,
         Effect.gen(function* () {
+          // Conversation-only rewind can overlap a capture. Read the checkpoints under
+          // the same lock that publishes them, after the provider has finished.
+          const discarded = yield* projections.getThreadRecords(
+            input.threadId,
+            ["checkpointScopes", "checkpoints"],
+            { discardedCheckpointsAfterOrdinal: targetOrdinal },
+          );
           const now = yield* DateTime.now;
           const makeEvent = <Event extends OrchestrationV2DomainEvent>(event: Omit<Event, "id">) =>
             Effect.map(
@@ -594,7 +599,7 @@ export const layer: Layer.Layer<
               }),
             );
           }
-          for (const staleCheckpoint of staleCheckpoints) {
+          for (const staleCheckpoint of discarded.checkpoints) {
             events.push(
               yield* makeEvent({
                 type: "checkpoint.captured",
@@ -649,6 +654,7 @@ export const layer: Layer.Layer<
             }
           }
           yield* eventSink.write({ events });
+          return discarded;
         }),
       );
 
@@ -656,42 +662,37 @@ export const layer: Layer.Layer<
       // hold until its Git timeout. Still before this effect ends, so the next turn's baseline
       // is taken after them.
       const staleByScope = Map.groupBy(staleCheckpoints, (stale) => stale.scopeId);
-      const ordinals = runsToRollback.map((run) => run.ordinal);
+      const ordinals = [
+        ...new Set([
+          ...runsToRollback.map((run) => run.ordinal),
+          ...staleCheckpoints.map((checkpoint) => checkpoint.ordinalWithinScope),
+        ]),
+      ];
+      if (ordinals.length === 0) return;
       const workspaceRoot = yield* projects.get(context.thread.projectId).pipe(
         Effect.map((project) => Option.getOrNull(project)?.workspaceRoot),
         Effect.orElseSucceed(() => undefined),
       );
-      for (const root of context.scopes) {
+      for (const root of checkpointScopes) {
         if (root.kind !== "root_run" || (root.id !== scope.id && !staleByScope.has(root.id)))
           continue;
-        yield* checkpoints.discardRepositorySnapshots({
+        // Unchanged repositories may only have a ref. Removed ones may only have a record.
+        const reachable = yield* checkpoints.repositoryScopes({
           rootScope: root,
-          thread: {
-            projectId: context.thread.projectId,
-            worktreePath: root.cwd === workspaceRoot ? null : root.cwd,
-          },
-          recorded: context.scopes.filter(
-            (candidate) =>
-              candidate.parentScopeId === root.id && candidate.repositoryPath !== undefined,
-          ),
-          ordinals,
+          projectId: context.thread.projectId,
+          worktreePath: root.cwd === workspaceRoot ? null : root.cwd,
         });
-        const discarded = staleByScope.get(root.id)?.filter((stale) => stale.status === "ready");
-        if (discarded === undefined || discarded.length === 0) continue;
-        // Worktrees share refs even after storage cleanup removes the original checkout.
-        const cwd = (yield* fileSystem.exists(root.cwd).pipe(Effect.orElseSucceed(() => false)))
-          ? root.cwd
-          : (worktreePath ?? scope.cwd);
-        yield* checkpoints
-          .deleteStaleRefs({ scope: { ...root, cwd }, checkpoints: discarded })
-          .pipe(
-            Effect.catch((cause) =>
-              Effect.logWarning("Edit from here kept stale checkpoint refs", {
-                threadId: input.threadId,
-                cause,
-              }),
-            ),
-          );
+        const scopes = checkpointScopes.filter(
+          (candidate) =>
+            candidate.parentScopeId === root.id && candidate.repositoryPath !== undefined,
+        );
+        if (staleByScope.get(root.id)?.some((discarded) => discarded.status === "ready")) {
+          const cwd = (yield* fileSystem.exists(root.cwd).pipe(Effect.orElseSucceed(() => false)))
+            ? root.cwd
+            : (worktreePath ?? scope.cwd);
+          scopes.push({ ...root, cwd });
+        }
+        yield* checkpoints.discardSnapshots({ scopes: [...scopes, ...reachable], ordinals });
       }
     }, Effect.scoped);
 
@@ -704,12 +705,15 @@ export const layer: Layer.Layer<
           if (thread.worktreePath === null) return yield* execute(input);
           const worktreePath = path.resolve(thread.worktreePath);
           const rollback = withWorkspaceLease(worktreePath, execute(input));
-          // Shared-workspace restores are rejected and conversation-only rewinds
-          // touch no files; reserving for them would stall turn starts on the
-          // slow provider rollback for nothing.
-          yield* input.restoreFiles === false
-            ? rollback
-            : withCheckpointRestoreReservation(fileSystem, path, worktreePath, rollback);
+          if (input.restoreFiles === false) return yield* rollback;
+          // A task can restore sibling checkouts outside its project directory.
+          const taskFolder = yield* taskFolders.find(worktreePath);
+          yield* withCheckpointRestoreReservation(
+            fileSystem,
+            path,
+            taskFolder?.root ?? worktreePath,
+            rollback,
+          );
         },
         (effect, input) =>
           effect.pipe(

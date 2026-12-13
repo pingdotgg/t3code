@@ -231,6 +231,11 @@ export function deriveCheckpointScopeId(
   );
 }
 
+/** These scopes reused the last checkout's path for all earlier turns. */
+export function isLegacyRootScope(threadId: ThreadId, scopeId: CheckpointScopeId) {
+  return scopeId === deriveCheckpointScopeId({ threadId, name: "root" });
+}
+
 export function deriveThreadFromProviderThread(input: {
   readonly driver: ProviderDriverKind;
   readonly providerInstanceId?: ProviderInstanceId;

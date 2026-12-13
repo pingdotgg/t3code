@@ -15,7 +15,7 @@ import type {
   OrchestrationV2TurnItem,
   OrchestrationV2TurnItemStatus,
 } from "@t3tools/contracts";
-import { deriveCheckpointScopeId } from "@t3tools/provider-core/server/IdAllocator";
+import { isLegacyRootScope } from "@t3tools/provider-core/server/IdAllocator";
 import {
   dedupeSubagentBodies,
   dedupeTurnItemBodies,
@@ -435,9 +435,8 @@ function capCheckpointFiles<T extends CheckpointFiles>(value: T): T {
 function projectRewindCheckpoint(checkpoint: OrchestrationV2Checkpoint) {
   const capped = capCheckpointFiles(checkpoint);
   if (capped.conversationOnly) return capped;
-  // Older root scopes reused one ID across worktrees, so their current path cannot prove ownership.
-  const legacyRoot = deriveCheckpointScopeId({ threadId: checkpoint.threadId, name: "root" });
-  return isIntermediateCheckpointBaseline(capped) || capped.scopeId === legacyRoot
+  return isIntermediateCheckpointBaseline(capped) ||
+    isLegacyRootScope(capped.threadId, capped.scopeId)
     ? { ...capped, conversationOnly: true as const }
     : capped;
 }

@@ -1183,7 +1183,11 @@ export const layer: Layer.Layer<
       input: RunBaselineInput,
     ) {
       // Side chats share the parent's worktree; a snapshot would capture the parent's edits.
-      if (input.appThread.lineage.sideChat === true) return;
+      if (
+        input.appThread.lineage.sideChat === true ||
+        IdAllocator.isLegacyRootScope(input.appThread.id, input.checkpointScope.id)
+      )
+        return;
       yield* checkpointService
         .captureBaseline({
           scope: input.checkpointScope,

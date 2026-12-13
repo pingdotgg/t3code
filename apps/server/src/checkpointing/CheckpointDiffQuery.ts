@@ -316,34 +316,36 @@ export const make = Effect.gen(function* () {
         ),
         Effect.withSpan("checkpoint.turnDiff.lookupContext"),
       );
-      // Stopped runs capture a checkpoint too (RunExecutionService), so they are turns with a diff.
-      const turnRunIds = new Set(
-        projection.runs
-          .filter(
-            (run) =>
-              run.status === "completed" ||
-              run.status === "failed" ||
-              run.status === "interrupted" ||
-              run.status === "cancelled",
-          )
-          .map((run) => run.id),
-      );
       const repositoryScopes = projection.checkpointScopes.filter(
         (scope) => typeof scope.repositoryPath === "string",
       );
-      // A thread folder that is not a Git repository records missing checkpoints; its turns still
-      // exist, for the repositories inside it and as an empty patch while none of them changed.
-      const isRetained = (checkpoint: ContextCheckpoint) =>
-        checkpoint.status !== "stale" &&
-        checkpoint.runId !== null &&
-        turnRunIds.has(checkpoint.runId);
-      const isAvailable = (checkpoint: ContextCheckpoint) =>
-        isRetained(checkpoint) &&
-        (checkpoint.status === "ready" || checkpoint.status === "missing");
-      const turnCheckpoints = projection.checkpoints.filter(
-        (checkpoint): checkpoint is ContextCheckpoint & { readonly appRunOrdinal: number } =>
-          checkpoint.appRunOrdinal !== null,
+      const byRun = new Map(
+        projection.checkpoints
+          .filter(
+            (checkpoint) => checkpoint.appRunOrdinal !== null && checkpoint.status !== "stale",
+          )
+          .map((checkpoint) => [checkpoint.runId, checkpoint]),
       );
+      // Runs are in ordinal order. Rewind separates two visits even if it finished
+      // before the discarded run could publish a checkpoint.
+      let lastRewind = 0;
+      const turnCheckpoints = projection.runs.flatMap((run) => {
+        if (run.status === "rolled_back") lastRewind = run.ordinal;
+        if (
+          run.status !== "completed" &&
+          run.status !== "failed" &&
+          run.status !== "interrupted" &&
+          run.status !== "cancelled"
+        )
+          return [];
+        const checkpoint = byRun.get(run.id);
+        return checkpoint === undefined
+          ? []
+          : [{ ...checkpoint, appRunOrdinal: run.ordinal, lastRewind }];
+      });
+      // A folder without Git records a missing root but can still have tracked repositories.
+      const isAvailable = (checkpoint: ContextCheckpoint) =>
+        checkpoint.status === "ready" || checkpoint.status === "missing";
       const maxTurnCount = turnCheckpoints.reduce(
         (max, checkpoint) =>
           isAvailable(checkpoint) ? Math.max(max, checkpoint.appRunOrdinal) : max,
@@ -360,13 +362,11 @@ export const make = Effect.gen(function* () {
 
       // A checkout may be visited more than once. Compare each visit with its own
       // starting state, including when returning to a checkout edited while we were away.
-      const turns = turnCheckpoints
-        .filter(
-          (checkpoint) =>
-            checkpoint.appRunOrdinal > input.fromTurnCount &&
-            checkpoint.appRunOrdinal <= input.toTurnCount,
-        )
-        .sort((a, b) => a.appRunOrdinal - b.appRunOrdinal);
+      const turns = turnCheckpoints.filter(
+        (checkpoint) =>
+          checkpoint.appRunOrdinal > input.fromTurnCount &&
+          checkpoint.appRunOrdinal <= input.toTurnCount,
+      );
       if (
         !Arr.isArrayNonEmpty(turns) ||
         Arr.lastNonEmpty(turns).appRunOrdinal !== input.toTurnCount ||
@@ -382,12 +382,15 @@ export const make = Effect.gen(function* () {
       const byScope = Map.groupBy(projection.checkpoints, (checkpoint) => checkpoint.scopeId);
       const roots: Comparison[] = [];
       const repositories: RepositoryComparison[] = [];
-      for (const visit of Arr.groupWith(turns, (a, b) => a.scopeId === b.scopeId)) {
-        // A discarded visit still separates snapshots taken before and after the move.
+      const visits = Arr.groupWith(
+        turns,
+        (a, b) => a.scopeId === b.scopeId && a.lastRewind === b.lastRewind,
+      );
+      for (const visit of visits) {
         // Even a failed capture can have a valid starting snapshot.
-        const first = visit.find(isRetained);
+        const first = visit[0];
         const last = visit.findLast(isAvailable);
-        if (first === undefined || last === undefined) continue;
+        if (last === undefined) continue;
         const root = projection.checkpointScopes.find((scope) => scope.id === first.scopeId);
         if (root === undefined) {
           return yield* new CheckpointWorkspacePathMissingError({
@@ -400,6 +403,7 @@ export const make = Effect.gen(function* () {
         // A runless baseline at the same ordinal may belong to a discarded visit.
         const fromTurnCount =
           first === turns[0] &&
+          first.lastRewind <= input.fromTurnCount &&
           first.appRunOrdinal > input.fromTurnCount + 1 &&
           checkpoints.some(
             (checkpoint) =>

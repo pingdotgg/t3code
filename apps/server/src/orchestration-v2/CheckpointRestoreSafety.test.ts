@@ -96,7 +96,6 @@ it.effect.each([
       rootNodes: [],
       targetAttempt: undefined,
       rolledBackAttemptIds: [],
-      staleCheckpoints: [],
       checkpoint: {
         id: checkpointId,
         scopeId,
@@ -105,7 +104,7 @@ it.effect.each([
         ordinalWithinScope: 0,
         appRunOrdinal: null,
       },
-      scopes: [{ id: scopeId, cwd: scopeCwd }],
+      scope: { id: scopeId, cwd: scopeCwd },
       runsToRollback: [{ id: "later-run", ordinal: 1, status: "completed", rootNodeId: null }],
     } as unknown as ProjectionCheckpointRollbackContext;
     const layerTest = CheckpointRollbackService.layer.pipe(
@@ -124,6 +123,12 @@ it.effect.each([
           Layer.mock(ProjectionStoreV2)({
             getThread: () => Effect.succeed(projection.thread),
             getCheckpointRollbackContext: () => Effect.succeed(projection),
+            getThreadRecords: () =>
+              Effect.succeed({
+                thread: projection.thread,
+                checkpoints: [],
+                checkpointScopes: [],
+              } as never),
             getShellSnapshot: () =>
               Effect.succeed({
                 schemaVersion: 1,
@@ -159,7 +164,6 @@ it.effect.each([
               }),
           }),
           Layer.mock(CheckpointServiceV2)({
-            discardRepositorySnapshots: () => Effect.void,
             restore: () =>
               Effect.gen(function* () {
                 calls.push("files");
@@ -557,7 +561,6 @@ it.effect(
         rootNodes: [],
         targetAttempt: undefined,
         rolledBackAttemptIds: [],
-        staleCheckpoints: [],
         checkpoint: {
           id: checkpointId,
           scopeId,
@@ -566,7 +569,7 @@ it.effect(
           ordinalWithinScope: 0,
           appRunOrdinal: null,
         },
-        scopes: [{ id: scopeId, cwd: worktreePath }],
+        scope: { id: scopeId, cwd: worktreePath },
         runsToRollback: [{ id: "later-run", ordinal: 1, status: "completed", rootNodeId: null }],
       } as unknown as ProjectionCheckpointRollbackContext;
       const layerTest = CheckpointRollbackService.layer.pipe(
@@ -597,6 +600,12 @@ it.effect(
             Layer.mock(ProjectionStoreV2)({
               getThread: () => Effect.succeed(projection.thread),
               getCheckpointRollbackContext: () => Effect.succeed(projection),
+              getThreadRecords: () =>
+                Effect.succeed({
+                  thread: projection.thread,
+                  checkpoints: [],
+                  checkpointScopes: [],
+                } as never),
               getShellSnapshot: () =>
                 Effect.succeed({
                   schemaVersion: 1,
@@ -614,7 +623,6 @@ it.effect(
                 }),
             }),
             Layer.mock(CheckpointServiceV2)({
-              discardRepositorySnapshots: () => Effect.void,
               // A real restore leaves ignored files alone.
               restore: () => Effect.void,
             }),

@@ -111,6 +111,8 @@ export const layer: Layer.Layer<
         });
       }
 
+      // A capture queued before upgrade may now see a different run's checkout.
+      const forceMissing = sideChat || IdAllocator.isLegacyRootScope(input.threadId, scope.id);
       const capturedAt = yield* DateTime.now;
       const baselineOrdinalWithinScope = Math.max(0, run.ordinal - 1);
       const isPreserved = (ordinalWithinScope: number) =>
@@ -123,11 +125,11 @@ export const layer: Layer.Layer<
           ordinalWithinScope,
           nodeId: rootNode.id,
           capturedAt: run.requestedAt,
-          forceMissing: sideChat,
+          forceMissing,
         });
       // A handoff may already have moved the thread. Resolve the caller's task folder,
       // using the project's tracked repositories only when the caller ran at its root.
-      const repositoryScopes = sideChat
+      const repositoryScopes = forceMissing
         ? []
         : yield* checkpoints.repositoryScopes({
             rootScope: scope,
@@ -158,7 +160,7 @@ export const layer: Layer.Layer<
           ordinalWithinScope: run.ordinal,
           appRunOrdinal: run.ordinal,
           capturedAt,
-          forceMissing: sideChat,
+          forceMissing,
           capturesBeforeLock,
           ...excluded(scope),
         });
@@ -250,13 +252,14 @@ export const layer: Layer.Layer<
         }),
       );
       // Stop and deletion may commit while Git captures; reread under their lock before finalizing.
-      yield* threadCommands.withLock(
+      const discarded = yield* threadCommands.withLock(
         input.threadId,
         Effect.gen(function* () {
           const { runs } = yield* projections.getThreadRecords(input.threadId, ["runs"], {
             runIds: [run.id],
           });
           const currentRun = runs[0];
+          if (currentRun?.status === "rolled_back") return true;
           if (currentRun === undefined || currentRun.activeAttemptId !== run.activeAttemptId) {
             return;
           }
@@ -416,6 +419,14 @@ export const layer: Layer.Layer<
           });
         }),
       );
+      // A conversation rewind can commit while Git captures. The unpublished refs
+      // would otherwise become the replacement turn's baseline.
+      if (discarded) {
+        yield* checkpoints.discardSnapshots({
+          scopes: checkpoint.status === "ready" ? [scope, ...repositoryScopes] : repositoryScopes,
+          ordinals: [run.ordinal],
+        });
+      }
     });
 
     return CheckpointCaptureServiceV2.of({

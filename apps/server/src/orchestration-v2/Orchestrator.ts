@@ -3901,6 +3901,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause }))),
   );
 
+  // A file restore can be waiting on the provider after it checked which checkout to write.
+  const ensureNoFileRestore = Effect.fnUntraced(function* (
+    command: Pick<OrchestrationV2ServerCommand, "commandId" | "type"> & {
+      readonly threadId: ThreadId;
+    },
+  ) {
+    if (
+      yield* effectOutbox
+        .hasUnsettledCheckpoint(command.threadId, "restore")
+        .pipe(mapDispatchError(command))
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "Wait for the file restore to finish before moving this thread.",
+      });
+    }
+  });
+
   const getWorkspaceMoveBlocker: OrchestratorV2Shape["getWorkspaceMoveBlocker"] = Effect.fn(
     "Orchestrator.getWorkspaceMoveBlocker",
   )(function* (records) {
@@ -5345,19 +5364,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       workspaceChanged =
         command.worktreePath !== undefined && command.worktreePath !== thread.worktreePath;
     }
-    // A restore can be waiting on the provider after it has checked which checkout to write.
-    if (
-      workspaceChanged &&
-      (yield* effectOutbox
-        .hasUnsettledCheckpoint(thread.id, "restore")
-        .pipe(mapDispatchError(command)))
-    ) {
-      return yield* new OrchestratorDispatchError({
-        commandId: command.commandId,
-        commandType: command.type,
-        cause: "Wait for the file restore to finish before moving this thread.",
-      });
-    }
+    if (workspaceChanged) yield* ensureNoFileRestore(command);
     // A repaired project folder keeps the thread's path fields, but live sessions still run in the old folder.
     const workspaceSessionsDetach = workspaceChanged || command.type === "thread.workspace.move";
     const toolOverridesChanged =
@@ -6729,6 +6736,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (threadHasUnfinishedWork(projection)) {
       return yield* reject("still has work in progress. Finish or stop it first.");
     }
+    yield* ensureNoFileRestore(command);
     const current = yield* projects.get(thread.projectId).pipe(mapDispatchError(command));
     const target = yield* projects.get(command.projectId).pipe(mapDispatchError(command));
     if (Option.isNone(target) || target.value.deletedAt !== null) {
