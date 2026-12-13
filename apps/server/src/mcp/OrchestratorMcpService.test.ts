@@ -1996,7 +1996,11 @@ describe("OrchestratorMcpService provider resolution", () => {
       },
     ];
 
-    const capabilitiesWith = (search?: string, providers = catalog) =>
+    const capabilitiesWith = (
+      search?: string,
+      providers = catalog,
+      settings: Parameters<typeof ServerSettings.layerTest>[0] = {},
+    ) =>
       Effect.gen(function* () {
         const service = yield* OrchestratorMcpService.OrchestratorMcpService;
         return yield* service.capabilities(scope, search === undefined ? {} : { search });
@@ -2021,6 +2025,7 @@ describe("OrchestratorMcpService provider resolution", () => {
                   providerModelPreferences: {
                     [opencodeInstanceId]: { hiddenModels: ["oc/m02"], modelOrder: ["oc/m12"] },
                   },
+                  ...settings,
                 }),
                 providerRegistryLayer(providers),
                 adapterRegistryLayer([codexInstanceId, opencodeInstanceId]),
@@ -2140,6 +2145,38 @@ describe("OrchestratorMcpService provider resolution", () => {
           { id: "gpt-3" },
           { id: "my-alpha" },
         ]);
+      }),
+    );
+    it.effect.each([
+      { name: "pins a default past the short list", model: "oc/m11", expected: "oc/m11" },
+      { name: "names an alias by its id", model: "oc/m10-previous", expected: "oc/m10" },
+      { name: "prefers the project default", model: "oc/m11", expected: "oc/m11", project: true },
+      { name: "skips a hidden model", model: "oc/m02", expected: undefined },
+      { name: "skips an unadvertised model", model: "oc/gone", expected: undefined },
+      { name: "skips a disabled instance", model: "oc/m11", expected: undefined, disabled: true },
+    ])("returns the user's default model: $name", ({ model, expected, ...row }) =>
+      Effect.gen(function* () {
+        const selection = { instanceId: opencodeInstanceId, model };
+        const capabilities = yield* capabilitiesWith(
+          undefined,
+          "disabled" in row ? [catalog[0]!, { ...catalog[1]!, enabled: false }] : catalog,
+          {
+            providerInstances: { [opencodeInstanceId]: { driver: "opencode", enabled: true } },
+            ...("project" in row
+              ? {
+                  defaultModelSelection: { instanceId: codexInstanceId, model: "gpt-6" },
+                  projectSettingsOverrides: { [projectId]: { defaultModelSelection: selection } },
+                }
+              : { defaultModelSelection: selection }),
+          },
+        );
+        assert.deepEqual(
+          [capabilities.defaultProviderInstanceId, capabilities.defaultModel],
+          expected === undefined ? [undefined, undefined] : [opencodeInstanceId, expected],
+        );
+        if (expected !== undefined) {
+          assert.include(listing(capabilities)[1]?.models ?? [], expected);
+        }
       }),
     );
   });
