@@ -516,15 +516,23 @@ export const make = Effect.gen(function* () {
       yield* Effect.annotateCurrentSpan({ port });
       const settings = yield* desktopSettings.get;
       const currentNetworkInterfaces = yield* readNetworkInterfaces;
-      const resolved = resolveRuntimeState({
-        requestedMode: withinPolicy(settings).serverExposureMode,
+      const override = Option.getOrUndefined(config.desktopLanHostOverride);
+      const requestedMode = withinPolicy(settings).serverExposureMode;
+      // fork: boot-bind. Keep the saved bind when no address exists yet (boot before the
+      // network is up); binding every interface starts working once one appears.
+      const state = runtimeStateFromResolvedExposure({
+        requestedMode,
         settings: withinPolicy(settings),
+        exposure: resolveDesktopServerExposure({
+          mode: requestedMode,
+          port,
+          networkInterfaces: currentNetworkInterfaces,
+          ...(override ? { advertisedHostOverride: override } : {}),
+        }),
         port,
-        networkInterfaces: currentNetworkInterfaces,
-        advertisedHostOverride: config.desktopLanHostOverride,
       });
-      yield* Ref.set(stateRef, resolved.state);
-      return toContractState(resolved.state);
+      yield* Ref.set(stateRef, state);
+      return toContractState(state);
     },
   );
 
