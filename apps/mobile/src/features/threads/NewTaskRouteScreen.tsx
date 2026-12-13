@@ -505,22 +505,22 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                     </View>
                   ) : null}
                 </>
-              ) : !catalogState.hasReadyEnvironment ? (
-                <View className="mt-1">
-                  <Button
-                    label={gt`Add environment`}
-                    tone="primary"
-                    onPress={() => navigation.navigate("ConnectionsNew")}
-                  />
-                </View>
               ) : (
                 <>
                   <View className="mt-1">
-                    <Button
-                      label={gt`Add new project`}
-                      tone="primary"
-                      onPress={() => navigation.dispatch(StackActions.push("AddProject"))}
-                    />
+                    {catalogState.hasReadyEnvironment ? (
+                      <Button
+                        label={gt`Add new project`}
+                        tone="primary"
+                        onPress={() => navigation.dispatch(StackActions.push("AddProject"))}
+                      />
+                    ) : (
+                      <Button
+                        label={gt`Add environment`}
+                        tone="primary"
+                        onPress={() => navigation.navigate("ConnectionsNew")}
+                      />
+                    )}
                   </View>
                   {canStartScratch ? (
                     <View>

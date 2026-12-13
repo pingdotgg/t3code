@@ -1,6 +1,12 @@
+import { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { inferProjectTitleFromPath, resolveProjectPathForDispatch } from "./projects.ts";
+import {
+  inferProjectTitleFromPath,
+  isPendingScratchProject,
+  resolveProjectPathForDispatch,
+  withPendingScratchProjects,
+} from "./projects.ts";
 
 describe("resolveProjectPathForDispatch", () => {
   it("collapses dot segments in a typed absolute path so the project is not named ..", () => {
@@ -18,5 +24,38 @@ describe("resolveProjectPathForDispatch", () => {
     );
     expect(inferProjectTitleFromPath("//server/share")).toBe("share");
     expect(resolveProjectPathForDispatch("///home/me/../other", null, "Linux")).toBe("/home/other");
+  });
+});
+
+describe("withPendingScratchProjects", () => {
+  const project = (id: string, environmentId: string, workspaceRoot: string) => ({
+    environmentId: EnvironmentId.make(environmentId),
+    id: ProjectId.make(id),
+    title: id,
+    workspaceRoot,
+    defaultModelSelection: null,
+    scripts: [],
+    createdAt: "2026-07-01T00:00:00.000Z",
+    updatedAt: "2026-07-01T00:00:00.000Z",
+  });
+
+  it("stands in for No project only where the environment offers it and has none yet", () => {
+    const regular = project("regular", "environment", "/work/regular");
+    const scratch = project("scratch", "used", "/used-scratch");
+    const projects = withPendingScratchProjects(
+      [regular, scratch],
+      new Map([
+        [EnvironmentId.make("environment"), { scratchWorkspaceRoot: "/scratch" }],
+        [EnvironmentId.make("used"), { scratchWorkspaceRoot: "/used-scratch" }],
+        [EnvironmentId.make("off"), {}],
+      ]),
+      "No project",
+    );
+
+    expect(projects.slice(0, 2)).toEqual([regular, scratch]);
+    expect(projects.slice(2)).toMatchObject([
+      { environmentId: "environment", workspaceRoot: "/scratch", isScratch: true },
+    ]);
+    expect(projects.map(isPendingScratchProject)).toEqual([false, false, true]);
   });
 });

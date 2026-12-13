@@ -44,6 +44,7 @@ import {
   undeliveredThreadKeysAtom,
 } from "./threads.ts";
 import { gitEnvironment } from "./vcs.ts";
+import { projectEnvironment } from "./projects.ts";
 
 /**
  * apps/mobile's thread outbox, for new threads only: a new thread is saved here first and sent
@@ -80,6 +81,8 @@ const QueuedNewChat = Schema.Struct({
   projectId: ProjectId,
   projectTitle: Schema.String,
   projectCwd: Schema.String,
+  /** Queued for No project before it existed; delivery opens it and uses its id and folder. */
+  scratch: Schema.optional(Schema.Boolean),
   workspaceMode: Schema.Literals(["local", "worktree"]),
   /** The checkout's branch, or a new worktree's base; null takes HEAD. */
   branch: Schema.NullOr(Schema.String),
@@ -319,8 +322,9 @@ function fail(chat: QueuedNewChat, message: string) {
  * One `startTurn` whose bootstrap creates the thread and, for a new worktree, prepares it first,
  * as apps/mobile's outbox delivers a new task. A thread the server already has was delivered.
  */
-async function deliver(chat: QueuedNewChat) {
-  inFlight.add(chat.messageId);
+async function deliver(queuedChat: QueuedNewChat) {
+  inFlight.add(queuedChat.messageId);
+  let chat = queuedChat;
   try {
     const delivered = appAtomRegistry
       .get(environmentThreadShells.threadShellsAtom)
@@ -334,6 +338,24 @@ async function deliver(chat: QueuedNewChat) {
       if (uploaded.temporary || !readEnvironmentReady(chat.environmentId)) scheduleRetry(chat);
       else await fail(chat, uploaded.message);
       return;
+    }
+    if (chat.scratch) {
+      // Opening is idempotent, so a retried delivery finds the same project.
+      const scratch = await runAtomCommand(
+        appAtomRegistry,
+        projectEnvironment.openScratch,
+        { environmentId: chat.environmentId, input: {} },
+        { reportFailure: false },
+      );
+      if (scratch._tag === "Failure") {
+        await retryOrFail(
+          chat,
+          scratch.cause,
+          mNow(msg("The folder for threads without a project could not be created.")),
+        );
+        return;
+      }
+      chat = { ...chat, projectId: scratch.value.id, projectCwd: scratch.value.workspaceRoot };
     }
     const workspace = await pullRequestWorkspace(chat);
     if (workspace === null) return;
@@ -394,7 +416,7 @@ async function deliver(chat: QueuedNewChat) {
     }
     await retryOrFail(chat, result.cause, mNow(msg("The thread could not be started.")));
   } finally {
-    inFlight.delete(chat.messageId);
+    inFlight.delete(queuedChat.messageId);
   }
 }
 

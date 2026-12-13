@@ -202,6 +202,18 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
   };
   const startScratch = async () => {
     if (environmentId === null || !context.scratchReady || openingScratch.current) return;
+    if (context.target?.connected !== true && context.scratchProject !== null) {
+      scratchRequest.current += 1;
+      updateNewChat({
+        environmentId,
+        projectId: context.scratchProject.id,
+        workspaceMode: "local",
+        baseBranch: null,
+        repositories: null,
+      });
+      navigation.goBack();
+      return;
+    }
     openingScratch.current = true;
     const request = (scratchRequest.current += 1);
     const result = await runAtomCommand(

@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { buildHomeProjectScopes } from "@t3tools/client-runtime/state/home-project-scopes";
-import { isScratchProject } from "@t3tools/client-runtime/state/projects";
+import { isScratchProject, pendingScratchProject } from "@t3tools/client-runtime/state/projects";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
   resolveWorktreeRepositorySelection,
@@ -9,6 +9,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-repositories";
 import { AuthFilesystemReadScope, type EnvironmentId } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
+import { msg } from "gt-i18n";
 import { useMemo } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
@@ -114,9 +115,22 @@ export function useNewChatContext(draft: NewChatDraft) {
     null;
   const environmentId = target?.environmentId ?? null;
   const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
-  const environmentAllProjects = allProjects.filter(
+  const storedEnvironmentProjects = allProjects.filter(
     (project) => project.environmentId === environmentId,
   );
+  const pendingScratch =
+    environmentId === null
+      ? null
+      : pendingScratchProject({
+          projects: storedEnvironmentProjects,
+          environmentId,
+          scratchWorkspaceRoot: config?.scratchWorkspaceRoot,
+          title: m(msg("No project")),
+        });
+  const environmentAllProjects =
+    pendingScratch === null
+      ? storedEnvironmentProjects
+      : [...storedEnvironmentProjects, pendingScratch];
   const projects = environmentAllProjects.filter(
     (project) => !isScratchProject(project, config?.scratchWorkspaceRoot),
   );
@@ -151,7 +165,11 @@ export function useNewChatContext(draft: NewChatDraft) {
           ),
         )?.title ?? project.title);
   const scratchOffered = (config?.scratchWorkspaceRoot ?? null) !== null;
-  const scratchReady = scratchOffered && target?.connected === true;
+  // Offline, picking it selects the stored No project or its stand-in; the outbox opens it on send.
+  const scratchReady = scratchOffered;
+  const scratchProject =
+    environmentAllProjects.find((entry) => isScratchProject(entry, config?.scratchWorkspaceRoot)) ??
+    null;
 
   const branchesResult = useAtomValue(
     environmentId !== null && project !== null && !isScratchDraft && project.workspaceRoot !== ""
@@ -192,6 +210,7 @@ export function useNewChatContext(draft: NewChatDraft) {
     projects,
     scratchOffered,
     scratchReady,
+    scratchProject,
     isScratchDraft,
     fallbackProject,
     project,

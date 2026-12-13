@@ -6,14 +6,12 @@ import { type HomeProjectScope } from "../home/homeThreadList";
 import {
   filterProjectScopes,
   getProjectScopeSelectionTarget,
-  isPendingScratchProject,
   isSameRepository,
   newTaskDestination,
   newTaskListEnvironmentId,
   resolveDraftProjectSelection,
   resolveEnvironmentProjectMatch,
   resolveNewTaskScratchOption,
-  withPendingScratchProjects,
 } from "./new-task-project-selection";
 
 function makeProject(
@@ -248,27 +246,5 @@ describe("resolveNewTaskScratchOption", () => {
         selectedEnvironmentId: environmentId,
       }),
     ).toEqual({ environmentId, ready: true });
-  });
-});
-
-describe("withPendingScratchProjects", () => {
-  it("stands in for No project only where the environment offers it and has none yet", () => {
-    const regular = makeProject("regular");
-    const scratch = makeProject("scratch", "used", { workspaceRoot: "/used-scratch" });
-    const projects = withPendingScratchProjects(
-      [regular, scratch],
-      new Map([
-        [EnvironmentId.make("environment"), { scratchWorkspaceRoot: "/scratch" }],
-        [EnvironmentId.make("used"), { scratchWorkspaceRoot: "/used-scratch" }],
-        [EnvironmentId.make("off"), {}],
-      ]),
-      "No project",
-    );
-
-    expect(projects.slice(0, 2)).toEqual([regular, scratch]);
-    expect(projects.slice(2)).toMatchObject([
-      { environmentId: "environment", workspaceRoot: "/scratch", isScratch: true },
-    ]);
-    expect(projects.map(isPendingScratchProject)).toEqual([false, false, true]);
   });
 });
