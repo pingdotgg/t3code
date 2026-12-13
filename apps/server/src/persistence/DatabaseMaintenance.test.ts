@@ -1,3 +1,6 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- simulate free space without filling the test host.
+import * as NodeFS from "node:fs";
+import * as NodeSqlite from "node:sqlite";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -11,6 +14,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
+
+import { vi } from "vite-plus/test";
 
 import * as DatabaseMaintenance from "./DatabaseMaintenance.ts";
 import { BUILD_MIGRATION_HEAD } from "./Migrations.ts";
@@ -341,6 +346,61 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
           );
         }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath, readonly: true })));
       }),
+    );
+
+    it.effect(
+      "repairs with one copy of free space without losing a writer opened before repair",
+      () =>
+        Effect.gen(function* () {
+          if ((yield* HostProcess.Platform) !== "linux") return;
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const maintenance = yield* DatabaseMaintenance.DatabaseMaintenance;
+          const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-low-space-" });
+          const dbPath = path.join(directory, "statev2.sqlite");
+          yield* Effect.void.pipe(Effect.provide(Sqlite.layerFromPath(dbPath)));
+          const writer = yield* Effect.acquireRelease(
+            Effect.sync(() => new NodeSqlite.DatabaseSync(dbPath)),
+            (db) => Effect.sync(() => db.close()),
+          );
+          writer.exec(`PRAGMA busy_timeout=0; PRAGMA auto_vacuum=NONE; VACUUM;
+          CREATE TABLE kept (id INTEGER PRIMARY KEY, content BLOB);
+          INSERT INTO kept VALUES (1, randomblob(2097152)), (2, zeroblob(4194304));
+          DELETE FROM kept WHERE id=2`);
+          const original = writer.prepare("SELECT content FROM kept").get()?.content;
+          // A new handle has the inode open but has not acquired any SQLite locks yet.
+          writer.close();
+          writer.open();
+          const target = yield* maintenance.inspect(dbPath);
+          const disk = yield* Effect.promise(() => NodeFS.promises.statfs(directory));
+          const live = target.databaseBytes - target.reclaimableBytes;
+          yield* Effect.acquireRelease(
+            Effect.sync(() =>
+              vi.spyOn(NodeFS.promises, "statfs").mockResolvedValue({
+                ...disk,
+                type: 0xef53,
+                bsize: 1,
+                bavail: Math.ceil(live * 1.2),
+              }),
+            ),
+            (statfs) => Effect.sync(() => statfs.mockRestore()),
+          );
+          const result = yield* maintenance.compact(dbPath, target, () =>
+            Effect.sync(() => {
+              assert.throws(() => writer.exec("BEGIN IMMEDIATE"), /locked/);
+            }),
+          );
+          assert.isBelow(result.afterBytes, result.beforeBytes);
+          assert.isTrue(DatabaseMaintenance.sameDatabase(target.file, yield* fs.stat(dbPath)));
+          writer.exec("INSERT INTO kept VALUES (3, 'after')");
+          assert.equal(writer.prepare("PRAGMA auto_vacuum").get()?.auto_vacuum, 2);
+          assert.deepEqual(
+            writer.prepare("SELECT content FROM kept WHERE id=1").get()?.content,
+            original,
+          );
+          assert.equal(writer.prepare("PRAGMA integrity_check").get()?.integrity_check, "ok");
+          assert.equal((yield* maintenance.inspect(dbPath)).autoVacuum, 2);
+        }),
     );
 
     it.effect("checks free space where a symlinked database really lives", () =>

@@ -47,7 +47,10 @@ try {
 `;
 
 // Legacy names have no PID; newer copies stay while their process is alive.
-const removeAbandonedCopies = Effect.fn("removeAbandonedCopies")(function* (directory: string) {
+const removeAbandonedCopies = Effect.fn("removeAbandonedCopies")(function* (
+  directory: string,
+  kind: "import" | "repair",
+) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const entries = yield* fs.readDirectory(directory).pipe(
@@ -56,12 +59,27 @@ const removeAbandonedCopies = Effect.fn("removeAbandonedCopies")(function* (dire
       () => Effect.succeed([]),
     ),
   );
+  const pattern =
+    kind === "import"
+      ? /^\.v2-import-(?:(\d+)-)?[A-Za-z0-9]{6}$/
+      : /^\.v2-repair-(\d+)-[A-Za-z0-9]{6}$/;
   for (const entry of entries) {
-    const copy = /^\.v2-import-(?:(\d+)-)?[A-Za-z0-9]{6}$/.exec(entry);
+    const copy = pattern.exec(entry);
     if (copy === null || (copy[1] !== undefined && isProcessAlive(Number(copy[1])))) continue;
-    yield* fs.remove(path.join(directory, entry), { recursive: true });
+    const folder = path.join(directory, entry);
+    if (kind === "repair") {
+      // A symlinked database can live outside userdata. Leave unrelated files alone.
+      if ((yield* fs.realPath(folder)) !== folder) continue;
+      const files = yield* fs.readDirectory(folder);
+      if (!files.every((name) => /^verify(?:-wal)?(?:-wal|-journal|-shm)?$/.test(name))) continue;
+    }
+    yield* fs.remove(folder, { recursive: true });
   }
 });
+
+// The published WAL has its own link beside the database, even after SIGKILL.
+export const removeAbandonedRepairs = (directory: string) =>
+  removeAbandonedCopies(directory, "repair").pipe(Effect.ignore({ log: true }));
 
 /** Its copied legacy tables remain the source for lazy transcript import. */
 export const initializeV2Database = Effect.fn("initializeV2Database")(function* (
@@ -71,9 +89,13 @@ export const initializeV2Database = Effect.fn("initializeV2Database")(function* 
   const path = yield* Path.Path;
   const directory = path.dirname(destinationPath);
   const sourcePath = path.join(directory, "state.sqlite");
-  yield* removeAbandonedCopies(directory).pipe(Effect.ignore({ log: true }));
+  yield* removeAbandonedCopies(directory, "import").pipe(Effect.ignore({ log: true }));
   yield* Effect.gen(function* () {
-    if (yield* fs.exists(destinationPath)) return;
+    if (yield* fs.exists(destinationPath)) {
+      const resolved = yield* fs.realPath(destinationPath);
+      yield* removeAbandonedRepairs(path.dirname(resolved));
+      return;
+    }
     if (!(yield* fs.exists(sourcePath))) return;
     const error = missingDatabaseError(destinationPath);
     if (error) return yield* error;

@@ -13,13 +13,15 @@ import * as Path from "effect/Path";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect has no free-space query.
-import * as NodeFSP from "node:fs/promises";
+import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodeURL from "node:url";
 import type * as Migrator from "effect/sql/Migrator";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { checkMigrations, checkDatabaseFile, isDatabaseBusy } from "./Migrations.ts";
+import { removeAbandonedRepairs } from "./initializeV2Database.ts";
+import { checkRepairFiles, makeRepairWal, linkRepairWal, syncDirectory } from "./repairWal.ts";
 import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
 import { rebuildMessageSearch } from "../orchestration-v2/messageSearchIndex.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
@@ -61,9 +63,12 @@ export class DatabaseInspectError extends Schema.TaggedError<DatabaseInspectErro
 
 export class DatabaseCompactError extends Schema.TaggedError<DatabaseCompactError>()(
   "DatabaseCompactError",
-  { path: Schema.String, cause: Schema.Defect() },
+  { path: Schema.String, cause: Schema.Defect(), committed: Schema.optional(Schema.Boolean) },
 ) {
   override get message() {
+    if (this.committed) {
+      return "The database was repaired, but SQLite could not finish freeing space. Keep the database and its write-ahead log together. Close other apps using the database and check free disk space before restarting.";
+    }
     return "Database compaction failed. Check that no other process has the database open and enough disk space is available.";
   }
 }
@@ -173,7 +178,7 @@ export class DatabaseMaintenance extends Context.Service<
       DatabaseMissingError | DatabaseInspectError
     >;
     /**
-     * Compacts history, then VACUUMs into incremental auto_vacuum. Refuses while a server has it open.
+     * Compacts history and VACUUMs into incremental auto_vacuum. Refuses while a server has it open.
      * Calls `onStep` as each step starts; VACUUM time grows with the whole database size.
      */
     readonly compact: (
@@ -214,6 +219,7 @@ const isDomainError = Schema.is(
     DatabaseMissingError,
     DatabaseInUseError,
     DatabaseRepairChangedError,
+    DatabaseCompactError,
     DatabaseRepairExpiredError,
     DiskSpaceCheckError,
     DatabaseInsufficientSpaceError,
@@ -231,6 +237,7 @@ export const readStorage = Effect.gen(function* () {
   }
   const pageSize = size[0].page_size;
   return {
+    pageSize,
     databaseBytes: pages[0].page_count * pageSize,
     reclaimableBytes: free[0].freelist_count * pageSize,
     autoVacuum: mode[0].auto_vacuum,
@@ -272,6 +279,118 @@ const lockExclusively = Effect.fn("DatabaseMaintenance.lockExclusively")(functio
   yield* sql`COMMIT`;
   yield* checkMigrations();
 });
+
+const checkpoint = Effect.fn("DatabaseMaintenance.checkpoint")(function* (
+  path: string,
+  requireWal = false,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const [result] = yield* sql<{ busy: number; log: number }>`PRAGMA wal_checkpoint(TRUNCATE)`;
+  if (!result || result.busy !== 0 || (requireWal ? result.log !== 0 : result.log > 0)) {
+    return yield* new DatabaseCompactError({ path, cause: result });
+  }
+});
+
+const repairWithWal = Effect.fn("DatabaseMaintenance.repairWithWal")(function* (
+  databasePath: string,
+  resolved: string,
+  target: FileSystem.File.Info,
+  { pageSize, autoVacuum }: Effect.Success<typeof readStorage>,
+  onStep: (step: DatabaseCompactStep) => Effect.Effect<void>,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const directory = path.dirname(resolved);
+  // Scratch cleanup must not interrupt recovery of a WAL that has already been linked.
+  const work = yield* Effect.acquireRelease(
+    fs.makeTempDirectory({ directory, prefix: `.v2-repair-${process.pid}-` }),
+    (folder) =>
+      fs.remove(folder, { recursive: true, force: true }).pipe(Effect.ignore({ log: true })),
+  );
+  const shadow = path.join(work, "verify");
+  const wal = shadow + "-wal";
+  const failed = (cause: unknown) => new DatabaseCompactError({ path: databasePath, cause });
+  const sql = yield* SqlClient.SqlClient;
+  yield* Effect.gen(function* () {
+    const empty = yield* SqlClient.SqlClient;
+    yield* empty.unsafe(`PRAGMA page_size = ${pageSize}`);
+    yield* empty`PRAGMA journal_mode = WAL`;
+  }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: shadow })));
+  yield* checkpoint(databasePath);
+  const source = yield* Effect.try({ try: () => checkRepairFiles(resolved), catch: failed });
+  yield* onStep("vacuum");
+  if (autoVacuum === 0) yield* sql`PRAGMA auto_vacuum = INCREMENTAL`;
+  yield* sql`VACUUM INTO ${wal}`;
+  const { summary, size } = yield* Effect.gen(function* () {
+    const copy = yield* SqlClient.SqlClient;
+    const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+    yield* copy`PRAGMA journal_mode = DELETE`;
+    if (autoVacuum === 1) yield* copy`PRAGMA auto_vacuum = INCREMENTAL`;
+    yield* onStep("prune-events");
+    const summary = yield* maintenance.pruneEventStore();
+    yield* onStep("rebuild-search");
+    yield* rebuildMessageSearch(copy, "scratch");
+    while ((yield* copy`PRAGMA incremental_vacuum(64)`).length > 0) {
+      yield* Effect.yieldNow;
+    }
+    yield* copy`PRAGMA journal_mode = WAL`;
+    yield* checkpoint(databasePath, true);
+    return { summary, size: (yield* readStorage).databaseBytes };
+  }).pipe(
+    Effect.provide(
+      Layer.fresh(ProjectionMaintenance.layer).pipe(
+        Layer.provideMerge(NodeSqliteClient.layer({ filename: wal })),
+      ),
+    ),
+  );
+
+  yield* onStep("checkpoint");
+  const staged = yield* Effect.try({
+    try: () => makeRepairWal(wal, pageSize, size),
+    catch: failed,
+  });
+  yield* Effect.gen(function* () {
+    const probe = yield* SqlClient.SqlClient;
+    const storage = yield* readStorage;
+    const [check] = yield* probe<{ integrity_check: string }>`PRAGMA integrity_check(1)`;
+    if (
+      storage.databaseBytes !== size ||
+      storage.pageSize !== pageSize ||
+      storage.autoVacuum !== 2 ||
+      check?.integrity_check !== "ok" ||
+      (yield* probe`SELECT 1 FROM pragma_foreign_key_check LIMIT 1`).length > 0
+    ) {
+      return yield* failed("Invalid repair WAL");
+    }
+    yield* checkMigrations();
+  }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: shadow, readonly: true })));
+
+  const current = yield* Effect.try({ try: () => checkRepairFiles(resolved), catch: failed });
+  if (current.ctimeNs !== source.ctimeNs || !sameDatabase(target, yield* fs.stat(databasePath))) {
+    return yield* new DatabaseRepairChangedError({ path: databasePath });
+  }
+  // Close the old WAL only after verification. The rollback pager retains the
+  // EXCLUSIVE lock and will leave the new WAL for the next opener to recover.
+  yield* sql`PRAGMA journal_size_limit = 0`;
+  const [mode] = yield* sql<{ journal_mode: string }>`PRAGMA journal_mode = DELETE`;
+  if (mode?.journal_mode !== "delete") return yield* failed("Could not close the previous WAL");
+  yield* Effect.try({
+    try: () => linkRepairWal(databasePath, resolved, source, wal, staged),
+    catch: failed,
+  });
+  // Never start checkpointing until the directory entry for the WAL is durable.
+  yield* Effect.try({
+    try: () => syncDirectory(directory),
+    catch: (cause) => new DatabaseCompactError({ path: databasePath, cause, committed: true }),
+  });
+  yield* fs
+    .remove(wal)
+    .pipe(
+      Effect.andThen(Effect.try({ try: () => syncDirectory(work), catch: failed })),
+      Effect.ignore({ log: true }),
+    );
+  return summary;
+}, Effect.scoped);
 
 const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
@@ -350,17 +469,19 @@ const make = Effect.gen(function* () {
       yield* checkBeforeMaintenance(resolved);
       // Never create an empty database if the inspected file disappears before open.
       const filename = `${NodeURL.pathToFileURL(resolved).href}?mode=rw`;
-      const result = yield* Effect.gen(function* () {
-        const sql = yield* SqlClient.SqlClient;
+      const onExit = "requestedAt" in target;
+      const prepare = Effect.gen(function* () {
         yield* lockExclusively(databasePath);
         const storage = yield* readStorage;
         // Doctor can deliberately repair an incremental database. Settings only upgrades NONE.
-        const onExit = "requestedAt" in target;
         const expectedMode = onExit ? 0 : target.autoVacuum;
         if (storage.autoVacuum !== expectedMode) {
           return yield* new DatabaseRepairChangedError({ path: databasePath });
         }
-        yield* checkReclaimSpace(databasePath, storage.databaseBytes - storage.reclaimableBytes);
+        const useWal = yield* checkReclaimSpace(
+          databasePath,
+          storage.databaseBytes - storage.reclaimableBytes,
+        );
         if (!sameDatabase(target.file, yield* fs.stat(databasePath))) {
           return yield* new DatabaseRepairChangedError({ path: databasePath });
         }
@@ -370,7 +491,15 @@ const make = Effect.gen(function* () {
             return yield* new DatabaseRepairExpiredError({ path: databasePath });
           }
         }
+        return { storage, useWal };
+      });
+      const result = yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const { storage, useWal } = yield* Effect.interruptible(prepare);
         const rewrite = Effect.gen(function* () {
+          if (useWal) {
+            return yield* repairWithWal(databasePath, resolved, target.file, storage, onStep);
+          }
           const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
           yield* onStep("prune-events");
           const summary = yield* maintenance.pruneEventStore();
@@ -381,11 +510,11 @@ const make = Effect.gen(function* () {
           yield* onStep("rebuild-search");
           yield* rebuildMessageSearch(sql);
           yield* onStep("checkpoint");
-          yield* sql`PRAGMA wal_checkpoint(TRUNCATE)`;
+          yield* checkpoint(databasePath);
           return summary;
         });
-        // A stop can cancel the checks. Once shutdown starts writing, finish through search and checkpoint.
-        return yield* onExit ? Effect.uninterruptible(rewrite) : rewrite;
+        const summary = yield* onExit || useWal ? rewrite : Effect.interruptible(rewrite);
+        return { ...summary, useWal };
       }).pipe(
         Effect.provide(
           ProjectionMaintenance.layer.pipe(
@@ -394,6 +523,27 @@ const make = Effect.gen(function* () {
         ),
         Effect.provideService(FileSystem.FileSystem, fs),
         Effect.provideService(Path.Path, path),
+        // Once committed, finish through close and checkpoint even if shutdown is interrupted.
+        Effect.tap(({ useWal }) => {
+          if (!useWal) return Effect.void;
+          return Effect.gen(function* () {
+            if (!sameDatabase(target.file, yield* fs.stat(databasePath))) {
+              return yield* new DatabaseRepairChangedError({ path: databasePath });
+            }
+            const sql = yield* SqlClient.SqlClient;
+            yield* sql`PRAGMA busy_timeout = 5000`;
+            yield* checkMigrations();
+            yield* checkpoint(databasePath, true);
+          }).pipe(
+            Effect.provide(NodeSqliteClient.layer({ filename })),
+            Effect.mapError((cause) =>
+              cause._tag === "DatabaseRepairChangedError" || cause._tag === "MigrationError"
+                ? cause
+                : new DatabaseCompactError({ path: databasePath, cause, committed: true }),
+            ),
+          );
+        }),
+        Effect.uninterruptible,
       );
       const afterBytes = Number((yield* fs.stat(databasePath)).size);
       return {
@@ -531,7 +681,7 @@ const sqliteTempDirectory = Effect.gen(function* () {
     if (Option.isNone(info) || info.value.type !== "Directory") continue;
     // SQLite skips directories it cannot write to and search: osAccess(zDir, 03).
     const usable = yield* Effect.tryPromise({
-      try: () => NodeFSP.access(directory, NodeFSP.constants.W_OK | NodeFSP.constants.X_OK),
+      try: () => NodeFS.promises.access(directory, NodeFS.constants.W_OK | NodeFS.constants.X_OK),
       catch: (cause) => new DiskSpaceCheckError({ path: directory, cause }),
     }).pipe(
       Effect.as(true),
@@ -547,10 +697,10 @@ const readVolume = Effect.fn("DatabaseMaintenance.readVolume")(function* (direct
   const checkError = (cause: unknown) => new DiskSpaceCheckError({ path: directory, cause });
   const { dev } = yield* fs.stat(directory).pipe(Effect.mapError(checkError));
   const stats = yield* Effect.tryPromise({
-    try: () => NodeFSP.statfs(directory),
+    try: () => NodeFS.promises.statfs(directory),
     catch: checkError,
   });
-  return { dev, freeBytes: stats.bavail * stats.bsize };
+  return { dev, type: stats.type, freeBytes: stats.bavail * stats.bsize };
 });
 
 /**
@@ -563,16 +713,31 @@ export const checkReclaimSpace = Effect.fn("DatabaseMaintenance.checkReclaimSpac
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  // SQLite keeps the VACUUM copy and WAL beside the resolved file, not beside a symlink to it.
+  // SQLite keeps the WAL beside the resolved file, including for a symlink.
   const resolvedPath = yield* fs
     .realPath(databasePath)
     .pipe(Effect.mapError((cause) => new DiskSpaceCheckError({ path: databasePath, cause })));
   const databaseDirectory = path.dirname(resolvedPath);
+  yield* removeAbandonedRepairs(databaseDirectory);
   const tempDirectory = yield* sqliteTempDirectory;
   const copyBytes = Math.ceil(liveBytes * 1.1);
   const database = yield* readVolume(databaseDirectory);
   const temp = yield* readVolume(tempDirectory);
-  const neededBytes = database.dev === temp.dev ? 2 * copyBytes : copyBytes;
+  const shared = database.dev === temp.dev;
+  // Only stage a WAL on local Linux filesystems when ordinary VACUUM will not fit.
+  // ext and tmpfs only. Copy-on-write filesystems can need another copy at checkpoint.
+  const useWal =
+    shared &&
+    database.freeBytes < 2 * copyBytes &&
+    (yield* HostProcess.Platform) === "linux" &&
+    [0xef53, 0x01021994].includes(database.type);
+  if (useWal) {
+    yield* Effect.try({
+      try: () => checkRepairFiles(resolvedPath),
+      catch: (cause) => new DiskSpaceCheckError({ path: databasePath, cause }),
+    });
+  }
+  const neededBytes = shared && !useWal ? 2 * copyBytes : copyBytes;
   if (database.freeBytes < neededBytes) {
     return yield* new DatabaseInsufficientSpaceError({
       path: databasePath,
@@ -581,7 +746,7 @@ export const checkReclaimSpace = Effect.fn("DatabaseMaintenance.checkReclaimSpac
       freeBytes: database.freeBytes,
     });
   }
-  if (database.dev !== temp.dev && temp.freeBytes < copyBytes) {
+  if (!shared && temp.freeBytes < copyBytes) {
     return yield* new DatabaseInsufficientSpaceError({
       path: databasePath,
       directory: tempDirectory,
@@ -589,4 +754,5 @@ export const checkReclaimSpace = Effect.fn("DatabaseMaintenance.checkReclaimSpac
       freeBytes: temp.freeBytes,
     });
   }
+  return useWal;
 });

@@ -500,21 +500,38 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
         `);
         // Settled requests can hold answers, feedback, and titles. A failed one stays as the
         // marker that keeps a deleted thread's worktree, so only its text goes.
-        yield* sql`
+        yield* drain(sql`
           DELETE FROM orchestration_v2_effect_outbox
-          WHERE thread_id = ${threadId} AND status IN ('succeeded', 'cancelled')
+          WHERE rowid IN (
+            SELECT rowid FROM orchestration_v2_effect_outbox
+            WHERE thread_id = ${threadId} AND status IN ('succeeded', 'cancelled')
+            LIMIT ${PURGE_BATCH_SIZE}
+          )
             AND ${stillDeleted}
+          RETURNING 1 AS purged
+        `);
+        // Redaction leaves rows in the status index. Look up the rowids once and
+        // update by rowid so SQLite does not scan all failed effects for each batch.
+        const failed = yield* sql<{ rowid: number }>`
+          SELECT rowid FROM orchestration_v2_effect_outbox
+          WHERE thread_id = ${threadId} AND status = 'failed'
         `;
-        yield* sql`
-          UPDATE orchestration_v2_effect_outbox
-          SET payload_json = CASE
-            WHEN json_type(payload_json, '$.title') = 'text'
-              THEN json_set(payload_json, '$.title', ${DELETED_THREAD_TITLE})
-            ELSE json_remove(payload_json, '$.feedback', '$.answers')
-          END,
-            last_error = NULL
-          WHERE thread_id = ${threadId} AND status = 'failed' AND ${stillDeleted}
-        `;
+        for (let i = 0; i < failed.length; i += PURGE_BATCH_SIZE) {
+          const ids = failed.slice(i, i + PURGE_BATCH_SIZE).map((row) => row.rowid);
+          yield* sql`
+            UPDATE orchestration_v2_effect_outbox NOT INDEXED
+            SET payload_json = CASE
+              WHEN json_type(payload_json, '$.title') = 'text'
+                THEN json_set(payload_json, '$.title', ${DELETED_THREAD_TITLE})
+              ELSE json_remove(payload_json, '$.feedback', '$.answers')
+            END,
+              last_error = NULL
+            WHERE rowid IN ${sql.in(ids)}
+              AND thread_id = ${threadId} AND status = 'failed' AND ${stillDeleted}
+          `;
+          yield* Effect.yieldNow;
+          yield* betweenPages;
+        }
         // Its v1 events then go with the imported-history prune, and no import refills it.
         yield* sql`
           UPDATE orchestration_v2_legacy_imports

@@ -405,27 +405,27 @@ export const recreateMessageSearchTriggers = Effect.fn("MessageSearchIndex.recre
  */
 export const rebuildMessageSearch = Effect.fn("MessageSearchIndex.rebuild")(function* (
   sql: SqlClient.SqlClient,
+  target: "database" | "scratch" = "database",
 ) {
   const index = yield* sql`
     SELECT 1 FROM sqlite_master WHERE name = 'orchestration_v2_message_search'
   `;
   if (index.length === 0) return;
   const text = yield* indexedText(sql);
-  // One transaction: an interrupt between clear and refill would leave an
-  // empty index that nothing repairs, since search only checks the table exists.
-  yield* sql.withTransaction(
-    Effect.gen(function* () {
-      yield* sql`
-        INSERT INTO orchestration_v2_message_search (orchestration_v2_message_search)
-        VALUES ('delete-all')
-      `;
-      yield* sql`
-        INSERT INTO orchestration_v2_message_search (rowid, text)
-        SELECT messages.rowid, ${text("messages")}
-        FROM orchestration_v2_projection_messages AS messages
-        WHERE ${indexedMessageCondition(sql)}
-          AND json_extract(messages.payload_json, '$.text') IS NOT NULL
-      `;
-    }),
-  );
+  // Published databases must never expose an empty index. On a disposable copy,
+  // commit the clear first so SQLite can reuse the pages without journaling them.
+  const rebuild = Effect.gen(function* () {
+    yield* sql`
+      INSERT INTO orchestration_v2_message_search (orchestration_v2_message_search)
+      VALUES ('delete-all')
+    `;
+    yield* sql`
+      INSERT INTO orchestration_v2_message_search (rowid, text)
+      SELECT messages.rowid, ${text("messages")}
+      FROM orchestration_v2_projection_messages AS messages
+      WHERE ${indexedMessageCondition(sql)}
+        AND json_extract(messages.payload_json, '$.text') IS NOT NULL
+    `;
+  });
+  yield* target === "scratch" ? rebuild : sql.withTransaction(rebuild);
 });
