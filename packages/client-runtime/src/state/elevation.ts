@@ -88,19 +88,21 @@ export function followPendingElevationRequests<E, R>(
   return sessions.pipe(
     Stream.map(Option.getOrNull),
     Stream.changesWith((previous, next) => previous === next),
-    // A replacement socket can publish its session with no `None` between, so drop the old
-    // session's list until the new subscription sends its own.
+    // Prefix every session after the first with a reset so neither a seamless handover nor a rapid
+    // disconnect/reconnect whose `None` reset was cancelled by `switchMap` leaves stale requests live.
     Stream.mapAccum(
-      (): unknown => null,
-      (previous, session) => [session, [{ session, replacing: previous !== null }]] as const,
+      () => false,
+      (hasConnected, session) =>
+        [hasConnected || session !== null, [{ session, resetFirst: hasConnected }]] as const,
     ),
-    Stream.switchMap(({ session, replacing }) => {
+    Stream.switchMap(({ session, resetFirst }) => {
       if (session === null) return Stream.succeed(NO_PENDING);
       const live = requests.pipe(
         Stream.map((list): PendingElevationList => ({ ...list, live: true })),
       );
-      return replacing ? Stream.concat(Stream.succeed(NO_PENDING), live) : live;
+      return resetFirst ? Stream.concat(Stream.succeed(NO_PENDING), live) : live;
     }),
+    Stream.changesWith((previous, next) => previous === NO_PENDING && next === NO_PENDING),
   );
 }
 

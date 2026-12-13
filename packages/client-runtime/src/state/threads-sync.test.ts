@@ -2337,6 +2337,54 @@ describe("EnvironmentThreads", () => {
       }),
   );
 
+  it.effect(
+    "keeps the snapshot and stays live when a stream ends right after its completion marker",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({
+          streamFor: () => Stream.make(snapshot(BASE_PROJECTION, 2), synchronized()),
+        });
+        const live = yield* awaitThreadState(
+          harness.observed,
+          (value) => value.status === "live" && Option.isSome(value.data),
+        );
+        expect(Option.isNone(live.error)).toBe(true);
+        expect(Option.getOrThrow(live.data).thread.title).toBe("Cached thread");
+
+        yield* TestClock.adjust("1 second");
+        expect(yield* SubscriptionRef.get(harness.subscriptionCount)).toBe(1);
+        expect(Option.isNone((yield* Ref.get(harness.latest)).error)).toBe(true);
+      }),
+  );
+
+  it.effect("cancels pending watchdog backoff when an authorization failure arrives", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({ completionMarker: true });
+      yield* awaitSubscriptionCount(harness, 1);
+      yield* Queue.offer(harness.inputs, snapshot(BASE_PROJECTION));
+      yield* TestClock.adjust("30 seconds");
+      yield* awaitThreadState(harness.observed, (value) => Option.isSome(value.error));
+
+      yield* TestClock.adjust("100 millis");
+      yield* Queue.offer(
+        harness.inputs,
+        new EnvironmentAuthorizationError({
+          message: "Not allowed",
+          requiredScope: "orchestration:read",
+        }),
+      );
+      const denied = yield* awaitThreadState(
+        harness.observed,
+        (value) => Option.getOrNull(value.error) === "Not allowed",
+      );
+      expect(Option.getOrThrow(denied.error)).toBe("Not allowed");
+
+      yield* TestClock.adjust("1 second");
+      expect(yield* SubscriptionRef.get(harness.subscriptionCount)).toBe(1);
+      expect(Option.getOrNull((yield* Ref.get(harness.latest)).error)).toBe("Not allowed");
+    }),
+  );
+
   it.effect("publishes a 20-event catch-up as one state change at its marker", () =>
     Effect.gen(function* () {
       // Replayed events can predate a backward host clock correction, so only live ones

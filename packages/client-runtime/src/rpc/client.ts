@@ -305,8 +305,16 @@ interface SubscriptionOptions<TTag extends EnvironmentSubscriptionRpcTag> {
   readonly onExpectedFailure?: (
     cause: Cause.Cause<EnvironmentRpcStreamFailure<TTag>>,
   ) => Effect.Effect<void, never, never>;
+  /** Runs synchronously on each value as it leaves the RPC stream, before `switchMap` buffers it. */
+  readonly onItem?: (
+    value: EnvironmentRpcStreamValue<TTag>,
+    input: EnvironmentRpcInput<TTag>,
+  ) => void;
   /** Runs when the inner subscription stream ends cleanly without failing or being interrupted. */
-  readonly onComplete?: (session: RpcSession) => Effect.Effect<void, never, never>;
+  readonly onComplete?: (
+    session: RpcSession,
+    input: EnvironmentRpcInput<TTag>,
+  ) => Effect.Effect<void, never, never>;
   readonly retryExpectedFailureAfter?: Duration.Input;
   readonly resubscribe?: Stream.Stream<unknown, never, never>;
   /** Start subscribing while the socket is synchronizing initial config, before `session` publishes. */
@@ -383,11 +391,17 @@ function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
                         method: tag,
                         input,
                       });
-                      const stream = mapStream(
-                        session,
-                        input,
-                        Stream.suspend(() => method(input)),
-                      ).pipe(
+                      const rawStream = Stream.suspend(() => method(input));
+                      const observedStream =
+                        options?.onItem === undefined
+                          ? rawStream
+                          : rawStream.pipe(
+                              Stream.map((value) => {
+                                options.onItem?.(value, input);
+                                return value;
+                              }),
+                            );
+                      const stream = mapStream(session, input, observedStream).pipe(
                         Stream.onFirst(() =>
                           Effect.sync(() => {
                             expectedFailureRetries = 0;
@@ -399,7 +413,9 @@ function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
                           ? stream
                           : Stream.concat(
                               stream,
-                              Stream.fromEffect(options.onComplete(session)).pipe(Stream.drain),
+                              Stream.fromEffect(options.onComplete(session, input)).pipe(
+                                Stream.drain,
+                              ),
                             );
                       return completedStream.pipe(Stream.ensuring(completeObservation));
                     }),

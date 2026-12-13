@@ -147,4 +147,48 @@ describe("followPendingElevationRequests", () => {
       yield* Fiber.interrupt(fiber);
     }),
   );
+
+  it.effect(
+    "resets liveness across a rapid disconnect and reconnect even when the disconnect reset is cancelled",
+    () =>
+      Effect.gen(function* () {
+        const sessions = yield* Queue.unbounded<Option.Option<string>>();
+        type Server = Queue.Queue<{ requests: ElevationPendingRequest[] }>;
+        const subscriptions = yield* Queue.unbounded<Server>();
+        const subscribe = Stream.unwrap(
+          Effect.gen(function* () {
+            const server = yield* Queue.unbounded<{ requests: ElevationPendingRequest[] }>();
+            yield* Queue.offer(subscriptions, server);
+            return Stream.fromQueue(server);
+          }),
+        );
+        const seen = yield* Queue.unbounded<{ ids: readonly string[]; live: boolean }>();
+        const fiber = yield* followPendingElevationRequests(
+          Stream.fromQueue(sessions),
+          subscribe,
+        ).pipe(
+          Stream.runForEach((value) =>
+            Queue.offer(seen, {
+              ids: value.requests.map((entry) => entry.requestId),
+              live: value.live,
+            }),
+          ),
+          Effect.forkChild,
+        );
+
+        yield* Queue.offer(sessions, Option.some("first"));
+        const first = yield* Queue.take(subscriptions);
+        yield* Queue.offer(first, { requests: [request("a", 1, "t")] });
+        expect(yield* Queue.take(seen)).toEqual({ ids: ["a"], live: true });
+
+        // Rapid disconnect + reconnect in one burst before the consumer pulls None's reset.
+        yield* Queue.offerAll(sessions, [Option.none(), Option.some("second")]);
+        expect(yield* Queue.take(seen)).toEqual({ ids: [], live: false });
+        const second = yield* Queue.take(subscriptions);
+        yield* Queue.offer(second, { requests: [request("b", 2, "t")] });
+        expect(yield* Queue.take(seen)).toEqual({ ids: ["b"], live: true });
+        expect(yield* Queue.size(seen)).toBe(0);
+        yield* Fiber.interrupt(fiber);
+      }),
+  );
 });
