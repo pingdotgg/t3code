@@ -13,6 +13,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as ChildProcess from "effect/process/ChildProcess";
@@ -143,6 +144,10 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     "antigravity-oauth-token",
   );
 
+  // The instance credential last copied into the usage home. While it is unchanged, the copy is kept: `agy`
+  // saves the access token it refreshes there, and copying again would restore the expired one.
+  const copiedSource = yield* Ref.make<string | null>(null);
+
   const read = Effect.gen(function* () {
     const checkedAt = DateTime.formatIso(yield* DateTime.now);
     // API-key and Agent Platform sign-ins have no account quota.
@@ -152,6 +157,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     const hasToken = yield* fs.exists(tokenPath);
     if (!hasToken) {
       yield* fs.remove(usageTokenPath, { force: true });
+      yield* Ref.set(copiedSource, null);
       // Personal sign-ins only: for Gemini Enterprise, agy reports buckets that ignore the shared quota pool.
       if (input.authMethod !== "oauth-personal") {
         return makeUnavailableUsageLimits({
@@ -174,9 +180,16 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     }
     yield* fs.makeDirectory(path.dirname(usageTokenPath), { recursive: true, mode: 0o700 });
     if (hasToken) {
-      // Copy each time so the read follows the instance's current sign-in, not an older account.
-      yield* fs.copyFile(tokenPath, usageTokenPath);
-      yield* fs.chmod(usageTokenPath, 0o600);
+      // Copy when the instance's sign-in changed (or the copy is gone) so the read follows the current
+      // account, not an older one. Otherwise keep the copy, which may hold a newer refreshed token.
+      const source = yield* fs.readFileString(tokenPath);
+      const reusable =
+        (yield* Ref.get(copiedSource)) === source && (yield* fs.exists(usageTokenPath));
+      if (!reusable) {
+        yield* fs.copyFile(tokenPath, usageTokenPath);
+        yield* fs.chmod(usageTokenPath, 0o600);
+        yield* Ref.set(copiedSource, source);
+      }
     }
     // No token file means the CLI keeps the sign-in itself (the 1.5 CLI prefers an unlocked macOS
     // Keychain), so it reads from the real home. A signed-out CLI answers "Please sign in".
@@ -256,6 +269,9 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
           )
         : Effect.undefined,
     // Sign-out removes the copied credential with the instance's own.
-    clear: fs.remove(usageTokenPath, { force: true }).pipe(Effect.ignore),
+    clear: Effect.andThen(
+      fs.remove(usageTokenPath, { force: true }).pipe(Effect.ignore),
+      Ref.set(copiedSource, null),
+    ),
   };
 });

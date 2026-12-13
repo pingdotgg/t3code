@@ -144,6 +144,61 @@ describe("Antigravity usage limits", () => {
       }).pipe(Effect.scoped),
     );
 
+    it.effect("keeps the token `agy` refreshed until the instance's sign-in changes", () =>
+      Effect.gen(function* () {
+        if (yield* HostProcess.isWindows) return;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-usage-" });
+        const profileDirectory = path.join(root, "profile");
+        const instanceToken = path.join(
+          profileDirectory,
+          "antigravity-acp",
+          "antigravity-oauth-token",
+        );
+        const seenLog = path.join(root, "seen");
+        yield* fs.makeDirectory(path.dirname(instanceToken), { recursive: true });
+        yield* fs.writeFileString(instanceToken, "expired-token");
+        const executablePath = path.join(root, "agy");
+        // Logs the token it was given, then saves a refreshed one like the real CLI does.
+        yield* fs.writeFileString(
+          executablePath,
+          [
+            "#!/bin/sh",
+            `f="$HOME/.gemini/antigravity-cli/antigravity-oauth-token"`,
+            `cat "$f" >> ${shellQuote(seenLog)}; echo >> ${shellQuote(seenLog)}`,
+            `printf refreshed-token > "$f"`,
+            `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
+          ].join("\n"),
+        );
+        yield* fs.chmod(executablePath, 0o755);
+        const usage = yield* makeAntigravityUsageProbe({
+          profileDirectory,
+          authMethod: "oauth-personal",
+          environment: { PATH: "/usr/bin:/bin", HOME: USER_HOME },
+          executable: Effect.succeed({ executablePath, version: "1.5.22" }),
+        });
+
+        yield* usage.probe;
+        yield* usage.probe;
+        // A different account replaces the kept copy; so does signing out and back in.
+        yield* fs.writeFileString(instanceToken, "other-account-token");
+        yield* usage.probe;
+        yield* usage.probe;
+        yield* usage.clear;
+        yield* usage.probe;
+
+        const seen = (yield* fs.readFileString(seenLog)).trim().split("\n");
+        expect(seen).toEqual([
+          "expired-token",
+          "refreshed-token",
+          "other-account-token",
+          "refreshed-token",
+          "other-account-token",
+        ]);
+      }).pipe(Effect.scoped),
+    );
+
     it.effect("groups Gemini 5-hour and weekly ahead of Claude and GPT windows", () =>
       Effect.gen(function* () {
         if (yield* HostProcess.isWindows) return;
