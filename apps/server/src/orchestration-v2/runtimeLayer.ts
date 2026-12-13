@@ -27,6 +27,7 @@ import * as CheckpointCaptureService from "./CheckpointCaptureService.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import * as CommandPolicy from "./CommandPolicy.ts";
+import * as CoordinatorRolloverService from "./CoordinatorRolloverService.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
@@ -266,10 +267,15 @@ const layerAgentSessionImporterProvided = AgentSessionImporter.layer.pipe(
   ),
 );
 
+const layerCoordinatorRolloverProvided = CoordinatorRolloverService.layer.pipe(
+  Layer.provide(Layer.mergeAll(layerOrchestratorProvided, ProjectContextService.layer)),
+);
+
 const layerThreadManagementProvided = ThreadManagementService.layerWithLegacyImporter.pipe(
   Layer.provide(
     Layer.mergeAll(
       layerOrchestratorProvided,
+      layerCoordinatorRolloverProvided,
       layerLegacyV1ThreadImporterProvided,
       layerCommandReceiptStoreProvided,
       layerProviderSessionManagerProvided,
@@ -438,6 +444,7 @@ export const layerProduction = Layer.mergeAll(
   layerSecretRequestsProvided,
   layerFeedbackStoreProvided,
   ProjectContextService.layer,
+  layerCoordinatorRolloverProvided,
   GuestShareService.layer.pipe(Layer.provide(layerOrchestratorProvided)),
   UsageLimitRecoveryWorker.layer.pipe(
     Layer.provide(Layer.merge(layerThreadManagementProvided, layerOrchestratorProvided)),

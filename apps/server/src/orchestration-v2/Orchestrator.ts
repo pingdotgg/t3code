@@ -9598,6 +9598,40 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(delegatedCompletion === undefined ? {} : { delegatedCompletion }),
         ...(notification === undefined ? {} : { notification }),
       };
+      const baseTurnItemOrdinal = yield* nextTurnItemOrdinal(projection);
+      const rolloverTurnItem: OrchestrationV2TurnItem | null =
+        command.coordinatorRollover === undefined
+          ? null
+          : {
+              id: idAllocator.derive.turnItemFromProviderItem({
+                driver: adapter.driver,
+                nativeItemId: `coordinator-rollover:${runId}`,
+              }),
+              threadId: command.threadId,
+              runId,
+              nodeId: rootNodeId,
+              providerThreadId,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: baseTurnItemOrdinal,
+              status: "completed",
+              title: null,
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              type: "compaction",
+              driver: adapter.driver,
+              ...(command.coordinatorRollover.summary === undefined
+                ? {}
+                : { summary: command.coordinatorRollover.summary }),
+              ...(command.coordinatorRollover.beforeTokenCount === undefined
+                ? {}
+                : { beforeTokenCount: command.coordinatorRollover.beforeTokenCount }),
+              ...(command.coordinatorRollover.afterTokenCount === undefined
+                ? {}
+                : { afterTokenCount: command.coordinatorRollover.afterTokenCount }),
+            };
       const turnItem: OrchestrationV2TurnItem = {
         createdBy: command.createdBy,
         creationSource: command.creationSource,
@@ -9615,7 +9649,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         providerTurnId: null,
         nativeItemRef: null,
         parentItemId: null,
-        ordinal: yield* nextTurnItemOrdinal(projection),
+        ordinal: rolloverTurnItem === null ? baseTurnItemOrdinal : baseTurnItemOrdinal + 1,
         status: "completed",
         title: null,
         startedAt: now,
@@ -9734,6 +9768,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         occurredAt: now,
         payload: message,
       });
+      if (rolloverTurnItem !== null) {
+        yield* emitEvent({
+          type: "turn-item.updated",
+          threadId: command.threadId,
+          runId,
+          nodeId: rootNodeId,
+          providerInstanceId: modelSelection.instanceId,
+          occurredAt: now,
+          payload: rolloverTurnItem,
+        });
+      }
       yield* emitEvent({
         type: "turn-item.updated",
         threadId: command.threadId,

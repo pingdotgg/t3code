@@ -280,6 +280,7 @@ import * as ReviewService from "./review/ReviewService.ts";
 import * as ProjectEnrichmentService from "./project/ProjectEnrichmentService.ts";
 import * as ProjectService from "./project/ProjectService.ts";
 import * as ProjectContextService from "./project/ProjectContextService.ts";
+import * as CoordinatorRolloverService from "./orchestration-v2/CoordinatorRolloverService.ts";
 import { threadWorkspaceRoot } from "./project/threadWorkspaceRoot.ts";
 import * as ManagedProjectFolders from "./project/ManagedProjectFolders.ts";
 import * as ThreadWorkspaceService from "./project/ThreadWorkspaceService.ts";
@@ -2078,6 +2079,7 @@ export const layerWsRpc = (
       const secretRequests = yield* SecretRequests.SecretRequests;
       const feedbackStore = yield* FeedbackStore.FeedbackStore;
       const projectContext = yield* ProjectContextService.ProjectContextService;
+      const coordinatorRollover = yield* CoordinatorRolloverService.CoordinatorRolloverService;
       const guestShares = yield* GuestShareService.GuestShareService;
       const pullRequests = yield* PullRequestService.PullRequestService;
       const issues = yield* IssueService.IssueService;
@@ -3957,6 +3959,10 @@ export const layerWsRpc = (
                 }),
             ),
           ),
+        [WS_METHODS.coordinatorRolloverGetStatus]: (input) =>
+          coordinatorRollover.getStatus(input.threadId),
+        [WS_METHODS.coordinatorRolloverTrigger]: (input) =>
+          coordinatorRollover.triggerRollover(input),
         [WS_METHODS.projectContextSetInstructions]: (input) =>
           projectContext.setInstructions(input).pipe(
             Effect.mapError(

@@ -671,4 +671,17 @@ const make = Effect.gen(function* () {
   });
 });
 
+export const readCoordinatorRolloverSeed = (
+  sql: SqlClient.SqlClient,
+  messageId: MessageId,
+): Effect.Effect<string | null> =>
+  sql<{ readonly seedText: string }>`
+    SELECT seed_text AS "seedText"
+    FROM coordinator_rollover_seeds
+    WHERE message_id = ${messageId}
+  `.pipe(
+    Effect.map((rows) => rows[0]?.seedText ?? null),
+    Effect.orElseSucceed(() => null),
+  );
+
 export const layer = Layer.effect(CoordinatorRolloverService, make);

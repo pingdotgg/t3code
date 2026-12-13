@@ -1,4 +1,6 @@
 import {
+  CoordinatorContextStatus,
+  CoordinatorRolloverTriggerResult,
   EnvironmentId,
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
@@ -110,9 +112,41 @@ const ProjectLibraryRegisterTool = Tool.make("t3_project_library_register", {
   dependencies: sharedDependencies,
 }).annotate(Tool.Destructive, false);
 
+const CoordinatorContextStatusTool = Tool.make("t3_coordinator_context_status", {
+  description:
+    "Inspect a Coordinator thread's context window size, prompt cache warmth/hit ratio, rolling summary status, and whether a fresh-session rollover is recommended. Defaults to the caller's thread.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    threadId: Schema.optional(ThreadId),
+  }),
+  success: CoordinatorContextStatus,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return" as const,
+  dependencies: sharedDependencies,
+})
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false);
+
+const CoordinatorRolloverTool = Tool.make("t3_coordinator_rollover", {
+  description:
+    "Refresh a Coordinator thread's rolling handoff summary and arm (or disarm with armed=false) switching to a fresh underlying provider session on the next user message, preserving full T3 thread history and delegated child wakeups.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    threadId: Schema.optional(ThreadId),
+    armed: Schema.optional(Schema.Boolean),
+    refreshSummary: Schema.optional(Schema.Boolean),
+  }),
+  success: CoordinatorRolloverTriggerResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return" as const,
+  dependencies: sharedDependencies,
+}).annotate(Tool.Destructive, false);
+
 export const ProjectContextToolkit = Toolkit.make(
   ProjectMemoryListTool,
   ProjectMemoryUpsertTool,
   ProjectLibraryListTool,
   ProjectLibraryRegisterTool,
+  CoordinatorContextStatusTool,
+  CoordinatorRolloverTool,
 );
