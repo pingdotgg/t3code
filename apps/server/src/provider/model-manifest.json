@@ -3,6 +3,15 @@
   "updatedAt": "2026-12-12T06:30:43Z",
   "compatibility": [
     {
+      "driver": "githubCopilot",
+      "t3CodeRange": ">=0.1.13",
+      "recommendedRange": ">=1.0.113",
+      "ranges": [
+        { "range": ">=1.0.113", "status": "supported" },
+        { "range": "<1.0.106", "status": "broken" }
+      ]
+    },
+    {
       "driver": "codex",
       "t3CodeRange": ">=0.0.44",
       "recommendedRange": ">=0.159.0",

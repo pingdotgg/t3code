@@ -1,5 +1,6 @@
 import type { ProviderInteractionMode } from "@t3tools/contracts";
 import type { McpToolExposureMode } from "./mcpSession.ts";
+import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "./runtimeInstructions.ts";
 
 // In the evals only an OpenAI model (GPT-6 Luna) edited files when asked to restyle T3 Code, so
 // only Codex carries this line.
@@ -92,20 +93,48 @@ export interface T3AcpInstructionState {
   readonly toolExposure?: McpToolExposureMode | undefined;
 }
 
+/** Static T3 tool guidance for harnesses with a native appendable session system prompt. */
+export function t3SessionSystemInstructions(input: {
+  readonly hasT3Mcp: boolean;
+  readonly hasDeviceTools: boolean;
+  readonly toolExposure?: McpToolExposureMode | undefined;
+  readonly includePullRequestLinking?: boolean;
+}): string | undefined {
+  const sections: Array<string> = [];
+  if (input.hasT3Mcp) {
+    sections.push(T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim());
+    if (input.hasDeviceTools) {
+      sections.push(T3_CODE_DEVICE_TOOL_INSTRUCTIONS);
+    }
+    sections.push(T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim());
+    if (input.toolExposure === "deferred-proxy") {
+      sections.push(T3_CODE_ACP_DEFERRED_PROXY_INSTRUCTIONS);
+    }
+  }
+  if (input.includePullRequestLinking === true) {
+    sections.push(PULL_REQUEST_LINKING_INSTRUCTIONS);
+  }
+  return sections.length > 0 ? sections.join("\n\n") : undefined;
+}
+
 /** ACP lacks system/developer fields; inject context on first prompt and tool/mode changes. */
 export function t3AcpPromptWithInstructions(input: {
   readonly prompt: string;
   readonly state: T3AcpInstructionState;
   readonly previousState?: T3AcpInstructionState;
+  /** True when the session's native system prompt already carries static T3 MCP guidance. */
+  readonly sessionCarriesStaticInstructions?: boolean;
 }): string {
   // Native slash commands must remain at the start of the prompt.
   if (input.prompt.trimStart().startsWith("/")) return input.prompt;
+  const staticInSystemPrompt = input.sessionCarriesStaticInstructions === true;
   if (
     input.previousState?.interactionMode === input.state.interactionMode &&
-    input.previousState.hasT3Mcp === input.state.hasT3Mcp &&
-    input.previousState.hasDeviceTools === input.state.hasDeviceTools &&
-    input.previousState.hasBrowserTools === input.state.hasBrowserTools &&
-    input.previousState.toolExposure === input.state.toolExposure
+    (staticInSystemPrompt ||
+      (input.previousState.hasT3Mcp === input.state.hasT3Mcp &&
+        input.previousState.hasDeviceTools === input.state.hasDeviceTools &&
+        input.previousState.hasBrowserTools === input.state.hasBrowserTools &&
+        input.previousState.toolExposure === input.state.toolExposure))
   ) {
     return input.prompt;
   }
@@ -113,7 +142,7 @@ export function t3AcpPromptWithInstructions(input: {
     input.state.interactionMode === "plan"
       ? T3_CODE_ACP_PLAN_MODE_INSTRUCTIONS
       : T3_CODE_ACP_DEFAULT_MODE_INSTRUCTIONS,
-    ...(input.state.hasT3Mcp
+    ...(!staticInSystemPrompt && input.state.hasT3Mcp
       ? [
           ...(input.state.hasBrowserTools ? [T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()] : []),
           ...(input.state.hasDeviceTools ? [T3_CODE_DEVICE_TOOL_INSTRUCTIONS] : []),

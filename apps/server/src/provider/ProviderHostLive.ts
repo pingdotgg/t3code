@@ -10,6 +10,7 @@ import { resolveAttachmentPath } from "../attachmentStore.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as ServerConfig from "../config.ts";
+import { snapshotMcpApp } from "../mcpApps/McpAppSnapshot.ts";
 import * as PortScanner from "../preview/PortScanner.ts";
 import * as ServerLifecycleEvents from "../serverLifecycleEvents.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -73,6 +74,16 @@ export const layer = Layer.effect(
         },
         Effect.provideService(FileSystem.FileSystem, fileSystem),
       ),
+      snapshotMcpApp: Effect.fn("ProviderHost.snapshotMcpApp")(function (input) {
+        return snapshotMcpApp({ ...input, attachmentsDir: config.attachmentsDir }).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.catch((error) =>
+            Effect.logWarning("MCP App snapshot failed; showing the tool output instead", {
+              reason: error._tag,
+            }).pipe(Effect.as(undefined)),
+          ),
+        );
+      }),
       credentials: Effect.fn("ProviderHost.credentials")(function (namespace, bindingId) {
         return ProviderCredentialStore.make(namespace, bindingId).pipe(
           Effect.map((store) => ({

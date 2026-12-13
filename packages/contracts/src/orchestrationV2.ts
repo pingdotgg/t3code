@@ -1174,6 +1174,23 @@ export const OrchestrationV2Subagent = Schema.Struct({
 });
 export type OrchestrationV2Subagent = typeof OrchestrationV2Subagent.Type;
 
+/**
+ * Only drivers with `stopSubagent` support (currently `claudeAgent` and `githubCopilot`) can stop a
+ * provider-native subagent by its strong `nativeTaskRef`; other drivers emit strong refs for
+ * tracking without supporting individual task cancellation.
+ */
+export function canStopNativeSubagent(
+  subagent: Pick<OrchestrationV2Subagent, "origin" | "driver" | "runId" | "nativeTaskRef">,
+): boolean {
+  return (
+    subagent.origin === "provider_native" &&
+    (subagent.driver === "claudeAgent" || subagent.driver === "githubCopilot") &&
+    subagent.runId != null &&
+    subagent.nativeTaskRef?.strength === "strong" &&
+    subagent.nativeTaskRef.nativeId !== null
+  );
+}
+
 export function isOrchestrationV2WorkActive(
   status: OrchestrationV2ExecutionNode["status"],
 ): boolean {

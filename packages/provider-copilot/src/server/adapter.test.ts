@@ -1,0 +1,426 @@
+import type { Model, PermissionRequest, SessionEvent } from "@microsoft/copilot-sdk";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, it } from "@effect/vitest";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  MessageId,
+  NodeId,
+  ProjectId,
+  ProviderInstanceId,
+  ProviderSessionId,
+  type ProviderTurnId,
+  RunAttemptId,
+  RunId,
+  type RuntimeRequestId,
+  ThreadId,
+  type ModelSelection,
+} from "@t3tools/contracts";
+import { noCompatibilityPolicy } from "@t3tools/provider-core/server/compatibility";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
+import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+
+import { GitHubCopilotSettings } from "../settings.ts";
+import { makeGitHubCopilotAdapterV2 } from "./adapter.ts";
+import type { CopilotSdkClient, CopilotSdkSession } from "./copilotSdkClient.ts";
+import { makeCopilotSdkRuntime } from "./copilotSdkRuntime.ts";
+
+const SETTINGS = Schema.decodeSync(GitHubCopilotSettings)({});
+const INSTANCE_ID = ProviderInstanceId.make("copilot-instance-1");
+const MODEL_SELECTION: ModelSelection = {
+  instanceId: INSTANCE_ID,
+  model: "model-a",
+};
+const RUNTIME_POLICY: ProviderAdapter.ProviderAdapterV2RuntimePolicy = {
+  cwd: "/repo",
+  interactionMode: "default",
+  runtimeMode: "approval-required",
+};
+
+const event = (type: string, data: unknown = {}, agentId?: string) =>
+  ({ type, data, ...(agentId === undefined ? {} : { agentId }) }) as unknown as SessionEvent;
+
+const makeTestLayer = () => {
+  const hostLayer = Layer.effect(
+    ProviderHost.ProviderHost,
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fileSystem
+        .makeTempDirectoryScoped({ prefix: "t3-copilot-adapter-test-" })
+        .pipe(Effect.orDie);
+      const stateDir = path.join(baseDir, "userdata");
+      const attachmentsDir = path.join(stateDir, "attachments");
+      yield* fileSystem.makeDirectory(attachmentsDir, { recursive: true }).pipe(Effect.orDie);
+      return ProviderHost.ProviderHost.of({
+        compatibility: noCompatibilityPolicy,
+        paths: {
+          cwd: "/repo",
+          baseDir,
+          stateDir,
+          providerStatusCacheDir: path.join(baseDir, "caches"),
+          attachmentsDir,
+        },
+        settings: {
+          get: Effect.succeed(DEFAULT_SERVER_SETTINGS),
+          withSnapshot: (use) => use(DEFAULT_SERVER_SETTINGS),
+          changes: Stream.empty,
+          subscribe: Effect.succeed(Stream.empty),
+        },
+        shouldRunBackgroundWork: () => Effect.succeed(true),
+        resolveAttachmentPath: (attachment) => path.join(attachmentsDir, attachment.id),
+        credentials: () =>
+          Effect.succeed({
+            binding: { owner: "t3" as const, key: "test" },
+            get: Effect.succeedNone,
+            set: () => Effect.void,
+            remove: Effect.void,
+          }),
+      });
+    }),
+  ).pipe(Layer.provide(NodeServices.layer));
+
+  return Layer.mergeAll(
+    NodeServices.layer,
+    NodeCrypto.layer,
+    IdAllocator.layer,
+    McpProviderSessions.layer,
+    hostLayer,
+  );
+};
+
+function makeFakeSdkClient() {
+  const calls: Array<string> = [];
+  const firstSend = Deferred.makeUnsafe<void>();
+  const steerInterrupted = Deferred.makeUnsafe<void>();
+  let listener: (next: SessionEvent) => void = () => undefined;
+  let sessionConfig: Parameters<CopilotSdkClient["createSession"]>[0] | undefined;
+  const session: CopilotSdkSession = {
+    sessionId: "copilot-session-1",
+    on: (handler) => {
+      listener = handler;
+      return () => undefined;
+    },
+    send: async ({ prompt }) => {
+      calls.push(`send:${prompt}`);
+      Deferred.doneUnsafe(firstSend, Exit.void);
+      return `msg:${prompt}`;
+    },
+    abort: async () => {
+      calls.push("abort");
+    },
+    interruptMainTurn: async (flushQueued) => {
+      calls.push(`interrupt:${flushQueued}`);
+      Deferred.doneUnsafe(steerInterrupted, Exit.void);
+    },
+    currentModel: async () => ({ modelId: "model-a" }),
+    currentMode: async () => "interactive",
+    switchModel: async (modelId) => {
+      calls.push(`model:${modelId}`);
+    },
+    setReasoningEffort: async () => undefined,
+    setAutoTier: async () => undefined,
+    setContextTier: async () => undefined,
+    setMode: async () => undefined,
+    setApproveAll: async () => undefined,
+    history: async () => [],
+    disconnect: async () => undefined,
+    truncate: async (eventId) => {
+      calls.push(`truncate:${eventId}`);
+    },
+    compact: async () => {
+      calls.push("compact");
+      return { success: true };
+    },
+    commands: async () => [],
+    invokeCommand: async () => ({ kind: "text", text: "" }),
+    mcpAppTools: async (server) => [{ name: `${server}:weather`, inputSchema: { type: "object" } }],
+    callMcpAppTool: async ({ server, tool, arguments: toolArguments }) => ({
+      content: [{ type: "text", text: `${server}:${tool}:${JSON.stringify(toolArguments)}` }],
+    }),
+    readMcpAppResource: async (server, uri) => ({
+      contents: [{ uri, text: `resource:${server}` }],
+    }),
+    cancelTask: async (toolCallId) => {
+      calls.push(`cancel:${toolCallId}`);
+      return true;
+    },
+  };
+
+  const client: CopilotSdkClient = {
+    start: async () => undefined,
+    ping: async () => undefined,
+    authStatus: async () => ({ isAuthenticated: true }),
+    getQuota: async () => ({ quotaSnapshots: {} }),
+    serverCommands: async () => [],
+    discoverSkills: async () => [],
+    listModels: async () => ({ models: [{ id: "model-a", name: "Model A" } as Model] }),
+    createSession: async (config) => {
+      sessionConfig = config;
+      return session;
+    },
+    resumeSession: async () => session,
+    fork: async () => "copilot-session-2",
+    sessionHistory: async () => [],
+    generateText: async () => "",
+    stop: async () => undefined,
+    forceStop: async () => undefined,
+  };
+
+  return {
+    calls,
+    client,
+    firstSend,
+    steerInterrupted,
+    emit: (next: SessionEvent) => listener(next),
+    sessionConfig: () => sessionConfig!,
+  };
+}
+
+function makeTurnInput(
+  threadId: ThreadId,
+  providerThread: Parameters<
+    ProviderAdapter.ProviderAdapterV2SessionRuntime["startTurn"]
+  >[0]["providerThread"],
+  runId: RunId,
+  ordinal: number,
+  text: string,
+): ProviderAdapter.ProviderAdapterV2TurnInput {
+  const now = DateTime.nowUnsafe();
+  return {
+    appThread: {
+      createdBy: "user",
+      creationSource: "web",
+      id: threadId,
+      projectId: ProjectId.make("project-1"),
+      title: "Test thread",
+      providerInstanceId: INSTANCE_ID,
+      modelSelection: MODEL_SELECTION,
+      runtimeMode: "approval-required",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      activeProviderThreadId: providerThread.id,
+      lineage: {
+        parentThreadId: null,
+        relationshipToParent: null,
+        rootThreadId: threadId,
+      },
+      forkedFrom: null,
+      createdAt: now,
+      updatedAt: now,
+      archivedAt: null,
+      settledOverride: null,
+      settledAt: null,
+      lastVisitedAt: null,
+      deletedAt: null,
+    },
+    threadId,
+    runId,
+    runOrdinal: ordinal,
+    providerTurnOrdinal: ordinal,
+    attemptId: RunAttemptId.make(`attempt-${ordinal}`),
+    rootNodeId: NodeId.make(`node-${ordinal}`),
+    providerThread,
+    message: {
+      messageId: MessageId.make(`msg-${ordinal}`),
+      text,
+      attachments: [],
+      createdBy: "user",
+      creationSource: "web",
+    },
+    modelSelection: MODEL_SELECTION,
+    runtimePolicy: RUNTIME_POLICY,
+  };
+}
+
+it.layer(makeTestLayer(), { excludeTestServices: true })(
+  "GitHub Copilot adapter v2 integration",
+  (it) => {
+    it.effect(
+      "wires steering, approval feedback, compaction, MCP apps, and task cancellation through makeAcpAdapterV2",
+      () =>
+        Effect.gen(function* () {
+          const fake = makeFakeSdkClient();
+          const adapter = yield* makeGitHubCopilotAdapterV2({
+            instanceId: INSTANCE_ID,
+            settings: SETTINGS,
+            environment: {},
+            fileSystem: yield* FileSystem.FileSystem,
+            path: yield* Path.Path,
+            selfInvocation: yield* resolveSelfInvocation(),
+            makeRuntime: (runtimeInput) =>
+              makeCopilotSdkRuntime({
+                ...runtimeInput,
+                client: fake.client,
+              }),
+          });
+
+          const threadId = ThreadId.make("thread-1");
+          const providerSessionId = ProviderSessionId.make("provider-session-1");
+          const session = yield* adapter.openSession({
+            threadId,
+            providerSessionId,
+            modelSelection: MODEL_SELECTION,
+            runtimePolicy: RUNTIME_POLICY,
+          });
+
+          const received = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+          const drain = yield* Stream.runForEach(session.events, (ev) =>
+            Queue.offer(received, ev).pipe(Effect.asVoid),
+          ).pipe(Effect.forkScoped);
+
+          const providerThread = yield* session.ensureThread({
+            threadId,
+            providerSessionId,
+            modelSelection: MODEL_SELECTION,
+            runtimePolicy: RUNTIME_POLICY,
+          });
+
+          // Verify system instructions include pull request linking and were carried natively.
+          assert.include(
+            fake.sessionConfig().systemMessage?.content ?? "",
+            "<pull_request_linking>",
+          );
+
+          const runId = RunId.make("run-1");
+          yield* session.startTurn(makeTurnInput(threadId, providerThread, runId, 1, "build it"));
+
+          let providerTurnId: ProviderTurnId | undefined;
+          while (providerTurnId === undefined) {
+            const next = yield* Queue.take(received);
+            if (next.type === "provider_turn.updated") {
+              providerTurnId = next.providerTurn.id;
+            }
+          }
+
+          // Wait until the initial prompt has been dispatched to the fake SDK session.
+          yield* Deferred.await(fake.firstSend);
+          fake.emit(event("assistant.turn_start"));
+
+          // Exercise approval feedback end-to-end (Deferred carries { decision, feedback } cleanly).
+          const permissionPromise = Promise.resolve(
+            fake.sessionConfig().permissions!.onRequest!(
+              { kind: "shell", toolCallId: "perm-1", intention: "Run shell" } as PermissionRequest,
+              { sessionId: "copilot-session-1" },
+            ),
+          );
+          let requestId: RuntimeRequestId | undefined;
+          while (requestId === undefined) {
+            const next = yield* Queue.take(received);
+            if (
+              next.type === "runtime_request.updated" &&
+              next.runtimeRequest.status === "pending"
+            ) {
+              requestId = next.runtimeRequest.id;
+            }
+          }
+          yield* session.respondToRuntimeRequest({
+            requestId,
+            decision: "decline",
+            feedback: "use pnpm instead",
+          });
+          assert.deepEqual(yield* Effect.promise(() => permissionPromise), {
+            kind: "reject",
+            feedback: "use pnpm instead",
+          });
+
+          // Exercise active steering through typed CopilotSdkControls and confirm delivery.
+          const steerFiber = yield* session
+            .steerTurn({
+              threadId,
+              runId,
+              providerThread,
+              providerTurnId,
+              message: {
+                messageId: MessageId.make("msg-2"),
+                text: "pivot now",
+                attachments: [],
+                createdBy: "user",
+                creationSource: "web",
+              },
+            })
+            .pipe(Effect.forkScoped);
+          yield* Deferred.await(fake.steerInterrupted);
+          assert.include(fake.calls, "send:pivot now");
+          fake.emit({
+            type: "user.message",
+            id: "evt-steer-1",
+            data: { content: "pivot now", messageId: "msg:pivot now" },
+          } as unknown as SessionEvent);
+          yield* Fiber.join(steerFiber);
+
+          // Exercise typed MCP App controls (no unsafe casts).
+          const tools = yield* session.mcpApps!.listTools({ providerThread, server: "weather" });
+          assert.deepEqual(tools, [{ name: "weather:weather", inputSchema: { type: "object" } }]);
+          const callResult = yield* session.mcpApps!.callTool({
+            providerThread,
+            server: "weather",
+            tool: "forecast",
+            arguments: { city: "Berlin" },
+          });
+          assert.deepEqual(callResult, {
+            content: [{ type: "text", text: 'weather:forecast:{"city":"Berlin"}' }],
+          });
+          const resource = yield* session.mcpApps!.readResource({
+            providerThread,
+            server: "weather",
+            uri: "ui://weather/card",
+          });
+          assert.deepEqual(resource, {
+            contents: [{ uri: "ui://weather/card", text: "resource:weather" }],
+          });
+
+          // Exercise subagent/task cancellation through typed CopilotSdkControls.
+          yield* session.stopSubagent!({
+            providerThread,
+            nativeTaskId: "task-1",
+          });
+          assert.include(fake.calls, "cancel:task-1");
+
+          // Finish the turn cleanly and verify terminal completion arrives.
+          fake.emit(event("assistant.message_delta", { deltaContent: "done" }));
+          fake.emit(event("assistant.idle"));
+          fake.emit(event("session.idle"));
+          let terminalStatus: string | undefined;
+          while (terminalStatus === undefined) {
+            const next = yield* Queue.take(received);
+            if (next.type === "turn.terminal") {
+              terminalStatus = next.status;
+            }
+          }
+          assert.strictEqual(terminalStatus, "completed");
+
+          // Exercise compaction through typed CopilotSdkControls.
+          yield* session.compactThread!(
+            makeTurnInput(threadId, providerThread, RunId.make("run-2"), 2, "/compact"),
+          );
+          let compactTerminalStatus: string | undefined;
+          while (compactTerminalStatus === undefined) {
+            const next = yield* Queue.take(received);
+            if (next.type === "turn.terminal") {
+              compactTerminalStatus = next.status;
+            }
+          }
+          assert.strictEqual(compactTerminalStatus, "completed");
+          assert.include(fake.calls, "compact");
+
+          yield* Fiber.interrupt(drain);
+        }).pipe(Effect.scoped),
+    );
+  },
+);

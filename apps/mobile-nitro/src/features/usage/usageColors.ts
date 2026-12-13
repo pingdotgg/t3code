@@ -14,6 +14,7 @@ export function useProviderColors(): Record<UsageProviderKind, string> {
     antigravity: "#8c7bd1",
     pi: "#4d9f8a",
     muse: "#0866ff",
+    githubCopilot: "#6e40c9",
   };
 }
 

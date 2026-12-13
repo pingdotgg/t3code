@@ -51,6 +51,11 @@ export const PROVIDER_PRESENTATION = {
     color: "#0866ff",
     driverKind: ProviderDriverKind.make("muse"),
   },
+  githubCopilot: {
+    label: "GitHub Copilot",
+    color: "#6e40c9",
+    driverKind: ProviderDriverKind.make("githubCopilot"),
+  },
 } satisfies Record<UsageProviderKind, UsageProviderPresentation>;
 
 export const PROVIDER_ORDER = Object.keys(PROVIDER_PRESENTATION) as UsageProviderKind[];

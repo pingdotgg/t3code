@@ -3285,7 +3285,10 @@ function collectUnpackedAsarFiles(
   return output;
 }
 
-const countPayloadFiles = Effect.fn("desktopArtifact.countPayloadFiles")(function* (root: string) {
+const countPayloadFiles = Effect.fn("desktopArtifact.countPayloadFiles")(function* (
+  root: string,
+  options?: { readonly skipDirectories?: ReadonlySet<string> },
+) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const pendingDirectories = [root];
@@ -3299,6 +3302,7 @@ const countPayloadFiles = Effect.fn("desktopArtifact.countPayloadFiles")(functio
       const entryPath = path.join(directory, entry);
       const stat = yield* fs.stat(entryPath);
       if (stat.type === "Directory") {
+        if (options?.skipDirectories?.has(entryPath)) continue;
         pendingDirectories.push(entryPath);
       } else if (stat.type === "File") {
         count += 1;
@@ -3616,7 +3620,10 @@ export const validateWindowsPackagedPayload = Effect.fn(
     }
   }
 
-  const fileCount = yield* countPayloadFiles(packagedAppDir);
+  // Prepared V8 bytecode cache adds one file per server chunk; exclude it so the limit still guards against unpacked node_modules.
+  const fileCount = yield* countPayloadFiles(packagedAppDir, {
+    skipDirectories: new Set([path.join(resourcesDir, "server-compile-cache")]),
+  });
   if (fileCount > fileLimit) {
     return yield* new WindowsPackagedPayloadValidationError({
       reason: "file-limit-exceeded",

@@ -1,0 +1,1425 @@
+import type {
+  CopilotClient,
+  CopilotSession,
+  Model,
+  PermissionRequest,
+  SessionEvent,
+} from "@microsoft/copilot-sdk";
+import { assert, it, vi } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Schema from "effect/Schema";
+import * as TestClock from "effect/testing/TestClock";
+import type * as AcpSchema from "effect-acp/compat";
+import * as AcpErrors from "effect-acp/errors";
+
+import { isCopilotLostSessionError } from "@t3tools/provider-acp-registry/server/copilotAcp";
+
+import {
+  copilotWindowsExecutable,
+  generateCopilotText,
+  MODE_URL,
+  type CopilotSdkClient,
+  type CopilotSdkCommandResult,
+  type CopilotSdkModelCatalog,
+  type CopilotSdkSession,
+  type CopilotSdkSkill,
+  type SdkMode,
+} from "./copilotSdkClient.ts";
+import { copilotSdkCarriesSystemInstructions, copilotSdkForkFromTurn } from "./copilotSdkEvents.ts";
+import { makeCopilotSdkRuntime } from "./copilotSdkRuntime.ts";
+
+const isAcpRequestError = Schema.is(AcpErrors.AcpRequestError);
+
+const event = (type: string, data: unknown = {}, agentId?: string) =>
+  ({ type, data, ...(agentId === undefined ? {} : { agentId }) }) as unknown as SessionEvent;
+
+function makeFakes() {
+  const calls: Array<string> = [];
+  const sent: Array<unknown> = [];
+  let listener: (event: SessionEvent) => void = () => undefined;
+  let pingFailure: Error | undefined;
+  let pingHangs = false;
+  let startFailure: Error | undefined;
+  let sendFailure: Error | undefined;
+  let interruptFailure: Error | undefined;
+  let startCalls = 0;
+  let listModelsCalls = 0;
+  let sourceHistory: ReadonlyArray<SessionEvent> = [];
+  let compactSucceeds = true;
+  let history: ReadonlyArray<SessionEvent> = [];
+  let sessionConfig: Parameters<CopilotSdkClient["createSession"]>[0] | undefined;
+  let discoveredSkills: ReadonlyArray<CopilotSdkSkill> = [];
+  let onReloadSkills: (() => void) | undefined;
+  let commandResult: CopilotSdkCommandResult = { kind: "text", text: "Session Usage" };
+  let sessionCommands: ReadonlyArray<{
+    readonly name: string;
+    readonly description: string;
+    readonly kind?: string;
+  }> = [{ name: "usage", description: "Show usage", kind: "builtin" }];
+  let models: ReadonlyArray<Model> = [];
+  let auto: CopilotSdkModelCatalog["auto"];
+  let currentModelId = "model-a";
+  let currentEffort: string | undefined = "medium";
+  let currentAutoTier: string | undefined;
+  let currentContextTier: string | undefined;
+  let currentMode: SdkMode = "interactive";
+  let currentSessionId = "session-1";
+  const makeSession = (sessionId: string): CopilotSdkSession => ({
+    sessionId,
+    on: (handler) => {
+      listener = handler;
+      return () => undefined;
+    },
+    send: async ({ prompt, attachments }) => {
+      if (sendFailure !== undefined) {
+        const error = sendFailure;
+        sendFailure = undefined;
+        throw error;
+      }
+      calls.push(`send:${prompt}`);
+      if (attachments !== undefined) sent.push(attachments);
+      return `message:${prompt}`;
+    },
+    abort: async () => {
+      calls.push("abort");
+    },
+    interruptMainTurn: async (flushQueued) => {
+      if (interruptFailure !== undefined) {
+        const error = interruptFailure;
+        interruptFailure = undefined;
+        throw error;
+      }
+      calls.push(`interrupt:${flushQueued}`);
+    },
+    currentModel: async () => ({
+      modelId: currentModelId,
+      ...(currentEffort === undefined ? {} : { reasoningEffort: currentEffort }),
+      ...(currentAutoTier === undefined ? {} : { autoTier: currentAutoTier }),
+      ...(currentContextTier === undefined ? {} : { contextTier: currentContextTier }),
+    }),
+    currentMode: async () => currentMode,
+    switchModel: async (modelId) => {
+      currentModelId = modelId;
+      calls.push(`model:${modelId}`);
+    },
+    setReasoningEffort: async (reasoningEffort) => {
+      calls.push(`effort:${reasoningEffort}`);
+    },
+    setAutoTier: async (tier) => {
+      currentAutoTier = tier;
+      calls.push(`autoTier:${tier}`);
+    },
+    setContextTier: async (input) => {
+      currentContextTier = input.contextTier;
+      calls.push(
+        `contextTier:${input.modelId}:${input.contextTier}:${input.reasoningEffort ?? ""}`,
+      );
+    },
+    setMode: async (mode) => {
+      currentMode = mode;
+      calls.push(`mode:${mode}`);
+    },
+    setApproveAll: async (enabled) => {
+      calls.push(`approveAll:${enabled}`);
+    },
+    history: async () => history,
+    disconnect: async () => undefined,
+    truncate: async (eventId) => {
+      calls.push(`truncate:${eventId}`);
+    },
+    compact: async () => {
+      calls.push("compact");
+      return { success: compactSucceeds };
+    },
+    commands: async () => sessionCommands,
+    reloadSkills: async () => {
+      calls.push("reloadSkills");
+      onReloadSkills?.();
+    },
+    invokeCommand: async (name, input) => {
+      calls.push(`invoke:${name}:${input ?? ""}`);
+      return commandResult;
+    },
+    mcpAppTools: async () => [],
+    callMcpAppTool: async () => ({ content: [] }),
+    readMcpAppResource: async () => ({ contents: [] }),
+    cancelTask: async (toolCallId) => {
+      calls.push(`cancel:${toolCallId}`);
+      return toolCallId === "task-1";
+    },
+  });
+  const client: CopilotSdkClient = {
+    start: async () => {
+      startCalls += 1;
+      if (startFailure !== undefined) throw startFailure;
+    },
+    ping: async () => {
+      if (pingFailure !== undefined) throw pingFailure;
+      if (pingHangs) await new Promise(() => undefined);
+    },
+    authStatus: async () => ({ isAuthenticated: true }),
+    getQuota: async () => ({ quotaSnapshots: {} }),
+    serverCommands: async () => [],
+    discoverSkills: async () => discoveredSkills,
+    listModels: async () => {
+      listModelsCalls += 1;
+      return { models: [...models], ...(auto === undefined ? {} : { auto }) };
+    },
+    createSession: async (config) => {
+      sessionConfig = config;
+      return makeSession(currentSessionId);
+    },
+    resumeSession: async (sessionId, config) => {
+      sessionConfig = config;
+      return makeSession(sessionId);
+    },
+    sessionHistory: async (sessionId) => {
+      calls.push(`sessionHistory:${sessionId}`);
+      return sourceHistory;
+    },
+    generateText: async () => "",
+    fork: async (sessionId, toEventId) => {
+      calls.push(`fork:${sessionId}:${toEventId ?? "head"}`);
+      return "session-2";
+    },
+    stop: async () => undefined,
+    forceStop: async () => undefined,
+  };
+  return {
+    calls,
+    client,
+    emit: (next: SessionEvent) => listener(next),
+    startCalls: () => startCalls,
+    listModelsCalls: () => listModelsCalls,
+    failStart: (error: Error) => {
+      startFailure = error;
+    },
+    failNextSend: (error: Error) => {
+      sendFailure = error;
+    },
+    failNextInterrupt: (error: Error) => {
+      interruptFailure = error;
+    },
+    failPing: (error: Error) => {
+      pingFailure = error;
+    },
+    hangPing: () => {
+      pingHangs = true;
+    },
+    setMode: (mode: SdkMode) => {
+      currentMode = mode;
+    },
+    setSessionId: (id: string) => {
+      currentSessionId = id;
+    },
+    setSourceHistory: (events: ReadonlyArray<SessionEvent>) => {
+      sourceHistory = events;
+    },
+    sessionConfig: () => sessionConfig!,
+    sentAttachments: () => sent,
+    setHistory: (events: ReadonlyArray<SessionEvent>) => {
+      history = events;
+    },
+    failCompact: () => {
+      compactSucceeds = false;
+    },
+    setCommandResult: (result: CopilotSdkCommandResult) => {
+      commandResult = result;
+    },
+    setDiscoveredSkills: (next: ReadonlyArray<CopilotSdkSkill>) => {
+      discoveredSkills = next;
+    },
+    onReloadSkills: (handler: () => void) => {
+      onReloadSkills = handler;
+    },
+    setCommands: (next: typeof sessionCommands) => {
+      sessionCommands = next;
+    },
+    setModels: (
+      next: ReadonlyArray<Model>,
+      effort: string | undefined,
+      modelId = "model-a",
+      autoTier?: string,
+      nextAuto?: CopilotSdkModelCatalog["auto"],
+    ) => {
+      models = next;
+      auto = nextAuto;
+      currentModelId = modelId;
+      currentEffort = effort;
+      currentAutoTier = autoTier;
+    },
+  };
+}
+
+const startPrompt = Effect.fn("startPrompt")(function* (
+  runtime: Effect.Success<ReturnType<typeof makeCopilotSdkRuntime>>,
+) {
+  yield* runtime.start();
+  const dispatched = yield* Deferred.make<void>();
+  const fiber = yield* runtime
+    .prompt({ prompt: [{ type: "text", text: "go" }] }, { dispatched })
+    .pipe(Effect.forkChild);
+  yield* Deferred.await(dispatched);
+  return fiber;
+});
+
+it("swaps npm's Windows shim for the binary behind it", () => {
+  const root = "C:\\npm\\prefix";
+  const nested = `${root}\\node_modules\\@github\\copilot\\node_modules\\@github\\copilot-win32-x64\\copilot.exe`;
+  const hoisted = `${root}\\node_modules\\@github\\copilot-win32-x64\\copilot.exe`;
+  const projectBin = "C:\\repo\\node_modules\\.bin";
+  const projectNested = `C:\\repo\\node_modules\\@github\\copilot\\node_modules\\@github\\copilot-win32-x64\\copilot.exe`;
+  const projectHoisted = `C:\\repo\\node_modules\\@github\\copilot-win32-x64\\copilot.exe`;
+  const resolve = (command: string, ...present: Array<string>) =>
+    copilotWindowsExecutable(command, "x64", (path) => present.includes(path));
+
+  assert.strictEqual(resolve(`${root}\\copilot.cmd`, nested), nested);
+  assert.strictEqual(resolve(`${root}\\copilot.CMD`, hoisted), hoisted);
+  assert.strictEqual(resolve(`${projectBin}\\copilot.cmd`, projectNested), projectNested);
+  assert.strictEqual(resolve(`${projectBin}\\copilot.cmd`, projectHoisted), projectHoisted);
+  assert.strictEqual(resolve(`${root}\\copilot.cmd`), `${root}\\copilot.cmd`);
+  assert.strictEqual(resolve("C:\\tools\\copilot.exe"), "C:\\tools\\copilot.exe");
+});
+
+it.effect("steers a working main agent by queueing, then interrupting only its turn", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+    const prompt = yield* startPrompt(runtime);
+    fakes.emit(event("assistant.turn_start"));
+    fakes.emit(event("assistant.idle", {}, "agent-1"));
+
+    const messageId = yield* runtime.copilotSdk.steer({ text: "change course" });
+
+    assert.strictEqual(messageId, "message:change course");
+    assert.deepEqual(fakes.calls, ["send:go", "send:change course", "interrupt:true"]);
+    // The steer's own abort must not end the prompt: its follow-up turn is still to come.
+    fakes.emit(event("abort", { reason: "user_initiated" }));
+    fakes.emit(event("assistant.turn_start"));
+    fakes.emit(event("assistant.idle"));
+    fakes.emit(event("session.idle"));
+    assert.strictEqual((yield* Fiber.join(prompt)).stopReason, "end_turn");
+  }).pipe(Effect.scoped),
+);
+
+it.effect(
+  "keeps a steer's abort from counting as a cancel across subagent or queued next turn",
+  () =>
+    Effect.gen(function* () {
+      const fakes = makeFakes();
+      const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+      const prompt = yield* startPrompt(runtime);
+      fakes.emit(event("assistant.turn_start"));
+      yield* runtime.copilotSdk.steer({ text: "change course" });
+
+      fakes.emit(event("assistant.turn_start", {}, "agent-1"));
+      fakes.emit(event("session.idle", { aborted: true }));
+      // Emitted synchronously right behind session.idle; dispatch order must preserve steered=true.
+      fakes.emit(event("assistant.turn_start"));
+
+      assert.strictEqual((yield* Fiber.join(prompt)).stopReason, "end_turn");
+    }).pipe(Effect.scoped),
+);
+
+it.effect("reports cancelled when the user cancels while a steer is in flight", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+    const prompt = yield* startPrompt(runtime);
+    fakes.emit(event("assistant.turn_start"));
+    yield* runtime.copilotSdk.steer({ text: "change course" });
+
+    yield* runtime.cancel;
+    fakes.emit(event("session.idle", { aborted: true }));
+
+    assert.strictEqual((yield* Fiber.join(prompt)).stopReason, "cancelled");
+  }).pipe(Effect.scoped),
+);
+
+it.effect(
+  "clears steered flag if interruptMainTurn fails so a later abort counts as cancelled",
+  () =>
+    Effect.gen(function* () {
+      const fakes = makeFakes();
+      const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+      const prompt = yield* startPrompt(runtime);
+      fakes.emit(event("assistant.turn_start"));
+      fakes.failNextInterrupt(new Error("interrupt rejected"));
+
+      const failure = yield* runtime.copilotSdk.steer({ text: "change course" }).pipe(Effect.flip);
+      assert.include(failure.message, "interrupt rejected");
+
+      fakes.emit(event("session.idle", { aborted: true }));
+      assert.strictEqual((yield* Fiber.join(prompt)).stopReason, "cancelled");
+    }).pipe(Effect.scoped),
+);
+
+it.effect("cleans up activePrompt when send rejects so a subsequent prompt settles cleanly", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+    yield* runtime.start();
+    fakes.failNextSend(new Error("transport closed"));
+
+    const failure = yield* runtime
+      .prompt({ prompt: [{ type: "text", text: "first" }] })
+      .pipe(Effect.flip);
+    assert.include(failure.message, "transport closed");
+
+    const dispatched = yield* Deferred.make<void>();
+    const second = yield* runtime
+      .prompt({ prompt: [{ type: "text", text: "second" }] }, { dispatched })
+      .pipe(Effect.forkChild);
+    yield* Deferred.await(dispatched);
+    fakes.emit(event("session.idle"));
+    assert.strictEqual((yield* Fiber.join(second)).stopReason, "end_turn");
+  }).pipe(Effect.scoped),
+);
+
+it.effect("starts the client once across concurrent and subsequent session calls", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+    yield* Effect.all([runtime.start(), runtime.loadSession("session-2")], {
+      concurrency: "unbounded",
+    });
+    yield* runtime.resumeSession("session-3");
+
+    assert.strictEqual(fakes.startCalls(), 1);
+    assert.strictEqual(fakes.listModelsCalls(), 3);
+  }).pipe(Effect.scoped),
+);
+
+it.effect(
+  "syncs mode, resets allow_all on adopt, rejects prototype modes, and clears on close",
+  () =>
+    Effect.gen(function* () {
+      const fakes = makeFakes();
+      const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+      yield* runtime.start();
+      yield* runtime.setConfigOption("mode", `${MODE_URL}autopilot`);
+      yield* runtime.setConfigOption("allow_all", "on");
+
+      const invalidMode = yield* runtime.setConfigOption("mode", "toString").pipe(Effect.flip);
+      assert.include(invalidMode.message, "mode toString");
+
+      fakes.setMode("plan");
+      const loaded = yield* runtime.loadSession("session-2");
+
+      assert.strictEqual(loaded.sessionSetupResult.modes?.currentModeId, `${MODE_URL}plan`);
+      const allowAllOption = loaded.sessionSetupResult.configOptions?.find(
+        (option) => option.id === "allow_all",
+      );
+      assert.strictEqual(allowAllOption?.currentValue, "off");
+
+      yield* runtime.closeSession();
+      const afterClose = yield* runtime
+        .prompt({ prompt: [{ type: "text", text: "after close" }] })
+        .pipe(Effect.flip);
+      assert.include(afterClose.message, "has not started");
+    }).pipe(Effect.scoped),
+);
+
+it.effect("prefers httpMcpServers when non-empty and preserves user stdio servers", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    const runtime = yield* makeCopilotSdkRuntime({
+      cwd: "/repo",
+      client: fakes.client,
+      mcpServers: [
+        { name: "t3-code", command: "node", args: ["bridge.js"], env: [] },
+        { name: "user-stdio", command: "npx", args: ["mcp-server"], env: [] },
+      ] as ReadonlyArray<AcpSchema.McpServer>,
+      httpMcpServers: [
+        {
+          type: "http",
+          name: "t3-code",
+          url: "http://127.0.0.1/mcp",
+          headers: [{ name: "Authorization", value: "Bearer tok" }],
+        },
+        { name: "user-stdio", command: "npx", args: ["mcp-server"], env: [] },
+      ] as ReadonlyArray<AcpSchema.McpServer>,
+    });
+
+    yield* runtime.start();
+
+    assert.deepEqual(fakes.sessionConfig().mcp?.servers, {
+      "t3-code": {
+        type: "http",
+        url: "http://127.0.0.1/mcp",
+        headers: { Authorization: "Bearer tok" },
+        tools: ["*"],
+      },
+      "user-stdio": {
+        type: "stdio",
+        command: "npx",
+        args: ["mcp-server"],
+        tools: ["*"],
+      },
+    });
+  }).pipe(Effect.scoped),
+);
+
+it.effect("says whether the CLI or T3 Code is behind when their protocols differ", () =>
+  Effect.gen(function* () {
+    const start = (serverVersion: number) =>
+      Effect.gen(function* () {
+        const fakes = makeFakes();
+        fakes.failStart(
+          new Error(
+            `SDK protocol version mismatch: SDK supports versions 4-4, but server reports version ${serverVersion}. Please update your SDK or server to ensure compatibility.`,
+          ),
+        );
+        const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+        return yield* runtime.start().pipe(Effect.flip);
+      });
+
+    assert.include((yield* start(3)).message, "Update the GitHub Copilot CLI");
+    assert.include((yield* start(5)).message, "Update T3 Code");
+  }).pipe(Effect.scoped),
+);
+
+// regression: CLI 1.0.119 started asking before `ls` and `git status` in supervised threads
+it.effect("approves a read-only shell command without asking, and nothing else", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    let asked = 0;
+    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+    yield* runtime.handleRequestPermission(() =>
+      Effect.sync(() => {
+        asked += 1;
+        return { outcome: { outcome: "selected", optionId: "reject_once" } };
+      }),
+    );
+    yield* runtime.start();
+    const onPermissionRequest = fakes.sessionConfig().permissions?.onRequest;
+    const decide = (request: object) =>
+      Effect.promise(async () =>
+        onPermissionRequest!({ toolCallId: "t1", ...request } as PermissionRequest, {
+          sessionId: "session-1",
+        }),
+      );
+
+    assert.deepEqual(yield* decide({ kind: "shell", readOnly: true }), { kind: "approve-once" });
+    assert.strictEqual(asked, 0);
+    assert.deepEqual(yield* decide({ kind: "shell", readOnly: false }), { kind: "reject" });
+    assert.deepEqual(yield* decide({ kind: "shell" }), { kind: "reject" });
+    assert.deepEqual(yield* decide({ kind: "mcp", readOnly: true }), { kind: "reject" });
+    for (const guard of [
+      { managedApprovalRequired: true },
+      { requestSandboxBypass: true },
+      { hasWriteFileRedirection: true },
+    ]) {
+      assert.deepEqual(yield* decide({ kind: "shell", readOnly: true, ...guard }), {
+        kind: "reject",
+      });
+    }
+    assert.strictEqual(asked, 6);
+  }).pipe(Effect.scoped),
+);
+
+// regression: interrupting after the main agent finished loses the queued message
+it.effect("applies a reasoning level when Copilot reports no current one", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    fakes.setModels(
+      [{ id: "model-a", name: "A", supportedReasoningEfforts: ["low", "high"] } as Model],
+      undefined,
+    );
+    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+    yield* runtime.start();
+    const options = yield* runtime.getConfigOptions;
+    assert.isTrue(options.some((option) => option.id === "reasoning_effort"));
+    yield* runtime.setConfigOption("reasoning_effort", "low");
+    assert.include(fakes.calls, "effort:low");
+  }).pipe(Effect.scoped),
+);
+
+it.effect("offers the long context window only where a model has one, keeping its reasoning", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    fakes.setModels(
+      [
+        {
+          id: "model-a",
+          name: "A",
+          supportedReasoningEfforts: ["medium", "high"],
+          billing: {
+            tokenPrices: { maxPromptTokens: 168_000, longContext: { maxPromptTokens: 936_000 } },
+          },
+        } as Model,
+        { id: "model-b", name: "B" } as Model,
+      ],
+      "high",
+    );
+    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+    yield* runtime.start();
+    const option = (yield* runtime.getConfigOptions).find(({ id }) => id === "context_tier");
+    assert.strictEqual(option?.currentValue, "default");
+    assert.deepEqual(option?.type === "select" ? option.options : [], [
+      { value: "default", name: "Default (168K)" },
+      { value: "long_context", name: "Long (936K)" },
+    ]);
+
+    yield* runtime.setConfigOption("context_tier", "default");
+    assert.isFalse(fakes.calls.some((call) => call.startsWith("contextTier:")));
+
+    const updated = yield* runtime.setConfigOption("context_tier", "long_context");
+    assert.include(fakes.calls, "contextTier:model-a:long_context:high");
+    assert.strictEqual(
+      updated.configOptions.find(({ id }) => id === "context_tier")?.currentValue,
+      "long_context",
+    );
+
+    const switched = yield* runtime.setConfigOption("model", "model-b");
+    assert.isFalse(switched.configOptions.some(({ id }) => id === "context_tier"));
+    const rejected = yield* runtime
+      .setConfigOption("context_tier", "long_context")
+      .pipe(Effect.flip);
+    assert.isTrue(isAcpRequestError(rejected));
+  }).pipe(Effect.scoped),
+);
+
+it.effect("appends T3 system instructions and exposes Fusion tier on auto/fusion models", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    fakes.setModels([{ id: "auto", name: "Auto" } as Model], undefined, "auto", "hydrafusion", {
+      defaultTier: "balance",
+      tiers: [
+        {
+          id: "balance",
+          displayName: "Standard",
+          description: "Balanced routing",
+          type: "fusion",
+          status: { enabled: true, pickerVisible: true },
+        },
+        {
+          id: "hydrafusion",
+          displayName: "High",
+          description: "Higher capability",
+          type: "fusion",
+          status: { enabled: true, pickerVisible: true },
+        },
+        {
+          id: "hydrafusion-max",
+          displayName: "Max",
+          description: "Maximum quality",
+          type: "fusion",
+          status: { enabled: true, pickerVisible: true },
+        },
+      ],
+    });
+    const runtime = yield* makeCopilotSdkRuntime({
+      cwd: "/repo",
+      client: fakes.client,
+      systemInstructions: "Follow T3 instructions.",
+    });
+    const started = yield* runtime.start();
+    assert.isTrue(copilotSdkCarriesSystemInstructions(started.initializeResult));
+    assert.deepEqual(fakes.sessionConfig().systemMessage, {
+      mode: "append",
+      content: "Follow T3 instructions.",
+    });
+    const options = yield* runtime.getConfigOptions;
+    const tierOption = options.find((option) => option.id === "auto_tier");
+    assert.strictEqual(tierOption?.type, "select");
+    assert.strictEqual(tierOption?.currentValue, "hydrafusion");
+    yield* runtime.setConfigOption("auto_tier", "hydrafusion-max");
+    assert.include(fakes.calls, "autoTier:hydrafusion-max");
+  }).pipe(Effect.scoped),
+);
+
+it.effect("sends without interrupting once the main agent has finished", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+    const prompt = yield* startPrompt(runtime);
+    fakes.emit(event("assistant.turn_start"));
+    fakes.emit(event("assistant.idle"));
+    fakes.emit(event("assistant.turn_start", {}, "agent-1"));
+
+    yield* runtime.copilotSdk.steer({ text: "change course" });
+
+    assert.deepEqual(fakes.calls, ["send:go", "send:change course"]);
+    fakes.emit(event("session.idle"));
+    yield* Fiber.join(prompt);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("reports a real cancel after an earlier steer finished", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+    const prompt = yield* startPrompt(runtime);
+    fakes.emit(event("assistant.turn_start"));
+    yield* runtime.copilotSdk.steer({ text: "change course" });
+    fakes.emit(event("assistant.turn_start"));
+
+    yield* runtime.cancel;
+    fakes.emit(event("session.idle", { aborted: true }));
+
+    assert.strictEqual((yield* Fiber.join(prompt)).stopReason, "cancelled");
+  }).pipe(Effect.scoped),
+);
+
+// regression: Autopilot can finish while background work is still running
+it.effect("settles an Autopilot turn on session.autopilot_stopped", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+    const prompt = yield* startPrompt(runtime);
+    fakes.emit(event("assistant.turn_start"));
+    fakes.emit(
+      event("session.autopilot_stopped", { reason: "task_complete", requestId: "message:go" }),
+    );
+    assert.strictEqual((yield* Fiber.join(prompt)).stopReason, "end_turn");
+  }).pipe(Effect.scoped),
+);
+
+it.effect("cancels an Autopilot turn when session.autopilot_stopped reports aborted", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+    const prompt = yield* startPrompt(runtime);
+    yield* runtime.cancel;
+    fakes.emit(event("session.autopilot_stopped", { reason: "aborted", requestId: "message:go" }));
+    assert.strictEqual((yield* Fiber.join(prompt)).stopReason, "cancelled");
+  }).pipe(Effect.scoped),
+);
+
+it.effect("fails an Autopilot turn when session.autopilot_stopped reports error", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+    const prompt = yield* startPrompt(runtime);
+    fakes.emit(event("session.autopilot_stopped", { reason: "error", requestId: "message:go" }));
+    const failure = yield* Fiber.join(prompt).pipe(Effect.flip);
+    assert.isTrue(isAcpRequestError(failure) && failure.code === -32603);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("settles a turn only after its output reached the adapter", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+    const seen: Array<string> = [];
+    yield* runtime.handleSessionUpdate((notification) =>
+      Effect.yieldNow.pipe(
+        Effect.andThen(
+          Effect.sync(() => {
+            seen.push(notification.update.sessionUpdate);
+          }),
+        ),
+      ),
+    );
+    const prompt = yield* startPrompt(runtime);
+
+    fakes.emit(event("assistant.message_delta", { deltaContent: "last words" }));
+    fakes.emit(event("session.idle"));
+    yield* Fiber.join(prompt);
+
+    assert.strictEqual(seen.at(-1), "agent_message_chunk");
+  }).pipe(Effect.scoped),
+);
+
+it.effect("fails the prompt with an error the lost-session restart recognises", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+    const prompt = yield* startPrompt(runtime);
+
+    fakes.emit(
+      event("session.error", {
+        errorType: "internal",
+        message: "session event delivery failed: session not found: session-1",
+      }),
+    );
+
+    const failure = yield* Fiber.join(prompt).pipe(Effect.flip);
+    assert.isTrue(isCopilotLostSessionError(failure));
+  }).pipe(Effect.scoped),
+);
+
+it.effect("fails an open prompt and reports termination when the runtime dies", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    const terminated = yield* Deferred.make<AcpErrors.AcpError>();
+    const runtime = yield* makeCopilotSdkRuntime({
+      cwd: "/repo",
+      client: fakes.client,
+      onTermination: (error) => Deferred.succeed(terminated, error).pipe(Effect.asVoid),
+    });
+    const prompt = yield* startPrompt(runtime);
+
+    fakes.failPing(new Error("connection closed"));
+    yield* TestClock.adjust("10 seconds");
+
+    const failure = yield* Fiber.join(prompt).pipe(Effect.flip);
+    assert.strictEqual(failure, yield* Deferred.await(terminated));
+  }).pipe(Effect.scoped),
+);
+
+it.effect("reports termination when the runtime stops answering pings", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    const terminated = yield* Deferred.make<AcpErrors.AcpError>();
+    const runtime = yield* makeCopilotSdkRuntime({
+      cwd: "/repo",
+      client: fakes.client,
+      onTermination: (error) => Deferred.succeed(terminated, error).pipe(Effect.asVoid),
+    });
+    const prompt = yield* startPrompt(runtime);
+
+    fakes.hangPing();
+    yield* TestClock.adjust("40 seconds");
+
+    const failure = yield* Fiber.join(prompt).pipe(Effect.flip);
+    assert.strictEqual(failure, yield* Deferred.await(terminated));
+  }).pipe(Effect.scoped),
+);
+
+it.effect("keeps the prompt open when only a sub-agent fails", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+    const prompt = yield* startPrompt(runtime);
+
+    fakes.emit(event("session.error", { errorType: "query", message: "agent failed" }, "agent-1"));
+    fakes.emit(event("session.idle"));
+
+    assert.strictEqual((yield* Fiber.join(prompt)).stopReason, "end_turn");
+  }).pipe(Effect.scoped),
+);
+
+it.effect("rebuilds messages when resuming a session", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    fakes.setHistory([
+      event("user.message", { content: "hi" }),
+      event("assistant.message", { content: "yo", messageId: "m1" }),
+    ]);
+    const runtime = yield* makeCopilotSdkRuntime({
+      cwd: "/repo",
+      client: fakes.client,
+      resumeSessionId: "session-1",
+    });
+    const seen: Array<AcpSchema.SessionUpdate> = [];
+    yield* runtime.handleSessionUpdate((notification) =>
+      Effect.sync(() => {
+        seen.push(notification.update);
+      }),
+    );
+
+    yield* runtime.start();
+
+    assert.deepEqual(
+      seen.flatMap((update) =>
+        update.sessionUpdate === "user_message_chunk" ||
+        update.sessionUpdate === "agent_message_chunk"
+          ? [update.sessionUpdate]
+          : [],
+      ),
+      ["user_message_chunk", "agent_message_chunk"],
+    );
+  }).pipe(Effect.scoped),
+);
+
+it.effect("forks another session using that session's own history", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    fakes.setSourceHistory([
+      { id: "u1", type: "user.message" } as SessionEvent,
+      { id: "u2", type: "user.message" } as SessionEvent,
+    ]);
+    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+    yield* runtime.start();
+
+    yield* runtime.forkSession("source", undefined, copilotSdkForkFromTurn.forkMeta("u1"));
+
+    assert.deepEqual(fakes.calls, ["sessionHistory:source", "fork:source:u2"]);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("refuses to fork from a turn its session does not have", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+    yield* runtime.start();
+
+    const failure = yield* runtime
+      .forkSession("source", undefined, copilotSdkForkFromTurn.forkMeta("gone"))
+      .pipe(Effect.flip);
+
+    assert.include(failure.message, "gone");
+    assert.deepEqual(fakes.calls, ["sessionHistory:source"]);
+  }).pipe(Effect.scoped),
+);
+
+it.effect(
+  "loads explicit skill/plugin roots, hides skill commands from slash updates, and invokes $skill mentions",
+  () =>
+    Effect.gen(function* () {
+      const fakes = makeFakes();
+      fakes.setDiscoveredSkills([
+        {
+          name: "grill-me",
+          description: "Grill me",
+          source: "personal-copilot",
+          userInvocable: true,
+          enabled: true,
+          path: "/home/.copilot/skills/grill-me/SKILL.md",
+        },
+        {
+          name: "winui-code-review",
+          commandName: "winui:winui-code-review",
+          description: "Review WinUI",
+          source: "plugin",
+          userInvocable: true,
+          enabled: true,
+          path: "/home/.copilot/plugins/winui/skills/winui-code-review/SKILL.md",
+        },
+      ]);
+      fakes.setCommands([
+        { name: "usage", description: "Show usage", kind: "builtin" },
+        { name: "winui:winui-code-review", description: "Review WinUI", kind: "skill" },
+      ]);
+      fakes.setCommandResult({
+        kind: "agent-prompt",
+        prompt: '<skill-context name="winui-code-review">check xaml</skill-context>',
+        displayPrompt: "/winui:winui-code-review",
+      });
+      const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+      const availableCommands: Array<ReadonlyArray<string>> = [];
+      yield* runtime.handleSessionUpdate((notification) =>
+        Effect.sync(() => {
+          if (notification.update.sessionUpdate === "available_commands_update") {
+            availableCommands.push(
+              notification.update.availableCommands.map((command) => command.name),
+            );
+          }
+        }),
+      );
+      yield* runtime.start();
+      assert.deepEqual(fakes.sessionConfig().skills, {
+        enabled: true,
+        directories: ["/home/.copilot/skills"],
+      });
+      assert.deepEqual(fakes.sessionConfig().plugins, {
+        directories: ["/home/.copilot/plugins/winui"],
+      });
+      assert.deepEqual(availableCommands, [["usage"]]);
+
+      const leading = yield* runtime
+        .prompt({
+          prompt: [
+            {
+              type: "text",
+              text: "<t3_code_instructions>\nrules\n</t3_code_instructions>\n\n<user_request>\n$winui:winui-code-review MainPage.xaml\n</user_request>\n\n<runtime_info>env</runtime_info>",
+            },
+          ],
+        })
+        .pipe(Effect.forkChild);
+      yield* Effect.yieldNow;
+      fakes.emit(event("session.idle"));
+      yield* Fiber.join(leading);
+
+      const inlineDispatched = yield* Deferred.make<void>();
+      const inline = yield* runtime
+        .prompt(
+          {
+            prompt: [{ type: "text", text: "Please run $winui:winui-code-review here" }],
+          },
+          { dispatched: inlineDispatched },
+        )
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(inlineDispatched);
+      fakes.emit(event("assistant.turn_start"));
+      yield* runtime.copilotSdk.steer({ text: "$winui:winui-code-review Settings.xaml" });
+      fakes.emit(event("session.idle"));
+      yield* Fiber.join(inline);
+
+      assert.deepEqual(fakes.calls, [
+        "invoke:winui:winui-code-review:MainPage.xaml",
+        'send:<t3_code_instructions>\nrules\n</t3_code_instructions>\n\n<user_request>\n<skill-context name="winui-code-review">check xaml</skill-context>\n</user_request>\n\n<runtime_info>env</runtime_info>',
+        "invoke:winui:winui-code-review:",
+        'send:Please run $winui:winui-code-review here\n\n<skill-context name="winui-code-review">check xaml</skill-context>',
+        "invoke:winui:winui-code-review:Settings.xaml",
+        'send:<skill-context name="winui-code-review">check xaml</skill-context>',
+        "interrupt:true",
+      ]);
+    }).pipe(Effect.scoped),
+);
+
+it.effect(
+  "reloads session skills on mixed miss, caches unknown tokens, and surfaces reload errors",
+  () =>
+    Effect.gen(function* () {
+      const fakes = makeFakes();
+      fakes.setCommands([
+        { name: "usage", description: "Show usage", kind: "builtin" },
+        { name: "known-skill", description: "Already loaded", kind: "skill" },
+      ]);
+      let failReload = false;
+      fakes.onReloadSkills(() => {
+        if (failReload) throw new Error("disk error");
+        fakes.setCommands([
+          { name: "usage", description: "Show usage", kind: "builtin" },
+          { name: "known-skill", description: "Already loaded", kind: "skill" },
+          { name: "fresh-skill", description: "Added later", kind: "skill" },
+        ]);
+      });
+      fakes.setCommandResult({
+        kind: "agent-prompt",
+        prompt: '<skill-context name="skill">expanded</skill-context>',
+        displayPrompt: "/skill",
+      });
+      const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+      const chunks: Array<string> = [];
+      yield* runtime.handleSessionUpdate((notification) =>
+        Effect.sync(() => {
+          if (
+            notification.update.sessionUpdate === "agent_message_chunk" &&
+            notification.update.content.type === "text"
+          ) {
+            chunks.push(notification.update.content.text);
+          }
+        }),
+      );
+      yield* runtime.start();
+
+      const mixed = yield* runtime
+        .prompt({
+          prompt: [{ type: "text", text: "Use $known-skill then $fresh-skill and $HOME" }],
+        })
+        .pipe(Effect.forkChild);
+      yield* Effect.yieldNow;
+      fakes.emit(event("session.idle"));
+      yield* Fiber.join(mixed);
+
+      // Repeating an unknown token ($HOME) does not trigger another reload.
+      const cachedMiss = yield* runtime
+        .prompt({
+          prompt: [{ type: "text", text: "Check $HOME again" }],
+        })
+        .pipe(Effect.forkChild);
+      yield* Effect.yieldNow;
+      fakes.emit(event("session.idle"));
+      yield* Fiber.join(cachedMiss);
+
+      failReload = true;
+      const failedReload = yield* runtime.prompt({
+        prompt: [{ type: "text", text: "/skills reload" }],
+      });
+      assert.strictEqual(failedReload.stopReason, "end_turn");
+      assert.include(chunks.at(-1) ?? "", "Failed to reload skills");
+
+      assert.strictEqual(fakes.calls.filter((call) => call === "reloadSkills").length, 2);
+      assert.include(fakes.calls, "invoke:known-skill:");
+      assert.include(fakes.calls, "invoke:fresh-skill:");
+    }).pipe(Effect.scoped),
+);
+
+it("limits only an investigation to read-only tools behind the hook", async () => {
+  const configs: Array<Parameters<CopilotClient["createSession"]>[0]> = [];
+  const client = {
+    start: async () => undefined,
+    createSession: async (config: (typeof configs)[number]) => {
+      configs.push(config);
+      return {
+        sessionId: "text",
+        sendAndWait: async () => undefined,
+        disconnect: async () => undefined,
+      } as unknown as CopilotSession;
+    },
+    deleteSession: async () => undefined,
+    stop: async () => [],
+  };
+  const input = { cwd: "/repo", model: "m", prompt: "p", timeoutMs: 1 };
+
+  await generateCopilotText(client, input);
+  await generateCopilotText(client, { ...input, investigate: true });
+
+  assert.deepEqual(configs[0]?.tools?.availableTools, []);
+  assert.isUndefined(configs[0]?.hooks);
+  assert.deepEqual(configs[1]?.tools?.availableTools, ["view", "grep", "glob", "bash"]);
+  assert.isDefined(configs[1]?.hooks?.handlers?.onPreToolUse);
+});
+
+it("answers background text on a utility model and falls back to the chosen model", async () => {
+  const asked: Array<string | undefined> = [];
+  const replies: Record<string, string | Error> = { free: "from free", m: "from m" };
+  const client = {
+    start: async () => undefined,
+    createSession: async (config: Parameters<CopilotClient["createSession"]>[0]) => {
+      asked.push(config.model);
+      return {
+        sessionId: "text",
+        sendAndWait: async () => {
+          const reply = replies[config.model ?? ""];
+          if (reply instanceof Error) throw reply;
+          return { data: { content: reply } };
+        },
+        disconnect: async () => undefined,
+      } as unknown as CopilotSession;
+    },
+    deleteSession: async () => undefined,
+    stop: async () => [],
+  };
+  const input = { cwd: "/repo", model: "m", prompt: "p", timeoutMs: 1 };
+  const catalog = (models: ReadonlyArray<Partial<Model>>) => ({
+    list: async () => ({ models }) as CopilotSdkModelCatalog,
+    accept: async (reply: string) => reply !== "unusable",
+  });
+  const utilityModels = catalog([
+    { id: "paid" },
+    { id: "blocked", utility: true, policy: { state: "disabled", terms: "" } },
+    { id: "free", utility: true },
+  ]);
+
+  assert.strictEqual(await generateCopilotText(client, input, utilityModels), "from free");
+  replies.free = new Error("rate limited");
+  assert.strictEqual(await generateCopilotText(client, input, utilityModels), "from m");
+  replies.free = " ";
+  assert.strictEqual(await generateCopilotText(client, input, utilityModels), "from m");
+  assert.strictEqual(await generateCopilotText(client, input, catalog([{ id: "paid" }])), "from m");
+  const unavailable = {
+    ...utilityModels,
+    list: async () => {
+      throw new Error("models unavailable");
+    },
+  };
+  assert.strictEqual(await generateCopilotText(client, input, unavailable), "from m");
+  replies.free = "unusable";
+  assert.strictEqual(await generateCopilotText(client, input, utilityModels), "from m");
+  assert.deepEqual(asked, ["free", "free", "m", "free", "m", "m", "m", "free", "m"]);
+});
+
+it("asks the chosen model when the utility model catalog never answers", async () => {
+  vi.useFakeTimers();
+  try {
+    const asked: Array<string | undefined> = [];
+    const client = {
+      start: async () => undefined,
+      createSession: async (config: Parameters<CopilotClient["createSession"]>[0]) => {
+        asked.push(config.model);
+        return {
+          sessionId: "text",
+          sendAndWait: async () => ({ data: { content: `from ${config.model}` } }),
+          disconnect: async () => undefined,
+        } as unknown as CopilotSession;
+      },
+      deleteSession: async () => undefined,
+      stop: async () => [],
+    };
+    let reply: string | undefined;
+    void generateCopilotText(
+      client,
+      { cwd: "/repo", model: "m", prompt: "p", timeoutMs: 180_000 },
+      {
+        list: () => new Promise<CopilotSdkModelCatalog>(() => undefined),
+        accept: async () => true,
+      },
+    ).then((text) => {
+      reply = text;
+    });
+
+    // The utility stage, catalog lookup included, gets no more than its 30 s.
+    await vi.advanceTimersByTimeAsync(30_000);
+
+    assert.deepEqual(asked, ["m"]);
+    assert.strictEqual(reply, "from m");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("stops the client when a text generation session cannot start", async () => {
+  let stopped = false;
+  const generated = generateCopilotText(
+    {
+      start: async () => undefined,
+      createSession: async () => {
+        throw new Error("no session");
+      },
+      deleteSession: async () => undefined,
+      stop: async () => {
+        stopped = true;
+        return [];
+      },
+    },
+    { cwd: "/repo", model: "m", prompt: "p", timeoutMs: 1 },
+  );
+
+  await generated.then(
+    () => assert.fail("expected generation to fail"),
+    (error) => assert.include(String(error), "no session"),
+  );
+  assert.isTrue(stopped);
+});
+
+it.effect("runs a known slash command through invoke and shows its output", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+    const seen: Array<AcpSchema.SessionUpdate> = [];
+    yield* runtime.handleSessionUpdate((notification) =>
+      Effect.sync(() => {
+        seen.push(notification.update);
+      }),
+    );
+    yield* runtime.start();
+
+    const result = yield* runtime.prompt({ prompt: [{ type: "text", text: "/usage" }] });
+
+    assert.strictEqual(result.stopReason, "end_turn");
+    assert.deepEqual(fakes.calls, ["invoke:usage:"]);
+    assert.deepEqual(
+      seen.map((update) => update.sessionUpdate),
+      ["available_commands_update", "agent_message_chunk"],
+    );
+  }).pipe(Effect.scoped),
+);
+
+it.effect("sends the prompt a slash command expands to", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    fakes.setCommandResult({ kind: "agent-prompt", prompt: "expanded", displayPrompt: "/usage" });
+    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+    yield* runtime.start();
+    const dispatched = yield* Deferred.make<void>();
+    const prompt = yield* runtime
+      .prompt(
+        {
+          prompt: [
+            { type: "text", text: "/usage" },
+            { type: "image", data: "aGk=", mimeType: "image/png" },
+          ],
+        },
+        { dispatched },
+      )
+      .pipe(Effect.forkChild);
+    yield* Deferred.await(dispatched);
+    fakes.emit(event("session.idle"));
+    yield* Fiber.join(prompt);
+
+    assert.deepEqual(fakes.calls, ["invoke:usage:", "send:expanded"]);
+    assert.deepEqual(fakes.sentAttachments(), [
+      [{ type: "blob", data: "aGk=", mimeType: "image/png" }],
+    ]);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("sends an unknown slash command to the model as text", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+    yield* runtime.start();
+    const dispatched = yield* Deferred.make<void>();
+    const prompt = yield* runtime
+      .prompt({ prompt: [{ type: "text", text: "/not-a-command" }] }, { dispatched })
+      .pipe(Effect.forkChild);
+    yield* Deferred.await(dispatched);
+    fakes.emit(event("session.idle"));
+    yield* Fiber.join(prompt);
+
+    assert.deepEqual(fakes.calls, ["send:/not-a-command"]);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("reports a failed compaction", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    fakes.failCompact();
+    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+    yield* runtime.start();
+
+    const failure = yield* runtime.copilotSdk.compact.pipe(
+      Effect.as(""),
+      Effect.catch((error) => Effect.succeed(error.message)),
+    );
+
+    assert.include(failure, "could not compact");
+  }).pipe(Effect.scoped),
+);
+
+it.effect("fails to stop a task Copilot does not report as cancelled", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+    yield* runtime.start();
+
+    yield* runtime.copilotSdk.stopTask("task-1");
+    const failure = yield* runtime.copilotSdk.stopTask("finished").pipe(
+      Effect.as(""),
+      Effect.catch((error) => Effect.succeed(error.message)),
+    );
+
+    assert.include(failure, "no running task");
+  }).pipe(Effect.scoped),
+);
+
+it.effect("totals the main agent's usage across a turn and ignores subagents", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+    const prompt = yield* startPrompt(runtime);
+    fakes.emit(event("assistant.usage", { inputTokens: 10, outputTokens: 2, cacheReadTokens: 4 }));
+    fakes.emit(event("assistant.usage", { inputTokens: 5, outputTokens: 1 }));
+    fakes.emit(event("assistant.usage", { inputTokens: 99, parentToolCallId: "task-1" }));
+    fakes.emit(event("session.idle"));
+
+    assert.deepEqual((yield* Fiber.join(prompt)).usage, {
+      inputTokens: 15,
+      outputTokens: 3,
+      cachedReadTokens: 4,
+      totalTokens: 18,
+    });
+  }).pipe(Effect.scoped),
+);
+
+// regression: an unacknowledged answer shows "Answer delivery not confirmed" and fails the turn
+it.effect("reports each permission and question answer as sent, and keeps question choices", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    const sent: Array<string> = [];
+    const runtime = yield* makeCopilotSdkRuntime({
+      cwd: "/repo",
+      client: fakes.client,
+      onOutgoingResponse: (requestId) =>
+        Effect.sync(() => {
+          sent.push(requestId);
+        }),
+    });
+    const contexts: Array<string> = [];
+    let schema: unknown;
+    yield* runtime.handleRequestPermission((_, context) =>
+      Effect.sync(() => {
+        contexts.push(context.requestId);
+        return { outcome: { outcome: "selected", optionId: "reject_once" } };
+      }),
+    );
+    yield* runtime.handleElicitation((request, context) =>
+      Effect.sync(() => {
+        contexts.push(context.requestId);
+        schema = "requestedSchema" in request ? request.requestedSchema : undefined;
+        return { action: "accept", content: { answer: "red" } };
+      }),
+    );
+    yield* runtime.start();
+    const onPermissionRequest = fakes.sessionConfig().permissions?.onRequest;
+    const onUserInputRequest = fakes.sessionConfig().interaction?.onUserInputRequest;
+
+    const decision = yield* Effect.promise(async () =>
+      onPermissionRequest!({ kind: "shell", toolCallId: "t1" } as PermissionRequest, {
+        sessionId: "session-1",
+      }),
+    );
+    const answer = yield* Effect.promise(async () =>
+      onUserInputRequest!(
+        { question: "Pick", choices: ["red", "blue"], allowFreeform: true },
+        { sessionId: "session-1" },
+      ),
+    );
+
+    assert.deepEqual(decision, { kind: "reject" });
+    assert.deepEqual(answer, { answer: "red", wasFreeform: false });
+    assert.deepEqual(sent, contexts);
+    assert.deepEqual(
+      (schema as { properties: { answer: { enum: Array<string> } } }).properties.answer.enum,
+      ["red", "blue"],
+    );
+  }).pipe(Effect.scoped),
+);
+
+it.effect("rewinds to just after a turn, keeping that turn", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    fakes.setHistory([
+      { ...event("user.message"), id: "u1" } as SessionEvent,
+      { ...event("assistant.message"), id: "a1" } as SessionEvent,
+      { ...event("user.message"), id: "u2" } as SessionEvent,
+    ]);
+    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+    yield* runtime.start();
+
+    yield* runtime.copilotSdk.rollback("u1");
+    yield* runtime.copilotSdk.rollback("u2");
+
+    assert.deepEqual(fakes.calls, ["truncate:u2"]);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("fails a rewind to a turn the session does not have", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    fakes.setHistory([{ id: "u1", type: "user.message" } as SessionEvent]);
+    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+    yield* runtime.start();
+
+    const failure = yield* runtime.copilotSdk.rollback("gone").pipe(
+      Effect.as(""),
+      Effect.catch((error) => Effect.succeed(error.message)),
+    );
+
+    assert.include(failure, "gone");
+    assert.deepEqual(fakes.calls, []);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("carries a steer's images to Copilot", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+    const prompt = yield* startPrompt(runtime);
+    fakes.emit(event("assistant.turn_start"));
+
+    yield* runtime.copilotSdk.steer({
+      text: "see this",
+      images: [{ data: "aGk=", mimeType: "image/png" }],
+    });
+
+    assert.deepEqual(fakes.sentAttachments(), [
+      [{ type: "blob", data: "aGk=", mimeType: "image/png" }],
+    ]);
+    fakes.emit(event("session.idle"));
+    yield* Fiber.join(prompt);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("keeps an earlier steer's abort from counting as a cancel when a later steer fails", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+    const prompt = yield* startPrompt(runtime);
+    fakes.emit(event("assistant.turn_start"));
+    yield* runtime.copilotSdk.steer({ text: "a" });
+
+    // Steer "a" interrupted the turn, but its idle has not arrived, so the agent still looks busy.
+    fakes.failNextInterrupt(new Error("interrupt rejected"));
+    const failure = yield* runtime.copilotSdk.steer({ text: "b" }).pipe(Effect.flip);
+    assert.include(failure.message, "interrupt rejected");
+
+    fakes.emit(event("session.idle", { aborted: true }));
+    assert.strictEqual((yield* Fiber.join(prompt)).stopReason, "end_turn");
+  }).pipe(Effect.scoped),
+);
+
+it.effect("offers a model the catalog gained before a later session load", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    fakes.setModels([{ id: "model-a", name: "A" } as Model], undefined);
+    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+    yield* runtime.start();
+
+    fakes.setModels(
+      [{ id: "model-a", name: "A" } as Model, { id: "model-b", name: "B" } as Model],
+      undefined,
+    );
+    yield* runtime.loadSession("session-2");
+
+    yield* runtime.setConfigOption("model", "model-b");
+    assert.include(fakes.calls, "model:model-b");
+  }).pipe(Effect.scoped),
+);

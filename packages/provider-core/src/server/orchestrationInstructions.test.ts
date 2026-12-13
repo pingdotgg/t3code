@@ -7,7 +7,9 @@ import {
   t3AcpPromptWithInstructions,
   t3OrchestrationPrompt,
   t3OrchestrationSystemPrompt,
+  t3SessionSystemInstructions,
 } from "./orchestrationInstructions.ts";
+import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "./runtimeInstructions.ts";
 
 describe("T3 device instructions", () => {
   it.each([
@@ -124,5 +126,30 @@ describe("T3 device instructions", () => {
     assert.include(withProxy, "including `delegate_task`");
     assert.include(withProxy, "tool_call({ name, arguments })");
     assert.notInclude(t3AcpPromptWithInstructions({ prompt: "Hi.", state }), "tool_call(");
+  });
+
+  it("includes pull request linking in session system instructions only when requested", () => {
+    assert.isUndefined(
+      t3SessionSystemInstructions({
+        hasT3Mcp: false,
+        hasDeviceTools: false,
+      }),
+    );
+    assert.equal(
+      t3SessionSystemInstructions({
+        hasT3Mcp: false,
+        hasDeviceTools: false,
+        includePullRequestLinking: true,
+      }),
+      PULL_REQUEST_LINKING_INSTRUCTIONS,
+    );
+    const withMcpAndPr = t3SessionSystemInstructions({
+      hasT3Mcp: true,
+      hasDeviceTools: false,
+      includePullRequestLinking: true,
+    });
+    assert.isDefined(withMcpAndPr);
+    assert.include(withMcpAndPr!, T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim());
+    assert.include(withMcpAndPr!, PULL_REQUEST_LINKING_INSTRUCTIONS);
   });
 });

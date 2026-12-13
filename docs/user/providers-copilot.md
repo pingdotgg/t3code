@@ -1,0 +1,93 @@
+# GitHub Copilot
+
+T3 Code can run GitHub Copilot as its own provider, using the Copilot CLI you already have. This is
+separate from Copilot in the [ACP Registry](./providers-acp.md), which keeps working as before.
+
+GitHub Copilot is an early-access provider, and it relies on an experimental Copilot API.
+
+## Set it up
+
+1. Install the [GitHub Copilot CLI](https://github.com/github/copilot-cli).
+2. Run `copilot login`.
+3. Enable **GitHub Copilot** in **Settings > Providers**.
+
+If `copilot` is not on your `PATH`, set **Binary path** in the provider's settings.
+
+## Steering a running turn
+
+Send a follow-up while Copilot works, with or without images. It stops the tool the main agent is
+running and answers right away, while background agents keep working.
+
+## Approvals
+
+When Copilot asks to run something, type a reason in the composer to decline with feedback. Copilot
+reads the reason and carries on.
+
+Commands Copilot judges to be read-only, such as `ls` or `git status`, run without asking.
+
+## Plans
+
+In Plan mode, Copilot's plan appears as a proposal and it waits for you. Choose **Implement** to run
+it, or send feedback to refine it.
+
+## Reasoning, context and Auto tiers
+
+Models that support reasoning show a **Reasoning** level in the model picker. Selecting **Auto**
+(or **Copilot Fusion**) exposes any routing tiers advertised by the Copilot CLI for your account.
+
+Models that Copilot offers with two context windows show a **Context** choice. **Long** accepts
+larger inputs and is billed at Copilot's long-context rate. Choose it when a thread stops with "static
+system messages and tool definitions exceed this model's context budget": your instructions and
+tools, including every MCP server Copilot loads, no longer fit the default window. Removing MCP
+servers you do not use from Copilot's configuration also helps.
+
+## Account quota and usage statistics
+
+T3 Code reads your Copilot account quota and reset dates directly from the Copilot SDK
+(`account.getQuota`) and parses local Copilot session transcripts under
+`~/.copilot/session-state/*/events.jsonl` for the Usage dashboard.
+
+T3 Code session instructions are appended via the Copilot SDK `systemMessage` hook rather than
+prepended to the first user message.
+
+## Rewind, forks, compaction, and commands
+
+- **Edit from here** rewinds the conversation, and Copilot forgets the turns you removed.
+- Fork a thread from any Copilot response.
+- `/compact` compacts the conversation.
+- Copilot's own slash commands appear in the composer.
+
+## MCP Apps
+
+MCP tools that come with an interface show it in the thread.
+
+## Background agents
+
+Stop a running background agent from **Lineage** without ending the turn.
+
+## Generated text
+
+Copilot can write thread titles, commit messages, branch names, pull request titles and
+descriptions, and review guides when you select it for text generation in **Settings**. It is not
+chosen automatically, because generated text uses your Copilot quota.
+
+Thread titles can avoid that. Turn on **Free thread titles** in the provider's settings and titles
+are first asked of one of Copilot's free utility models, when your account has one, whichever model
+you selected. If that model is unavailable, its answer is unusable, or it takes longer than **Free
+title time limit** (30 seconds unless you set another), the title falls back to your selected model
+and uses your quota.
+
+Review guides can only read the checkout and run `git diff`, `git log`, and `git show`. They are not
+available on Windows, so choose another model for them there.
+
+## If Copilot reports it is not compatible
+
+T3 Code and the Copilot CLI have to speak the same protocol. The message says which one is behind:
+
+- **The Copilot CLI is too old.** Update it. **Settings > Providers** offers the update when npm
+  installed Copilot; otherwise update it the way you installed it. If you have more than one copy,
+  set **Binary path** to the newest one.
+- **The Copilot CLI is newer than T3 Code supports.** Update T3 Code.
+
+The version shown in **Settings > Providers** is the copy T3 Code runs. It can be older than the one
+`copilot --version` reports in your terminal, because the interactive CLI downloads updates for itself.

@@ -261,6 +261,12 @@ describe("resolveSubagentStopTarget", () => {
       kind: "subagent",
       input: { threadId: native.threadId, subagentId: native.id },
     });
+    expect(
+      resolveSubagentStopTarget({ ...native, driver: ProviderDriverKind.make("githubCopilot") }),
+    ).toEqual({
+      kind: "subagent",
+      input: { threadId: native.threadId, subagentId: native.id },
+    });
   });
 
   it("hides native Stop when the task cannot be identified or stopped", () => {
