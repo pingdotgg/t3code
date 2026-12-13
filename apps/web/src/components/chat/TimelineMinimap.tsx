@@ -1,7 +1,7 @@
 import { resolveTimelineMinimapPreview, type TimelineMinimapItem } from "./timelineMinimapItems";
 import { useRef, useState, type MouseEvent } from "react";
 import { T, useGT } from "gt-react";
-import { ChevronDownIcon, ChevronUpIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronsDownIcon, ChevronsUpIcon, ChevronUpIcon } from "lucide-react";
 import { Button } from "../ui/button";
 import {
   resolveTimelineMinimapHeightStyle,
@@ -37,20 +37,26 @@ export function TimelineMinimap({
   hasPersistentGutter,
   hitStrip: { left: hitStripLeft, width: hitStripWidth },
   currentIndex,
+  atStart,
   atEnd,
   items,
   stripMap,
   onWheel,
   onSelect,
+  onJumpToStart,
+  onJumpToEnd,
 }: {
   hasPersistentGutter: boolean;
   hitStrip: { left: number; width: number };
   currentIndex: number | null;
+  atStart: boolean;
   atEnd: boolean;
   items: ReadonlyArray<TimelineMinimapItem>;
   stripMap: Map<string, HTMLSpanElement>;
   onWheel: (event: WheelEvent) => void;
   onSelect: (item: TimelineMinimapItem) => void;
+  onJumpToStart: () => void;
+  onJumpToEnd: () => void;
 }) {
   const gt = useGT();
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
@@ -165,6 +171,12 @@ export function TimelineMinimap({
             width: hitStripWidth,
           }}
         >
+          <TimelineMinimapNavigationButton
+            direction="start"
+            disabled={atStart}
+            interactive={navigationInteractive}
+            onClick={onJumpToStart}
+          />
           <TimelineMinimapNavigationButton
             direction="previous"
             disabled={previousItem === null}
@@ -294,6 +306,12 @@ export function TimelineMinimap({
               if (nextItem) onSelect(nextItem);
             }}
           />
+          <TimelineMinimapNavigationButton
+            direction="end"
+            disabled={atEnd}
+            interactive={navigationInteractive}
+            onClick={onJumpToEnd}
+          />
         </div>
       </div>
     </div>
@@ -306,15 +324,23 @@ function TimelineMinimapNavigationButton({
   interactive,
   onClick,
 }: {
-  direction: "previous" | "next";
+  direction: "start" | "previous" | "next" | "end";
   disabled: boolean;
   interactive: boolean;
   onClick: () => void;
 }) {
   const gt = useGT();
-  const previous = direction === "previous";
-  const label = previous ? gt`Previous turn` : gt`Next turn`;
-  const Icon = previous ? ChevronUpIcon : ChevronDownIcon;
+  const above = direction === "start" || direction === "previous";
+  const { label, Icon, position } = {
+    start: { label: gt`Jump to top`, Icon: ChevronsUpIcon, position: "bottom-[calc(100%+28px)]" },
+    previous: {
+      label: gt`Previous turn`,
+      Icon: ChevronUpIcon,
+      position: "bottom-[calc(100%+6px)]",
+    },
+    next: { label: gt`Next turn`, Icon: ChevronDownIcon, position: "top-[calc(100%+6px)]" },
+    end: { label: gt`Jump to bottom`, Icon: ChevronsDownIcon, position: "top-[calc(100%+28px)]" },
+  }[direction];
 
   return (
     <Tooltip>
@@ -324,7 +350,7 @@ function TimelineMinimapNavigationButton({
             className={cn(
               "absolute left-1 z-10 inline-flex -translate-x-1/2 opacity-0 transition-opacity duration-150 hover:opacity-100 focus-within:opacity-100",
               interactive ? "pointer-events-auto" : "pointer-events-none",
-              previous ? "bottom-[calc(100%+6px)]" : "top-[calc(100%+6px)]",
+              position,
             )}
           />
         }
@@ -340,7 +366,7 @@ function TimelineMinimapNavigationButton({
           <Icon className="size-4 text-foreground/90" />
         </Button>
       </TooltipTrigger>
-      <TooltipPopup side={previous ? "top" : "bottom"}>{label}</TooltipPopup>
+      <TooltipPopup side={above ? "top" : "bottom"}>{label}</TooltipPopup>
     </Tooltip>
   );
 }
