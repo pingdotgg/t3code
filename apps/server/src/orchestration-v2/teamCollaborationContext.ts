@@ -46,16 +46,20 @@ export function buildPeerRound1Prompt(input: PeerPrompt) {
 
 export function buildSharedRound1Transcript(
   entries: readonly { speaker: string; text: string }[],
-  maxChars = 12_000,
+  maxBytes = 12_000,
 ) {
   const replies = entries.filter((entry) => entry.text.trim());
-  let remaining = Math.max(0, Math.floor(maxChars));
+  let remaining = Math.max(0, Math.floor(maxBytes));
+  const encoder = new TextEncoder();
+  const buffer = new Uint8Array(remaining);
+  const decoder = new TextDecoder();
   return replies
     .map(({ speaker, text }, index) => {
       const budget = Math.floor(remaining / (replies.length - index));
-      const chunk = `${index ? "\n\n" : ""}[${speaker}]\n${text.trim()}`.slice(0, budget);
-      remaining -= chunk.length;
-      return chunk;
+      const chunk = `${index ? "\n\n" : ""}[${speaker}]\n${text.trim()}`;
+      const { written } = encoder.encodeInto(chunk, buffer.subarray(0, budget));
+      remaining -= written;
+      return decoder.decode(buffer.subarray(0, written));
     })
     .join("");
 }

@@ -192,6 +192,12 @@ export function restartContinuationRun(
     undefined,
   );
   if (!run) return;
+  // Only coordinator-owned dispatches use peer:<room run>:<round>:<index>.
+  if (
+    projection.thread.lineage.relationshipToParent === "peer" &&
+    /^peer:.+:[12]:\d+$/.test(run.userMessageId)
+  )
+    return;
   const preparedContinuation =
     run.status === "starting" && run.restartContinuationOfRunId !== undefined;
   const settled = run.status === "completed" || run.status === "waiting";

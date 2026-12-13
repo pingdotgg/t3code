@@ -136,6 +136,9 @@ export const TeamRoomServiceLive = Layer.effect(
           runId,
           activeAttemptId: attempt.id,
           expectedStatus,
+          closePeerReplies: events.some(
+            (event) => event.type === "run.updated" && event.payload.status !== "running",
+          ),
           events,
         });
       const transition = Effect.fn("TeamRoom.transition")(function* (
@@ -188,6 +191,7 @@ export const TeamRoomServiceLive = Layer.effect(
         const input = {
           text,
           messageId,
+          ...(round === 1 && run.freshContext ? { freshContext: true } : {}),
           attachments: round === 1 ? message.attachments : [],
           ...(round === 1 && message.context ? { context: message.context } : {}),
         };
@@ -246,7 +250,9 @@ export const TeamRoomServiceLive = Layer.effect(
               shell.linkOrigin?.sessionId !== thread.linkOrigin?.sessionId ||
               shell.linkOrigin?.access !== thread.linkOrigin?.access ||
               shell.linkOrigin?.adopted !== thread.linkOrigin?.adopted ||
-              (workspaceStrategy.type === "worktree" && !shell.worktreePath) ||
+              (workspaceStrategy.type === "worktree"
+                ? !shell.worktreePath
+                : shell.worktreePath !== null) ||
               shell.lineage.relationshipToParent !== "peer" ||
               shell.lineage.parentThreadId !== threadId
             )
@@ -400,11 +406,8 @@ export const TeamRoomServiceLive = Layer.effect(
                     room.children.delete(child);
                   }
                 }
-                const error = Cause.squash(cause);
-                yield* mirror(
-                  `Peer failed: ${error instanceof Error ? error.message : "unable to complete the turn"}`,
-                  "failed",
-                );
+                yield* Effect.logWarning("Team peer failed", { childThreadId, runId, cause });
+                yield* mirror("Peer failed: unable to complete the turn.", "failed");
               }),
           ),
         );

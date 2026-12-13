@@ -273,6 +273,7 @@ export const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryA
  * every ChatComposer render.
  */
 export function ComposerModelPicker({
+  serverRoster = false,
   multipleModelsEnabled,
   multipleModelSelections,
   onMultipleModelSelectionsChange,
@@ -293,6 +294,7 @@ export function ComposerModelPicker({
   | "teamDisabledReason"
   | "compareDisabledReason"
 > & {
+  readonly serverRoster?: boolean;
   readonly multipleModelsEnabled: boolean;
   readonly multipleModelSelections: ReadonlyArray<ModelSelection> | null;
   readonly onMultipleModelSelectionsChange: (
@@ -332,7 +334,7 @@ export function ComposerModelPicker({
     const next = exists
       ? current.filter((selection) => !matchesSelection(selection, instanceId, model))
       : [...current, createModelSelection(instanceId, model)];
-    if (next.length > 1) {
+    if (next.length > 1 || (serverRoster && next.length === 1)) {
       onMultipleModelSelectionsChange(next);
     } else {
       onMultipleModelSelectionsChange(null);

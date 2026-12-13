@@ -1,5 +1,6 @@
 import {
   CommandId,
+  EventId,
   type OrchestrationV2Run,
   OrchestrationV2DomainEvent,
   type OrchestrationV2ProviderThread,
@@ -151,6 +152,7 @@ export interface EventSinkV2Shape {
     readonly effects: ReadonlyArray<EffectOutbox.PendingOrchestrationEffectV2>;
   }) => Effect.Effect<ReadonlyArray<OrchestrationV2StoredEvent>, EventSinkV2Error>;
   readonly writeIfRunCurrent: (input: {
+    readonly closePeerReplies?: boolean;
     readonly guardPendingRequestCancellations?: boolean;
     readonly commandId?: CommandId;
     readonly threadId: ThreadId;
@@ -530,6 +532,42 @@ const layerBase: Layer.Layer<
       };
     });
 
+    // Read inside the terminal write transaction. A peer may have started or
+    // finished streaming after Stop planned the command.
+    const closePeerReplies = Effect.fn("EventSink.closePeerReplies")(function* (
+      events: readonly OrchestrationV2DomainEvent[],
+    ) {
+      const closed: OrchestrationV2DomainEvent[] = [];
+      for (const event of events) {
+        if (
+          event.type !== "run.updated" ||
+          !["failed", "interrupted", "completed"].includes(event.payload.status)
+        )
+          continue;
+        const { turnItems } = yield* projectionStore.getThreadRecords(
+          event.threadId,
+          ["turnItems"],
+          { turnItemRunId: event.payload.id, turnItemTypes: ["assistant_message"] },
+        );
+        for (const item of turnItems) {
+          if (item.type !== "assistant_message" || !item.teamPeer || !item.streaming) continue;
+          closed.push({
+            ...event,
+            id: EventId.make(`${event.id}:close:${item.id}`),
+            type: "turn-item.updated",
+            payload: {
+              ...item,
+              streaming: false,
+              status: event.payload.status === "failed" ? "failed" : "interrupted",
+              updatedAt: event.occurredAt,
+              completedAt: event.occurredAt,
+            },
+          });
+        }
+      }
+      return closed.length ? [...events, ...closed] : events;
+    });
+
     const normalizeEvents = (
       events: ReadonlyArray<OrchestrationV2DomainEvent>,
       moveTurnItemToEnd?: OrchestrationV2TurnItem["id"],
@@ -546,24 +584,6 @@ const layerBase: Layer.Layer<
         events,
         (input) =>
           Effect.gen(function* (): Effect.fn.Return<OrchestrationV2DomainEvent, unknown> {
-            // Stop was planned outside this transaction. A final mirror may have won the race.
-            if (
-              input.type === "turn-item.updated" &&
-              input.payload.type === "assistant_message" &&
-              input.payload.teamPeer &&
-              input.payload.status === "interrupted"
-            ) {
-              const current = yield* projectionStore.getTurnItem({
-                threadId: input.threadId,
-                itemId: input.payload.id,
-              });
-              if (current?.type === "assistant_message" && current.teamPeer) {
-                return {
-                  ...input,
-                  payload: current.streaming ? { ...input.payload, text: current.text } : current,
-                };
-              }
-            }
             const event = yield* keepNewerContextUsage(
               yield* keepRecordedAnswer(input),
               keepStoredContextUsage,
@@ -891,7 +911,9 @@ const layerBase: Layer.Layer<
             const normalized = yield* normalizeEvents(
               input.guardPendingRequestCancellations === true
                 ? yield* guardRequestCancellations(input.events)
-                : input.events,
+                : input.closePeerReplies
+                  ? yield* closePeerReplies(input.events)
+                  : input.events,
               undefined,
               input.keepStoredContextUsage,
             );
@@ -1146,9 +1168,11 @@ const layerBase: Layer.Layer<
 
           const runId = input.updateDelegatedCompletionOnlyRunId;
           const normalized = yield* normalizeEvents(
-            runId === undefined
-              ? input.events
-              : yield* updateDelegatedCompletionOnly(input.events, (id) => id === runId),
+            input.effects.some((effect) => effect.request.type === "team-room.interrupt")
+              ? yield* closePeerReplies(input.events)
+              : runId === undefined
+                ? input.events
+                : yield* updateDelegatedCompletionOnly(input.events, (id) => id === runId),
           );
           const storedEvents = yield* eventStore.append({
             commandId: input.commandId,

@@ -1012,10 +1012,7 @@ export const make = Effect.gen(function* () {
         });
       }
       const continuationRun =
-        continueAfterRestart &&
-        trigger === "startup" &&
-        !isPeerRoom(projection.thread) &&
-        projection.thread.lineage.relationshipToParent !== "peer"
+        continueAfterRestart && trigger === "startup" && !isPeerRoom(projection.thread)
           ? restartContinuationRun(
               { ...projection, providerSessions: sessionsLiveAtStart(projection, stoppedThisPass) },
               now,
@@ -1233,11 +1230,7 @@ export const make = Effect.gen(function* () {
               .continueThreadsAfterServerUpdate
           )
             return;
-          if (
-            isPeerRoom(projection.thread) ||
-            projection.thread.lineage.relationshipToParent === "peer"
-          )
-            return;
+          if (isPeerRoom(projection.thread)) return;
           const run = restartContinuationRun(
             yield* rewindUnacceptedRuns(projection),
             yield* DateTime.now,

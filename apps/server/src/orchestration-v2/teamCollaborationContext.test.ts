@@ -37,6 +37,12 @@ it("attributes replies within one shared budget", () => {
     ...entries,
   ]);
   assert.isAtMost(clipped.length, 12000);
+  const multilingual = buildSharedRound1Transcript(
+    entries.map((e) => ({ ...e, text: "界🌍".repeat(4000) })),
+  );
+  assert.isAtMost(new TextEncoder().encode(multilingual).length, 12000);
+  assert.notInclude(multilingual, "�");
+  assert.include(multilingual, "[B]");
   assert.include(clipped, "[B]");
   assert.equal(buildSharedRound1Transcript(entries, 0), "");
 });

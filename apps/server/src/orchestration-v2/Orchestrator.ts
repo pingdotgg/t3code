@@ -5760,6 +5760,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...thread,
             projectId: command.projectId,
             worktreePath: command.worktreePath,
+            ...(workspaceChanged && thread.teamPeers ? { teamPeers: [] } : {}),
             ...(workspaceChanged ? { branch: null, branchPullRequest: null, updatedAt: now } : {}),
           };
         case "thread.metadata.update": {
@@ -5782,6 +5783,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   };
           return {
             ...thread,
+            ...((workspaceChanged ||
+              (command.branch !== undefined && command.branch !== thread.branch)) &&
+            thread.teamPeers
+              ? { teamPeers: [] }
+              : {}),
             ...(binding
               ? {
                   teamPeers: [
@@ -15863,30 +15869,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         projection.thread.teamPeers?.length ||
         turnItems.some((i) => i.type === "assistant_message" && i.teamPeer && i.runId === run.id)
       ) {
-        for (const item of turnItems) {
-          if (
-            item.type !== "assistant_message" ||
-            !item.teamPeer ||
-            !item.streaming ||
-            item.runId !== run.id
-          )
-            continue;
-          yield* emitEvent({
-            type: "turn-item.updated",
-            threadId: command.threadId,
-            runId: run.id,
-            nodeId: rootNode.id,
-            providerInstanceId: run.providerInstanceId,
-            occurredAt: now,
-            payload: {
-              ...item,
-              status: "interrupted",
-              streaming: false,
-              updatedAt: now,
-              completedAt: now,
-            },
-          });
-        }
         yield* Ref.update(effects, (previous) => [
           ...previous,
           {

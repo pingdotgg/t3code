@@ -716,6 +716,11 @@ export const layerExecutor: Layer.Layer<
                     })
                   : [],
               );
+              for (const id of yield* projectionStore.sharedMessageAttachmentIds(
+                effect.threadId,
+                request.attachmentIds,
+              ))
+                referenced.add(id);
               yield* resourceCleanup.cleanupAttachments(
                 request.attachmentIds.filter((id) => !referenced.has(id)),
               );

@@ -13,7 +13,8 @@ import type { ProviderAdapterV2 } from "@t3tools/provider-core/server/ProviderAd
 import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
 import * as Stream from "effect/Stream";
-import * as TestClock from "effect/testing/TestClock";
+import type { OrchestrationV2DomainEvent } from "@t3tools/contracts";
+import { ProjectionStoreV2 } from "./ProjectionStore.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import { OrchestrationEffectWorkerV2 } from "./EffectWorker.ts";
 import { EventSinkV2 } from "./EventSink.ts";
@@ -35,7 +36,7 @@ const adapter = {
 const threadId = ThreadId.make("room");
 const projectId = ProjectId.make("project:room");
 const teamMembers = ["a", "b"].map((model) => ({ model, instanceId }));
-it.effect.each([
+it.live.each([
   "review",
   "stop",
   "partial",
@@ -77,7 +78,7 @@ it.effect.each([
           commandId: CommandId.make(input.commandId + ":msg"),
           messageId: message.messageId!,
           text: message.text,
-          attachments: [],
+          attachments: message.attachments,
           dispatchMode: { type: "defer_start" },
           createdBy: "agent",
           creationSource: "server",
@@ -119,7 +120,18 @@ it.effect.each([
       commandId: CommandId.make("room:send"),
       messageId: MessageId.make("prompt"),
       text: "question",
-      attachments: [],
+      attachments:
+        scenario === "delete"
+          ? [
+              {
+                type: "file",
+                id: "shared_file",
+                name: "notes.txt",
+                sizeBytes: 8,
+                mimeType: "text/plain",
+              },
+            ]
+          : [],
       dispatchMode: { type: "start_immediately" },
       createdBy: "user",
       creationSource: "web",
@@ -137,17 +149,20 @@ it.effect.each([
       assert.equal(clear._tag, "Failure");
     }
     yield* worker.runOnce();
-    yield* TestClock.adjust("1 second");
-    if (scenario === "lost-receipt") {
-      yield* server.streamDomainEventsFrom(0).pipe(
-        Stream.filter(
-          (event) =>
-            event.threadId === threadId &&
-            event.type === "run.updated" &&
-            event.payload.status === "failed",
-        ),
-        Stream.runHead,
+    const waitFor = (matches: (event: OrchestrationV2DomainEvent) => boolean, count = 1) =>
+      server
+        .streamDomainEventsFrom(0)
+        .pipe(Stream.filter(matches), Stream.take(count), Stream.runDrain);
+    const finished = (count = 1) =>
+      waitFor(
+        (event) =>
+          event.threadId === threadId &&
+          event.type === "run.updated" &&
+          (event.payload.status === "completed" || event.payload.status === "failed"),
+        count,
       );
+    if (scenario === "lost-receipt") {
+      yield* finished();
       assert.equal((yield* read).runs[0]?.status, "failed");
       assert.lengthOf(launches, 2);
       for (const launch of launches)
@@ -157,8 +172,12 @@ it.effect.each([
         );
       return;
     }
-    for (let i = 0; i < 30 && (yield* read).thread.teamPeers?.length !== 2; i++)
-      yield* TestClock.adjust("200 millis");
+    yield* waitFor(
+      (event) =>
+        event.threadId === threadId &&
+        event.type === "thread.metadata-updated" &&
+        event.payload.teamPeers?.length === 2,
+    );
     const running = yield* read;
     assert.equal(running.runs[0]?.status, "running");
     assert.isNull(running.thread.activeProviderThreadId);
@@ -189,12 +208,31 @@ it.effect.each([
         threadId,
         commandId: CommandId.make("delete"),
       });
-      yield* TestClock.adjust("1 second");
+      yield* waitFor(
+        (event) =>
+          event.threadId !== threadId &&
+          event.type === "run.updated" &&
+          event.payload.status === "interrupted",
+        2,
+      );
+      const store = yield* ProjectionStoreV2;
+      assert.deepEqual(yield* store.sharedMessageAttachmentIds(threadId, ["shared_file"]), [
+        "shared_file",
+      ]);
       for (const peer of peers)
         assert.equal(
           (yield* server.getThreadProjection(peer.threadId)).runs[0]?.status,
           "interrupted",
         );
+      yield* server.dispatch({
+        type: "thread.delete",
+        threadId: peers[0]!.threadId,
+        commandId: CommandId.make("delete-first"),
+      });
+      assert.deepEqual(
+        yield* store.sharedMessageAttachmentIds(peers[1]!.threadId, ["shared_file"]),
+        [],
+      );
       return;
     }
     if (scenario === "stop") {
@@ -205,7 +243,13 @@ it.effect.each([
         commandId: CommandId.make("stop"),
       });
       yield* worker.drain();
-      yield* TestClock.adjust("1 second");
+      yield* waitFor(
+        (event) =>
+          event.threadId !== threadId &&
+          event.type === "run.updated" &&
+          event.payload.status === "interrupted",
+        2,
+      );
       const stopped = yield* read;
       assert.equal(stopped.runs[0]?.status, "interrupted");
       assert.isFalse(stopped.turnItems.some((i) => i.type === "assistant_message" && i.streaming));
@@ -264,7 +308,13 @@ it.effect.each([
       });
     });
     yield* reply(peers[0]!.threadId, "partial text", "running");
-    yield* TestClock.adjust("400 millis");
+    yield* waitFor(
+      (event) =>
+        event.threadId === threadId &&
+        event.type === "turn-item.updated" &&
+        event.payload.type === "assistant_message" &&
+        event.payload.text === "partial text",
+    );
     assert.isTrue(
       (yield* read).turnItems.some(
         (i) => i.type === "assistant_message" && i.text === "partial text" && i.streaming,
@@ -272,8 +322,12 @@ it.effect.each([
     );
     yield* reply(peers[0]!.threadId, "first", scenario === "failure" ? "failed" : "completed");
     yield* reply(peers[1]!.threadId, "second", scenario === "review" ? "completed" : "failed");
-    yield* TestClock.adjust("1 second");
+    const secondDispatch = waitFor(
+      (event) => event.threadId !== threadId && event.type === "run.created",
+      4,
+    );
     if (scenario === "review") {
+      yield* secondDispatch;
       for (const [index, peer] of peers.entries()) {
         const projection = yield* server.getThreadProjection(peer.threadId);
         assert.lengthOf(projection.runs, 2);
@@ -283,8 +337,8 @@ it.effect.each([
         assert.include(prompt, "second");
         yield* reply(peer.threadId, index ? "[NO_ADDITION]" : "refined", "completed");
       }
-      yield* TestClock.adjust("1 second");
     }
+    yield* finished();
     const final = yield* read;
     const expected = scenario === "failure" ? "failed" : "completed";
     assert.equal(final.runs[0]?.status, expected);
@@ -322,32 +376,34 @@ it.effect.each([
         commandId: CommandId.make("followup"),
         messageId: MessageId.make("followup"),
         text: "follow-up",
+        freshContext: true,
         attachments: [],
         dispatchMode: { type: "start_immediately" },
         createdBy: "user",
         creationSource: "web",
       });
       yield* worker.runOnce();
-      for (let i = 0; i < 30; i++) {
-        yield* TestClock.adjust("200 millis");
-        if (
-          (yield* server.getThreadProjection(peers[0]!.threadId)).runs.length === 2 &&
-          (yield* server.getThreadProjection(peers[1]!.threadId)).runs.length === 2
-        )
-          break;
-      }
+      yield* secondDispatch;
       for (const peer of peers) {
         const projection = yield* server.getThreadProjection(peer.threadId);
         assert.lengthOf(projection.runs, 2);
+        assert.isTrue(projection.runs.at(-1)?.freshContext);
         assert.deepEqual(projection.thread.toolOverrides, {});
         assert.equal(projection.thread.runtimeMode, "approval-required");
         assert.equal(projection.thread.interactionMode, "plan");
         assert.include(projection.messages.at(-1)!.text, "follow-up");
         yield* reply(peer.threadId, "", "completed");
       }
-      yield* TestClock.adjust("1 second");
+      yield* finished(2);
       assert.equal((yield* read).runs.at(-1)?.status, "completed");
       assert.lengthOf(launches, 2);
+      yield* server.dispatch({
+        type: "thread.metadata.update",
+        threadId,
+        commandId: CommandId.make("move-room"),
+        worktreePath: "/tmp/new-room",
+      });
+      assert.isEmpty((yield* read).thread.teamPeers);
     }
   }).pipe(Effect.provide(layer));
 });

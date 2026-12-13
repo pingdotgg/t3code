@@ -17,6 +17,7 @@ import { memo, useState } from "react";
 import { cn } from "~/lib/utils";
 import type { AppModelOption } from "../../modelSelection";
 import type { ProviderInstanceEntry } from "../../providerInstances";
+import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
@@ -148,11 +149,13 @@ export const ThreadTeamStrip = memo(function ThreadTeamStrip(props: {
               <Tooltip key={member.key}>
                 <TooltipTrigger
                   render={
-                    <button
+                    <Button
+                      variant="ghost"
+                      size="xs"
                       type="button"
                       data-team-member-status={member.status}
                       onClick={() => handleMemberClick(member)}
-                      className="inline-flex max-w-44 cursor-pointer items-center gap-1 rounded-md border border-border/80 bg-muted/50 px-1.5 py-0.5 text-2xs text-foreground/90 transition-colors hover:border-border hover:bg-accent/70"
+                      className="max-w-44"
                     >
                       <span
                         className={cn(
@@ -173,7 +176,7 @@ export const ThreadTeamStrip = memo(function ThreadTeamStrip(props: {
                         />
                       ) : null}
                       <span className="truncate">{label}</span>
-                    </button>
+                    </Button>
                   }
                 />
                 <TooltipPopup>{tooltipText}</TooltipPopup>
@@ -186,13 +189,9 @@ export const ThreadTeamStrip = memo(function ThreadTeamStrip(props: {
           <Popover open={addOpen} onOpenChange={setAddOpen}>
             <PopoverTrigger
               render={
-                <button
-                  type="button"
-                  aria-label={gt`Add peer`}
-                  className="inline-flex size-5 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-                >
+                <Button variant="ghost" size="icon-micro" type="button" aria-label={gt`Add peer`}>
                   <PlusIcon className="size-3.5" />
-                </button>
+                </Button>
               }
             />
             <PopoverPopup align="end" side="top" className="w-60">
@@ -201,7 +200,9 @@ export const ThreadTeamStrip = memo(function ThreadTeamStrip(props: {
               </div>
               <div className="max-h-56 overflow-y-auto">
                 {addableModels.map((candidate) => (
-                  <button
+                  <Button
+                    variant="ghost"
+                    size="xs"
                     key={candidate.key}
                     type="button"
                     onClick={() => {
@@ -210,7 +211,7 @@ export const ThreadTeamStrip = memo(function ThreadTeamStrip(props: {
                       );
                       setAddOpen(false);
                     }}
-                    className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-foreground hover:bg-accent"
+                    className="w-full justify-start"
                   >
                     <ProviderInstanceIcon
                       driverKind={candidate.entry.driverKind}
@@ -222,24 +223,25 @@ export const ThreadTeamStrip = memo(function ThreadTeamStrip(props: {
                       iconClassName="size-3.5"
                     />
                     <span className="min-w-0 flex-1 truncate">{candidate.name}</span>
-                  </button>
+                  </Button>
                 ))}
               </div>
             </PopoverPopup>
           </Popover>
         ) : null}
 
-        <button
+        <Button
+          variant="ghost"
+          size="icon-micro"
           type="button"
           onClick={() => setExpanded((value) => !value)}
           aria-expanded={expanded}
           aria-label={expanded ? gt`Collapse team details` : gt`Expand team details`}
-          className="inline-flex size-5 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
         >
           <ChevronDownIcon
             className={cn("size-3.5 transition-transform", expanded && "rotate-180")}
           />
-        </button>
+        </Button>
       </div>
 
       {expanded ? (
@@ -274,24 +276,26 @@ export const ThreadTeamStrip = memo(function ThreadTeamStrip(props: {
                 </div>
                 <div className="flex shrink-0 items-center gap-1">
                   {member.childThreadId !== null ? (
-                    <button
+                    <Button
+                      variant="ghost"
+                      size="xs"
                       type="button"
                       onClick={() => props.onOpenThread(member.childThreadId!)}
-                      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-2xs text-muted-foreground hover:bg-accent hover:text-foreground"
                     >
                       <ExternalLinkIcon className="size-3" />
                       {gt`Inspect`}
-                    </button>
+                    </Button>
                   ) : null}
                   {props.onRemoveMember ? (
-                    <button
+                    <Button
+                      variant="ghost"
+                      size="icon-micro"
                       type="button"
                       onClick={() => props.onRemoveMember?.(member.selection)}
                       aria-label={gt`Remove ${{ model: label }} from team`}
-                      className="inline-flex size-5 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
                     >
                       <XIcon className="size-3" />
-                    </button>
+                    </Button>
                   ) : null}
                 </div>
               </div>
@@ -299,13 +303,9 @@ export const ThreadTeamStrip = memo(function ThreadTeamStrip(props: {
           })}
           {props.onClearTeam ? (
             <div className="flex justify-end pt-0.5">
-              <button
-                type="button"
-                onClick={props.onClearTeam}
-                className="rounded px-1.5 py-0.5 text-2xs text-muted-foreground hover:bg-accent hover:text-foreground"
-              >
+              <Button variant="ghost" size="xs" type="button" onClick={props.onClearTeam}>
                 {gt`Clear team`}
-              </button>
+              </Button>
             </div>
           ) : null}
         </div>

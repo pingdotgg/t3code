@@ -70,7 +70,8 @@ import { announce } from "~/lib/announce";
 import { cn } from "~/lib/utils";
 import { getVirtualizedScrollFadeClassName } from "../ui/scroll-area";
 import { TooltipProvider } from "../ui/tooltip";
-import { InlineButton } from "../ui/button";
+import { Toggle } from "../ui/toggle";
+import { Button, InlineButton } from "../ui/button";
 import { Badge } from "../ui/badge";
 import {
   isProviderInstancePickerReady,
@@ -1202,14 +1203,16 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                       ) : null}
                       <span className="truncate">{item.label}</span>
                       {onToggleModel ? (
-                        <button
+                        <Button
+                          variant="ghost"
+                          size="icon-tiny"
                           type="button"
-                          className="ml-0.5 inline-flex size-3.5 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground"
+                          className="ml-0.5"
                           aria-label={gt`Remove ${{ model: item.label }}`}
                           onClick={() => onToggleModel(item.instanceId, item.resolvedSlug)}
                         >
                           <XIcon className="size-2.5" />
-                        </button>
+                        </Button>
                       ) : null}
                     </span>
                   ))}
@@ -1224,48 +1227,40 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                       label={teamDisabledReason ?? gt`Collaborate together in one thread`}
                       align="center"
                       render={
-                        <button
+                        <Toggle
+                          variant="segmented"
+                          size="segmented"
                           type="button"
                           data-multi-model-mode-option="team"
-                          aria-pressed={multiModelMode === "team"}
+                          pressed={multiModelMode === "team"}
                           disabled={Boolean(teamDisabledReason)}
                           onClick={() => {
                             if (!teamDisabledReason) onMultiModelModeChange("team");
                           }}
-                          className={cn(
-                            "inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-45",
-                            multiModelMode === "team"
-                              ? "bg-background text-foreground shadow-xs"
-                              : "text-muted-foreground hover:text-foreground",
-                          )}
                         >
                           <UsersIcon className="size-3" />
                           {gt`Team`}
-                        </button>
+                        </Toggle>
                       }
                     />
                     <SharedTooltipTrigger
                       label={compareDisabledReason ?? gt`Run each model in its own worktree`}
                       align="center"
                       render={
-                        <button
+                        <Toggle
+                          variant="segmented"
+                          size="segmented"
                           type="button"
                           data-multi-model-mode-option="compare"
-                          aria-pressed={multiModelMode === "compare"}
+                          pressed={multiModelMode === "compare"}
                           disabled={Boolean(compareDisabledReason)}
                           onClick={() => {
                             if (!compareDisabledReason) onMultiModelModeChange("compare");
                           }}
-                          className={cn(
-                            "inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-45",
-                            multiModelMode === "compare"
-                              ? "bg-background text-foreground shadow-xs"
-                              : "text-muted-foreground hover:text-foreground",
-                          )}
                         >
                           <Columns2Icon className="size-3" />
                           {gt`Compare`}
-                        </button>
+                        </Toggle>
                       }
                     />
                   </div>

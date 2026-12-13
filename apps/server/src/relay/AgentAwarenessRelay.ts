@@ -829,6 +829,7 @@ export const make = Effect.gen(function* () {
     let current: AgentAwarenessThread | null = child;
     while (
       current?.lineage.relationshipToParent === "subagent" ||
+      current?.lineage.relationshipToParent === "peer" ||
       current?.lineage.sideChat === true
     ) {
       const parentId: ThreadId | null = current.lineage.parentThreadId;

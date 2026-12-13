@@ -1145,7 +1145,10 @@ function withoutSupersededBlankReplies(
   const isBlank = (entry: TimelineEntry) =>
     entry.kind === "message" &&
     isBlankSettledReply(entry.message) &&
-    !(isTeamPeerMessageEntry(entry) && entry.projectedItem?.item.status === "failed");
+    !(
+      isTeamPeerMessageEntry(entry) &&
+      ["failed", "interrupted", "cancelled"].includes(entry.projectedItem?.item.status ?? "")
+    );
   if (!timelineEntries.some(isBlank)) return timelineEntries;
   const answeredRunIds = new Set<RunId>();
   for (const entry of timelineEntries) {

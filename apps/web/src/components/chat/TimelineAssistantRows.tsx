@@ -89,11 +89,13 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
         <MessageAuthorHeading>{teamPeerLabel ?? "T3 Code"}</MessageAuthorHeading>
         {teamPeer ? (
           <div className="mb-1.5 flex items-center gap-2">
-            <button
+            <Button
+              variant="ghost"
+              size="xs"
               type="button"
               data-team-peer-speaker={teamPeer.childThreadId}
               onClick={() => ctx.onOpenThread(teamPeer.childThreadId)}
-              className="group/peer-speaker inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-md border border-border/70 bg-muted/45 px-2 py-0.5 text-xs font-medium text-foreground transition-colors hover:border-border hover:bg-accent/70"
+              className="group/peer-speaker max-w-full"
             >
               {teamPeerEntry ? (
                 <ProviderInstanceIcon
@@ -142,7 +144,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
                 className="size-3 text-muted-foreground/60 transition-opacity group-hover/peer-speaker:text-foreground"
                 aria-hidden="true"
               />
-            </button>
+            </Button>
           </div>
         ) : null}
         <div

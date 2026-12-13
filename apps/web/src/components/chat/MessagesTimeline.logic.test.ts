@@ -3975,7 +3975,7 @@ describe("deferredTurn anchors under toolCallVisibility", () => {
       text: string;
       round: 1 | 2;
       peer: typeof peerA;
-      status: "completed" | "failed";
+      status: "completed" | "failed" | "interrupted";
       ordinal: number;
     }): TimelineEntry => {
       const item: OrchestrationV2TurnItem = {
@@ -4055,10 +4055,10 @@ describe("deferredTurn anchors under toolCallVisibility", () => {
         }),
         makePeerEntry({
           id: "r2-claude",
-          text: "Claude peer review",
+          text: "",
           round: 2,
           peer: peerB,
-          status: "completed",
+          status: "interrupted",
           ordinal: 4,
         }),
       ],

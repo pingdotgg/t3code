@@ -146,6 +146,7 @@ function MultiSelectPickerHarness() {
 
   return (
     <>
+      <output aria-label="Survivor">{multiple?.length === 1 ? multiple[0]?.model : ""}</output>
       <output aria-label="Selected count">{multiple?.length ?? 1}</output>
       <output aria-label="Team mode">{mode}</output>
       <ComposerModelPicker
@@ -166,6 +167,7 @@ function MultiSelectPickerHarness() {
             [claudeId, [{ slug: "claude-opus-5-5", name: "Claude Opus 5.5" }]],
           ])
         }
+        serverRoster={mode === "team"}
         multipleModelsEnabled
         multipleModelSelections={multiple}
         onMultipleModelSelectionsChange={setMultiple}
@@ -196,6 +198,8 @@ it("lets users select equal peers with no Lead badge and toggle Team vs Compare"
 
   await page.getByRole("button", { name: "Team" }).click();
   await expect.element(page.getByLabelText("Team mode")).toHaveTextContent("team");
+  await page.getByRole("button", { name: "Remove GPT-6.3 Astra from team", exact: true }).click();
+  await expect.element(page.getByLabelText("Survivor")).toHaveTextContent("gpt-6.2-sol");
 });
 
 it("renders equal peers in ThreadTeamStrip with live status and inspect, add, remove, and clear", async () => {

@@ -57,13 +57,14 @@ export function subagentUserWait(
 ): { readonly id: string; readonly waitsForInput: boolean } | null {
   const subagent =
     thread.lineage.relationshipToParent === "subagent" && !isProviderNativeSubagentThread(thread);
-  if (!subagent && thread.lineage.sideChat !== true) return null;
+  const peer = thread.lineage.relationshipToParent === "peer";
+  if (!subagent && !peer && thread.lineage.sideChat !== true) return null;
   const request = thread.pendingRuntimeRequest;
   if (
-    subagent &&
+    (subagent || peer) &&
     request !== null &&
     request.kind !== "auth_refresh" &&
-    (request.kind !== "user_input" || request.userOnly === true) &&
+    (peer || request.kind !== "user_input" || request.userOnly === true) &&
     // The activity run stays set when a follow-up is queued behind a blocked run.
     // A link card still asks the user after the run that posted it ends.
     (thread.activityRunStatus != null || request.kind === "user_input")
