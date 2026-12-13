@@ -546,6 +546,24 @@ const layerBase: Layer.Layer<
         events,
         (input) =>
           Effect.gen(function* (): Effect.fn.Return<OrchestrationV2DomainEvent, unknown> {
+            // Stop was planned outside this transaction. A final mirror may have won the race.
+            if (
+              input.type === "turn-item.updated" &&
+              input.payload.type === "assistant_message" &&
+              input.payload.teamPeer &&
+              input.payload.status === "interrupted"
+            ) {
+              const current = yield* projectionStore.getTurnItem({
+                threadId: input.threadId,
+                itemId: input.payload.id,
+              });
+              if (current?.type === "assistant_message" && current.teamPeer) {
+                return {
+                  ...input,
+                  payload: current.streaming ? { ...input.payload, text: current.text } : current,
+                };
+              }
+            }
             const event = yield* keepNewerContextUsage(
               yield* keepRecordedAnswer(input),
               keepStoredContextUsage,

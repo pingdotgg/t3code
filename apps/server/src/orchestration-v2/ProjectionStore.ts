@@ -3400,7 +3400,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   const thread = yield* decodeThreadPayload(threadRow.payload_json);
                   const updatedThread = {
                     ...thread,
-                    activeProviderThreadId: isPeerRoom(thread) ? null : event.payload.id,
+                    activeProviderThreadId: isPeerRoom(thread)
+                      ? thread.activeProviderThreadId
+                      : event.payload.id,
                     updatedAt: event.cleanup === true ? thread.updatedAt : event.payload.updatedAt,
                   };
                   const updatedThreadPayloadJson = yield* encodeThreadPayload(updatedThread);

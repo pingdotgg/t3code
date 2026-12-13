@@ -124,7 +124,9 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
                       ? "animate-pulse bg-primary"
                       : teamPeerStatus === "failed"
                         ? "bg-destructive"
-                        : "bg-success",
+                        : teamPeerStatus === "interrupted" || teamPeerStatus === "cancelled"
+                          ? "bg-muted-foreground"
+                          : "bg-success",
                   )}
                   aria-hidden="true"
                 />
@@ -132,7 +134,9 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
                   ? gt`Working`
                   : teamPeerStatus === "failed"
                     ? gt`Failed`
-                    : gt`Done`}
+                    : teamPeerStatus === "interrupted" || teamPeerStatus === "cancelled"
+                      ? gt`Interrupted`
+                      : gt`Done`}
               </span>
               <ExternalLinkIcon
                 className="size-3 text-muted-foreground/60 transition-opacity group-hover/peer-speaker:text-foreground"

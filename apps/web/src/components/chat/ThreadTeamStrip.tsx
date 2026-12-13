@@ -15,6 +15,7 @@ import { useGT } from "gt-react";
 import { ChevronDownIcon, ExternalLinkIcon, PlusIcon, UsersIcon, XIcon } from "lucide-react";
 import { memo, useState } from "react";
 import { cn } from "~/lib/utils";
+import type { AppModelOption } from "../../modelSelection";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -64,6 +65,7 @@ export const ThreadTeamStrip = memo(function ThreadTeamStrip(props: {
   readonly threadShellsById?: ReadonlyMap<ThreadId, OrchestrationV2ThreadShell>;
   readonly instanceEntries: ReadonlyArray<ProviderInstanceEntry>;
   readonly onOpenThread: (threadId: ThreadId) => void;
+  readonly modelOptionsFor?: (entry: ProviderInstanceEntry) => readonly AppModelOption[];
   readonly onAddMember?: (member: ModelSelection) => void;
   readonly onRemoveMember?: (member: ModelSelection) => void;
   readonly onClearTeam?: () => void;
@@ -85,7 +87,7 @@ export const ThreadTeamStrip = memo(function ThreadTeamStrip(props: {
     ? props.instanceEntries
         .filter((entry) => entry.enabled && entry.isAvailable)
         .flatMap((entry) =>
-          entry.models
+          (props.modelOptionsFor?.(entry) ?? entry.models)
             .filter(
               (model) =>
                 !activeKeys.has(teamModelKey({ instanceId: entry.instanceId, model: model.slug })),

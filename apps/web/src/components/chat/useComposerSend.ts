@@ -787,7 +787,7 @@ export function useComposerSend(input: ComposerSendInput) {
       return;
     }
     const multipleModelSelections = sendCtx.multipleModelSelections;
-    const multiModelMode = sendCtx.multiModelMode ?? "team";
+    const multiModelMode = sendCtx.multiModelMode ?? "compare";
     const isCompareFanout = multipleModelSelections !== null && multiModelMode === "compare";
     const isTeamSend =
       multipleModelSelections !== null &&
@@ -1127,7 +1127,12 @@ export function useComposerSend(input: ComposerSendInput) {
     // A project may set its worktrees up with its own commands, which run only once a person
     // has approved their text. Asking takes as long as the user does, so the draft is compared
     // across it like any other wait before a send.
-    if (prepareWorktree || isCompareFanout) {
+    if (
+      prepareWorktree ||
+      isCompareFanout ||
+      isTeamSend ||
+      (activeThread.teamMembers?.length ?? 0) >= 2
+    ) {
       const draftBeforeApproval = useComposerDraftStore
         .getState()
         .getComposerDraft(composerDraftTarget);

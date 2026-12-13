@@ -482,15 +482,15 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
           {props.triggerSuffix}
           {showMultiModeTag ? (
             <span
-              data-chat-provider-model-picker-mode={props.multiModelMode ?? "team"}
+              data-chat-provider-model-picker-mode={props.multiModelMode ?? "compare"}
               className={cn(
                 "shrink-0 rounded px-1 py-px text-3xs font-semibold uppercase tracking-wide",
-                (props.multiModelMode ?? "team") === "team"
+                (props.multiModelMode ?? "compare") === "team"
                   ? "bg-primary/15 text-primary"
                   : "bg-muted text-muted-foreground",
               )}
             >
-              {(props.multiModelMode ?? "team") === "team" ? gt`Team` : gt`Compare`}
+              {(props.multiModelMode ?? "compare") === "team" ? gt`Team` : gt`Compare`}
             </span>
           ) : null}
           {selectedModel?.isUnavailable && !selectedEntries && props.triggerLabel === undefined ? (

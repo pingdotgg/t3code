@@ -20,7 +20,7 @@ Threads don't require a project. Pick **No project** (or press `mod+alt+n` on we
 
 - **Background start** (web/desktop): Press `Cmd+Enter` (macOS) or `Ctrl+Enter` (Windows/Linux) in a new thread to submit it and immediately open another draft with the same workspace mode and base branch.
 - **Send and go to next** (web/desktop): Press the same shortcut in an existing idle thread to send and open the next thread in the list. After the last thread, it opens a new thread. If your send shortcut already requires `Cmd/Ctrl+Enter`, add `Shift`.
-- **Same prompt, multiple models** (web/desktop): Click `+` on models (or `Shift`-click) in the model picker to select two or more, then choose **Team** or **Compare**. **Team** starts one shared conversation where every selected model participates as an equal peer across two automatic rounds (parallel first pass, then a shared peer-review round), streaming into one speaker-attributed feed with clickable peer headers and live status in the Team strip. **Compare** (Git projects) starts a separate thread and worktree for each model.
+- **Same prompt, multiple models** (web/desktop): Click `+` on models (or `Shift`-click) in the model picker to select two or more, then choose **Compare** (the draft default) or **Team**. **Team** starts one shared conversation where every selected model participates as an equal peer across two automatic rounds (parallel first pass, then a shared peer-review round), streaming into one speaker-attributed feed with clickable peer headers and live status in the Team strip. **Compare** (Git projects) starts a separate thread and worktree for each model.
 
 ## Move a thread on the same machine
 

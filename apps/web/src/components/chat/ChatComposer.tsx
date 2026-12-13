@@ -3206,7 +3206,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         multipleModelSelections={multipleModelSelections}
         onMultipleModelSelectionsChange={handleMultipleModelSelectionsChangeStable}
         multiModelMode={multiModelMode}
-        onMultiModelModeChange={onMultiModelModeChange}
+        onMultiModelModeChange={(mode) => {
+          if (mode !== multiModelMode) {
+            cancelHeldSend();
+            onMultiModelModeChange(mode);
+          }
+        }}
         teamDisabledReason={teamDisabledReason}
         compareDisabledReason={compareDisabledReason}
         selectedModelSelection={selectedModelSelection}

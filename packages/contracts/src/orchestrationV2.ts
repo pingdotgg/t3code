@@ -251,6 +251,27 @@ export const OrchestrationV2AppThreadLineage = Schema.Struct({
 });
 export type OrchestrationV2AppThreadLineage = typeof OrchestrationV2AppThreadLineage.Type;
 
+// Shell snapshots and patches are broadcast to mixed client versions. Keep the
+// legacy hidden-child relationship on the wire. Peer-aware decoders restore the
+// precise relationship from the additive marker, including on compact streams.
+const ShellLineage = Schema.Struct({
+  ...OrchestrationV2AppThreadLineage.fields,
+  teamPeer: Schema.optionalKey(Schema.Boolean),
+}).pipe(
+  Schema.decodeTo(Schema.toType(OrchestrationV2AppThreadLineage), {
+    decode: SchemaGetter.transform(({ teamPeer, ...lineage }) =>
+      teamPeer && lineage.relationshipToParent === "subagent"
+        ? { ...lineage, relationshipToParent: "peer" as const }
+        : lineage,
+    ),
+    encode: SchemaGetter.transform((lineage) =>
+      lineage.relationshipToParent === "peer"
+        ? { ...lineage, relationshipToParent: "subagent" as const, teamPeer: true }
+        : lineage,
+    ),
+  }),
+);
+
 /**
  * Subagents, equal team peers, and side chats live inside their parent's view, and a workflow
  * run's agent steps inside the run's, never in thread lists.
@@ -2684,7 +2705,7 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   branchPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
   /** Issues linked to this thread; optional so pre-linking servers still decode. */
   issues: Schema.optional(Schema.Array(ThreadIssueLink)),
-  lineage: OrchestrationV2AppThreadLineage,
+  lineage: ShellLineage,
   forkedFrom: Schema.NullOr(OrchestrationV2AppThread.fields.forkedFrom),
   activeProviderThreadId: Schema.NullOr(ProviderThreadId),
   historyOrigin: Schema.optional(OrchestrationV2ThreadHistoryOrigin),

@@ -1860,6 +1860,7 @@ function timelineRowEntries(
       const { message } = entry;
       return (
         message.role !== "assistant" ||
+        isTeamPeerMessageEntry(entry) ||
         message.id === input.revealedMessageId ||
         steerAnswerIds.has(message.id) ||
         retainedReplyIds.has(entry.id) ||
@@ -2749,10 +2750,15 @@ export function deriveMessagesTimelineRows(
       timelineEntry.message.role === "assistant" &&
       runIdIsActiveResponse(timelineEntry.message.runId);
 
+    const completedPeer =
+      isTeamPeerMessageEntry(timelineEntry) &&
+      !timelineEntry.message.streaming &&
+      timelineEntry.message.text.trim().length > 0;
     const showAssistantMeta =
-      timelineEntry.message.role === "assistant" &&
-      terminalAssistantMessageIds.has(timelineEntry.message.id) &&
-      !assistantResponseStillInProgress;
+      completedPeer ||
+      (timelineEntry.message.role === "assistant" &&
+        terminalAssistantMessageIds.has(timelineEntry.message.id) &&
+        !assistantResponseStillInProgress);
 
     nextRows.push({
       kind: "message",
@@ -2767,12 +2773,9 @@ export function deriveMessagesTimelineRows(
         timelineEntry.message.role === "assistant" &&
         timelineEntry.message.runId != null &&
         embeddedResultRunIds.has(timelineEntry.message.runId),
-      showAssistantCopyButton:
-        showAssistantMeta ||
-        (isTeamPeerMessageEntry(timelineEntry) &&
-          !timelineEntry.message.streaming &&
-          timelineEntry.message.text.trim().length > 0),
-      assistantCopyStreaming: timelineEntry.message.streaming || assistantResponseStillInProgress,
+      showAssistantCopyButton: showAssistantMeta,
+      assistantCopyStreaming:
+        !completedPeer && (timelineEntry.message.streaming || assistantResponseStillInProgress),
       revertTurnCount:
         timelineEntry.message.role === "user"
           ? revertTurnCountByUserMessageId.get(timelineEntry.message.id)

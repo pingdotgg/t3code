@@ -729,7 +729,7 @@ function teamFields(selection: ModelSelection, members: readonly ModelSelection[
   return {
     modelSelection,
     providerInstanceId: modelSelection.instanceId,
-    ...(teamMembers.length ? { teamMembers, activeProviderThreadId: null } : {}),
+    ...(teamMembers.length ? { teamMembers } : {}),
   };
 }
 
@@ -5303,32 +5303,32 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const toolOverridesChanged =
       command.type === "thread.tool-overrides.set" &&
       !threadToolOverridesEqual(command.toolOverrides, thread.toolOverrides);
+    const targetSelection =
+      command.type === "thread.model-selection.set" || command.type === "provider.switch"
+        ? command.modelSelection
+        : command.type === "thread.team.set" && command.teamMembers.length === 1
+          ? command.teamMembers[0]
+          : undefined;
     const needsProviderState =
       toolOverridesChanged ||
       command.type === "thread.runtime-mode.set" ||
-      command.type === "thread.model-selection.set" ||
-      command.type === "provider.switch" ||
+      targetSelection !== undefined ||
       command.type === "thread.archive" ||
       command.type === "thread.settle" ||
       workspaceSessionsDetach;
     const providerContext = needsProviderState
       ? yield* projectionStore
-          .getThreadProviderContext(
-            command.threadId,
-            command.type === "thread.model-selection.set" || command.type === "provider.switch"
-              ? command.modelSelection.instanceId
-              : undefined,
-          )
+          .getThreadProviderContext(command.threadId, targetSelection?.instanceId)
           .pipe(mapDispatchError(command))
       : null;
     let providerSwitchPlan = null;
-    if (command.type === "thread.model-selection.set" || command.type === "provider.switch") {
-      yield* providerAdapters.get(command.modelSelection.instanceId).pipe(
+    if (targetSelection) {
+      yield* providerAdapters.get(targetSelection.instanceId).pipe(
         Effect.mapError(
           (cause) =>
             new OrchestratorProviderAdapterError({
               commandId: command.commandId,
-              providerInstanceId: command.modelSelection.instanceId,
+              providerInstanceId: targetSelection.instanceId,
               cause,
             }),
         ),
@@ -5336,7 +5336,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const plan = yield* providerSwitchService
         .plan({
           projection: providerContext!,
-          targetModelSelection: command.modelSelection,
+          targetModelSelection: targetSelection,
         })
         .pipe(mapDispatchError(command));
       if (plan.instanceChanged || plan.releaseProviderSessionIds.length > 0) {
@@ -5417,7 +5417,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
 
     const now = yield* DateTime.now;
-    if (toolOverridesChanged) {
+    if (toolOverridesChanged || command.type === "thread.team.set") {
       const projection = yield* loadProjectionForCommand(command, ["runs", "runtimeRequests"], {
         turnItemTypes: [],
       });
@@ -5426,7 +5426,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
-          cause: "Tools can change once the thread's current work finishes.",
+          cause:
+            command.type === "thread.team.set"
+              ? "Team membership can change once the thread’s current work finishes."
+              : "Tools can change once the thread's current work finishes.",
         });
       }
     }
@@ -5706,7 +5709,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return { ...thread, toolOverrides: command.toolOverrides };
         case "thread.team.set": {
           const { teamMembers: _members, ...rest } = thread;
-          return { ...rest, ...teamFields(thread.modelSelection, command.teamMembers) };
+          // Roster edits leave the solo provider binding intact. A singleton explicitly
+          // selects the survivor, whereas Clear returns to the original solo model.
+          const members = normalizeTeamMembers(command.teamMembers);
+          return {
+            ...(targetSelection ? withTeamSelection(rest, targetSelection) : rest),
+            ...(members.length ? { teamMembers: members } : {}),
+            updatedAt: now,
+          };
         }
         case "thread.group.set":
           return groupSnoozedUntil === null
@@ -15854,7 +15864,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         turnItems.some((i) => i.type === "assistant_message" && i.teamPeer && i.runId === run.id)
       ) {
         for (const item of turnItems) {
-          if (item.type !== "assistant_message" || !item.teamPeer || item.runId !== run.id)
+          if (
+            item.type !== "assistant_message" ||
+            !item.teamPeer ||
+            !item.streaming ||
+            item.runId !== run.id
+          )
             continue;
           yield* emitEvent({
             type: "turn-item.updated",

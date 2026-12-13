@@ -12,11 +12,13 @@ import {
 import type { ProviderAdapterV2 } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import { OrchestrationEffectWorkerV2 } from "./EffectWorker.ts";
 import { EventSinkV2 } from "./EventSink.ts";
 import { OrchestratorV2 } from "./Orchestrator.ts";
+import { ProviderRuntimeRecoveryService } from "./ProviderRuntimeRecoveryService.ts";
 import { PeerCreation } from "./PeerRoomDispatch.ts";
 import { layerFromAdapters } from "./ProviderAdapterRegistry.ts";
 import { layerWithRegistry } from "./testkit/ProviderReplayHarness.ts";
@@ -33,7 +35,15 @@ const adapter = {
 const threadId = ThreadId.make("room");
 const projectId = ProjectId.make("project:room");
 const teamMembers = ["a", "b"].map((model) => ({ model, instanceId }));
-it.effect.each(["review", "stop", "partial", "failure"] as const)("peer room %s", (scenario) => {
+it.effect.each([
+  "review",
+  "stop",
+  "partial",
+  "failure",
+  "restart",
+  "delete",
+  "lost-receipt",
+] as const)("peer room %s", (scenario) => {
   let server: OrchestratorV2["Service"];
   const launches: ThreadLaunchInput[] = [];
   const layer = layerWithRegistry({ name: "peer-room" }, layerFromAdapters([adapter]), {
@@ -50,6 +60,8 @@ it.effect.each(["review", "stop", "partial", "failure"] as const)("peer room %s"
             threadId: child,
             projectId,
             title: input.title,
+            ...(input.linkOrigin ? { linkOrigin: input.linkOrigin } : {}),
+            ...(input.toolOverrides ? { toolOverrides: input.toolOverrides } : {}),
             modelSelection: input.modelSelection,
             branch: null,
             worktreePath: input.workspaceStrategy.type === "worktree" ? `/tmp/${child}` : null,
@@ -70,6 +82,8 @@ it.effect.each(["review", "stop", "partial", "failure"] as const)("peer room %s"
           createdBy: "agent",
           creationSource: "server",
         });
+        if (scenario === "lost-receipt")
+          return yield* Effect.die("projection unavailable after commit");
         return {
           threadId: child,
           projection: yield* server.getThreadProjection(child),
@@ -88,6 +102,8 @@ it.effect.each(["review", "stop", "partial", "failure"] as const)("peer room %s"
       projectId,
       commandId: CommandId.make("room:create"),
       title: "Peers",
+      linkOrigin: { sessionId: "link-test", label: "test" },
+      toolOverrides: { mcpServers: { test: false } },
       modelSelection: teamMembers[0]!,
       teamMembers,
       runtimeMode: "full-access",
@@ -109,8 +125,38 @@ it.effect.each(["review", "stop", "partial", "failure"] as const)("peer room %s"
       creationSource: "web",
     });
     const read = server.getThreadProjection(threadId);
+    if (scenario === "stop") {
+      const clear = yield* server
+        .dispatch({
+          type: "thread.team.set",
+          threadId,
+          commandId: CommandId.make("early-clear"),
+          teamMembers: [],
+        })
+        .pipe(Effect.result);
+      assert.equal(clear._tag, "Failure");
+    }
     yield* worker.runOnce();
     yield* TestClock.adjust("1 second");
+    if (scenario === "lost-receipt") {
+      yield* server.streamDomainEventsFrom(0).pipe(
+        Stream.filter(
+          (event) =>
+            event.threadId === threadId &&
+            event.type === "run.updated" &&
+            event.payload.status === "failed",
+        ),
+        Stream.runHead,
+      );
+      assert.equal((yield* read).runs[0]?.status, "failed");
+      assert.lengthOf(launches, 2);
+      for (const launch of launches)
+        assert.equal(
+          (yield* server.getThreadProjection(launch.threadId!)).runs[0]?.status,
+          "interrupted",
+        );
+      return;
+    }
     for (let i = 0; i < 30 && (yield* read).thread.teamPeers?.length !== 2; i++)
       yield* TestClock.adjust("200 millis");
     const running = yield* read;
@@ -123,6 +169,7 @@ it.effect.each(["review", "stop", "partial", "failure"] as const)("peer room %s"
         launch.workspaceStrategy,
         branch ? { type: "worktree", baseRef: branch } : { type: "root" },
       );
+      assert.deepEqual(launch.linkOrigin, running.thread.linkOrigin);
       assert.include(launch.initialMessage!.text, 'round="1"');
     }
     const peers = running.thread.teamPeers!;
@@ -131,6 +178,25 @@ it.effect.each(["review", "stop", "partial", "failure"] as const)("peer room %s"
     const items = running.turnItems.filter((i) => i.type === "assistant_message");
     assert.lengthOf(items, 2);
     assert.isTrue(items.every((i) => i.streaming && i.teamPeer?.round === 1));
+    if (scenario === "restart") {
+      yield* (yield* ProviderRuntimeRecoveryService).reconcile("startup");
+      assert.equal((yield* read).runs[0]?.status, "cancelled");
+      return;
+    }
+    if (scenario === "delete") {
+      yield* server.dispatch({
+        type: "thread.delete",
+        threadId,
+        commandId: CommandId.make("delete"),
+      });
+      yield* TestClock.adjust("1 second");
+      for (const peer of peers)
+        assert.equal(
+          (yield* server.getThreadProjection(peer.threadId)).runs[0]?.status,
+          "interrupted",
+        );
+      return;
+    }
     if (scenario === "stop") {
       yield* server.dispatch({
         type: "run.interrupt",
@@ -233,6 +299,24 @@ it.effect.each(["review", "stop", "partial", "failure"] as const)("peer room %s"
     else assert.isTrue(answers.some((i) => i.text.startsWith("Peer failed:")));
     if (scenario === "partial") {
       yield* server.dispatch({
+        type: "thread.tool-overrides.set",
+        threadId,
+        commandId: CommandId.make("reset-tools"),
+        toolOverrides: {},
+      });
+      yield* server.dispatch({
+        type: "thread.interaction-mode.set",
+        threadId,
+        commandId: CommandId.make("plan"),
+        interactionMode: "plan",
+      });
+      yield* server.dispatch({
+        type: "thread.runtime-mode.set",
+        threadId,
+        commandId: CommandId.make("restrict"),
+        runtimeMode: "approval-required",
+      });
+      yield* server.dispatch({
         type: "message.dispatch",
         threadId,
         commandId: CommandId.make("followup"),
@@ -255,6 +339,9 @@ it.effect.each(["review", "stop", "partial", "failure"] as const)("peer room %s"
       for (const peer of peers) {
         const projection = yield* server.getThreadProjection(peer.threadId);
         assert.lengthOf(projection.runs, 2);
+        assert.deepEqual(projection.thread.toolOverrides, {});
+        assert.equal(projection.thread.runtimeMode, "approval-required");
+        assert.equal(projection.thread.interactionMode, "plan");
         assert.include(projection.messages.at(-1)!.text, "follow-up");
         yield* reply(peer.threadId, "", "completed");
       }

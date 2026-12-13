@@ -1,3 +1,5 @@
+import { threadToolOverridesEqual } from "@t3tools/shared/agentTools";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import {
   CommandId,
@@ -58,20 +60,30 @@ export const TeamRoomServiceLive = Layer.effect(
     const threads = yield* ThreadManagementService;
     const ids = yield* IdAllocatorV2;
     const rooms = new Map<RunId, ActiveRoom>();
-    const interrupt = (threadId: ThreadId, runId: RunId) =>
-      threads
-        .dispatch({
-          type: "run.interrupt",
-          threadId,
-          runId,
-          commandId: CommandId.make(`peer-stop:${runId}`),
-          holdQueue: true,
-        })
-        .pipe(
-          Effect.catch((cause) =>
-            Effect.logWarning("Peer interrupt failed", { threadId, runId, cause }),
-          ),
-        );
+    // The scoped coordinator owns each accepted run until commit or supersession.
+    // Service shutdown interrupts these retries and startup recovery cuts unfinished runs.
+    const retryOwnedWrite = <A, E, R>(operation: Effect.Effect<A, E, R>) =>
+      // oxlint-disable-next-line t3code/no-unbounded-retry -- abandoning settlement would orphan accepted runs
+      Effect.retry(operation, { schedule: Schedule.spaced("1 second") });
+    // Reuse the command receipt on retries, including an ambiguous post-commit failure.
+    const interrupt = Effect.fn("TeamRoom.interrupt")(function* (threadId: ThreadId, runId: RunId) {
+      const shell = yield* store.getThreadShell(threadId);
+      if (!shell || shell.deletedAt) return;
+      const { runs } = yield* store.getThreadRecords(threadId, ["runs"], { runIds: [runId] });
+      const run = runs[0];
+      if (
+        !run ||
+        ["completed", "failed", "cancelled", "interrupted", "rolled_back"].includes(run.status)
+      )
+        return;
+      yield* threads.dispatch({
+        type: "run.interrupt",
+        threadId,
+        runId,
+        commandId: CommandId.make(`peer-stop:${runId}`),
+        holdQueue: true,
+      });
+    }, retryOwnedWrite);
     const stopRoomRun = Effect.fn("TeamRoom.stop")(function* ({ runId }: RoomTurn) {
       const room = rooms.get(runId);
       if (!room) return;
@@ -89,7 +101,9 @@ export const TeamRoomServiceLive = Layer.effect(
       );
       const { thread } = projection;
       const run = projection.runs.find((r) => r.id === runId);
-      if (!run || run.status !== "starting" || !isPeerRoom(thread)) return;
+      if (!run || run.status !== "starting") return;
+      if (!isPeerRoom(thread))
+        return yield* new RoomError({ message: "Team roster missing at startup" });
       const attempt = projection.attempts.find((a) => a.id === run.activeAttemptId);
       const node = projection.nodes.find((n) => n.id === run.rootNodeId);
       const message = projection.messages.find((m) => m.id === run.userMessageId);
@@ -145,6 +159,13 @@ export const TeamRoomServiceLive = Layer.effect(
       if (!(yield* transition("running")).committed) return;
       const room: ActiveRoom = { stopped: false, children: new Map() };
       rooms.set(runId, room);
+      const settle = (status: "failed" | "completed" | "interrupted") =>
+        transition(status).pipe(
+          Effect.tapError((cause) =>
+            Effect.logWarning("Retrying room settlement", { runId, cause }),
+          ),
+          retryOwnedWrite,
+        );
       const firstOrdinal = projection.turnItems.reduce((n, i) => Math.max(n, i.ordinal + 1), 0);
       const bindings = new Map(
         thread.teamPeers?.map((b) => [teamKey(b.modelSelection), b.threadId]),
@@ -222,11 +243,38 @@ export const TeamRoomServiceLive = Layer.effect(
               shell.deletedAt ||
               shell.archivedAt ||
               shell.projectId !== thread.projectId ||
+              shell.linkOrigin?.sessionId !== thread.linkOrigin?.sessionId ||
+              shell.linkOrigin?.access !== thread.linkOrigin?.access ||
+              shell.linkOrigin?.adopted !== thread.linkOrigin?.adopted ||
               (workspaceStrategy.type === "worktree" && !shell.worktreePath) ||
               shell.lineage.relationshipToParent !== "peer" ||
               shell.lineage.parentThreadId !== threadId
             )
               childThreadId = undefined;
+            else {
+              const target = { threadId: childThreadId };
+              if (!threadToolOverridesEqual(shell.toolOverrides, thread.toolOverrides))
+                yield* threads.dispatch({
+                  ...target,
+                  type: "thread.tool-overrides.set",
+                  commandId: CommandId.make(key + ":tools"),
+                  toolOverrides: thread.toolOverrides ?? {},
+                });
+              if (shell.runtimeMode !== thread.runtimeMode)
+                yield* threads.dispatch({
+                  ...target,
+                  type: "thread.runtime-mode.set",
+                  commandId: CommandId.make(key + ":runtime"),
+                  runtimeMode: thread.runtimeMode,
+                });
+              if (shell.interactionMode !== thread.interactionMode)
+                yield* threads.dispatch({
+                  ...target,
+                  type: "thread.interaction-mode.set",
+                  commandId: CommandId.make(key + ":interaction"),
+                  interactionMode: thread.interactionMode,
+                });
+            }
           }
           const create = !childThreadId;
           childThreadId ??= yield* ids.allocate.thread({ projectId: thread.projectId });
@@ -243,6 +291,7 @@ export const TeamRoomServiceLive = Layer.effect(
               runtimeMode: thread.runtimeMode,
               interactionMode: thread.interactionMode,
               ...(thread.toolOverrides ? { toolOverrides: thread.toolOverrides } : {}),
+              ...(thread.linkOrigin ? { linkOrigin: thread.linkOrigin } : {}),
               lineage: {
                 relationshipToParent: "peer",
                 parentThreadId: threadId,
@@ -288,6 +337,15 @@ export const TeamRoomServiceLive = Layer.effect(
               })
               .pipe(Effect.provideService(PeerBinding, { modelSelection: peer, threadId: child }));
           while (!room.stopped) {
+            const parent = yield* store.getThreadRecords(threadId, ["runs"], { runIds: [runId] });
+            if (
+              parent.thread.deletedAt ||
+              parent.runs[0]?.status !== "running" ||
+              parent.runs[0].activeAttemptId !== attempt.id
+            ) {
+              room.stopped = true;
+              break;
+            }
             const snapshot = yield* store.getThreadRecords(child, ["runs", "turnItems"], {
               runIds: [childRun.id],
               turnItemRunId: childRun.id,
@@ -324,8 +382,24 @@ export const TeamRoomServiceLive = Layer.effect(
             (c) => !Cause.hasInterruptsOnly(c),
             (cause) =>
               Effect.gen(function* () {
-                const active = childThreadId && room.children.get(childThreadId);
-                if (active && childThreadId) yield* interrupt(childThreadId, active);
+                // Launch can fail reading its result after the child message committed.
+                if (childThreadId) {
+                  const child = childThreadId;
+                  const active =
+                    room.children.get(child) ??
+                    (yield* Effect.gen(function* () {
+                      const shell = yield* store.getThreadShell(child);
+                      if (!shell || shell.deletedAt) return;
+                      const records = yield* store.getThreadRecords(child, ["runs"], {
+                        runForMessageId: messageId,
+                      });
+                      return records.runs[0]?.id;
+                    }).pipe(retryOwnedWrite));
+                  if (active) {
+                    yield* interrupt(child, active);
+                    room.children.delete(child);
+                  }
+                }
                 const error = Cause.squash(cause);
                 yield* mirror(
                   `Peer failed: ${error instanceof Error ? error.message : "unable to complete the turn"}`,
@@ -345,6 +419,7 @@ export const TeamRoomServiceLive = Layer.effect(
           // Stop commits before the interrupt job is claimed. Honor it at the round boundary.
           const current = yield* store.getThreadRecords(threadId, ["runs"], { runIds: [runId] });
           if (
+            current.thread.deletedAt ||
             current.runs[0]?.status !== "running" ||
             current.runs[0].activeAttemptId !== attempt.id
           )
@@ -355,7 +430,7 @@ export const TeamRoomServiceLive = Layer.effect(
             discard: true,
           });
         }
-        yield* transition(
+        yield* settle(
           room.stopped ? "interrupted" : results.some(Boolean) ? "completed" : "failed",
         );
       }).pipe(
@@ -365,7 +440,7 @@ export const TeamRoomServiceLive = Layer.effect(
             Effect.gen(function* () {
               yield* Effect.logError("Peer room failed", cause);
               yield* stopRoomRun({ threadId, runId });
-              yield* transition("failed");
+              yield* settle("failed");
             }),
         ),
         Effect.ensuring(Effect.sync(() => rooms.delete(runId))),

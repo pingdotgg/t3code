@@ -4027,6 +4027,7 @@ describe("deferredTurn anchors under toolCallVisibility", () => {
     };
 
     const rows = deriveMessagesTimelineRows({
+      toolCallVisibility: "zen",
       timelineEntries: [
         makePeerEntry({
           id: "r1-codex",
@@ -4082,6 +4083,10 @@ describe("deferredTurn anchors under toolCallVisibility", () => {
       "r2-codex",
       "r2-claude",
     ]);
+    expect(messageRows[0]).toMatchObject({
+      showAssistantMeta: true,
+      showAssistantCopyButton: true,
+    });
     expect(messageRows.map((row) => Boolean(row.showPeerReviewDivider))).toEqual([
       false,
       false,

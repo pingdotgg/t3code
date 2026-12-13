@@ -248,13 +248,23 @@ describe("compact shell wire codec", () => {
         schemaVersion: 1,
         snapshotSequence: 12,
         projects: [project],
-        threads: [thread, makeFullThreadShell("thread:stream-2")],
+        threads: [
+          thread,
+          makeFullThreadShell("thread:stream-2", {
+            lineage: {
+              parentThreadId: thread.id,
+              rootThreadId: thread.id,
+              relationshipToParent: "peer",
+            },
+          }),
+        ],
         archivedThreads: [],
       },
     } as const satisfies OrchestrationV2ShellStreamItem;
     const encodedSnapshot = JSON.parse(
       JSON.stringify(encodeStreamItem({ ...streamSnapshot, compactShell: true, idTable: true })),
     );
+    expect(JSON.stringify(encodedSnapshot)).toContain('"relationshipToParent":"subagent"');
     expect(decodeStreamItem(encodedSnapshot)).toEqual(streamSnapshot);
 
     const threadUpdated = {

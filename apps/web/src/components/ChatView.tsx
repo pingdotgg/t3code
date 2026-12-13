@@ -1,3 +1,4 @@
+import { getAppModelOptionsForInstance } from "../modelSelection";
 import { m } from "../i18n/messages";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useGT, useMessages, plural, part as gtPart } from "gt-react";
@@ -1595,7 +1596,9 @@ export default function ChatView(props: ChatViewProps) {
     threadProvider,
     providers: providerStatuses,
   });
-  const modelPickerLockedProvider = supportsProviderSwitchingViaHandoff ? null : lockedProvider;
+  const isTeamRoom = (serverProjection?.thread ?? activeThreadShell)?.teamMembers?.length;
+  const modelPickerLockedProvider =
+    supportsProviderSwitchingViaHandoff || isTeamRoom ? null : lockedProvider;
   const pullRequestsCapabilityKnown = serverConfig !== null;
   const supportsPullRequests = serverConfig !== null;
   const attachmentEnvironmentConfig = environmentById.get(environmentId)?.serverConfig ?? null;
@@ -3805,7 +3808,7 @@ export default function ChatView(props: ChatViewProps) {
   const supportsWorktreeCompare =
     serverConfig?.environment.capabilities.requiredWorktreeBootstrap === true;
   const serverTeamMembers = isServerThread
-    ? (serverProjection?.thread.teamMembers ?? activeThreadShell?.teamMembers ?? [])
+    ? ((serverProjection?.thread ?? activeThreadShell)?.teamMembers ?? [])
     : [];
   const serverTeamPeers = isServerThread
     ? (serverProjection?.thread.teamPeers ?? activeThreadShell?.teamPeers ?? [])
@@ -3815,22 +3818,40 @@ export default function ChatView(props: ChatViewProps) {
       ? serverTeamMembers
       : null
     : multipleModelSelections;
+  // Serialize both editing surfaces until the authoritative roster catches up.
+  const [pendingTeam, setPendingTeam] = useState<{
+    key: string;
+    rosterKey: string;
+  } | null>(null);
+  const rosterKey = JSON.stringify(serverTeamMembers.map(teamModelKey));
+  const pendingHere = pendingTeam?.key === routeThreadKey && pendingTeam.rosterKey === rosterKey;
+  const canEditTeam = supportsThreadTeams && canOperateThread && !isWorking && !pendingHere;
+  if (pendingTeam && !pendingHere) setPendingTeam(null);
   const handleComposerMultipleModelSelectionsChangeStable = useStableCallback(
     (selections: SetStateAction<ReadonlyArray<ModelSelection> | null>) => {
       if (!isServerThread) {
         setMultipleModelSelections(selections);
         return;
       }
-      if (activeThreadId === null || !supportsThreadTeams) return;
+      if (activeThreadId === null || !canEditTeam) return;
       const next =
-        typeof selections === "function" ? selections(composerMultipleModelSelections) : selections;
-      const nextMembers = next && next.length >= 2 ? next : [];
+        (typeof selections === "function"
+          ? selections(composerMultipleModelSelections)
+          : selections) ?? [];
+      if (
+        JSON.stringify(next.map(teamModelKey)) === rosterKey ||
+        (next.length < 2 && !serverTeamMembers.length)
+      )
+        return;
+      const pending = { key: routeThreadKey, rosterKey };
+      setPendingTeam(pending);
       void setThreadTeam({
         environmentId,
-        input: {
-          threadId: activeThreadId,
-          teamMembers: nextMembers,
-        },
+        input: { threadId: activeThreadId, teamMembers: next },
+      }).then((result) => {
+        if (result._tag === "Failure") {
+          setPendingTeam((current) => (current === pending ? null : current));
+        }
       });
     },
   );
@@ -3847,7 +3868,7 @@ export default function ChatView(props: ChatViewProps) {
   // Never silently override an explicit user choice; pick a sensible initial default per server.
   const effectiveMultiModelMode: MultiModelSendMode = isServerThread
     ? "team"
-    : (multiModelMode ?? (supportsThreadTeams ? "team" : "compare"));
+    : (multiModelMode ?? "compare");
 
   // The end of the timeline holds the thread's present and next turns: what it is doing now,
   // its lifecycle status, guest messages awaiting you, then your queued messages.
@@ -4363,50 +4384,23 @@ export default function ChatView(props: ChatViewProps) {
                       onOpenThread={(childThreadId) =>
                         void onOpenRelatedThreadStable(childThreadId)
                       }
-                      {...(supportsThreadTeams
+                      {...(canEditTeam
                         ? {
-                            onAddMember: (member: ModelSelection) => {
-                              if (!isServerThread || activeThreadId === null) return;
-                              const key = teamModelKey(member);
-                              if (
-                                serverTeamMembers.some(
-                                  (candidate) => teamModelKey(candidate) === key,
-                                )
-                              ) {
-                                return;
-                              }
-                              void setThreadTeam({
-                                environmentId,
-                                input: {
-                                  threadId: activeThreadId,
-                                  teamMembers: [...serverTeamMembers, member],
-                                },
-                              });
-                            },
-                            onRemoveMember: (member: ModelSelection) => {
-                              if (!isServerThread || activeThreadId === null) return;
-                              const targetKey = teamModelKey(member);
-                              const remaining = serverTeamMembers.filter(
-                                (candidate) => teamModelKey(candidate) !== targetKey,
-                              );
-                              void setThreadTeam({
-                                environmentId,
-                                input: {
-                                  threadId: activeThreadId,
-                                  teamMembers: remaining.length >= 2 ? remaining : [],
-                                },
-                              });
-                            },
-                            onClearTeam: () => {
-                              if (!isServerThread || activeThreadId === null) return;
-                              void setThreadTeam({
-                                environmentId,
-                                input: {
-                                  threadId: activeThreadId,
-                                  teamMembers: [],
-                                },
-                              });
-                            },
+                            modelOptionsFor: (entry) =>
+                              getAppModelOptionsForInstance(settings, entry),
+                            onAddMember: (member: ModelSelection) =>
+                              handleComposerMultipleModelSelectionsChangeStable([
+                                ...serverTeamMembers,
+                                member,
+                              ]),
+                            onRemoveMember: (member: ModelSelection) =>
+                              handleComposerMultipleModelSelectionsChangeStable(
+                                serverTeamMembers.filter(
+                                  (candidate) => teamModelKey(candidate) !== teamModelKey(member),
+                                ),
+                              ),
+                            onClearTeam: () =>
+                              handleComposerMultipleModelSelectionsChangeStable(null),
                           }
                         : {})}
                     />
@@ -4453,7 +4447,7 @@ export default function ChatView(props: ChatViewProps) {
                                 compareDisabledReason={compareDisabledReason}
                                 supportsMultipleModels={
                                   isServerThread
-                                    ? supportsThreadTeams
+                                    ? canEditTeam
                                     : supportsThreadTeams || supportsWorktreeCompare
                                 }
                                 onMultipleModelSelectionsChange={

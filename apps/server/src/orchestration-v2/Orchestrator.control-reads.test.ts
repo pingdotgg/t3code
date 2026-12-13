@@ -120,7 +120,7 @@ it.effect.each(
       projectId: ProjectId.make("project:instance-switch"),
       title: "Instance switch",
       modelSelection,
-      teamMembers: [modelSelection, target],
+      ...(active ? { teamMembers: [modelSelection, target] } : {}),
       runtimeMode: "full-access",
       interactionMode: "default",
       branch: null,
@@ -215,6 +215,24 @@ it.effect.each(
           completedAt: null,
         },
       });
+    }
+    if (!active) {
+      for (const [index, teamMembers] of [
+        [modelSelection, target],
+        [],
+        [modelSelection, target],
+      ].entries()) {
+        yield* orchestrator.dispatch({
+          type: "thread.team.set",
+          commandId: CommandId.make("roster-" + index),
+          threadId,
+          teamMembers,
+        });
+        assert.equal(
+          (yield* projections.getThreadProjection(threadId)).thread.activeProviderThreadId,
+          providerThreadId,
+        );
+      }
     }
     const before = yield* projections.getThreadProjection(threadId);
     assert.deepEqual(before.thread.teamMembers, [modelSelection, target]);
@@ -611,6 +629,10 @@ it.effect("persists, updates, and clears thread team members in projections and 
       threadId,
       teamMembers: [],
     });
+    assert.deepEqual(
+      (yield* projections.getThreadProjection(threadId)).thread.modelSelection,
+      teammateA,
+    );
     assert.isUndefined((yield* projections.getThreadProjection(threadId)).thread.teamMembers);
     assert.isUndefined((yield* projections.getThreadShell(threadId))?.teamMembers);
   }).pipe(Effect.provide(layerTest)),

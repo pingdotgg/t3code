@@ -393,7 +393,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     getModelDisabledReason,
     onInstanceModelChange,
     onToggleModel,
-    multiModelMode = "team",
+    multiModelMode = "compare",
     onMultiModelModeChange,
     teamDisabledReason,
     compareDisabledReason,
