@@ -8,6 +8,7 @@ import { threadSearchPullRequests } from "@t3tools/shared/threadPullRequests";
 
 import {
   applyThreadPullRequestLinkUpdate,
+  legacyThreadPullRequestKey,
   linkedPullRequestMenuIcon,
   linkedPullRequestMenuTitle,
   openFirstPullRequestListLines,
@@ -86,18 +87,19 @@ describe("applyThreadPullRequestLinkUpdate", () => {
     ]);
   });
 
-  it("keys a Cursor Origin branch pull request under its git host like a pasted link", () => {
+  it("collapses a detected and a pasted Cursor Origin link to one pull request", () => {
     const url = "https://cursor.com/codebase/acme/widgets/pull/42";
-    const branch = legacyThreadPullRequestKey({ repository: "acme/widgets", number: 42, url });
-    expect(branch).toEqual({ host: "origin.cursor.com", repository: "acme/widgets", number: 42 });
-    expect(
-      threadPullRequestKeysEqual(branch, {
-        host: "origin.cursor.com",
-        repository: "acme/widgets",
-        number: 42,
-        url,
-      }),
-    ).toBe(true);
+    const detected = link(42, {
+      ...legacyThreadPullRequestKey({ repository: "acme/widgets", number: 42, url }),
+      url,
+    });
+    const pasted = link(42, { host: "origin.cursor.com", repository: "acme/widgets", url });
+    expect(threadPullRequestKeysEqual(detected, pasted)).toBe(true);
+    const updated = { ...pasted, snapshot: snapshot() };
+    const thread = { pullRequests: [detected, pasted] } as unknown as Parameters<
+      typeof applyThreadPullRequestLinkUpdate
+    >[0];
+    expect(applyThreadPullRequestLinkUpdate(thread, updated).pullRequests).toEqual([updated]);
   });
 });
 
