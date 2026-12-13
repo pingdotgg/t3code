@@ -6004,3 +6004,72 @@ describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 });
+
+describe("AntigravityAdapterV2 recorded failures on open prompts", () => {
+  // regression: #54798 a recorded non-retryable error waited out the 15m inactivity deadline.
+  it.effect(
+    "fails an open prompt promptly once its session log records a non-retryable error",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profile = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-agy-error-" });
+        const conversations = path.join(profile, "antigravity-acp", "conversations");
+        yield* fileSystem.makeDirectory(conversations, { recursive: true });
+        const databasePath = path.join(conversations, "mock-session-1.db");
+
+        const { events, send, usage, startTurn, until } = yield* openSessionWithRunningCommand(
+          {},
+          undefined,
+          { agentVersion: "1.5.29", holdsFirstPrompt: true },
+          {
+            profileDirectory: profile,
+            initialToolCalls: [],
+            skipInitialReply: true,
+            skipInitialUsage: true,
+          },
+        );
+        yield* startTurn(1, false);
+        yield* send({
+          sessionUpdate: "agent_thought_chunk",
+          content: { type: "text", text: "Checking the request." },
+        });
+        yield* until(
+          (event) => event.type === "turn_item.updated" && event.turnItem.type === "reasoning",
+        );
+        const database = new NodeSqlite.DatabaseSync(databasePath);
+        try {
+          database.exec(
+            "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_payload BLOB)",
+          );
+          database
+            .prepare("INSERT INTO steps (step_type, status, step_payload) VALUES (?, ?, ?)")
+            .run(
+              17,
+              3,
+              Buffer.from("INVALID_ARGUMENT (code 400): Request contains an invalid argument."),
+            );
+        } finally {
+          database.close();
+        }
+        yield* send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Sorry, something went wrong." },
+        });
+        yield* send(usage);
+        yield* TestClock.adjust("1 minute");
+        const terminal = (yield* Queue.clear(events)).find(
+          (event) => event.type === "turn.terminal",
+        );
+        assert.equal(
+          terminal?.type === "turn.terminal" && terminal.status,
+          "failed",
+          "a recorded non-retryable error must end the turn without waiting for the 15m deadline",
+        );
+        assert.equal(
+          terminal?.type === "turn.terminal" && terminal.failure?.code,
+          "INVALID_ARGUMENT",
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+});
