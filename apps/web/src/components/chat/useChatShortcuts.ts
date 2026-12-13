@@ -153,10 +153,10 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     if (isElementOfAnyWindow(event.target) && event.target.closest("[data-keybinding-capture]")) {
       return;
     }
-    // The find bar steps matches on Mod+(Shift+)G, which can collide with chat bindings.
+    // The find input steps matches on Mod+(Shift+)G, which can collide with chat bindings.
     if (
       isElementOfAnyWindow(event.target) &&
-      event.target.closest("[data-thread-find-bar]") &&
+      event.target.matches("[data-thread-find-bar] input") &&
       findStepFromShortcut(event) !== null
     ) {
       return;
