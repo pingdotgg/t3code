@@ -1009,7 +1009,7 @@ describe("ChatMarkdown copy", () => {
     ["<ul><li>Intro<div>Block</div></li></ul>", "- Intro\n  Block"],
     ["<blockquote>Intro<div>Block</div></blockquote>", "> Intro\n>\n> Block"],
     ["<div>Intro<section>Block</section></div>", "Intro\n\nBlock"],
-  ])("copies a compact raw HTML div after text in %s on its own line", async (source, copy) => {
+  ])("copies a compact raw HTML block after text in %s on its own line", async (source, copy) => {
     setup();
     await using screen = await renderText(source);
     expect(screen.container.textContent).toContain("IntroBlock");
