@@ -19171,7 +19171,6 @@
     " lorsqu’aucun agent ne travaille. Les CLI épinglées ou installées manuellement ne sont pas modifiées."
   ],
   "02b4f04e2b76ee6f": "Activez la vérification des mises à jour des fournisseurs dans Maintenance pour mettre à jour les CLI automatiquement.",
-  "224b6c2cb3b9864f": "mise à jour automatique mettre à jour installer nouvelles versions cli codex claude cursor opencode arrière-plan",
   "57f49234792f5ab8": "Poursuivre les fils après un redémarrage",
   "786cf46a0c226dc5": "Activité en arrière-plan",
   "ed2b58aa84b4ca1c": "Empêcher la mise en veille pendant que les agents travaillent",

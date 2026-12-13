@@ -18965,7 +18965,6 @@
     " när ingen agent arbetar. Fästa eller manuellt installerade CLI:er lämnas orörda."
   ],
   "02b4f04e2b76ee6f": "Aktivera uppdateringskontroller för leverantörer i Underhåll för att uppdatera leverantörs-CLI:er automatiskt.",
-  "224b6c2cb3b9864f": "automatisk uppdatering uppdatera installera nyare cli versioner codex claude cursor opencode bakgrund",
   "57f49234792f5ab8": "Fortsätt trådar efter omstarter",
   "786cf46a0c226dc5": "Bakgrundsaktivitet",
   "ed2b58aa84b4ca1c": "Håll vaken medan agenter arbetar",

@@ -40,12 +40,9 @@ Each server checks npm/Homebrew/pnpm using its own local registry and proxy sett
 
 Open **Settings → Providers** and click **Update now** on individual providers or **Update all** across connected environments. Running chats keep using their current CLI until they end; new sessions and model catalogs refresh automatically. (Provider update checks in **Settings → Maintenance** must be enabled to fetch model catalog updates.)
 
-In **Settings → Providers → Advanced**, turn on **Automatically update provider CLIs** for the selected environment. It is off by default.
+For automatic updates, turn on **Automatically update provider CLIs** in **Settings → Providers → Advanced**. It defaults to off for each environment and requires provider update checks in **Settings → Maintenance**.
 
-- Updates start only while no agent turn is running on that machine.
-- Only providers that offer **Update now** are updated. Pinned, custom-path, and package-manager installs T3 Code can't update stay manual, and a newer version T3 Code marks incompatible is skipped.
-- It needs provider update checks in **Settings → Maintenance**.
-- A failed update shows on the provider's card and isn't retried until a newer version is released or the server restarts.
+T3 Code waits until no turns are active and only installs compatible updates available through **Update now**. Pinned versions stay put. If an update fails, you can retry it on the provider card. Automatic retries wait for a new release or a server restart.
 
 ## Mobile updates
 

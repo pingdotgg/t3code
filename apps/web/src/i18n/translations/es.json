@@ -19070,7 +19070,6 @@
     " cuando ningún agente esté trabajando. Las CLI fijadas o instaladas manualmente no se modifican."
   ],
   "02b4f04e2b76ee6f": "Activa las comprobaciones de actualizaciones de proveedores en Mantenimiento para actualizar las CLI de proveedores automáticamente.",
-  "224b6c2cb3b9864f": "actualizar automáticamente actualización instalar nuevas versiones cli codex claude cursor opencode segundo plano",
   "57f49234792f5ab8": "Continuar los hilos tras los reinicios",
   "786cf46a0c226dc5": "Actividad en segundo plano",
   "ed2b58aa84b4ca1c": "Mantener activo mientras trabajan los agentes",

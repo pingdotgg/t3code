@@ -18851,7 +18851,6 @@
     " when no agent is working. Pinned or manually installed CLIs are left alone."
   ],
   "02b4f04e2b76ee6f": "Turn on provider update checks in Maintenance settings to update provider CLIs automatically.",
-  "224b6c2cb3b9864f": "auto update upgrade install newer cli versions codex claude cursor opencode background",
   "57f49234792f5ab8": "Continue threads after restarts",
   "786cf46a0c226dc5": "Background activity",
   "ed2b58aa84b4ca1c": "Keep awake while agents work",

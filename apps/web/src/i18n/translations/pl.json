@@ -20558,7 +20558,6 @@
     ", gdy żaden agent nie pracuje. Przypięte lub ręcznie zainstalowane CLI pozostają bez zmian."
   ],
   "02b4f04e2b76ee6f": "Włącz sprawdzanie aktualizacji dostawców w ustawieniach konserwacji, aby automatycznie aktualizować CLI dostawców.",
-  "224b6c2cb3b9864f": "automatyczna aktualizacja aktualizuj zainstaluj nowsze wersje cli codex claude cursor opencode w tle",
   "57f49234792f5ab8": "Kontynuuj wątki po restartach",
   "786cf46a0c226dc5": "Aktywność w tle",
   "ed2b58aa84b4ca1c": "Nie usypiaj podczas pracy agentów",
