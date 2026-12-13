@@ -76,13 +76,13 @@ const make = Effect.gen(function* () {
 
   const ensureLoaded = yield* Effect.cached(
     Effect.gen(function* () {
-      const saved = yield* store.read.pipe(
+      const readSaved = store.read.pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.map((snapshot) => (snapshot.valid ? snapshot.entries : null)),
         Effect.catchCause(() => Effect.succeed(null)),
       );
       const entries =
-        saved ??
+        (yield* readSaved) ??
         (yield* fileSystem.readFileString(legacyPath).pipe(
           Effect.flatMap((raw) => decodeCacheFile(raw)),
           Effect.map(decodeAntigravityUsageCache),
@@ -92,8 +92,11 @@ const make = Effect.gen(function* () {
               cache.dirty = true;
             }),
           ),
-          Effect.catchCause(() => Effect.succeed(new Map<string, CachedDatabase>())),
-        ));
+          Effect.catchCause(() => Effect.succeed(null)),
+        )) ??
+        // Another process may have migrated and removed the legacy file since our first read.
+        (yield* readSaved) ??
+        new Map<string, CachedDatabase>();
       for (const [canonical, entry] of entries) cache.databases.set(canonical, entry);
     }),
   );

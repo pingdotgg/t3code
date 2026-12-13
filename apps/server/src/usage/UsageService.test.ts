@@ -2248,6 +2248,52 @@ describe("UsageService", () => {
     }),
   );
 
+  it.effect("keeps a v18 cache that another process migrates while this one loads", () =>
+    Effect.gen(function* () {
+      const { transcript, settings, home } = yield* setup;
+      yield* Effect.promise(() => NodeFSP.writeFile(transcript, claudeLine(1, 100)));
+      yield* Effect.gen(function* () {
+        const { stateDir } = yield* ServerConfig.ServerConfig;
+        const seed = yield* UsageService.make;
+        assert.strictEqual(totalOutputTokens(yield* seed.readSummary(WINDOW)), 100);
+        yield* seed.awaitPersisted;
+
+        // Turn the saved cache into a v18 one and delete its transcript.
+        const currentPath = NodePath.join(stateDir, SCAN_CACHE_FILE_NAME);
+        const legacyPath = NodePath.join(stateDir, "usage-scan-cache-v18.json");
+        const migrated = yield* Effect.promise(() => NodeFSP.readFile(currentPath, "utf8"));
+        yield* Effect.promise(async () => {
+          const legacy = decodeUnknownJsonString(migrated) as Record<string, unknown>;
+          await NodeFSP.writeFile(legacyPath, encodeUnknownJsonString({ ...legacy, version: 18 }));
+          await NodeFSP.rm(currentPath);
+          await NodeFSP.rm(transcript);
+        });
+
+        // Another process finishes the migration and removes v18 just before this one opens it.
+        const realFs = yield* FileSystem.FileSystem;
+        const racingFs: FileSystem.FileSystem = {
+          ...realFs,
+          readFileString: (target, encoding) =>
+            target === legacyPath
+              ? realFs
+                  .writeFileString(currentPath, migrated)
+                  .pipe(
+                    Effect.andThen(realFs.remove(legacyPath)),
+                    Effect.andThen(realFs.readFileString(target, encoding)),
+                  )
+              : realFs.readFileString(target, encoding),
+        };
+        const service = yield* UsageService.make.pipe(
+          Effect.provideService(FileSystem.FileSystem, racingFs),
+        );
+        assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 100);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(layerService({ prefix: "usage-migration-race", home, settings })),
+      );
+    }),
+  );
+
   it.effect.each([4, 14])(
     "upgrades a v%s cache: reparses live Codex usage, keeps deleted rollouts, removes the old file",
     (version) =>

@@ -2,7 +2,6 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -53,9 +52,9 @@ describe("makeUsageCacheStore", () => {
       }),
     );
 
-    it.effect("writes only changes beside a linked archive and compacts when keys go", () =>
+    it.effect("writes only changes beside the archive and compacts when keys go", () =>
       Effect.gen(function* () {
-        const { fs, path, dir, filePath, archives } = yield* setup;
+        const { fs, filePath, archives } = yield* setup;
         const stable: FakeEntry = { rows: 9000, tag: "stable" };
         yield* makeFakeStore(filePath).write(
           new Map([
@@ -66,9 +65,8 @@ describe("makeUsageCacheStore", () => {
         );
         const [first] = yield* archives();
         assert.isDefined(first);
-        const firstInode = (yield* fs.stat(path.join(dir, first!))).ino;
 
-        // A restarted store reuses the loaded archive: same inode, only the change in the manifest.
+        // A restarted store reuses the loaded archive: only the change goes in the manifest.
         const store = makeFakeStore(filePath);
         const loaded = yield* store.read;
         assert.isTrue(loaded.complete);
@@ -79,10 +77,7 @@ describe("makeUsageCacheStore", () => {
           ]),
           { meta: 2 },
         );
-        const [second, ...rest] = yield* archives();
-        assert.deepStrictEqual(rest, []);
-        assert.notStrictEqual(second, first);
-        assert.deepStrictEqual((yield* fs.stat(path.join(dir, second!))).ino, firstInode);
+        assert.deepStrictEqual(yield* archives(), [first]);
         const manifest = JSON.parse(yield* fs.readFileString(filePath)) as {
           files: Record<string, unknown>;
           meta: number;
@@ -95,7 +90,7 @@ describe("makeUsageCacheStore", () => {
         assert.deepStrictEqual([...reloaded.entries.keys()], ["active", "stable"]);
         assert.strictEqual(reloaded.entries.get("active")?.tag, "v2");
 
-        // Dropping an archived key rewrites the archive and removes the old one.
+        // Dropping an archived key writes a new archive; the old one stays for the pruner.
         yield* store.write(
           new Map([
             ["stable", stable],
@@ -103,13 +98,9 @@ describe("makeUsageCacheStore", () => {
           ]),
           {},
         );
-        const [third, ...others] = yield* archives();
-        assert.deepStrictEqual(others, []);
-        assert.notStrictEqual(
-          Option.getOrUndefined((yield* fs.stat(path.join(dir, third!))).ino),
-          Option.getOrUndefined(firstInode),
-        );
+        assert.strictEqual((yield* archives()).length, 2);
         const compacted = yield* makeFakeStore(filePath).read;
+        assert.isTrue(compacted.complete);
         assert.deepStrictEqual([...compacted.entries.keys()], ["stable", "replacement"]);
       }),
     );
@@ -142,21 +133,21 @@ describe("makeUsageCacheStore", () => {
       }),
     );
 
-    it.effect("rereads when another writer rotates the archive between manifest and base", () =>
+    it.effect("a reader keeps its archive while another process compacts repeatedly", () =>
       Effect.gen(function* () {
         const { fs, path, filePath } = yield* setup;
         const writer = makeFakeStore(filePath);
-        const stable: FakeEntry = { rows: 9000, tag: "stable" };
-        const snapshot = (tag: string) =>
-          new Map<string, FakeEntry>([
-            ["stable", stable],
-            ["active", { rows: 10, tag }],
-          ]);
-        yield* writer.write(snapshot("v1"), {});
-        yield* writer.write(snapshot("v2"), {});
+        const deleted: FakeEntry = { rows: 9000, tag: "deleted-transcript" };
+        yield* writer.write(
+          new Map([
+            ["deleted", deleted],
+            ["live", { rows: 10, tag: "v0" }],
+          ]),
+          {},
+        );
 
-        // The writer saves again (new archive link, old one removed) right after the reader has
-        // read the manifest and before it opens the archive that manifest names.
+        // Between the reader's manifest read and its archive open, the other process saves four
+        // times, each time writing a new archive.
         let interleaved = false;
         const racingFs: FileSystem.FileSystem = {
           ...fs,
@@ -164,27 +155,41 @@ describe("makeUsageCacheStore", () => {
             Effect.gen(function* () {
               if (!interleaved && target.startsWith(`${filePath}.`)) {
                 interleaved = true;
-                yield* writer
-                  .write(snapshot("v3"), {})
-                  .pipe(
-                    Effect.provideService(FileSystem.FileSystem, fs),
-                    Effect.provideService(Path.Path, path),
-                  );
+                for (let save = 1; save <= 4; save += 1) {
+                  yield* writer
+                    .write(
+                      new Map([
+                        ["deleted", deleted],
+                        [`live-${save}`, { rows: 2000, tag: `v${save}` }],
+                      ]),
+                      {},
+                    )
+                    .pipe(
+                      Effect.provideService(FileSystem.FileSystem, fs),
+                      Effect.provideService(Path.Path, path),
+                    );
+                }
               }
               return yield* fs.readFileString(target, encoding);
             }),
         };
-        const loaded = yield* makeFakeStore(filePath).read.pipe(
+        const reader = makeFakeStore(filePath);
+        const loaded = yield* reader.read.pipe(
           Effect.provideService(FileSystem.FileSystem, racingFs),
         );
         assert.isTrue(interleaved);
         assert.isTrue(loaded.complete);
-        assert.deepStrictEqual([...loaded.entries.keys()], ["stable", "active"]);
-        assert.strictEqual(loaded.entries.get("active")?.tag, "v3");
+        assert.deepStrictEqual([...loaded.entries.keys()], ["deleted", "live"]);
+
+        // The reader saves what it loaded; the deleted transcript's history survives.
+        yield* reader.write(loaded.entries, {});
+        const restarted = yield* makeFakeStore(filePath).read;
+        assert.isTrue(restarted.complete);
+        assert.strictEqual(restarted.entries.get("deleted")?.tag, "deleted-transcript");
       }),
     );
 
-    it.effect("prunes orphaned archives older than an hour on the first write", () =>
+    it.effect("prunes archives untouched for an hour that the manifest does not name", () =>
       Effect.gen(function* () {
         const { fs, path, dir, filePath, archives } = yield* setup;
         const stale = path.join(dir, "cache.json.11111111-1111-4111-8111-111111111111");

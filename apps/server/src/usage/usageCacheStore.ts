@@ -9,7 +9,6 @@ import * as Schema from "effect/Schema";
 
 const MIN_ARCHIVE_ROWS = 8192;
 const STALE_ARCHIVE_MS = 60 * 60 * 1000;
-const MAX_READ_ATTEMPTS = 4;
 const UUID_V4_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const decodeDocument = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 const decodeHeader = Schema.decodeUnknownEffect(
@@ -27,10 +26,9 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
 /**
- * Persists a large usage cache as an immutable archive (`<file>.<uuid>`) plus a small manifest
- * at `<file>` holding only entries that changed since the archive was written. Unchanged history
- * is carried forward by hardlinking the archive under a fresh id, so steady-state writes stay
- * proportional to what changed. Small caches stay a single file.
+ * Saves a large cache as an immutable archive (`<file>.<uuid>`) plus a manifest of what changed.
+ * An archive no manifest names is touched and left for the pruner, never removed at once, so a
+ * concurrent reader always finds the archive its manifest names.
  */
 export function makeUsageCacheStore<Entry>(options: {
   readonly filePath: string;
@@ -47,9 +45,8 @@ export function makeUsageCacheStore<Entry>(options: {
   const archivePath = (id: string) => `${filePath}.${id}`;
   // The archive the next write may reuse; only set when it loaded completely.
   let archive: { id: string; entries: Map<string, Entry> } | undefined;
-  // The archive file on disk, removed once a write stops referencing it.
+  // The archive file on disk, retired once a write stops referencing it.
   let diskArchiveId: string | undefined;
-  let staleArchivesPruned = false;
 
   const readPart = Effect.fn("UsageCache.readPart")(function* (path: string) {
     const fs = yield* FileSystem.FileSystem;
@@ -64,37 +61,15 @@ export function makeUsageCacheStore<Entry>(options: {
     return { document, entries, keys, valid: true, complete: keys.length === entries.size };
   });
 
-  const readManifestArchiveId = (fs: FileSystem.FileSystem) =>
-    fs.readFileString(filePath).pipe(
-      Effect.flatMap(decodeDocument),
-      Effect.flatMap(decodeHeader),
-      Effect.map((document) => document.archive?.id),
-      Effect.option,
-    );
-
   const read = Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    for (let attempt = 1; ; attempt += 1) {
-      const result = yield* readOnce;
-      // A concurrent writer can publish a new manifest and remove our archive between our two
-      // reads. Read again rather than accept the old delta as the whole cache.
-      if (result.complete || result.archiveId === undefined || attempt >= MAX_READ_ATTEMPTS) {
-        return result;
-      }
-      const latest = yield* readManifestArchiveId(fs);
-      if (Option.isNone(latest) || latest.value === result.archiveId) return result;
-    }
-  });
-
-  const readOnce = Effect.gen(function* () {
     archive = undefined;
     diskArchiveId = undefined;
     const current = yield* readPart(filePath);
     const header = (yield* decodeHeader(current.document)).archive;
-    if (!header) return { ...current, archiveId: undefined };
+    if (!header) return current;
     diskArchiveId = header.id;
     // A manifest this version can't read may have superseded any archived entry.
-    if (!current.valid) return { ...current, archiveId: undefined };
+    if (!current.valid) return current;
     const base = yield* readPart(archivePath(header.id)).pipe(Effect.option);
     if (
       Option.isNone(base) ||
@@ -102,7 +77,7 @@ export function makeUsageCacheStore<Entry>(options: {
       (isRecord(base.value.document) && "archive" in base.value.document)
     ) {
       // Without its base, the manifest only holds recent changes: usable, but not complete.
-      return { ...current, archiveId: header.id, complete: false };
+      return { ...current, complete: false };
     }
     const entries = new Map(base.value.entries);
     // A delta key that no longer decodes supersedes its archived entry; don't resurrect it.
@@ -119,11 +94,18 @@ export function makeUsageCacheStore<Entry>(options: {
     }
     const complete = current.complete && base.value.complete;
     if (complete) archive = { id: header.id, entries: base.value.entries };
-    return { ...current, archiveId: header.id, entries, complete };
+    return { ...current, entries, complete };
   });
 
-  // Orphans come from a crash between writing an archive and its manifest. The age guard keeps
-  // this from racing another process that has written an archive but not yet its manifest.
+  const readManifestArchiveId = Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const document = yield* decodeDocument(yield* fs.readFileString(filePath));
+    return (yield* decodeHeader(document)).archive?.id;
+  });
+
+  // Removes archives untouched for an hour: retired ones, and orphans from a crash between
+  // writing an archive and its manifest. Another process's live archive is touched on each of its
+  // saves and named by the manifest if it saved last.
   const pruneStaleArchives = Effect.fn("UsageCache.pruneStaleArchives")(
     function* (activeId: string | undefined) {
       const fs = yield* FileSystem.FileSystem;
@@ -131,6 +113,7 @@ export function makeUsageCacheStore<Entry>(options: {
       const dir = pathService.dirname(filePath);
       const prefix = `${pathService.basename(filePath)}.`;
       const staleBeforeMs = (yield* Clock.currentTimeMillis) - STALE_ARCHIVE_MS;
+      let manifestId: Option.Option<string | undefined> | undefined;
       for (const name of yield* fs.readDirectory(dir)) {
         if (!name.startsWith(prefix)) continue;
         const id = name.slice(prefix.length);
@@ -139,6 +122,9 @@ export function makeUsageCacheStore<Entry>(options: {
         const info = yield* fs.stat(candidatePath);
         const mtimeMs = Option.getOrUndefined(info.mtime)?.getTime();
         if (info.type !== "File" || mtimeMs === undefined || mtimeMs > staleBeforeMs) continue;
+        manifestId ??= yield* Effect.option(readManifestArchiveId);
+        // An unreadable manifest might name this one: keep everything until it reads again.
+        if (Option.isNone(manifestId) || manifestId.value === id) continue;
         yield* fs.remove(candidatePath);
       }
     },
@@ -167,50 +153,46 @@ export function makeUsageCacheStore<Entry>(options: {
     let next: typeof archive;
     let contents = snapshot;
     let metadata: Readonly<Record<string, unknown>> = extra;
+    let created: string | undefined;
+    const nowSeconds = (yield* Clock.currentTimeMillis) / 1000;
+    const touch = (id: string) => fs.utimes(archivePath(id), nowSeconds, nowSeconds);
     if (snapshot.size > 1 && totalRows >= MIN_ARCHIVE_ROWS) {
-      const id = SecureRandom.uuidV4Unsafe();
-      const target = archivePath(id);
-      if (
-        previous &&
+      const reuse =
+        previous !== undefined &&
         changedRows * 8 < totalRows &&
-        previous.entries.keys().every((key) => snapshot.has(key))
-      ) {
-        const previousPath = archivePath(previous.id);
-        const nowSeconds = (yield* Clock.currentTimeMillis) / 1000;
-        // mtime is per inode: refresh it so the new link never looks stale to another pruner.
-        const linked = yield* fs
-          .utimes(previousPath, nowSeconds, nowSeconds)
-          .pipe(Effect.andThen(fs.link(previousPath, target)), Effect.isSuccess);
-        if (linked) {
-          next = { id, entries: previous.entries };
-          contents = changes;
-        }
+        previous.entries.keys().every((key) => snapshot.has(key)) &&
+        (yield* touch(previous.id).pipe(Effect.isSuccess));
+      if (reuse) {
+        next = previous;
+        contents = changes;
       } else {
-        yield* writeFileStringAtomically({ filePath: target, contents: encode(snapshot, {}) });
-        next = { id, entries: snapshot };
+        created = SecureRandom.uuidV4Unsafe();
+        yield* writeFileStringAtomically({
+          filePath: archivePath(created),
+          contents: encode(snapshot, {}),
+        });
+        next = { id: created, entries: snapshot };
         contents = new Map();
       }
       if (next) {
         const order = [...snapshot.keys()];
         const ordered = next.entries.keys().every((key, index) => order[index] === key);
-        metadata = { ...extra, archive: ordered ? { id } : { id, order } };
+        metadata = { ...extra, archive: ordered ? { id: next.id } : { id: next.id, order } };
       }
     }
 
     yield* writeFileStringAtomically({ filePath, contents: encode(contents, metadata) }).pipe(
       Effect.onError(() =>
-        next ? fs.remove(archivePath(next.id)).pipe(Effect.ignore) : Effect.void,
+        created ? fs.remove(archivePath(created)).pipe(Effect.ignore) : Effect.void,
       ),
     );
     archive = next;
     diskArchiveId = next?.id;
     if (previousDiskId && previousDiskId !== next?.id) {
-      yield* fs.remove(archivePath(previousDiskId)).pipe(Effect.ignore);
+      // Readers holding the old manifest may still open it; retire it for the pruner instead.
+      yield* touch(previousDiskId).pipe(Effect.ignore);
     }
-    if (!staleArchivesPruned) {
-      staleArchivesPruned = true;
-      yield* pruneStaleArchives(next?.id);
-    }
+    yield* pruneStaleArchives(next?.id);
   }, Effect.uninterruptible);
 
   return { read, write };

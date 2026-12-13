@@ -866,16 +866,22 @@ export const make = Effect.gen(function* () {
           Effect.flatMap((raw) => decodeScanCacheFile(raw)),
           Effect.catchCause(() => Effect.succeed(null)),
         );
-      const saved = yield* scanStore.read.pipe(
+      const readSaved = scanStore.read.pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.map((snapshot) => (snapshot.valid ? snapshot : null)),
         Effect.catchCause(() => Effect.succeed(null)),
       );
+      let saved = yield* readSaved;
       let document: unknown = saved?.document ?? null;
       for (const fileName of LEGACY_SCAN_CACHE_FILE_NAMES) {
         if (document !== null) break;
         document = yield* readDocument(path.join(config.stateDir, fileName));
         cacheDirty = document !== null;
+      }
+      if (document === null) {
+        // Another process may have migrated and removed the legacy file since our first read.
+        saved = yield* readSaved;
+        document = saved?.document ?? null;
       }
       if (document === null) {
         scanCacheLoaded = true;
