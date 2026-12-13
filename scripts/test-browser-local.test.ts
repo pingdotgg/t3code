@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- tests exercise cross-process SQLite locks and process group cleanup.
+// oxlint-disable effecttsgo/node-builtin-import -- tests exercise cross-process SQLite locks and process group cleanup.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeSqlite from "node:sqlite";
 

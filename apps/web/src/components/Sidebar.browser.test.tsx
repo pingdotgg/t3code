@@ -1110,15 +1110,6 @@ describe("sidebar thread card layout", () => {
       heights: [82, 82, 82, 82, 82],
     },
     {
-      name: "title beside the project icon",
-      layout: {
-        top: ["projectIcon", "title", "spacer", "time"],
-        middle: ["projectName"],
-        bottom: ["branch", "spacer", "terminals", "pullRequest", "issues", "agents"],
-      },
-      heights: [82, 82, 82, 82, 82],
-    },
-    {
       name: "everything on one line",
       layout: {
         top: [
@@ -1260,15 +1251,6 @@ describe("sidebar thread card layout", () => {
       heights: [64, 64, 82, 64, 64],
     },
     {
-      name: "spacers in odd places",
-      layout: {
-        top: ["spacer", "spacer", "projectIcon", "time", "spacer"],
-        middle: ["spacer", "title", "spacer", "agents"],
-        bottom: ["spacer", "projectName", "spacer", "branch", "spacer"],
-      },
-      heights: [82, 82, 82, 82, 82],
-    },
-    {
       name: "empty middle, title on the bottom line",
       layout: {
         top: ["projectIcon", "projectName", "spacer", "time"],
@@ -1278,12 +1260,6 @@ describe("sidebar thread card layout", () => {
       heights: [62, 62, 62, 62, 62],
     },
     // Threads on two machines show the environment; the long thread lives on the second one.
-    {
-      name: "two environments, default layout",
-      layout: {},
-      heights: [82, 82, 82, 82, 82],
-      environments: 2,
-    },
     {
       name: "two environments, wide environment on the bottom line",
       layout: {

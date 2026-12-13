@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- NodeFSP.rmdir refuses non-empty parent directories during cleanup
 import * as NodeFSP from "node:fs/promises";
 import { ThreadId, ThreadWorkspaceRevision, WorkspaceRevisionId } from "@t3tools/contracts";
 import * as Context from "effect/Context";

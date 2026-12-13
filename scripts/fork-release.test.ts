@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Workflow tests execute checked-in shell and expressions.
+// oxlint-disable effecttsgo/node-builtin-import -- Workflow tests execute checked-in shell and expressions.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeVM from "node:vm";

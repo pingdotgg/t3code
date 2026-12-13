@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - the launcher loads only Node builtins so it starts in milliseconds.
+// oxlint-disable effecttsgo/node-builtin-import -- the launcher loads only Node builtins so it starts in milliseconds.
 import * as NodeChildProcess from "node:child_process";
 import type * as NodeNet from "node:net";
 

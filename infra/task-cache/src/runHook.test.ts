@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - exercises the dependency-free installer in isolated homes.
+// oxlint-disable effecttsgo/node-builtin-import -- exercises the dependency-free installer in isolated homes.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

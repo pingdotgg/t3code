@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Exercises Node pipe backpressure and closure.
+// oxlint-disable effecttsgo/node-builtin-import -- Exercises Node pipe backpressure and closure.
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts";

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off - A read-only planner for upstream syncs.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- A read-only planner for upstream syncs.
 // Reads scripts/upstream-sync-rules.json and reports which upstream commits to sync, skip, or take
 // only partially. It never merges, cherry-picks, or writes to the repository.
 import * as NodeChildProcess from "node:child_process";

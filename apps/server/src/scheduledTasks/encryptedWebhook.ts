@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Hook address rendering needs a synchronous keyed alias for each row.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Hook address rendering needs a synchronous keyed alias for each row.
 import * as NodeCrypto from "node:crypto";
 import { CompactEncrypt, compactDecrypt, importJWK } from "jose";
 import * as Schema from "effect/Schema";

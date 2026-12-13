@@ -4,6 +4,7 @@ import * as Ref from "effect/Ref";
 import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 
+import { Quiescence } from "./Quiescence.ts";
 import { routineSpan } from "./routineSpan.ts";
 
 export interface KeyedLock<Key> {
@@ -79,10 +80,21 @@ export const makeRunner = Effect.fn("KeyedLock.makeRunner")(function* <Key>(): E
 > {
   const lock = yield* make<Key>();
   const fibers = yield* FiberSet.make<void, never>();
+  const quiescence = yield* Quiescence;
   return {
     run: (key, effect) =>
-      FiberSet.run(fibers, lock.withLock(key, effect), { startImmediately: true }).pipe(
-        Effect.asVoid,
-      ),
+      Effect.suspend(() => {
+        const release = quiescence.enqueue();
+        return FiberSet.run(
+          fibers,
+          quiescence
+            .busy(Effect.sync(release).pipe(Effect.andThen(lock.withLock(key, effect))))
+            .pipe(Effect.ensuring(Effect.sync(release))),
+          { startImmediately: true },
+        ).pipe(
+          Effect.onInterrupt(() => Effect.sync(release)),
+          Effect.asVoid,
+        );
+      }),
   } satisfies KeyedRunner<Key>;
 });

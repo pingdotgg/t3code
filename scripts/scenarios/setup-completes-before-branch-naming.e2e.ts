@@ -1,5 +1,5 @@
-// @effect-diagnostics globalFetch:off - browser.evaluate configures the isolated scenario server.
-// @effect-diagnostics nodeBuiltinImport:off - the local fixture holds naming until setup is visible.
+// oxlint-disable effecttsgo/global-fetch -- browser.evaluate configures the isolated scenario server.
+// oxlint-disable effecttsgo/node-builtin-import -- the local fixture holds naming until setup is visible.
 import * as NodeHttp from "node:http";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";

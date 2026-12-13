@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Lean CLI boundary preserves native terminal descriptors and signals.
+// oxlint-disable effecttsgo/node-builtin-import -- Lean CLI boundary preserves native terminal descriptors and signals.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeNet from "node:net";
 import * as NodePath from "node:path";

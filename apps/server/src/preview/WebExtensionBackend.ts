@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off globalDateInEffect:off globalTimers:off globalTimersInEffect:off effectFnOpportunity:off runEffectInsideEffect:off abortControllerInEffect:off - The bridge relays an extension runtime: its UUIDs, timers, and AbortSignals live outside Effect.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date-in-effect, effecttsgo/global-timers-in-effect, effecttsgo/effect-fn-opportunity, effecttsgo/run-effect-inside-effect, effecttsgo/abort-controller-in-effect -- The bridge relays an extension runtime: its UUIDs, timers, and AbortSignals live outside Effect.
 import {
   DEFAULT_SERVER_SETTINGS,
   FILL_PREVIEW_VIEWPORT,

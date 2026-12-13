@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Stable synchronous profile keys are shared by quota reads and browser sessions.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Stable synchronous profile keys are shared by quota reads and browser sessions.
 import * as NodeCrypto from "node:crypto";
 import type { UsageLimitSourceConfig } from "@t3tools/contracts";
 

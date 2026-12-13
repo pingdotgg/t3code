@@ -1,4 +1,3 @@
-// @effect-diagnostics globalTimers:off globalFetch:off extendsNativeError:off -- this bridge owns its socket loop and plain transport errors outside Effect.
 import type { BrowserApi } from "../shared/browserApi.ts";
 import {
   SUPPORTED_OPERATIONS,

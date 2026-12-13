@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Verifies actual zsh/bash startup with a fake CLI.
+// oxlint-disable effecttsgo/node-builtin-import -- Verifies actual zsh/bash startup with a fake CLI.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeURL from "node:url";
 import * as NodeServices from "@effect/platform-node/NodeServices";

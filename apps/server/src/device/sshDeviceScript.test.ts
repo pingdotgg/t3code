@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalFetchInEffect:off - verifies generated remote scripts using real shell and Node processes.
+// oxlint-disable effecttsgo/node-builtin-import -- verifies generated remote scripts using real shell and Node processes.
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import { expect, it } from "@effect/vitest";
@@ -144,7 +144,7 @@ it.effect("preserves shell metacharacters and newlines in remote arguments", () 
 );
 
 it.effect("rejects a Node release below the pinned agent-device engine floor", () =>
-  Effect.gen(function* () {
+  Effect.sync(() => {
     const probe = NodeChildProcess.spawnSync(process.execPath, [], {
       input:
         `Object.defineProperty(process.versions, "node", { value: "22.11.0" });\n` +

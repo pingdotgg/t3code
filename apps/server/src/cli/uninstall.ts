@@ -21,7 +21,10 @@ import * as CliService from "./service.ts";
 export class CliUninstallError extends Schema.TaggedError<
   CliUninstallError,
   { readonly brand: unique symbol }
->()("CliUninstallError", { reason: Schema.String }) {
+>()("CliUninstallError", {
+  reason: Schema.String,
+  cause: Schema.optional(Schema.Defect()),
+}) {
   override get message(): string {
     return this.reason;
   }
@@ -253,13 +256,15 @@ const runUninstall = Effect.fn("cli.uninstall.run")(function* (input: {
       yield* Console.log(`Left ${launcher}: it no longer runs this t3.`);
       continue;
     }
-    yield* fs
-      .remove(launcher, { force: true })
-      .pipe(
-        Effect.mapError(
-          () => new CliUninstallError({ reason: `Could not remove the launcher at ${launcher}.` }),
-        ),
-      );
+    yield* fs.remove(launcher, { force: true }).pipe(
+      Effect.mapError(
+        (cause) =>
+          new CliUninstallError({
+            reason: `Could not remove the launcher at ${launcher}.`,
+            cause,
+          }),
+      ),
+    );
     yield* Console.log(`Removed ${launcher}.`);
   }
   if (plan.runtimeDir !== undefined) {
@@ -267,7 +272,8 @@ const runUninstall = Effect.fn("cli.uninstall.run")(function* (input: {
       .remove(plan.runtimeDir, { recursive: true, force: true })
       .pipe(
         Effect.mapError(
-          () => new CliUninstallError({ reason: `Could not remove ${plan.runtimeDir}.` }),
+          (cause) =>
+            new CliUninstallError({ reason: `Could not remove ${plan.runtimeDir}.`, cause }),
         ),
       );
     yield* Console.log(`Removed ${plan.runtimeDir}.`);

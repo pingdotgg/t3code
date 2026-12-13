@@ -49,7 +49,9 @@ export class PeerTrust extends Context.Reference<typeof Trust.Type | null>("t3/p
 class InvalidPeerTrust extends Schema.TaggedError<
   InvalidPeerTrust,
   { readonly brand: unique symbol }
->()("InvalidPeerTrust", {}) {
+>()("InvalidPeerTrust", {
+  cause: Schema.optional(Schema.Defect()),
+}) {
   override get message() {
     return "Could not read valid host trust settings from T3CODE_NOISE_PEERS_FILE.";
   }
@@ -62,7 +64,7 @@ export const layer = Layer.effect(
     const fs = yield* FileSystem.FileSystem;
     return yield* fs.readFileString(file.value).pipe(
       Effect.flatMap(decode),
-      Effect.mapError(() => new InvalidPeerTrust({})),
+      Effect.mapError((cause) => new InvalidPeerTrust({ cause })),
     );
   }),
 );

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- resolves the real path of the installed Claude binary via NodeFS.promises.realpath
 import * as NodeFS from "node:fs";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";

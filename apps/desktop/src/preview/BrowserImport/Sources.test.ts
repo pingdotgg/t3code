@@ -1,5 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Builds a Chromium-shaped cookie
-// table with the same native bindings the source reads.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- synchronous path helpers in test fixtures
 import * as NodePath from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";

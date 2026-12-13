@@ -100,7 +100,7 @@ export function makeNoiseHttpBridge(session: AuthenticatedSession, router?: Http
           catch: invalid,
         });
         registerNoiseHttpSession(request, session);
-        // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- The Effect router exposes untyped handler errors at its public boundary.
+        // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- The Effect router exposes untyped handler errors at its public boundary.
         const response = yield* router.asHttpEffect().pipe(
           Effect.catchCause((cause) =>
             Cause.hasInterruptsOnly(cause)

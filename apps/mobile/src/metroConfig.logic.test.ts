@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - verifies the config loaded by Metro.
 import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
 import { expect, it } from "vite-plus/test";

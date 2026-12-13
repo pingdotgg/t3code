@@ -177,6 +177,13 @@ const make = Effect.gen(function* () {
         Effect.timeout(
           path === "/getupdates" ? 70000 : path.startsWith("/get_qrcode_status") ? 40000 : 20000,
         ),
+        Effect.tapError((cause) =>
+          Effect.logWarning("WeChat API request failed", {
+            endpoint,
+            errorTag: cause._tag,
+            message: safeErrorMessage(cause instanceof Error ? cause.message : String(cause)),
+          }),
+        ),
         Effect.mapError(() => new WechatError({ reason: "network" })),
       );
     const reason =

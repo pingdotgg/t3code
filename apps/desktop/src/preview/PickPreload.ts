@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off globalTimers:off - This isolated Electron preload does not run inside an Effect runtime.
+// oxlint-disable effecttsgo/global-date, effecttsgo/global-timers -- This isolated Electron preload does not run inside an Effect runtime.
 import { ipcRenderer } from "electron";
 import { matchesKeybindingShortcut } from "@t3tools/shared/keybindingMatching";
 import type {

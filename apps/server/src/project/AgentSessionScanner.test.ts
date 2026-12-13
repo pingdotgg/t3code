@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - FIFO gates must be released with a synchronous
+// oxlint-disable effecttsgo/node-builtin-import -- FIFO gates must be released with a synchronous
 // open on the main thread, because the Effect FileSystem queues behind the pinned libuv pool.
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeChildProcess from "node:child_process";

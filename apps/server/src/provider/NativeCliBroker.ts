@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Private local Unix socket and atomic descriptor publication.
+// oxlint-disable effecttsgo/node-builtin-import -- Private local Unix socket and atomic descriptor publication.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";

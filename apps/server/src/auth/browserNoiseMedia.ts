@@ -12,9 +12,9 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Socket from "effect/socket/Socket";
 import * as Stream from "effect/Stream";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Parse HTTP responses on an in-memory duplex without making a network connection.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Parse HTTP responses on an in-memory duplex without making a network connection.
 import * as NodeHttp from "node:http";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Bind a Node HTTP agent to the existing session-owned duplex.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Bind a Node HTTP agent to the existing session-owned duplex.
 import type * as NodeStream from "node:stream";
 
 type Request = Extract<NoiseMediaControl, { op: "http" | "ws" }>;

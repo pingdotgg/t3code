@@ -1,4 +1,3 @@
-// @effect-diagnostics globalTimers:off -- navigation deadlines are browser timers.
 import type { BrowserApi, ContextualIdentity, WebNavigationDetails } from "../shared/browserApi.ts";
 import type { BridgeContainer, TabEvent } from "../shared/protocol.ts";
 import { executionError, type PolicyGate } from "./policyGate.ts";

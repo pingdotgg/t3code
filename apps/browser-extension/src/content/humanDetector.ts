@@ -1,4 +1,3 @@
-// @effect-diagnostics globalDate:off globalTimers:off -- user-input throttling uses the page clock.
 /**
  * Only agent tabs get this content script, so a trusted pointer or key event here means the
  * user took the tab by hand. Reporting it lets the server interrupt the running preview step.

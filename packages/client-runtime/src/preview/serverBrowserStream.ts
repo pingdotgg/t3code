@@ -1,4 +1,4 @@
-// @effect-diagnostics globalTimers:off globalFetch:off - This browser and WebView transport runs without an Effect runtime.
+// oxlint-disable effecttsgo/global-timers -- This browser and WebView transport runs without an Effect runtime.
 import {
   type DeviceHubAccess,
   type DeviceMediaSocket,

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- fake systemd binaries live in a temp dir.
+// oxlint-disable effecttsgo/node-builtin-import -- fake systemd binaries live in a temp dir.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

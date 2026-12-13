@@ -41,7 +41,7 @@ export type NativeClientStatus = "compatible" | "missing" | "unknown" | "stale";
 export class NativeClientError extends Schema.TaggedError<
   NativeClientError,
   { readonly brand: unique symbol }
->()("NativeClientError", { message: Schema.String }) {}
+>()("NativeClientError", { message: Schema.String, cause: Schema.optional(Schema.Defect()) }) {}
 
 export function clientStatus(
   fingerprint: string,
@@ -697,10 +697,11 @@ const buildIosOnEas = Effect.fn("nativeClient.buildIosOnEas")(function* (staging
   // Fail before any work when neither builder is available.
   yield* command("npx", ["-y", easCli, "whoami"]).pipe(
     Effect.mapError(
-      () =>
+      (cause) =>
         new NativeClientError({
           message:
             "iOS builds need Xcode on macOS, or an EAS login (`npx eas-cli login`, or EXPO_TOKEN) to build in the cloud.",
+          cause,
         }),
     ),
   );
@@ -1227,22 +1228,21 @@ const installIntoSession = Effect.fn("nativeClient.installIntoSession")(function
       )
     : Effect.succeed(false);
   const fetched = yield* downloadOnDevice;
-  const artifact = fetched
-    ? { source: "remote" as const, buildMs: 0 }
-    : yield* Effect.gen(function* () {
-        const local = yield* resolveArtifact(home, platform, deviceAbi, current);
-        // A build just shared the client, so the device can fetch it now too.
-        if (local.source === "build" && (yield* downloadOnDevice)) return local;
-        yield* Console.error(`Installing into agent-device session ${session}...`);
-        yield* command(
-          node,
-          [agentDevice, "install", bundleId, local.file, ...target],
-          true,
-          workspace,
-          agentDeviceEnvironment,
-        );
-        return local;
-      });
+  const installLocal = Effect.gen(function* () {
+    const local = yield* resolveArtifact(home, platform, deviceAbi, current);
+    // A build just shared the client, so the device can fetch it now too.
+    if (local.source === "build" && (yield* downloadOnDevice)) return local;
+    yield* Console.error(`Installing into agent-device session ${session}...`);
+    yield* command(
+      node,
+      [agentDevice, "install", bundleId, local.file, ...target],
+      true,
+      workspace,
+      agentDeviceEnvironment,
+    );
+    return local;
+  });
+  const artifact = fetched ? { source: "remote" as const, buildMs: 0 } : yield* installLocal;
   if (metro) {
     const url = encodeURIComponent(metro);
     yield* command(

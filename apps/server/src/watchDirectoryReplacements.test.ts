@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - exercise a dropped native watch notification.
+// oxlint-disable effecttsgo/node-builtin-import -- exercise a dropped native watch notification.
 import * as NodeFS from "node:fs";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";

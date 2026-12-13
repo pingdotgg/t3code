@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- isolated CLI worker; no server runtime is loaded here.
+// oxlint-disable effecttsgo/node-builtin-import -- isolated CLI worker; no server runtime is loaded here.
 import type * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 

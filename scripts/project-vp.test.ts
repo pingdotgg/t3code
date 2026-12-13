@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Exercises the bootstrap without a system Node or network.
+// oxlint-disable effecttsgo/node-builtin-import -- Exercises the bootstrap without a system Node or network.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

@@ -53,9 +53,9 @@ const rawTree = () =>
     ...Array.from({ length: 30 }, (_, i) => {
       const base = 40 + i * 4;
       return [
-        `          - row "${`Member ${i + 1}`}" [ref=e${base}] ${box(6 + i)}:`,
-        `            - cell "${`Member ${i + 1}`}" [ref=e${base + 1}] ${box(6 + i)}:`,
-        `              - text: ${`member${i + 1}@example.test`}`,
+        `          - row "Member ${i + 1}" [ref=e${base}] ${box(6 + i)}:`,
+        `            - cell "Member ${i + 1}" [ref=e${base + 1}] ${box(6 + i)}:`,
+        `              - text: member${i + 1}@example.test`,
         `            - cell "Member" [ref=e${base + 2}] ${box(6 + i)}:`,
         `              - generic [ref=e${base + 3}] ${box(6 + i)}:`,
         `                - generic [ref=e${base + 3}] ${box(6 + i)}`,
@@ -70,7 +70,7 @@ const rawTree = () =>
       [
         `        - listitem [ref=e${210 + i}] ${box(46 + i)}:`,
         `          - generic [ref=e${230 + i}] ${box(46 + i)}:`,
-        `            - text: ${`Activity item ${i + 1} was recorded.`}`,
+        `            - text: Activity item ${i + 1} was recorded.`,
       ].join("\n"),
     ),
     `      - iframe "Payment form" [ref=e300] ${box(66)}:`,

@@ -149,6 +149,11 @@ const make = Effect.gen(function* () {
       ),
       IdentityResponse,
     ).pipe(
+      Effect.tapError((cause) =>
+        Effect.logWarning("Could not resolve DaXiang recipients", {
+          errorTag: cause._tag,
+        }),
+      ),
       Effect.mapError(
         () =>
           new DaxiangSendError({
@@ -169,6 +174,11 @@ const make = Effect.gen(function* () {
     const body = yield* encodeText({
       text: `${input.description}\n${input.title}\n${url.href}`,
     }).pipe(
+      Effect.tapError((cause) =>
+        Effect.logWarning("Could not encode DaXiang message", {
+          errorTag: cause._tag,
+        }),
+      ),
       Effect.mapError(() => new DaxiangSendError({ message: "Could not encode the message." })),
     );
     // Sending is not retried: a lost response may follow a successful delivery.

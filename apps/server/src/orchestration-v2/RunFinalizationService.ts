@@ -132,6 +132,29 @@ const make = Effect.gen(function* () {
 
 export const layer = Layer.effect(RunFinalizationService, make);
 
+export function shouldRefreshPullRequestStatus(input: {
+  readonly refName: string | null;
+  readonly isDefaultRef: boolean;
+  readonly threadBranch: string | null;
+  readonly cwd?: string | undefined;
+  readonly workspace?:
+    | { readonly resources: ReadonlyArray<{ readonly checkoutRoot: string }> }
+    | undefined;
+  readonly activeRunId: RunId | null;
+  readonly completedRunId: RunId;
+}): boolean {
+  if (input.refName === null || input.isDefaultRef) return false;
+  if (
+    input.workspace === undefined
+      ? input.threadBranch !== input.refName
+      : !input.workspace.resources.some((resource) => resource.checkoutRoot === input.cwd)
+  ) {
+    return false;
+  }
+  if (input.activeRunId !== null && input.activeRunId !== input.completedRunId) return false;
+  return true;
+}
+
 export const layerObserver = Layer.effect(
   RunFinalizationObserver,
   Effect.gen(function* () {
@@ -200,14 +223,19 @@ export const layerObserver = Layer.effect(
           yield* refreshMissingRepositoryIdentity(thread.projectId).pipe(
             FiberMap.run(identityRefreshes, thread.projectId),
           );
-          if (local.refName === null || local.isDefaultRef) return;
           if (
-            thread.workspace === undefined
-              ? thread.branch !== local.refName
-              : !thread.workspace.resources.some((resource) => resource.checkoutRoot === cwd)
-          )
+            !shouldRefreshPullRequestStatus({
+              refName: local.refName,
+              isDefaultRef: local.isDefaultRef,
+              threadBranch: thread.branch,
+              cwd,
+              workspace: thread.workspace,
+              activeRunId: thread.activeRunId,
+              completedRunId: runId,
+            })
+          ) {
             return;
-          if (thread.activeRunId !== null && thread.activeRunId !== runId) return;
+          }
           // The forge CLI can take minutes, so the next turn must not wait for it. A newer
           // turn's lookup replaces a running one instead of queueing behind the cwd's lock.
           yield* vcsStatus.refreshPullRequestStatus(cwd).pipe(

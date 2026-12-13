@@ -11,7 +11,7 @@ import { makeCodexChatGptAuth } from "./CodexChatGptAuth.ts";
 export function subscribeChatGptHandoff(
   input: ChatGptHandoffInput,
   owner: string,
-  endpoints: { discoveryUrl: string; resource: string } | undefined = undefined,
+  endpoints?: { discoveryUrl: string; resource: string },
 ) {
   return Stream.unwrap(
     Effect.gen(function* () {

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - observes the test's real launcher and its children.
+// oxlint-disable effecttsgo/node-builtin-import -- observes the test's real launcher and its children.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeModule from "node:module";
 import * as NodeServices from "@effect/platform-node/NodeServices";

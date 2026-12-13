@@ -2,7 +2,6 @@ import {
   RESOURCE_OWNER_ENV,
   resourceOwner,
 } from "@t3tools/provider-core/server/instanceEnvironment";
-// @effect-diagnostics nodeBuiltinImport:off
 
 import {
   type ChatAttachment,
@@ -10038,16 +10037,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               ),
             )
             .pipe(
-              Effect.onExit((exit) =>
-                Exit.isFailure(exit)
-                  ? Ref.get(candidateLifecycle).pipe(
-                      Effect.flatMap((lifecycle) =>
-                        lifecycle._tag === "Committed"
-                          ? Effect.void
-                          : Scope.close(replacementScope, Exit.void).pipe(Effect.ignore),
-                      ),
-                    )
-                  : Effect.void,
+              Effect.onError(() =>
+                Ref.get(candidateLifecycle).pipe(
+                  Effect.flatMap((lifecycle) =>
+                    lifecycle._tag === "Committed"
+                      ? Effect.void
+                      : Scope.close(replacementScope, Exit.void).pipe(Effect.ignore),
+                  ),
+                ),
               ),
             );
           return replacementExit.value.started;
@@ -10222,26 +10219,27 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const initialStart = yield* Effect.result(
           startAcpRuntime(input.threadId, input.initialNativeThreadId),
         );
-        const started = Result.isSuccess(initialStart)
-          ? initialStart.success
-          : yield* Effect.gen(function* () {
-              const failedMethod =
-                "method" in initialStart.failure ? initialStart.failure.method : undefined;
-              if (
-                input.initialNativeThreadId === undefined ||
-                (failedMethod !== "session/load" && failedMethod !== "session/resume")
-              ) {
-                return yield* initialStart.failure;
-              }
-              yield* Ref.set(initialSessionActivationFailure, {
-                sessionId: input.initialNativeThreadId,
-                error: initialStart.failure,
-              });
-              itemIdentityVersion = 2;
-              yield* Ref.set(runtimeRestartRequired, false);
-              prepareClaimableTerminalEnvironment(yield* readMcpContext(input.threadId));
-              return yield* startAcpRuntime(input.threadId);
-            });
+        let started;
+        if (Result.isSuccess(initialStart)) {
+          started = initialStart.success;
+        } else {
+          const failedMethod =
+            "method" in initialStart.failure ? initialStart.failure.method : undefined;
+          if (
+            input.initialNativeThreadId === undefined ||
+            (failedMethod !== "session/load" && failedMethod !== "session/resume")
+          ) {
+            return yield* initialStart.failure;
+          }
+          yield* Ref.set(initialSessionActivationFailure, {
+            sessionId: input.initialNativeThreadId,
+            error: initialStart.failure,
+          });
+          itemIdentityVersion = 2;
+          yield* Ref.set(runtimeRestartRequired, false);
+          prepareClaimableTerminalEnvironment(yield* readMcpContext(input.threadId));
+          started = yield* startAcpRuntime(input.threadId);
+        }
         yield* Ref.set(activeSessionId, started.sessionId);
         yield* Ref.set(loadingSessionId, null);
         yield* setActiveSessionSetup(started);

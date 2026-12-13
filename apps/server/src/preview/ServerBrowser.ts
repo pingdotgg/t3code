@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off globalTimers:off - Playwright callbacks run outside the Effect runtime.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date, effecttsgo/global-timers -- Playwright callbacks run outside the Effect runtime.
 // Screencasts ignore emulated device scale; real 2x keeps captures sharp.
 // --disable-gpu uses cheaper software compositing while preserving SwiftShader WebGL.
 import {
@@ -319,7 +319,11 @@ const ACTION_TIMELINE_LIMIT = 50;
 export class ServerBrowserTabNotFoundError extends Schema.TaggedError<
   ServerBrowserTabNotFoundError,
   { readonly brand: unique symbol }
->()("ServerBrowserTabNotFoundError", { threadId: Schema.String, tabId: Schema.String }) {
+>()("ServerBrowserTabNotFoundError", {
+  threadId: Schema.String,
+  tabId: Schema.String,
+  cause: Schema.optional(Schema.Defect()),
+}) {
   override get message(): string {
     return "The server preview tab does not exist.";
   }
@@ -1338,8 +1342,8 @@ const make = Effect.gen(function* () {
 
   const unloadingTabs = new WeakMap<ServerTab, Promise<void>>();
   yield* manager.registerBeforeClose((snapshots) =>
-    Effect.promise(async () => {
-      await Promise.all(
+    Effect.suspend(() =>
+      Effect.forEach(
         snapshots.map((snapshot) => {
           const key = tabKey(snapshot.threadId, snapshot.tabId);
           const tab = tabs.get(key);
@@ -1362,8 +1366,10 @@ const make = Effect.gen(function* () {
           unloadingTabs.set(tab, unloading);
           return unloading;
         }),
-      );
-    }),
+        (closing) => (closing === undefined ? Effect.void : Effect.promise(() => closing)),
+        { concurrency: "unbounded", discard: true },
+      ),
+    ),
   );
 
   const dropTab = (tab: ServerTab, closeSession: boolean, reopening = false) => {
@@ -3906,7 +3912,6 @@ const make = Effect.gen(function* () {
           // Electron resizes no hidden guest it does not paint; a pending capture makes the desktop paint it.
           let waiting = true;
           void (async () => {
-            // oxlint-disable-next-line no-unmodified-loop-condition -- the resize waiter clears this flag while screenshot capture is pending
             while (waiting && !tab.closing) {
               await tab.cdp.send("Page.captureScreenshot", DESKTOP_PAINT_CAPTURE);
             }
@@ -4473,8 +4478,12 @@ const make = Effect.gen(function* () {
         })
         .pipe(
           Effect.mapError(
-            () =>
-              new ServerBrowserTabNotFoundError({ threadId: input.threadId, tabId: input.tabId }),
+            (cause) =>
+              new ServerBrowserTabNotFoundError({
+                threadId: input.threadId,
+                tabId: input.tabId,
+                cause,
+              }),
           ),
         );
       Queue.offerUnsafe(output, {

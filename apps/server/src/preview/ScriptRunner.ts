@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off - a worker thread is the isolation boundary.
+// oxlint-disable effecttsgo/global-timers -- a worker thread is the isolation boundary.
 // oxlint-disable unicorn/require-post-message-target-origin -- a Worker's postMessage takes no target origin.
 import * as Schema from "effect/Schema";
 import * as NodeWorkerThreads from "node:worker_threads";

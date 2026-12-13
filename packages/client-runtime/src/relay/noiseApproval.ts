@@ -23,6 +23,7 @@ export class NoiseApprovalError extends Schema.TaggedError<
   { readonly brand: unique symbol }
 >()("NoiseApprovalError", {
   message: Schema.String,
+  cause: Schema.optional(Schema.Defect()),
 }) {}
 const nativeOperation = <A>(operation: () => A) =>
   Effect.try({
@@ -103,10 +104,16 @@ const handshake = Effect.fn("connectNoise.handshake")(function* (
     credential: input.credential,
     proof,
     ...(rpc ? { mode, orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION } : {}),
-  }).pipe(Effect.mapError(() => new NoiseApprovalError({ message: "Invalid approval request" })));
+  }).pipe(
+    Effect.mapError(
+      (cause) => new NoiseApprovalError({ message: "Invalid approval request", cause }),
+    ),
+  );
   const reply = yield* exchange(new TextEncoder().encode(encoded), rpc);
   const result = yield* decodeReply(new TextDecoder().decode(reply)).pipe(
-    Effect.mapError(() => new NoiseApprovalError({ message: "Invalid approval response" })),
+    Effect.mapError(
+      (cause) => new NoiseApprovalError({ message: "Invalid approval response", cause }),
+    ),
   );
   if (
     result.status === "pending" &&

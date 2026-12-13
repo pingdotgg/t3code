@@ -1,4 +1,3 @@
-// @effect-diagnostics globalDate:off globalTimers:off extendsNativeError:off -- page actions run on the page's clock and report plain errors to the bridge.
 import { asRecord, numberOr } from "../shared/values.ts";
 import { refFromLocator, resolveSnapshotRef } from "./snapshotWalker.ts";
 

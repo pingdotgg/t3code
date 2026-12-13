@@ -34,7 +34,7 @@ const SIGNATURE = 'sig="dGVzdC1zaWc=", keyid="main", alg="rsa-v1_5-sha256"';
 
 describe("hot-update worker", () => {
   it("returns 200 with exact raw manifest bytes and Expo v1 headers", async () => {
-    using fetchImpl = vi.spyOn(globalThis, "fetch").mockImplementation(async function (
+    const fetchImpl = vi.spyOn(globalThis, "fetch").mockImplementation(async function (
       this: unknown,
     ) {
       expect(this === globalThis).toBe(true);
@@ -48,29 +48,32 @@ describe("hot-update worker", () => {
         { status: 200 },
       );
     });
+    try {
+      const response = await handleRequest(
+        new Request("https://ota.uiliugang.site/expo/manifest", {
+          headers: {
+            "expo-platform": "android",
+            "expo-runtime-version": RUNTIME_VERSION,
+            "expo-current-update-id": "00000000-0000-4000-8000-000000000000",
+          },
+        }),
+        {},
+        undefined,
+        { cache: makeMemoryCache() },
+      );
 
-    const response = await handleRequest(
-      new Request("https://ota.uiliugang.site/expo/manifest", {
-        headers: {
-          "expo-platform": "android",
-          "expo-runtime-version": RUNTIME_VERSION,
-          "expo-current-update-id": "00000000-0000-4000-8000-000000000000",
-        },
-      }),
-      {},
-      undefined,
-      { cache: makeMemoryCache() },
-    );
-
-    expect(response.status).toBe(200);
-    expect(response.headers.get("expo-protocol-version")).toBe("1");
-    expect(response.headers.get("expo-sfv-version")).toBe("0");
-    expect(response.headers.get("expo-signature")).toBe(SIGNATURE);
-    expect(await response.text()).toBe(RAW_MANIFEST);
-    expect(fetchImpl).toHaveBeenCalledWith(
-      `https://github.com/uiliugang/t3code/releases/download/hot-update-live/expo-android-${RUNTIME_VERSION}.envelope.json`,
-      expect.anything(),
-    );
+      expect(response.status).toBe(200);
+      expect(response.headers.get("expo-protocol-version")).toBe("1");
+      expect(response.headers.get("expo-sfv-version")).toBe("0");
+      expect(response.headers.get("expo-signature")).toBe(SIGNATURE);
+      expect(await response.text()).toBe(RAW_MANIFEST);
+      expect(fetchImpl).toHaveBeenCalledWith(
+        `https://github.com/uiliugang/t3code/releases/download/hot-update-live/expo-android-${RUNTIME_VERSION}.envelope.json`,
+        expect.anything(),
+      );
+    } finally {
+      fetchImpl.mockRestore();
+    }
   });
 
   it("returns 204 when client already runs the latest updateId or when no OTA exists", async () => {

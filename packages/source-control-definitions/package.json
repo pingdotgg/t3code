@@ -8,9 +8,7 @@
       "import": "./src/registry.ts"
     }
   },
-  "scripts": {
-    "typecheck": "effect-tsgo tsrs --noEmit"
-  },
+  "scripts": {},
   "dependencies": {
     "@t3tools/source-control-core": "workspace:*",
     "@t3tools/source-control-github": "workspace:*",

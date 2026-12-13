@@ -1,4 +1,4 @@
-// @effect-diagnostics globalTimers:off globalDate:off - The wake debounce and cooldown run outside an Effect runtime.
+// oxlint-disable effecttsgo/global-timers, effecttsgo/global-date -- The wake debounce and cooldown run outside an Effect runtime.
 import type { EnvironmentId } from "@t3tools/contracts";
 import { Atom, type AtomRegistry } from "effect/reactivity";
 

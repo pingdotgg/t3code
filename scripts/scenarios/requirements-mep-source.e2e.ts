@@ -1,4 +1,4 @@
-// @effect-diagnostics globalFetch:off - browser.evaluate configures the isolated scenario server.
+// oxlint-disable effecttsgo/global-fetch -- browser.evaluate configures the isolated scenario server.
 import { expect } from "e2e";
 
 import { test, WEB } from "./t3.ts";

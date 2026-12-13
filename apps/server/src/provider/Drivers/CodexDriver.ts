@@ -328,11 +328,12 @@ export const CodexDriver: ProviderDriver<
           });
         yield* fileSystem.makeDirectory(privateHome, { recursive: true }).pipe(
           Effect.mapError(
-            () =>
+            (cause) =>
               new ProviderSetupError({
                 instanceId,
                 operation: "runtime",
                 detail: "Could not create the private Codex home.",
+                cause,
               }),
           ),
         );

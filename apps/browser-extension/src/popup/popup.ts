@@ -1,4 +1,3 @@
-// @effect-diagnostics globalTimers:off -- the popup refreshes its status while it is open.
 import { browserApi } from "../shared/browserApi.ts";
 import { asRecord, stringOr } from "../shared/values.ts";
 

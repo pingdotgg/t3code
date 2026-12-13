@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - tests inject swaps at the native open boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- tests inject swaps at the native open boundary.
 import * as Scope from "effect/Scope";
 import * as Exit from "effect/Exit";
 import { makeNoisePreviewDocument } from "../preview/NoisePreviewDocument.ts";

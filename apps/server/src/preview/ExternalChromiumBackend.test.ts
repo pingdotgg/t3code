@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - The test creates temporary DevToolsActivePort files.
+// oxlint-disable effecttsgo/node-builtin-import -- The test creates temporary DevToolsActivePort files.
 import { describe, expect, it } from "@effect/vitest";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";

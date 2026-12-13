@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Local quota endpoint for the real server's HTTP client.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Local quota endpoint for the real server's HTTP client.
 import * as NodeHttp from "node:http";
 import { UsageLimitSourceId } from "@t3tools/contracts";
 import { expect } from "e2e";

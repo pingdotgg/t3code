@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- the audit reads the extension's own source tree.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
