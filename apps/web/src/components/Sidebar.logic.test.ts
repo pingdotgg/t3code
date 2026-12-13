@@ -49,7 +49,11 @@ import { EnvironmentId, ProjectId, ProviderInstanceId, RunId, ThreadId } from "@
 
 import { DEFAULT_INTERACTION_MODE, DEFAULT_RUNTIME_MODE, type Thread } from "../types";
 import { makeThreadFixture, type ThreadFixtureOverrides } from "../test-fixtures";
-import { resolveSidebarRouteReveal } from "./sidebar/routeReveal";
+import {
+  resolveSidebarRouteReveal,
+  suppressSidebarRouteScopeWiden,
+  type SidebarRouteReveal,
+} from "./sidebar/routeReveal";
 
 const localEnvironmentId = EnvironmentId.make("environment-local");
 
@@ -1010,6 +1014,71 @@ describe("resolveSidebarRouteReveal", () => {
         findThread,
       }),
     ).toEqual({ pendingKey: hiddenKey, widensScope: true });
+  });
+
+  it("keeps the saved project scope on initial mount, in-place send, post-load ancestor resolution, and manual scope selection", () => {
+    const mountReveal: SidebarRouteReveal = { observedKey: null, pendingKey: null };
+    expect(
+      resolveSidebarRouteReveal({
+        reveal: mountReveal,
+        routeKey: hiddenKey,
+        routeSourceKey: "environment-test:subagent-1",
+        routeKeyInPlace: false,
+        isSearching: false,
+        scopedProjectKeys,
+        delegatedUnderParent: new Set(),
+        findThread,
+      }),
+    ).toEqual({ pendingKey: hiddenKey, widensScope: false });
+
+    // Resolving a subagent route to its listed parent after shells load is not a navigation.
+    expect(
+      resolveSidebarRouteReveal({
+        reveal: mountReveal,
+        routeKey: "environment-test:parent-1",
+        routeSourceKey: "environment-test:subagent-1",
+        routeKeyInPlace: false,
+        isSearching: false,
+        scopedProjectKeys,
+        delegatedUnderParent: new Set(),
+        findThread: (key) => (key === "environment-test:parent-1" ? hidden : undefined),
+      }),
+    ).toEqual({ pendingKey: "environment-test:parent-1", widensScope: false });
+
+    const inPlaceReveal: SidebarRouteReveal = {
+      observedKey: "draft:new-thread",
+      pendingKey: null,
+    };
+    expect(
+      resolveSidebarRouteReveal({
+        reveal: inPlaceReveal,
+        routeKey: hiddenKey,
+        routeKeyInPlace: true,
+        isSearching: false,
+        scopedProjectKeys,
+        delegatedUnderParent: new Set(),
+        findThread,
+      }),
+    ).toEqual({ pendingKey: hiddenKey, widensScope: false });
+
+    // A still-pending reveal from an earlier route must not snap a manual filter choice back to all projects.
+    const staleReveal: SidebarRouteReveal = {
+      observedKey: hiddenKey,
+      pendingKey: hiddenKey,
+      pendingWidensScope: true,
+    };
+    suppressSidebarRouteScopeWiden(staleReveal);
+    expect(
+      resolveSidebarRouteReveal({
+        reveal: staleReveal,
+        routeKey: hiddenKey,
+        routeKeyInPlace: false,
+        isSearching: false,
+        scopedProjectKeys,
+        delegatedUnderParent: new Set(),
+        findThread,
+      }),
+    ).toEqual({ pendingKey: hiddenKey, widensScope: false });
   });
 });
 

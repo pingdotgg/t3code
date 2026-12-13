@@ -257,6 +257,7 @@ import { useStableCallback } from "../hooks/useStableCallback";
 import {
   resolveSidebarRouteReveal,
   type SidebarRouteReveal,
+  suppressSidebarRouteScopeWiden,
   useActiveRowReveal,
 } from "./sidebar/routeReveal";
 import { stackedThreadToast, toastManager } from "./ui/toast";
@@ -1224,6 +1225,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // A selection made under one scope can hold threads the next scope hides.
   // The viewport outlives the scope and does not anchor, so a new list starts at the top.
   const setProjectScopeKeys = (keys: readonly string[]) => {
+    suppressSidebarRouteScopeWiden(routeReveal);
     clearSelection();
     setPersistedProjectScopeKeys(keys);
     scrollSidebarToTop(sidebarContentRef.current);
@@ -1314,6 +1316,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         ? null
         : `page:${routeUtilityPathname}`);
 
+  const routeRevealSourceKey =
+    routeThreadKey ??
+    (routeTarget?.kind === "draft"
+      ? `draft:${routeTarget.draftId}`
+      : routeUtilityPathname === null
+        ? null
+        : `page:${routeUtilityPathname}`);
+
   // History, the palette and links can open a thread the scope hides or the list
   // scrolled away; a remount starts at the top, so each mount scrolls to the open
   // thread once. Render decides the widening, so the first frame of the new route
@@ -1321,17 +1331,26 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const { widensScope: revealWidensScope } = resolveSidebarRouteReveal({
     reveal: routeReveal,
     routeKey: routeRevealKey,
+    routeSourceKey: routeRevealSourceKey,
     routeKeyInPlace,
     isSearching: isSearchingThreads,
     scopedProjectKeys: chosenScopeProjectKeys,
     delegatedUnderParent,
     // An unsent draft's key names no thread, so it never scans the list.
-    findThread: (key) =>
-      key === routeRowThreadKey
-        ? threads.find((candidate) => threadShellKey(candidate) === key)
-        : undefined,
+    findThread: (key) => {
+      if (key !== routeRowThreadKey) return undefined;
+      const candidate = threads.find((entry) => threadShellKey(entry) === key);
+      if (!candidate) return undefined;
+      // Wait for the thread's own project snapshot so multi-environment hydration cannot misread
+      // a thread as outside a grouped project scope.
+      return projectByKey.has(`${candidate.environmentId}:${candidate.projectId}`)
+        ? candidate
+        : undefined;
+    },
   });
-  const projectScopeKeys = revealWidensScope ? [] : chosenProjectScopeKeys;
+  const projectScopeKeys = revealWidensScope
+    ? []
+    : chosenProjectGroups.map((project) => project.projectKey);
   const projectScopeKey = JSON.stringify([environmentFilterId, projectScopeKeys]);
   const toggleProjectScopeKey = (key: string) =>
     setProjectScopeKeys(
@@ -1346,9 +1365,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- writes a route reveal's widened project scope back to the persisted sidebar scope and clears selection
   useEffect(() => {
     if (!revealWidensScope) return;
+    suppressSidebarRouteScopeWiden(routeReveal);
     clearSelection();
     setPersistedProjectScopeKeys([]);
-  }, [clearSelection, revealWidensScope, setPersistedProjectScopeKeys]);
+  }, [clearSelection, revealWidensScope, routeReveal, setPersistedProjectScopeKeys]);
   const revealActiveRow = useActiveRowReveal(routeReveal, routeRevealKey, routeKeyInPlace);
   const [departingThreadKey, setDepartingThreadKey] = useState<string | null>(null);
   if (departingThreadKey !== null && departingThreadKey !== routeThreadKey) {
@@ -3727,11 +3747,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             selectedId={environmentFilterId}
             onSelect={(environmentId) => {
               if (environmentId === environmentFilterId) return;
+              suppressSidebarRouteScopeWiden(routeReveal);
+              clearSelection();
               setSidebarPreferences(({ environmentId: _old, ...preferences }) => ({
                 ...preferences,
                 ...(environmentId === null ? {} : { environmentId }),
               }));
-              setProjectScopeKeys([]);
+              scrollSidebarToTop(sidebarContentRef.current);
               setSearchHighlightKey(null);
             }}
           />
