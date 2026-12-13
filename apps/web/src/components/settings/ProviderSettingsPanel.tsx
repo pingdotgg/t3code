@@ -24,6 +24,7 @@ import {
   type AcpRegistryUrlAuthAction,
   PROVIDER_DISPLAY_NAMES,
   ProviderDriverKind,
+  PLACEMENT_INSTANCE_ID,
   type ProjectId,
   type ProviderInstanceConfig,
   type ProviderInstanceId,
@@ -758,6 +759,8 @@ export function EnvironmentProviderSettings({
     Array<[ProviderInstanceId, ProviderInstanceConfig]>
   >();
   for (const [rawId, instance] of Object.entries(settings.providerInstances ?? {})) {
+    // Profiles have their own settings page; the server adds this instance for the pickers.
+    if (rawId === PLACEMENT_INSTANCE_ID) continue;
     const driver = instance.driver;
     const list = instancesByDriver.get(driver) ?? [];
     list.push([rawId as ProviderInstanceId, instance]);

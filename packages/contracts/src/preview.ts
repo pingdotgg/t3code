@@ -348,6 +348,8 @@ export const DiscoveredLocalServer = Schema.Struct({
   ),
   /** Started by the thread's agent. Older servers omit it. */
   agent: Schema.optionalKey(Schema.NullOr(Schema.Struct({ threadId: ThreadId }))),
+  /** The public https URL while the server is shared through NetBird. */
+  publicUrl: Schema.optionalKey(Url),
 });
 export type DiscoveredLocalServer = typeof DiscoveredLocalServer.Type;
 
@@ -374,6 +376,51 @@ export class PreviewStopLocalServerError extends Schema.TaggedError<PreviewStopL
         return "Stopping servers is not supported on this environment's platform.";
       case "signal-failed":
         return "The server's processes could not be signaled.";
+    }
+  }
+}
+
+export const PreviewPublicShareInput = Schema.Struct({ port: LocalServerPort });
+export type PreviewPublicShareInput = typeof PreviewPublicShareInput.Type;
+
+export const PreviewPublicShareResult = Schema.Struct({ url: Url });
+export type PreviewPublicShareResult = typeof PreviewPublicShareResult.Type;
+
+const PUBLIC_SHARE_DIAGNOSTICS_MAX_LENGTH = 500;
+
+export class PreviewPublicShareError extends Schema.TaggedError<PreviewPublicShareError>()(
+  "PreviewPublicShareError",
+  {
+    reason: Schema.Literals(["unavailable", "not-found", "no-forward-port", "refused", "timeout"]),
+    /**
+     * NetBird's own refusal, such as peer expose being off for the account. Like
+     * `DeviceBootError.diagnostics`, users need it to fix their NetBird setup; capped.
+     */
+    diagnostics: Schema.optional(
+      Schema.String.check(Schema.isMaxLength(PUBLIC_SHARE_DIAGNOSTICS_MAX_LENGTH)),
+    ),
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {
+  static diagnosticsOf(text: string): string | undefined {
+    const trimmed = text.trim();
+    return trimmed === "" ? undefined : trimmed.slice(0, PUBLIC_SHARE_DIAGNOSTICS_MAX_LENGTH);
+  }
+
+  override get message() {
+    switch (this.reason) {
+      case "unavailable":
+        return "Sharing needs the NetBird CLI, connected to a NetBird network.";
+      case "not-found":
+        return "This server is no longer running.";
+      case "no-forward-port":
+        return "No port for NetBird to reach this server was free (47100-47199).";
+      case "refused":
+        return this.diagnostics === undefined
+          ? "NetBird refused to share this server."
+          : `NetBird refused to share this server: ${this.diagnostics}`;
+      case "timeout":
+        return "NetBird did not answer in time.";
     }
   }
 }

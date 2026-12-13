@@ -179,13 +179,44 @@ export const OrchestrationV2WorkflowOrigin = Schema.Struct({
 });
 export type OrchestrationV2WorkflowOrigin = typeof OrchestrationV2WorkflowOrigin.Type;
 
-/** The git work a move sent with its import, so a retry confirms that import as sent. */
-const OrchestrationV2ThreadHandoffBundle = Schema.Struct({
+/** A checkout's git work a move sends: a bundle of its branch and its working tree on top. */
+export const OrchestrationV2ThreadHandoffBundle = Schema.Struct({
   attachmentId: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
   branch: Schema.NullOr(GitRefName),
   tip: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
   snapshot: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
 });
+
+export const MAX_HANDOFF_SCRATCH_CHECKOUTS = 50;
+
+/**
+ * A No project thread's own folder as a move sends it, recreated under the No project folder
+ * there. Its uploads are pending attachments there.
+ */
+export const OrchestrationV2ThreadHandoffScratchFolder = Schema.Struct({
+  /** The folder's name, one path segment. */
+  name: TrimmedNonEmptyString.check(Schema.isMaxLength(255)),
+  /** Where in the folder the thread works, relative to it; omitted for the folder itself. */
+  cwd: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(1024))),
+  /** Its files outside any checkout: a bundle of one commit holding them. */
+  files: Schema.optional(
+    Schema.Struct({
+      attachmentId: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
+      commit: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
+    }),
+  ),
+  /** Its git checkouts, each at its relative path ("." for the folder itself). */
+  checkouts: Schema.Array(
+    Schema.Struct({
+      path: TrimmedNonEmptyString.check(Schema.isMaxLength(1024)),
+      bundle: OrchestrationV2ThreadHandoffBundle,
+      /** The remote the bundle builds on, fetched there and kept as its `origin`. */
+      remoteUrl: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(2048))),
+    }),
+  ).check(Schema.isMaxLength(MAX_HANDOFF_SCRATCH_CHECKOUTS)),
+});
+export type OrchestrationV2ThreadHandoffScratchFolder =
+  typeof OrchestrationV2ThreadHandoffScratchFolder.Type;
 
 /**
  * A thread moving to a linked environment. `pending` waits for the thread's turn to end;
@@ -201,6 +232,12 @@ export const OrchestrationV2ThreadHandoff = Schema.Union([
     continuationPrompt: Schema.optional(Schema.String),
     /** When the user accepted, as ISO text; a message after it keeps the thread here. */
     acceptedAt: Schema.optional(Schema.String),
+    autoPlaced: Schema.optionalKey(Schema.Literal(true)),
+    /**
+     * The user's own move, not an agent's request: messages sent meanwhile go with the thread,
+     * and queued ones run there.
+     */
+    idle: Schema.optionalKey(Schema.Literal(true)),
   }),
   Schema.Struct({
     state: Schema.Literal("departing"),
@@ -210,7 +247,13 @@ export const OrchestrationV2ThreadHandoff = Schema.Union([
     projectId: Schema.optional(ProjectId),
     continuationPrompt: Schema.optional(Schema.String),
     confirmingImport: Schema.optionalKey(Schema.Literal(true)),
+    /** Auto machine selection makes this move; the thread stays Auto-placed where it lands. */
+    autoPlaced: Schema.optionalKey(Schema.Literal(true)),
+    /** Nobody asked the agent to go on: the thread lands without starting a turn. */
+    idle: Schema.optionalKey(Schema.Literal(true)),
     sentBundle: Schema.optionalKey(OrchestrationV2ThreadHandoffBundle),
+    /** A No project thread's folder as sent, so a retry confirms that import as sent. */
+    sentScratch: Schema.optionalKey(OrchestrationV2ThreadHandoffScratchFolder),
   }),
   Schema.Struct({
     state: Schema.Literal("departed"),
@@ -601,6 +644,11 @@ export const OrchestrationV2AppThread = Schema.Struct({
   delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
   workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin),
   handoff: Schema.optional(OrchestrationV2ThreadHandoff),
+  /**
+   * Auto machine selection (load balancing) chose this machine, rather than the user pinning it.
+   * Carried to the new thread when a move lands. Absent reads false.
+   */
+  autoPlaced: Schema.optional(Schema.Boolean),
   /** Local branches from a previous move. The original child threads stay on the source. */
   movedSubagentBranches: Schema.optional(Schema.Array(GitRefName)),
   lineage: OrchestrationV2AppThreadLineage,
@@ -718,6 +766,9 @@ export const IDLE_COMPACTION_TEXT = "/compact";
  */
 export const RUN_STOPPED_BY_USER_REASON = "Stopped by user";
 export const RUN_STOPPED_BY_PROVIDER_REASON = "Stopped by the provider";
+
+/** Message IDs of the compactions placement queues before it moves or compacts a thread. */
+export const PLACEMENT_COMPACTION_MESSAGE_ID_PREFIX = "placement-compact:";
 
 interface CompactionMessageFields {
   readonly role: string;
@@ -2670,6 +2721,11 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
   workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin),
   handoff: Schema.optional(OrchestrationV2ThreadHandoff),
+  /**
+   * Auto machine selection (load balancing) chose this machine, rather than the user pinning it.
+   * Absent reads false.
+   */
+  autoPlaced: Schema.optional(Schema.Boolean),
   latestRunId: Schema.NullOr(RunId),
   latestRunRequestedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   latestRunStartedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
@@ -2766,6 +2822,7 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   delegatedFrom: OrchestrationV2ThreadShell.fields.delegatedFrom,
   workflowRun: OrchestrationV2ThreadShell.fields.workflowRun,
   handoff: OrchestrationV2ThreadShell.fields.handoff,
+  autoPlaced: OrchestrationV2ThreadShell.fields.autoPlaced,
   latestRunId: Schema.optionalKey(OrchestrationV2ThreadShell.fields.latestRunId),
   latestRunRequestedAt: OrchestrationV2ThreadShell.fields.latestRunRequestedAt,
   latestRunStartedAt: OrchestrationV2ThreadShell.fields.latestRunStartedAt,
@@ -3487,6 +3544,8 @@ export const OrchestrationV2Command = Schema.Union([
     branch: Schema.NullOr(GitRefName),
     worktreePath: Schema.NullOr(TrimmedNonEmptyString),
     toolOverrides: Schema.optional(ThreadToolOverrides),
+    /** Auto machine selection chose this machine; absent when the user pinned it. */
+    autoPlaced: Schema.optional(Schema.Boolean),
     /** The group the new thread starts in. Ignored while Thread groups is off. */
     group: Schema.optional(ThreadGroup),
     /** Only the server sets this; a client's thread.create never carries one. */
@@ -3669,6 +3728,8 @@ export const OrchestrationV2Command = Schema.Union([
     limitRecovery: Schema.optional(Schema.NullOr(OrchestrationV2LimitRecoveryUpdate)),
     /** Link (object) or unlink (null) a pull request; absent leaves it unchanged. */
     linkedPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
+    /** True hands the thread's machine back to Auto; false pins it where it is. */
+    autoPlaced: Schema.optional(Schema.Boolean),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.pull-request.link"),
@@ -3807,6 +3868,7 @@ export const OrchestrationV2Command = Schema.Union([
     titleSeed: Schema.optional(TrimmedNonEmptyString),
     modelSelection: Schema.optional(ModelSelection),
     sourcePlanRef: Schema.optional(Schema.Struct({ threadId: ThreadId, planId: PlanId })),
+    expectedLatestRunId: Schema.optional(RunId),
     restartContinuationOfRunId: Schema.optional(RunId),
     usageLimitContinuationOfRunId: Schema.optional(RunId),
     manualContinuationOfRunId: Schema.optional(RunId),
@@ -3814,6 +3876,8 @@ export const OrchestrationV2Command = Schema.Union([
     steerFollowUpAfterRunOrdinal: Schema.optional(NonNegativeInt),
     usageLimitRecoveryRequestId: Schema.optional(CommandId),
     deliveryIntent: Schema.optional(Schema.Literals(["auto", "steer", "restart"])),
+    /** Queues it held, as Stop leaves a queue, even when nothing runs. */
+    queueHeld: Schema.optional(Schema.Literal(true)),
     explicitQueue: Schema.optional(Schema.Literal(true)),
     delegatedCompletion: Schema.optional(
       Schema.Struct({
@@ -4134,10 +4198,9 @@ const OrchestrationV2InternalCommand = Schema.Union([
     threadId: ThreadId,
   }),
   /**
-   * Sets where a thread is in a move to a linked environment, or clears it
-   * (`handoff: null`). Moving to `pending` or `departing` requires none in
-   * progress, and `departing` requires no live or queued run, so a turn and
-   * a move never overlap. `expected` is the state this transition is from.
+   * Sets or clears (`handoff: null`) a thread's move; `expected` is the state it is from.
+   * `pending` and `departing` require none in progress; `departing` requires no live run,
+   * and queued runs only for the user's own (`idle`) move, which takes them along.
    */
   Schema.Struct({
     type: Schema.Literal("thread.handoff.update"),
@@ -4446,6 +4509,8 @@ export const OrchestrationV2ThreadLaunchInput = Schema.Struct({
       plainProjectBaseRef: Schema.optionalKey(GitRefName),
     })),
   ]),
+  /** Auto machine selection chose this machine; absent when the user pinned it. */
+  autoPlaced: Schema.optional(Schema.Boolean),
   /** The group a new thread starts in. Ignored for an existing thread or while Thread groups is off. */
   group: Schema.optional(ThreadGroup),
   initialMessage: Schema.optional(

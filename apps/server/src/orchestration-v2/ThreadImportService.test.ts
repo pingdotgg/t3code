@@ -152,6 +152,26 @@ it.effect("an import writes the conversation as imported history, once", () =>
   }),
 );
 
+it.effect("a thread Auto placed stays Auto-placed where it lands; a pinned one stays pinned", () =>
+  Effect.gen(function* () {
+    const dispatched = yield* Ref.make<ReadonlyArray<CommandId>>([]);
+    yield* Effect.gen(function* () {
+      const imports = yield* ThreadImportService.ThreadImportService;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+
+      const auto = yield* imports.importThread({ ...request, autoPlaced: true });
+      assert.isTrue((yield* projections.getThreadProjection(auto.threadId)).thread.autoPlaced);
+      assert.isTrue((yield* projections.getThreadShell(auto.threadId))?.autoPlaced);
+
+      const pinned = yield* imports.importThread({
+        ...request,
+        source: { ...source, handoffId: "handoff-pinned" },
+      });
+      assert.isUndefined((yield* projections.getThreadShell(pinned.threadId))?.autoPlaced);
+    }).pipe(Effect.provide(layerFor(dispatched)));
+  }),
+);
+
 it.effect("a continuation failure still confirms the imported thread", () =>
   Effect.gen(function* () {
     const dispatched = yield* Ref.make<ReadonlyArray<CommandId>>([]);

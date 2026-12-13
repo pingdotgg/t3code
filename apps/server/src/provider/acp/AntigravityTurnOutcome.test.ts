@@ -131,6 +131,13 @@ const STREAM_IDLE_TIMEOUT_ERROR = Buffer.from(
   "API error (attempt 1): request failed: stream idle timeout (5m0s): context deadline exceeded2(5a73b415-4a99-488e-8134-6f9bbc556d6f-213",
 );
 const UNKNOWN_INTERNAL_ERROR = errorPayload("unexpected planner state transition");
+// A gateway (CLIProxyAPI) in front of Google refuses a model no enabled account serves.
+const GATEWAY_MODEL_NOT_FOUND_ERROR = Buffer.concat([
+  Buffer.from([0x1a, 0x93, 0x03, 0x0a, 0x28]),
+  Buffer.from(
+    'Agent execution terminated due to error.\u0012\u00b0\u0001request failed (code 400): {"error":{"message":"unknown provider for model agy-david/gemini-4-neon-xhigh","type":"invalid_request_error","code":"model_not_found","param":"model"}}',
+  ),
+]);
 // The model's reply quoting the agent's quota notice is an ordinary planner response.
 const QUOTED_NOTICE = Buffer.from(
   "Usage Limit Reached\n\nYou have reached your current quota for this period. Your limit will reset in 1 hour.",
@@ -273,6 +280,18 @@ describe("watchAntigravityPromptOutcome", () => {
           class: "provider_error",
           message: "Request contains an invalid argument.",
           code: "INVALID_ARGUMENT",
+          retryable: false,
+        }),
+      );
+      assert.deepEqual(
+        yield* turn([
+          [USER_INPUT, input],
+          [ERROR_MESSAGE, GATEWAY_MODEL_NOT_FOUND_ERROR],
+        ]),
+        reusable({
+          class: "provider_error",
+          message: "unknown provider for model agy-david/gemini-4-neon-xhigh",
+          code: "model_not_found",
           retryable: false,
         }),
       );
