@@ -29,6 +29,7 @@ const mini: ExecutionEnvironmentDescriptor = {
   ...descriptorOf("environment-mini", "Mini", { issues: true }),
   platform: { os: "darwin", arch: "arm64" },
   serverVersion: "0.0.40",
+  build: { kind: "zone", commit: "3ab58d2623".padEnd(40, "0"), builtAt: "2026-12-13T01:02:03Z" },
   alwaysOn: true,
 };
 const laptop = descriptorOf("environment-laptop", "Laptop");
@@ -88,6 +89,7 @@ it.effect(
               route,
               platform: { os: "darwin", arch: "arm64" },
               serverVersion: "0.0.40",
+              build: mini.build,
               alwaysOn: true,
               missingCapabilities: ["threadPinning"],
               lastSeenAt: now,

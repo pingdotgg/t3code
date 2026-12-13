@@ -10,6 +10,7 @@ import {
   TrimmedNonEmptyString,
   TrimmedString,
 } from "./baseSchemas.ts";
+import { ServerBuild } from "./serverBuild.ts";
 import { SourceControlProviderKind } from "./sourceControl.ts";
 
 export const ORCHESTRATION_PROTOCOL_VERSION = 2;
@@ -272,6 +273,8 @@ export const ExecutionEnvironmentDescriptor = Schema.Struct({
    * for it or report it as failing. Absent on older servers and until two days are measured.
    */
   alwaysOn: Schema.optionalKey(Schema.Boolean),
+  /** The build it runs (fork, `serverBuild.ts`); absent on older servers, and dropped when unreadable. */
+  build: ForwardCompatibleOptional(ServerBuild),
   capabilities: ExecutionEnvironmentCapabilities,
 });
 export type ExecutionEnvironmentDescriptor = typeof ExecutionEnvironmentDescriptor.Type;

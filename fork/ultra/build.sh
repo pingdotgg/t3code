@@ -19,6 +19,8 @@ NODE_HOME=$(readlink -f "${INVAPP_NODE:-/opt/invz-$ZONE/node}") && [ -x "$NODE_H
 unset GITHUB_REPOSITORY INVAPP_DESKTOP_UPDATE_REPOSITORY T3CODE_DESKTOP_UPDATE_REPOSITORY
 # The pinned node first: one of the user's own beside pnpm (~/.local/bin) never runs the build.
 export PATH="$NODE_HOME/bin:$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin" CI=1 DO_NOT_TRACK=1 VP_REMOTE_CACHE=off
+# A zone's build, of the commit git archive wrote into the tree (apps/server/src/fork/buildStamp.ts): its servers say so in Your machines.
+export INVAPP_BUILD_KIND=zone
 cd "$1"
 # The record below is a whole build's alone: an earlier build's goes before anything is installed or built.
 rm -f .fork-node-version
