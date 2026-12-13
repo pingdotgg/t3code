@@ -1,4 +1,5 @@
 import { historyResponseItems } from "@t3tools/provider-core/server/handoffBudget";
+import { recordCodexSteers } from "./CodexSteerReceipts.ts";
 import {
   makeProviderTextDeltaCoalescer,
   type ProviderTextDeltaUpdate,
@@ -122,6 +123,39 @@ describe("CodexAdapterV2 context usage", () => {
       reasoningOutputTokens: 1_000,
       updatedAt: "2026-08-29T00:00:00.000Z",
     });
+  });
+});
+
+describe("CodexAdapterV2 restart steer receipts", () => {
+  it("only the replacement prompt's own receipt consumes its pending steers, once", () => {
+    const messageId = MessageId.make("replacement");
+    const carriedSteerMessageIds = [MessageId.make("one"), MessageId.make("two")];
+    const turn = {
+      subagent: null,
+      input: {
+        threadId: ThreadId.make("thread"),
+        runId: RunId.make("run"),
+        message: {
+          messageId,
+          carriedSteerMessageIds,
+          text: "one\n\ntwo\n\nreplace",
+          attachments: [],
+          createdBy: "user",
+          creationSource: "web",
+        },
+      },
+    } as const;
+    assert.deepEqual(recordCodexSteers({ ...turn, subagent: {} }, messageId), []);
+    assert.deepEqual(recordCodexSteers(turn, "another-message"), []);
+    assert.deepEqual(recordCodexSteers(turn, null), []);
+    assert.deepEqual(
+      recordCodexSteers(turn, messageId).map((event) => [event.messageId, event.status]),
+      [
+        ["one", "completed"],
+        ["two", "completed"],
+      ],
+    );
+    assert.deepEqual(recordCodexSteers(turn, messageId), []);
   });
 });
 
