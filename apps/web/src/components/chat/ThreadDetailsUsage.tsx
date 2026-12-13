@@ -36,6 +36,7 @@ import { UsageAccessDialog } from "../usage/UsageAccessDialog";
 import { readUsagePagePreferences, saveUsagePagePreferences } from "../usage/usagePagePreferences";
 import { formatContextWindowCompactionMessage } from "./compaction.logic";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
+import { THREAD_DETAILS_PANEL_LOCKED_ROW_CLASS } from "./threadDetailsPanelStyles";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import {
   nextPoolReset,
@@ -110,7 +111,9 @@ export function ThreadDetailsUsage({
       headingId="thread-details-usage-heading"
       title={gt`Usage limits`}
       showHeading={false}
-      data-thread-details-compact-rows
+      data-thread-details-compact-rows={
+        limits?.needsUsageAccess || rows.length === 0 ? true : undefined
+      }
     >
       <div
         ref={limitsRef}
@@ -135,45 +138,48 @@ export function ThreadDetailsUsage({
         ) : null}
         {Object.entries(groups).map(([key, group]) => {
           const { driver, accountLabel, window: first } = group[0];
-          const pool = "columns" in first ? first : null;
+          const pool = "members" in first ? first : null;
           const label =
             (driver === provider?.driver && !pool && provider?.displayName?.trim()) ||
             (driver ? (providerClients.get(driver)?.label ?? driver) : gt`Usage limits`);
           const count = pool?.columns.length ?? 1;
           return (
-            <div key={key} className="col-span-3 min-w-0 px-1">
-              <div className="flex min-h-6 items-center gap-2 px-1.5 text-muted-foreground">
+            <div key={key} className="col-span-3 min-w-0">
+              <div className={cn("flex items-center", THREAD_DETAILS_PANEL_LOCKED_ROW_CLASS)}>
                 {driver ? (
                   <ProviderInstanceIcon
                     driverKind={driver}
                     displayName={label}
-                    size="compact"
-                    className="size-4"
+                    iconClassName="size-4"
                   />
                 ) : null}
-                <span className="truncate">{label}</span>
-                {accountLabel ? (
-                  <span className="truncate">{accountLabel}</span>
-                ) : count > 1 ? (
-                  <span className="truncate">
-                    {m(
-                      msg`${plural(
-                        { count },
-                        {
-                          one: part`${{ count }} account`,
-                          other: part`${{ count }} accounts`,
-                        },
-                      )}`,
-                    )}
-                  </span>
-                ) : null}
-                <span className="ms-auto shrink-0">
+                <span className="flex min-w-0 items-baseline gap-1.5">
+                  <span className="truncate">{label}</span>
+                  {accountLabel ? (
+                    <span className="truncate text-xs font-normal text-muted-foreground">
+                      {accountLabel}
+                    </span>
+                  ) : count > 1 ? (
+                    <span className="truncate text-xs font-normal text-muted-foreground">
+                      {m(
+                        msg`${plural(
+                          { count },
+                          {
+                            one: part`${{ count }} account`,
+                            other: part`${{ count }} accounts`,
+                          },
+                        )}`,
+                      )}
+                    </span>
+                  ) : null}
+                </span>
+                <span className="ms-auto shrink-0 text-xs font-normal text-muted-foreground">
                   {showUsed
                     ? gt({ context: "consumed usage" })`Used`
                     : gt({ context: "remaining usage" })`Left`}
                 </span>
               </div>
-              <div className="flex flex-wrap gap-x-3 gap-y-0.5">
+              <div className="mx-1 mt-0.5 flex flex-wrap gap-x-3 gap-y-1 overflow-clip">
                 {group.map(({ key, window }) => (
                   <LimitRow
                     key={key}
@@ -347,7 +353,8 @@ function LimitRow({
   const ahead =
     pace === "ahead" && left > 0 && untilReset !== null && left < untilReset && untilReset < 100;
   const tone = limitTone(left, ahead);
-  const resetsAt = "resetsAt" in window ? window.resetsAt : next?.member.window.resetsAt;
+  const tick = timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed);
+  const resetsAt = "members" in window ? next?.member.window.resetsAt : window.resetsAt;
   const resetAt = resetsAt ? Date.parse(resetsAt) : Number.NaN;
   const reset =
     resetsAt && resetAt > now
@@ -390,12 +397,34 @@ function LimitRow({
             }
             aria-describedby={details.length > 0 ? descriptionId : undefined}
             className={cn(
-              "flex min-h-7 min-w-[min(7rem,100%)] grow items-center justify-between gap-1 rounded-lg px-1.5 outline-none hover:bg-black/[0.035] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring active:bg-black/[0.06] data-popup-open:bg-black/[0.035] dark:hover:bg-white/[0.08] dark:active:bg-white/[0.12] dark:data-popup-open:bg-white/[0.08]",
+              "relative isolate flex min-h-8 min-w-[min(7rem,100%)] grow items-center justify-between gap-1 rounded-md px-2 py-1 text-foreground/80 outline-none before:absolute before:-start-1.5 before:h-4 before:w-px before:bg-foreground/20 hover:text-foreground hover:bg-black/[0.035] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring active:bg-black/[0.06] data-popup-open:bg-black/[0.035] dark:hover:bg-white/[0.08] dark:active:bg-white/[0.12] dark:data-popup-open:bg-white/[0.08]",
               wide ? "basis-full" : "basis-[45%]",
             )}
           />
         }
       >
+        <span
+          aria-hidden
+          className="pointer-events-none absolute inset-0 -z-10 overflow-hidden rounded-[inherit] bg-foreground/[0.035] dark:bg-foreground/[0.055]"
+        >
+          <span
+            className={cn(
+              "absolute inset-y-0 start-0",
+              tone === "error"
+                ? "bg-error/15"
+                : tone === "warning"
+                  ? "bg-warning/15"
+                  : "bg-foreground/10",
+            )}
+            style={{ width: `${displayed}%` }}
+          />
+          {tick !== null ? (
+            <span
+              className="absolute inset-y-0 w-px border-y-5 border-foreground/50"
+              style={{ insetInlineStart: `clamp(3px, ${tick}%, calc(100% - 4px))` }}
+            />
+          ) : null}
+        </span>
         <span className="min-w-0 wrap-anywhere">{window.label}</span>
         <span
           className={cn(
