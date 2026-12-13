@@ -7,7 +7,6 @@ import {
   hideHostPressure,
   shownHostPressureKinds,
 } from "@t3tools/client-runtime/host-pressure-dismissals";
-import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
@@ -34,7 +33,7 @@ import { useQuietThreadShell, useServerConfigs } from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { environmentPresentations } from "../../state/presentation";
-import { threadHandoffEnvironment } from "../../state/threadHandoff";
+import { useCanMoveThreads } from "../../state/threadHandoff";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { hostPressureAgentUsage } from "./hostPressureAgentUsage";
 
@@ -50,7 +49,6 @@ type Strained = {
   /** Severe kinds this device has not hidden, most actionable first. */
   readonly kinds: ReadonlyArray<HostPressureKind>;
   readonly canForceStop: boolean;
-  readonly offersLinks: boolean;
 };
 
 /**
@@ -90,7 +88,6 @@ export function HostPressurePill(props: {
                   pressure,
                   kinds,
                   canForceStop: config.environment.capabilities.threadForceStop === true,
-                  offersLinks: offersLinkedEnvironments(config),
                 },
               ]
             : [];
@@ -320,7 +317,6 @@ function AgentRows(props: { readonly entry: Strained; readonly onOpenThread: Ope
       agent={agent}
       rankedBy={rankedBy}
       canForceStop={props.entry.canForceStop}
-      offersLinks={props.entry.offersLinks}
       onOpenThread={props.onOpenThread}
     />
   ));
@@ -331,7 +327,6 @@ function HostPressureAgentRow(props: {
   readonly agent: HostPressureAgent;
   readonly rankedBy: "memory" | "cpu";
   readonly canForceStop: boolean;
-  readonly offersLinks: boolean;
   readonly onOpenThread: OpenThread;
 }) {
   const gt = useGT();
@@ -348,8 +343,7 @@ function HostPressureAgentRow(props: {
   });
   const [stopping, setStopping] = useState(false);
   const canMove =
-    useAtomValue(threadHandoffEnvironment.start.permissionAtom(props.environmentId)) &&
-    props.offersLinks &&
+    useCanMoveThreads(props.environmentId) &&
     thread !== null &&
     threadCanStartHandoff(thread.handoff) &&
     threadRuntimeCanArchive(thread.runtime);
