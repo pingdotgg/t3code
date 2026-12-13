@@ -913,7 +913,7 @@ const makeLaptop = (
 const parentThreadId = ThreadId.make("thread:laptop-parent");
 const parentRunId = RunId.make("run:laptop-parent");
 const parentRootNode = NodeId.make("node:laptop-parent:root");
-const parentScope: McpInvocationContext.McpInvocationScope = {
+const parentScope: McpInvocationContext.McpThreadInvocationScope = {
   environmentId: laptop.environmentId,
   requestNamespace: "provider-session:laptop-parent",
   thread: {
@@ -1624,7 +1624,7 @@ it.effect.each(["task_cancel", "row Stop", "parent Stop", "Stop commit"] as cons
           const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
           const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
           // The task ends here while nothing says what its launch started there.
-          const taskId = yield* Effect.scoped(
+          const launching = yield* Effect.scoped(
             Effect.gen(function* () {
               const retries = yield* steppedRetries;
               const before = yield* makeLaptop(database, offers, linking).pipe(
@@ -1638,6 +1638,9 @@ it.effect.each(["task_cancel", "row Stop", "parent Stop", "Stop commit"] as cons
               });
               const task = delegated.structuredContent as { taskId: NodeId };
               yield* Queue.take(retries.failed);
+              const pending = (yield* before.orchestrator.getThreadProjection(
+                parentThreadId,
+              )).subagents.find((candidate) => candidate.id === task.taskId)!;
               if (ending === "task_cancel") {
                 const cancelled = yield* before.call("task_cancel", { taskId: task.taskId });
                 expect(cancelled.structuredContent).toMatchObject({ status: "cancel_requested" });
@@ -1684,9 +1687,10 @@ it.effect.each(["task_cancel", "row Stop", "parent Stop", "Stop commit"] as cons
               expect(yield* taskResult(before, task.taskId)).toMatchObject({
                 status: ending === "task_cancel" ? "cancelled" : "interrupted",
               });
-              return task.taskId;
+              return pending;
             }),
           );
+          const taskId = launching.id;
           expect(yield* Ref.get(thread.launched)).not.toBeNull();
           expect(yield* Ref.get(thread.interrupted)).toBe(0);
 
@@ -1699,6 +1703,10 @@ it.effect.each(["task_cancel", "row Stop", "parent Stop", "Stop commit"] as cons
           const stopped = yield* stoppedThere(after, taskId, null);
           expect(stopped?.remoteChild?.threadId).toBe(yield* Ref.get(thread.launched));
           expect(stopped?.status).toBe(ending === "task_cancel" ? "cancelled" : "interrupted");
+          // A cancel that read the launch before Stop must not reopen the confirmed stop.
+          const sequence = yield* after.threads.getThreadEventSequence(parentThreadId);
+          yield* after.remote.cancel(parentScope, launching, { clientRequestId: "late-cancel" });
+          expect(yield* after.threads.getThreadEventSequence(parentThreadId)).toBe(sequence);
           if (ending === "Stop commit") {
             // The queued effect of that Stop must not add a second stop after attachment.
             expect(yield* after.worker.drain()).toBeGreaterThan(0);

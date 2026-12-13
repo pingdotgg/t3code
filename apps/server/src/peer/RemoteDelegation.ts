@@ -1289,7 +1289,7 @@ const make = Effect.gen(function* () {
   const complete = Effect.fn("RemoteDelegation.complete")(function* (
     parentThreadId: ThreadId,
     taskId: NodeId,
-    status: "completed" | "failed" | "cancelled" | "interrupted",
+    status: "completed" | "failed" | "cancelled" | "interrupted" | "cancel-launch",
     result: string,
     stoppedThere: "ran-out" | "stopped" | undefined,
     stopCount?: number,
@@ -1302,7 +1302,8 @@ const make = Effect.gen(function* () {
         commandId: CommandId.make(`command:remote-task-complete:${taskId}:${attempt}`),
         parentThreadId,
         taskId,
-        status,
+        status: status === "cancel-launch" ? "cancelled" : status,
+        ...(status === "cancel-launch" ? { cancelLaunch: true } : {}),
         result,
         ...(stoppedThere === undefined ? {} : { stoppedThere }),
         ...(stopCount === undefined ? {} : { stopCount }),
@@ -1934,7 +1935,7 @@ const make = Effect.gen(function* () {
           yield* complete(
             task.threadId,
             task.id,
-            "cancelled",
+            "cancel-launch",
             `${cancelled} Its launch in ${task.remoteLaunch.label} had no answer yet: a thread it started there is stopped once it is found, and may still be running until then.`,
             undefined,
           ).pipe(recordFailed);

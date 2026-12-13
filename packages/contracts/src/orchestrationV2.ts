@@ -4218,6 +4218,8 @@ const OrchestrationV2InternalCommand = Schema.Union([
     parentThreadId: ThreadId,
     taskId: NodeId,
     status: Schema.Literals(["completed", "failed", "cancelled", "interrupted"]),
+    /** The caller saw a pending launch and has not sent a stop to the peer. */
+    cancelLaunch: Schema.optional(Schema.Literal(true)),
     result: Schema.String,
     executedModel: Schema.optional(Schema.String),
     /**

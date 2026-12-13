@@ -12005,6 +12005,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // a run that ended by itself does not settle a stop the task here still owes.
     if (task.result !== null) {
       if (task.remoteChild === undefined) return;
+      // A cancel read before attachment sent nothing to the peer. If a result or Stop
+      // won the race, it has no lost stop to retry. A failed local follow can still owe one.
+      if (
+        command.cancelLaunch &&
+        (task.status !== "failed" || task.remoteChild.stoppedThere !== undefined)
+      )
+        return;
       // A Stop or cancel here that lost the race to the result still owes its stop.
       if (command.stoppedThere === undefined) {
         // A separate Stop after this cancel already owns the next generation.
