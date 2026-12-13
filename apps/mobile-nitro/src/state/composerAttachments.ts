@@ -3,6 +3,7 @@ import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
 import { IMAGE_ATTACHMENT_MAX_EDGE } from "@t3tools/client-runtime/image-attachment-size";
 import {
   attachmentUploadError,
+  AttachmentUploadRejectedError,
   type AttachmentUploadStatus,
   createAttachmentUploadRegistry,
 } from "@t3tools/client-runtime/state/attachment-uploads";
@@ -193,7 +194,7 @@ async function transfer(
           httpStatus: status,
           detail,
         })
-      : new Error(detail);
+      : new AttachmentUploadRejectedError({ message: detail, httpStatus: status });
   }
 }
 

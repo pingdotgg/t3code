@@ -16,6 +16,11 @@ export class AttachmentUploadError extends Schema.TaggedError<AttachmentUploadEr
   { message: Schema.String, i18nMessage: Schema.optionalKey(MarkedText), cause: Schema.Defect() },
 ) {}
 
+export class AttachmentUploadRejectedError extends Schema.TaggedError<AttachmentUploadRejectedError>()(
+  "AttachmentUploadRejectedError",
+  { message: Schema.String, httpStatus: Schema.Number },
+) {}
+
 const isAttachmentUploadError = Schema.is(AttachmentUploadError);
 
 export function attachmentUploadError(cause: unknown): AttachmentUploadError {

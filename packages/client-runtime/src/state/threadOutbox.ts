@@ -66,6 +66,7 @@ export function shouldRetryThreadOutboxDelivery(error: unknown): boolean {
     switch (error._tag) {
       case "OrchestrationDispatchCommandError":
       case "EnvironmentAuthorizationError":
+      case "AttachmentUploadRejectedError":
         return false;
       case "ConnectionTransientError":
       case "RpcClientError":

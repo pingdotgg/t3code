@@ -159,8 +159,8 @@ it("keeps a new chat queued when its upload hits a temporary server error", asyn
       {
         id: "picked",
         kind: "file",
-        path: "composer-attachments/notes.txt",
-        name: "notes.txt",
+        path: "composer-attachments/RpcClientError.log",
+        name: "RpcClientError.log",
         mimeType: "text/plain",
         sizeBytes: 1,
         width: 0,
@@ -178,4 +178,5 @@ it("keeps a new chat queued when its upload hits a temporary server error", asyn
   uploadCacheFile.mockResolvedValueOnce(413);
   const tooLarge = await send();
   expect(tooLarge._tag === "Failed" && shouldRetryThreadOutboxDelivery(tooLarge.error)).toBe(false);
+  expect(tooLarge._tag === "Failed" && tooLarge.message).toContain("RpcClientError.log' (413)");
 });
