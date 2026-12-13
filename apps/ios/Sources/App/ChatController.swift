@@ -1003,6 +1003,9 @@ final class ChatController: UIViewController {
         let subscriptionChanged = old?.subscription != next.subscription
         if moved || subscriptionChanged || old?.isCached != next.isCached { updateBanner() }
         let runningChanged = old?.thread.isRunning != next.thread.isRunning
+        if old?.thread.isRunning == true, runningChanged || old?.thread.activeRunId != next.thread.activeRunId {
+            expireTurnActions()
+        }
         if moved || subscriptionChanged || runningChanged || old?.thread.title != next.thread.title || old?.thread.branch != next.thread.branch {
             updateHeading()
         }

@@ -2,6 +2,8 @@ import UIKit
 
 extension UIAction.Identifier {
     static let restoreDraft = Self("thread.restoreDraft")
+    static let stopTurn = Self("thread.stop")
+    static let pauseFollow = Self("thread.pauseFollow")
 }
 
 // A link can move before the finger lands. Hold the reply at touch-down
@@ -326,10 +328,14 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         let pause = liveReply && followsLatest
         guard pause || (!followsEnd && !rows.isEmpty) else { return nil }
         let name = pause ? String(localized: "Pause auto-scroll") : String(localized: "Jump to latest message")
-        let action = UIAction(title: name, image: UIImage(systemName: pause ? "pause.fill" : "arrow.down")) {
-            [weak self] _ in
+        let run = filter.activeRun
+        let action = UIAction(title: name, image: UIImage(systemName: pause ? "pause.fill" : "arrow.down"),
+                              identifier: pause ? .pauseFollow : nil) { [weak self] _ in
             guard let self else { return }
-            if pause { holdPosition() } else { scrollToBottom() }
+            if pause {
+                guard liveReply, filter.activeRun == run else { return }
+                holdPosition()
+            } else { scrollToBottom() }
         }
         if pause { action.accessibilityHint = String(localized: "The reply keeps streaming.") }
         return action

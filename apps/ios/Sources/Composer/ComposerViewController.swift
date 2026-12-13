@@ -2027,7 +2027,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         let identity = draftIdentity
         let run = (parent as? ChatController)?.thread?.activeRunId
         return UIAction(title: String(localized: "Stop turn"), subtitle: destination,
-                        image: UIImage(systemName: "stop.fill"), attributes: .destructive) { [weak self] _ in
+                        image: UIImage(systemName: "stop.fill"), identifier: .stopTurn, attributes: .destructive) { [weak self] _ in
             guard let self, draftIdentity == identity, (parent as? ChatController)?.thread?.activeRunId == run else { return }
             interrupt()
         }
