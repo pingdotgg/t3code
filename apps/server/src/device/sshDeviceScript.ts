@@ -213,9 +213,20 @@ async function install(name, version, entry) {
     return help.status === 0 && /\bemulated\b/.test(text) && !/\bimagefile\b/.test(text) ? ['-camera-' + facing, 'emulated'] : [];
   }) : [];
   const emulatorExtraArgs = [cameraArgs.join(' '), process.env.EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS].filter(Boolean).join(' ');
+  const hubEnvironment = { ...process.env };
+  const uid = process.getuid?.();
+  if (process.platform === 'linux' && hubEnvironment.XDG_RUNTIME_DIR === undefined && uid !== undefined) {
+    // Non-interactive SSH sessions can omit the emulator's gRPC discovery directory.
+    const runtimeDir = '/run/user/' + uid;
+    try {
+      const stat = fs.statSync(runtimeDir);
+      if (stat.isDirectory() && stat.uid === uid) hubEnvironment.XDG_RUNTIME_DIR = runtimeDir;
+    } catch {}
+  }
+  const runtimeDir = hubEnvironment.XDG_RUNTIME_DIR;
   let hub = read(hubFile);
   // A hub recorded without a token predates --require-token and is replaced.
-  if (!hub || hub.owner !== owner || !hub.token || hub.entryPath !== hubEntry || hub.platform !== hubPlatform || hub.emulatorExtraArgs !== emulatorExtraArgs || !await healthy(hub.port, '/readyz')) {
+  if (!hub || hub.owner !== owner || !hub.token || hub.entryPath !== hubEntry || hub.platform !== hubPlatform || hub.emulatorExtraArgs !== emulatorExtraArgs || hub.runtimeDir !== runtimeDir || !await healthy(hub.port, '/readyz')) {
     await stopHub(hub);
     for (let attempt = 0; attempt < 5; attempt++) {
       const hubPort = await port();
@@ -228,12 +239,12 @@ async function install(name, version, entry) {
       // logStart is a byte offset, so cut the log before decoding any multibyte text in it.
       const announcedToken = () => /\btoken=([\w.~-]+)/.exec(fs.readFileSync(logFile).subarray(logStart).toString('utf8'))?.[1];
       const child = spawn(process.execPath, [hubEntry, '--port', String(hubPort), '--host', '127.0.0.1', '--require-token', '--hide-sidebar', '--hide-boot-device', ...(hubPlatform ? ['--platform', hubPlatform] : [])], {
-        cwd: state, detached: true, stdio: ['ignore', log, log], env: { ...process.env, EXPO_DEVICE_HUB_STATE_DIR: state, EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS: emulatorExtraArgs, FORCE_COLOR: '0', NO_COLOR: '1' },
+        cwd: state, detached: true, stdio: ['ignore', log, log], env: { ...hubEnvironment, EXPO_DEVICE_HUB_STATE_DIR: state, EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS: emulatorExtraArgs, FORCE_COLOR: '0', NO_COLOR: '1' },
       });
       try { await new Promise((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); }); }
       finally { fs.closeSync(log); }
       child.unref();
-      hub = { owner, pid: child.pid, port: hubPort, entryPath: hubEntry, platform: hubPlatform, emulatorExtraArgs };
+      hub = { owner, pid: child.pid, port: hubPort, entryPath: hubEntry, platform: hubPlatform, emulatorExtraArgs, runtimeDir };
       write(hubFile, hub);
       const deadline = Date.now() + 30000;
       let listening = false;
