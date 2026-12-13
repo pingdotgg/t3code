@@ -1,5 +1,6 @@
 import type { ModelPreferences } from "@t3tools/contracts/settings";
 import {
+  DEFAULT_BACKGROUND_ACTIVITY_PROFILE,
   DEFAULT_MODEL_BY_PROVIDER,
   DEFAULT_TEXT_GENERATION_MODEL,
   DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,
@@ -559,12 +560,19 @@ export function applyServerSettingsPatch(
         }),
     ...(backgroundActivity !== undefined
       ? {
-          backgroundActivity: {
-            ...deepMerge(currentBackgroundActivity, backgroundActivity),
-            ...(backgroundActivity.overrides !== undefined
-              ? { overrides: backgroundActivity.overrides }
-              : {}),
-          },
+          backgroundActivity: replaceMaps
+            ? {
+                schemaVersion: 1 as const,
+                profile: DEFAULT_BACKGROUND_ACTIVITY_PROFILE,
+                overrides: {},
+                ...backgroundActivity,
+              }
+            : {
+                ...deepMerge(currentBackgroundActivity, backgroundActivity),
+                ...(backgroundActivity.overrides !== undefined
+                  ? { overrides: backgroundActivity.overrides }
+                  : {}),
+              },
         }
       : { backgroundActivity: currentBackgroundActivity }),
     ...(backgroundActivity === undefined && backgroundActivityPatch !== undefined

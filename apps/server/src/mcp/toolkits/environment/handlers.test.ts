@@ -15,6 +15,7 @@ import {
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import * as Ref from "effect/Ref";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
@@ -436,6 +437,17 @@ describe("t3_settings_update", () => {
 
   it.effect("replaces a per-entry map with the whole new value", () =>
     Effect.gen(function* () {
+      const background = {
+        profile: "custom",
+        overrides: { providerHealthRefreshInterval: 60_000 },
+      } as const;
+      expect(
+        yield* call("t3_settings_update", { settings: { backgroundActivity: background } }),
+      ).toMatchObject({
+        settings: [
+          { key: "backgroundActivity", value: { ...background, baseProfile: "balanced" } },
+        ],
+      });
       for (const providers of [{ gitlab: true }, {}]) {
         expect(
           yield* call("t3_settings_update", {
@@ -458,6 +470,12 @@ describe("t3_settings_update", () => {
           Effect.succeed(liveThreadShell(threadId)),
           Settings.ServerSettingsService.layerTest({
             offeredSourceControlProviders: { github: true },
+            backgroundActivity: {
+              schemaVersion: 1,
+              profile: "custom",
+              baseProfile: "battery-saver",
+              overrides: { automaticGitFetchInterval: Duration.seconds(10) },
+            },
           }),
         ),
       ),
