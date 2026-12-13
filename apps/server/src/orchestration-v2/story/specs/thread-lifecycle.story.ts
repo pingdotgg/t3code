@@ -6,6 +6,7 @@ import {
   ScheduledTaskId,
 } from "@t3tools/contracts";
 
+import { threadShellFromProjection } from "../../ProjectionStore.ts";
 import { Provider, Story, Thread } from "../Story.ts";
 
 describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
@@ -111,6 +112,50 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
             Story.emit(Provider.turnCompleted(t1)),
           ]
         : []),
+    );
+  });
+
+  it.effect("unsettles a settled native child when the parent resumes its task", () => {
+    const story = Story.make({ name: "lifecycle-native-child-resume" });
+    const parent = Thread.ref("native-resume-parent");
+    const child = Thread.ref("native-resume-child");
+    return story(
+      Story.runningTurn(parent, "spawn a subagent"),
+      Story.emit(Provider.nativeChild(parent, { child, status: "running" })),
+      Story.emit(Provider.nativeChild(parent, { child, status: "completed", result: "done" })),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.when(Thread.settle(child)),
+      Story.projection(child, (p) => {
+        assert.equal(p.thread.settledOverride, "settled");
+      }),
+
+      // Claude's SendMessage continues the same native task on a later parent turn.
+      Story.when(Thread.send(parent, "continue that subagent")),
+      Story.turnStarts(parent, "continue that subagent"),
+      Story.emit(Provider.nativeChild(parent, { child, status: "running" })),
+      Story.projection(child, (p) => {
+        assert.isNull(p.thread.settledOverride);
+        assert.isNull(p.thread.settledAt);
+        // The child has no runs, so its shell presents the runless work as its activity.
+        assert.lengthOf(p.runs, 0);
+        assert.equal(threadShellFromProjection(p).activityRunStatus, "running");
+      }),
+      Story.shell(child, (shell, index) => {
+        assert.isNull(shell.latestRunId);
+        assert.equal(shell.activityRunStatus, "running");
+        assert.isNotNull(shell.activityRunStartedAt);
+        // Snapshots that omit idle subagents keep it.
+        assert.isTrue(index?.mayBeLive);
+      }),
+
+      Story.emit(Provider.nativeChild(parent, { child, status: "completed", result: "again" })),
+      Story.projection(child, (p) => {
+        assert.isNull(threadShellFromProjection(p).activityRunStatus);
+      }),
+      Story.shell(child, (shell) => {
+        assert.isNull(shell.activityRunStatus);
+        assert.isNull(shell.activityRunStartedAt);
+      }),
     );
   });
 
