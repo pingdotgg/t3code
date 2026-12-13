@@ -7,6 +7,7 @@ import {
   type OrchestrationV2Command,
   type OrchestrationV2LinkedSender,
   type OrchestrationV2Notification,
+  type OrchestrationV2ServerCommand,
   type OrchestrationV2StoredEvent,
   type OrchestrationV2ThreadProjection,
   type ProjectId,
@@ -34,7 +35,7 @@ export interface CommandContext {
   readonly nextMessageId: (prefix: string) => MessageId;
 }
 
-type Built = Effect.Effect<OrchestrationV2Command, StepFailed>;
+type Built = Effect.Effect<OrchestrationV2ServerCommand, StepFailed>;
 
 interface CommandBuilderBase {
   readonly _tag: "CommandBuilder";
@@ -665,6 +666,47 @@ export const Thread = {
         commandId: ctx.nextCommandId("mark-unread"),
         threadId: tid,
       }),
+  }),
+
+  /** The sync PullRequestWatchReactor records when a watched PR changes, waking the thread. */
+  prWatchWake: (threadId: ThreadId, number: number, text: string): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: `prWatchWake (#${number})`,
+    threadId,
+    build: Effect.fn("Story.Thread.prWatchWake")(function* (ctx, tid) {
+      const shell = yield* ctx.orchestrator
+        .getThreadShell(tid)
+        .pipe(Effect.mapError((cause) => new StepFailed({ message: `${tid}: ${cause.message}` })));
+      const watch = shell?.pullRequests?.find((link) => link.number === number)?.watch;
+      if (watch === undefined) {
+        return yield* new StepFailed({
+          message: `Thread.prWatchWake: ${tid} does not watch #${number}`,
+        });
+      }
+      const command: Extract<
+        OrchestrationV2ServerCommand,
+        { readonly type: "thread.pull-request-watch.sync" }
+      > = {
+        type: "thread.pull-request-watch.sync",
+        commandId: ctx.nextCommandId("pr-watch-wake"),
+        threadId: tid,
+        host: "github.com",
+        repository: "pingdotgg/t3code",
+        number,
+        startedAt: watch.startedAt,
+        watch: { ...watch, wakes: watch.wakes + 1 },
+        wake: {
+          messageId: ctx.nextMessageId("pr-watch-wake"),
+          text,
+          notification: {
+            source: { kind: "monitor" },
+            outcome: "failed",
+            summary: `#${number}: checks failed`,
+          },
+        },
+      };
+      return command;
+    }),
   }),
 
   archive: (threadId: ThreadId): CommandBuilder => ({
