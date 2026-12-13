@@ -1332,7 +1332,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       layoutResizedRef.current = false;
     });
   };
-  const pinEndOnResize = useStableCallback((previousHeight: number) => {
+  const pinEndOnResize = useStableCallback((previousHeight?: number) => {
     if (maintainScrollAtEnd !== TIMELINE_MAINTAIN_SCROLL_AT_END_SMOOTH) return;
     const list = listRef.current;
     if (!list) return;
@@ -1340,7 +1340,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     // Scroll requests clear isFollowingEnd while settling, so also honor the pre-resize end band.
     if (
       !state.isFollowingEnd &&
-      !resolveTimelineIsAtEnd({ ...state, scrollLength: previousHeight })
+      !resolveTimelineIsAtEnd({ ...state, scrollLength: previousHeight ?? state.scrollLength })
     ) {
       return;
     }
@@ -1364,10 +1364,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   );
   const handleItemSizeChanged = useStableCallback(() => {
     scheduleMinimapRefresh();
-    if (!layoutResizedRef.current) return;
-    const previousHeight =
-      listViewportSizeRef.current?.height ?? listRef.current?.getState().scrollLength ?? 0;
-    pinEndOnResize(previousHeight);
+    if (layoutResizedRef.current) pinEndOnResize();
   });
   // The content lane only moves or changes width with the viewport, the chat
   // width setting or the canvas insets (which resize its row frame), never with
