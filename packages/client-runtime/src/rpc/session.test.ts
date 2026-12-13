@@ -1060,7 +1060,10 @@ describe("RpcSessionFactory", () => {
           },
         };
 
-        const { factory, sockets } = yield* makeFactory({ pingInterval: "10 seconds" });
+        const { factory, sockets } = yield* makeFactory({
+          pingInterval: "10 seconds",
+          pingReplyGrace: "5 seconds",
+        });
         const session = yield* factory
           .connect(PREPARED)
           .pipe(Effect.provideService(Clock.Clock, throttledClock));
@@ -1087,6 +1090,10 @@ describe("RpcSessionFactory", () => {
         expect(sentPings()).toHaveLength(1);
         expect(closedFiber.pollUnsafe()).toBeUndefined();
 
+        // The delayed probe gets the reply grace even though the last frame is 26s old.
+        yield* TestClock.adjust("4999 millis");
+        expect(closedFiber.pollUnsafe()).toBeUndefined();
+
         socket.serverMessage(encodeJson({ _tag: "Pong" }));
         yield* TestClock.adjust(0);
 
@@ -1099,7 +1106,11 @@ describe("RpcSessionFactory", () => {
         expect(sentPings()).toHaveLength(2);
         expect(closedFiber.pollUnsafe()).toBeUndefined();
 
-        yield* TestClock.adjust("10 seconds");
+        yield* TestClock.adjust("4999 millis");
+        expect(closedFiber.pollUnsafe()).toBeUndefined();
+
+        yield* TestClock.adjust("1 millis");
+        expect(closedFiber.pollUnsafe()).toBeDefined();
         expect(yield* Fiber.join(closedFiber)).toMatchObject({
           _tag: "ConnectionTransientError",
           reason: "transport",

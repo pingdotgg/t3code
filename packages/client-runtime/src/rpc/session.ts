@@ -82,6 +82,7 @@ function withIdleOnlyClientPings(
   options: {
     readonly pingInterval: Duration.Duration;
     readonly pingTimeout: Duration.Duration;
+    readonly pingReplyGrace: Duration.Duration;
     readonly onPingTimeout: () => void;
   },
 ): Socket.Socket {
@@ -92,7 +93,10 @@ function withIdleOnlyClientPings(
   }
   const intervalNanos = Duration.toNanosUnsafe(options.pingInterval);
   const timeoutNanos = Duration.toNanosUnsafe(options.pingTimeout);
-  const probeReplyWindowNanos = minBigInt(intervalNanos, timeoutNanos);
+  const probeReplyWindowNanos = minBigInt(
+    Duration.toNanosUnsafe(options.pingReplyGrace),
+    timeoutNanos,
+  );
   return Socket.make({
     reader: Effect.gen(function* () {
       const reader = yield* socket.reader;
@@ -194,6 +198,7 @@ export interface RpcSessionOptions {
   readonly providerStatusDeltas?: boolean;
   readonly modelCapabilityProfiles?: boolean;
   readonly pingInterval?: Duration.Input;
+  readonly pingReplyGrace?: Duration.Input;
   readonly onInitialConfig?: () => void;
 }
 
@@ -360,6 +365,10 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     options.pingInterval === undefined
       ? DEFAULT_PING_INTERVAL
       : Duration.fromInputUnsafe(options.pingInterval);
+  const pingReplyGrace =
+    options.pingReplyGrace === undefined
+      ? pingInterval
+      : Duration.min(pingInterval, Duration.fromInputUnsafe(options.pingReplyGrace));
   const withoutDeltaOptions = (
     input: ServerConfigSubscriptionInput,
   ): ServerConfigSubscriptionInput => {
@@ -433,6 +442,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
         return withIdleOnlyClientPings(socket, clock, {
           pingInterval,
           pingTimeout: PING_TIMEOUT_DURATION,
+          pingReplyGrace,
           onPingTimeout: () => {
             pingTimedOut = true;
           },
