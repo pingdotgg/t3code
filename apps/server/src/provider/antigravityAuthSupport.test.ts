@@ -548,6 +548,36 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
     }),
   );
 
+  // agy denies a read through a profile link that resolves outside --gemini-dir unless the
+  // resolved path is allowed, so Supervised threads cannot load a linked global skill.
+  it.effect.skipIf(!symlinksSupported)(
+    "allows reading the resolved folder of a symlinked global skill",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const temporaryDirectory = yield* fs.makeTempDirectoryScoped();
+        const userHome = path.join(temporaryDirectory, "home");
+        const profileDirectory = path.join(temporaryDirectory, "profile");
+        const skillSource = path.join(userHome, "dotfiles", "skills", "review");
+        const configSkills = path.join(userHome, ".gemini", "config", "skills");
+        yield* fs.makeDirectory(skillSource, { recursive: true });
+        yield* fs.writeFileString(path.join(skillSource, "SKILL.md"), "---\nname: review\n---\n");
+        yield* fs.makeDirectory(configSkills, { recursive: true });
+        yield* fs.symlink(skillSource, path.join(configSkills, "review"));
+
+        const profile = yield* prepareAntigravityProfile({ profileDirectory, userHome });
+        const settings = decodeJson(
+          yield* fs.readFileString(path.join(profile.acpDirectory, "settings.json")),
+        );
+        expect(settings).toMatchObject({
+          permissions: {
+            allow: expect.arrayContaining([`read_file(${yield* fs.realPath(skillSource)})`]),
+          },
+        });
+      }),
+  );
+
   it.effect("rewrites the GCP block on every launch and never stores the API key", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
