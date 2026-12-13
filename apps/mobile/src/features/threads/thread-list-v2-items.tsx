@@ -238,6 +238,7 @@ function ThreadListV2Duration(props: {
   readonly environmentId: EnvironmentId;
   readonly startedAt: string | null;
   readonly leadingSpace: boolean;
+  readonly short: boolean;
 }) {
   const messages = useMessages();
   const startedAtMs = Date.parse(props.startedAt ?? "");
@@ -250,7 +251,7 @@ function ThreadListV2Duration(props: {
     <>
       {props.leadingSpace ? " " : null}
       <RNText style={TABULAR_DURATION_STYLE}>
-        {formatWorkingDurationLabel(shownMs, messages)}
+        {formatWorkingDurationLabel(shownMs, messages, props.short)}
       </RNText>
     </>
   );
@@ -275,6 +276,7 @@ export type ThreadRowStatusValue =
       readonly label: StatusLabel;
       /** When the timer after the label started, or null for no timer. */
       readonly timerStartedAt: string | null;
+      readonly shortTimer: boolean;
     };
 
 /** A thread row's run status, shared by the thread list and the Thread rows preview. */
@@ -340,6 +342,7 @@ export function ThreadRowStatus(props: {
             environmentId={props.environmentId}
             startedAt={value.timerStartedAt}
             leadingSpace={label.label !== null}
+            short={value.shortTimer}
           />
         )}
       </Text>
@@ -2219,9 +2222,10 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     (rawStatus === "failed" || rawStatus === "limited") && Boolean(thread.runtime?.lastError);
   const hasTopTrailing = Boolean(props.hasQueuedMessages || pinnedRow || hostPressure);
   const cardLayout = props.outline?.differences.layout ?? rowLayout;
-  const statusNameHidden = (["top", "middle", "bottom", "hidden"] as const).some((line) =>
-    cardLayout[line].some((token) => token.id === "time" && token.form === "compact"),
-  );
+  const timeForm = (["top", "middle", "bottom", "hidden"] as const)
+    .flatMap((line) => cardLayout[line])
+    .find((token) => token.id === "time")?.form;
+  const statusNameHidden = timeForm === "compact" || timeForm === "short";
   const statusNode = pendingSync ? (
     <Text className={cn("text-xs", rowItemContent.tone.time)}>{pendingLabel}</Text>
   ) : showsWoke ? (
@@ -2243,6 +2247,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             : status === "waiting"
               ? (thread.latestRun?.completedAt ?? null)
               : null,
+        shortTimer: timeForm === "short",
       }}
     />
   ) : undefined;

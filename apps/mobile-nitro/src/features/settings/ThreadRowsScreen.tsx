@@ -76,6 +76,13 @@ function formLabel(form: SidebarRowItemForm, id: SidebarRowItemId, m: MessageRes
       })`Icon and time`,
     );
   }
+  if (form === "short") {
+    return m(
+      msg({
+        context: "thread status shown as its icon and a short timer such as 1.3h, without its name",
+      })`Icon and short time`,
+    );
+  }
   if (id === "time" && form === "wide") {
     return m(
       msg({ context: "thread status shown with its icon, name and timer" })`Icon, status and time`,
@@ -185,7 +192,7 @@ function HeightChoiceCard(props: {
 function tokenShortLabel(token: SidebarRowToken, m: MessageResolver): string {
   const entry = SIDEBAR_ROW_ITEMS.find((item) => item.id === token.id);
   const base = m(entry?.label ?? SIDEBAR_ROW_ITEMS[0].label);
-  if (token.form === "compact") return `${base} (${m(msg("Icon"))})`;
+  if (token.form === "compact" || token.form === "short") return `${base} (${m(msg("Icon"))})`;
   if (token.form === "truncate") return `${base} (1L)`;
   return base;
 }

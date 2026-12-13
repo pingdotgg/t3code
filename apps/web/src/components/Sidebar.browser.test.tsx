@@ -954,6 +954,11 @@ describe("sidebar thread card layout", () => {
       heights: [64, 64, 82, 64, 64],
     },
     {
+      name: "short time",
+      layout: { top: ["projectIcon", "projectName", "spacer", "time:short"] },
+      heights: [82, 82, 82, 82, 82],
+    },
+    {
       name: "empty middle, title on the bottom line",
       layout: {
         top: ["projectIcon", "projectName", "spacer", "time"],
@@ -1002,6 +1007,8 @@ describe("sidebar thread card layout", () => {
     const previousSettings = getClientSettings();
     stack.defer(() => __setClientSettingsForTests(previousSettings));
     __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarRowLayout: layout });
+    vi.setSystemTime("2026-12-01T01:23:30.000Z");
+    stack.defer(() => vi.useRealTimers());
     const shortProject = project("web");
     const longName = "a-project-name-long-enough-to-crowd-any-line-it-is-placed-on";
     const remoteId = EnvironmentId.make("remote");
@@ -1037,6 +1044,7 @@ describe("sidebar thread card layout", () => {
           runtime: {
             status: "running" as const,
             activeRunId: null,
+            activityStartedAt: "2026-12-01T00:00:00.000Z",
             providerInstanceId: ProviderInstanceId.make("codex"),
             providerName: "Codex",
             lastError: null,
@@ -1171,13 +1179,16 @@ describe("sidebar thread card layout", () => {
           if (walker.currentNode.textContent === "Working") working = walker.currentNode;
         }
         // A compact time shows the status as its icon and timer; the name stays for screen readers.
-        const compactTime = resolveSidebarRowLayout(layout).top.some(
-          (token) => token.id === "time" && token.form === "compact",
-        );
+        const timeForm = resolveSidebarRowLayout(layout).top.find(
+          (token) => token.id === "time",
+        )?.form;
         expect(
           working?.parentElement?.classList.contains("sr-only") === true,
           "working: status name hidden",
-        ).toBe(compactTime);
+        ).toBe(timeForm === "compact" || timeForm === "short");
+        expect(working?.parentElement?.closest("span:not(.sr-only)")?.textContent).toContain(
+          timeForm === "short" ? "1.3h" : "1h 23m",
+        );
         const lines = [...card.children];
         const statusLine = lines.findIndex((line) => line.contains(working));
         expect(statusLine, "working: line holding the status").toBe(

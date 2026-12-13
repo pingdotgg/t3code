@@ -266,21 +266,39 @@ export function SandboxBadgeGlyph(props: {
   return <BoxIcon aria-hidden className={cn("size-2.5 shrink-0", props.className)} />;
 }
 
-function WorkingDuration(props: { environmentId: EnvironmentId; startedAt: string | null }) {
+function WorkingDuration(props: {
+  environmentId: EnvironmentId;
+  startedAt: string | null;
+  short: boolean;
+}) {
   const startedMs = props.startedAt !== null ? Date.parse(props.startedAt) : Number.NaN;
   if (Number.isNaN(startedMs)) return null;
-  return <WorkingDurationLabel environmentId={props.environmentId} startedMs={startedMs} />;
+  return (
+    <WorkingDurationLabel
+      environmentId={props.environmentId}
+      startedMs={startedMs}
+      short={props.short}
+    />
+  );
 }
 
 // Self-ticking on the shared clock, keeping the snapshot stable until the displayed duration changes.
-function WorkingDurationLabel(props: { environmentId: EnvironmentId; startedMs: number }) {
+function WorkingDurationLabel(props: {
+  environmentId: EnvironmentId;
+  startedMs: number;
+  short: boolean;
+}) {
   const readShownMs = () =>
     workingDurationShownMs(
       toServerClock(props.environmentId, secondTick.getSnapshot()) - props.startedMs,
     );
   const shownMs = useSyncExternalStore(secondTick.subscribe, readShownMs, readShownMs);
   const messages = useMessages();
-  return <span className="tabular-nums">{formatWorkingDurationLabel(shownMs, messages)}</span>;
+  return (
+    <span className="tabular-nums">
+      {formatWorkingDurationLabel(shownMs, messages, props.short)}
+    </span>
+  );
 }
 
 function terminalProcessLabel(count: number, resolve: MessageResolver): string {
@@ -1380,9 +1398,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     (["top", "middle", "bottom"] as const).some((line) =>
       props.layout[line].some((token) => token.id === "title" && token.form === "wrap"),
     );
-  const statusLabelHidden = (["top", "middle", "bottom", "hidden"] as const).some((line) =>
-    props.layout[line].some((token) => token.id === "time" && token.form === "compact"),
-  );
+  const timeForm = (["top", "middle", "bottom", "hidden"] as const)
+    .flatMap((line) => props.layout[line])
+    .find((token) => token.id === "time")?.form;
+  const statusLabelHidden = timeForm === "compact" || timeForm === "short";
   const title = isRenaming ? (
     <ThreadRenameInput
       title={renamingTitle}
@@ -1712,6 +1731,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             <WorkingDuration
               environmentId={thread.environmentId}
               startedAt={resolveWorkingStartedAt(thread)}
+              short={timeForm === "short"}
             />
           </span>
         ) : status === "waiting" ? (
@@ -1719,6 +1739,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             <WorkingDuration
               environmentId={thread.environmentId}
               startedAt={thread.latestRun?.completedAt ?? null}
+              short={timeForm === "short"}
             />
           </span>
         ) : null}

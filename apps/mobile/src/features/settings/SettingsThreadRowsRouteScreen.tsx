@@ -496,7 +496,13 @@ export function SettingsThreadRowsRouteScreen() {
 }
 
 // Icon only comes first, as it is the reason to open the sheet.
-const FORM_ORDER: ReadonlyArray<SidebarRowItemForm> = ["compact", "wide", "truncate", "wrap"];
+const FORM_ORDER: ReadonlyArray<SidebarRowItemForm> = [
+  "compact",
+  "short",
+  "wide",
+  "truncate",
+  "wrap",
+];
 
 /** Icon only keeps a name, such as a computer's, off the thread list; Title can wrap or not. */
 function ItemFormSheet(props: {
@@ -520,6 +526,11 @@ function ItemFormSheet(props: {
               context: "thread status shown as its icon and timer, without its name",
             })`Icon and time`
           : gt`Icon only`;
+      case "short":
+        return gt({
+          context:
+            "thread status shown as its icon and a short timer such as 1.3h, without its name",
+        })`Icon and short time`;
       case "wide":
         return props.token.id === "time"
           ? gt({

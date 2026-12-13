@@ -3525,6 +3525,7 @@
   "a338ec1b5745c745": [["count"], " s"],
   "416268289fa2ef0f": [["count"], " Min."],
   "87bf9917a9349f91": [["hours"], " Std. ", ["minutes"], " Min."],
+  "410d2dafa1c24692": [["hours"], " Std."],
   "16fdda75ed209332": "Die Umgebung hat keine Sitzung.",
   "73697a9ce78c8797": "Die Quellumgebung ist nicht verbunden.",
   "a4737907fab5726a": "Der Ordner für Threads ohne Projekt ist noch nicht auf diesem Gerät angekommen. Versuche es erneut.",
@@ -3868,7 +3869,6 @@
   "cba52a6b34d8905d": "Unbegrenzt",
   "2f6c81d757321d23": "jetzt",
   "8d962e28492f3fd6": [["minutes"], " Min."],
-  "410d2dafa1c24692": [["hours"], " Std."],
   "82e06f1c9780e8ed": [["days"], " T."],
   "758efd84eae21704": [
     [
@@ -20757,6 +20757,7 @@
   "5e298163efa2b042": [["item"], " abgelegt."],
   "cb332e8a6e430232": [["item"], " verschieben"],
   "de5051ec33b51922": "Symbol und Zeit",
+  "c9ac367497436798": "Symbol und kurze Zeit",
   "6bae69572cea7374": "Symbol, Status und Zeit",
   "195f45e34fcbb18e": "Nur Symbol",
   "410063bc7b926619": "Symbol und Name",

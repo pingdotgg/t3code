@@ -552,17 +552,22 @@ function useFormLabel() {
       ? gt({
           context: "thread status shown as its icon and timer, without its name",
         })`Icon and time`
-      : id === "time" && form === "wide"
+      : form === "short"
         ? gt({
-            context: "thread status shown with its icon, name and timer",
-          })`Icon, status and time`
-        : form === "compact"
-          ? gt`Icon only`
-          : form === "wide"
-            ? gt`Icon and name`
-            : form === "truncate"
-              ? gt({ context: "thread title stays on one line" })`One line`
-              : gt({ context: "thread title may wrap" })`Wrap to two lines`;
+            context:
+              "thread status shown as its icon and a short timer such as 1.3h, without its name",
+          })`Icon and short time`
+        : id === "time" && form === "wide"
+          ? gt({
+              context: "thread status shown with its icon, name and timer",
+            })`Icon, status and time`
+          : form === "compact"
+            ? gt`Icon only`
+            : form === "wide"
+              ? gt`Icon and name`
+              : form === "truncate"
+                ? gt({ context: "thread title stays on one line" })`One line`
+                : gt({ context: "thread title may wrap" })`Wrap to two lines`;
 }
 
 /** Icon only keeps a name, such as a computer's, off the sidebar; hover still shows it. */

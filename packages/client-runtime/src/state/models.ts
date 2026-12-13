@@ -503,10 +503,20 @@ export function workingDurationShownMs(elapsedMs: number): number {
   return (seconds < 60 ? seconds : seconds - (seconds % 60)) * 1000;
 }
 
-export function formatWorkingDurationLabel(elapsedMs: number, resolve: M = mFallback): string {
+export function formatWorkingDurationLabel(
+  elapsedMs: number,
+  resolve: M = mFallback,
+  short = false,
+): string {
   const seconds = Number.isFinite(elapsedMs) ? Math.max(0, Math.floor(elapsedMs / 1000)) : 0;
   if (seconds < 60) return resolve(msg`${{ count: seconds }}s`);
   const minutes = Math.floor(seconds / 60);
   if (minutes < 60) return resolve(msg`${{ count: minutes }}m`);
-  return resolve(msg`${{ hours: Math.floor(minutes / 60) }}h ${{ minutes: minutes % 60 }}m`);
+  if (!short) {
+    return resolve(msg`${{ hours: Math.floor(minutes / 60) }}h ${{ minutes: minutes % 60 }}m`);
+  }
+  if (minutes < 600) {
+    return resolve(msg`${{ hours: (Math.floor(minutes / 6) / 10).toFixed(1) }}h`);
+  }
+  return resolve(msg`${{ hours: Math.floor(minutes / 60) }}h`);
 }

@@ -3513,6 +3513,7 @@
   "a338ec1b5745c745": [["count"], " s"],
   "416268289fa2ef0f": [["count"], " min"],
   "87bf9917a9349f91": [["hours"], " h ", ["minutes"], " min"],
+  "410d2dafa1c24692": [["hours"], " h"],
   "16fdda75ed209332": "L’environnement n’a pas de session.",
   "73697a9ce78c8797": "L’environnement source n’est pas connecté.",
   "a4737907fab5726a": "Le dossier des fils sans projet n’est pas encore arrivé sur cet appareil. Réessayez.",
@@ -3856,7 +3857,6 @@
   "cba52a6b34d8905d": "Indéfiniment",
   "2f6c81d757321d23": "maintenant",
   "8d962e28492f3fd6": [["minutes"], " min"],
-  "410d2dafa1c24692": [["hours"], " h"],
   "82e06f1c9780e8ed": [["days"], " j"],
   "758efd84eae21704": [
     [
@@ -20788,6 +20788,7 @@
   "5e298163efa2b042": [["item"], " déposé."],
   "cb332e8a6e430232": ["Déplacer ", ["item"]],
   "de5051ec33b51922": "Icône et durée",
+  "c9ac367497436798": "Icône et durée courte",
   "6bae69572cea7374": "Icône, statut et durée",
   "195f45e34fcbb18e": "Icône seule",
   "410063bc7b926619": "Icône et nom",
