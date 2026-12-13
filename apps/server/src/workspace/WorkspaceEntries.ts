@@ -377,13 +377,16 @@ export const make = Effect.gen(function* () {
           timeoutMs: 5_000,
         })
         .pipe(
-          Effect.map((result) => (result.exitCode === 0 ? result.stdout : undefined)),
-          Effect.orElseSucceed(() => undefined),
+          // Retry without `-z` only on exit 129; outside a repository Git would fail the same way.
+          Effect.map((result) =>
+            result.exitCode === 0 ? result.stdout : result.exitCode === 129 ? undefined : "",
+          ),
+          Effect.orElseSucceed(() => ""),
         );
     // Only NUL framing keeps a newline in a worktree path. Pre-2.36 Git rejects `-z`.
     const listed =
       (yield* listWorktrees(["-z"])) ?? (yield* listWorktrees([]))?.replaceAll("\n", "\0");
-    if (listed === undefined) return [];
+    if (!listed) return [];
     const realCwd = yield* Effect.promise(() => NodeFSP.realpath(cwd).catch(() => cwd));
     const worktreeRoots = listed.split("\0\0").flatMap((record) => {
       const fields = record.split("\0");
