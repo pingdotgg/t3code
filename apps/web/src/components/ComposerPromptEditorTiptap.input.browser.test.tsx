@@ -10,7 +10,7 @@ import {
   clearAllComposerDraftHistory,
   forgetComposerDraftEditorState,
   getOrCreateComposerDraftPayloads,
-} from "./chat/composerDraftHistory";
+} from "./chat/composerDraftHistoryCache";
 
 import { type ServerProviderSkill } from "@t3tools/contracts";
 import type { Editor } from "@tiptap/core";
@@ -791,6 +791,34 @@ describe("composer context undo lifetime", () => {
     await caretInsideBold();
     await composer.redo();
     expect(composer.draft().value).toBe("**bold** x y z");
+  });
+
+  it("rebuilds an undone select-all delete after remounting", async () => {
+    await using composer = await mountComposer("Draft B");
+    await composer.show("b");
+    const selectAll = () =>
+      act(async () => {
+        const editor = composer.editor();
+        editor.commands.setTextSelection({ from: 1, to: editor.state.doc.content.size - 1 });
+      });
+    await selectAll();
+    await act(async () => {
+      composer.editor().commands.deleteSelection();
+    });
+    await composer.undo();
+    await selectAll();
+
+    // Redoing that delete wakes Tiptap's clearDocument plugin of the saved editor,
+    // which the remount destroys.
+    using _timers = fakeTimers();
+    const savedEditor = composer.editor();
+    await composer.show("a", "draft-a");
+    // Only the remount's scheduled destruction: background work can keep rescheduling timers.
+    vi.runOnlyPendingTimers();
+    expect(savedEditor.isDestroyed).toBe(true);
+    await composer.show("b", "draft-b");
+    await composer.redo();
+    expect(composer.draft().value).toBe("");
   });
 
   it("discards stale undo history and releases deleted payloads when the draft changes externally while away", async () => {
