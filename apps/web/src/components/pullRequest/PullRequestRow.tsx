@@ -259,6 +259,7 @@ function PullRequestRowImpl({
             </>
           }
           updatedAt={entry.updatedAt}
+          layout="page"
         />
       </button>
       {hostActions.size > 0 ? (
