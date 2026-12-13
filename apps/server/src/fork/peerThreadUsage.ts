@@ -16,6 +16,7 @@ import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as UsageService from "../usage/UsageService.ts";
 import * as WorkflowThreads from "../workflows/WorkflowThreads.ts";
 import * as BotMemory from "./botMemory.ts";
+import * as BotSeen from "./botSeen.ts";
 import * as PlacementMachines from "./placementMachines.ts";
 
 export const THREAD_USAGE_TOOL = "t3_thread_usage";
@@ -110,8 +111,12 @@ export const layerWorkflowThreads = Layer.effect(
       peerUsage: yield* makePeerUsage,
       // A bot's placement reads its machines (apps/server/src/fork/placementMachines.ts).
       machines: yield* PlacementMachines.make,
-      // A bot's run records into and recalls from the owner's memory (apps/server/src/fork/botMemory.ts).
-      memory: yield* BotMemory.forWorkflows,
+      // A bot's run records into and recalls from the owner's memory (apps/server/src/fork/botMemory.ts), recording
+      // what its task saw through MCP servers too (apps/server/src/fork/botSeen.ts).
+      memory: yield* Effect.map(
+        Effect.all([BotMemory.forWorkflows, BotSeen.makeReader]),
+        ([memory, read]) => ({ ...memory, record: BotSeen.withSeen(memory.record, read) }),
+      ),
     });
   }),
 );

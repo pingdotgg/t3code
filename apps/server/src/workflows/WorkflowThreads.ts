@@ -29,6 +29,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as UsageService from "../usage/UsageService.ts";
 import { ClaudeManagedMcpConfig } from "../fork/claudeMcpWall.ts";
 import type * as BotMemory from "../fork/botMemory.ts";
+import type * as BotSeen from "../fork/botSeen.ts";
 import type * as PlacementMachines from "../fork/placementMachines.ts";
 
 export const ThreadUsage = Schema.Struct({
@@ -94,7 +95,15 @@ export class WorkflowThreads extends Context.Service<
     readonly memory?: {
       readonly record: (
         items: ReadonlyArray<BotMemory.NewItem>,
-      ) => Effect.Effect<Effect.Success<ReturnType<typeof BotMemory.record>>, WorkflowThreadError>;
+        /** What the task saw through MCP servers, read from its thread and recorded with the rest (`fork/botSeen.ts`). */
+        seen?: BotSeen.SeenRequest,
+      ) => Effect.Effect<
+        Effect.Success<ReturnType<typeof BotMemory.record>> & {
+          readonly seen: number;
+          readonly unseen: string | null;
+        },
+        WorkflowThreadError
+      >;
       readonly recall: (
         query: Parameters<typeof BotMemory.recall>[0],
       ) => Effect.Effect<ReadonlyArray<BotMemory.Item>, WorkflowThreadError>;

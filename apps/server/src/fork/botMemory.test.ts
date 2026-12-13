@@ -25,6 +25,7 @@ import { threads } from "../workflows/threadsApi.ts";
 import * as WorkflowThreads from "../workflows/WorkflowThreads.ts";
 import * as Workflows from "../workflows/Workflows.ts";
 import * as BotMemory from "./botMemory.ts";
+import * as BotSeen from "./botSeen.ts";
 
 const TOKEN = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
 
@@ -332,9 +333,10 @@ it.effect(
   () =>
     withStore(() =>
       Effect.gen(function* () {
+        const memory = yield* BotMemory.forWorkflows;
         const kept = WorkflowThreads.WorkflowThreads.of({
           ...WorkflowThreads.unavailable,
-          memory: yield* BotMemory.forWorkflows,
+          memory: { ...memory, record: BotSeen.withSeen(memory.record, () => Effect.succeed([])) },
         });
         const written = yield* threads
           .recordMemory([
@@ -347,7 +349,9 @@ it.effect(
           "dropped",
           "keys",
           "redacted",
+          "seen",
           "skipped",
+          "unseen",
         ]);
         assert.notInclude(JSON.stringify(written), "bank");
         assert.strictEqual(written.redacted, 1);

@@ -2,6 +2,7 @@
 import * as Effect from "effect/Effect";
 
 import type * as BotMemory from "../fork/botMemory.ts";
+import type * as BotSeen from "../fork/botSeen.ts";
 import { WorkflowThreadError, WorkflowThreads } from "./WorkflowThreads.ts";
 
 const noMemory = () =>
@@ -63,11 +64,12 @@ export const threads = {
     ),
   /**
    * Keeps a task's items in the owner's memory (fork/workflows/BOTS.md, "The owner's memory"), each scanned for secrets
-   * first. What comes back is only the keys kept and counts, so a step's journal holds none of the text.
+   * first, with what the task saw through MCP servers when `seen` says where. What comes back is only the keys kept
+   * and counts, so a step's journal holds none of the text.
    */
-  recordMemory: (items: ReadonlyArray<BotMemory.NewItem>) =>
+  recordMemory: (items: ReadonlyArray<BotMemory.NewItem>, seen?: BotSeen.SeenRequest) =>
     Effect.flatMap(WorkflowThreads, (all) =>
-      all.memory !== undefined ? all.memory.record(items) : Effect.fail(noMemory()),
+      all.memory !== undefined ? all.memory.record(items, seen) : Effect.fail(noMemory()),
     ),
   /** The newest items of a project a bot may be given: a walled bot only those wholly from inside its wall. */
   recallMemory: (query: Parameters<typeof BotMemory.recall>[0]) =>

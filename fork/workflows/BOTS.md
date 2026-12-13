@@ -286,6 +286,13 @@ or `fact`) and the MCP servers it came from. Recording is on until the owner tur
   `remember` that the bot's own memory takes. Its sources are the bot's wall, or `*` for an unwalled bot. The step
   journals only the keys kept and the counts, so the run's record holds none of the memory's text, and the report says
   "Remembered N items (k secrets removed)." A recording that fails says why and never fails the task.
+- **What a task saw** through MCP servers is read from its thread (`apps/server/src/fork/botSeen.ts`): a tool call
+  counts when its name is a server's as the agent writes it (Claude Code `mcp__<server>__<tool>`, Codex and ACP agents
+  `<server>.<tool>`), for the wall's servers or, unwalled, this server's; never T3's own tools or an agent's built-in
+  ones. Each becomes a `seen` item: the server and tool as a label, its arguments on one line (≤ 200 characters) and its
+  result (≤ 2,000), the task's latest 20. Its sources are the task's reach, its wall or `*`, never the name it was
+  matched by: over-cautious (a github-only call by a bot walled to gmail and github is recalled only by a wall holding
+  both), never leaky.
 - **Only Bots writes it:** `t3_workflow` refuses `store_set` and `store_delete` under `memory/`, as under `bots/` and
   `rooms/`, so no agent can forge or erase it.
 
