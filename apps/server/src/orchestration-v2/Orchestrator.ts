@@ -9,6 +9,7 @@ import type {
   ProjectId,
   ServerSettings as ServerSettingsValue,
   ThreadGroup,
+  ThreadGuestShare,
 } from "@t3tools/contracts";
 import {
   latestExecutedRun,
@@ -30,7 +31,8 @@ import {
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   type ChatAttachment,
   CommandId,
-  type GuestMessageId,
+  GUEST_MESSAGE_MAX_LENGTH,
+  GuestMessageId,
   isCompactionCommandMessage,
   isDeliveredProviderTurn,
   isDelegatedAppThread,
@@ -195,6 +197,7 @@ import {
 } from "./NotificationMailbox.ts";
 import { EventSinkV2 } from "./EventSink.ts";
 import {
+  GUEST_FAILURE,
   decideFullGuestMessage,
   decideGuestMessageSend,
   guestShareAfterCancelledSend,
@@ -11884,6 +11887,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     function* (
       command: Extract<OrchestrationV2InternalCommand, { readonly type: "thread.handoff.update" }>,
       events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+      effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
     ) {
       const projection = yield* projectionStore
         .getThreadRecords(command.threadId, ["runs"])
@@ -11998,6 +12002,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
       }
       const { handoff: _previous, ...rest } = thread;
+      // The thread continues on the other machine, so a guest link here ends with the move. A link
+      // there is the owner's to make.
+      const departed = command.handoff?.state === "departed";
       yield* emit(
         events,
         command,
@@ -12009,9 +12016,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         payload: {
           ...rest,
           ...(command.handoff === null ? {} : { handoff: command.handoff }),
+          ...(departed ? { guestShare: null } : {}),
           updatedAt: now,
         },
       });
+      if (departed) yield* releaseGuestAttachments(command, thread.guestShare, null, effects);
     },
   );
 
@@ -13241,6 +13250,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command: Extract<OrchestrationV2Command, { readonly type: "runtime-request.respond" }>,
       events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
       effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
+      /** The live full-access share whose guest answered, checked under the thread lock. */
+      guestShare?: ThreadGuestShare & { readonly guestName: string },
     ) {
       const context = yield* projectionStore
         .getRuntimeResponseContext(command.threadId, command.requestId)
@@ -13457,6 +13468,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           replies.push(`${question.question}\n${formatQuestionReplyText(question, answer)}`);
         }
       }
+      // Clients decode a guest's attributed text against this bound, so a longer reply is refused
+      // whole rather than recorded cut short.
+      if (guestShare !== undefined && replies.join("\n\n").length > GUEST_MESSAGE_MAX_LENGTH) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: GUEST_FAILURE.answerTooLong,
+        });
+      }
 
       const now = yield* DateTime.now;
       const resolvedRequest = {
@@ -13489,6 +13509,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 creationSource: command.creationSource ?? "server",
               }
             : undefined;
+      // A guest's answer shows as theirs, like their messages. The agent gets it unprefixed: it is
+      // the answer to its own question, not a prompt to mistake for the owner's.
+      const guestContext =
+        guestShare === undefined || userReply === undefined
+          ? undefined
+          : {
+              version: 1 as const,
+              records: [],
+              guest: {
+                guestMessageId: GuestMessageId.make(`answer:${command.requestId}`),
+                name: guestShare.guestName,
+                text: userReply.text,
+                shareId: guestShare.id,
+              },
+            };
       if (userReply !== undefined) {
         const { messageId } = userReply;
         // Record the reply for every client without dispatching a prompt to the parent agent.
@@ -13505,6 +13540,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             nodeId: runtimeRequest.nodeId,
             role: "user",
             text: userReply.text,
+            ...(guestContext === undefined ? {} : { context: guestContext }),
             attachments: [],
             streaming: false,
             createdBy: userReply.createdBy,
@@ -13545,6 +13581,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             messageId,
             inputIntent: "steer",
             text: userReply.text,
+            ...(guestContext === undefined ? {} : { context: guestContext }),
             attachments: [],
             createdBy: userReply.createdBy,
             creationSource: userReply.creationSource,
@@ -13663,6 +13700,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           threadId: command.threadId,
           messageId: MessageId.make(`async-answer:${command.requestId}`),
           text: replies.join("\n\n"),
+          ...(guestShare === undefined
+            ? {}
+            : {
+                context: {
+                  version: 1 as const,
+                  records: [],
+                  guest: {
+                    guestMessageId: GuestMessageId.make(`answer:${command.requestId}`),
+                    name: guestShare.guestName,
+                    text: replies.join("\n\n"),
+                    shareId: guestShare.id,
+                  },
+                },
+              }),
           attachments: Object.values(command.attachmentsByQuestionId ?? {}).flat(),
           createdBy: "user" as const,
           creationSource: "server" as const,
@@ -18716,12 +18767,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "prepared-run.retry":
         yield* dispatchPreparedRunRetry(command, events);
         break;
-      case "runtime-request.respond":
-        if (command.guestActor !== undefined) {
-          yield* requireLiveFullGuestShare(command, command.guestActor);
-        }
-        yield* dispatchRuntimeRequestRespond(command, events, effects);
+      case "runtime-request.respond": {
+        const guest =
+          command.guestActor === undefined
+            ? undefined
+            : yield* requireLiveFullGuestShare(command, command.guestActor);
+        yield* dispatchRuntimeRequestRespond(command, events, effects, guest);
         break;
+      }
       case "thread.user-input.dismiss":
         yield* dispatchThreadUserInputDismiss(command, events, effects);
         break;
@@ -18953,7 +19006,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* dispatchRemoteDelegatedTaskRequest(command, events);
         break;
       case "thread.handoff.update":
-        yield* dispatchThreadHandoffUpdate(command, events);
+        yield* dispatchThreadHandoffUpdate(command, events, effects);
         break;
       case "thread.link-origin.adopt":
         yield* dispatchThreadLinkOriginAdopt(command, events);

@@ -198,6 +198,11 @@ const make = Effect.gen(function* () {
         case "thread.deleted":
           out.push(...guestMilestones({ ...event.payload, guestShare: null }, event.occurredAt));
           break;
+        // Moving the thread to another machine ends the link with a metadata update.
+        case "thread.metadata-updated":
+          if (event.payload.guestShare != null || !guestPending.has(event.threadId)) return;
+          out.push(...guestMilestones(event.payload, event.occurredAt));
+          break;
         case "message.updated": {
           const message = event.payload;
           const source = message.notification?.source;
