@@ -134,6 +134,7 @@ final class ModelPickerController: UITableViewController {
             if isViewLoaded { updateHeader() }
             return
         }
+        settings.maximumContentSizeCategory = .accessibilityExtraLarge
         settings.menu = menu
         if settings.configuration?.title == title, settings.configuration?.subtitle == destination {
             updateHeader()
@@ -145,7 +146,7 @@ final class ModelPickerController: UITableViewController {
         config.title = title
         config.titleAlignment = .leading
         config.subtitle = destination
-        config.subtitleLineBreakMode = .byTruncatingMiddle
+        config.subtitleLineBreakMode = .byWordWrapping
         config.baseForegroundColor = .label
         config.contentInsets = .init(top: 8, leading: 18, bottom: 8, trailing: 18)
         settings.configuration = config
@@ -168,6 +169,8 @@ final class ModelPickerController: UITableViewController {
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         guard tableView.tableHeaderView === settings, tableView.bounds.width > 0 else { return }
+        // UIKit can replace the label when search brings the header back.
+        if let label = settings.subtitleLabel, label.numberOfLines != 4 { label.numberOfLines = 4 }
         let size = settings.sizeThatFits(CGSize(width: tableView.bounds.width, height: .greatestFiniteMagnitude))
         let height = max(44, ceil(size.height))
         if settings.frame.height != height {

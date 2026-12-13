@@ -51,8 +51,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                 defer { wasOpen = status != .closed }
                 guard wasOpen, status == .closed, GCKeyboard.coalesced == nil,
                       let input = window.focusedInput, input.markedTextRange == nil else { return }
-                // Let UIKit carry the active editor across the fold. Restoring focus
-                // later could interrupt a new selection in the other pane.
+                // Carry the insertion point across the fold. Restoring focus later
+                // could interrupt a new selection in the other pane.
+                if let composer = input as? ComposerEditor, composer.isEditable { return }
                 if let editor = input as? InlineSourceTextView, editor.isEditable { return }
                 input.resignFirstResponder()
             })
