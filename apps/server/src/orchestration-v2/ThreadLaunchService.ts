@@ -2,6 +2,7 @@ import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { resolveProjectScripts, setupProjectScript } from "@t3tools/shared/projectScripts";
 import {
   CommandId,
   WORKTREE_SETUP_STAGE_ORDER,
@@ -182,12 +183,14 @@ export class ThreadLaunchRefusedError extends Schema.TaggedError<ThreadLaunchRef
   "ThreadLaunchRefusedError",
   {
     threadId: ThreadId,
-    reason: Schema.Literals(["invalid-draft", "unknown-result", "preparing"]),
+    reason: Schema.Literals(["invalid-draft", "unknown-result", "unknown-setup", "preparing"]),
   },
 ) {
   override get message(): string {
+    if (this.reason === "unknown-setup")
+      return "The previous server did not record whether setup finished. Check the workspace before sending the prompt directly to the thread.";
     if (this.reason === "preparing")
-      return "Retry after workspace setup finishes. If setup stopped, retry the original workspace launch without a prompt.";
+      return "Retry after workspace setup finishes. If setup stopped, retry the original launch without a prompt and specify the worktree, or start a new thread.";
     return this.reason === "invalid-draft"
       ? "This launch requires an empty active thread in the target project."
       : launchResultUnavailableMessage;
@@ -1822,19 +1825,37 @@ const make = Effect.gen(function* () {
           : undefined;
       // A legacy empty create could stop before binding its worktree.
       // Resume through the ordinary setup claim before accepting a prompt.
-      const unboundLegacyWorktree =
+      const legacyEmpty =
         claimed.launchResult === "empty" &&
         Option.isSome(launchReceipt) &&
-        launchReceipt.value.launchResult === undefined &&
+        launchReceipt.value.launchResult === undefined;
+      const unboundLegacyWorktree =
+        legacyEmpty &&
         workspaceStrategy.type === "worktree" &&
         committedThread.worktreePath === null;
       if (
         unboundLegacyWorktree &&
+        created?.type === "thread.created" &&
+        created.payload.worktreePath === null &&
         (yield* eventSink
-          .recoverUnboundLaunch(input.commandId, threadId, input.projectId)
+          .recoverUnboundLaunch(input.commandId, threadId, input.projectId, created.payload.branch)
           .pipe(Effect.mapError(mapError(input, "update-thread", threadId))))
       ) {
         setup = { setupOwner: null };
+      }
+      // An omitted MCP strategy defaults to root on replay. It cannot
+      // recover an interrupted checkout without the original worktree request.
+      if (
+        initialMessage === undefined &&
+        workspaceStrategy.type === "root" &&
+        committedThread.worktreePath === null &&
+        (setup !== undefined ||
+          (legacyEmpty &&
+            (yield* eventSink
+              .isUnboundLegacyMcpLaunch(threadId, input.projectId)
+              .pipe(Effect.mapError(mapError(input, "read-receipt", threadId))))))
+      ) {
+        return yield* new ThreadLaunchRefusedError({ threadId, reason: "preparing" });
       }
       let runId: RunId | null = null;
       let accepted = claimed;
@@ -1848,10 +1869,20 @@ const make = Effect.gen(function* () {
           const messageCommandId = initialMessageCommandId(input.commandId);
           // A pre-upgrade claim alone cannot prove the workspace is ready.
           if (
-            (claimed.launchResult === undefined || unboundLegacyWorktree) &&
+            (claimed.launchResult === undefined || legacyEmpty) &&
             Option.isNone(yield* readReceipt(input, messageCommandId))
           ) {
-            return yield* new ThreadLaunchRefusedError({ threadId, reason: "unknown-result" });
+            if (claimed.launchResult === undefined || unboundLegacyWorktree)
+              return yield* new ThreadLaunchRefusedError({ threadId, reason: "unknown-result" });
+            // A legacy binding was written before setup. Replaying an arbitrary
+            // script could repeat its side effects even if it finished successfully.
+            if (committedThread.worktreePath !== null) {
+              const settings = yield* serverSettings.getSettings.pipe(
+                Effect.mapError(mapError(input, "run-setup-script", threadId)),
+              );
+              if (setupProjectScript(resolveProjectScripts(settings, project))?.async === false)
+                return yield* new ThreadLaunchRefusedError({ threadId, reason: "unknown-setup" });
+            }
           }
           accepted = yield* threads
             .dispatch({

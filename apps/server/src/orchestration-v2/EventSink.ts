@@ -72,7 +72,7 @@ export class LaunchDraftChangedError extends Schema.TaggedError<LaunchDraftChang
 ) {
   override get message(): string {
     if (this.reason === "preparing")
-      return "Try again after workspace setup finishes. If setup stopped, retry the original launch without a prompt or start a new thread.";
+      return "Try again after workspace setup finishes. If setup stopped, retry the original launch without a prompt and specify the worktree, or start a new thread.";
     return "The thread changed. Check its workspace and messages, then try again.";
   }
 }
@@ -261,10 +261,15 @@ export interface EventSinkV2Shape {
     expected: RunSetup | null,
     next: RunSetup,
   ) => Effect.Effect<boolean, EventSinkV2Error>;
+  readonly isUnboundLegacyMcpLaunch: (
+    threadId: ThreadId,
+    projectId: ProjectId,
+  ) => Effect.Effect<boolean, EventSinkStreamError>;
   readonly recoverUnboundLaunch: (
     commandId: CommandId,
     threadId: ThreadId,
     projectId: ProjectId,
+    originalBranch: string | null,
   ) => Effect.Effect<boolean, EventSinkV2Error>;
   readonly commitCommand: (input: {
     readonly preparedRunId?: RunId;
@@ -1121,6 +1126,52 @@ const layerBase: Layer.Layer<
         return { receipt: existing.value, storedEvents };
       });
 
+    // Older launches recorded even a root binding as a :workspace command.
+    // A title edit is also a metadata update, but leaves the binding undecided.
+    const unboundDraft = (threadId: ThreadId, projectId: ProjectId) => sql`
+      SELECT payload_json FROM orchestration_v2_projection_threads
+      WHERE thread_id = ${threadId} AND project_id = ${projectId}
+        AND archived_at IS NULL AND deleted_at IS NULL
+        AND json_extract(payload_json, '$.worktreePath') IS NULL
+        AND NOT EXISTS (
+          SELECT 1 FROM orchestration_command_receipts
+          WHERE aggregate_kind = 'thread' AND aggregate_id = ${threadId} AND status = 'accepted'
+            AND (command_type IN ('thread.workspace.move', 'thread.project.adopt-folder')
+              OR (command_type = 'thread.metadata.update' AND (
+                NULLIF(launch_result, '') IS NOT NULL OR (launch_result = ''
+                  AND substr(CAST(command_id AS BLOB), -length(':workspace')) = CAST(':workspace' AS BLOB))
+              )))
+        )
+        AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs WHERE thread_id = ${threadId})
+        AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_messages WHERE thread_id = ${threadId})
+    `;
+
+    // Only t3_thread_launch used its generated MCP command ID as the thread ID.
+    // Other pre-upgrade creates also include ordinary drafts that need no setup.
+    const legacyMcpLaunchId =
+      /^mcp:(?:launch:[a-f0-9]{64}|[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12})$/;
+
+    const isUnboundLegacyMcpLaunch: EventSinkV2Shape["isUnboundLegacyMcpLaunch"] = Effect.fn(
+      "orchestrationV2.EventSink.isUnboundLegacyMcpLaunch",
+    )((threadId, projectId) =>
+      legacyMcpLaunchId.test(threadId)
+        ? sql`
+            SELECT 1 FROM (${unboundDraft(threadId, projectId)})
+            WHERE json_extract(payload_json, '$.createdBy') = 'agent'
+              AND json_extract(payload_json, '$.creationSource') = 'mcp'
+              AND EXISTS (
+                SELECT 1 FROM orchestration_command_receipts
+                WHERE command_id = ${threadId} AND aggregate_id = ${threadId}
+                  AND aggregate_kind = 'thread' AND command_type = 'thread.create'
+                  AND status = 'accepted' AND launch_result = ''
+              )
+          `.pipe(
+            Effect.map((rows) => rows.length > 0),
+            Effect.mapError((cause) => new EventSinkStreamError({ cause })),
+          )
+        : Effect.succeed(false),
+    );
+
     const commitCommandEffect = Effect.fn("orchestrationV2.EventSink.commitCommand")(function* (
       input: Parameters<EventSinkV2Shape["commitCommand"]>[0],
     ) {
@@ -1195,6 +1246,18 @@ const layerBase: Layer.Layer<
               return yield* new LaunchDraftChangedError({
                 threadId: input.threadId,
                 reason: draft?.preparing ? "preparing" : "invalid-draft",
+              });
+            }
+            if (
+              input.expectedDraft.worktreePath === null &&
+              input.events.some(
+                (event) => event.type === "run.created" && event.threadId === input.threadId,
+              ) &&
+              (yield* isUnboundLegacyMcpLaunch(input.threadId, input.expectedDraft.projectId))
+            ) {
+              return yield* new LaunchDraftChangedError({
+                threadId: input.threadId,
+                reason: "preparing",
               });
             }
           }
@@ -1617,7 +1680,8 @@ const layerBase: Layer.Layer<
     );
 
     return EventSinkV2.of({
-      getRunSetup: (runId) =>
+      isUnboundLegacyMcpLaunch,
+      getRunSetup: Effect.fn("orchestrationV2.EventSink.getRunSetup")((runId) =>
         sql<{ readonly workspace_setup: string | null }>`
           SELECT workspace_setup FROM orchestration_v2_projection_runs WHERE run_id = ${runId}
         `.pipe(
@@ -1628,44 +1692,41 @@ const layerBase: Layer.Layer<
           ),
           Effect.mapError((cause) => new EventSinkStreamError({ cause })),
         ),
-      changeRunSetup: (runId, expected, next) =>
-        sql`
-          UPDATE orchestration_v2_projection_runs
-          SET workspace_setup = ${JSON.stringify(next)}
-          WHERE run_id = ${runId}
-            AND workspace_setup IS ${expected === null ? null : JSON.stringify(expected)}
-            AND (status = 'preparing' OR ${next.owner === null ? 1 : 0})
-          RETURNING run_id
-        `.pipe(
-          Effect.map((rows) => rows.length === 1),
-          Effect.mapError((cause) => new EventSinkWriteError({ eventCount: 0, cause })),
-        ),
-      // Older launches recorded even a root binding as a metadata command.
+      ),
+      changeRunSetup: Effect.fn("orchestrationV2.EventSink.changeRunSetup")(
+        (runId, expected, next) =>
+          sql`
+            UPDATE orchestration_v2_projection_runs
+            SET workspace_setup = ${JSON.stringify(next)}
+            WHERE run_id = ${runId}
+              AND workspace_setup IS ${expected === null ? null : JSON.stringify(expected)}
+              AND (status = 'preparing' OR ${next.owner === null ? 1 : 0})
+            RETURNING run_id
+          `.pipe(
+            Effect.map((rows) => rows.length === 1),
+            Effect.mapError((cause) => new EventSinkWriteError({ eventCount: 0, cause })),
+          ),
+      ),
       // A concurrent first prompt can mark setup pending before the promptless
       // retry gets here. Both can see it pending. Only one can claim ownership.
-      recoverUnboundLaunch: (commandId, threadId, projectId) =>
-        sql`
-          UPDATE orchestration_command_receipts SET launch_result = ${unclaimedSetup}
-          WHERE command_id = ${commandId} AND launch_result IN ('', ${unclaimedSetup}) AND command_type = 'thread.create'
-            AND aggregate_kind = 'thread' AND aggregate_id = ${threadId} AND status = 'accepted'
-            AND EXISTS (
-              SELECT 1 FROM orchestration_v2_projection_threads
-              WHERE thread_id = ${threadId} AND project_id = ${projectId}
-                AND archived_at IS NULL AND deleted_at IS NULL
-                AND json_extract(payload_json, '$.worktreePath') IS NULL
-            )
-            AND NOT EXISTS (
-              SELECT 1 FROM orchestration_command_receipts
-              WHERE aggregate_kind = 'thread' AND aggregate_id = ${threadId} AND status = 'accepted'
-                AND command_type IN ('thread.metadata.update', 'thread.workspace.move', 'thread.project.adopt-folder')
-            )
-            AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs WHERE thread_id = ${threadId})
-            AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_messages WHERE thread_id = ${threadId})
-          RETURNING command_id
-        `.pipe(
-          Effect.map((rows) => rows.length === 1),
-          Effect.mapError((cause) => new EventSinkWriteError({ commandId, eventCount: 0, cause })),
-        ),
+      recoverUnboundLaunch: Effect.fn("orchestrationV2.EventSink.recoverUnboundLaunch")(
+        (commandId, threadId, projectId, originalBranch) =>
+          sql`
+            UPDATE orchestration_command_receipts SET launch_result = ${unclaimedSetup}
+            WHERE command_id = ${commandId} AND launch_result IN ('', ${unclaimedSetup}) AND command_type = 'thread.create'
+              AND aggregate_kind = 'thread' AND aggregate_id = ${threadId} AND status = 'accepted'
+              AND EXISTS (
+                SELECT 1 FROM (${unboundDraft(threadId, projectId)})
+                WHERE json_extract(payload_json, '$.branch') IS ${originalBranch}
+              )
+            RETURNING command_id
+          `.pipe(
+            Effect.map((rows) => rows.length === 1),
+            Effect.mapError(
+              (cause) => new EventSinkWriteError({ commandId, eventCount: 0, cause }),
+            ),
+          ),
+      ),
       consumeProviderEvents: coordinator.consume,
       withProviderBatch,
       write: (input) =>
