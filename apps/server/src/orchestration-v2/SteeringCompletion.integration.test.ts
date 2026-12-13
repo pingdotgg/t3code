@@ -5722,3 +5722,120 @@ it.effect("a linked agent's queued command only holds back its own auto sends", 
     }).pipe(Effect.provide(layer));
   }),
 );
+
+it.effect("a failed run's unanswered steer does not block the next send", () =>
+  Effect.gen(function* () {
+    const steerBlocked = yield* Deferred.make<void>();
+    const steerEntered = yield* Deferred.make<void>();
+    const { events, started, layer, startFirstTurn } = yield* nextTurnSelectionHarness(
+      "failed-with-unanswered-steer",
+      false,
+      true,
+      Effect.void,
+      true,
+      undefined,
+      () =>
+        Deferred.succeed(steerEntered, undefined).pipe(
+          Effect.andThen(Deferred.await(steerBlocked)),
+        ),
+    );
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const threadId = yield* startFirstTurn;
+      const firstTurn = started[0]!;
+      const driver = ProviderDriverKind.make("codex");
+
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("unanswered-steer"),
+        threadId,
+        messageId: MessageId.make("message:unanswered-steer"),
+        text: "follow-up",
+        attachments: [],
+        dispatchMode: { type: "steer_active", targetRunId: firstTurn.runId },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const draining = yield* worker.drain().pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* Deferred.await(steerEntered);
+
+      const steerPending = yield* orchestrator.streamDomainEvents.pipe(
+        Stream.filter(
+          (event) =>
+            event.threadId === threadId &&
+            event.type === "turn-item.updated" &&
+            event.payload.type === "user_message" &&
+            event.payload.messageId === MessageId.make("message:unanswered-steer") &&
+            event.payload.status === "pending",
+        ),
+        Stream.take(1),
+        Stream.runDrain,
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      yield* Queue.offer(events, {
+        type: "steer.updated",
+        driver,
+        threadId,
+        runId: firstTurn.runId,
+        messageId: MessageId.make("message:unanswered-steer"),
+        status: "pending",
+      });
+      yield* Fiber.join(steerPending);
+
+      const firstFailed = yield* orchestrator.streamDomainEvents.pipe(
+        Stream.filter(
+          (event) =>
+            event.type === "run.updated" &&
+            event.payload.id === firstTurn.runId &&
+            event.payload.status === "failed",
+        ),
+        Stream.take(1),
+        Stream.runDrain,
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      yield* Queue.offer(events, {
+        type: "turn.terminal",
+        driver,
+        providerThreadId: firstTurn.providerThread.id,
+        providerTurnId: ProviderTurnId.make(`provider-turn:${firstTurn.attemptId}`),
+        runOrdinal: firstTurn.runOrdinal,
+        status: "failed",
+        failure: {
+          code: "provider_error",
+          message: "provider disconnected",
+          retryable: false,
+        },
+        threadDisposition: "reusable",
+      });
+      yield* Fiber.join(firstFailed);
+      yield* Fiber.join(draining);
+
+      const retryRunning = yield* orchestrator.streamDomainEvents.pipe(
+        Stream.filter(
+          (event) =>
+            event.threadId === threadId &&
+            event.type === "provider-turn.updated" &&
+            event.payload.status === "running",
+        ),
+        Stream.take(1),
+        Stream.runDrain,
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("retry-after-unanswered-steer"),
+        threadId,
+        messageId: MessageId.make("message:retry"),
+        text: "retry",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* worker.drain();
+      yield* Fiber.join(retryRunning);
+      assert.equal(started.at(-1)?.message.text, "retry");
+    }).pipe(Effect.provide(layer));
+  }),
+);
