@@ -8997,14 +8997,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       item,
     });
 
-    /**
-     * Reads parts of a thread's own timeline without indexing all of it. Null when callers read
-     * the full index instead: the thread shows fork ancestry, so its rows come from other threads,
-     * or a full index of this snapshot is cached already.
-     */
+    /** Reads a local window unless a full index is cached or the page needs inherited rows. */
     const openLocalTimeline = Effect.fn("ProjectionStore.openLocalTimeline")(function* (
       threadId: ThreadId,
       includePersistentOutput = false,
+      cursorThreadId?: string,
     ) {
       // A read that only the full index can answer left it cached, and it answers faster than
       // a window. The key is the one `readSnapshotTimelineIndex` uses.
@@ -9014,15 +9011,29 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         (yield* latestThreadEventSequence(threadId, cached.index.threadIds)) === cached.sequence
       )
         return null;
-      // Checked in SQL, so a fork loads no runs and no thread here before the full index does.
-      const ownRowsOnly = yield* sql`
-        SELECT 1 FROM orchestration_v2_projection_threads
-        WHERE thread_id = ${threadId}
-          AND NOT (json_extract(payload_json, '$.forkedFrom.type') IS 'run'
-            AND json_extract(payload_json, '$.lineage.sideChat') IS NOT 1)`;
-      if (ownRowsOnly.length === 0) return null;
       const records = yield* getThreadRecords(threadId, []);
-      if (inheritedRunFork(records.thread) !== null) return null;
+      let inherited = 0;
+      if (inheritedRunFork(records.thread) !== null) {
+        if (cursorThreadId !== threadId) return null;
+        // Keep absolute positions for cursors and byte limits without loading the parent items.
+        const forks = yield* selectShellForkRows([threadId]);
+        if (forks.length === 0 || forks.some((fork) => fork.source_ordinal === null)) return null;
+        // A broken or cyclic chain has no root. Shell counts can also include hidden interrupts.
+        const sources = sql.in(forks.map((fork) => fork.source_thread_id));
+        const [root] = yield* sql`
+          SELECT 1 FROM orchestration_v2_projection_threads t
+          WHERE t.thread_id IN ${sources} AND NOT (${inheritsShellHistory})
+            AND NOT EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_turn_items item
+              JOIN orchestration_v2_projection_run_attempts a
+                ON a.run_id = item.run_id AND a.root_node_id = item.node_id
+              WHERE item.thread_id IN ${sources}
+                AND item.type = 'run_interrupt_result' AND a.status = 'superseded'
+            )`;
+        if (!root) return null;
+        const counts = yield* shellForkCounts(forks, yield* selectShellForkRuns(forks));
+        for (const fork of counts.values()) inherited += fork.count;
+      }
       // Only these runs and attempts can hide rows, and their columns are all visibility reads.
       const [hidingRuns, superseded] = yield* Effect.all([
         sql<{ id: RunId; status: OrchestrationV2Run["status"] }>`
@@ -9121,10 +9132,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             (row.ordinal === ordinal &&
               Buffer.compare(Buffer.from(row.turn_item_id), Buffer.from(itemId)) < 0),
         );
-        return (rows[0]?.count ?? 0) - hiddenBefore.length;
+        return inherited + (rows[0]?.count ?? 0) - hiddenBefore.length;
       });
       return {
         records,
+        inherited,
         isVisible,
         hidden,
         visibleBefore,
@@ -9484,7 +9496,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           const older = lower === null ? Effect.succeed(false) : olderUserTurn(local, lower);
           const beforeEnd = indexed.slice(0, end);
           const hasWindowUserTurn = beforeEnd.some((row) => isThreadHistoryUserTurn(row.item));
-          const prefixUserTurn = lower === null || hasWindowUserTurn ? false : yield* older;
+          // Near the fork boundary a parent turn can affect both the page and its history flags.
+          const hasOlder = (!hasWindowUserTurn || local.inherited > 0) && (yield* older);
+          if (local.inherited > 0 && !hasOlder) return null;
+          const prefixUserTurn = !hasWindowUserTurn && hasOlder;
           const hasWindowHumanMessage =
             hasWindowUserTurn || beforeEnd.some((row) => isThreadHistoryHumanUserMessage(row.item));
           const prefixHumanMessage =
@@ -9562,7 +9577,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             // A jump to a target entry selects from the whole index.
             const local =
               (workMode === "work") === (throughEntryId !== undefined)
-                ? yield* openLocalTimeline(threadId, withWork)
+                ? yield* openLocalTimeline(
+                    threadId,
+                    withWork,
+                    Result.isSuccess(decodedCursor) ? decodedCursor.success.st : undefined,
+                  )
                 : null;
             const full =
               local === null ? yield* readSnapshotTimelineIndex(threadId, withWork) : null;

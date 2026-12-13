@@ -3912,6 +3912,20 @@ it.effect("a fork's bounded snapshot pages into an inherited turn longer than a 
       older.items.at(-1)?.item.ordinal,
       recent.projection.visibleTurnItems[0]!.item.ordinal - 1,
     );
+
+    // A long local turn can page without reading its parent, but its cursor still counts it.
+    yield* completedTurn(forkId, RunId.make("run:fork-long-turn:last"), 1_600, 512);
+    const snapshot = yield* store.getThreadSnapshot(forkId);
+    const { statements, tracer } = traceSqlStatements();
+    const page = yield* store
+      .getThreadHistoryPage(forkId, buildBoundedThreadProjection(snapshot).historyCursor!)
+      .pipe(Effect.withTracer(tracer));
+    const next = decodeThreadHistoryCursor(page.nextCursor!);
+    assert.equal(snapshot.projection.visibleTurnItems[next.p]?.sourceItemId, next.si);
+    assert.notMatch(
+      statements.join("\n"),
+      /WHERE item\.thread_id = \?\s+ORDER BY item\.ordinal ASC/,
+    );
   }).pipe(Effect.provide(layerTest)),
 );
 
