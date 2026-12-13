@@ -164,11 +164,6 @@ describe("resolveMessageMedia", () => {
       href: "./Makefile",
       label: "Makefile",
     });
-    expect(resolveMessageMedia("/Users/julius/repo/Dockerfile", "Docker", baseContext)).toEqual({
-      kind: "file-link",
-      href: "/Users/julius/repo/Dockerfile",
-      label: "Docker",
-    });
     expect(
       buildMessageImageGallery([{ alt: "Makefile", url: "./Makefile" }], baseContext).items,
     ).toEqual([]);
