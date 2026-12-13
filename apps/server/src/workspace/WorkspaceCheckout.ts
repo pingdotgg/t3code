@@ -6,6 +6,7 @@ import {
   type WorkspaceCheckoutInput,
   type WorkspaceCheckoutResult,
 } from "@t3tools/contracts";
+import { routineSpan } from "@t3tools/shared/observability";
 import { workspaceRelativeFilePath } from "@t3tools/shared/path";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -53,9 +54,9 @@ const make = Effect.gen(function* () {
         return yield* withWorkspaceLease(
           `prepare:${input.threadId}`,
           Effect.gen(function* () {
-            const readCurrent = Effect.fn("WorkspaceCheckout.readCurrent")(function* (
-              changingCheckout: boolean,
-            ) {
+            const readCurrent = Effect.fn("WorkspaceCheckout.readCurrent", {
+              attributes: routineSpan,
+            })(function* (changingCheckout: boolean) {
               const current = yield* threads.getThreadRecords(input.threadId, [
                 "runs",
                 "providerSessions",

@@ -5,6 +5,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
+import { routineSpan } from "./routineSpan.ts";
 
 const MAX_SYMLINK_HOPS = 40;
 
@@ -19,9 +20,9 @@ const isNotASymlink = (error: PlatformError.PlatformError) =>
  * on a cycle, an overly long chain, or an unreadable link rather than handing
  * back a link that a rename would replace.
  */
-export const resolveSymlinkTarget = Effect.fn("symlink.resolveSymlinkTarget")(function* (
-  filePath: string,
-) {
+export const resolveSymlinkTarget = Effect.fn("symlink.resolveSymlinkTarget", {
+  attributes: routineSpan,
+})(function* (filePath: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   let current = path.resolve(filePath);

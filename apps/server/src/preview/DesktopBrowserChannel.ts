@@ -9,6 +9,7 @@ import {
   type PreviewAutomationLoadError,
   type ZenCookieAutoSyncSettings,
 } from "@t3tools/contracts";
+import { routineSpan } from "@t3tools/shared/observability";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -122,23 +123,27 @@ const make = Effect.gen(function* () {
       }),
       detached: Stream.empty,
       attached: Stream.empty,
-      isAttached: Effect.fn("DesktopBrowserChannel.isAttached")(function () {
-        return Effect.succeed(false);
-      }),
+      isAttached: Effect.fn("DesktopBrowserChannel.isAttached", { attributes: routineSpan })(
+        function () {
+          return Effect.succeed(false);
+        },
+      ),
       hasHumanInput: () => false,
       clearHumanInput: () => {},
       endpoint: Effect.fn("DesktopBrowserChannel.endpoint")(function () {
         return Effect.die("No desktop app is attached to this server.");
       }),
-      turn: Effect.fn("DesktopBrowserChannel.turn")(function () {
+      turn: Effect.fn("DesktopBrowserChannel.turn", { attributes: routineSpan })(function () {
         return Effect.void;
       }),
-      pointer: Effect.fn("DesktopBrowserChannel.pointer")(function () {
+      pointer: Effect.fn("DesktopBrowserChannel.pointer", { attributes: routineSpan })(function () {
         return Effect.void;
       }),
-      viewerSize: Effect.fn("DesktopBrowserChannel.viewerSize")(function () {
-        return Effect.void;
-      }),
+      viewerSize: Effect.fn("DesktopBrowserChannel.viewerSize", { attributes: routineSpan })(
+        function () {
+          return Effect.void;
+        },
+      ),
       isShown: () => false,
       awaitShown: Effect.fn("DesktopBrowserChannel.awaitShown")(function () {
         return Effect.succeed(false);
@@ -332,9 +337,11 @@ const make = Effect.gen(function* () {
       Stream.filter((change) => change.attached),
       Stream.map((change) => change.key),
     ),
-    isAttached: Effect.fn("DesktopBrowserChannel.isAttached")(function (key) {
-      return Effect.sync(() => attachedTabs.has(keyOf(key)));
-    }),
+    isAttached: Effect.fn("DesktopBrowserChannel.isAttached", { attributes: routineSpan })(
+      function (key) {
+        return Effect.sync(() => attachedTabs.has(keyOf(key)));
+      },
+    ),
     isShown,
     hasHumanInput: (key) => humanTabs.has(keyOf(key)),
     clearHumanInput: (key) => {
@@ -359,16 +366,20 @@ const make = Effect.gen(function* () {
     }),
     loadFailure: (key) => loadFailures.get(keyOf(key)),
     endpoint,
-    turn: Effect.fn("DesktopBrowserChannel.turn")(function (threadId, active) {
-      return available()
-        ? command({ type: "turn", threadId, active }).pipe(Effect.ignore)
-        : Effect.void;
-    }),
-    pointer: Effect.fn("DesktopBrowserChannel.pointer")(function (key, pointer) {
-      return available()
-        ? command({ type: "pointer", ...key, ...pointer }).pipe(Effect.ignore)
-        : Effect.void;
-    }),
+    turn: Effect.fn("DesktopBrowserChannel.turn", { attributes: routineSpan })(
+      function (threadId, active) {
+        return available()
+          ? command({ type: "turn", threadId, active }).pipe(Effect.ignore)
+          : Effect.void;
+      },
+    ),
+    pointer: Effect.fn("DesktopBrowserChannel.pointer", { attributes: routineSpan })(
+      function (key, pointer) {
+        return available()
+          ? command({ type: "pointer", ...key, ...pointer }).pipe(Effect.ignore)
+          : Effect.void;
+      },
+    ),
     readCookies: Effect.fn("DesktopBrowserChannel.readCookies")(function* (input) {
       if (!available() || input.urls.length === 0) return {};
       const requestId = NodeCrypto.randomUUID();
@@ -395,11 +406,13 @@ const make = Effect.gen(function* () {
         ),
       );
     }),
-    viewerSize: Effect.fn("DesktopBrowserChannel.viewerSize")(function (key, size) {
-      return available()
-        ? command({ type: "viewerSize", ...key, size }).pipe(Effect.ignore)
-        : Effect.void;
-    }),
+    viewerSize: Effect.fn("DesktopBrowserChannel.viewerSize", { attributes: routineSpan })(
+      function (key, size) {
+        return available()
+          ? command({ type: "viewerSize", ...key, size }).pipe(Effect.ignore)
+          : Effect.void;
+      },
+    ),
   });
 });
 

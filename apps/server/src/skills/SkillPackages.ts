@@ -265,7 +265,8 @@ const make = Effect.gen(function* () {
     const hashes: string[] = [];
     let bytes = 0;
     let files = 0;
-    const copy = Effect.fn("SkillPackages.copy")(function* (
+    // The outer copy holds the SkillPackages.copy span so recursion avoids per-directory spans.
+    const copyDirectory = Effect.fnUntraced(function* (
       directory: string,
       relative: string,
       ancestors: ReadonlySet<string>,
@@ -286,7 +287,7 @@ const make = Effect.gen(function* () {
           if (++files > 1000)
             return yield* new SkillManagerError({ operation: "copy", reason: "invalid-package" });
           if (target) yield* fs.makeDirectory(target, { recursive: true });
-          yield* copy(file, path.join(relative, name), next);
+          yield* copyDirectory(file, path.join(relative, name), next);
         } else if (info.type === "File") {
           if (!includeRuntimeCache && name === ".DS_Store") continue;
           if (
@@ -326,7 +327,7 @@ const make = Effect.gen(function* () {
           return yield* new SkillManagerError({ operation: "copy", reason: "invalid-package" });
       }
     });
-    yield* copy(sourceRoot, "", new Set());
+    yield* copyDirectory(sourceRoot, "", new Set()).pipe(Effect.withSpan("SkillPackages.copy"));
     const digest = Hex.encode(
       yield* digester
         .digest(Digest.sha256, new TextEncoder().encode(hashes.join("\0")))
