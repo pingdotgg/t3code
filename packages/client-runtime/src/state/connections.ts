@@ -35,6 +35,14 @@ export function* enabledEnvironmentIds(
   }
 }
 
+/** The user switched this environment off; an environment the catalog lacks is not off. */
+export function environmentTurnedOff(
+  catalog: EnvironmentCatalogState,
+  environmentId: EnvironmentIdType,
+): boolean {
+  return catalog.entries.get(environmentId)?.enabled === false;
+}
+
 const EMPTY_ENVIRONMENT_CATALOG_STATE: EnvironmentCatalogState = Object.freeze({
   isReady: false,
   entries: new Map(),
@@ -181,6 +189,15 @@ export function createEnvironmentCatalogAtoms<R, E>(
         Effect.flatMap((registry) => registry.setEnabled(input.environmentId, input.enabled)),
       ),
   });
+  const setPinned = createRuntimeCommand(runtime, {
+    label: "environment-catalog:set-pinned",
+    scheduler: commandScheduler,
+    concurrency: serial,
+    execute: (input: { readonly environmentId: EnvironmentIdType; readonly pinned: boolean }) =>
+      EnvironmentRegistry.EnvironmentRegistry.pipe(
+        Effect.flatMap((registry) => registry.setPinned(input.environmentId, input.pinned)),
+      ),
+  });
   const removeRoute = createRuntimeCommand(runtime, {
     label: "environment-catalog:remove-route",
     scheduler: commandScheduler,
@@ -200,15 +217,6 @@ export function createEnvironmentCatalogAtoms<R, E>(
     }) =>
       EnvironmentRegistry.EnvironmentRegistry.pipe(
         Effect.flatMap((registry) => registry.reorderRoutes(input.environmentId, input.routeIds)),
-      ),
-  });
-  const setLabel = createRuntimeCommand(runtime, {
-    label: "environment-catalog:set-label",
-    scheduler: commandScheduler,
-    concurrency: serial,
-    execute: (input: { readonly environmentId: EnvironmentIdType; readonly label: string }) =>
-      EnvironmentRegistry.EnvironmentRegistry.pipe(
-        Effect.flatMap((registry) => registry.setLabel(input.environmentId, input.label)),
       ),
   });
   const retryNow = createRuntimeCommand(runtime, {
@@ -235,10 +243,10 @@ export function createEnvironmentCatalogAtoms<R, E>(
     remove,
     removeRoute,
     reorderRoutes,
-    setLabel,
     removeRelayEnvironments,
     retryNow,
     checkHttpOrigin,
     setEnabled,
+    setPinned,
   };
 }

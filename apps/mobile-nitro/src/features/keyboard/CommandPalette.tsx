@@ -25,6 +25,7 @@ import {
   threadRecentUse,
 } from "@t3tools/shared/paletteSearch";
 import { searchMatchHintLabel } from "@t3tools/shared/paletteSearchCopy";
+import { POP_DIRECTIONAL_ISOLATE, textDirectionIsolate } from "@t3tools/shared/textDirection";
 import { T3UIKit } from "app-t3uikit";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
@@ -114,6 +115,7 @@ const ACTION_ICONS: Readonly<Record<string, string>> = {
   usage: "chart.bar.xaxis",
   archive: "archivebox",
   triage: "stethoscope",
+  agents: "person.2",
   files: "doc.text",
   terminal: "terminal",
   review: "doc.plaintext",
@@ -202,6 +204,7 @@ function PaletteRowView(props: PaletteListRow["item"]) {
               fontSize={16}
               color={fg}
               numberOfLines={1}
+              iosRenderer="label"
               ellipsizeMode="tail"
               layout={{ flex: 1 }}
             >
@@ -210,7 +213,13 @@ function PaletteRowView(props: PaletteListRow["item"]) {
           </View>
           {detail ? (
             <View layout={{ paddingLeft: 40 }}>
-              <Text fontSize={14} color={muted} numberOfLines={1} ellipsizeMode="tail">
+              <Text
+                fontSize={14}
+                color={muted}
+                numberOfLines={1}
+                iosRenderer="label"
+                ellipsizeMode="tail"
+              >
                 {detail}
               </Text>
             </View>
@@ -279,7 +288,7 @@ function CommandPaletteContent() {
   const activeRoute = useAtomValue(activeNavigationRouteAtom);
   const presentations = [...useAtomValue(environmentPresentations.presentationsAtom).values()];
   const projects = useAtomValue(environmentProjects.projectsAtom);
-  const threads = useAtomValue(environmentThreadShells.threadShellsAtom);
+  const threads = useAtomValue(environmentThreadShells.visibleThreadShellsAtom);
   const draft = useAtomValue(newChatDraftAtom);
 
   const selection = useAtomValue(selectionAtom);
@@ -499,6 +508,7 @@ function CommandPaletteContent() {
 
     if (activeThreadRef) {
       const threadActions = [
+        ["agents", m(msg("Agents")), ["agents", "subagents", "workers"]],
         ["files", m(msg("Go to file")), ["open", "files", "browse", "search"]],
         ["terminal", m(msg("Open terminal")), ["shell", "console"]],
         ["review", m(msg("Review changes")), ["diff", "git", "pull request"]],
@@ -569,7 +579,11 @@ function CommandPaletteContent() {
         key: scopedKey(thread.environmentId, thread.id),
         kind: "thread",
         title: thread.title || m(msg("Untitled thread")),
-        detail: [project?.title, environment].filter(Boolean).join(" · "),
+        // First-strong isolates keep right-to-left names from reordering across the dot.
+        detail: [project?.title, environment]
+          .filter(Boolean)
+          .map((label) => `\u2068${label}\u2069`)
+          .join(" · "),
         searchTerms: [],
         threadSearch: threadSearchSubject(
           thread,
@@ -639,10 +653,16 @@ function CommandPaletteContent() {
   );
 
   const results = useMemo(() => {
-    const ranked = filterCommandPaletteItems(items, query, messageMatchKeys, now);
+    const ranked = filterCommandPaletteItems(
+      items,
+      query,
+      messageMatchKeys,
+      now,
+      search.query === query.trim() ? contentMatchByKey : undefined,
+    );
     const activeKey = activeThread ? scopedKey(activeThread.environmentId, activeThread.id) : null;
     return query.trim() ? ranked : ranked.filter((item) => item.key !== activeKey);
-  }, [activeThread, items, messageMatchKeys, now, query]);
+  }, [activeThread, contentMatchByKey, items, messageMatchKeys, now, query, search.query]);
 
   const selectedIndex = Math.max(
     0,
@@ -730,7 +750,6 @@ function CommandPaletteContent() {
       | { readonly type: "item"; readonly key: string; readonly data: PaletteListRow["item"] }
       | { readonly type: "status"; readonly key: string; readonly data: PaletteListRow["status"] }
     > = [];
-    const firstMessageIndex = results.findIndex((item) => item.fromMessages);
     if (results.length === 0) {
       rows.push({
         type: "status",
@@ -746,10 +765,10 @@ function CommandPaletteContent() {
       });
     } else {
       results.forEach((item, index) => {
-        if (index === firstMessageIndex) {
+        if (item.fromMessages && !results[index - 1]?.fromMessages) {
           rows.push({
             type: "section",
-            key: "section:messages",
+            key: `section:messages:${item.key}`,
             data: { title: m(msg("In messages")) },
           });
         }
@@ -757,7 +776,7 @@ function CommandPaletteContent() {
         const detail = match
           ? match.snippet
           : item.matchHint
-            ? `${searchMatchHintLabel(item.matchHint.field, m)}: ${item.matchHint.text}`
+            ? `${searchMatchHintLabel(item.matchHint.field, m)}: ${textDirectionIsolate(item.matchHint.text)}${item.matchHint.text}${POP_DIRECTIONAL_ISOLATE}`
             : (item.detail ?? null);
         rows.push({
           type: "item",

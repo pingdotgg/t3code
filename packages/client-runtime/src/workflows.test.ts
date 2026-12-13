@@ -15,6 +15,7 @@ import {
   groupWorkflowRuns,
   readWorkflowQuestion,
   workflowAgentSummary,
+  workflowChip,
   workflowFlowFocus,
   workflowPausedBeat,
   workflowRunInvolves,
@@ -24,6 +25,7 @@ import {
   workflowRunChildren,
   workflowRunState,
   workflowOneLine,
+  workflowSaidStart,
   workflowTriggerLine,
 } from "./workflows.ts";
 
@@ -156,6 +158,25 @@ describe("the list of runs", () => {
     );
   });
 
+  it("says a run needs you while a run it invoked asks, whatever else it is at", () => {
+    const told = (fields: Partial<WorkflowRun>) => {
+      const groups = groupWorkflowRuns(
+        [],
+        [
+          run("parent", fields),
+          run("child", { workflow: "check", status: "waiting", parentRunId: "parent" }),
+        ],
+        [question("child")],
+      );
+      const parent = groups.needsYou[0]!;
+      return `${workflowRunState(parent).word}: ${workflowRunNow(parent)}`;
+    };
+    for (const detail of ["agent review", "sleep night", "queue builders"]) {
+      expect(told({ status: "waiting", detail })).toBe("Needs you: child: Asks: Ship?");
+    }
+    expect(told({ status: "running" })).toBe("Needs you: child: Asks: Ship?");
+  });
+
   it("sorts runs into what waits on a person, what is under way, and everything", () => {
     const groups = groupWorkflowRuns(
       [],
@@ -215,6 +236,17 @@ describe("applyWorkflowRunsUpdate", () => {
   });
 });
 
+describe("workflowChip", () => {
+  it("keeps combining marks and joined emoji whole", () => {
+    expect(workflowChip("e\u0301clair build").letters).toBe("E\u0301B");
+    expect(workflowChip("\u{1F469}\u200D\u{1F4BB}").letters).toBe("\u{1F469}\u200D\u{1F4BB}");
+  });
+
+  it("reads only the start of a name with a long run of combining marks", () => {
+    expect([...workflowChip(`a${"\u0301".repeat(12_000)}!`).letters]).toHaveLength(32);
+  });
+});
+
 describe("workflowRunRefreshKey", () => {
   it("reads an ended run again only when it changes, and one under way on any change", () => {
     const snapshot = (runs: ReadonlyArray<WorkflowRun>) => ({ workflows: [], runs, questions: [] });
@@ -245,6 +277,16 @@ describe("workflowAgentSummary", () => {
         { label: "surfaces", value: "web, desktop" },
       ],
     });
+  });
+});
+
+describe("workflowSaidStart", () => {
+  it("cuts at a paragraph whatever the line endings", () => {
+    const first = "Reproduced on main.";
+    const rest = "The fix normalizes line endings before it splits the reply.";
+    expect(workflowSaidStart(`${first}\n\n${rest}`, 30)).toBe(first);
+    expect(workflowSaidStart(`${first}\r\n\r\n${rest}`, 30)).toBe(first);
+    expect(workflowSaidStart(`${first}\r\r${rest}`, 30)).toBe(first);
   });
 });
 
@@ -419,7 +461,18 @@ describe("workflowOneLine", () => {
       "Fixed foo_bar and see x now.",
     );
     expect(workflowOneLine("#4512 is merged.\nTests pass.")).toBe("#4512 is merged.");
+    expect(workflowOneLine("Ran `vp test run a.ts b.ts` and `echo hi! done` once. More.")).toBe(
+      "Ran vp test run a.ts b.ts and echo hi! done once.",
+    );
     expect(workflowOneLine("> ## Summary\n\nAll good.")).toBe("All good.");
     expect(workflowOneLine("####### Seven hashes.\nok.")).toBe("####### Seven hashes.");
+    expect(workflowOneLine("我修复了这个错误。测试全部通过。")).toBe("我修复了这个错误。");
+    expect(workflowOneLine("「修正しました。」テストも通ります。")).toBe("「修正しました。」");
+    expect(workflowOneLine('I set the flag to "on." Tests pass.')).toBe('I set the flag to "on."');
+    expect(workflowOneLine("He asked “Why?” She smiled.")).toBe("He asked “Why?”");
+    expect(workflowOneLine("Renamed it to ‘draft.’ Tests pass.")).toBe("Renamed it to ‘draft.’");
+    expect(workflowOneLine('Split on "." and "?" only. Tests pass.')).toBe(
+      'Split on "." and "?" only.',
+    );
   });
 });

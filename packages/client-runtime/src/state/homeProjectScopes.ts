@@ -192,3 +192,53 @@ export function sortHomeProjectScopes(input: {
     ),
   );
 }
+
+/** Boring-mode folder scopes in activity order with archived projects last. */
+export function buildBoringProjectFolderScopes(input: {
+  readonly projectScopes: ReadonlyArray<HomeProjectScope>;
+  readonly threads: ReadonlyArray<EnvironmentThreadShell>;
+  readonly filterScope: HomeProjectScope | null;
+}): ReadonlyArray<HomeProjectScope> {
+  if (input.filterScope !== null) return [input.filterScope];
+  const sorted = sortHomeProjectScopes({
+    scopes: input.projectScopes,
+    threads: input.threads,
+    pendingTasks: [],
+    projectSortOrder: "updated_at",
+  });
+  return [...pickableProjectGroups(sorted), ...sorted.filter((scope) => scope.archived)];
+}
+
+/** Convert boring-mode folder scopes into `buildThreadListV2Items` folder groups. */
+export function toProjectFolderGroups(
+  scopes: ReadonlyArray<HomeProjectScope>,
+  filterActive: boolean,
+) {
+  return scopes.map((scope) => ({
+    key: scope.key,
+    memberProjectRefs: scope.projectRefs,
+    keepEmpty: filterActive || (scope.pinned && !scope.archived),
+  }));
+}
+
+/** Target project for a folder's `+` button, preferring the open thread's checkout when eligible. */
+export function resolveProjectFolderNewThreadProject(input: {
+  readonly scope: HomeProjectScope;
+  readonly preferredProjectRef?: ScopedProjectRef | null | undefined;
+  readonly canOperate: (environmentId: EnvironmentId) => boolean;
+}): EnvironmentProject | undefined {
+  if (input.scope.archived) return undefined;
+  const eligible = (project: EnvironmentProject) =>
+    !project.isScratch && project.archivedAt == null && input.canOperate(project.environmentId);
+  const preferred = input.preferredProjectRef;
+  return (
+    (preferred
+      ? input.scope.projects.find(
+          (project) =>
+            project.environmentId === preferred.environmentId &&
+            project.id === preferred.projectId &&
+            eligible(project),
+        )
+      : undefined) ?? [input.scope.representative, ...input.scope.projects].find(eligible)
+  );
+}

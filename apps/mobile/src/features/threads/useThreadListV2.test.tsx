@@ -12,7 +12,8 @@ import { createThreadListEnvironmentsAtom } from "../../state/thread-list-enviro
 import { olderSettledThreads } from "../../state/threads";
 import { makeRawThreadShell } from "../../test-fixtures";
 import { useThreadRowProviderInstanceResolver } from "./thread-provider-instance";
-import { threadListV2ListItemsAreEqual } from "./threadListV2";
+import { buildThreadListV2ListItems, threadListV2ListItemsAreEqual } from "./threadListV2";
+import { isSimpleActiveInsertion } from "./thread-list-scroll-anchor";
 import { useThreadListV2, useThreadListV2SnoozePresets } from "./useThreadListV2";
 
 vi.mock("../../state/threads", () => ({
@@ -691,4 +692,41 @@ it("computes per-row reorderSupported accurately across single pinned, active, s
     "online-snoozed": false,
     "offline-active": false,
   });
+});
+
+it("anchors a scrolled thread list only when new active chats are inserted", () => {
+  const env = EnvironmentId.make("environment-1");
+  const row = (id: string, variant: "card" | "slim" = "card", pinned = false) => ({
+    thread: presentThreadShell(env, makeRawThreadShell({ id: ThreadId.make(id), title: id })),
+    variant,
+    snoozed: false,
+    pinned,
+    wokeAt: null,
+    isLast: false,
+  });
+  const list = (ids: ReadonlyArray<ReturnType<typeof row>>) =>
+    buildThreadListV2ListItems({
+      items: ids,
+      pendingTasks: [],
+      settledCount: 1,
+      settledShelfExpanded: true,
+      settledShelfHeaderIndex: ids.length - 1,
+    });
+  const [pinned, a1, a2, settled] = [
+    row("p1", "card", true),
+    row("a1"),
+    row("a2"),
+    row("s1", "slim"),
+  ];
+  const base = list([pinned, a1, a2, settled]);
+
+  expect(isSimpleActiveInsertion(base, list([pinned, row("n1"), row("n2"), a1, a2, settled]))).toBe(
+    true,
+  );
+  // A removal, a new pin or a moved row changes rows the reader sees, so the list does not anchor.
+  expect(isSimpleActiveInsertion(base, list([pinned, row("n1"), a2, settled]))).toBe(false);
+  expect(
+    isSimpleActiveInsertion(base, list([pinned, row("p2", "card", true), a1, a2, settled])),
+  ).toBe(false);
+  expect(isSimpleActiveInsertion(base, list([pinned, row("n1"), a2, a1, settled]))).toBe(false);
 });
