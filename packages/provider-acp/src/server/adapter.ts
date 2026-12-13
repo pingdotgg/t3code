@@ -1963,6 +1963,49 @@ function selectAutoApprovedPermissionOption(
   );
 }
 
+/**
+ * Several allow_once options are a choice between operations, not one permission, so neither
+ * policy nor an approval card may pick for the user: the agent's options are asked as a question
+ * and the chosen option is the answer.
+ */
+function permissionChoiceQuestion(
+  request: EffectAcpSchema.RequestPermissionRequest,
+): ReturnType<NonNullable<AcpAdapterV2Flavor["extractPermissionQuestion"]>> {
+  const { options } = request;
+  if (options.filter((option) => option.kind === "allow_once").length < 2) return undefined;
+  if (new Set(options.map((option) => option.optionId)).size !== options.length) return undefined;
+  const id = request.toolCall.toolCallId.trim();
+  if (id.length === 0) return undefined;
+  const label = (option: EffectAcpSchema.PermissionOption) =>
+    option.name.trim() || option.optionId.trim() || "Option";
+  return {
+    question: {
+      id,
+      header: "Question",
+      question: request.toolCall.title?.trim() || "Choose an option.",
+      multiSelect: false,
+      allowCustomAnswer: false,
+      options: options.map((option) => ({
+        value: option.optionId,
+        label: label(option),
+        description: label(option),
+      })),
+    },
+    respond: (answers) => {
+      const answer = answers[id];
+      const value = Array.isArray(answer) && answer.length === 1 ? answer[0] : answer;
+      if (typeof value !== "string") return undefined;
+      const byLabel = options.filter((option) => label(option) === value);
+      const chosen =
+        options.find((option) => option.optionId === value) ??
+        (byLabel.length === 1 ? byLabel[0] : undefined);
+      return chosen === undefined
+        ? undefined
+        : { outcome: { outcome: "selected", optionId: chosen.optionId } };
+    },
+  };
+}
+
 const ACP_FENCE_OPEN_RE = /^[ ]{0,3}(`{3,}|~{3,})(.*)$/;
 const ACP_FENCE_CLOSE_RE = /^[ ]{0,3}(`{3,}|~{3,})[ \t]*$/;
 
@@ -9613,7 +9656,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     )
                   : nativeParams;
               const transportRequestId = requestContext.requestId;
-              const permissionQuestion = flavor.extractPermissionQuestion?.(params);
+              const answerableParams =
+                flavor.answerablePermissionOptions === undefined
+                  ? params
+                  : { ...params, options: flavor.answerablePermissionOptions(params) };
+              const permissionQuestion =
+                flavor.extractPermissionQuestion?.(params) ??
+                permissionChoiceQuestion(answerableParams);
               if (permissionQuestion !== undefined) {
                 const userInput = yield* requestUserInputWithAdmission(
                   handlerGeneration,
@@ -9636,10 +9685,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 yield* userInput.acknowledgeNativeResponse;
                 return response ?? ({ outcome: { outcome: "cancelled" } } as const);
               }
-              const answerableParams =
-                flavor.answerablePermissionOptions === undefined
-                  ? params
-                  : { ...params, options: flavor.answerablePermissionOptions(params) };
               const dispositionFor = (
                 policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
                 request: EffectAcpSchema.RequestPermissionRequest,

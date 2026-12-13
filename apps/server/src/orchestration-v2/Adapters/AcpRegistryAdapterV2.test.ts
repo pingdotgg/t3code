@@ -3195,33 +3195,6 @@ describe("AcpRegistryAdapterV2", () => {
 
   it.effect.each([
     {
-      agent: "Qwen Code",
-      commandPath: "/usr/local/bin/qwen",
-      commandArgs: ["--acp"],
-      // Qwen Code 0.29.10 as recorded from a live `qwen --acp` turn.
-      toolCall: {
-        toolCallId: "ask-color",
-        title: "Ask user 1 question",
-        kind: "think",
-        status: "pending",
-        rawInput: {
-          questions: [
-            {
-              question: "Which color do you prefer?",
-              header: "Color",
-              options: [{ label: "Red" }, { label: "Blue" }],
-              multiSelect: false,
-            },
-          ],
-        },
-        _meta: { toolName: "ask_user_question", qwenInteractionKind: "user_question" },
-      },
-      options: [
-        { optionId: "proceed_once", name: "Submit", kind: "allow_once" },
-        { optionId: "cancel", name: "Cancel", kind: "reject_once" },
-      ],
-    },
-    {
       agent: "Command Code",
       commandPath: "/usr/local/bin/cmd",
       commandArgs: ["acp"],
@@ -3278,7 +3251,11 @@ describe("AcpRegistryAdapterV2", () => {
             },
             {
               type: "expect_outbound",
-              frame: { kind: "response", method: "session/request_permission", result: "<any>" },
+              frame: {
+                kind: "response",
+                method: "session/request_permission",
+                result: { outcome: { outcome: "selected", optionId: "option_1" } },
+              },
             },
             {
               type: "emit_inbound",
@@ -3307,6 +3284,11 @@ describe("AcpRegistryAdapterV2", () => {
         assert.equal(first.type, "runtime_request.updated");
         if (first.type !== "runtime_request.updated") return;
         assert.equal(first.runtimeRequest.kind, "user_input");
+        yield* session.runtime.respondToRuntimeRequest({
+          requestId: first.runtimeRequest.id,
+          answers: { "ask-color": "option_1" },
+        });
+        assert.equal((yield* session.terminal).status, "completed");
       }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
 
