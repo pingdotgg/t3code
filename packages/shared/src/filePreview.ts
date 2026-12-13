@@ -79,6 +79,8 @@ export function filePreviewKind(
   if (extension === ".mdx" && mime === "application/x-genesis-32x-rom") return "markdown";
   if (richDocuments && mime === "text/vnd.mermaid") return "mermaid";
   if (richDocuments && mime.startsWith("font/")) return "font";
+  // Chromium labels picked and dropped .woff files with the older application/font-woff type.
+  if (richDocuments && mime === "application/font-woff") return "font";
   // Linux's MIME database also assigns .otf to OpenDocument formula templates.
   // FontFace validates the actual bytes before a specimen is shown.
   if (
