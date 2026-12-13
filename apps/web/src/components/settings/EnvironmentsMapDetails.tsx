@@ -264,13 +264,15 @@ function FleetMachineLoadRow({
   if (load === null) return null;
   return (
     <li className="col-span-full grid grid-cols-subgrid items-center not-first:pt-2 @min-[44rem]/fleet-load:not-first:pt-0">
-      <button
+      <Button
         type="button"
-        className="col-span-3 min-w-0 cursor-pointer truncate rounded-sm px-2.5 text-start font-medium text-foreground outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset @min-[44rem]/fleet-load:col-span-1"
+        variant="link"
+        size="xs"
+        className="col-span-3 min-w-0 justify-start text-start @min-[44rem]/fleet-load:col-span-1"
         onClick={() => onSelect({ kind: "node", id: node.id })}
       >
-        {node.label}
-      </button>
+        <span className="truncate">{node.label}</span>
+      </Button>
       <MachineLoadGauges load={load} tooltipSide="top" />
     </li>
   );
