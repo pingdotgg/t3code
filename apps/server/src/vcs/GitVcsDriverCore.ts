@@ -4511,13 +4511,21 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         (defaultBranch === null && (refName === "main" || refName === "master")));
     const needsFallbackAhead = includeDivergence && !upstreamRef && refName !== null;
     const needsAheadOfDefault = includeDivergence && refName !== null && !isDefaultBranch;
+    // Every status observes the roots, even when the Changes panel isn't asking for totals.
+    const totalsRoot = repositoryPaths?.worktreeRoot ?? cwd;
+    const failure = untrackedTotalsFailures.get(totalsRoot);
+    let includeBranchChanges = options?.includeBranchChanges;
+    if (failure) {
+      if (failure.roots !== untrackedRoots.join("\0")) untrackedTotalsFailures.delete(totalsRoot);
+      else if ((yield* Clock.currentTimeMillis) < failure.retryAt) includeBranchChanges = false;
+    }
     const [baseAheadCount, branchChanges] = yield* Effect.all(
       [
         refName !== null && (needsFallbackAhead || needsAheadOfDefault)
           ? computeAheadCountAgainstBase(cwd, refName).pipe(Effect.orElseSucceed(() => 0))
           : Effect.succeed(0),
-        options?.includeBranchChanges
-          ? readBranchChangeTotals(repositoryPaths?.worktreeRoot ?? cwd, refName, {
+        includeBranchChanges
+          ? readBranchChangeTotals(totalsRoot, refName, {
               untrackedRoots,
               headOid,
               ...(cwd === repositoryPaths?.worktreeRoot && pinnedHead === headOid
@@ -6295,7 +6303,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       roots.length <= 128 && roots.reduce((length, root) => length + root.length + 16, 0) < 8_000
         ? roots.map((root) => `:(top,literal)${root}`)
         : [];
-    // Changed untracked roots skip the backoff and scan again.
+    // Another poll may have finished listing these roots while we resolved the base.
     const rootsKey = roots.join("\0");
     const remembered = untrackedTotalsFailures.get(cwd);
     if (

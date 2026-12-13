@@ -10148,6 +10148,8 @@ it.layer(layerTest)("branch change totals after a failed read", (it) => {
       const path = yield* Path.Path;
       const cwd = yield* makeTmpDir("git-untracked-totals-");
       yield* initRepoWithCommit(cwd);
+      yield* git(cwd, ["branch", "-M", "main"]);
+      yield* git(cwd, ["checkout", "-b", "topic"]);
       const many = path.join(cwd, "many");
       yield* fs.makeDirectory(many);
       yield* Effect.forEach(
@@ -10156,10 +10158,13 @@ it.layer(layerTest)("branch change totals after a failed read", (it) => {
         { concurrency: 64, discard: true },
       );
 
+      let mergeBases = 0;
       let listings = 0;
       const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
       const spawner = ChildProcessSpawner.make((command) =>
         Effect.suspend(() => {
+          if (ChildProcess.isStandardCommand(command) && command.args.includes("merge-base"))
+            mergeBases++;
           if (
             ChildProcess.isStandardCommand(command) &&
             command.args.includes("ls-files") &&
@@ -10177,9 +10182,11 @@ it.layer(layerTest)("branch change totals after a failed read", (it) => {
 
       assert.strictEqual((yield* read).branchChanges, undefined, "too many files to count");
       assert.strictEqual(listings, 1);
+      assert.strictEqual(mergeBases, 1);
       yield* read;
       yield* read;
       assert.strictEqual(listings, 1, "the failed listing is not repeated within the backoff");
+      assert.strictEqual(mergeBases, 1, "the retry delay also skips merge-base resolution");
 
       yield* TestClock.adjust("1 minute");
       yield* read;
@@ -10188,12 +10195,22 @@ it.layer(layerTest)("branch change totals after a failed read", (it) => {
       yield* read;
       assert.strictEqual(listings, 2, "and the next backoff is longer");
 
-      // A change at the untracked-roots level scans again at once and counts again.
-      yield* fs.remove(many, { recursive: true });
-      yield* writeTextFile(cwd, "notes.txt", "one\ntwo\n");
-      const status = yield* read;
+      const renamed = path.join(cwd, "renamed");
+      yield* fs.rename(many, renamed);
+      assert.isUndefined((yield* read).branchChanges);
       assert.strictEqual(listings, 3);
-      assert.deepStrictEqual(status.branchChanges, { baseRef: null, insertions: 2, deletions: 0 });
+
+      // Even a clean poll without totals must forget the failed folder before it returns.
+      yield* fs.remove(renamed, { recursive: true });
+      yield* driver.statusDetailsLocal(cwd, { includeBranchChanges: false });
+      yield* writeTextFile(cwd, "renamed/notes.txt", "one\ntwo\n");
+      const status = yield* read;
+      assert.strictEqual(listings, 4);
+      assert.deepStrictEqual(status.branchChanges, {
+        baseRef: "main",
+        insertions: 2,
+        deletions: 0,
+      });
     }),
   );
 });
