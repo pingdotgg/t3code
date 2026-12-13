@@ -1134,9 +1134,9 @@ const BOX_ERROR_DETAIL = "The operation could not be completed: box-detail-7c2e"
 
 /**
  * The laptop's launch requests to the box. While `losing`, the box runs each one and its reply
- * becomes a gateway error, or is cut short when `truncated`. While `arriving` is off the box
- * never sees them, until `late` delivers one. `hang` leaves the first reply pending, as a
- * laptop that goes down mid-request sees it. A session's handshake waits for `setup`.
+ * becomes an HTTP timeout or gateway error, or is cut short when `truncated`. While `arriving`
+ * is off, only `late` delivers a request. `hang` holds the first reply until the laptop shuts
+ * down or the request times out. A session's handshake waits for `setup`.
  */
 const captureLaunches = (nativeFetch: typeof globalThis.fetch, hang = false) => {
   const state = {
@@ -1207,7 +1207,7 @@ const captureLaunches = (nativeFetch: typeof globalThis.fetch, hang = false) => 
     }
     return state.truncated
       ? new Response("{", { status: 200, headers: { "content-type": "application/json" } })
-      : new Response(null, { status: 503 });
+      : new Response(null, { status: first ? 408 : 503 });
   };
   return { state, fetch, reached: reached.promise };
 };
@@ -1551,7 +1551,10 @@ it.effect("a launch the box accepted before a restart is attached and followed o
         expect(yield* before.unsettledLaunches).toBe(1);
 
         // It comes back with the parent's run over, as a restart leaves it.
-        const after = yield* makeLaptop(database, offers, linking);
+        const retries = yield* steppedRetries;
+        const after = yield* makeLaptop(database, offers, linking).pipe(
+          Effect.provideService(RemoteDelegation.FollowRetrySchedule, retries.schedule),
+        );
         const parentRun = (yield* after.orchestrator.getThreadProjection(parentThreadId)).runs.find(
           (run) => run.id === parentRunId,
         );
@@ -1571,8 +1574,13 @@ it.effect("a launch the box accepted before a restart is attached and followed o
             },
           ],
         });
+        // A failed scan cannot leave the accepted launch waiting for another restart.
+        const sql = Context.get(linking, SqlClient.SqlClient);
+        yield* sql`CREATE TEMP VIEW peer_delegation_launches AS SELECT * FROM unavailable`;
         yield* after.remote.start();
-
+        yield* Queue.take(retries.failed);
+        yield* sql`DROP VIEW temp.peer_delegation_launches`;
+        yield* Queue.offer(retries.retry, undefined);
         const attached = yield* attachedTask(after);
         if (attached === undefined) return yield* Effect.die("The launch was not recovered.");
         const task = attached.id;

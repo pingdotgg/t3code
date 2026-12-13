@@ -155,7 +155,7 @@ export const transportFailure = {
     code: "orchestration_error",
     message: `The linked environment did not answer in time. ${OUTCOME_UNKNOWN}`,
   }),
-  /** A 5xx is mostly a tunnel or proxy speaking for a peer behind it, such as Cloudflare's 524. */
+  /** A proxy can time out after the peer has accepted a tool request. */
   gateway: (status: number, toolRequestSent: boolean) =>
     new (toolRequestSent ? OutcomeUnknown : OrchestratorMcpFailure)({
       code: "orchestration_error",
@@ -169,7 +169,7 @@ class PeerSessionNotStarted extends Schema.TaggedError<PeerSessionNotStarted>()(
   { cause: Schema.Defect() },
 ) {}
 
-/** A 5xx from the peer's address, which says nothing lasting about the link. */
+/** A timeout or server error at the peer's address says nothing lasting about the link. */
 class PeerGatewayError extends Schema.TaggedError<PeerGatewayError>()("PeerGatewayError", {
   status: Schema.Number,
   toolRequestSent: Schema.Boolean,
@@ -407,10 +407,12 @@ const make = Effect.gen(function* () {
         });
       }
       if (response.status === 403) return yield* linkedEnvironmentsOffThere;
-      if (response.status >= 500) {
+      if (response.status === 408 || response.status >= 500) {
         return yield* new PeerGatewayError({ status: response.status, toolRequestSent: true });
       }
-      if (response.status !== 200) {
+      // A successful HTTP response without an MCP result is a lost reply. Decode
+      // all 2xx responses below so an empty 202 or 204 keeps the launch recoverable.
+      if (response.status < 200 || response.status >= 300) {
         return yield* new OrchestratorMcpFailure({
           code: "orchestration_error",
           message: `The linked environment answered HTTP ${response.status}.`,

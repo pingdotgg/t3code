@@ -44,6 +44,7 @@ import { withExecutedModelNote } from "@t3tools/provider-core/server/subagentPro
 
 import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
+import { unavailable } from "../mcp/threadAccess.ts";
 import {
   providerOptionDescriptors,
   resolveInteractionMode,
@@ -133,9 +134,8 @@ const Launch = Schema.Struct({
   limits: Schema.Struct({ runtimeMode: RuntimeMode, interactionMode: ProviderInteractionMode }),
   bound: Schema.optional(Schema.Literal(true)),
   /**
-   * Kept once the launch was refused when asked again, or its first send was answered with a
-   * bare error, after which it is never sent, only looked for. `at` is when its last send can
-   * have left; `reason` is what its task fails with if no thread arrives, as the agent reads it.
+   * A refused launch is only looked for. `at` bounds its last possible send and
+   * `reason` is what the task reports if no thread arrives.
    */
   refused: Schema.optional(
     Schema.Struct({ at: Schema.DateTimeUtcFromString, reason: Schema.String }),
@@ -175,6 +175,12 @@ const notRecorded = new OrchestratorMcpFailure({
   code: "orchestration_error",
   message: "Unable to record the delegated task.",
 });
+
+const parentMissing = new OrchestratorMcpFailure({
+  code: "thread_not_found",
+  message: "The calling thread was not found.",
+});
+const isMissingThread = Schema.is(ProjectionStore.ProjectionStoreThreadNotFoundError);
 
 /** A launch with no answer yet that is worth another look later; a follower retries on it. */
 const notSettledYet = new OrchestratorMcpFailure({
@@ -367,7 +373,12 @@ const make = Effect.gen(function* () {
   // Another version may be able to read the launch. Keep its key reserved and never log
   // the decode error, which can include the task prompt.
   const readLaunch = (row: LaunchRow) =>
-    decodeLaunch(row.payload_json).pipe(Effect.mapError(() => notRecorded));
+    decodeLaunch(row.payload_json).pipe(
+      Effect.tapError(() =>
+        Effect.logWarning("remote-delegation.launch-unreadable", { taskId: row.task_id }),
+      ),
+      Effect.mapError(() => notRecorded),
+    );
 
   /** The kept launch of `taskId`, or else the one that holds `key` for its thread and environment. */
   const storedLaunch = (
@@ -389,21 +400,9 @@ const make = Effect.gen(function* () {
       LIMIT 1
     `.pipe(Effect.flatMap(([row]) => (row === undefined ? Effect.undefined : readLaunch(row))));
 
-  const storedLaunches = sql<LaunchRow>`
-    SELECT task_id, payload_json FROM peer_delegation_launches ORDER BY created_at ASC
-  `.pipe(
-    Effect.flatMap((rows) =>
-      Effect.forEach(rows, (row) =>
-        readLaunch(row).pipe(
-          Effect.tapError(() =>
-            Effect.logWarning("remote-delegation.launch-unreadable", { taskId: row.task_id }),
-          ),
-          Effect.option,
-        ),
-      ),
-    ),
-    Effect.map((launches) => launches.flatMap(Option.toArray)),
-  );
+  const storedLaunches = sql<{ task_id: string; parent_thread_id: string }>`
+    SELECT task_id, parent_thread_id FROM peer_delegation_launches ORDER BY created_at ASC
+  `;
 
   // One follower runs per open task and holds what it read across a wait of
   // up to FOLLOW_WAIT_MS, so it reads its own task, never the parent's whole
@@ -502,16 +501,15 @@ const make = Effect.gen(function* () {
 
   const delegate: RemoteDelegation["Service"]["delegate"] = Effect.fn("RemoteDelegation.delegate")(
     function* (scope, input) {
-      const parent = yield* threads.getThreadRecords(scope.thread.threadId, ["runs"]).pipe(
-        Effect.mapError(
-          () =>
-            // oxlint-disable-next-line t3code/require-error-cause -- MCP wire failure with no cause field; any failed read is reported as thread not found
-            new OrchestratorMcpFailure({
-              code: "thread_not_found",
-              message: "The calling thread was not found.",
-            }),
-        ),
-      );
+      const parent = yield* threads
+        .getThreadRecords(scope.thread.threadId, ["runs"])
+        .pipe(
+          Effect.mapError((error) =>
+            error._tag === "OrchestratorProjectionError" && isMissingThread(error.cause)
+              ? parentMissing
+              : unavailable(),
+          ),
+        );
       const parentRun = parent.runs
         .filter(ThreadManagement.isActiveRun)
         .toSorted((left, right) => right.ordinal - left.ordinal)[0];
@@ -811,11 +809,6 @@ const make = Effect.gen(function* () {
         ),
         orNotRecorded,
       );
-    const refuse = (failure: OrchestratorMcpFailure, reason: string) =>
-      endLaunch(launch, reason).pipe(
-        Effect.ignoreCause({ log: true }),
-        Effect.andThen(Effect.fail(failure)),
-      );
     const unsaid = unconfirmed(launch.label, answeredWithError);
     // A bare error from the tool there can follow a launch that started, so its thread is looked
     // for. This was the only send: missing there, nothing started, and the caller hears the
@@ -831,31 +824,40 @@ const make = Effect.gen(function* () {
         Effect.orElseSucceed(() => undefined),
         Effect.flatMap((found) =>
           found === false
-            ? refuse(failure, unsaid)
+            ? endLaunch(kept, unsaid).pipe(
+                Effect.ignoreCause({ log: true }),
+                Effect.andThen(Effect.fail(failure)),
+              )
             : found === undefined
               ? recordLaunching(kept).pipe(orNotRecorded)
               : recordThread(found, kept.modelSelection),
         ),
       );
-    // Masked so that nothing cuts in between a bare error and keeping that the launch is only
-    // looked for: cut off there, its follower would send it a second time.
+    // Clear a definite refusal or mark it lookup-only if cleanup fails. A restart
+    // must never replay it. Leave storage retries interruptible during shutdown.
     return Effect.uninterruptibleMask((restore) =>
       restore(askLaunch(scope, launch)).pipe(
         Effect.matchEffect({
           onSuccess: (launched) =>
             restore(recordThread(launchedChild(launch, launched), launched.modelSelection)),
-          onFailure: (failure) =>
-            isOutcomeUnknown(failure)
-              ? restore(recordLaunching(launch).pipe(orNotRecorded))
-              : isReturnedThere(failure) && failure.code === "orchestration_error"
-                ? keepLookOnly(launch, unsaid).pipe(
-                    // Only the first write is masked. Storage retries must allow shutdown.
-                    Effect.catch(() =>
-                      restore(keepLookOnly(launch, unsaid).pipe(Effect.retry(followRetry))),
-                    ),
-                    Effect.flatMap((kept) => restore(lookAfterBareError(kept, failure))),
-                  )
-                : restore(refuse(failure, failure.message)),
+          onFailure: Effect.fn("RemoteDelegation.launchFailed")(
+            (failure: OrchestratorMcpFailure) => {
+              if (isOutcomeUnknown(failure))
+                return restore(recordLaunching(launch).pipe(orNotRecorded));
+              const ambiguous = isReturnedThere(failure) && failure.code === "orchestration_error";
+              const reason = ambiguous ? unsaid : failure.message;
+              const write = keepLookOnly(launch, reason);
+              const keep = write.pipe(
+                Effect.catch(() => restore(write.pipe(Effect.retry(followRetry)))),
+              );
+              return ambiguous
+                ? keep.pipe(Effect.flatMap((kept) => restore(lookAfterBareError(kept, failure))))
+                : endLaunch(launch, reason).pipe(
+                    Effect.catch(() => keep),
+                    Effect.andThen(Effect.fail(failure)),
+                  );
+            },
+          ),
         }),
       ),
     ).pipe(
@@ -1022,7 +1024,7 @@ const make = Effect.gen(function* () {
         launch.environmentId,
         {
           threadId: launch.threadId,
-          beforePosition: 1,
+          afterPosition: -1,
           limit: 1,
           maxCharsPerItem: 1,
           runLimit: 50,
@@ -1052,15 +1054,19 @@ const make = Effect.gen(function* () {
           (error) => isReturnedThere(error) && error.code === "thread_not_found",
           () => Effect.succeed(false as const),
         ),
-        // No link left to ask by: what the launch started stays unknown.
+        // A refused read (for example an unsupported argument on an older peer)
+        // says nothing about the launch. Only losing the caller or link ends lookup.
         Effect.catchIf(
-          (error) => error.code !== "orchestration_error",
+          (error) =>
+            !isReturnedThere(error) &&
+            (error.code === "capability_denied" || error.code === "thread_not_found"),
           (error) =>
             Effect.logWarning("A launch could not be looked for in a linked environment", {
               taskId: launch.taskId,
               reason: error.message,
             }).pipe(Effect.as(undefined)),
         ),
+        Effect.mapError(() => notSettledYet),
       );
 
   /**
@@ -1994,13 +2000,22 @@ const make = Effect.gen(function* () {
    * only looks for what the launch started.
    */
   const recoverLaunch = Effect.fn("RemoteDelegation.recoverLaunch")(
-    function* (launch: Launch) {
-      const parent = yield* threads.getThreadShell(launch.parentThreadId);
+    function* (parentThreadId: ThreadId, taskId: NodeId) {
+      if (following.has(taskId)) return;
+      const parent = yield* threads.getThreadShell(parentThreadId);
       // Nothing can be asked or stopped as a thread that is gone.
-      if (parent === null || parent.deletedAt !== null) return yield* forgetLaunch(launch.taskId);
-      const { task } = yield* readTask(launch.parentThreadId, launch.taskId);
-      if (task === undefined) yield* recordLaunching(launch);
+      if (parent === null || parent.deletedAt !== null) return yield* forgetLaunch(taskId);
+      const { task } = yield* readTask(parentThreadId, taskId);
+      if (task === undefined) {
+        const launch = yield* storedLaunch(taskId);
+        if (launch === undefined) return;
+        yield* recordLaunching(launch).pipe(
+          Effect.catchTags({ OrchestratorCommandPreviouslyRejectedError: () => Effect.void }),
+        );
+      }
+      yield* followOne(parentThreadId, taskId);
     },
+    Effect.retry(followRetry),
     Effect.ignoreCause({ log: true }),
   );
 
@@ -2018,21 +2033,20 @@ const make = Effect.gen(function* () {
           Effect.ignoreCause({ log: true }),
           Effect.forkIn(followers, { startImmediately: true }),
         );
-        yield* Effect.forEach(yield* storedLaunches, recoverLaunch, { discard: true });
-        const open = yield* projections.getOpenRemoteDelegatedTasks;
-        // A kept launch is followed too when its task ended here or could not be recorded,
-        // to find and stop what it started.
-        const unsettled = (yield* storedLaunches).filter(
-          (launch) => !open.some((task) => task.taskId === launch.taskId),
+        // Start each follower independently. A bad launch must not block the rest of
+        // the scan, and a failed scan must not leave every task waiting for a restart.
+        const launches = yield* storedLaunches.pipe(Effect.retry(followRetry));
+        const open = yield* projections.getOpenRemoteDelegatedTasks.pipe(Effect.retry(followRetry));
+        const tasks = new Map(
+          open.map(({ parentThreadId, taskId }) => [taskId, followOne(parentThreadId, taskId)]),
         );
-        yield* Effect.forEach(
-          [...open, ...unsettled],
-          ({ parentThreadId, taskId }) => followOne(parentThreadId, taskId),
-          {
-            concurrency: "unbounded",
-            discard: true,
-          },
-        );
+        for (const row of launches) {
+          const taskId = NodeId.make(row.task_id);
+          if (!tasks.has(taskId)) {
+            tasks.set(taskId, recoverLaunch(ThreadId.make(row.parent_thread_id), taskId));
+          }
+        }
+        yield* Effect.all(tasks.values(), { concurrency: "unbounded", discard: true });
       }).pipe(Effect.ignoreCause({ log: true })),
     );
 
