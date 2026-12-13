@@ -5,6 +5,8 @@ import {
   type UsageSummary,
   type UsageSummaryInput,
 } from "@t3tools/contracts";
+import { hashTelemetryId } from "@t3tools/shared/telemetryId";
+import type { LimitAccount } from "@t3tools/shared/usageLimits";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import type { AtomRegistry } from "effect/reactivity";
@@ -81,6 +83,10 @@ export function resetCreditFailureText(
 export function environmentIdsKey(environmentIds: Iterable<EnvironmentId>): string {
   const sorted = [...environmentIds].sort();
   return sorted.length === 0 ? "" : JSON.stringify(sorted);
+}
+
+export function limitAccountRouteKey(account: LimitAccount) {
+  return hashTelemetryId(account.identity);
 }
 
 export function selectEnvironmentsForUsageLimits(

@@ -1,5 +1,8 @@
 import { usageLimitsShowUsedAtom } from "../../state/preferences";
-import { selectEnvironmentsForUsageLimits } from "@t3tools/client-runtime/state/usage";
+import {
+  limitAccountRouteKey,
+  selectEnvironmentsForUsageLimits,
+} from "@t3tools/client-runtime/state/usage";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { EnvironmentId } from "@t3tools/contracts";
@@ -217,7 +220,7 @@ function PoolWindowRow({
   const nextRefill = pool.resets.find((reset) => reset.at > now && reset.restoresPercent > 0);
   const openAccount = (account: LimitAccount) =>
     navigation.navigate("SettingsUsageAccount", {
-      accountKey: account.key,
+      accountKey: limitAccountRouteKey(account),
       windowId: pool.id,
       windowKind: pool.kind,
       environmentIds,
@@ -733,13 +736,13 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
     environmentIds === null ? null : new Set(environmentIds.map((id) => EnvironmentId.make(id)));
   const selected = selectEnvironmentsForUsageLimits(presentations, selectedIds);
   const accounts = collectLimitAccounts(selected);
-  const account = accounts.find((candidate) => candidate.key === accountKey);
+  const account = accounts.find((candidate) => limitAccountRouteKey(candidate) === accountKey);
   const pool = collectLimitPools(accounts, now)
     .find((candidate) => candidate.driver === account?.driver)
     ?.windows.find((candidate) => candidate.id === windowId && candidate.kind === windowKind);
-  const window = pool?.members.find((member) => member.account.key === accountKey)?.window;
+  const window = pool?.members.find((member) => member.account === account)?.window;
   const evenPace = window ? paceRemainingPercent(window, now) : null;
-  const reset = pool?.resets.find((candidate) => candidate.member.account.key === accountKey);
+  const reset = pool?.resets.find((candidate) => candidate.member.account === account);
   const [revealed, setRevealed] = useState(false);
   const gt = useGT();
   return (

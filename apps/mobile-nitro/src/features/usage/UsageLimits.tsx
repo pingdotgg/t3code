@@ -1,5 +1,8 @@
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
-import { selectEnvironmentsForUsageLimits } from "@t3tools/client-runtime/state/usage";
+import {
+  limitAccountRouteKey,
+  selectEnvironmentsForUsageLimits,
+} from "@t3tools/client-runtime/state/usage";
 import { minuteTick } from "@t3tools/client-runtime/clock";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
@@ -191,7 +194,7 @@ function PoolWindowRow(props: {
     : null;
   const openAccount = (account: LimitAccount) =>
     navigation.push("UsageAccount", {
-      accountKey: account.key,
+      accountKey: limitAccountRouteKey(account),
       windowId: pool.id,
       windowKind: pool.kind,
       environmentIds: props.environmentIds,
