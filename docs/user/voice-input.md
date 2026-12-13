@@ -12,6 +12,8 @@ Dictate into the composer, citation comments, diff/file annotations, PR comments
 
 ## Where settings live
 
+To turn off dictation on this device, open **Settings → Voice**. On web and desktop, choose **Off** under **Transcribe with**. On mobile, turn off **Enable dictation**. This removes the microphone and disables the dictation shortcut. Read aloud stays available.
+
 **Settings → Voice** shows what most people change: **Transcribe with**, the model in use (with a **Download** button if it isn't on disk yet), **Language**, **Your dictionary**, and **Clean up transcripts**. Everything else is under **Advanced**: Microphone, Recognition, Models, the project dictionary, and cleanup options. Settings search opens **Advanced** for you.
 
 ## Set up a local transcription model
@@ -19,7 +21,7 @@ Dictate into the composer, citation comments, diff/file annotations, PR comments
 The **Model** line downloads the selected model. To pick another, open **Advanced → Models**, filter by language, download a model, and select **Use model** (reuses matching files from Handy or the Hugging Face cache, or link an existing file via **Use existing**—Core ML/ONNX/MLX builds aren't supported).
 
 - **Advanced → Recognition**: Configure GPU/CPU (**Auto** falls back to CPU once on GPU error), idle unload timeout, and **Streaming transcription** (transcribes while you record so the text is ready sooner; turn it off if your machine falls behind).
-- **Unload now** in **Advanced → Recognition** frees the loaded model from memory while the engine is idle. The model stays downloaded and selected and loads again when you next transcribe.
+- **Unload now** in **Advanced → Recognition** frees the loaded model from memory while the engine is idle. The model stays downloaded and selected. Hovering over or focusing the microphone, or returning to a mobile composer, can load it again before you record. Choose **Immediately** to skip automatic preloading.
 
 ## Dictate and shortcuts
 

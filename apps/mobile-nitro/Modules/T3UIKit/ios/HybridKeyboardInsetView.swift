@@ -35,13 +35,13 @@ final class KeyboardInsetHostView: UIView {
   private let scrollToEnd = KeyboardInsetHostView.makeScrollToEndButton()
   private var offsetObservation: NSKeyValueObservation?
   private var scrollToEndShown = false
-  /// The list `applyEdgeEffect` painted with an ancestor's color; a theme change repaints it.
+  /// The list painted with an ancestor's color so a theme change can repaint it.
   private weak var edgeFilledScrollView: UIScrollView?
 
   override var backgroundColor: UIColor? {
     didSet {
       if let scrollView = edgeFilledScrollView, scrollView === insetScrollView {
-        applyEdgeEffect(to: scrollView)
+        updateListBackground(scrollView)
       }
     }
   }
@@ -212,7 +212,7 @@ final class KeyboardInsetHostView: UIView {
   private func applyAnchoring() {
     guard let scrollView = insetScrollView else { return }
     (scrollView as? EndAnchoredList)?.anchorsToEnd = anchorsToEnd
-    if anchorsToEnd { applyEdgeEffect(to: scrollView) }
+    if anchorsToEnd { updateListBackground(scrollView) }
     if anchorsToEnd, offsetObservation == nil {
       offsetObservation = scrollView.observe(\.contentOffset) { [weak self] _, _ in
         self?.updateScrollToEnd()
@@ -223,8 +223,8 @@ final class KeyboardInsetHostView: UIView {
   }
 
   /// UIKit's scroll-edge material samples the scroll view's own surface; over a clear list it falls
-  /// back to a hard band. iOS 27's soft style is a local overlay, so it keeps the automatic one.
-  private func applyEdgeEffect(to scrollView: UIScrollView) {
+  /// back to a hard band.
+  private func updateListBackground(_ scrollView: UIScrollView) {
     if edgeFilledScrollView === scrollView || scrollView.backgroundColor == nil
       || scrollView.backgroundColor == .clear
     {
@@ -234,11 +234,6 @@ final class KeyboardInsetHostView: UIView {
       }
       scrollView.backgroundColor = ancestor?.backgroundColor ?? .systemBackground
       edgeFilledScrollView = scrollView
-    }
-    if #available(iOS 27.0, *) {
-      scrollView.topEdgeEffect.style = .automatic
-    } else if #available(iOS 26.0, *) {
-      scrollView.topEdgeEffect.style = .soft
     }
   }
 

@@ -32,6 +32,12 @@ it("matches thread titles regardless of accents and case, like the server search
   expect(threadTitleMatchesQuery("Cafe\u0301 menu", "café")).toBe(true);
   expect(threadTitleMatchesQuery("Anything", "")).toBe(true);
   expect(threadTitleMatchesQuery("Résumé draft", "invoice")).toBe(false);
+  expect(threadTitleMatchesQuery("Fix mobile sidebar scroll", "fix scroll")).toBe(true);
+  expect(threadTitleMatchesQuery("Fix mobile sidebar scroll", "sidebar  fix")).toBe(true);
+  expect(threadTitleMatchesQuery("Fix mobile sidebar scroll", '"mobile  sidebar"')).toBe(true);
+  expect(threadTitleMatchesQuery("Fix mobile sidebar scroll", '"fix scroll"')).toBe(false);
+  expect(threadTitleMatchesQuery("Fix mobile sidebar scroll", "fix invoice")).toBe(false);
+  expect(threadTitleMatchesQuery("Julius\u2019s PR", "julius's")).toBe(true);
 
   const toLocaleLowerCase = String.prototype.toLocaleLowerCase;
   String.prototype.toLocaleLowerCase = function () {

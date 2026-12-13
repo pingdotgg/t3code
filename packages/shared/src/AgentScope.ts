@@ -145,6 +145,8 @@ export function agentScopeCommand(input: {
       "--user",
       "--scope",
       "--quiet",
+      // systemd < 250 forks pkttyagent when stdin is a tty, and it stays as the command's child.
+      "--no-ask-password",
       `--slice=${scope.slice}`,
       `--unit=${scope.unit}`,
       ...scope.options,
