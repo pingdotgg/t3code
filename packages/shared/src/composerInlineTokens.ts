@@ -48,7 +48,7 @@ export const SKILL_MENTION_PATTERN = new RegExp(
 );
 // Markers that wrap a formula from the left: `($x$)`, `（$x$）`, `**$a + b$**`.
 const FORMULA_OPEN_MARKERS = "(（*~";
-const UNSPACED_FORMULA_REGEX = /\$(?!\s)[^$\r\n]*[^$\s]\$/y;
+const WRAPPED_FORMULA_REGEX = /\$\$[^$]+\$\$|\$(?!\s)[^$\r\n]*[^$\s]\$/y;
 const MENTION_TOKEN_REGEX = /(^|\s)@(?:"((?:\\.|[^"\\])*)"|([^\s@"]+))(?=\s)/g;
 // Bound unmatched-bracket rescans to avoid quadratic work; only basenames survive, and common filesystems cap them at 255.
 const MAX_FILE_LINK_LABEL_LENGTH = 512;
@@ -249,11 +249,11 @@ export function composerMathRanges(
       from = masked.indexOf("（", from);
     }
     if (from < 0 || from >= opener) continue;
-    UNSPACED_FORMULA_REGEX.lastIndex = opener;
-    if (!UNSPACED_FORMULA_REGEX.test(masked)) continue;
+    WRAPPED_FORMULA_REGEX.lastIndex = opener;
+    if (!WRAPPED_FORMULA_REGEX.test(masked)) continue;
     const markers = masked.slice(from, opener);
     const mirrored = [...markers].reverse().join("");
-    if (!/[(（]/.test(markers) && !masked.startsWith(mirrored, UNSPACED_FORMULA_REGEX.lastIndex)) {
+    if (!/[(（]/.test(markers) && !masked.startsWith(mirrored, WRAPPED_FORMULA_REGEX.lastIndex)) {
       continue;
     }
     openers.add(opener);
@@ -263,11 +263,15 @@ export function composerMathRanges(
   if (openers.size > 0) {
     const reread = findMath(unwrapped + masked.slice(cursor));
     const ends = new Map(reread.map(({ start, end }) => [start, end]));
-    const stands = ranges.every(({ start, end }) =>
-      openers.has(end - 1)
-        ? ends.has(end - 1)
-        : markedSkills.has(end - 1) || ends.get(start) === end,
-    );
+    // Some parsers read `($$x$$)` after a stray `$` as `$x$`; that one may grow into `$$x$$`.
+    let wrappedEnd = 0;
+    const stands = ranges.every(({ start, end }) => {
+      if (!openers.has(end - 1)) {
+        return markedSkills.has(end - 1) || ends.get(start) === end || end <= wrappedEnd;
+      }
+      wrappedEnd = ends.get(end - 1) ?? 0;
+      return wrappedEnd > 0;
+    });
     if (stands) ranges = reread;
   }
   ranges = ranges.filter(({ end }) => !markedSkills.has(end - 1));
