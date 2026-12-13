@@ -18,7 +18,7 @@ export function usageSummaryInput(
 }
 
 const limitsRefreshAfter = new Map<EnvironmentId, number>();
-const limitsRefreshes = new Map<EnvironmentId, Promise<unknown>>();
+const limitsRefreshes = new Map<EnvironmentId, { automatic: boolean; promise: Promise<unknown> }>();
 
 export async function refreshUsageLimits<A>(
   environmentId: EnvironmentId,
@@ -27,7 +27,11 @@ export async function refreshUsageLimits<A>(
 ): Promise<A | undefined> {
   const pending = limitsRefreshes.get(environmentId);
   if (pending !== undefined) {
-    return automatic ? undefined : ((await pending) as A);
+    if (automatic) return;
+    if (!pending.automatic) return (await pending.promise) as A;
+    // An automatic check respects provider backoff. Share one explicit retry after it settles.
+    await pending.promise.catch(() => undefined);
+    return refreshUsageLimits(environmentId, refresh);
   }
   const refreshAfter = limitsRefreshAfter.get(environmentId) ?? 0;
   // @effect-diagnostics-next-line globalDate:off
@@ -39,7 +43,7 @@ export async function refreshUsageLimits<A>(
       // @effect-diagnostics-next-line globalDate:off
       limitsRefreshAfter.set(environmentId, Date.now() + 5 * 60_000);
     });
-  limitsRefreshes.set(environmentId, current);
+  limitsRefreshes.set(environmentId, { automatic, promise: current });
   return await current;
 }
 

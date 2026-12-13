@@ -1146,6 +1146,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
     let attempts = 0;
     let active = 0;
     let maxConcurrent = 0;
+    let forceKillAfter: unknown;
     const spawner = markWindowsJobSpawner(
       ChildProcessSpawner.make((command) =>
         Effect.gen(function* () {
@@ -1173,6 +1174,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           active++;
           maxConcurrent = Math.max(maxConcurrent, active);
           const temp = command.options.env?.[windowsHost ? "TEMP" : "TMPDIR"];
+          forceKillAfter = command.options.forceKillAfter;
           const behavior = onUsageRead({
             attempt: attempts,
             tempDirectory: Redacted.isRedacted(temp) ? Redacted.value(temp) : temp,
@@ -1207,6 +1209,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       spawner,
       getAttempts: () => attempts,
       getMaxConcurrent: () => maxConcurrent,
+      getForceKillAfter: () => forceKillAfter,
     };
   };
 
@@ -1293,11 +1296,12 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         const path = yield* Path.Path;
         const config = yield* ServerConfig.ServerConfig;
         const attempt1Started = yield* Deferred.make<string | undefined>();
+        const retryStarted = yield* Deferred.make<void>();
         const fake = makeUsageSpawner(({ attempt, tempDirectory }) => ({
           beforeExit:
             attempt === 1
               ? Deferred.succeed(attempt1Started, tempDirectory).pipe(Effect.andThen(Effect.never))
-              : Effect.void,
+              : Deferred.succeed(retryStarted, undefined).pipe(Effect.asVoid),
         }));
         const google = makeGoogleIdentityHttpClient({});
         const instanceId = ProviderInstanceId.make("agy-retry-test");
@@ -1331,7 +1335,9 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         yield* instance.snapshot.refreshUsage!;
         expect(fake.getAttempts()).toBe(1);
 
-        yield* instance.invalidateUsageFailure!;
+        yield* instance.retryFailedUsage!;
+        // A shared background health pass may already have refreshed this instance.
+        yield* Deferred.await(retryStarted);
         yield* instance.snapshot.refreshUsage!;
         const recoveredSnapshot = yield* instance.snapshot.getSnapshot;
         expect(recoveredSnapshot.usageLimits?.unavailable).toBeUndefined();
@@ -1340,7 +1346,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         expect(fake.getMaxConcurrent()).toBe(1);
 
         expect(yield* fs.readDirectory(runtimeTemp)).toEqual([]);
-        yield* instance.invalidateUsageFailure!;
+        yield* instance.retryFailedUsage!;
         yield* instance.snapshot.refreshUsage!;
         expect(fake.getAttempts()).toBe(2);
       }).pipe(Effect.scoped),
@@ -1385,6 +1391,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
 
         const firstFiber = yield* firstDriver.snapshot.refreshUsage!.pipe(Effect.forkChild);
         yield* Deferred.await(firstStarted);
+        expect(fake.getForceKillAfter()).toBe("1 second");
         const secondFiber = yield* secondDriver.snapshot.refreshUsage!.pipe(Effect.forkChild);
 
         yield* TestClock.adjust("10 seconds");

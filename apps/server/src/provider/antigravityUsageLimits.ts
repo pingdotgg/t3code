@@ -93,6 +93,7 @@ interface OwnerAccessToken {
 const decodeTokenFile = Schema.decodeEffect(
   Schema.fromJsonString(
     Schema.Struct({
+      auth_method: Schema.optional(Schema.String),
       client_id: Schema.optional(Schema.NonEmptyString),
       client_secret: Schema.optional(Schema.NonEmptyString),
       refresh_token: Schema.optional(Schema.NonEmptyString),
@@ -100,6 +101,7 @@ const decodeTokenFile = Schema.decodeEffect(
       token: Schema.optional(
         Schema.Struct({
           access_token: Schema.optional(Schema.String),
+          token_type: Schema.optional(Schema.String),
           refresh_token: Schema.optional(Schema.NonEmptyString),
           expiry: Schema.optional(Schema.String),
         }),
@@ -272,6 +274,35 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       Effect.map((now) => unavailableAntigravityLimits(DateTime.formatIso(now), reason, message)),
     );
 
+  const canReuseToken = Effect.fn("AntigravityUsageProbe.canReuseToken")(function* (
+    stored: string | undefined,
+    contents: string,
+  ) {
+    if (stored === contents) return true;
+    if (!stored) return false;
+    // The CLI refreshes its copy independently of the profile. Never roll it back to an
+    // expired access token, including the empty token converted from a legacy sign-in.
+    const copy = yield* decodeTokenFile(stored).pipe(Effect.orElseSucceed(() => undefined));
+    const source = yield* decodeTokenFile(contents).pipe(Effect.orElseSucceed(() => undefined));
+    if (
+      !copy?.token?.access_token ||
+      !source?.token?.refresh_token ||
+      copy.auth_method !== "consumer" ||
+      source.auth_method !== copy.auth_method ||
+      copy.token.refresh_token !== source.token.refresh_token ||
+      copy.token.token_type !== source.token.token_type ||
+      copy.project_id !== source.project_id ||
+      copy.client_id !== source.client_id
+    )
+      return false;
+    const expires = Date.parse(copy.token.expiry ?? "");
+    const sourceExpires = source.token.access_token ? Date.parse(source.token.expiry ?? "") : 0;
+    return (
+      expires > (yield* Clock.currentTimeMillis) + ACCESS_TOKEN_EXPIRY_MARGIN_MS &&
+      !(sourceExpires > expires)
+    );
+  });
+
   const prepareToken = Effect.fn("AntigravityUsageProbe.prepareToken")(function* (
     credential: Credential,
   ) {
@@ -286,7 +317,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     const stored = yield* fs
       .readFileString(usageTokenPath)
       .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined));
-    if (stored === contents) {
+    if (yield* canReuseToken(stored, contents)) {
       if (platform !== "win32" && ((yield* fs.stat(usageTokenPath)).mode & 0o777) !== 0o600) {
         yield* fs.chmod(usageTokenPath, 0o600);
       }
@@ -317,6 +348,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     const tempDirectory = yield* acquireAntigravityRuntimeTemp(input.runtimeTemp);
     const child = yield* spawner.spawn(
       ChildProcess.make(executable.executablePath, ["usage", "--json"], {
+        forceKillAfter: "1 second",
         cwd: input.usageHome,
         env: antigravityUsageEnvironment(
           input.environment,
@@ -518,14 +550,16 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
   });
   return {
     invalidateFailure: Effect.gen(function* () {
-      if (!failure) return;
+      if (!failure) return false;
       const { key } = failure;
       failure = undefined;
       // An expired entry may already have a retry in flight. Let the refresh join it.
       const cached = yield* Cache.getSuccess(quotas, key);
       if (Option.isSome(cached) && cached.value.unavailable?.reason === "probeFailed") {
         yield* Cache.invalidate(quotas, key);
+        return true;
       }
+      return false;
     }),
     probe: Effect.gen(function* () {
       // API-key and Agent Platform sign-ins have no account quota.

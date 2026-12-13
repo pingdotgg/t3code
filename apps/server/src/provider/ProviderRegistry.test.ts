@@ -3441,7 +3441,7 @@ it.layer(
                 bindUsageLimits: Effect.succeed(() => Effect.void),
                 refreshAfterRedemption: Effect.die("unused"),
               },
-              invalidateUsageFailure: Ref.update(usageRetries, (names) => [...names, name]),
+              retryFailedUsage: Ref.update(usageRetries, (names) => [...names, name]),
               invalidateCaches: Ref.update(invalidations, (count) => count + 1).pipe(
                 Effect.andThen(
                   Ref.update(updateEvents, (events) => [...events, `invalidate:${name}`]),
@@ -3508,9 +3508,9 @@ it.layer(
           yield* registry.refreshInstance(first.instance.instanceId);
           yield* registry.refresh();
           assert.deepStrictEqual(yield* Ref.get(usageRetries), []);
-          yield* registry.invalidateUsageFailures(first.instance.instanceId);
+          yield* registry.retryFailedUsage(first.instance.instanceId);
           assert.deepStrictEqual(yield* Ref.getAndSet(usageRetries, []), ["codex_first"]);
-          yield* registry.invalidateUsageFailures();
+          yield* registry.retryFailedUsage();
           assert.deepStrictEqual(yield* Ref.get(usageRetries), ["codex_first", "codex_second"]);
           assert.strictEqual(yield* Ref.get(forceRefreshCalls), 0);
           assert.strictEqual(yield* Ref.get(first.invalidations), 0);
@@ -3556,7 +3556,9 @@ it.layer(
 
           yield* first.takeMaintenanceReads;
           yield* Ref.set(updateEvents, []);
+          yield* Ref.set(usageRetries, []);
           yield* registry.refreshAfterUpdate(first.instance.driverKind, first.instance.instanceId);
+          assert.sameMembers([...(yield* Ref.get(usageRetries))], ["codex_first", "codex_second"]);
           assert.deepStrictEqual((yield* first.takeMaintenanceReads).slice(0, 2), [
             "afterUpdate",
             true,

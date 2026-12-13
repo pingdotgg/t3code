@@ -230,7 +230,7 @@ function makeRegistry(
       refreshWorkspaceSnapshot: () => Ref.get(providersRef),
       runtimeModeLimits: () => Effect.succeed([]),
       invalidateModelCaches: () => Effect.void,
-      invalidateUsageFailures: () => Effect.void,
+      retryFailedUsage: () => Effect.void,
       refreshModelCatalog: Effect.void,
       getProviderMaintenanceCapabilitiesForInstance: (_instanceId, provider) =>
         Effect.succeed(lifecycleFor(provider)),

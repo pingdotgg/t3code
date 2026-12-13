@@ -28,6 +28,7 @@ import {
   ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE,
   type AntigravityAuthConfig,
   type AntigravityProfile,
+  acquireAntigravityRuntimeTemp,
   antigravityTokenFileNames,
   antigravityUsageEnvironment,
   buildAntigravityAcpSpawnInput,
@@ -52,6 +53,43 @@ const encodeUnknownJson = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.
 const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 
 describe("Antigravity process environment", () => {
+  it.effect("retries a runtime directory still locked by Windows after exit", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.makeTempDirectoryScoped();
+      const removed = yield* Deferred.make<void>();
+      let attempts = 0;
+      const locked = FileSystem.FileSystem.of({
+        ...fs,
+        remove: (file, options) =>
+          Effect.suspend(() => {
+            if (++attempts > 2) {
+              return fs
+                .remove(file, options)
+                .pipe(Effect.tap(() => Deferred.succeed(removed, undefined)));
+            }
+            return Effect.fail(
+              PlatformError.systemError({
+                _tag: "PermissionDenied",
+                module: "FileSystem",
+                method: "remove",
+                pathOrDescriptor: file,
+              }),
+            );
+          }),
+      });
+      const directory = yield* acquireAntigravityRuntimeTemp(root).pipe(
+        Effect.provideService(FileSystem.FileSystem, locked),
+        Effect.provideService(HostProcess.Platform, "win32"),
+        Effect.scoped,
+      );
+      yield* TestClock.adjust("250 millis");
+      yield* Deferred.await(removed);
+      expect(yield* fs.exists(directory)).toBe(false);
+      expect(attempts).toBe(3);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   const profile: AntigravityProfile = {
     platform: "linux",
     geminiHome: "/t3/userdata/providers/antigravity/profile",

@@ -232,18 +232,34 @@ describe("limits refresh cooldown", () => {
     expect(refresh.mock.calls).toEqual([[{}], [{ retryFailedUsage: true }]]);
   });
 
-  it("shares an in-flight check and skips duplicate automatic refreshes", async () => {
+  it("queues one manual retry behind an automatic check and skips duplicate refreshes", async () => {
     const id = EnvironmentId.make("limits-in-flight");
     const oldCheck = Promise.withResolvers<string>();
     const first = refreshUsageLimits(id, () => oldCheck.promise, true);
     const newCheck = vi.fn(async () => "new limits");
     const manual = refreshUsageLimits(id, newCheck);
+    const anotherManual = refreshUsageLimits(id, newCheck);
     expect(await refreshUsageLimits(id, newCheck, true)).toBeUndefined();
     expect(newCheck).not.toHaveBeenCalled();
     oldCheck.resolve("old limits");
     expect(await first).toBe("old limits");
-    expect(await manual).toBe("old limits");
-    expect(newCheck).not.toHaveBeenCalled();
+    expect(await manual).toBe("new limits");
+    expect(await anotherManual).toBe("new limits");
+    expect(newCheck.mock.calls).toEqual([[{ retryFailedUsage: true }]]);
+  });
+
+  it("retries manually even if the outstanding automatic check rejects", async () => {
+    const id = EnvironmentId.make("limits-rejected-auto");
+    const first = refreshUsageLimits(
+      id,
+      async () => {
+        throw new Error("offline");
+      },
+      true,
+    );
+    const manual = refreshUsageLimits(id, async () => "reconnected");
+    await expect(first).rejects.toThrow("offline");
+    await expect(manual).resolves.toBe("reconnected");
   });
 });
 

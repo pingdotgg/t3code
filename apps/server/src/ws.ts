@@ -2780,7 +2780,7 @@ export const layerWsRpc = (
               return { providers: [] };
             }
             if (input.refreshModels || input.retryFailedUsage) {
-              yield* providerRegistry.invalidateUsageFailures(input.instanceId);
+              yield* providerRegistry.retryFailedUsage(input.instanceId);
             }
             if (input.refreshModels) {
               yield* providerRegistry.invalidateModelCaches({

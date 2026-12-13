@@ -330,7 +330,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
 
   // The quota read can take 30 seconds, so it never blocks readiness or a session start.
   // One read runs at a time; sign-in and sign-out interrupt it so a stale account never lands.
-  const usageRead = yield* FiberHandle.make();
+  const usageRead = yield* FiberHandle.make<unknown, never>();
   const republish = yield* Deferred.make<Effect.Effect<ServerProvider>>();
   const scope = yield* Effect.scope;
   const startUsageRead = Effect.fn("AntigravityProvider.startUsageRead")(function* () {
@@ -366,6 +366,15 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     );
   });
   const refreshUsage = startUsageRead().pipe(Effect.asVoid);
+  // A background pass may still be publishing the cached failure. Start a fresh read
+  // after it finishes, without waiting on the other providers in that pass.
+  const retryUsage = Effect.suspend(() =>
+    Option.match(FiberHandle.getUnsafe(usageRead), {
+      onNone: () => refreshUsage,
+      onSome: (current) =>
+        Fiber.join(current).pipe(Effect.andThen(refreshUsage), Effect.forkIn(scope), Effect.asVoid),
+    }),
+  );
   const resetUsage = Effect.gen(function* () {
     yield* FiberHandle.clear(usageRead);
     if (options.clearUsage) yield* options.clearUsage;
@@ -750,6 +759,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         Effect.asVoid,
       ),
     },
+    retryUsage,
     onSessionStarted,
     onConfigOptionsUpdated,
     onAvailableCommands,

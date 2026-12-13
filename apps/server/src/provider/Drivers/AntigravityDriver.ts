@@ -855,7 +855,9 @@ export const AntigravityDriver: ProviderDriver<
       accentColor,
       enabled,
       snapshot: provider.snapshot,
-      invalidateUsageFailure: usage.invalidateFailure,
+      retryFailedUsage: usage.invalidateFailure.pipe(
+        Effect.flatMap((retry) => (retry ? provider.retryUsage : Effect.void)),
+      ),
       confirmCredentialOwner: (expected) =>
         authFlow.awaitProfilePublication.pipe(
           Effect.andThen(usage.confirmCredentialOwner(expected)),

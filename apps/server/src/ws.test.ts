@@ -1530,7 +1530,7 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
           Stream.tap(() => Queue.offer(pulled, undefined)),
         ),
         refresh: () => Effect.sync(() => registryProviders),
-        invalidateUsageFailures: (id) =>
+        retryFailedUsage: (id) =>
           Effect.sync(() => {
             usageRetries.push(id);
           }),

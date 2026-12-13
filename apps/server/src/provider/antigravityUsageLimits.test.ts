@@ -366,6 +366,48 @@ describe.skipIf(isWindowsHost)("Antigravity usage limits", () => {
     }).pipe(Effect.scoped, Effect.provide(probeServices)),
   );
 
+  it.effect.each(["legacy", "unified"])(
+    "keeps a refreshed private token for a %s sign-in",
+    (format) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const usage = yield* fixture({
+          respond: { ...SUCCESS, refreshedExpiry: "2999-01-01T00:00:00Z" },
+        });
+        const unified = (refreshToken: string, expiry: string) => ({
+          auth_method: "consumer",
+          token: {
+            refresh_token: refreshToken,
+            access_token: "profile",
+            token_type: "Bearer",
+            expiry,
+          },
+        });
+        if (format === "unified") {
+          yield* usage.writeTokenRecord(
+            unified("first-login", "1970-01-01T00:00:01Z"),
+            "antigravity-oauth-token",
+          );
+        }
+        yield* usage.probe;
+        const refreshed = yield* fs.readFileString(usage.usageTokenPath);
+        const original = yield* fs.stat(usage.usageTokenPath);
+        yield* usage.respond(SUCCESS);
+        yield* TestClock.adjust("5 minutes");
+        expect((yield* usage.probe).windows).toHaveLength(4);
+        expect(yield* fs.readFileString(usage.usageTokenPath)).toBe(refreshed);
+        expect((yield* fs.stat(usage.usageTokenPath)).ino).toEqual(original.ino);
+
+        yield* fs.writeFileString(
+          usage.usageTokenPath,
+          JSON.stringify(unified("wrong-login", "2999-01-01T00:00:00Z")),
+        );
+        yield* TestClock.adjust("5 minutes");
+        yield* usage.probe;
+        expect(yield* fs.readFileString(usage.usageTokenPath)).toContain("first-login");
+      }).pipe(Effect.scoped, Effect.provide(probeServices)),
+  );
+
   it.effect("keeps an unchanged private usage token and replaces a modified copy", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

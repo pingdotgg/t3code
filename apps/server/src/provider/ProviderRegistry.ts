@@ -149,7 +149,7 @@ export class ProviderRegistry extends Context.Service<
       readonly scanCwd: string;
     }) => Effect.Effect<ReadonlyArray<ProviderRuntimeModeLimit>>;
 
-    readonly invalidateUsageFailures: (instanceId?: ProviderInstanceId) => Effect.Effect<void>;
+    readonly retryFailedUsage: (instanceId?: ProviderInstanceId) => Effect.Effect<void>;
 
     /**
      * Drop T3-owned model caches before an explicit model refresh. Pass the
@@ -1380,6 +1380,7 @@ export const layer = Layer.effect(
         (instance) =>
           Effect.gen(function* () {
             yield* instance.invalidateCaches ?? Effect.void;
+            yield* instance.retryFailedUsage ?? Effect.void;
             const maintenance = yield* instance.snapshot.resolveMaintenance({ fresh: true });
             yield* Effect.forEach(
               latestProviderVersionCacheKeys(maintenance),
@@ -1928,14 +1929,14 @@ export const layer = Layer.effect(
         : yield* instance.runtimeModeLimitsForCwd(input.scanCwd);
     });
 
-    const invalidateUsageFailures = Effect.fn("ProviderRegistry.invalidateUsageFailures")(
-      function* (instanceId?: ProviderInstanceId) {
-        for (const instance of yield* instanceRegistry.listInstances) {
-          if (instanceId !== undefined && instance.instanceId !== instanceId) continue;
-          if (instance.invalidateUsageFailure) yield* instance.invalidateUsageFailure;
-        }
-      },
-    );
+    const retryFailedUsage = Effect.fn("ProviderRegistry.retryFailedUsage")(function* (
+      instanceId?: ProviderInstanceId,
+    ) {
+      for (const instance of yield* instanceRegistry.listInstances) {
+        if (instanceId !== undefined && instance.instanceId !== instanceId) continue;
+        if (instance.retryFailedUsage) yield* instance.retryFailedUsage;
+      }
+    });
 
     const invalidateModelCaches = Effect.fn("ProviderRegistry.invalidateModelCaches")(function* (
       input: Parameters<ProviderRegistry["Service"]["invalidateModelCaches"]>[0],
@@ -2217,7 +2218,7 @@ export const layer = Layer.effect(
       refreshAfterUpdate: (...args) =>
         refreshAfterUpdate(...args).pipe(Effect.flatMap(withBilling)),
       runtimeModeLimits,
-      invalidateUsageFailures,
+      retryFailedUsage,
       invalidateModelCaches,
       refreshModelCatalog: refreshModelCatalog().pipe(
         Effect.catchCause(recoverRefreshFailure),

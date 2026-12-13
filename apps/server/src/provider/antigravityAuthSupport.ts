@@ -13,6 +13,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
@@ -399,16 +400,22 @@ function quoteBrowserArgument(value: string): string {
 export const acquireAntigravityRuntimeTemp = Effect.fn("AntigravityAuth.acquireRuntimeTemp")(
   function* (root: string) {
     const fs = yield* FileSystem.FileSystem;
+    const windows = yield* HostProcess.isWindows;
     return yield* Effect.acquireRelease(
       fs.makeTempDirectory({ directory: root, prefix: "run-" }),
-      (directory) =>
-        fs.remove(directory, { recursive: true, force: true }).pipe(
-          Effect.catch((error) =>
-            Effect.logWarning("Could not remove an Antigravity runtime temp directory.", {
-              reason: error.reason._tag,
-            }),
-          ),
-        ),
+      (directory) => {
+        const remove = fs.remove(directory, { recursive: true, force: true });
+        const warn = (error: PlatformError.PlatformError) =>
+          Effect.logWarning("Could not remove an Antigravity runtime temp directory.", {
+            reason: error.reason._tag,
+          });
+        if (!windows) return remove.pipe(Effect.catch(warn));
+        const retry = remove.pipe(
+          Effect.retry({ schedule: Schedule.spaced("250 millis"), times: 40 }),
+          Effect.catch(warn),
+        );
+        return remove.pipe(Effect.catch(() => Effect.asVoid(Effect.forkDetach(retry))));
+      },
     );
   },
 );
