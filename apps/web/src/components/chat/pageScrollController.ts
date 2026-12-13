@@ -161,6 +161,7 @@ export function createPageScrollController({
   const state = {
     activeKey: null as PageScrollKey | null,
     discreteAnimationFrame: 0,
+    discreteTarget: null as { container: PageScrollContainer; scrollTop: number } | null,
     holdDelayTimeout: 0,
     holdAnimationFrame: 0,
     holdStartTime: 0,
@@ -175,6 +176,7 @@ export function createPageScrollController({
     });
 
   const cancelDiscreteAnimation = () => {
+    state.discreteTarget = null;
     if (state.discreteAnimationFrame === 0) {
       return;
     }
@@ -209,6 +211,10 @@ export function createPageScrollController({
   };
 
   const scrollBy = (container: PageScrollContainer, deltaY: number) => {
+    const fromScrollTop =
+      state.discreteAnimationFrame !== 0 && state.discreteTarget?.container === container
+        ? state.discreteTarget.scrollTop
+        : container.scrollTop;
     cancelDiscreteAnimation();
 
     if (env.prefersReducedMotion()) {
@@ -217,11 +223,15 @@ export function createPageScrollController({
     }
 
     const startScrollTop = container.scrollTop;
+    const maxScrollTop = Math.max(0, container.scrollHeight - container.clientHeight);
+    const targetScrollTop = Math.min(maxScrollTop, Math.max(0, fromScrollTop + deltaY));
+    state.discreteTarget = { container, scrollTop: targetScrollTop };
     const startTime = env.now();
 
     const step = (now: number) => {
       const progress = Math.min(1, (now - startTime) / PAGE_SCROLL_ANIMATION_MS);
-      container.scrollTop = startScrollTop + deltaY * easeInOut(progress);
+      container.scrollTop =
+        startScrollTop + (targetScrollTop - startScrollTop) * easeInOut(progress);
 
       if (progress < 1) {
         state.discreteAnimationFrame = env.requestAnimationFrame(step);
@@ -229,6 +239,7 @@ export function createPageScrollController({
       }
 
       state.discreteAnimationFrame = 0;
+      state.discreteTarget = null;
     };
 
     state.discreteAnimationFrame = env.requestAnimationFrame(step);
@@ -282,7 +293,7 @@ export function createPageScrollController({
         return;
       }
 
-      stop({ cancelDiscreteAnimation: true });
+      stop({ cancelDiscreteAnimation: false });
       state.activeKey = key;
       onScrollStart?.(key);
 
