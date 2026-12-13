@@ -9987,7 +9987,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       ? (rawSubagentSizes.get(subagentId) ?? 0)
                       : 0;
                   if (subagentId !== null) countedWireSubagentIds.add(subagentId);
-                  // A page is numbered from zero. Counting backwards costs the same digits.
+                  // Measure the zero-based page position the wire carries, not the canonical one
+                  // that inherited rows shift. Counting backwards spends the same digits.
                   const rowBytes = projectedRowEncodedBytes({ ...row, position: loaded.length });
                   const bytes = rowBytes + messageBytes + subagentBytes;
                   projectedBytes.set(row, bytes);
