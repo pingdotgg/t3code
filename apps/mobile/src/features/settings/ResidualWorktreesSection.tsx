@@ -37,7 +37,7 @@ export function ResidualWorktreesSection({ environmentId }: { environmentId: Env
       title: t("Permanently delete {count} folders?", { count: targets.length }),
       message: [
         t(
-          "All source files, local changes, untracked and ignored files will be permanently deleted without a backup or trash. Independent repositories lose their Git history too. References and running resources are checked again before deletion.",
+          "All source files, local changes, untracked and ignored files will be permanently deleted without a backup or trash. Unused local branches of deleted worktrees and Git history of independent repositories are deleted too. References and running resources are checked again before deletion.",
         ),
         ...targets.map(
           (row) =>

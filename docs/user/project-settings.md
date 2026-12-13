@@ -100,10 +100,7 @@ Automatic group cleanup follows each project's cleanup rules, including merged b
 unchanged worktrees, and retention after a task settles or becomes inactive. Every repository
 and linked task must qualify before the group is removed. Active work, local changes, open
 terminals, and unfinished recovery retain the group; idle provider sessions are released when
-cleanup is ready. **Delete worktrees with deleted threads** removes an unused managed group only
-when all repositories pass the [deletion cleanup](#storage-cleanup) checks. Shared or
-borrowed checkouts, project roots and locked worktrees are retained. Branches and commits are kept.
-Failed preparations remain available for inspection.
+cleanup is ready. **Delete worktrees with deleted threads** removes an unused managed group, its unused local branches, and its cleanup metadata once all repositories pass the [deletion cleanup](#storage-cleanup) checks. Shared or borrowed checkouts, project roots and locked worktrees are retained. Failed preparations remain available for inspection.
 
 To free disk space manually, open **Settings > Worktrees > Local worktrees**. Select individual
 worktrees or complete multi-repository groups within a project, then confirm cleanup. A group
@@ -452,17 +449,14 @@ Merge cleanup requires a merged pull request whose commits are included in the r
 branch. A squash or rebase merge on GitHub also counts when the pull request targeted the default
 branch and the worktree is still at the pull request's last commit.
 
-Enable **Delete worktrees with deleted threads** to remove safe worktrees after their last
-thread is deleted, including archived threads and worktrees left by earlier deletions. This rule
-keeps uncommitted changes, local files other than `node_modules`, and folders with missing Git
-worktree metadata. The
+Enable **Delete worktrees with deleted threads** to remove unused managed worktrees, their unused local branches, and their cleanup metadata after their last thread is deleted, including archived threads and worktrees left by earlier deletions. Shared or borrowed checkouts, project roots, locked worktrees, submodules with local data, non-empty scratch folders, and folders with missing Git worktree metadata are kept. The
 server waits for sessions and terminals to stop and retries skipped worktrees after restart. A finished turn can leave a provider session open until its idle timeout, so merging does not guarantee immediate removal.
 Existing prompts for deleting a worktree manually remain available when this policy is off.
 
 Choose **Delete now** to run the enabled rules immediately. The latest results show which
 worktrees were removed or kept and why, plus any failures. The Worktrees page also shows recent results since the server started, with missing directories kept separately as history. Ordinary working folders and directories with missing Git metadata can be inspected through **Clean historical leftovers**.
 
-Use **Clean historical leftovers** on the Worktrees page to review unused managed folders and scratch directories on that environment. Each entry shows its full path, associated threads, estimated disk usage, and any reason it cannot be removed. Select folders individually and confirm once to permanently delete all their source files, local changes, ignored files, and caches. Selecting an independent repository also deletes its own Git history. No backup or trash copy is created. Directory age alone never triggers this cleanup.
+Use **Clean historical leftovers** on the Worktrees page to review unused managed folders and scratch directories on that environment. Each entry shows its full path, associated threads, estimated disk usage, and any reason it cannot be removed. Select folders individually (or select all cleanable entries) and confirm once to permanently delete all their source files, local changes, ignored files, and caches, along with any unused local branch checked out by a deleted linked worktree. Selecting an independent repository also deletes its own Git history. No backup or trash copy is created. Directory age alone never triggers this cleanup.
 
 Repositories inside a leftover folder are listed separately. Select and clean those repositories before removing their parent folder; repositories with dependent worktrees remain protected. A source repository that cannot be inspected blocks its associated directories while unrelated leftovers remain available for cleanup.
 

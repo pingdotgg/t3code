@@ -3100,7 +3100,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               t(count === 1 ? "Delete {count} thread?" : "Delete {count} threads?", { count }),
               t("This permanently clears conversation history for these threads."),
               t(
-                "When cleanup on deletion is enabled, unused managed worktrees may also be removed. Local changes and files are kept.",
+                "When cleanup on deletion is enabled, unused managed worktrees, local branches, and cleanup metadata will also be removed.",
               ),
             ].join("\n"),
             { variant: "destructive" },
@@ -3569,7 +3569,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     t('Delete thread "{title}"?', { title: thread.title }),
                     t("This permanently clears conversation history for this thread."),
                     t(
-                      "When cleanup on deletion is enabled, unused managed worktrees may also be removed. Local changes and files are kept.",
+                      "When cleanup on deletion is enabled, unused managed worktrees, local branches, and cleanup metadata will also be removed.",
                     ),
                   ].join("\n"),
                   { variant: "destructive" },

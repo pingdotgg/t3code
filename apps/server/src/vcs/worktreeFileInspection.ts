@@ -10,6 +10,11 @@ const errorCode = (error: PlatformError) =>
   error.cause instanceof Error && "code" in error.cause ? error.cause.code : undefined;
 
 const WORKTREE_SETUP_MARKER_FILES = new Set(["setup-running", "setup-done", "setup-failed"]);
+// Strictly tool-owned gitignored caches/codegen whose removal cannot lose hand-authored files.
+const DISPOSABLE_IGNORED_DIRECTORY_PATTERN =
+  /(^|\/)(?:node_modules|\.vite-hooks|\.generated|\.expo|\.astro|\.turbo|\.next|\.nuxt|\.svelte-kit|\.tanstack|\.vite|\.vitest|\.parcel-cache|\.cxx|\.gradle|__pycache__|\.pytest_cache|\.mypy_cache|\.ruff_cache)(\/|$)/;
+const DISPOSABLE_IGNORED_FILE_PATTERN =
+  /(^|\/)(?:[^/]+\.tsbuildinfo|\.DS_Store|\.eslintcache|\.oxlintcache|\.stylelintcache)$/;
 
 export const makeWorktreeFileInspection = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
@@ -18,21 +23,21 @@ export const makeWorktreeFileInspection = Effect.gen(function* () {
 
   /**
    * Under `"any-local-files"`, ignore generated tooling artifacts and symlinks (such as
-   * `setup-worktree`'s `.t3/setup-done` marker, `.vite-hooks/`, and symlinked `.env` files)
-   * whose removal never discards unique user data.
+   * `setup-worktree`'s `.t3/setup-done` marker, `.vite-hooks/`, `.generated/`, `*.tsbuildinfo`,
+   * and symlinked `.env` files) whose removal never discards unique user data.
    */
   const isDisposableIgnoredEntry = Effect.fn("StorageCleanup.isDisposableIgnoredEntry")(function* (
     cwd: string,
     entry: string,
   ) {
-    if (/(^|\/)node_modules(\/|$)/.test(entry)) return true;
-    if (/(^|\/)\.vite-hooks(\/|$)/.test(entry)) return true;
+    if (DISPOSABLE_IGNORED_DIRECTORY_PATTERN.test(entry)) return true;
     const normalized = entry.replace(/\/+$/, "");
     if (normalized === "") return false;
     const target = path.join(cwd, normalized);
     const stat = yield* fs.lstat(target).pipe(Effect.orElseSucceed(() => null));
     if (stat === null) return false;
     if (stat.type === "SymbolicLink") return true;
+    if (stat.type === "File" && DISPOSABLE_IGNORED_FILE_PATTERN.test(normalized)) return true;
     if (normalized === ".t3" && stat.type === "Directory") {
       const children = yield* fs.readDirectory(target).pipe(Effect.orElseSucceed(() => null));
       if (children === null) return false;

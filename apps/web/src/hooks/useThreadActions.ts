@@ -1110,7 +1110,7 @@ export function useThreadActions() {
               : t('Delete thread "{title}"?', { title }),
             t("This permanently clears conversation history for this thread."),
             t(
-              "When cleanup on deletion is enabled, unused managed worktrees may also be removed. Local changes and files are kept.",
+              "When cleanup on deletion is enabled, unused managed worktrees, local branches, and cleanup metadata will also be removed.",
             ),
           ].join("\n"),
           { variant: "destructive" },

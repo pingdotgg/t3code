@@ -1,7 +1,14 @@
 import type { Screen } from "../../../test/render";
 import { act, fakeTimers, render } from "../../../test/render";
 import { RegistryProvider } from "@effect/atom-react";
-import { DEFAULT_SERVER_SETTINGS, ProjectId, type StorageCleanupReport } from "@t3tools/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  EnvironmentId,
+  ProjectId,
+  ThreadId,
+  type ResidualWorktreesListResult,
+  type StorageCleanupReport,
+} from "@t3tools/contracts";
 import { type ReactNode } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -14,20 +21,27 @@ const state = vi.hoisted(() => ({
   run: vi.fn(),
   update: vi.fn(),
   report: null as StorageCleanupReport | null,
+  residuals: { directories: [], results: [] } as ResidualWorktreesListResult,
 }));
 
 vi.mock(import("../../state/server"), async (original) => {
   const actual = await original();
   const { Atom } = await import("effect/reactivity");
   const report = Atom.make(() => ({ _tag: "Success", value: state.report, waiting: false }));
+  const residuals = Atom.make(() => ({ _tag: "Success", value: state.residuals, waiting: false }));
   const allowed = Atom.make(true);
   return {
     ...actual,
     serverEnvironment: {
       ...actual.serverEnvironment,
       storageCleanupReport: (() => report) as never,
+      residualWorktrees: (() => residuals) as never,
       runStorageCleanup: {
         ...actual.serverEnvironment.runStorageCleanup,
+        permissionAtom: () => allowed,
+      },
+      removeResidualWorktrees: {
+        ...actual.serverEnvironment.removeResidualWorktrees,
         permissionAtom: () => allowed,
       },
     },
@@ -101,6 +115,7 @@ vi.mock(import("../ui/toast"), async (original) => {
 vi.mock("../chat/GlobalVoiceInputIndicator", () => ({ GlobalVoiceInputIndicator: () => null }));
 
 import { AppRouteModal } from "../AppRouteModal";
+import { ResidualWorktreesSettings } from "./ResidualWorktreesSettings";
 import { StorageCleanupSections } from "./StorageSettings";
 
 function setup() {
@@ -420,4 +435,76 @@ it("settles mixed retention statuses independently across selected machines", as
   await screen.rerender(panel());
   await advance(300);
   await expect.element(screen.getByTestId("logs-retention-status")).not.toBeInTheDocument();
+});
+
+it("pads the residual worktrees confirmation dialog and supports selecting all cleanable leftovers", async () => {
+  setup();
+  state.run.mockResolvedValue({ _tag: "Success", value: [] });
+  state.residuals = {
+    directories: [
+      {
+        id: "/Users/dev/.t3/worktrees/workspace-1/t3code",
+        path: "/Users/dev/.t3/worktrees/workspace-1/t3code",
+        fingerprint: "fp-1",
+        kind: "worktree",
+        bytes: 4096,
+        threads: [{ id: ThreadId.make("t-1"), title: "Deleted work", deleted: true }],
+        reason: null,
+      },
+      {
+        id: "/Users/dev/.t3/worktrees/workspace-2",
+        path: "/Users/dev/.t3/worktrees/workspace-2",
+        fingerprint: "fp-2",
+        kind: "folder",
+        bytes: 0,
+        threads: [],
+        reason: null,
+      },
+      {
+        id: "/Users/dev/.t3/worktrees/workspace-3/t3code",
+        path: "/Users/dev/.t3/worktrees/workspace-3/t3code",
+        fingerprint: "fp-3",
+        kind: "worktree",
+        bytes: 1024,
+        threads: [{ id: ThreadId.make("t-3"), title: "Live work", deleted: false }],
+        reason: "This directory is still referenced by a thread or its history.",
+      },
+    ],
+    results: [],
+  };
+  await using screen = await render(
+    <RegistryProvider>
+      <ResidualWorktreesSettings environmentId={EnvironmentId.make("env-a")} />
+    </RegistryProvider>,
+  );
+
+  await userEvent.click(screen.getByRole("button", { name: "Clean historical leftovers" }));
+  await expect.element(page.getByText("Select cleanable (2)")).toBeVisible();
+  await userEvent.click(page.getByText("Select cleanable (2)"));
+  await userEvent.click(screen.getByRole("button", { name: "Permanently delete selected (2)" }));
+
+  const dialog = document.querySelector('[data-slot="alert-dialog-popup"]');
+  expect(dialog).not.toBeNull();
+  const list = dialog!.querySelector("ul");
+  expect(list).not.toBeNull();
+  const scrollContainer = list!.parentElement!;
+  const style = getComputedStyle(scrollContainer);
+  expect(Number.parseFloat(style.paddingLeft)).toBeGreaterThanOrEqual(20);
+  expect(Number.parseFloat(style.paddingRight)).toBeGreaterThanOrEqual(20);
+  expect(Number.parseFloat(style.paddingBottom)).toBeGreaterThanOrEqual(20);
+
+  const dialogRect = dialog!.getBoundingClientRect();
+  const firstItemRect = list!.querySelector("li")!.getBoundingClientRect();
+  expect(firstItemRect.left - dialogRect.left).toBeGreaterThanOrEqual(20);
+
+  await userEvent.click(page.getByRole("button", { name: "Permanently delete" }));
+  expect(state.run).toHaveBeenCalledWith({
+    environmentId: EnvironmentId.make("env-a"),
+    input: {
+      targets: [
+        { id: "/Users/dev/.t3/worktrees/workspace-1/t3code", fingerprint: "fp-1" },
+        { id: "/Users/dev/.t3/worktrees/workspace-2", fingerprint: "fp-2" },
+      ],
+    },
+  });
 });

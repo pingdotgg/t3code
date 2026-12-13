@@ -26,6 +26,7 @@ import * as Sqlite from "./persistence/Sqlite.ts";
 import { checkpointRefForScopeOrdinal } from "./orchestration-v2/CheckpointService.ts";
 import {
   DEFAULT_SERVER_SETTINGS,
+  WorkspaceRevisionId,
   type WorktreeKeepWhen,
   type StorageCleanupSettings,
   type TerminalSummary,
@@ -57,6 +58,7 @@ import {
   withWorkspaceLease,
 } from "./workspace/workspaceLease.ts";
 import * as ManagedWorktrees from "./workspace/ManagedWorktrees.ts";
+import * as WorkspaceRepositoryResolver from "./workspace/WorkspaceRepositoryResolver.ts";
 import { workspaceFixture } from "./orchestration-v2/testkit/workspaceFixtures.ts";
 import { describe, expect, it } from "@effect/vitest";
 import {
@@ -3752,9 +3754,6 @@ describe("deleted thread worktrees", () => {
       });
       const scratch = scenario === "scratch" || scenario === "empty scratch";
       const retain = [
-        "any-local-files",
-        "uncommitted-changes",
-        "tracked-changes",
         "missing metadata",
         "scratch",
         "locked",
@@ -3763,6 +3762,8 @@ describe("deleted thread worktrees", () => {
         "shared",
         "project checkout",
       ].includes(scenario);
+      const writeLocalFiles =
+        retain || ["any-local-files", "uncommitted-changes", "tracked-changes"].includes(scenario);
       let worktree = fixture.worktree;
       if (scratch) {
         const config = yield* ServerConfig.ServerConfig;
@@ -3776,7 +3777,7 @@ describe("deleted thread worktrees", () => {
           ? { projectWorkspaceRoot: fixture.repo }
           : {}),
       };
-      if (retain) {
+      if (writeLocalFiles) {
         yield* fixture.fs.writeFileString(`${worktree}/notes.txt`, "local work\n");
         yield* fixture.fs.writeFileString(`${worktree}/.env`, "LOCAL_TEST=1\n");
         if (!scratch) yield* fixture.fs.writeFileString(`${worktree}/tracked.txt`, "edited\n");
@@ -3830,9 +3831,15 @@ describe("deleted thread worktrees", () => {
         reason: "Thread was deleted",
       });
       expect(yield* fixture.fs.exists(worktree)).toBe(false);
-      expect(
-        (yield* fixture.command(fixture.repo, ["rev-parse", "feature"])).stdout.trim(),
-      ).not.toBe("");
+      const branchCheck = yield* fixture.command(fixture.repo, ["rev-parse", "feature"]).pipe(
+        Effect.as(true),
+        Effect.orElseSucceed(() => false),
+      );
+      if (scenario === "native subagent" || scenario === "empty scratch") {
+        expect(branchCheck).toBe(true);
+      } else {
+        expect(branchCheck).toBe(false);
+      }
     }).pipe(Effect.provide(cleanupTestLayer)),
   );
 
@@ -7650,7 +7657,7 @@ it.live(
 );
 
 it.live(
-  "exempts setup markers, .vite-hooks, and symlinked .env under any-local-files while preserving real local files",
+  "exempts setup markers, .vite-hooks, tool caches, and symlinked .env under any-local-files while preserving real local files",
   () =>
     runCleanupTest(
       Effect.gen(function* () {
@@ -7660,8 +7667,15 @@ it.live(
           worktreeAfterDays: 1,
         });
         const { fs, repo, worktree, command, service } = fixture;
-        yield* fs.writeFileString(`${repo}/.gitignore`, ".t3/\n.vite-hooks/\n.env\n");
-        yield* command(repo, ["add", ".gitignore"]);
+        yield* fs.writeFileString(
+          `${repo}/.gitignore`,
+          ".t3/\n.vite-hooks/\n.env\n.generated/\n.expo/\n.astro/\n*.tsbuildinfo\n.DS_Store\n",
+        );
+        for (const pkg of ["apps/mobile", "apps/marketing", "apps/web"]) {
+          yield* fs.makeDirectory(`${repo}/${pkg}`, { recursive: true });
+          yield* fs.writeFileString(`${repo}/${pkg}/README.md`, `${pkg}\n`);
+        }
+        yield* command(repo, ["add", ".gitignore", "apps"]);
         yield* command(repo, ["commit", "-m", "ignore tooling"]);
         yield* command(worktree, ["merge", "main"]);
         yield* fs.writeFileString(`${repo}/.env`, "MAIN_ENV=1\n");
@@ -7669,6 +7683,15 @@ it.live(
         yield* fs.writeFileString(`${worktree}/.t3/setup-done`, "");
         yield* fs.makeDirectory(`${worktree}/.vite-hooks/_`, { recursive: true });
         yield* fs.writeFileString(`${worktree}/.vite-hooks/_/hook`, "");
+        yield* fs.makeDirectory(`${worktree}/apps/mobile/.generated`, { recursive: true });
+        yield* fs.writeFileString(`${worktree}/apps/mobile/.generated/bundle.js`, "gen");
+        yield* fs.makeDirectory(`${worktree}/apps/mobile/.expo`, { recursive: true });
+        yield* fs.writeFileString(`${worktree}/apps/mobile/.expo/types.d.ts`, "expo");
+        yield* fs.makeDirectory(`${worktree}/apps/marketing/.astro`, { recursive: true });
+        yield* fs.writeFileString(`${worktree}/apps/marketing/.astro/types.d.ts`, "astro");
+        yield* fs.makeDirectory(`${worktree}/apps/web`, { recursive: true });
+        yield* fs.writeFileString(`${worktree}/apps/web/tsconfig.tsbuildinfo`, "{}");
+        yield* fs.writeFileString(`${worktree}/.DS_Store`, "finder");
         yield* fs.symlink(`${repo}/.env`, `${worktree}/.env`);
 
         // A worktree with custom data inside .t3/ must still be retained under any-local-files.
@@ -7681,7 +7704,7 @@ it.live(
         });
         expect(yield* fs.exists(worktree)).toBe(true);
 
-        // Once only setup markers, .vite-hooks, and symlinked .env remain, cleanup removes it.
+        // Once only setup markers, tool caches, and symlinked .env remain, cleanup removes it.
         yield* fs.remove(`${worktree}/.t3/userdata`, { recursive: true });
         const removed = yield* service.runNow;
         expect(removed.entries.find((entry) => entry.kind === "worktree")).toMatchObject({
@@ -7930,4 +7953,345 @@ it.effect(
       });
       expect(yield* fs.exists(worktree)).toBe(false);
     }).pipe(Effect.provide(cleanupTestLayer)),
+);
+
+it.effect(
+  "cleans detached HEAD managed workspaces safely while protecting unreachable commits and in-progress operations",
+  () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MS);
+        const fixture = yield* cleanupFixture({
+          ...disabledCleanup,
+          worktreeOnMerge: true,
+          worktreeUnchanged: true,
+          worktreeSettledAfterDays: 7,
+        });
+        const { repo, worktree, command, fs } = fixture;
+        const remote = yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-remote-" });
+        yield* command(remote, ["init", "--bare", "-b", "main"]);
+        yield* command(repo, ["remote", "add", "origin", remote]);
+        yield* command(repo, ["push", "origin", "main"]);
+        const { second, workspace } = workspaceOnFixture(fixture);
+        yield* command(repo, ["worktree", "add", "-b", "second", second]);
+        const settledThread = shell({
+          branch: "feature",
+          worktreePath: worktree,
+          workspace,
+          status: "completed",
+          settledAt: at(-2 * 60 * 60 * 1_000),
+          updatedAt: at(-2 * 60 * 60 * 1_000),
+        });
+        fixture.setThreads([settledThread]);
+
+        // Unreachable detached commit without a merged PR must be kept even when settled past retention.
+        yield* command(worktree, ["checkout", "--detach"]);
+        yield* fs.writeFileString(`${worktree}/tracked.txt`, "detached unpushed\n");
+        yield* command(worktree, ["commit", "-am", "detached unpushed"]);
+        const detachedSha = (yield* command(worktree, ["rev-parse", "HEAD"])).stdout.trim();
+        fixture.setThreads([
+          { ...settledThread, settledAt: at(-10 * DAY_MS), updatedAt: at(-10 * DAY_MS) },
+        ]);
+        const keptUnreachable = yield* fixture.service.runNow;
+        expect(fixture.workspaceRemovals()).toBe(0);
+        expect(
+          keptUnreachable.entries.find((entry) => entry.threadId === settledThread.id),
+        ).toMatchObject({
+          outcome: "kept",
+          reason: "Repository or branch changed",
+        });
+
+        // Once a merged PR matches that exact detached commit, worktreeOnMerge allows cleanup.
+        fixture.setBranchPullRequests({
+          "detached-pr": {
+            number: 101,
+            title: "Detached PR",
+            url: "https://github.com/example/repo/pull/101",
+            baseRef: "main",
+            headRef: "detached-pr",
+            headSha: detachedSha,
+            state: "merged",
+            repositoryKey: null,
+            updatedAt: "2026-06-08T12:00:00.000Z",
+          } as GitManager.GitBranchPullRequest,
+        });
+        const removedMergedDetached = yield* fixture.service.runNow;
+        expect(fixture.workspaceRemovals()).toBe(1);
+        expect(
+          removedMergedDetached.entries.find((entry) => entry.threadId === settledThread.id),
+        ).toMatchObject({ outcome: "removed" });
+
+        // Reachable detached checkout on main: unsettled top-level thread stays kept even if main matches a merged PR.
+        yield* command(worktree, ["checkout", "--detach", "main"]);
+        const mainSha = (yield* command(worktree, ["rev-parse", "HEAD"])).stdout.trim();
+        fixture.setBranchPullRequests({
+          "main-pr": {
+            number: 102,
+            title: "Main PR",
+            url: "https://github.com/example/repo/pull/102",
+            baseRef: "main",
+            headRef: "main-pr",
+            headSha: mainSha,
+            state: "merged",
+            repositoryKey: null,
+            updatedAt: "2026-06-08T12:00:00.000Z",
+          } as GitManager.GitBranchPullRequest,
+        });
+        fixture.setThreads([{ ...settledThread, settledAt: null, updatedAt: at(-60 * 1_000) }]);
+        const keptUnsettled = yield* fixture.service.runNow;
+        expect(fixture.workspaceRemovals()).toBe(1);
+        expect(
+          keptUnsettled.entries.find((entry) => entry.threadId === settledThread.id),
+        ).toMatchObject({ outcome: "kept" });
+
+        // Active bisect or a bisect started before removal must keep the detached checkout.
+        fixture.setThreads([settledThread]);
+        yield* command(worktree, ["bisect", "start"]);
+        const keptBisect = yield* fixture.service.runNow;
+        expect(fixture.workspaceRemovals()).toBe(1);
+        expect(
+          keptBisect.entries.find((entry) => entry.threadId === settledThread.id),
+        ).toMatchObject({
+          outcome: "kept",
+          reason: "Repository or branch changed",
+        });
+        yield* command(worktree, ["bisect", "reset"]);
+
+        fixture.beforeWorkspaceRemoval(
+          command(worktree, ["bisect", "start"]).pipe(Effect.orDie, Effect.asVoid),
+        );
+        const racedBisect = yield* fixture.service.runNow;
+        expect(fixture.workspaceRemovals()).toBe(1);
+        expect(
+          racedBisect.entries.find((entry) => entry.threadId === settledThread.id),
+        ).toMatchObject({
+          outcome: "failed",
+          reason: "Detached worktree state changed since inspection.",
+        });
+        yield* command(worktree, ["bisect", "reset"]);
+        fixture.beforeWorkspaceRemoval(Effect.void);
+
+        // Clean reachable detached checkout on settled thread is removed under worktreeUnchanged.
+        const removedReachable = yield* fixture.service.runNow;
+        expect(fixture.workspaceRemovals()).toBe(2);
+        expect(
+          removedReachable.entries.find((entry) => entry.threadId === settledThread.id),
+        ).toMatchObject({
+          outcome: "removed",
+          reason: "No commits beyond the default branch",
+        });
+      }).pipe(Effect.provide(cleanupTestLayer), Effect.scoped),
+    ),
+);
+
+it.live(
+  "removes deleted threads' detached worktrees, leftover branches, empty containers, and Git refs while protecting live thread state",
+  () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const fixture = yield* cleanupFixture(
+          {
+            ...disabledCleanup,
+            worktreeAfterDays: null,
+            worktreeOnDelete: true,
+          },
+          {},
+          sql,
+        );
+        const { fs, repo, command, service } = fixture;
+        const worktreesDir = yield* fs.realPath(fixture.config.worktreesDir);
+        const projectId = ProjectId.make("project-1");
+        yield* sql`
+          INSERT INTO projection_projects (project_id, title, workspace_root, scripts_json, created_at, updated_at)
+          VALUES (${projectId}, 'Project', ${repo}, '[]', '2026-06-01T00:00:00.000Z', '2026-06-01T00:00:00.000Z')
+        `;
+
+        // 1. Deleted detached-HEAD workspace thread with local changes inside a workspace-<uuid> container + .DS_Store.
+        const detachedContainer = `${worktreesDir}/workspace-11111111-1111-4111-8111-111111111111`;
+        const detachedCheckout = `${detachedContainer}/repo`;
+        yield* fs.makeDirectory(detachedContainer, { recursive: true });
+        yield* command(repo, ["worktree", "add", "--detach", detachedCheckout]);
+        yield* fs.writeFileString(`${detachedCheckout}/tracked.txt`, "dirty deleted edit\n");
+        yield* fs.writeFileString(`${detachedContainer}/.DS_Store`, "finder");
+        const detachedIdentity =
+          yield* WorkspaceRepositoryResolver.WorkspaceRepositoryResolver.pipe(
+            Effect.flatMap((resolver) => resolver.inspect(detachedCheckout)),
+            Effect.provide(WorkspaceRepositoryResolver.layer.pipe(Layer.provide(cleanupTestLayer))),
+          );
+        const commonDir = detachedIdentity.commonDir;
+        const detachedRevisionId = WorkspaceRevisionId.make("rev-deleted-detached");
+        const detachedWorkspace = {
+          ...workspaceFixture(),
+          id: detachedRevisionId,
+          projectId,
+          resources: [
+            {
+              ...workspaceFixture().resources[0]!,
+              checkoutRoot: detachedCheckout,
+              ownership: "managed" as const,
+              identity: detachedIdentity,
+            },
+          ],
+          bindings: [
+            {
+              ...workspaceFixture().bindings[0]!,
+              sourcePathAtBind: repo,
+              executionPath: detachedCheckout,
+              launchBranch: null,
+            },
+          ],
+        };
+        const deletedDetachedThread = shell({
+          id: ThreadId.make("deleted-detached"),
+          projectId,
+          branch: null,
+          worktreePath: detachedCheckout,
+          workspace: detachedWorkspace,
+          deletedAt: at(-DAY_MS),
+        });
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_threads (
+            thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+            created_at, updated_at, deleted_at, payload_json
+          ) VALUES (
+            ${deletedDetachedThread.id}, ${projectId}, 'Detached deleted', 'codex', 'full-access', 'default',
+            '2026-06-01T00:00:00.000Z', '2026-06-01T00:00:00.000Z', '2026-06-02T00:00:00.000Z',
+            ${JSON.stringify(deletedDetachedThread)}
+          )
+        `;
+        yield* command(repo, [
+          "update-ref",
+          `refs/t3/workspace-baselines/${detachedRevisionId}/0`,
+          "HEAD",
+        ]);
+
+        // 2. Previously deleted thread whose worktree is already gone, leaving an orphaned local branch,
+        //    empty container, snapshot row, and cleanup ref.
+        const emptyContainer = `${worktreesDir}/workspace-22222222-2222-4222-8222-222222222222`;
+        const goneCheckout = `${emptyContainer}/repo`;
+        yield* fs.makeDirectory(emptyContainer, { recursive: true });
+        yield* fs.writeFileString(`${emptyContainer}/.DS_Store`, "finder");
+        yield* fs.utimes(emptyContainer, 1, 1);
+        yield* command(repo, ["branch", "deleted-leftover-branch", "main"]);
+        yield* command(repo, ["branch", "shared-live-branch", "main"]);
+        const deletedGoneThread = shell({
+          id: ThreadId.make("deleted-gone"),
+          projectId,
+          branch: "deleted-leftover-branch",
+          worktreePath: goneCheckout,
+          deletedAt: at(-DAY_MS),
+        });
+        const liveThread = shell({
+          id: ThreadId.make("live-thread"),
+          projectId,
+          branch: "shared-live-branch",
+          worktreePath: `${worktreesDir}/live-thread-wt`,
+        });
+        const deletedSharingLiveBranch = shell({
+          id: ThreadId.make("deleted-sharing-live"),
+          projectId,
+          branch: "shared-live-branch",
+          worktreePath: `${worktreesDir}/deleted-sharing-wt`,
+          deletedAt: at(-DAY_MS),
+        });
+        for (const row of [deletedGoneThread, deletedSharingLiveBranch]) {
+          yield* sql`
+            INSERT INTO orchestration_v2_projection_threads (
+              thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+              created_at, updated_at, deleted_at, payload_json
+            ) VALUES (
+              ${row.id}, ${projectId}, ${row.title}, 'codex', 'full-access', 'default',
+              '2026-06-01T00:00:00.000Z', '2026-06-01T00:00:00.000Z', '2026-06-02T00:00:00.000Z',
+              ${JSON.stringify(row)}
+            )
+          `;
+        }
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_threads (
+            thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+            created_at, updated_at, deleted_at, payload_json
+          ) VALUES (
+            ${liveThread.id}, ${projectId}, ${liveThread.title}, 'codex', 'full-access', 'default',
+            '2026-06-01T00:00:00.000Z', '2026-06-01T00:00:00.000Z', NULL,
+            ${JSON.stringify(liveThread)}
+          )
+        `;
+        const deadCleanupRef = "refs/t3/worktree-cleanup/dead-group/0";
+        const liveCleanupRef = "refs/t3/worktree-cleanup/live-group/0";
+        yield* command(repo, ["update-ref", deadCleanupRef, "HEAD"]);
+        yield* command(repo, ["update-ref", liveCleanupRef, "HEAD"]);
+        yield* sql`
+          INSERT INTO managed_worktree_snapshots VALUES (
+            'dead-group',
+            ${JSON.stringify({
+              id: "dead-group",
+              threads: [{ id: deletedGoneThread.id }],
+              resources: [
+                {
+                  removed: true,
+                  branch: "deleted-leftover-branch",
+                  ref: deadCleanupRef,
+                  identity: {
+                    checkoutRoot: goneCheckout,
+                    gitDir: `${commonDir}/wt/dead`,
+                    commonDir,
+                  },
+                },
+              ],
+            })}
+          )
+        `;
+        yield* sql`
+          INSERT INTO managed_worktree_snapshots VALUES (
+            'live-group',
+            ${JSON.stringify({
+              id: "live-group",
+              threads: [{ id: liveThread.id }],
+              resources: [
+                {
+                  removed: true,
+                  branch: "shared-live-branch",
+                  ref: liveCleanupRef,
+                  identity: {
+                    checkoutRoot: liveThread.worktreePath,
+                    gitDir: `${commonDir}/wt/live`,
+                    commonDir,
+                  },
+                },
+              ],
+            })}
+          )
+        `;
+
+        fixture.setThreads([liveThread]);
+        const report = yield* service.runNow;
+
+        expect(yield* fs.exists(detachedCheckout)).toBe(false);
+        expect(yield* fs.exists(detachedContainer)).toBe(false);
+        expect(yield* fs.exists(emptyContainer)).toBe(false);
+        expect(
+          report.entries.some(
+            (entry) =>
+              entry.kind === "branch" &&
+              entry.path === "deleted-leftover-branch" &&
+              entry.outcome === "removed",
+          ),
+        ).toBe(true);
+        const refExists = (refName: string) =>
+          command(repo, ["show-ref", "--verify", refName]).pipe(
+            Effect.as(true),
+            Effect.orElseSucceed(() => false),
+          );
+        expect(yield* refExists("refs/heads/deleted-leftover-branch")).toBe(false);
+        expect(yield* refExists("refs/heads/shared-live-branch")).toBe(true);
+        expect(yield* refExists("refs/heads/main")).toBe(true);
+        expect(yield* refExists(`refs/t3/workspace-baselines/${detachedRevisionId}/0`)).toBe(false);
+        expect(yield* refExists(deadCleanupRef)).toBe(false);
+        expect(yield* refExists(liveCleanupRef)).toBe(true);
+        expect(yield* sql`SELECT group_id FROM managed_worktree_snapshots`).toEqual([
+          { group_id: "live-group" },
+        ]);
+      }).pipe(Effect.provide(Sqlite.layerMemory)),
+    ),
 );

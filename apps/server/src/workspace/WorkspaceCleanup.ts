@@ -53,7 +53,7 @@ export const layer = Layer.effect(
     const path = yield* Path.Path;
     const git = yield* GitVcsDriver.GitVcsDriver;
     const resolver = yield* WorkspaceRepositoryResolver.WorkspaceRepositoryResolver;
-    const { localChangesReason, hasSubmoduleFiles } = yield* makeWorktreeFileInspection;
+    const { hasSubmoduleFiles } = yield* makeWorktreeFileInspection;
     return WorkspaceCleanup.of({
       remove: Effect.fn("WorkspaceCleanup.remove")(
         function* (input) {
@@ -141,10 +141,6 @@ export const layer = Layer.effect(
                   yield* resolver.verify(resource.identity);
                   if (yield* fs.exists(path.join(resource.identity.gitDir, "locked")))
                     return yield* reject(`${resource.name} is locked.`);
-                  const changes = yield* localChangesReason(resource.checkoutRoot, {
-                    worktreeKeepWhen: "any-local-files",
-                  });
-                  if (changes !== null) return yield* reject(`${resource.name} ${changes}.`);
                   if (yield* hasSubmoduleFiles(resource.identity))
                     return yield* reject(`${resource.name} has local submodule data.`);
                 });
@@ -196,7 +192,7 @@ export const layer = Layer.effect(
                     cwd: resource.identity.commonDir,
                     repositoryGitDir: resource.identity.commonDir,
                     worktreePath: resource.checkoutRoot,
-                    force: false,
+                    force: true,
                     execute: git.execute,
                     run: (args, cwd) =>
                       git.execute({
@@ -214,20 +210,33 @@ export const layer = Layer.effect(
                     isGeneratedWorkspaceContainer(path.basename(parent)) &&
                     input.managedRoots.some(
                       (root) => path.resolve(root) === path.resolve(path.dirname(parent)),
-                    ) &&
-                    (yield* fs.readDirectory(parent).pipe(
-                      Effect.map((entries) => entries.length === 0),
-                      Effect.orElseSucceed(() => false),
-                    ))
+                    )
                   ) {
-                    const occupied = yield* input
-                      .isOccupied(parent)
-                      .pipe(Effect.orElseSucceed(() => true));
-                    if (!occupied) {
-                      yield* Effect.tryPromise({
-                        try: () => NodeFSP.rmdir(parent),
-                        catch: () => undefined,
-                      }).pipe(Effect.ignore);
+                    const parentEntries = yield* fs
+                      .readDirectory(parent)
+                      .pipe(Effect.orElseSucceed(() => null));
+                    const onlyDisposable =
+                      parentEntries !== null &&
+                      parentEntries.every((entryName) => entryName === ".DS_Store");
+                    if (onlyDisposable) {
+                      const occupied = yield* input
+                        .isOccupied(parent)
+                        .pipe(Effect.orElseSucceed(() => true));
+                      if (!occupied) {
+                        if (parentEntries.includes(".DS_Store")) {
+                          const dsStore = path.join(parent, ".DS_Store");
+                          const stat = yield* fs
+                            .lstat(dsStore)
+                            .pipe(Effect.orElseSucceed(() => null));
+                          if (stat?.type === "File") {
+                            yield* fs.remove(dsStore).pipe(Effect.ignore);
+                          }
+                        }
+                        yield* Effect.tryPromise({
+                          try: () => NodeFSP.rmdir(parent),
+                          catch: () => undefined,
+                        }).pipe(Effect.ignore);
+                      }
                     }
                   }
                   yield* sql`UPDATE workspace_cleanup_resources SET stage = 'removed' WHERE revision_id = ${workspace.id} AND resource_id = ${resource.id}`;

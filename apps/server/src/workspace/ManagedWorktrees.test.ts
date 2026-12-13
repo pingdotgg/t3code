@@ -318,8 +318,15 @@ it.live(
             "--verify",
             `refs/heads/${context.workspace.bindings[1]!.launchBranch}`,
           ],
+          allowNonZeroExit: true,
         });
-        assert.isTrue(branch.stdout.length > 0);
+        assert.notStrictEqual(branch.exitCode, 0);
+        const mainBranch = yield* git.execute({
+          operation: "test",
+          cwd: context.workspace.bindings[1]!.sourcePathAtBind,
+          args: ["show-ref", "--verify", "refs/heads/main"],
+        });
+        assert.isTrue(mainBranch.stdout.length > 0);
         assert.isTrue(
           (yield* service.removeResiduals({ targets })).every(
             (entry) => entry.outcome === "skipped",
