@@ -12,6 +12,7 @@ import {
   type ServerSettings,
   requiredScopesForServerSettingsPatch,
   AuthOrchestrationOperateScope,
+  AuthProvidersManageScope,
   AuthSettingsWriteScope,
 } from "@t3tools/contracts";
 import * as Duration from "effect/Duration";
@@ -708,6 +709,23 @@ describe("settings transfer", () => {
       ...Struct.omit(implicitProviderFile.server, ["requireConnectDeviceApproval"]),
       promptSuggestionPreference: null,
     });
+    const orderedFile = createApplicationSettingsFile({
+      clientSettings: {},
+      server: {
+        ...source,
+        providerInstanceOrder: [
+          ProviderInstanceId.make("claudeAgent"),
+          ProviderInstanceId.make("codex"),
+        ],
+      },
+      keybindings: [],
+    });
+    expect(orderedFile.server).not.toHaveProperty("providerInstanceOrder");
+    const orderedPatch = applicationSettingsImportPatch(orderedFile, source);
+    expect(orderedPatch).not.toHaveProperty("providerInstanceOrder");
+    expect(requiredScopesForServerSettingsPatch(orderedPatch)).not.toContain(
+      AuthProvidersManageScope,
+    );
     for (const id of ["acpRegistry", "uninstalledDriver"]) {
       const driver = ProviderDriverKind.make(id);
       const instanceId = ProviderInstanceId.make(id);

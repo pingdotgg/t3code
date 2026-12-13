@@ -175,6 +175,7 @@ const applicationServerSettingsTransferPolicy = {
   meituanDaxiangEnabled: "local",
   offeredSourceControlProviders: "portable",
   providerInstances: "local",
+  providerInstanceOrder: "local",
   usageLimitSources: "local",
   textGenerators: "local",
   virtualModels: "portable",

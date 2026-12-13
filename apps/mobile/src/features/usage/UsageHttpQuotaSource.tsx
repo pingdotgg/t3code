@@ -1,7 +1,7 @@
 import type { EnvironmentId, HttpQuotaAccount, UsageLimitSourceSnapshot } from "@t3tools/contracts";
 import { remainingPercent, usageLimitDisplayPercent } from "@t3tools/shared/usageLimits";
 import { httpQuotaAccountNotice } from "@t3tools/shared/usageLimitsCopy";
-import { T, useMessages, Var } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { Platform, View } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ANDROID_SHAPE } from "../../lib/designTokens";
@@ -30,46 +30,26 @@ function QuotaWindowRow({
   readonly language: string;
   readonly showUsed: boolean;
 }) {
+  const gt = useGT();
   const m = useMessages();
   const remaining = remainingPercent(window);
   const displayed = usageLimitDisplayPercent(remaining, showUsed);
   const reset = resetLabels(window, now, m);
+  const quotaLabel = showUsed ? gt`${{ used: displayed }}% used` : gt`${{ remaining }}% left`;
   return (
-    <View className="gap-2">
-      <View className="flex-row items-center justify-between gap-3">
-        <View className="min-w-0 flex-1 gap-0.5">
-          <Text className="text-sm font-t3-medium text-foreground">
-            {usageWindowDisplayLabel(window, language)}
-          </Text>
-          {reset ? (
-            <Text className="text-xs tabular-nums text-foreground-muted">{reset.full}</Text>
-          ) : null}
-        </View>
-        <Text
-          numberOfLines={1}
-          className="shrink-0 text-sm leading-(--text-3xl--line-height) text-foreground-muted"
-        >
-          {showUsed ? (
-            <T>
-              <Text className="text-3xl font-t3-bold tabular-nums text-foreground">
-                <Var>{displayed}</Var>%
-              </Text>{" "}
-              used
-            </T>
-          ) : (
-            <T>
-              <Text className="text-3xl font-t3-bold tabular-nums text-foreground">
-                <Var>{remaining}</Var>%
-              </Text>{" "}
-              left
-            </T>
-          )}
+    <View className="gap-1.5">
+      <View className="flex-row items-center gap-2">
+        <Text className="min-w-0 flex-1 text-base font-t3-medium text-foreground">
+          {usageWindowDisplayLabel(window, language)}
+        </Text>
+        <Text className="shrink-0 text-base font-t3-medium tabular-nums text-foreground">
+          {quotaLabel}
         </Text>
       </View>
       <View
         accessibilityElementsHidden
         importantForAccessibility="no-hide-descendants"
-        className="h-2 overflow-hidden rounded-full bg-subtle"
+        className="h-2.5 overflow-hidden rounded-full bg-subtle"
       >
         {displayed > 0 ? (
           <View
@@ -78,6 +58,9 @@ function QuotaWindowRow({
           />
         ) : null}
       </View>
+      {reset ? (
+        <Text className="text-sm tabular-nums text-foreground-muted">{reset.full}</Text>
+      ) : null}
     </View>
   );
 }

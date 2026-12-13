@@ -19,13 +19,14 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
-import { act, render } from "../../../test/render";
+import { act, fakeTimers, render } from "../../../test/render";
 
 const state = vi.hoisted(() => ({
   config: null as unknown as Atom.Writable<{
     environment: {
       capabilities: {
         providerInstanceDeletion: boolean;
+        providerInstanceOrder?: boolean;
         providerConnectionProfiles?: boolean;
         codexByok?: boolean;
       };
@@ -1305,5 +1306,308 @@ describe("EnvironmentProviderSettings local ACP account section", () => {
     await using _screen = await render(panel({ targetInstanceId: acpId }));
 
     await expect.element(page.getByText("Account", { exact: true })).toBeVisible();
+  });
+});
+
+describe("EnvironmentProviderSettings provider ordering", () => {
+  const claudeId = ProviderInstanceId.make("claudeAgent");
+
+  it("renders providers in persisted providerInstanceOrder order", async () => {
+    await setup();
+    state.settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstanceOrder: [claudeId, customId, codexId],
+      providerInstances: {
+        [customId]: {
+          driver: ProviderDriverKind.make("codex"),
+          enabled: true,
+          displayName: "Work",
+        },
+      },
+    };
+
+    await using screen = await render(panel());
+
+    const labels = [...screen.container.querySelectorAll('button[aria-label^="Select "]')].map(
+      (element) => element.getAttribute("aria-label"),
+    );
+    expect(labels).toEqual(["Select Claude", "Select Work", "Select Codex"]);
+  });
+
+  it("reorders providers via long-press drag without interfering with quick clicks or switches", async () => {
+    await setup();
+    await act(async () =>
+      appAtomRegistry.set(state.config, {
+        environment: {
+          capabilities: { providerInstanceDeletion: true, providerInstanceOrder: true },
+        },
+      }),
+    );
+    state.settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: {
+        [customId]: {
+          driver: ProviderDriverKind.make("codex"),
+          enabled: true,
+          displayName: "Work",
+        },
+      },
+    };
+
+    await using screen = await render(panel());
+    // Each row exposes a single tab stop on the Select button (no outer role="group" wrapper).
+    expect(screen.container.querySelectorAll('[role="group"][tabindex]')).toHaveLength(0);
+    await expect.element(page.getByText("Long-press and drag to reorder providers.")).toBeVisible();
+
+    const pointerAt = (element: Element, yOffset = 0) => {
+      const rect = element.getBoundingClientRect();
+      return {
+        bubbles: true,
+        cancelable: true,
+        isPrimary: true,
+        button: 0,
+        buttons: 1,
+        pointerId: 1,
+        clientX: rect.left + rect.width / 2,
+        clientY: rect.top + rect.height / 2 + yOffset,
+      };
+    };
+
+    // Quick click selects immediately without triggering drag or settings updates.
+    await userEvent.click(screen.getByRole("button", { name: "Select Work" }));
+    await expect
+      .element(screen.getByRole("button", { name: "Select Work" }))
+      .toHaveAttribute("aria-pressed", "true");
+    expect(state.updateSettings).not.toHaveBeenCalled();
+
+    // Pressing Enter on the row button selects it without activating drag.
+    const codexButton = screen
+      .getByRole("button", { name: "Select Codex" })
+      .element() as HTMLElement;
+    codexButton.focus();
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .element(screen.getByRole("button", { name: "Select Codex" }))
+      .toHaveAttribute("aria-pressed", "true");
+    expect(state.updateSettings).not.toHaveBeenCalled();
+
+    using _timers = fakeTimers();
+
+    // Holding on the trailing switch control must never activate row dragging.
+    const workSwitch = screen.getByRole("switch", { name: "Enable Work" }).element();
+    const codexRow = screen.getByRole("button", { name: "Select Codex" }).element();
+    const claudeRow = screen.getByRole("button", { name: "Select Claude" }).element();
+    await act(() => {
+      workSwitch.dispatchEvent(new PointerEvent("pointerdown", pointerAt(workSwitch)));
+    });
+    await act(() => vi.advanceTimersByTime(300));
+    await act(() => {
+      document.dispatchEvent(new PointerEvent("pointermove", pointerAt(codexRow)));
+      document.dispatchEvent(new PointerEvent("pointerup", { ...pointerAt(codexRow), buttons: 0 }));
+    });
+    expect(state.updateSettings).not.toHaveBeenCalled();
+
+    // Releasing before the 250ms delay does not start a drag.
+    await act(() => {
+      claudeRow.dispatchEvent(new PointerEvent("pointerdown", pointerAt(claudeRow)));
+    });
+    await act(() => vi.advanceTimersByTime(249));
+    await act(() => {
+      document.dispatchEvent(
+        new PointerEvent("pointerup", { ...pointerAt(claudeRow), buttons: 0 }),
+      );
+    });
+    expect(state.updateSettings).not.toHaveBeenCalled();
+
+    // Long-press on the Claude row for 250ms, drag over Codex, and release.
+    await act(() => {
+      claudeRow.dispatchEvent(new PointerEvent("pointerdown", pointerAt(claudeRow)));
+    });
+    await act(() => vi.advanceTimersByTime(250));
+    await act(() => vi.advanceTimersByTime(20));
+    await act(() => {
+      document.dispatchEvent(new PointerEvent("pointermove", pointerAt(codexRow)));
+    });
+    await act(() => vi.advanceTimersByTime(20));
+    await act(() => {
+      document.dispatchEvent(new PointerEvent("pointerup", { ...pointerAt(codexRow), buttons: 0 }));
+    });
+    await act(() => vi.advanceTimersByTime(20));
+
+    expect(state.updateSettings).toHaveBeenCalledWith(
+      { providerInstanceOrder: [claudeId, codexId, customId] },
+      expect.objectContaining({ onFailed: expect.any(Function) }),
+    );
+    const reorderedLabels = [
+      ...screen.container.querySelectorAll('button[aria-label^="Select "]'),
+    ].map((element) => element.getAttribute("aria-label"));
+    expect(reorderedLabels).toEqual(["Select Claude", "Select Codex", "Select Work"]);
+    // Selected detail panel remains on Codex after reordering.
+    await expect
+      .element(screen.getByRole("button", { name: "Select Codex" }))
+      .toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("disables provider reordering when providerInstanceOrder capability is missing or false", async () => {
+    await setup();
+    state.settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: {
+        [customId]: {
+          driver: ProviderDriverKind.make("codex"),
+          enabled: true,
+          displayName: "Work",
+        },
+      },
+    };
+
+    await using screen = await render(panel());
+
+    expect(screen.container.textContent).not.toContain("Long-press and drag to reorder providers.");
+    const claudeRow = screen.getByRole("button", { name: "Select Claude" }).element();
+    const codexRow = screen.getByRole("button", { name: "Select Codex" }).element();
+    expect(claudeRow.getAttribute("aria-roledescription")).toBeNull();
+
+    using _timers = fakeTimers();
+    const pointerAt = (element: Element) => {
+      const rect = element.getBoundingClientRect();
+      return {
+        bubbles: true,
+        cancelable: true,
+        isPrimary: true,
+        button: 0,
+        buttons: 1,
+        pointerId: 1,
+        clientX: rect.left + rect.width / 2,
+        clientY: rect.top + rect.height / 2,
+      };
+    };
+    await act(() => {
+      claudeRow.dispatchEvent(new PointerEvent("pointerdown", pointerAt(claudeRow)));
+    });
+    await act(() => vi.advanceTimersByTime(300));
+    await act(() => {
+      document.dispatchEvent(new PointerEvent("pointermove", pointerAt(codexRow)));
+      document.dispatchEvent(new PointerEvent("pointerup", { ...pointerAt(codexRow), buttons: 0 }));
+    });
+    expect(state.updateSettings).not.toHaveBeenCalled();
+  });
+
+  it("prevents touch pointerdown from hijacking drag and ignores touch drag on interactive controls", async () => {
+    await setup();
+    await act(async () =>
+      appAtomRegistry.set(state.config, {
+        environment: {
+          capabilities: { providerInstanceDeletion: true, providerInstanceOrder: true },
+        },
+      }),
+    );
+    state.settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: {
+        [customId]: {
+          driver: ProviderDriverKind.make("codex"),
+          enabled: true,
+          displayName: "Work",
+        },
+      },
+    };
+
+    await using screen = await render(panel());
+    using _timers = fakeTimers();
+
+    const workSwitch = screen.getByRole("switch", { name: "Enable Work" }).element();
+    const codexRow = screen.getByRole("button", { name: "Select Codex" }).element();
+    const claudeRow = screen.getByRole("button", { name: "Select Claude" }).element();
+
+    const coordsAt = (element: Element) => {
+      const rect = element.getBoundingClientRect();
+      return {
+        clientX: rect.left + rect.width / 2,
+        clientY: rect.top + rect.height / 2,
+      };
+    };
+
+    const touchEvent = (
+      type: "touchstart" | "touchmove" | "touchend",
+      target: Element,
+      coordElement: Element = target,
+    ) => {
+      const { clientX, clientY } = coordsAt(coordElement);
+      const touch = new Touch({
+        identifier: 1,
+        target,
+        clientX,
+        clientY,
+      });
+      const activeTouches = type === "touchend" ? [] : [touch];
+      return new TouchEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        touches: activeTouches,
+        targetTouches: activeTouches,
+        changedTouches: [touch],
+      });
+    };
+
+    // Touch starting on an interactive control must not activate dragging.
+    await act(() => {
+      workSwitch.dispatchEvent(touchEvent("touchstart", workSwitch));
+    });
+    await act(() => vi.advanceTimersByTime(300));
+    await act(() => {
+      workSwitch.dispatchEvent(touchEvent("touchmove", workSwitch, codexRow));
+      workSwitch.dispatchEvent(touchEvent("touchend", workSwitch, codexRow));
+    });
+    expect(state.updateSettings).not.toHaveBeenCalled();
+
+    // A touch pointerdown alone must not activate ProviderRowPointerSensor.
+    const pointerAt = (element: Element) => ({
+      bubbles: true,
+      cancelable: true,
+      isPrimary: true,
+      button: 0,
+      buttons: 1,
+      pointerId: 1,
+      pointerType: "touch",
+      ...coordsAt(element),
+    });
+    await act(() => {
+      claudeRow.dispatchEvent(new PointerEvent("pointerdown", pointerAt(claudeRow)));
+    });
+    await act(() => vi.advanceTimersByTime(300));
+    await act(() => {
+      document.dispatchEvent(new PointerEvent("pointermove", pointerAt(codexRow)));
+      document.dispatchEvent(new PointerEvent("pointerup", { ...pointerAt(codexRow), buttons: 0 }));
+    });
+    expect(state.updateSettings).not.toHaveBeenCalled();
+
+    // Realistic touch sequence: pointerdown(touch) + touchstart + pointercancel during drag still completes via ProviderRowTouchSensor.
+    await act(() => {
+      claudeRow.dispatchEvent(new PointerEvent("pointerdown", pointerAt(claudeRow)));
+      claudeRow.dispatchEvent(touchEvent("touchstart", claudeRow));
+    });
+    await act(() => vi.advanceTimersByTime(250));
+    await act(() => vi.advanceTimersByTime(20));
+    await act(() => {
+      document.dispatchEvent(
+        new PointerEvent("pointercancel", { ...pointerAt(claudeRow), buttons: 0 }),
+      );
+      claudeRow.dispatchEvent(touchEvent("touchmove", claudeRow, codexRow));
+    });
+    await act(() => vi.advanceTimersByTime(20));
+    await act(() => {
+      claudeRow.dispatchEvent(touchEvent("touchend", claudeRow, codexRow));
+    });
+    await act(() => vi.advanceTimersByTime(20));
+
+    expect(state.updateSettings).toHaveBeenCalledWith(
+      { providerInstanceOrder: [claudeId, codexId, customId] },
+      expect.objectContaining({ onFailed: expect.any(Function) }),
+    );
+    const reorderedLabels = [
+      ...screen.container.querySelectorAll('button[aria-label^="Select "]'),
+    ].map((element) => element.getAttribute("aria-label"));
+    expect(reorderedLabels).toEqual(["Select Claude", "Select Codex", "Select Work"]);
   });
 });

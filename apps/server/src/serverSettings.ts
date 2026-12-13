@@ -478,6 +478,10 @@ export function applyProviderInstanceMutation(
           ),
         ) as ServerSettings["nativeSubagentDefaults"])
       : settings.nativeSubagentDefaults;
+  const providerInstanceOrder =
+    mutation.operation === "delete" && settings.providerInstanceOrder.includes(mutation.instanceId)
+      ? settings.providerInstanceOrder.filter((id) => id !== mutation.instanceId)
+      : settings.providerInstanceOrder;
   const previousInstance = settings.providerInstances[mutation.instanceId];
   const wasInstanceEnabled =
     previousInstance !== undefined && resolveProviderInstanceEnabled(previousInstance);
@@ -508,6 +512,7 @@ export function applyProviderInstanceMutation(
   return {
     ...settings,
     providerInstances,
+    providerInstanceOrder,
     projectSettingsOverrides,
     removedProviderInstances: [...removedIds],
     nativeSubagentDefaults,

@@ -1,5 +1,6 @@
 import { View } from "react-native";
 
+import type { UsageProviderKind } from "@t3tools/contracts";
 import type { DailyTotals } from "@t3tools/shared/usageMerge";
 
 import { buildChartDays, type UsageChartMetric } from "./usageChartData";
@@ -10,11 +11,18 @@ export interface UsageDailyChartProps {
   readonly daily: readonly DailyTotals[];
   readonly metric: UsageChartMetric;
   readonly height: number;
+  readonly providerOrder?: readonly UsageProviderKind[];
 }
 
-export function UsageDailyChart({ days, daily, metric, height }: UsageDailyChartProps) {
+export function UsageDailyChart({
+  days,
+  daily,
+  metric,
+  height,
+  providerOrder,
+}: UsageDailyChartProps) {
   const colors = useProviderColors();
-  const chartDays = buildChartDays(days, daily, metric);
+  const chartDays = buildChartDays(days, daily, metric, providerOrder);
   const max = chartDays.reduce((peak, day) => Math.max(peak, day.total), 0);
 
   return (

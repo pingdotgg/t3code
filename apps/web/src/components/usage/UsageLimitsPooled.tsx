@@ -19,7 +19,15 @@ import {
 } from "@t3tools/shared/usageLimits";
 import { T, Var, useGT, useMessages, plural, part } from "gt-react";
 import type { Popover as PopoverPrimitive } from "@base-ui/react/popover";
-import { ProviderDriverKind } from "@t3tools/contracts";
+import {
+  type EnvironmentId,
+  ProviderDriverKind,
+  type ProviderInstanceConfig,
+  type ProviderInstanceId,
+  type ServerProvider,
+  type UsageLimitSourceSnapshots,
+} from "@t3tools/contracts";
+import { deriveProviderDriverOrder } from "@t3tools/shared/providerOrder";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
   AlertTriangleIcon,
@@ -916,11 +924,33 @@ function QuotaWindowCard({
   );
 }
 
+type UsageLimitsPooledPresentations = ReadonlyMap<
+  EnvironmentId,
+  {
+    readonly entry: {
+      readonly target: {
+        readonly label: string;
+        readonly _tag?: string;
+      };
+    };
+    readonly serverConfig: {
+      readonly providers: readonly ServerProvider[];
+      readonly usageLimitSources?: UsageLimitSourceSnapshots | undefined;
+      readonly settings?: {
+        readonly providerInstanceOrder?: readonly ProviderInstanceId[] | undefined;
+        readonly providerInstances?:
+          | Readonly<Record<string, Pick<ProviderInstanceConfig, "driver">>>
+          | undefined;
+      };
+    } | null;
+  }
+>;
+
 export function UsageLimitsPooled({
   presentations,
   now,
 }: {
-  readonly presentations: Parameters<typeof collectLimitAccounts>[0];
+  readonly presentations: UsageLimitsPooledPresentations;
   readonly now: number;
 }) {
   const t = useUiTranslation();
@@ -928,7 +958,30 @@ export function UsageLimitsPooled({
   const m = useMessages();
   const [segmentPopover] = useState(() => PopoverCreateHandle<SegmentPayload>());
   const segmentPopoverActions = useRef<PopoverPrimitive.Root.Actions | null>(null);
-  const pools = collectLimitPools(collectLimitAccounts(presentations), now);
+  const driverOrder = deriveProviderDriverOrder(
+    [...presentations.values()]
+      .toSorted((left, right) => {
+        const leftPrimary = left.entry.target._tag === "PrimaryConnectionTarget";
+        const rightPrimary = right.entry.target._tag === "PrimaryConnectionTarget";
+        if (leftPrimary === rightPrimary) return 0;
+        return leftPrimary ? -1 : 1;
+      })
+      .map((presentation) => ({
+        providerInstanceOrder: presentation.serverConfig?.settings?.providerInstanceOrder,
+        providers: presentation.serverConfig?.providers,
+        providerInstances: presentation.serverConfig?.settings?.providerInstances,
+      })),
+  );
+  const driverRank = new Map(driverOrder.map((driver, index) => [driver, index]));
+  const rawPools = collectLimitPools(collectLimitAccounts(presentations), now);
+  const pools =
+    driverRank.size === 0 || rawPools.length <= 1
+      ? rawPools
+      : rawPools.toSorted((left, right) => {
+          const leftRank = driverRank.get(left.driver) ?? Number.MAX_SAFE_INTEGER;
+          const rightRank = driverRank.get(right.driver) ?? Number.MAX_SAFE_INTEGER;
+          return leftRank - rightRank;
+        });
   const quotaSources = collectHttpQuotaSources(presentations);
   const notices = collectLimitNotices(presentations, m);
   const externalLinks = collectExternalUsageLinks(presentations, m);

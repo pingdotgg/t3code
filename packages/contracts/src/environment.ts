@@ -148,6 +148,7 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   /** Hide the switch when absent; older servers silently drop per-project provider patches. */
   projectProviderInstanceOverrides: Schema.optionalKey(Schema.Boolean),
   providerInstanceDeletion: Schema.optionalKey(Schema.Boolean),
+  providerInstanceOrder: Schema.optionalKey(Schema.Boolean),
   codexByok: Schema.optionalKey(Schema.Boolean),
   providerConnectionProfiles: Schema.optionalKey(Schema.Boolean),
   threadSnooze: Schema.optionalKey(Schema.Boolean),

@@ -25,6 +25,7 @@ export type UsageChartMetric = "tokens" | "cost";
 
 interface UsageProviderChartProps {
   readonly providers: readonly UsageProviderKind[];
+  readonly providerOrder?: readonly UsageProviderKind[];
   readonly loadingProviders?: ReadonlySet<UsageProviderKind>;
   readonly days: readonly string[];
   readonly daily: readonly DailyTotals[];
@@ -64,10 +65,11 @@ function buildPeriodColumns(
   periods: readonly string[],
   byPeriod: ReadonlyMap<string, DailyTotals | HourlyTotals>,
   metric: UsageChartMetric,
+  providerOrder: readonly UsageProviderKind[],
 ): readonly DayColumn[] {
   return periods.map((period) => {
     const entry = byPeriod.get(period);
-    const bands = PROVIDER_ORDER.map((provider) => ({
+    const bands = providerOrder.map((provider) => ({
       provider,
       value: valueFor(entry, provider, metric),
     }));
@@ -203,26 +205,30 @@ function buildChart(
   byPeriod: ReadonlyMap<string, DailyTotals | HourlyTotals>,
   metric: UsageChartMetric,
   providers: readonly UsageProviderKind[],
+  providerOrder: readonly UsageProviderKind[],
   loadingProviders: ReadonlySet<UsageProviderKind>,
 ) {
-  const columns = buildPeriodColumns(periods, byPeriod, metric);
+  const columns = buildPeriodColumns(periods, byPeriod, metric, providerOrder);
   // Labels show whole tokens or whole cents, so finer steps would repeat a label.
   const scale = chartScale(columns, loadingProviders, metric === "tokens" ? 1 : 0.01);
   const stepX = periods.length < 2 ? 0 : VIEW_WIDTH / (periods.length - 1);
   const paths = providers.map((provider) => {
-    const slot = PROVIDER_ORDER.indexOf(provider);
+    const slot = providerOrder.indexOf(provider);
     const line = curvePath(
       smoothCurve(
         columns.map((column, periodIndex) => ({
           x: periodIndex * stepX,
-          y: valueToY(column.bands[slot]?.value ?? 0, scale.max),
+          y: valueToY(slot === -1 ? 0 : (column.bands[slot]?.value ?? 0), scale.max),
         })),
       ),
     );
     return {
       provider,
       loading: loadingProviders.has(provider),
-      total: columns.reduce((sum, column) => sum + (column.bands[slot]?.value ?? 0), 0),
+      total: columns.reduce(
+        (sum, column) => sum + (slot === -1 ? 0 : (column.bands[slot]?.value ?? 0)),
+        0,
+      ),
       line,
       area: areaPath(line),
     };
@@ -419,6 +425,7 @@ function UsageChartPlot({
 
 export function UsageProviderChart({
   providers,
+  providerOrder = PROVIDER_ORDER,
   loadingProviders = NONE_LOADING,
   days,
   daily,
@@ -443,6 +450,7 @@ export function UsageProviderChart({
     byPeriod,
     metric,
     providers,
+    providerOrder,
     loadingProviders,
   );
 

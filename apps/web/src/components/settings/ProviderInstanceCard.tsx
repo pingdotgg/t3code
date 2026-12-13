@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import * as Arr from "effect/Array";
 import * as Result from "effect/Result";
+import type { useSortable } from "@dnd-kit/sortable";
 import { Fragment, useState, type ComponentProps, type ReactElement, type ReactNode } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
 import {
@@ -725,6 +726,15 @@ interface ProjectOverrideControl {
   readonly onReset: () => void;
 }
 
+export interface ProviderListButtonSortable {
+  readonly ref: ReturnType<typeof useSortable>["setActivatorNodeRef"];
+  readonly attributes: Pick<
+    ReturnType<typeof useSortable>["attributes"],
+    "aria-roledescription" | "aria-describedby"
+  >;
+  readonly listeners: ReturnType<typeof useSortable>["listeners"];
+}
+
 interface ProviderInstanceCardProps {
   readonly instanceId: ProviderInstanceId;
   readonly instance: ProviderInstanceConfig;
@@ -733,6 +743,7 @@ interface ProviderInstanceCardProps {
   readonly mode: "list" | "editor";
   readonly selected?: boolean | undefined;
   readonly onSelect?: (() => void) | undefined;
+  readonly listButtonSortable?: ProviderListButtonSortable | undefined;
   readonly readOnly?: boolean | undefined;
   readonly canWriteSettings?: boolean;
   readonly onUpdate: (nextInstance: ProviderInstanceConfig) => Promise<boolean>;
@@ -855,6 +866,7 @@ export function ProviderInstanceCard({
   mode,
   selected = false,
   onSelect,
+  listButtonSortable,
   readOnly = false,
   canWriteSettings = true,
   onUpdate,
@@ -1272,8 +1284,11 @@ export function ProviderInstanceCard({
           )}
         >
           <button
+            ref={listButtonSortable?.ref}
             type="button"
             className="pointer-events-auto absolute inset-0 cursor-pointer rounded-md outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            {...listButtonSortable?.attributes}
+            {...listButtonSortable?.listeners}
             onClick={onSelect}
             aria-label={gt`Select ${{ provider: displayName }}`}
             aria-pressed={selected}
@@ -1306,7 +1321,10 @@ export function ProviderInstanceCard({
             </span>
           </span>
         </div>
-        <span className="pointer-events-none relative flex h-5 shrink-0 items-center gap-1 *:pointer-events-auto">
+        <span
+          data-no-dnd="true"
+          className="pointer-events-none relative flex h-5 shrink-0 items-center gap-1 *:pointer-events-auto"
+        >
           {projectOverride?.value !== undefined ? (
             <span className="flex items-center">
               <ProjectOverrideInheritance

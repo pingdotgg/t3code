@@ -1,3 +1,4 @@
+import type { ComponentProps } from "react";
 import { Platform, View } from "react-native";
 
 import { useResolveClassNames } from "uniwind";
@@ -8,15 +9,16 @@ import { RadioIndicator } from "./RadioIndicator";
 import { RowPressable } from "./RowPressable";
 
 export function ListRow(
-  props: ListRowContentProps & {
-    readonly onPress: () => void;
-    readonly plain?: boolean;
-    /** Marks the row as the chosen option while it still navigates. */
-    readonly selected?: boolean;
-    /** A row that expands in place shows a disclosure instead of a navigation chevron. */
-    readonly disclosure?: "navigation" | "expand" | "none";
-    readonly expanded?: boolean;
-  },
+  props: ListRowContentProps &
+    Pick<ComponentProps<typeof RowPressable>, "accessibilityActions" | "onAccessibilityAction"> & {
+      readonly onPress: () => void;
+      readonly plain?: boolean;
+      /** Marks the row as the chosen option while it still navigates. */
+      readonly selected?: boolean;
+      /** A row that expands in place shows a disclosure instead of a navigation chevron. */
+      readonly disclosure?: "navigation" | "expand" | "none";
+      readonly expanded?: boolean;
+    },
 ) {
   const rippleStyle = useResolveClassNames("bg-subtle-strong");
   const disclosure = props.disclosure ?? "navigation";
@@ -28,6 +30,8 @@ export function ListRow(
     <RowPressable
       accessibilityRole="button"
       accessibilityLabel={[props.label, props.description, props.detail].filter(Boolean).join(", ")}
+      accessibilityActions={props.accessibilityActions}
+      onAccessibilityAction={props.onAccessibilityAction}
       accessibilityState={{
         disabled: Boolean(props.disabled),
         ...(props.selected === undefined ? {} : { checked: props.selected }),

@@ -536,12 +536,14 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       });
       yield* service.updateSettings({
         nativeSubagentDefaults: { [instanceId]: { mode: "inherit" } },
+        providerInstanceOrder: [instanceId, ProviderInstanceId.make("codex")],
       });
       assert.deepStrictEqual((yield* service.getSettings).nativeSubagentDefaults[instanceId], {
         mode: "inherit",
       });
       const removed = yield* service.updateProviderInstance({ operation: "delete", instanceId });
       assert.isUndefined(removed.nativeSubagentDefaults[instanceId]);
+      assert.deepStrictEqual(removed.providerInstanceOrder, [ProviderInstanceId.make("codex")]);
     }).pipe(Effect.provide(layerServerSettings())),
   );
   it.effect(

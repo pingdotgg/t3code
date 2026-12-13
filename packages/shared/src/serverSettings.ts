@@ -33,6 +33,7 @@ import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { deepMerge } from "./Struct.ts";
+import { normalizeProviderInstanceOrder } from "./providerOrder.ts";
 import {
   resolveVirtualModel,
   resolveVirtualModelTarget,
@@ -805,6 +806,9 @@ export function applyServerSettingsPatch(
             }),
           ),
         }
+      : {}),
+    ...(patch.providerInstanceOrder !== undefined
+      ? { providerInstanceOrder: normalizeProviderInstanceOrder(patch.providerInstanceOrder) }
       : {}),
     ...(patch.worktreesDirectory !== undefined &&
     patch.worktreesDirectory !== current.worktreesDirectory

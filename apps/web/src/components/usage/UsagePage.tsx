@@ -106,11 +106,10 @@ import {
   type UsageMetric,
 } from "./usageShortcuts";
 import {
-  PROVIDER_ORDER,
-  PROVIDER_PRESENTATION,
-  providersWithUsage,
-  rankProvidersByMetric,
-} from "./usageProviders";
+  deriveUsageProviderOrder,
+  type ProviderOrderEnvironmentSource,
+} from "@t3tools/shared/providerOrder";
+import { PROVIDER_ORDER, PROVIDER_PRESENTATION, providersWithUsage } from "./usageProviders";
 import {
   readUsagePagePreferences,
   saveUsagePagePreferences,
@@ -237,6 +236,29 @@ export function UsagePage() {
   const presentationsWithProviders = useAtomValue(
     environmentPresentations.presentationsWithProvidersAtom,
   );
+  const providerOrderSources: ProviderOrderEnvironmentSource[] = [
+    ...presentationsWithProviders.entries(),
+  ]
+    .filter(
+      ([environmentId]) =>
+        selectedEnvironmentIds === null || selectedEnvironmentIds.has(environmentId),
+    )
+    .map(([, presentation]) => presentation)
+    .toSorted((left, right) => {
+      const leftPrimary = left.entry.target._tag === "PrimaryConnectionTarget";
+      const rightPrimary = right.entry.target._tag === "PrimaryConnectionTarget";
+      if (leftPrimary === rightPrimary) return 0;
+      return leftPrimary ? -1 : 1;
+    })
+    .map((presentation) => {
+      const config = presentation.serverConfig;
+      return {
+        providerInstanceOrder: config?.settings?.providerInstanceOrder,
+        providers: config?.providers,
+        providerInstances: config?.settings?.providerInstances,
+      };
+    });
+  const orderedProviders = deriveUsageProviderOrder(providerOrderSources, PROVIDER_ORDER);
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
   });
@@ -417,6 +439,7 @@ export function UsagePage() {
         <WorkspaceBreadcrumbSeparator />
         <WorkspaceBreadcrumbItem current className="min-w-10">
           <UsageProviderFilter
+            orderedProviders={orderedProviders}
             hiddenProviders={hiddenProviders}
             onChange={(next) => updatePreferences({ hiddenProviders: next })}
           />
@@ -562,7 +585,7 @@ export function UsagePage() {
                 now={limitsNow}
               />
             ) : shown === null ? (
-              <UsageSkeleton />
+              <UsageSkeleton orderedProviders={orderedProviders} />
             ) : !canReadDiagnostics ? (
               <div className="space-y-2 py-12 text-center text-sm text-muted-foreground">
                 {selectedEnvironments.map((environment) => (
@@ -576,6 +599,7 @@ export function UsagePage() {
             ) : (
               <UsageOverview
                 merged={merged}
+                orderedProviders={orderedProviders}
                 shownWindow={shownWindow}
                 hour12={hour12}
                 days={days}
@@ -624,6 +648,7 @@ export function UsagePage() {
 
 function UsageOverview({
   merged,
+  orderedProviders,
   shownWindow,
   hour12,
   days,
@@ -637,6 +662,7 @@ function UsageOverview({
   onSelectModel,
 }: {
   readonly merged: MergedUsage;
+  readonly orderedProviders: readonly UsageProviderKind[];
   readonly shownWindow: UsageSummaryInput;
   readonly hour12: boolean;
   readonly days: readonly string[];
@@ -661,12 +687,12 @@ function UsageOverview({
   const loadingPartial = loading.partial === true;
   const unpricedShare = formatPercent(merged.costQuality.unpricedShare, undefined, locale);
   const loadingProviders = new Set(
-    PROVIDER_ORDER.filter((provider) => loading.everyProvider || loading.providers.has(provider)),
+    orderedProviders.filter((provider) => loading.everyProvider || loading.providers.has(provider)),
   );
   const providersWithData = new Set(providersWithUsage(merged.providers));
   // Only loading.providers excludes hidden providers without data. Filter a fresh array so the compiler can
   // cache independently.
-  const activeProviders = [...PROVIDER_ORDER].filter(
+  const activeProviders = orderedProviders.filter(
     (provider) => providersWithData.has(provider) || loading.providers.has(provider),
   );
   const chartLoadingProviders = new Set(
@@ -692,7 +718,6 @@ function UsageOverview({
     (peak, model) => Math.max(peak, metric === "tokens" ? model.totalTokens : model.costUsd),
     0,
   );
-  const rankedProviders = rankProvidersByMetric(activeProviders, merged.providers, metric);
 
   return (
     <div aria-busy={loadingPartial} className="flex flex-col gap-6">
@@ -753,7 +778,7 @@ function UsageOverview({
             </div>
           ) : null}
 
-          {rankedProviders.map((provider) => {
+          {activeProviders.map((provider) => {
             const totals = merged.providers.find((entry) => entry.provider === provider);
             const share = metric === "cost" ? (totals?.costShare ?? 0) : (totals?.tokenShare ?? 0);
             const providerSessions = totals?.sessions ?? 0;
@@ -836,6 +861,7 @@ function UsageOverview({
           </h2>
           <UsageProviderChart
             providers={activeProviders}
+            providerOrder={orderedProviders}
             loadingProviders={chartLoadingProviders}
             days={days}
             daily={merged.daily}
@@ -1396,17 +1422,19 @@ function UsageEnvironmentFilter({
 }
 
 function UsageProviderFilter({
+  orderedProviders,
   hiddenProviders,
   onChange,
 }: {
+  readonly orderedProviders: readonly UsageProviderKind[];
   readonly hiddenProviders: ReadonlySet<UsageProviderKind>;
   readonly onChange: (hiddenProviders: readonly UsageProviderKind[]) => void;
 }) {
   const gt = useGT();
   const t = useUiTranslation();
-  const visible = PROVIDER_ORDER.filter((provider) => !hiddenProviders.has(provider));
+  const visible = orderedProviders.filter((provider) => !hiddenProviders.has(provider));
   const label =
-    visible.length === PROVIDER_ORDER.length
+    visible.length === orderedProviders.length
       ? gt`All providers`
       : visible.length === 0
         ? gt`No providers`
@@ -1433,19 +1461,19 @@ function UsageProviderFilter({
         <MenuCheckboxItem
           checked={hiddenProviders.size === 0}
           closeOnClick={false}
-          onCheckedChange={(checked) => onChange(checked ? [] : PROVIDER_ORDER)}
+          onCheckedChange={(checked) => onChange(checked ? [] : orderedProviders)}
         >
           {t("All providers")}
         </MenuCheckboxItem>
         <MenuSeparator />
-        {PROVIDER_ORDER.map((provider) => (
+        {orderedProviders.map((provider) => (
           <MenuCheckboxItem
             key={provider}
             checked={!hiddenProviders.has(provider)}
             closeOnClick={false}
             onCheckedChange={(checked) =>
               onChange(
-                PROVIDER_ORDER.filter((entry) =>
+                orderedProviders.filter((entry) =>
                   entry === provider ? !checked : hiddenProviders.has(entry),
                 ),
               )
@@ -1462,7 +1490,11 @@ function UsageProviderFilter({
   );
 }
 
-function UsageSkeleton() {
+function UsageSkeleton({
+  orderedProviders,
+}: {
+  readonly orderedProviders: readonly UsageProviderKind[];
+}) {
   const t = useUiTranslation();
   const gt = useGT();
   return (
@@ -1473,7 +1505,7 @@ function UsageSkeleton() {
             <Skeleton className="h-10 w-36" />
             <Skeleton className="h-4 w-32" />
           </div>
-          {PROVIDER_ORDER.map((provider) => (
+          {orderedProviders.map((provider) => (
             <div key={provider} className="flex flex-col gap-1">
               <div className="flex min-h-5 items-center justify-between gap-4">
                 <span className="flex items-center gap-2">
