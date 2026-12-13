@@ -47,6 +47,10 @@ describe("buildCodexAdditionalContext", () => {
       NodeAssert.doesNotMatch(native.t3_code_orchestration_03?.value ?? "", /preview_\*/);
       NodeAssert.match(stock.t3_code_tools?.value ?? "", /preview_open/);
       NodeAssert.equal(denied.t3_code_tools, undefined);
+      NodeAssert.doesNotMatch(
+        denied.t3_code_orchestration_03?.value ?? "",
+        /Browser panel|preview_\*/,
+      );
     });
   });
 });

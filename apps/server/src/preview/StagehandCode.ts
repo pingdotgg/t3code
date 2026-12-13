@@ -113,7 +113,7 @@ function trustedSnippet(payload: string): string {
     const payload = argument({ source, input });
     // Stagehand serializes this fixed callback to the renderer. Guest source stays data until then.
     return `const value = await ${target}.${name}((element, data) => {
-      const callback = (0, eval)("(" + data.source + ")");
+      const callback = (0, eval)("(" + data.source + "\\n)");
       return callback(element, data.input);
     }, ${payload}, ${argument(options)});
     return {value, url:page.url()};`;
@@ -124,7 +124,7 @@ function trustedSnippet(payload: string): string {
     if (typeof callback !== "boolean" || typeof source !== "string" || !source.trim()) {
       throw new Error("page.evaluate expects a browser expression or function.");
     }
-    const expression = callback ? `(${source})(${argument(input)})` : source;
+    const expression = callback ? `(${source}\n)(${argument(input)})` : `${source}\n`;
     // Stagehand receives the expression as a string and evaluates it in the webpage.
     return `const value = await page.evaluate(${JSON.stringify(expression)}); return {value, url:page.url()};`;
   }

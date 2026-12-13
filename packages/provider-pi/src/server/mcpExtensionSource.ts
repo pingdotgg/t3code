@@ -53,6 +53,7 @@ const STAGEHAND_BROWSER_ENV = ${JSON.stringify(T3_PI_STAGEHAND_BROWSER_ENV)};
 const EXTENSION_PATH_ENV = ${JSON.stringify(T3_PI_MCP_EXTENSION_PATH_ENV)};
 const BROWSER_TOOLS_ENV = ${JSON.stringify(T3_MCP_BROWSER_TOOLS_ENV)};
 const BROWSER_INSTRUCTIONS = ${JSON.stringify(T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim())};
+const NO_BROWSER_ORCHESTRATION_INSTRUCTIONS = ${JSON.stringify(t3CodeOrchestrationInstructions(false, false).trim())};
 const ORCHESTRATION_INSTRUCTIONS = ${JSON.stringify(T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim())};
 const STAGEHAND_ORCHESTRATION_INSTRUCTIONS = ${JSON.stringify(t3CodeOrchestrationInstructions(true).trim())};
 const STAGEHAND_BROWSER_INSTRUCTIONS = ${JSON.stringify(T3_CODE_STAGEHAND_BROWSER_TOOL_INSTRUCTIONS.trim())};
@@ -802,12 +803,13 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   // Keep guidance in the system prompt so leading slash commands still expand.
   pi.on("before_agent_start", (event, ctx) => {
     reconcileDiscovery(ctx);
+    const hasBrowserTools = env(BROWSER_TOOLS_ENV) === "1";
     const stagehandMode = env(STAGEHAND_BROWSER_ENV) === "1";
     const browserInstructions = stagehandMode ? STAGEHAND_BROWSER_INSTRUCTIONS : BROWSER_INSTRUCTIONS;
     const instructions = [
-      stagehandMode ? STAGEHAND_ORCHESTRATION_INSTRUCTIONS : ORCHESTRATION_INSTRUCTIONS,
+      !hasBrowserTools ? NO_BROWSER_ORCHESTRATION_INSTRUCTIONS : stagehandMode ? STAGEHAND_ORCHESTRATION_INSTRUCTIONS : ORCHESTRATION_INSTRUCTIONS,
       PULL_REQUEST_LINKING_INSTRUCTIONS,
-      ...(env(BROWSER_TOOLS_ENV) === "1" ? [browserInstructions] : []),
+      ...(hasBrowserTools ? [browserInstructions] : []),
     ].join("\\n\\n");
     const sections = event.systemPromptOptions?.sections;
     if (sections && typeof sections === "object" && event.systemPromptOptions?.forceSystemPrompt === undefined) {

@@ -141,7 +141,15 @@ export async function connectStagehand(
         };
         return formattedTree;
       },
-      screenshot: (fullPage: boolean) => tools.screenshot({ type: "png", fullPage }),
+      screenshot: async (fullPage: boolean) => {
+        if (!observing) return tools.screenshot({ type: "png", fullPage });
+        // The facade injects styles to hide the caret. Capture the viewer's page unchanged.
+        const { data } = await cdp.send("Page.captureScreenshot", {
+          format: "png",
+          captureBeyondViewport: fullPage,
+        });
+        return { data, mimeType: "image/png" };
+      },
     };
   } catch (error) {
     await close().catch(() => undefined);

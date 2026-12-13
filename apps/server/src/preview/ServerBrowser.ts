@@ -56,7 +56,7 @@ import { AgentScope, agentScopeLauncherScript } from "@t3tools/shared/AgentScope
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { appLinkUrl } from "@t3tools/shared/appLinks";
-import { normalizePreviewUrl } from "@t3tools/shared/preview";
+import { normalizePreviewUrl, browserTargetUrl } from "@t3tools/shared/preview";
 import { resolvePreviewViewport } from "@t3tools/shared/previewViewport";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
@@ -2574,15 +2574,6 @@ const make = Effect.gen(function* () {
     };
   };
 
-  const resolveNavigationUrl = (input: PreviewAutomationNavigateInput) => {
-    if (input.url !== undefined) return normalizePreviewUrl(input.url);
-    const target = input.target!;
-    if (target.kind === "url") return normalizePreviewUrl(target.url);
-
-    const path = target.path ?? "";
-    return `${target.protocol ?? "http"}://localhost:${target.port}${path.startsWith("/") || path === "" ? path : `/${path}`}`;
-  };
-
   /** A pending dialog also leaves the probe unanswered, but its script is waiting, not stuck. */
   const leaveBusyPage = (tab: ServerTab, cdp: CDPSession, budgetMs?: number) => {
     const generation = tab.control.generation;
@@ -3401,7 +3392,9 @@ const make = Effect.gen(function* () {
     switch (request.operation) {
       case "navigate": {
         const navigateInput = input as PreviewAutomationNavigateInput;
-        const url = resolveNavigationUrl(navigateInput);
+        const url = normalizePreviewUrl(
+          navigateInput.url ?? browserTargetUrl(navigateInput.target!),
+        );
         const readiness = navigateInput.readiness ?? "load";
         const timeout = navigateInput.timeoutMs ?? request.timeoutMs;
         await recordAction(tab, "navigate", () =>

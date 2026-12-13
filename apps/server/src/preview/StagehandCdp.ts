@@ -108,7 +108,9 @@ export async function leaseStagehandTab(
           const id = params["sessionId"] as string;
           const info = params["targetInfo"] as TargetInfo;
           if (info.type !== "iframe" && info.type !== "worker") return;
-          listen(id, children.get(sessionId!)!);
+          const parent = sessionId === undefined ? undefined : children.get(sessionId);
+          if (!parent) return;
+          listen(id, parent);
         }
         if (method === "Target.detachedFromTarget") {
           const id = params["sessionId"] as string;
@@ -195,6 +197,8 @@ export async function leaseStagehandTab(
             method !== "Target.setAutoAttach"
           )
             throw deny();
+          // Stagehand requests focus even for reads. Leave the viewer's active tab alone.
+          if (worker && observing && method === "Page.bringToFront") return {};
           if (
             worker &&
             observing &&

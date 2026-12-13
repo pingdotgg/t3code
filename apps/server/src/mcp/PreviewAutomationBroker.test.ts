@@ -729,7 +729,12 @@ it.effect("closes the current background tab without opening or showing another 
   Effect.gen(function* () {
     const broker = yield* makeBroker;
     const { openTabs, routed } = yield* connectTabHost(broker);
-    const { tabId } = yield* broker.runBrowser(scope, { newTab: true, background: true });
+    const { tabId } = yield* broker.runBrowser(scope, {
+      newTab: true,
+      background: true,
+      target: { kind: "environment-port", port: 3000, path: "settings" },
+    });
+    expect(routed[0]?.input).toMatchObject({ url: "http://localhost:3000/settings", open: false });
     yield* broker.runBrowser(scope, { close: true });
 
     expect(openTabs).toEqual([]);

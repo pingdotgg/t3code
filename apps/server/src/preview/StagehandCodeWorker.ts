@@ -19,7 +19,6 @@ export const browserLocatorTransforms = [
 ];
 const sharedOperations = [
   "click",
-  "dblclick",
   "fill",
   "type",
   "press",
@@ -30,10 +29,8 @@ const sharedOperations = [
   "inputValue",
   "textContent",
   "innerText",
-  "innerHTML",
   "getAttribute",
   "isVisible",
-  "isHidden",
   "isEnabled",
   "isDisabled",
   "isChecked",
@@ -62,7 +59,7 @@ export const browserOperations = {
     "evaluate",
     "evaluateAll",
     "count",
-    "isEditable",
+    "innerHTML",
     "waitFor",
     "scrollIntoViewIfNeeded",
     "boundingBox",
@@ -200,6 +197,8 @@ const variant = require(workerData.variant).default;
   const pending = new Map();
   vm.newString(workerData.url).consume(handle => vm.setProp(vm.global, "__initialUrl", handle));
   vm.newFunction("__invoke", (payload) => {
+    // The facade serializes calls. A queued action could run after its concurrent wait fails.
+    if (pending.size) throw new Error("Await each browser command before starting another.");
     const serialized = vm.getString(payload);
     if (serialized.length > 128 * 1024 || sequence >= 128)
       throw new Error("Browser run exceeded its command budget.");

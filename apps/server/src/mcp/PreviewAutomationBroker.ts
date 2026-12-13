@@ -34,6 +34,7 @@ import {
   type PreviewAutomationResponse,
   type PreviewAutomationStreamEvent,
 } from "@t3tools/contracts";
+import { browserTargetUrl } from "@t3tools/shared/preview";
 import * as Context from "effect/Context";
 import type * as Cause from "effect/Cause";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -789,12 +790,13 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
 
     let opened: PreviewAutomationStatus | undefined;
     if (!run || open) {
+      const initialUrl = target === undefined ? url : browserTargetUrl(target);
       opened = yield* invoke<PreviewAutomationStatus>({
         scope,
         operation: "open",
         ...selected,
         input: {
-          ...(url === undefined ? {} : { url }),
+          ...(initialUrl === undefined ? {} : { url: initialUrl }),
           ...(profileId === undefined ? {} : { profileId }),
           ...(background === undefined ? {} : { open: !background }),
           ...(newTab === true ? { reuseExistingTab: false } : {}),
@@ -807,14 +809,6 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
         });
       }
       selected = { tabId: opened.tabId };
-      if (target !== undefined) {
-        opened = yield* invoke<PreviewAutomationStatus>({
-          scope,
-          operation: "navigate",
-          input: { target },
-          ...selected,
-        });
-      }
     }
 
     const executed = run

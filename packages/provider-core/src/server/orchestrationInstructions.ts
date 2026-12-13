@@ -11,8 +11,13 @@ export const t3CodeOrchestrationSections = (
   nativeSubagents = true,
   {
     themeRouting = false,
+    hasBrowserTools = true,
     stagehandBrowser = false,
-  }: { readonly themeRouting?: boolean; readonly stagehandBrowser?: boolean | undefined } = {},
+  }: {
+    readonly themeRouting?: boolean;
+    readonly hasBrowserTools?: boolean;
+    readonly stagehandBrowser?: boolean | undefined;
+  } = {},
 ): ReadonlyArray<string> => [
   `## T3 Code orchestration
 
@@ -37,17 +42,22 @@ Ordinary coding tasks need no T3 tools.
 ${themeRouting ? THEME_ROUTING : ""}- T3 tools may load late. Try the name once before you call it absent.`,
   `### Visuals and preview
 
-- Answer data with a trend or comparison with a chart and show any visual asked for here: pass an HTML file or inline HTML to \`html_preview\`, then \`html_render\`. A screenshot file or text reply doesn't show it. Never start a server for it. Local images: absolute paths, unresized. Page tools write only on user request. Never use them to show results. An image to post, send or use elsewhere: a \`.png\` file path, never \`html_render\`.
-- ${
-    stagehandBrowser
-      ? "Use the shared Browser panel when the current request asks for browser work, including recordings, or names a page or tab. Do not use it unasked to verify or show your edits. For other public pages, use web fetch or search."
-      : "Never use `preview_*` unasked to verify or show your own edit. Use them when the current request asks for browser work, including recording edits, or names a page or tab. Don't repeat preview calls from an earlier turn. Public pages: web fetch or search unless browser work was asked; then preview tools only, no web fetch. Close a tab you opened before you reply, unless the user asked for it or uses it."
+- Answer data with a trend or comparison with a chart and show any visual asked for here: pass an HTML file or inline HTML to \`html_preview\`, then \`html_render\`. A screenshot file or text reply doesn't show it. Never start a server for it. Local images: absolute paths, unresized. Page tools write only on user request. Never use them to show results. An image to post, send or use elsewhere: a \`.png\` file path, never \`html_render\`.${
+    !hasBrowserTools
+      ? ""
+      : "\n- " +
+        (stagehandBrowser
+          ? "Use the shared Browser panel when the current request asks for browser work, including recordings, or names a page or tab. Do not use it unasked to verify or show your edits. For other public pages, use web fetch or search."
+          : "Never use `preview_*` unasked to verify or show your own edit. Use them when the current request asks for browser work, including recording edits, or names a page or tab. Don't repeat preview calls from an earlier turn. Public pages: web fetch or search unless browser work was asked; then preview tools only, no web fetch. Close a tab you opened before you reply, unless the user asked for it or uses it.")
   }`,
 ];
 
-export const t3CodeOrchestrationInstructions = (stagehandBrowser = false) => `
+export const t3CodeOrchestrationInstructions = (
+  stagehandBrowser = false,
+  hasBrowserTools = true,
+) => `
 
-${t3CodeOrchestrationSections(true, { stagehandBrowser }).join("\n\n")}
+${t3CodeOrchestrationSections(true, { stagehandBrowser, hasBrowserTools }).join("\n\n")}
 `;
 
 export const T3_CODE_ORCHESTRATION_INSTRUCTIONS = t3CodeOrchestrationInstructions();
@@ -142,12 +152,14 @@ export function t3AcpPromptWithInstructions(input: {
       ? [
           ...(input.state.hasBrowserTools ? [browserInstructions.trim()] : []),
           ...(input.state.hasDeviceTools ? [T3_CODE_DEVICE_TOOL_INSTRUCTIONS] : []),
-          t3CodeOrchestrationInstructions(stagehandBrowser).trim(),
+          t3CodeOrchestrationInstructions(stagehandBrowser, input.state.hasBrowserTools).trim(),
           ...(input.state.toolExposure === "deferred-proxy"
             ? [
-                stagehandBrowser
-                  ? T3_CODE_ACP_DEFERRED_PROXY_INSTRUCTIONS.replace("preview_*", "browser_*")
-                  : T3_CODE_ACP_DEFERRED_PROXY_INSTRUCTIONS,
+                !input.state.hasBrowserTools
+                  ? T3_CODE_ACP_DEFERRED_PROXY_INSTRUCTIONS.replace("`preview_*`, ", "")
+                  : stagehandBrowser
+                    ? T3_CODE_ACP_DEFERRED_PROXY_INSTRUCTIONS.replace("preview_*", "browser_*")
+                    : T3_CODE_ACP_DEFERRED_PROXY_INSTRUCTIONS,
               ]
             : []),
           T3_CODE_ACP_MCP_FALLBACK_INSTRUCTIONS,
@@ -162,7 +174,7 @@ const orchestrationInstructions = (
   hasBrowserTools: boolean,
   stagehandBrowser = false,
 ) =>
-  t3CodeOrchestrationInstructions(stagehandBrowser) +
+  t3CodeOrchestrationInstructions(stagehandBrowser, hasBrowserTools) +
   (hasBrowserTools ? `\n${browserToolInstructions(stagehandBrowser).trim()}\n` : "") +
   (hasDeviceTools ? `\n${T3_CODE_DEVICE_TOOL_INSTRUCTIONS}\n` : "");
 
