@@ -36,6 +36,7 @@ import * as ModelManifest from "./ModelManifest.ts";
 import * as ProviderMaintenanceRunner from "./providerMaintenanceRunner.ts";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import {
+  createProviderVersionAdvisory,
   enrichProviderSnapshotWithVersionAdvisory,
   makeManualOnlyProviderMaintenanceCapabilities,
   makeProviderMaintenanceCapabilities,
@@ -346,27 +347,22 @@ describe("providerMaintenanceRunner", () => {
       const settings = yield* Settings.ServerSettingsService;
       const gate = yield* ProviderInstallationGate.ProviderInstallationGate;
       const waiting = yield* Deferred.make<void>();
-      const candidate = {
-        ...baseNativeCliProvider,
-        versionAdvisory: {
-          status: "behind_latest",
-          currentVersion: "0.0.0",
-          latestVersion: "1.0.0",
-          updateCommand: null,
-          canUpdate: true,
-          checkedAt: baseProvider.checkedAt,
-          message: null,
-        },
-      } satisfies ServerProvider;
+      const versionAdvisory = createProviderVersionAdvisory({
+        driver: NATIVE_CLI_DRIVER,
+        currentVersion: baseNativeCliProvider.version,
+        latestVersion: "1.0.0",
+        maintenanceCapabilities: lifecycleFor(NATIVE_CLI_DRIVER),
+      });
+      const candidate = { ...baseNativeCliProvider, versionAdvisory };
       const { registry } = yield* makeRegistry([
         candidate,
         { ...candidate, instanceId: ProviderInstanceId.make("native_work") },
-        { ...baseProvider, versionAdvisory: { ...candidate.versionAdvisory, canUpdate: false } },
-        { ...baseOpenCodeProvider, enabled: false, versionAdvisory: candidate.versionAdvisory },
+        { ...baseProvider, versionAdvisory: { ...versionAdvisory, canUpdate: false } },
+        { ...baseOpenCodeProvider, enabled: false, versionAdvisory },
         {
           ...baseProvider,
           instanceId: ProviderInstanceId.make("broken"),
-          versionAdvisory: candidate.versionAdvisory,
+          versionAdvisory,
           compatibilityAdvisory: {
             status: "supported",
             latestVersionStatus: "broken",
@@ -389,10 +385,10 @@ describe("providerMaintenanceRunner", () => {
               ),
             ),
       });
-      const sweep = ProviderAutoUpdate.sweep(new Set()).pipe(
+      const run = ProviderAutoUpdate.sweep(new Map()).pipe(
         Effect.provideService(ProviderMaintenanceRunner.ProviderMaintenanceRunner, runner),
-        Effect.provideService(ProviderRegistry.ProviderRegistry, registry),
       );
+      const sweep = run.pipe(Effect.provideService(ProviderRegistry.ProviderRegistry, registry));
       yield* sweep;
       yield* settings.updateSettings({ autoUpdateProviders: true });
       yield* sql`INSERT INTO orchestration_v2_projection_runs
@@ -421,7 +417,14 @@ describe("providerMaintenanceRunner", () => {
       assert.isUndefined((yield* registry.getProviders)[0]?.updateState);
 
       yield* settings.updateSettings({ autoUpdateProviders: true });
-      yield* sweep;
+      // With no client refreshing the cache, only a fresh probe sees the release.
+      yield* run.pipe(
+        Effect.provideService(ProviderRegistry.ProviderRegistry, {
+          ...registry,
+          getProviders: Effect.succeed([]),
+        }),
+      );
+      assert.deepStrictEqual(installed, ["native-agent"]);
       yield* sweep;
       assert.deepStrictEqual(installed, ["native-agent"]);
       assert.strictEqual((yield* registry.getProviders)[1]?.updateState?.status, "failed");

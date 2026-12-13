@@ -1,4 +1,3 @@
-import type { ServerProvider } from "@t3tools/contracts";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -11,25 +10,9 @@ import * as Settings from "../serverSettings.ts";
 import * as ProviderMaintenanceRunner from "./providerMaintenanceRunner.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
 
-const SWEEP_INTERVAL = Duration.minutes(10);
-
-// Pinned, custom-path and other manual-only installs report `canUpdate: false`.
-const isAutoUpdateCandidate = (provider: ServerProvider): boolean =>
-  provider.enabled &&
-  provider.installed &&
-  provider.versionAdvisory?.status === "behind_latest" &&
-  provider.versionAdvisory.canUpdate &&
-  provider.versionAdvisory.latestVersion !== null &&
-  provider.compatibilityAdvisory?.latestVersionStatus !== "broken" &&
-  provider.compatibilityAdvisory?.latestVersionStatus !== "unsupported" &&
-  provider.updateState?.status !== "queued" &&
-  provider.updateState?.status !== "running";
-
-/**
- * Updates each eligible installation once per latest version, so a failure stays on its card until a
- * newer release appears or the server restarts. Stops as soon as a run starts or the setting turns off.
- */
-export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (attempted: Set<string>) {
+export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (
+  attempted: Map<string, string>,
+) {
   const settings = yield* Settings.ServerSettingsService;
   const registry = yield* ProviderRegistry.ProviderRegistry;
   const runner = yield* ProviderMaintenanceRunner.ProviderMaintenanceRunner;
@@ -51,32 +34,35 @@ export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (attempted:
       ),
     ),
   );
-  const visited = new Set<string>();
-  while (yield* canStart) {
-    // Re-read each time: an update also refreshes siblings that share its installation.
-    const next = (yield* registry.getProviders).find(
-      (provider) => isAutoUpdateCandidate(provider) && !visited.has(provider.instanceId),
-    );
-    if (next === undefined) return;
-    visited.add(next.instanceId);
+  if (!(yield* canStart)) return;
+  for (const next of yield* registry.refresh()) {
+    const { driver: provider, instanceId, versionAdvisory: version, updateState } = next;
+    const compatibility = next.compatibilityAdvisory?.latestVersionStatus;
+    if (
+      !next.enabled ||
+      !next.installed ||
+      version?.status !== "behind_latest" ||
+      !version.canUpdate ||
+      !version.latestVersion ||
+      compatibility === "broken" ||
+      compatibility === "unsupported" ||
+      updateState?.status === "queued" ||
+      updateState?.status === "running"
+    )
+      continue;
     const capabilities = yield* registry.getProviderMaintenanceCapabilitiesForInstance(
-      next.instanceId,
-      next.driver,
+      instanceId,
+      provider,
     );
-    const installation = ProviderMaintenanceRunner.installationTargetKey(next.driver, capabilities);
-    if (installation === null) continue;
-    const key = `${installation}\0${next.versionAdvisory?.latestVersion}`;
-    if (attempted.has(key)) continue;
+    const installation = ProviderMaintenanceRunner.installationTargetKey(provider, capabilities);
+    if (installation === null || attempted.get(installation) === version.latestVersion) continue;
+    if (!(yield* canStart)) return;
+    // Accounts sharing an installation also share its failure until another release appears.
     let deferred = false;
-    yield* Effect.logInfo("auto-updating provider", {
-      provider: next.driver,
-      instanceId: next.instanceId,
-      latestVersion: next.versionAdvisory?.latestVersion,
-    });
     yield* runner
       .updateProvider({
-        provider: next.driver,
-        instanceId: next.instanceId,
+        provider,
+        instanceId,
         canStart: canStart.pipe(
           Effect.map((allowed) => {
             deferred = !allowed;
@@ -86,15 +72,11 @@ export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (attempted:
       })
       .pipe(
         Effect.catch((error) =>
-          Effect.logWarning("provider auto-update was refused", {
-            provider: next.driver,
-            instanceId: next.instanceId,
-            reason: error.reason,
-          }),
+          Effect.logWarning("Provider auto-update refused", { instanceId, reason: error.reason }),
         ),
       );
     if (deferred) return;
-    attempted.add(key);
+    attempted.set(installation, version.latestVersion);
   }
 });
 
@@ -102,8 +84,7 @@ export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
     const settings = yield* Settings.ServerSettingsService;
     const changes = yield* settings.subscribeChanges;
-    const attempted = new Set<string>();
-    const run = sweep(attempted).pipe(
+    const run = sweep(new Map()).pipe(
       Effect.catchCause((cause) =>
         Effect.logWarning("provider auto-update sweep failed", { cause }),
       ),
@@ -114,7 +95,7 @@ export const layer = Layer.effectDiscard(
       Stream.filter((enabled) => enabled),
     );
     yield* forkParked(
-      Stream.merge(Stream.tick(SWEEP_INTERVAL), turnedOn).pipe(Stream.runForEach(() => run)),
+      Stream.merge(Stream.tick(Duration.minutes(10)), turnedOn).pipe(Stream.runForEach(() => run)),
     );
   }),
 );
