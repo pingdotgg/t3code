@@ -10,7 +10,7 @@ import * as Result from "effect/Result";
 import * as Exit from "effect/Exit";
 import * as PlatformError from "effect/PlatformError";
 import * as Scope from "effect/Scope";
-import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS } from "@t3tools/contracts";
+import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, SPEECH_SAMPLE_RATE } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ServerSettings from "../serverSettings.ts";
 import { listNativeSpeechGpuDevices } from "./native.ts";
@@ -137,6 +137,13 @@ it("decodes a pooled Node Buffer without reading adjacent bytes", () => {
   expect([...SpeechService.decodeSpeechPcm(pool.subarray(20, 24))]).toEqual([0.25]);
 });
 
+it("accepts a recording longer than five minutes", () => {
+  const sixMinutes = new Float32Array(16_000 * 6 * 60);
+  expect(SpeechService.decodeSpeechPcm(new Uint8Array(sixMinutes.buffer))).toHaveLength(
+    sixMinutes.length,
+  );
+});
+
 it.effect.each(["CPU"])(
   "prepares a batch model on %s before audio arrives and reuses it for transcription",
   (backend) =>
@@ -227,8 +234,8 @@ it.effect("sends the chosen language in the spelling the loaded model advertises
   }).pipe(Effect.provide(layer)),
 );
 
-it.effect.each(["cancellation", "timeout"] as const)(
-  "releases a stalled model preparation on %s",
+it.effect.each(["timeout", "abandoned request timeout", "manual unload"])(
+  "discards a late model preparation after %s",
   (reason) =>
     Effect.gen(function* () {
       const speech = yield* SpeechService.SpeechService;
@@ -243,14 +250,12 @@ it.effect.each(["cancellation", "timeout"] as const)(
       const request = yield* speech.prepareModel.pipe(Effect.forkChild);
       const signal = yield* Effect.promise(() => started.promise);
       try {
-        if (reason === "cancellation") {
-          yield* Fiber.interrupt(request).pipe(Effect.forkChild({ startImmediately: true }));
-        }
-        yield* TestClock.adjust(reason === "timeout" ? "2 minutes" : 0);
+        if (reason === "abandoned request timeout") yield* Fiber.interrupt(request);
+        if (reason === "manual unload") yield* speech.unloadModel();
+        else yield* TestClock.adjust("2 minutes");
         expect(signal.aborted).toBe(true);
-        const exit = yield* Fiber.await(request);
-        expect(Exit.isFailure(exit)).toBe(true);
         if (reason === "timeout") {
+          const exit = yield* Fiber.await(request);
           expect(Exit.findErrorOption(exit)).toMatchObject({
             value: { _tag: "SpeechOperationError", operation: "model preparation" },
           });
@@ -260,12 +265,43 @@ it.effect.each(["cancellation", "timeout"] as const)(
         expect(yield* transcribe).toBe("hello");
         stalled.resolve(abandoned);
         yield* Effect.promise(() => disposed.promise);
+        if (reason === "manual unload") yield* Fiber.join(request);
         expect(yield* transcribe).toBe("hello");
         expect(loadNative).toHaveBeenCalledTimes(2);
       } finally {
         stalled.resolve(abandoned);
       }
     }).pipe(Effect.provide(layer)),
+);
+
+it.effect("a recording joins a prewarm in flight, even after its request is abandoned", () =>
+  Effect.gen(function* () {
+    const speech = yield* SpeechService.SpeechService;
+    const started = Promise.withResolvers<AbortSignal>();
+    const loaded = Promise.withResolvers<typeof native>();
+    loadNative.mockImplementationOnce((_path, signal) => {
+      started.resolve(signal);
+      return loaded.promise;
+    });
+    const request = yield* speech.prepareModel.pipe(Effect.forkChild);
+    const signal = yield* Effect.promise(() => started.promise);
+    yield* Fiber.interrupt(request);
+    expect(signal.aborted).toBe(false);
+    const cancelled = yield* speech
+      .startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS)
+      .pipe(Effect.scoped, Effect.forkChild({ startImmediately: true }));
+    expect(yield* speech.status).toMatchObject({ modelLoadState: "busy" });
+    yield* Fiber.interrupt(cancelled);
+    yield* Effect.gen(function* () {
+      const stream = yield* speech
+        .startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS)
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      loaded.resolve(native);
+      yield* (yield* Fiber.join(stream)).feed(pcm());
+    }).pipe(Effect.scoped);
+    yield* speech.prepareModel;
+    expect(loadNative).toHaveBeenCalledTimes(1);
+  }).pipe(Effect.provide(layer)),
 );
 
 it.effect("keeps a detached download exclusive until the transfer finishes", () =>
@@ -469,6 +505,41 @@ it.effect("honors exact aliases and phrase boundaries in batch and streamed text
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
+it.effect("decodes negotiated PCM16 and leaves out partial text the client declined", () =>
+  Effect.gen(function* () {
+    const speech = yield* SpeechService.SpeechService;
+    expect(yield* speech.status).toMatchObject({ supportsStreamPcm16: true });
+    const stream = yield* speech.startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, {
+      audioEncoding: "pcm16",
+      partialText: false,
+    });
+    const update = yield* stream.feed(new Uint8Array(new Int16Array([16384, -32768]).buffer));
+    expect(update).toEqual({ revision: 1, text: null });
+    expect([...native.feed.mock.lastCall![0]]).toEqual([0.5, -1]);
+    expect(yield* stream.finish).toBe("hello");
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("matches straight and curly apostrophes in exact dictionary entries", () =>
+  Effect.gen(function* () {
+    const speech = yield* SpeechService.SpeechService;
+    native.supportsVocabulary = true;
+    native.transcribe.mockResolvedValueOnce({
+      text: "Read o’reilly at mac donald's near king's cross.",
+    });
+    expect(
+      yield* speech.transcribe(pcm(), {
+        ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+        speechCustomWords: [
+          { term: "O'Reilly", aliases: [] },
+          { term: "McDonald’s", aliases: ["mac donald’s"] },
+          { term: "King’s Cross", aliases: [] },
+        ],
+      }),
+    ).toBe("Read O'Reilly at McDonald’s near King’s Cross.");
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
 it.effect("unloads after the chosen idle period and reloads on the next recording", () =>
   Effect.gen(function* () {
     const speech = yield* SpeechService.SpeechService;
@@ -528,6 +599,11 @@ it.effect("holds model ownership until the stream scope closes and preserves sil
       expect(yield* speech.status).toMatchObject({ modelLoadState: "busy" });
       const unload = yield* Effect.result(speech.unloadModel());
       expect(Result.isFailure(unload) && unload.failure).toMatchObject({ _tag: "SpeechBusyError" });
+      yield* speech.updateAcceleration("cpu");
+      const prewarm = yield* Effect.result(speech.prepareModel);
+      expect(Result.isFailure(prewarm) && prewarm.failure).toMatchObject({
+        _tag: "SpeechBusyError",
+      });
       yield* stream.feed(new Uint8Array(new Float32Array(160).buffer));
       expect(native.feed.mock.calls[0]?.[0]).toHaveLength(160);
       expect(yield* stream.finish).toBe("hello");
@@ -791,4 +867,110 @@ it.effect.each([true])(
       yield* speech.selectModel("fallback-model");
       expect(cpu.dispose).toHaveBeenCalledOnce();
     }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "replays streamed audio on CPU up to the recovery budget and stops buffering once exceeded",
+  () =>
+    Effect.gen(function* () {
+      const twoSecondsPcm16 = new Uint8Array(SPEECH_SAMPLE_RATE * 2 * Int16Array.BYTES_PER_ELEMENT);
+      const chunksAtBudget = (5 * 60) / 2;
+
+      yield* Effect.gen(function* () {
+        const cpu = {
+          ...native,
+          backend: "CPU",
+          begin: vi.fn(async (_options?: unknown) => {}),
+          feed: vi.fn(async (_pcm: Float32Array) => ({
+            revision: 1,
+            text: { committed: "", tentative: "recovered" },
+          })),
+          finish: vi.fn(async () => "recovered"),
+          dispose: vi.fn(),
+        };
+        const gpu = {
+          ...native,
+          begin: vi.fn(async (_options?: unknown) => {}),
+          feed: vi.fn(async (_pcm: Float32Array) => ({
+            revision: 1,
+            text: { committed: "", tentative: "partial" },
+          })),
+          finish: vi.fn(async () => {
+            throw new Error("GPU finish failed");
+          }),
+          dispose: vi.fn(),
+        };
+        loadNative.mockResolvedValueOnce(gpu).mockResolvedValueOnce(cpu);
+        const speech = yield* SpeechService.SpeechService;
+        const stream = yield* speech.startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, {
+          audioEncoding: "pcm16",
+          partialText: true,
+        });
+        for (let i = 0; i < chunksAtBudget; i++) {
+          yield* stream.feed(twoSecondsPcm16);
+        }
+        expect(yield* stream.finish).toBe("recovered");
+        expect(cpu.feed).toHaveBeenCalledTimes(chunksAtBudget);
+        expect(loadNative).toHaveBeenCalledTimes(2);
+      }).pipe(Effect.scoped, Effect.provide(layer));
+
+      loadNative.mockReset();
+
+      yield* Effect.gen(function* () {
+        const gpu = {
+          ...native,
+          begin: vi.fn(async (_options?: unknown) => {}),
+          feed: vi.fn(async (_pcm: Float32Array) => ({
+            revision: 1,
+            text: { committed: "", tentative: "partial" },
+          })),
+          finish: vi.fn(async () => {
+            throw new Error("GPU finish failed");
+          }),
+          dispose: vi.fn(),
+        };
+        loadNative.mockResolvedValueOnce(gpu);
+        const speech = yield* SpeechService.SpeechService;
+        const stream = yield* speech.startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, {
+          audioEncoding: "pcm16",
+          partialText: true,
+        });
+        for (let i = 0; i < chunksAtBudget; i++) {
+          yield* stream.feed(twoSecondsPcm16);
+        }
+        // One extra sample crosses the 5-minute CPU recovery budget.
+        yield* stream.feed(new Uint8Array(2));
+        const finishError = yield* Effect.flip(stream.finish);
+        expect(finishError._tag).toBe("SpeechOperationError");
+        expect(loadNative).toHaveBeenCalledOnce();
+      }).pipe(Effect.scoped, Effect.provide(layer));
+
+      loadNative.mockReset();
+
+      yield* Effect.gen(function* () {
+        const gpu = {
+          ...native,
+          begin: vi.fn(async (_options?: unknown) => {}),
+          feed: vi.fn(async (_pcm: Float32Array) => ({
+            revision: 1,
+            text: { committed: "", tentative: "partial" },
+          })),
+          finish: vi.fn(async () => "ok"),
+          dispose: vi.fn(),
+        };
+        loadNative.mockResolvedValueOnce(gpu);
+        const speech = yield* SpeechService.SpeechService;
+        const stream = yield* speech.startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, {
+          audioEncoding: "pcm16",
+          partialText: true,
+        });
+        for (let i = 0; i < chunksAtBudget; i++) {
+          yield* stream.feed(twoSecondsPcm16);
+        }
+        gpu.feed.mockRejectedValueOnce(new Error("GPU feed failed"));
+        const feedError = yield* Effect.flip(stream.feed(new Uint8Array(2)));
+        expect(feedError._tag).toBe("SpeechOperationError");
+        expect(loadNative).toHaveBeenCalledOnce();
+      }).pipe(Effect.scoped, Effect.provide(layer));
+    }),
 );

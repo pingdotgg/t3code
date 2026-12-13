@@ -20,6 +20,8 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+private const val MAX_DECODE_RECORDING_BYTES = 64L * 1024 * 1024
+
 class T3VoiceTranscriptionModule : Module() {
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
   private val lock = Any()
@@ -112,8 +114,11 @@ class T3VoiceTranscriptionModule : Module() {
       withContext(Dispatchers.IO) {
         require(android.net.Uri.parse(uri).scheme == "file") { "Expected a local recording." }
         withRecordedPcm(context, uri) { pcm ->
-          requireCompleteAudio(pcm.length() <= 16000L * 2 * 301) {
-            "Recording exceeds five minutes."
+          if (pcm.length() > MAX_DECODE_RECORDING_BYTES) {
+            throw VoiceTranscriptionException(
+              "recording-too-long",
+              "This recording is too long to upload for transcription."
+            )
           }
           pcm.readBytes()
         }
@@ -133,9 +138,7 @@ class T3VoiceTranscriptionModule : Module() {
       AsyncFunction("prepareToRecordAsync") Coroutine { recorder: LiveVoiceRecorder ->
         withContext(Dispatchers.IO) { recorder.prepare() }
       }
-      Function("record") { recorder: LiveVoiceRecorder, options: Map<String, Double> ->
-        recorder.record(options["forDuration"] ?: 300.0)
-      }
+      Function("record") { recorder: LiveVoiceRecorder -> recorder.record() }
       AsyncFunction("stop") Coroutine { recorder: LiveVoiceRecorder -> recorder.stop() }
       Function("getStatus") { recorder: LiveVoiceRecorder -> recorder.status() }
       Function("getAvailableInputs") { recorder: LiveVoiceRecorder -> recorder.inputs() }

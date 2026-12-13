@@ -29,6 +29,7 @@ it("transfers presentation preferences without including device state", () => {
     lastThreadProject: { projectId: "local-project", environmentId: "local-environment" },
     connectOnboardingOptOutAccounts: ["local-account"],
     microphones: [{ kind: "wired" as const, uid: "local-microphone", name: "Local microphone" }],
+    dictationEnabled: false,
   };
   const exported = exportMobileTransferPreferences(devicePreferences);
   expect(exported).toEqual(preferences);

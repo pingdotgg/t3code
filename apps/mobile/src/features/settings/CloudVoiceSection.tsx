@@ -73,11 +73,10 @@ export function CloudVoiceChoice({
         }
         selected={active !== null}
         disabled={!usable}
-        separated
         onPress={() => onOpenChange(true)}
       />
       {open && (
-        <CloudChoices
+        <CloudVoiceSheet
           environment={environment}
           active={active}
           onClose={() => onOpenChange(false)}
@@ -181,7 +180,8 @@ function Separated({ children }: { children: ReactNode }) {
   return <View className="border-t border-border-subtle">{children}</View>;
 }
 
-function CloudChoices({ environment, active, onClose }: Props & { onClose: () => void }) {
+/** The provider sheet: pick a provider, add or replace its key, and choose an OpenRouter model. */
+export function CloudVoiceSheet({ environment, active, onClose }: Props & { onClose: () => void }) {
   const t = useUiTranslation();
   const messages = useMessages();
   const id = environment.environmentId;

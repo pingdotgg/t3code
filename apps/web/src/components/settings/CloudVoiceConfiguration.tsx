@@ -88,7 +88,7 @@ const isApiKey = Schema.is(CloudSpeechApiKey);
 type CloudDestination = Extract<VoiceTranscriptionDestination, { kind: "cloud" }>;
 
 /** Chooses the OpenRouter model dictation transcribes with. */
-function ModelPicker({
+export function ModelPicker({
   models,
   value,
   onChange,
@@ -104,19 +104,21 @@ function ModelPicker({
 }) {
   const t = useUiTranslation();
   const { contains } = useComboboxFilter();
-  const selected = models.find((model) => model.id === value) ?? null;
-  const delisted = current !== undefined && !models.some((model) => model.id === current);
+  // Base UI resets a typed query whenever `value` changes identity, so it gets primitive ids.
+  const names = new Map(models.map((model) => [model.id, model.name]));
+  const nameOf = (entryId: string) => names.get(entryId) ?? entryId;
+  const selected = names.has(value) ? value : null;
+  const delisted = current !== undefined && !names.has(current);
   return (
     <div className="grid gap-1">
       <Combobox
-        items={models}
-        itemToStringLabel={(model: CloudSpeechModel) => model.name}
-        itemToStringValue={(model: CloudSpeechModel) => model.id}
-        filter={(model: CloudSpeechModel, query) =>
-          contains(model.name, query) || contains(model.id, query)
+        items={[...names.keys()]}
+        itemToStringLabel={nameOf}
+        filter={(entryId: string, query) =>
+          contains(nameOf(entryId), query) || contains(entryId, query)
         }
         value={selected}
-        onValueChange={(model) => onChange(model?.id ?? "")}
+        onValueChange={(entryId) => onChange(entryId ?? "")}
         autoHighlight
         disabled={disabled}
       >
@@ -130,11 +132,11 @@ function ModelPicker({
         <ComboboxPopup>
           <ComboboxEmpty>{t("No transcription model matches.")}</ComboboxEmpty>
           <ComboboxList scrollAreaClassName="max-h-64">
-            {(model: CloudSpeechModel) => (
-              <ComboboxItem key={model.id} value={model}>
+            {(entryId: string) => (
+              <ComboboxItem key={entryId} value={entryId}>
                 <span className="flex min-w-0 flex-col">
-                  <span className="truncate">{model.name}</span>
-                  <span className="truncate text-xs text-muted-foreground">{model.id}</span>
+                  <span className="truncate">{nameOf(entryId)}</span>
+                  <span className="truncate text-xs text-muted-foreground">{entryId}</span>
                 </span>
               </ComboboxItem>
             )}
@@ -149,7 +151,7 @@ function ModelPicker({
           )}
         </p>
       ) : selected ? (
-        <p className="truncate text-xs text-muted-foreground">{selected.id}</p>
+        <p className="truncate text-xs text-muted-foreground">{selected}</p>
       ) : null}
     </div>
   );
