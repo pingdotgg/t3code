@@ -528,7 +528,11 @@ export function CommandPalette(props: {
         key: scopedThreadKey(thread.environmentId, thread.id),
         kind: "thread",
         title: thread.title || gt`Untitled thread`,
-        detail: [project?.title, environment].filter(Boolean).join(" · "),
+        // First-strong isolates keep right-to-left names from reordering across the dot.
+        detail: [project?.title, environment]
+          .filter(Boolean)
+          .map((label) => `\u2068${label}\u2069`)
+          .join(" · "),
         searchTerms: [],
         threadSearch: threadSearchSubject(
           thread,
