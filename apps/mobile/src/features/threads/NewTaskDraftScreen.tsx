@@ -114,7 +114,10 @@ import { mobilePreferencesAtom } from "../../state/preferences";
 
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 
-const HERO_VERTICAL_PADDING = 16;
+// Below this (keyboard up on iPad, phone landscape) the hero cannot fit above the composer,
+// so the project and environment pickers move into the composer controls instead.
+const SHORT_DRAFT_VIEWPORT_HEIGHT = 380;
+const HERO_VERTICAL_PADDING = 24;
 const HEADING_PROJECT_SLOT = "\uE000";
 
 function NewTaskWorkspaceIcon(props: {
@@ -824,10 +827,12 @@ export function NewTaskDraftScreen(props: {
       ? headingLineHeight + 8 + footnoteLineHeight + 16
       : headingLineHeight * 2 + 7 + 24 + footnoteLineHeight + 16) +
     (isIncomingShareUnavailable ? footnoteLineHeight * 2 + 24 : 0);
-  // Hiding the hero mounts contextControls in the composer, shrinking availableHeight by their
-  // height so toggling avoids oscillation (and requires that much room back before re-showing).
   const minDraftHeroHeight =
     Math.ceil(Math.max(estimatedHeroHeight, measuredHeroHeight)) + HERO_VERTICAL_PADDING * 2;
+  // Hiding the hero mounts contextControls in the composer, which shrinks heroSpaceHeight by their
+  // height, so the hero only returns once that much more room is free and cannot oscillate.
+  const showsDraftHero = (viewportHeight: number, heroSpaceHeight: number) =>
+    viewportHeight >= SHORT_DRAFT_VIEWPORT_HEIGHT && heroSpaceHeight >= minDraftHeroHeight;
   const handleHeroLayout = (event: LayoutChangeEvent) => {
     const height = Math.ceil(event.nativeEvent.layout.height);
     setMeasuredHero((current) =>
@@ -891,8 +896,13 @@ export function NewTaskDraftScreen(props: {
     </View>
   );
   // The nested hero scroll view does not receive UIKit's automatic navigation inset in split columns.
-  const heroViewport = (headerInset: number, bottomInset: number, availableHeight: number) =>
-    availableHeight < minDraftHeroHeight ? null : (
+  const heroViewport = (
+    headerInset: number,
+    bottomInset: number,
+    viewportHeight: number,
+    heroSpaceHeight: number,
+  ) =>
+    !showsDraftHero(viewportHeight, heroSpaceHeight) ? null : (
       <NativeScrollEdgeEffectsContext
         value={{ top: "hidden", bottom: "hidden", left: "hidden", right: "hidden" }}
       >
@@ -1043,7 +1053,7 @@ export function NewTaskDraftScreen(props: {
     </View>
   );
 
-  const draftControls = (availableHeight: number) => (
+  const draftControls = (viewportHeight: number, heroSpaceHeight: number) => (
     <View className="pb-1">
       {projectClone && projectClone.phase !== "done" && selectedProject ? (
         <View className="px-1 pb-2">
@@ -1069,7 +1079,7 @@ export function NewTaskDraftScreen(props: {
           />
         </View>
       ) : null}
-      {availableHeight < minDraftHeroHeight ? contextControls : null}
+      {showsDraftHero(viewportHeight, heroSpaceHeight) ? null : contextControls}
       {flow.canChooseWorkspace ? workspaceControls : null}
     </View>
   );
