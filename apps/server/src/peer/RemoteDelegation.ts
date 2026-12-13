@@ -1,6 +1,7 @@
 import {
   CommandId,
   type EnvironmentId,
+  type ModelSelection,
   NodeId,
   OrchestratorMcpCapabilitiesInput,
   OrchestratorMcpCapabilitiesResult,
@@ -13,6 +14,7 @@ import {
   type OrchestratorMcpThreadTimelineItem,
   type OrchestrationV2RemoteTaskChild,
   type OrchestrationV2Subagent,
+  type PeerLinkError,
   type ProjectId,
   type ProviderInstanceId,
   ProviderDriverKind,
@@ -92,14 +94,30 @@ const RemoteCapabilitiesTool = Tool.make("orchestrator_capabilities", {
 export class RemoteDelegation extends Context.Service<
   RemoteDelegation,
   {
+    /** Whether a linked environment is currently reachable, without waking it. */
+    readonly checkEnvironment: (environmentId: EnvironmentId) => Effect.Effect<{
+      readonly label: string | null;
+      readonly reachable: boolean;
+    }>;
+    /** Ensures a linked environment answers, running its wake command if configured. */
+    readonly ensureReachable: (
+      environmentId: EnvironmentId,
+    ) => Effect.Effect<{ readonly label: string; readonly woke: boolean }, OrchestratorMcpFailure>;
     readonly delegate: (
       scope: ThreadScope,
       input: OrchestratorMcpDelegateTaskInput & {
         readonly target: NonNullable<OrchestratorMcpDelegateTaskInput["target"]> & {
           readonly environmentId: EnvironmentId;
         };
+        /** Default delegate model selection applied when target omits provider/model. */
+        readonly defaultModelSelection?: ModelSelection | null;
+        /** Skip redundant wake/reachability pre-check when caller already ran `ensureReachable`. */
+        readonly alreadyReachable?: boolean;
       },
-    ) => Effect.Effect<{ readonly taskId: NodeId }, OrchestratorMcpFailure>;
+    ) => Effect.Effect<
+      { readonly taskId: NodeId; readonly warning?: string },
+      OrchestratorMcpFailure
+    >;
     /**
      * A `t3_thread_send` there that started or queued a run on the thread of
      * one of this thread's tasks that has its result: like a follow-up to a
@@ -156,6 +174,21 @@ const isFinal = (error: OrchestratorMcpFailure) =>
   error.code === "thread_not_found" ||
   error.code === "run_not_found";
 
+const fromPeerLinkError = (error: PeerLinkError) =>
+  new OrchestratorMcpFailure({
+    code:
+      error.reason === "unknown_link"
+        ? "invalid_request"
+        : error.reason === "expired" ||
+            error.reason === "incompatible" ||
+            error.reason === "disabled"
+          ? "capability_denied"
+          : "orchestration_error",
+    message: error.message,
+  });
+
+const MAX_LISTED_PROJECT_CANDIDATES = 20;
+
 const make = Effect.gen(function* () {
   const followRetry = yield* FollowRetrySchedule;
   const forwarding = yield* PeerForwarding.PeerForwarding;
@@ -181,7 +214,34 @@ const make = Effect.gen(function* () {
       .getThreadRecords(parentThreadId, ["subagents"], { subagentIds: [taskId] })
       .pipe(Effect.map(({ thread, subagents }) => ({ thread, task: subagents[0] })));
 
-  /** The peer's project with this thread's repository, or the one the caller named. */
+  const checkEnvironment: RemoteDelegation["Service"]["checkEnvironment"] = Effect.fn(
+    "RemoteDelegation.checkEnvironment",
+  )(function* (environmentId) {
+    if (links.disabled !== undefined) {
+      return { label: null, reachable: false };
+    }
+    const summary = yield* links
+      .status(environmentId)
+      .pipe(Effect.orElseSucceed(() => Option.none()));
+    if (Option.isNone(summary)) {
+      return { label: null, reachable: false };
+    }
+    return {
+      label: summary.value.label,
+      reachable: summary.value.status === "reachable",
+    };
+  });
+
+  const ensureReachable: RemoteDelegation["Service"]["ensureReachable"] = Effect.fn(
+    "RemoteDelegation.ensureReachable",
+  )(function* (environmentId) {
+    const result = yield* links
+      .ensureReachable(environmentId)
+      .pipe(Effect.mapError(fromPeerLinkError));
+    return { label: result.link.label, woke: result.woke };
+  });
+
+  /** The peer's project with this thread's repository, its sole project when this project has no repository, or the one the caller named. */
   const resolveRemoteProject = Effect.fn("RemoteDelegation.resolveRemoteProject")(function* (
     scope: ThreadScope,
     environmentId: EnvironmentId,
@@ -199,13 +259,11 @@ const make = Effect.gen(function* () {
       here === undefined
         ? undefined
         : (yield* repositoryIdentities.resolve(here.workspaceRoot))?.canonicalKey;
-    if (key === undefined) {
-      return yield* new OrchestratorMcpFailure({
-        code: "target_required",
-        message: "Pass target.projectId: this thread's project has no repository to match there.",
-      });
-    }
-    const matches: Array<{ readonly id: ProjectId; readonly title: string }> = [];
+    const allProjects: Array<{
+      readonly id: ProjectId;
+      readonly title: string;
+      readonly repositoryIdentity?: { readonly canonicalKey: string } | null | undefined;
+    }> = [];
     let cursor: number | null = 0;
     while (cursor !== null) {
       const listed: Tool.Success<typeof ProjectToolkit.tools.t3_project_list> =
@@ -213,11 +271,30 @@ const make = Effect.gen(function* () {
           cursor,
           limit: 100,
         });
-      matches.push(
-        ...listed.projects.filter((project) => project.repositoryIdentity?.canonicalKey === key),
-      );
+      allProjects.push(...listed.projects);
       cursor = listed.nextCursor;
     }
+    if (key === undefined) {
+      if (allProjects.length === 1) return allProjects[0]!.id;
+      if (allProjects.length === 0) {
+        return yield* new OrchestratorMcpFailure({
+          code: "target_required",
+          message:
+            "Pass target.projectId: this thread's project has no repository to match there, and the linked environment has no projects yet. Create one with t3_project_create.",
+        });
+      }
+      const shown = allProjects.slice(0, MAX_LISTED_PROJECT_CANDIDATES);
+      const candidates = shown.map((project) => `${project.title} (${project.id})`).join(", ");
+      const more =
+        allProjects.length > shown.length ? `, and ${allProjects.length - shown.length} more` : "";
+      return yield* new OrchestratorMcpFailure({
+        code: "target_required",
+        message: `Pass target.projectId: this thread's project has no repository to match there. Available projects in this linked environment: ${candidates}${more}.`,
+      });
+    }
+    const matches = allProjects.filter(
+      (project) => project.repositoryIdentity?.canonicalKey === key,
+    );
     if (matches.length === 1) return matches[0]!.id;
     return yield* new OrchestratorMcpFailure({
       code: "invalid_request",
@@ -303,48 +380,133 @@ const make = Effect.gen(function* () {
             'A task in a linked environment runs in that project\'s checkout; isolation "worktree" is not supported there. Omit isolation, or use t3_thread_launch with environmentId and a worktree workspaceStrategy.',
         });
       }
-      // The provider and model inherit as they do for a task here. Another
-      // provider there has no model to inherit, so the caller names one.
+      if (input.alreadyReachable !== true) {
+        yield* ensureReachable(target.environmentId);
+      }
       const inherited = parent.thread.modelSelection;
-      const instanceId =
+      const linkFullAccess =
+        parent.thread.runtimeMode === "full-access" &&
+        (yield* links.get(target.environmentId).pipe(
+          Effect.map((link) => Option.getOrUndefined(link)?.access === "full-access"),
+          Effect.orElseSucceed(() => false),
+        ));
+      // Shares the enclosing `RemoteDelegation.delegate` span; only filters local option descriptors.
+      const sanitizeOptions = Effect.fnUntraced(function* (
+        providerId: ProviderInstanceId,
+        rawOptions: ModelSelection["options"],
+      ) {
+        if (rawOptions === undefined || linkFullAccess) return rawOptions;
+        return withoutAgentModePicks(
+          rawOptions,
+          providerOptionDescriptors(
+            (yield* providerRegistry.getProviders).find(
+              (provider) => provider.instanceId === providerId,
+            ),
+          ),
+        );
+      });
+      const defaultDelegate = input.defaultModelSelection ?? null;
+      const hasExplicitModel = target.model !== undefined;
+      const hasExplicitProvider =
+        target.providerInstanceId !== undefined || target.driverKind !== undefined;
+      const resolvedDriverInstanceId =
         target.driverKind === undefined
-          ? (target.providerInstanceId ?? inherited.instanceId)
+          ? undefined
           : yield* resolveRemoteInstance(scope, target.environmentId, {
               driverKind: target.driverKind,
               providerInstanceId: target.providerInstanceId,
               inheritedInstanceId: inherited.instanceId,
             });
-      const model =
-        target.model ?? (instanceId === inherited.instanceId ? inherited.model : undefined);
-      if (model === undefined) {
-        return yield* new OrchestratorMcpFailure({
-          code: "target_required",
-          message: "Pass target.model from orchestrator_capabilities with this environmentId.",
-        });
-      }
-      const inheritedOptions =
-        instanceId === inherited.instanceId && model === inherited.model
+      const defaultMatchesTarget =
+        defaultDelegate !== null &&
+        !hasExplicitModel &&
+        (!hasExplicitProvider ||
+          (target.driverKind === undefined
+            ? target.providerInstanceId === defaultDelegate.instanceId
+            : resolvedDriverInstanceId === defaultDelegate.instanceId));
+
+      const fallbackInstanceId =
+        resolvedDriverInstanceId ?? target.providerInstanceId ?? inherited.instanceId;
+      const fallbackModel =
+        target.model ?? (fallbackInstanceId === inherited.instanceId ? inherited.model : undefined);
+      const fallbackInheritedOptions =
+        fallbackInstanceId === inherited.instanceId && fallbackModel === inherited.model
           ? inherited.options
           : undefined;
-      // Only full access may pick an agent's own mode there, and the other side cannot see
-      // that this thread already runs in one. Below that the task starts in the agent's default.
-      const options =
-        target.options ??
-        (inheritedOptions === undefined ||
-        (parent.thread.runtimeMode === "full-access" &&
-          (yield* links.get(target.environmentId).pipe(
-            Effect.map((link) => Option.getOrUndefined(link)?.access === "full-access"),
-            Effect.orElseSucceed(() => false),
-          )))
-          ? inheritedOptions
-          : withoutAgentModePicks(
-              inheritedOptions,
-              providerOptionDescriptors(
-                (yield* providerRegistry.getProviders).find(
-                  (provider) => provider.instanceId === instanceId,
+      const fallbackOptions =
+        target.options ?? (yield* sanitizeOptions(fallbackInstanceId, fallbackInheritedOptions));
+
+      let selectedModel: ModelSelection;
+      let fallbackSelection: ModelSelection | undefined;
+      let modelWarning: string | undefined;
+
+      if (defaultMatchesTarget) {
+        const defaultOptions =
+          target.options ??
+          (yield* sanitizeOptions(defaultDelegate.instanceId, defaultDelegate.options));
+        selectedModel = {
+          instanceId: defaultDelegate.instanceId,
+          model: defaultDelegate.model,
+          ...(defaultOptions === undefined ? {} : { options: defaultOptions }),
+        };
+        if (fallbackModel !== undefined) {
+          fallbackSelection = {
+            instanceId: fallbackInstanceId,
+            model: fallbackModel,
+            ...(fallbackOptions === undefined ? {} : { options: fallbackOptions }),
+          };
+        }
+        // Check remote capabilities so a missing or disabled default provider falls back cleanly
+        // without failing the launch, and drop stale options that the remote model does not offer.
+        const remoteCaps = yield* forwarding
+          .call(scope, RemoteCapabilitiesTool, target.environmentId, {})
+          .pipe(Effect.option);
+        if (Option.isSome(remoteCaps)) {
+          const remoteProvider = remoteCaps.value.providers.find(
+            (provider) => provider.providerInstanceId === defaultDelegate.instanceId,
+          );
+          if (remoteProvider === undefined || !remoteProvider.canRunChildTask) {
+            if (!hasExplicitProvider && fallbackSelection !== undefined) {
+              const reason =
+                remoteProvider === undefined
+                  ? `Provider instance ${defaultDelegate.instanceId} is not available in the linked environment.`
+                  : `Provider instance ${defaultDelegate.instanceId} is unavailable in the linked environment (${remoteProvider.constraints.join(", ") || "disabled"}).`;
+              modelWarning = `Default delegate model ${defaultDelegate.instanceId}/${defaultDelegate.model} is unavailable (${reason}); fell back to ${fallbackSelection.instanceId}/${fallbackSelection.model}.`;
+              selectedModel = fallbackSelection;
+              fallbackSelection = undefined;
+            }
+          } else if (target.options === undefined && defaultOptions !== undefined) {
+            const remoteModel = remoteProvider.models.find(
+              (candidate) => candidate.id === defaultDelegate.model,
+            );
+            if (remoteModel?.options !== undefined) {
+              const valid = defaultOptions.filter((option) =>
+                remoteModel.options!.some(
+                  (descriptor) =>
+                    descriptor.id === option.id && descriptor.values.includes(option.value),
                 ),
-              ),
-            ));
+              );
+              selectedModel = {
+                instanceId: defaultDelegate.instanceId,
+                model: defaultDelegate.model,
+                options: valid,
+              };
+            }
+          }
+        }
+      } else {
+        if (fallbackModel === undefined) {
+          return yield* new OrchestratorMcpFailure({
+            code: "target_required",
+            message: "Pass target.model from orchestrator_capabilities with this environmentId.",
+          });
+        }
+        selectedModel = {
+          instanceId: fallbackInstanceId,
+          model: fallbackModel,
+          ...(fallbackOptions === undefined ? {} : { options: fallbackOptions }),
+        };
+      }
       // Modes asked for are checked against this thread. Omitted ones are left
       // to the other side, which inherits this thread's modes capped by the
       // link's access, so a narrower link still takes the task.
@@ -368,14 +530,11 @@ const make = Effect.gen(function* () {
       const key = input.clientRequestId ?? (yield* random.uuidV4());
       const task = taskPrompt(input);
       const title = input.title ?? parent.thread.title;
-      const launched = yield* forwarding.call(
-        scope,
-        ProjectToolkit.tools.t3_thread_launch,
-        target.environmentId,
-        {
+      const launchWith = (modelSelection: ModelSelection) =>
+        forwarding.call(scope, ProjectToolkit.tools.t3_thread_launch, target.environmentId, {
           projectId,
           title,
-          modelSelection: { instanceId, model, ...(options === undefined ? {} : { options }) },
+          modelSelection,
           ...(runtimeMode === undefined ? {} : { runtimeMode }),
           ...(interactionMode === undefined ? {} : { interactionMode }),
           message: task,
@@ -386,7 +545,28 @@ const make = Effect.gen(function* () {
             threadId: parent.thread.id,
             title: parent.thread.title,
           },
-        },
+        });
+      const isDefaultModelLaunchFailure = (error: OrchestratorMcpFailure) =>
+        error.code === "model_unavailable" ||
+        (!hasExplicitProvider &&
+          (error.code === "provider_unavailable" ||
+            (error.code === "invalid_request" && /disabled/i.test(error.message))));
+      const launched = yield* launchWith(selectedModel).pipe(
+        Effect.catchIf(
+          (error) => fallbackSelection !== undefined && isDefaultModelLaunchFailure(error),
+          (error) => {
+            const fallback = fallbackSelection!;
+            modelWarning = `Default delegate model ${selectedModel.instanceId}/${selectedModel.model} is unavailable (${error.message}); fell back to ${fallback.instanceId}/${fallback.model}.`;
+            return Effect.logWarning("remote-delegation.default-model-fallback", {
+              environmentId: target.environmentId,
+              defaultInstanceId: selectedModel.instanceId,
+              defaultModel: selectedModel.model,
+              fallbackInstanceId: fallback.instanceId,
+              fallbackModel: fallback.model,
+              code: error.code,
+            }).pipe(Effect.andThen(launchWith(fallback)));
+          },
+        ),
       );
       const link = yield* links.get(target.environmentId).pipe(
         Effect.map(Option.getOrUndefined),
@@ -462,7 +642,7 @@ const make = Effect.gen(function* () {
         });
       }
       yield* followOne(scope.thread.threadId, taskId).pipe(Effect.forkIn(followers));
-      return { taskId };
+      return { taskId, ...(modelWarning === undefined ? {} : { warning: modelWarning }) };
     },
   );
 
@@ -1164,7 +1344,15 @@ const make = Effect.gen(function* () {
       }).pipe(Effect.ignoreCause({ log: true })),
     );
 
-  return RemoteDelegation.of({ delegate, followUp, cancel, runStatus, start });
+  return RemoteDelegation.of({
+    checkEnvironment,
+    ensureReachable,
+    delegate,
+    followUp,
+    cancel,
+    runStatus,
+    start,
+  });
 });
 
 /** A defect, logged, as a failure, so a retry covers it. */

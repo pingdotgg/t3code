@@ -362,6 +362,22 @@ const SETTINGS_SEARCH_ITEMS = [
     environmentOnly: true,
   },
   {
+    id: "default-delegate-model",
+    title: msg("Default delegate model"),
+    to: "/settings/threads",
+    scope: "environment-defaults",
+    searchTerms: [msg("delegate subagent worker target provider reasoning effort")],
+    environmentOnly: true,
+  },
+  {
+    id: "default-delegate-environment",
+    title: msg("Default delegate environment"),
+    to: "/settings/threads",
+    scope: "environment-defaults",
+    searchTerms: [msg("delegate subagent worker target linked environment remote project")],
+    environmentOnly: true,
+  },
+  {
     id: "default-permissions",
     title: msg("Permissions"),
     to: "/settings/threads",

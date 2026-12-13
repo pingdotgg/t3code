@@ -637,3 +637,131 @@ it.effect(
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
+
+it.effect(
+  "status checks one linked environment without waking it, and ensureReachable runs a configured wake command",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const b = yield* serveB(box);
+        const wakeEnvSeen = yield* Deferred.make<string>();
+        const wakeUrl = yield* serveRaw((request) =>
+          Effect.gen(function* () {
+            const parsed = new URL(request.url, "http://127.0.0.1");
+            yield* Ref.set(b.asleep, false);
+            yield* Deferred.succeed(
+              wakeEnvSeen,
+              `${parsed.searchParams.get("id") ?? ""}|${parsed.searchParams.get("label") ?? ""}`,
+            );
+            return HttpServerResponse.empty({ status: 200 });
+          }),
+        );
+        const a = yield* makeA(laptop);
+        const pairing = yield* b.auth.issuePairingCredential();
+        yield* a.links.link({ url: b.url, pairingCode: pairing.credential, access: "auto" });
+
+        // Reachable peer: status reports reachable, ensureReachable returns woke: false.
+        const reachableStatus = yield* a.links.status(box.environmentId);
+        expect(Option.getOrUndefined(reachableStatus)?.status).toBe("reachable");
+        expect(yield* a.links.ensureReachable(box.environmentId)).toMatchObject({ woke: false });
+
+        // Put the peer to sleep. Without a wake command, status is unreachable and ensureReachable errors clearly.
+        yield* Ref.set(b.asleep, true);
+        const asleepStatusFiber = yield* a.links.status(box.environmentId).pipe(Effect.forkScoped);
+        yield* Queue.take(b.unanswered);
+        yield* TestClock.adjust(Duration.seconds(3));
+        expect(Option.getOrUndefined(yield* Fiber.join(asleepStatusFiber))?.status).toBe(
+          "unreachable",
+        );
+
+        const noWakeFiber = yield* a.links
+          .ensureReachable(box.environmentId)
+          .pipe(Effect.flip, Effect.forkScoped);
+        yield* Queue.take(b.unanswered);
+        yield* TestClock.adjust(Duration.seconds(3));
+        const noWakeError = yield* Fiber.join(noWakeFiber);
+        expect(noWakeError.reason).toBe("unreachable");
+        expect(noWakeError.message).toContain("No wake command is configured");
+
+        // Configure a failing wake command: reports exit code.
+        yield* a.settings.updateSettings({
+          peerLinkWakeCommands: {
+            [box.environmentId]: {
+              command: `${JSON.stringify(process.execPath)} -e "process.exit(7)"`,
+              timeoutSeconds: 10,
+            },
+          },
+        });
+        const failWakeFiber = yield* a.links
+          .ensureReachable(box.environmentId)
+          .pipe(Effect.flip, Effect.forkScoped);
+        yield* Queue.take(b.unanswered);
+        yield* TestClock.adjust(Duration.seconds(3));
+        const failWakeError = yield* Fiber.join(failWakeFiber);
+        expect(failWakeError.reason).toBe("unreachable");
+        expect(failWakeError.message).toContain("exited with code 7");
+
+        // Configure a working wake command: receives env vars, wakes peer, and resolves with woke: true.
+        const wakeScript = `fetch(${JSON.stringify(wakeUrl)} + "?id=" + encodeURIComponent(process.env.T3_WAKE_ENVIRONMENT_ID || "") + "&label=" + encodeURIComponent(process.env.T3_WAKE_ENVIRONMENT_LABEL || "")).then(r => process.exit(r.ok ? 0 : 1))`;
+        yield* a.settings.updateSettings({
+          peerLinkWakeCommands: {
+            [box.environmentId]: {
+              command: `${JSON.stringify(process.execPath)} -e ${JSON.stringify(wakeScript)}`,
+              timeoutSeconds: 15,
+            },
+          },
+        });
+        const wakeFiber = yield* a.links.ensureReachable(box.environmentId).pipe(Effect.forkScoped);
+        yield* Queue.take(b.unanswered);
+        yield* TestClock.adjust(Duration.seconds(3));
+        const seenEnv = yield* Deferred.await(wakeEnvSeen);
+        expect(seenEnv).toBe(`${box.environmentId}|${box.label}`);
+        const wokeResult = yield* Fiber.join(wakeFiber);
+        expect(wokeResult.woke).toBe(true);
+        expect(wokeResult.link.environmentId).toBe(box.environmentId);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect(
+  "ensureReachable fails after timeout when wake command exits 0 but peer stays asleep",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const b = yield* serveB(box);
+        const commandRan = yield* Deferred.make<void>();
+        const pingUrl = yield* serveRaw(() =>
+          Deferred.succeed(commandRan, undefined).pipe(
+            Effect.as(HttpServerResponse.empty({ status: 200 })),
+          ),
+        );
+        const a = yield* makeA(laptop);
+        const pairing = yield* b.auth.issuePairingCredential();
+        yield* a.links.link({ url: b.url, pairingCode: pairing.credential, access: "auto" });
+        const pingScript = `fetch(${JSON.stringify(pingUrl)}).then(() => process.exit(0))`;
+        yield* a.settings.updateSettings({
+          peerLinkWakeCommands: {
+            [box.environmentId]: {
+              command: `${JSON.stringify(process.execPath)} -e ${JSON.stringify(pingScript)}`,
+              timeoutSeconds: 5,
+            },
+          },
+        });
+
+        yield* Ref.set(b.asleep, true);
+        const fiber = yield* a.links
+          .ensureReachable(box.environmentId)
+          .pipe(Effect.flip, Effect.forkScoped);
+        // Initial probe times out -> wake command runs.
+        yield* Queue.take(b.unanswered);
+        yield* TestClock.adjust(Duration.seconds(3));
+        yield* Deferred.await(commandRan);
+        // Post-wake probe hits asleep peer and times out at the 5s wake deadline.
+        yield* Queue.take(b.unanswered);
+        yield* TestClock.adjust(Duration.seconds(5));
+        const error = yield* Fiber.join(fiber);
+        expect(error.reason).toBe("unreachable");
+        expect(error.message).toContain("did not become reachable within 5s");
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);

@@ -80,6 +80,18 @@ describe("searchSettings", () => {
         scope: "environment-defaults",
       });
     }
+    for (const query of ["default delegate model", "delegate subagent"]) {
+      expect(searchSettings(query)[0]).toMatchObject({
+        id: "default-delegate-model",
+        to: "/settings/threads",
+        scope: "environment-defaults",
+      });
+    }
+    expect(searchSettings("default delegate environment")[0]).toMatchObject({
+      id: "default-delegate-environment",
+      to: "/settings/threads",
+      scope: "environment-defaults",
+    });
   });
 
   it("shows the Tools page in nav and search only when an environment has the Labs MCP gateway on", () => {
