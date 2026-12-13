@@ -1,20 +1,30 @@
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
-  DEFAULT_BROWSER_PROFILE_ID,
   resolveBrowserProfiles,
   type BrowserProfile,
   type DesktopPreviewTabDefaults,
   type PreviewAppearancePreference,
   type PreviewViewportSetting,
   type PreviewZoomFactor,
+  type ScopedThreadRef,
 } from "@t3tools/contracts";
 
+import { useComposerDraftStore } from "~/composerDraftStore";
 import {
   ensureClientSettingsHydrated,
   getClientSettings,
   useClientSettings,
 } from "~/hooks/useSettings";
 
+import { readProject, readThreadShell, useProject, useQuietThreadShell } from "~/state/entities";
+
 import { resolveResponsiveBrowserViewportSize } from "./browserViewportLayout";
+import {
+  type BrowserProfileProject,
+  type BrowserProfileSettings,
+  resolveDefaultBrowserProfileId,
+  threadProject,
+} from "./projectBrowserProfiles";
 
 export interface BrowserDefaults {
   readonly viewport: PreviewViewportSetting;
@@ -25,14 +35,15 @@ export interface BrowserDefaults {
   readonly profileId: string;
 }
 
-const toBrowserDefaults = (settings: {
-  readonly browserDefaultViewport: PreviewViewportSetting;
-  readonly browserDefaultZoomFactor: PreviewZoomFactor;
-  readonly browserDefaultAppearance: PreviewAppearancePreference;
-  readonly browserAutoShowFloatingPreview: boolean;
-  readonly browserProfiles: ReadonlyArray<BrowserProfile>;
-  readonly browserDefaultProfileId: string;
-}): BrowserDefaults => {
+const toBrowserDefaults = (
+  settings: BrowserProfileSettings & {
+    readonly browserDefaultViewport: PreviewViewportSetting;
+    readonly browserDefaultZoomFactor: PreviewZoomFactor;
+    readonly browserDefaultAppearance: PreviewAppearancePreference;
+    readonly browserAutoShowFloatingPreview: boolean;
+  },
+  project: BrowserProfileProject | null,
+): BrowserDefaults => {
   const profiles = resolveBrowserProfiles(settings.browserProfiles);
   return {
     viewport: settings.browserDefaultViewport,
@@ -40,26 +51,36 @@ const toBrowserDefaults = (settings: {
     appearance: settings.browserDefaultAppearance,
     autoShowFloatingPreview: settings.browserAutoShowFloatingPreview,
     profiles,
-    profileId:
-      profiles.find(
-        (profile) =>
-          profile.id === settings.browserDefaultProfileId && profile.kind !== "incognito",
-      )?.id ?? DEFAULT_BROWSER_PROFILE_ID,
+    profileId: resolveDefaultBrowserProfileId(settings, project, profiles),
   };
 };
 
-export function getBrowserDefaults(): BrowserDefaults {
-  return toBrowserDefaults(getClientSettings());
+/** Pass the thread a new tab opens in so its project's profile applies. */
+export function getBrowserDefaults(threadRef?: ScopedThreadRef): BrowserDefaults {
+  const project = threadProject(threadRef, {
+    readThreadShell,
+    readDraftThread: (ref) => useComposerDraftStore.getState().getDraftThreadByRef(ref),
+    readProject,
+  });
+  return toBrowserDefaults(getClientSettings(), project);
 }
 
 /** New tabs retain their initial defaults, so wait for settings hydration. Read failures reject. */
-export async function resolveBrowserDefaults(): Promise<BrowserDefaults> {
+export async function resolveBrowserDefaults(
+  threadRef?: ScopedThreadRef,
+): Promise<BrowserDefaults> {
   await ensureClientSettingsHydrated();
-  return getBrowserDefaults();
+  return getBrowserDefaults(threadRef);
 }
 
-export function useBrowserDefaults(): BrowserDefaults {
-  return useClientSettings(toBrowserDefaults);
+export function useBrowserDefaults(threadRef?: ScopedThreadRef | null): BrowserDefaults {
+  const shell = useQuietThreadShell(threadRef ?? null);
+  const draft = useComposerDraftStore((store) =>
+    threadRef ? store.getDraftThreadByRef(threadRef) : null,
+  );
+  const owner = shell ?? draft;
+  const project = useProject(owner ? scopeProjectRef(owner.environmentId, owner.projectId) : null);
+  return useClientSettings((settings) => toBrowserDefaults(settings, project));
 }
 
 export function browserDefaultTabState(defaults: BrowserDefaults): DesktopPreviewTabDefaults {

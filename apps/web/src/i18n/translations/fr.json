@@ -23556,5 +23556,12 @@
   "66825eec862c9c1c": "N’activez que ce que vous voulez essayer. Vous pourrez les désactiver ici plus tard.",
   "454bb336dd9f898e": "Retour",
   "0cba1f5dd57f69fe": "J’ai compris",
-  "7fb7ec3e37bcad13": "Impossible d’enregistrer. Réessayez."
+  "7fb7ec3e37bcad13": "Impossible d’enregistrer. Réessayez.",
+  "c21347bad5275f39": ["Utiliser le profil par défaut (", ["profile"], ")"],
+  "4575767f271891d3": "Les nouveaux onglets de ce dépôt s’ouvrent dans ce profil, sur chaque checkout et chaque machine, y compris ceux ouverts par les agents.",
+  "4534d6bcc9514876": "Profil de navigateur du projet",
+  "bcc2571f2ec7c33e": "Les nouveaux onglets de ce projet s’ouvrent dans ce profil, y compris ceux ouverts par les agents.",
+  "ed90ba4945cbf0e5": "profil par défaut projet dépôt nouveaux onglets agent cookies connexions travail personnel profile",
+  "2eb846cf56bffaac": "Profil de navigateur",
+  "a97d5163ab9612a2": "Réinitialiser le profil de navigateur du projet"
 }

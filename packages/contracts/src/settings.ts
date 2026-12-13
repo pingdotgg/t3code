@@ -497,6 +497,11 @@ export const ClientSettingsSchema = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_BROWSER_PROFILE_ID)),
   ),
 
+  // Keyed by projectBrowserProfileKey (apps/web/src/browser/browserDefaults.ts).
+  browserProjectProfileIds: Schema.Record(TrimmedNonEmptyString, BrowserProfileId).pipe(
+    Schema.withDecodingDefault(Effect.succeed({})),
+  ),
+
   confirmQuit: QuitConfirmationModeSetting.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_QUIT_CONFIRMATION_MODE)),
   ),

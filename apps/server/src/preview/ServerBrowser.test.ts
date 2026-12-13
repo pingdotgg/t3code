@@ -10,8 +10,10 @@ import { it } from "@effect/vitest";
 import {
   EnvironmentId,
   PreviewTabId,
+  ProjectId,
   ProviderInstanceId,
   ThreadId,
+  type OrchestrationV2ThreadShell,
   type PreviewAutomationLoadError,
   type PreviewAutomationResizeResult,
   type PreviewAutomationSnapshot,
@@ -36,6 +38,7 @@ import { beforeEach, expect, vi } from "vite-plus/test";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as Broker from "../mcp/PreviewAutomationBroker.ts";
+import * as ProjectionStoreV2 from "../orchestration-v2/ProjectionStore.ts";
 import * as DesktopChannel from "./DesktopBrowserChannel.ts";
 import * as Manager from "./Manager.ts";
 import * as PreviewAgentActivity from "./PreviewAgentActivity.ts";
@@ -473,6 +476,11 @@ const asSession = (providerSessionId: string) => ({
   ...scope,
   thread: { ...testThread, providerSessionId },
 });
+const projectThread = ThreadId.make("browser-project-thread");
+const browserProject = ProjectId.make("browser-project");
+/** The project each test thread belongs to, as the projection store reports it. */
+const threadProjects: ReadonlyMap<string, ProjectId> = new Map([[projectThread, browserProject]]);
+const unreadableThread = ThreadId.make("browser-unreadable-thread");
 const dependencies = Layer.mergeAll(
   Broker.layer,
   Manager.layer,
@@ -563,6 +571,16 @@ const dependencies = Layer.mergeAll(
     turn: (threadId, active) => Effect.sync(() => desktopTurns.emit("turn", threadId, active)),
   }),
   PreviewAgentActivity.layer,
+  Layer.mock(ProjectionStoreV2.ProjectionStoreV2)({
+    getThreadShell: (threadId) =>
+      threadId === unreadableThread
+        ? Effect.die(new Error("projection database unavailable"))
+        : Effect.succeed(
+            threadProjects.has(threadId)
+              ? ({ projectId: threadProjects.get(threadId) } as OrchestrationV2ThreadShell)
+              : null,
+          ),
+  }),
 ).pipe(
   Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-server-browser-" })),
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
@@ -3874,6 +3892,124 @@ it.effect(
         ],
       });
     }).pipe(Effect.provide(dependencies)),
+);
+
+it.effect("preview_open defaults to the profile a client reported for the thread's project", () =>
+  Effect.gen(function* () {
+    const projectScope = { ...scope, thread: { ...testThread, threadId: projectThread } };
+    const open = (target: typeof scope, profileId?: string) =>
+      Effect.flatMap(Broker.PreviewAutomationBroker, (broker) =>
+        broker.invoke<PreviewAutomationStatus>({
+          scope: target,
+          operation: "open",
+          input: { reuseExistingTab: false, show: false, ...(profileId ? { profileId } : {}) },
+        }),
+      );
+    yield* Effect.gen(function* () {
+      const { browser } = yield* ready;
+      contextRequests.length = 0;
+      yield* (yield* browser.profileReporter)({
+        profiles: [
+          { id: "profile-work", name: "Work", kind: "persistent" },
+          { id: "profile-client", name: "Client", kind: "persistent" },
+        ],
+        defaultProfileId: "profile-work",
+        projectProfileIds: { [browserProject]: "profile-client" },
+      });
+
+      expect(yield* open(projectScope)).toMatchObject({ defaultProfileId: "profile-client" });
+      expect(yield* open(projectScope, "Work")).toMatchObject({
+        defaultProfileId: "profile-client",
+      });
+      expect(yield* open(scope)).toMatchObject({ defaultProfileId: "profile-work" });
+      expect(contextRequests).toEqual([
+        { profileId: "profile-client", isolated: false },
+        { profileId: "profile-work", isolated: false },
+        { profileId: "profile-work", isolated: false },
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(Layer.fresh(ServerBrowser.layer)));
+
+    // The project's profile is saved with the catalog, so it applies after a restart too.
+    const restarted = yield* Effect.gen(function* () {
+      yield* ServerBrowser.ServerBrowser;
+      yield* Effect.yieldNow;
+      return yield* open(projectScope);
+    }).pipe(Effect.provide(Layer.fresh(ServerBrowser.layer)));
+    expect(restarted).toMatchObject({
+      defaultProfileId: "profile-client",
+      tabs: [{ profileId: "profile-client" }],
+    });
+  }).pipe(Effect.provide(dependencies)),
+);
+
+it.effect("project profiles from several clients combine, and a reset clears only its own", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, broker } = yield* ready;
+      const profiles = [
+        { id: "profile-work", name: "Work", kind: "persistent" },
+        { id: "profile-client", name: "Client", kind: "persistent" },
+      ] as const;
+      const statusIn = (threadId: ThreadId) =>
+        broker.invoke<PreviewAutomationStatus>({
+          scope: { ...scope, thread: { ...testThread, threadId } },
+          operation: "status",
+          input: {},
+        });
+      const projectDefault = statusIn(projectThread).pipe(
+        Effect.map((status) => status.defaultProfileId),
+      );
+      const desktopScope = yield* Scope.make();
+      const desktop = yield* browser.profileReporter.pipe(
+        Effect.provideService(Scope.Scope, desktopScope),
+      );
+      const other = yield* browser.profileReporter;
+      const chooseClient = desktop({
+        profiles,
+        defaultProfileId: "profile-work",
+        projectProfileIds: { [browserProject]: "profile-client" },
+      });
+      yield* chooseClient;
+
+      // A client that sends no project choices, or none of its own, keeps the desktop's.
+      yield* other({ profiles, defaultProfileId: "profile-work" });
+      expect(yield* projectDefault).toBe("profile-client");
+      yield* other({ profiles, defaultProfileId: "profile-work", projectProfileIds: {} });
+      expect(yield* projectDefault).toBe("profile-client");
+
+      // The desktop that chose it can reset it.
+      yield* desktop({ profiles, defaultProfileId: "profile-work", projectProfileIds: {} });
+      expect(yield* projectDefault).toBe("profile-work");
+
+      // A thread whose project cannot be read fails an open that relies on its default, rather
+      // than open another account's profile. An explicit profile still opens, without a default.
+      yield* chooseClient;
+      const failed = yield* broker
+        .invoke<PreviewAutomationStatus>({
+          scope: { ...scope, thread: { ...testThread, threadId: unreadableThread } },
+          operation: "open",
+          input: { reuseExistingTab: false, show: false },
+        })
+        .pipe(Effect.flip);
+      expect(String(failed.message)).toContain("browser profile");
+      const explicit = yield* broker.invoke<PreviewAutomationStatus>({
+        scope: { ...scope, thread: { ...testThread, threadId: unreadableThread } },
+        operation: "open",
+        input: { reuseExistingTab: false, show: false, profileId: "Work" },
+      });
+      expect(explicit.tabId).not.toBeNull();
+      expect(explicit.defaultProfileId).toBeUndefined();
+
+      // Web clients report none of the desktop's profiles or choices. Once the desktop leaves,
+      // they keep both the choice and the profile it names.
+      yield* other({ profiles: [], defaultProfileId: "default" });
+      yield* Scope.close(desktopScope, Exit.void);
+      yield* (yield* browser.profileReporter)({ profiles: [], defaultProfileId: "default" });
+      const afterDesktop = yield* statusIn(projectThread);
+      expect(afterDesktop.defaultProfileId).toBe("profile-client");
+      expect(afterDesktop.profiles).toContainEqual({ id: "profile-client", name: "Client" });
+    }),
+  ).pipe(Effect.provide(Layer.fresh(layer))),
 );
 
 it.effect("failed session and browser launches release capacity, as does closing a tab", () =>

@@ -23289,5 +23289,12 @@
   "66825eec862c9c1c": "Slå bara på det du vill prova. Du kan stänga av dem här senare.",
   "454bb336dd9f898e": "Tillbaka",
   "0cba1f5dd57f69fe": "Jag förstår",
-  "7fb7ec3e37bcad13": "Det gick inte att spara. Försök igen."
+  "7fb7ec3e37bcad13": "Det gick inte att spara. Försök igen.",
+  "c21347bad5275f39": ["Använd standard (", ["profile"], ")"],
+  "4575767f271891d3": "Nya flikar för det här repot öppnas i den här profilen, i varje utcheckning och på varje dator, även flikar som agenter öppnar.",
+  "4534d6bcc9514876": "Projektets webbläsarprofil",
+  "bcc2571f2ec7c33e": "Nya flikar för det här projektet öppnas i den här profilen, även flikar som agenter öppnar.",
+  "ed90ba4945cbf0e5": "standardprofil projekt repo nya flikar agent cookies inloggningar arbete privat profile",
+  "2eb846cf56bffaac": "Webbläsarprofil",
+  "a97d5163ab9612a2": "Återställ projektets webbläsarprofil till standard"
 }
