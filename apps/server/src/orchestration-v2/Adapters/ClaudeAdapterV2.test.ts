@@ -3142,7 +3142,9 @@ describe("ClaudeAdapterV2 attachments, native fork & background compaction", () 
                 if (copyId === undefined) return;
                 const copyPath = NodePath.join(projectDir, `${copyId}.jsonl`);
                 const copied = (yield* fileSystem.readFileString(copyPath)).trim().split("\n");
-                const head = JSON.parse(copied.at(-1)!).uuid;
+                const head = copied
+                  .map((line) => JSON.parse(line))
+                  .findLast((row) => row.forkedFrom)?.uuid;
                 yield* fileSystem.writeFileString(
                   copyPath,
                   `${[
@@ -3157,6 +3159,7 @@ describe("ClaudeAdapterV2 attachments, native fork & background compaction", () 
                         content: [{ type: "text", text: "No response requested." }],
                       },
                     },
+                    { type: "last-prompt", leafUuid: uuid(99), sessionId: copyId },
                     {
                       type: "system",
                       subtype: "compact_boundary",
@@ -3296,6 +3299,15 @@ describe("ClaudeAdapterV2 attachments, native fork & background compaction", () 
 
         const forkPath = NodePath.join(projectDir, `${prepared.nativeThreadId}.jsonl`);
         const originalFork = yield* fileSystem.readFileString(forkPath);
+        // An interrupted /compact leaves the synthetic stop without a boundary.
+        const rows = originalFork.trimEnd().split("\n");
+        const boundary = rows.findIndex((line) => JSON.parse(line).subtype === "compact_boundary");
+        const interrupted = rows.slice(0, boundary).join("\n");
+        yield* fileSystem.writeFileString(forkPath, interrupted);
+        assert.isNull(yield* h.runtime.applyPreparedCompaction!(applyInput));
+        yield* h.runtime.discardPreparedCompaction!(prepared);
+        assert.isFalse(yield* fileSystem.exists(forkPath));
+        // Another Claude client continued the fork. Neither apply nor cleanup may take it.
         const continuedFork = originalFork + entry(9, "user", "another session");
         yield* fileSystem.writeFileString(forkPath, continuedFork);
         assert.isNull(yield* h.runtime.applyPreparedCompaction!(applyInput));

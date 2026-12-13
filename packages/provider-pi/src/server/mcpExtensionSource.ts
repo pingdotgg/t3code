@@ -36,32 +36,29 @@ export const PI_FILE_CHANGE_TOOLS = ["edit", "write"] as const;
 
 // Pi serializes just the first 2,000 characters of a tool result. Keep both ends
 // for the summarizer without changing messages in the actual conversation.
-const PI_COMPACTION_TOOL_OUTPUT = `\
+export const PI_T3_COMPACTION_EXTENSION_SOURCE = `\
+import * as Pi from "@earendil-works/pi-coding-agent";
+
 function preserveToolOutput(preparation) {
   const keepEnds = (message) => {
-    if (message.role !== "toolResult" || message.content.length !== 1) return message;
-    const block = message.content[0];
-    if (block.type !== "text" || block.text.length <= 2000) return message;
-    const text = block.text.slice(0, 1200) + "\\n[... truncated ...]\\n" + block.text.slice(-750);
-    return { ...message, content: [{ ...block, text: text.toWellFormed() }] };
+    if (message.role !== "toolResult" || !message.content.every((part) => part.type === "text")) return message;
+    const output = message.content.map((part) => part.text).join("");
+    if (output.length <= 2000 || Pi.serializeConversation?.([message]).includes(output)) return message;
+    const text = output.slice(0, 1200) + "\\n[... truncated ...]\\n" + output.slice(-750);
+    return { ...message, content: [{ type: "text", text: text.toWellFormed() }] };
   };
   preparation.messagesToSummarize = preparation.messagesToSummarize.map(keepEnds);
   preparation.turnPrefixMessages = preparation.turnPrefixMessages.map(keepEnds);
 }
-`;
 
-export const PI_T3_COMPACTION_EXTENSION_SOURCE = `\
-import { estimateTokens, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
-
-${PI_COMPACTION_TOOL_OUTPUT}
-export default function t3Compaction(pi: ExtensionAPI) {
+export default function t3Compaction(pi: Pi.ExtensionAPI) {
   pi.on("session_before_compact", ({ preparation }) => {
     const { messagesToSummarize, turnPrefixMessages, settings, tokensBefore } = preparation;
     const messages = [...messagesToSummarize, ...turnPrefixMessages];
     // With a large new prompt Pi may only be summarizing a tiny preceding turn.
     // Wait until the cut advances past enough history to leave space for another step.
-    const minimum = Math.min(settings.keepRecentTokens, tokensBefore / 10);
-    if (messages.reduce((sum, message) => sum + estimateTokens(message), 0) < minimum) {
+    const minimum = Math.min(settings?.keepRecentTokens ?? 0, tokensBefore / 10);
+    if (Pi.estimateTokens && messages.reduce((sum, message) => sum + Pi.estimateTokens(message), 0) < minimum) {
       return { cancel: true };
     }
     preserveToolOutput(preparation);
@@ -78,7 +75,6 @@ import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import { Type } from "typebox";
 
-${PI_COMPACTION_TOOL_OUTPUT}
 const URL_ENV = ${JSON.stringify(T3_MCP_URL_ENV)};
 const TOKEN_ENV = ${JSON.stringify(T3_MCP_BEARER_ENV)};
 const RUNTIME_MODE_ENV = ${JSON.stringify(T3_PI_RUNTIME_MODE_ENV)};
@@ -511,8 +507,6 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   });
   pi.on("session_before_compact", (event, ctx) => {
     if (event.customInstructions) return;
-    // The live session may reach the threshold before the helper finishes.
-    if (reportsCompactionPoint && event.reason === "threshold") preserveToolOutput(event.preparation);
     const prepared = preparedCompaction;
     if (prepared === undefined) return;
     if (ctx.model?.provider + "/" + ctx.model?.id !== prepared.model) return;

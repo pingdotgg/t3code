@@ -73,7 +73,7 @@ function parseTranscript(text: string, live = false): ReadonlyArray<Entry> | und
 }
 
 // A fork can also be opened from Claude itself. Never append to or delete someone else's work.
-export function isUnusedClaudeCompaction(text: string) {
+export function isUnusedClaudeCompaction(text: string, interruptedCut?: string) {
   const entries = parseTranscript(text);
   const title = entries?.findLast((entry) => field(entry, "type") === "custom-title");
   if (!entries || field(title, "customTitle") !== CLAUDE_COMPACTION_TITLE) return false;
@@ -85,7 +85,11 @@ export function isUnusedClaudeCompaction(text: string) {
       // before /compact. Reject any actual assistant work, even on a fork with our title.
       const message = field(entry, "message");
       const content = field(message, "content");
-      const boundary = entries[index + 1];
+      const boundary = entries.slice(index + 1).find(isChainEntry);
+      // A cancelled /compact can end at the synthetic stop. Only cleanup may accept
+      // that case, and only when the stop directly continues the original copied cut.
+      const copied = boundary === undefined ? entries.slice(0, index).filter(isChainEntry) : [];
+      const cut = copied.at(-1);
       return (
         field(message, "model") === "<synthetic>" &&
         field(message, "stop_reason") === "stop_sequence" &&
@@ -94,9 +98,15 @@ export function isUnusedClaudeCompaction(text: string) {
         field(content[0], "type") === "text" &&
         field(content[0], "text") === "No response requested." &&
         uuidOf(entry) !== undefined &&
-        field(boundary, "type") === "system" &&
-        field(boundary, "subtype") === "compact_boundary" &&
-        field(boundary, "logicalParentUuid") === uuidOf(entry)
+        (boundary === undefined
+          ? interruptedCut !== undefined &&
+            cut !== undefined &&
+            copied.every((row) => field(row, "forkedFrom") != null) &&
+            field(field(cut, "forkedFrom"), "messageUuid") === interruptedCut &&
+            field(entry, "parentUuid") === uuidOf(cut)
+          : field(boundary, "type") === "system" &&
+            field(boundary, "subtype") === "compact_boundary" &&
+            field(boundary, "logicalParentUuid") === uuidOf(entry))
       );
     }
     if (field(entry, "type") === "queue-operation" && field(entry, "operation") === "enqueue")

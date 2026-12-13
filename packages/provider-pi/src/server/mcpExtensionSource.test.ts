@@ -818,7 +818,7 @@ describe("Pi background compaction", () => {
     compact({ preparation, reason: "manual" }, ctx);
     assert.equal(preparation.messagesToSummarize[0], output);
     compact({ preparation, reason: "threshold" }, ctx);
-    assert.match(preparation.messagesToSummarize[0]!.content[0]!.text, /^x{1200}.*last$/s);
+    assert.equal(preparation.messagesToSummarize[0], output);
     await command("off", ctx);
     preparation.messagesToSummarize = [output];
     compact({ preparation, reason: "threshold" }, ctx);
@@ -838,8 +838,10 @@ describe("Pi background compaction", () => {
     const handlers = new Map<string, Handler>();
     NodeVM.runInNewContext(`${source}\nt3Compaction(pi)`, {
       pi: { on: (name: string, handler: Handler) => handlers.set(name, handler) },
-      estimateTokens: (message: { content: { text: string }[] }) =>
-        message.content[0]!.text.length / 4,
+      Pi: {
+        estimateTokens: (message: { content: { text: string }[] }) =>
+          message.content[0]!.text.length / 4,
+      },
     });
     const hook = handlers.get("session_before_compact")!;
     const result = (text: string) => ({ role: "toolResult", content: [{ type: "text", text }] });

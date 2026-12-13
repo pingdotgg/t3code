@@ -36,16 +36,12 @@ type Owner = Pick<
 >;
 type Skipped = { readonly attempt: RunAttemptId } & (
   | { readonly reason: "failed" }
-  | { readonly reason: "no-cut"; readonly inputTokens: number | undefined }
+  | { readonly reason: "no-cut"; readonly inputTokens: number }
 );
 type Copy = PreparedBackgroundCompaction & { readonly owner: Owner };
 type Entry =
   | { readonly state: "starting"; readonly source: BackgroundCompactionStart }
-  | {
-      readonly state: "preparing";
-      readonly source: BackgroundCompactionSource;
-      readonly owner: Owner;
-    }
+  | { readonly state: "preparing"; readonly source: BackgroundCompactionSource }
   | ({ readonly state: "ready" | "applying" } & Copy);
 
 /**
@@ -67,12 +63,12 @@ export class BackgroundCompactions extends Context.Service<
     readonly begin: (
       start: BackgroundCompactionStart,
       source: BackgroundCompactionSource,
-      owner: Owner,
     ) => Effect.Effect<boolean>;
     /** False when the entry was dropped while it was being prepared. */
     readonly finish: (
       source: BackgroundCompactionSource,
       prepared: ProviderAdapter.ProviderAdapterV2PreparedCompaction,
+      owner: Owner,
     ) => Effect.Effect<boolean>;
     readonly forFollowUp: (
       sessionId: ProviderSessionId,
@@ -91,10 +87,18 @@ const sourceOf = (entry: Entry): BackgroundCompactionSource | BackgroundCompacti
 export const layer = Layer.sync(BackgroundCompactions, () => {
   // Each transition is synchronous. The previous object identifies its attempt.
   const entries = new Map<ProviderThreadId, Entry>();
+  const current = (id: ProviderThreadId) => {
+    const entry = entries.get(id);
+    if (entry?.state === "ready" && entry.prepared.isInstalled?.() === false) {
+      entries.delete(id);
+      return undefined;
+    }
+    return entry;
+  };
   return BackgroundCompactions.of({
     ready: Effect.fn("BackgroundCompactions.ready")((id) =>
       Effect.sync(() => {
-        const entry = entries.get(id);
+        const entry = current(id);
         return entry?.state === "ready" ? entry : undefined;
       }),
     ),
@@ -123,48 +127,32 @@ export const layer = Layer.sync(BackgroundCompactions, () => {
         return true;
       }),
     ),
-    begin: Effect.fn("BackgroundCompactions.begin")((start, source, owner) =>
+    begin: Effect.fn("BackgroundCompactions.begin")((start, source) =>
       Effect.sync(() => {
         const entry = entries.get(start.providerThreadId);
         if (entry?.state !== "starting" || entry.source !== start) return false;
-        entries.set(source.providerThreadId, { state: "preparing", source, owner });
+        entries.set(source.providerThreadId, { state: "preparing", source });
         return true;
       }),
     ),
-    finish: Effect.fn("BackgroundCompactions.finish")((source, prepared) =>
+    finish: Effect.fn("BackgroundCompactions.finish")((source, prepared, owner) =>
       Effect.sync(() => {
         const entry = entries.get(source.providerThreadId);
         if (entry?.state !== "preparing" || entry.source !== source) return false;
-        entries.set(source.providerThreadId, {
-          state: "ready",
-          ...source,
-          prepared,
-          owner: entry.owner,
-        });
+        entries.set(source.providerThreadId, { state: "ready", ...source, prepared, owner });
         return true;
       }),
     ),
     forFollowUp: Effect.fn("BackgroundCompactions.forFollowUp")((sessionId, id) =>
       Effect.sync(() => {
-        const entry = id === null ? undefined : entries.get(id);
-        if (entry?.state !== "preparing" && entry?.state !== "ready") return false;
-        const source = entry.state === "preparing" ? entry.source : entry;
-        return (
-          entry.owner.applyPreparedCompaction !== undefined &&
-          source.providerSessionId === sessionId
-        );
+        const entry = id === null ? undefined : current(id);
+        if (entry?.state === "preparing") return entry.source.providerSessionId === sessionId;
+        return entry?.state === "ready" && entry.providerSessionId === sessionId;
       }),
     ),
-    has: Effect.fnUntraced(function* (id) {
-      return yield* Effect.sync(() => {
-        const entry = entries.get(id);
-        if (entry?.state === "ready" && entry.prepared.isInstalled?.() === false) {
-          entries.delete(id);
-          return false;
-        }
-        return entry !== undefined;
-      });
-    }),
+    has: Effect.fn("BackgroundCompactions.has")((id) =>
+      Effect.sync(() => current(id) !== undefined),
+    ),
     dropWhere: Effect.fnUntraced(function* (predicate) {
       return yield* Effect.sync(() => {
         const dropped: Entry[] = [];
@@ -203,7 +191,7 @@ export const make = Effect.gen(function* () {
       readonly usedTokens: number;
       readonly unsupported: Set<ProviderThreadId>;
       readonly skipped: Map<ProviderThreadId, Skipped>;
-      readonly inputTokens: number | undefined;
+      readonly inputTokens: number;
     }) {
       // The reservation exists now, so turning the flag off from here on drops it; an earlier
       // turn-off found nothing to drop.
@@ -255,7 +243,7 @@ export const make = Effect.gen(function* () {
         usedTokensAtCut: input.usedTokens,
       };
       if (source.requiresUnpinnedHead && providerThread.nativeConversationHeadRef !== null) return;
-      if (!(yield* compactions.begin(input.start, source, session.value))) return;
+      if (!(yield* compactions.begin(input.start, source))) return;
       yield* Effect.logInfo("background compaction started", {
         threadId: input.threadId,
         providerThreadId: providerThread.id,
@@ -290,7 +278,7 @@ export const make = Effect.gen(function* () {
             }
             return;
           }
-          if (yield* compactions.finish(source, result.value)) {
+          if (yield* compactions.finish(source, result.value, owner)) {
             yield* Effect.logInfo("background compaction ready", {
               threadId: input.threadId,
               providerThreadId: providerThread.id,
@@ -441,10 +429,12 @@ export const make = Effect.gen(function* () {
       // A prepare still unwinding owns that thread until it ends; a reservation now would have
       // no fiber to remove it, since the run below skips while one is registered.
       if (yield* FiberMap.has(preparing, event.payload.providerThreadId)) return;
+      // Some providers only send totals. Exclude known output deltas from the retry key.
+      const inputTokens = usage.inputTokens ?? usage.usedTokens - (usage.outputTokens ?? 0);
       const last = skipped.get(start.providerThreadId);
       if (
         last?.attempt === event.payload.runAttemptId &&
-        (last.reason === "failed" || last.inputTokens === usage.inputTokens)
+        (last.reason === "failed" || last.inputTokens === inputTokens)
       )
         return;
       if (!(yield* compactions.reserve(start))) return;
@@ -461,7 +451,7 @@ export const make = Effect.gen(function* () {
           usedTokens: usage.usedTokens,
           unsupported,
           skipped,
-          inputTokens: usage.inputTokens,
+          inputTokens,
         }),
         { onlyIfMissing: true },
       );

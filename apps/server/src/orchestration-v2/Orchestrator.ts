@@ -6501,6 +6501,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             if (
               origin === "auto-settle" &&
               isDelegatedAppThread(thread) &&
+              !isProviderNativeSubagentThread(thread) &&
               (yield* backgroundCompactions.forFollowUp(session.id, thread.activeProviderThreadId))
             )
               return;
@@ -16922,7 +16923,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             // A native subagent that Claude resumed for its own finished background task is in
             // no roster; closing now kills it mid-turn. The idle timer releases the process later.
             if (yield* sessionHasBackgroundWork(session, child.providerThreads)) continue;
-            // Only this process can adopt its fork on a follow-up. Normal idle expiry still applies.
+            // A follow-up needs this process for its fork or installed summary. Idle expiry still applies.
             if (
               yield* backgroundCompactions.forFollowUp(
                 session.id,

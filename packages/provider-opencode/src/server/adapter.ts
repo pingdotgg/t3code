@@ -4080,6 +4080,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
         // contains exactly what we left there. A failed commit also needs the old registration.
         type Prepared = ProviderAdapter.ProviderAdapterV2PreparedCompaction;
         type OwnedCopy = { snapshot: string; source?: OpenCodeThreadState };
+        const cleanup = Semaphore.makeUnsafe(1);
         const copies = new Map<Prepared, OwnedCopy>();
         // Turn start owns a claimed copy until commit or rollback. A committed fork is live
         // history and must never be collected when the provider connection closes.
@@ -4129,7 +4130,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           if (tail !== undefined) owned.snapshot = yield* openCodeSnapshot(messages);
           return { session, messages, owned };
         });
-        const discardPreparedCompaction = Effect.fn("OpencodeAdapter.discardPreparedCompaction")(
+        const discardCopy = Effect.fn("OpencodeAdapter.discardPreparedCompaction")(
           function* (prepared: ProviderAdapter.ProviderAdapterV2PreparedCompaction) {
             if (prepared.nativeThreadId === prepared.sourceNativeThreadId) return;
             const owned = copies.get(prepared) ?? claimed.get(prepared);
@@ -4160,20 +4161,22 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             ),
         );
 
-        // The idle-detach event arrives after the local OpenCode server has exited.
-        // Release unused forks while we can still verify their contents and children.
+        const discardPreparedCompaction = (copy: Prepared) => cleanup.withPermit(discardCopy(copy));
+
+        // Explicit detach can already be deleting a copy. Wait for that operation, then
+        // collect any remaining unused forks before the local server exits on idle expiry.
         yield* Scope.addFinalizer(
           scope,
-          Effect.suspend(() =>
-            Effect.forEach([...copies.keys()], (copy) => discardPreparedCompaction(copy), {
-              discard: true,
-            }),
+          cleanup.withPermit(
+            Effect.suspend(() =>
+              Effect.forEach([...copies.keys()], discardCopy, { discard: true }),
+            ),
           ),
         );
 
         // Forks the session at its latest completed step and summarizes the fork. OpenCode
         // serves the fork beside the busy source, so the live turn is never touched.
-        const prepareCompaction = Effect.fn("OpencodeAdapter.prepareCompaction")(
+        const prepareCopy = Effect.fn("OpencodeAdapter.prepareCompaction")(
           function* (prepareInput: {
             readonly providerThread: OrchestrationV2ProviderThread;
             readonly modelSelection: ModelSelection;
@@ -4209,6 +4212,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
               sessionID: sourceId,
               ...(before === undefined ? {} : { messageID: before }),
             };
+            let forkSnapshot: string | undefined;
             const prepared = yield* Effect.acquireRelease(
               sdkCall("session.fork", params, (signal) =>
                 client.session.fork(params, { signal }),
@@ -4221,8 +4225,35 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                   cutPoint,
                 })),
               ),
-              (copy, exit) =>
-                Exit.isFailure(exit) ? discardPreparedCompaction(copy) : Effect.void,
+              (copy, exit) => {
+                if (Exit.isSuccess(exit) || forkSnapshot === undefined) return Effect.void;
+                // Summarize may already have appended its request and partial response.
+                // Never claim any other new work, even on an interrupted copy.
+                const snapshot = forkSnapshot;
+                return Effect.gen(function* () {
+                  const messages = yield* readMessages(copy.nativeThreadId);
+                  if ((yield* openCodeSnapshot(messages.slice(0, prefix.length))) !== snapshot)
+                    return;
+                  const extra = messages.slice(prefix.length);
+                  if (extra.length > 0) {
+                    const [request, summary] = extra;
+                    if (
+                      extra.length > 2 ||
+                      request?.info.role !== "user" ||
+                      request.parts.length !== 1 ||
+                      request.parts[0]?.type !== "compaction" ||
+                      request.parts[0].auto ||
+                      (summary &&
+                        (summary.info.role !== "assistant" ||
+                          !summary.info.summary ||
+                          summary.info.parentID !== request.info.id))
+                    )
+                      return;
+                  }
+                  copies.set(copy, { snapshot: yield* openCodeSnapshot(messages) });
+                  yield* discardPreparedCompaction(copy);
+                }).pipe(Effect.timeout("10 seconds"), Effect.ignore({ log: true }));
+              },
             );
             yield* Effect.gen(function* () {
               // Without a following message the fork copies all; a step that began since overshoots.
@@ -4234,7 +4265,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
               ) {
                 return yield* backgroundCompactionError("OpenCode's copy does not match the cut");
               }
-              copies.set(prepared, { snapshot: yield* openCodeSnapshot(fork) });
+              forkSnapshot = yield* openCodeSnapshot(fork);
               const summarize = { sessionID: prepared.nativeThreadId, ...model, auto: false };
               yield* sdkCall("session.summarize", summarize, (signal) =>
                 client.session.summarize(summarize, { signal }),
@@ -4262,6 +4293,14 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
               ),
             ),
         );
+
+        // A session close must stop the in-flight summarize before collecting its forks.
+        const prepareCompaction = (input: Parameters<typeof prepareCopy>[0]) =>
+          Effect.acquireUseRelease(
+            Effect.forkIn(Effect.scoped(prepareCopy(input)), scope),
+            Fiber.join,
+            Fiber.interrupt,
+          );
 
         const applyPreparedCompaction = Effect.fn("OpencodeAdapter.applyPreparedCompaction")(
           function* (applyInput: {
