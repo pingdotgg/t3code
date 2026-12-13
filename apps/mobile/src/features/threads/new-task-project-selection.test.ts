@@ -237,4 +237,14 @@ describe("resolveNewTaskScratchOption", () => {
       }),
     ).toEqual({ environmentId, ready: true });
   });
+
+  it("lets No project be picked while its environment is disconnected, like regular projects", () => {
+    expect(
+      resolveNewTaskScratchOption({
+        environments: [{ environmentId, connectionState: "reconnecting" }],
+        serverConfigs: new Map([[environmentId, { scratchWorkspaceRoot: "/scratch" }]]),
+        selectedEnvironmentId: environmentId,
+      }),
+    ).toEqual({ environmentId, ready: true });
+  });
 });
