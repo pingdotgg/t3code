@@ -13703,9 +13703,11 @@
   "a4678daede86a9b0": "Reinstall",
   "2029bda2eb50edc2": "Update now",
   "6b841ed86e53896b": "Driver",
-  "502e1de56ce98af5": "Instance label",
   "9cd256a649ccf009": "Usage access",
   "8b47a54db7cec7b7": ["Usage access for ", ["provider"]],
+  "502e1de56ce98af5": "Instance label",
+  "cd68056f0468c456": ["Edit name and color for ", ["provider"]],
+  "12c469e3da746f31": "Edit name and color",
   "35ec87449559ba42": "Setup",
   "efdd729d1ffcfa07": [
     "Authenticated as",
