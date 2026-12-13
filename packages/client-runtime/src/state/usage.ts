@@ -1,4 +1,10 @@
-import type { EnvironmentId, UsageModelFilter, UsageSummaryInput } from "@t3tools/contracts";
+import {
+  UsageProviderKind,
+  type EnvironmentId,
+  type UsageModelFilter,
+  type UsageSummary,
+  type UsageSummaryInput,
+} from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import type { AtomRegistry } from "effect/reactivity";
@@ -19,6 +25,40 @@ export function usageSummaryInput(
   modelFilter: UsageModelFilter | undefined,
 ): UsageSummaryInput {
   return modelFilter === undefined ? input : { ...input, modelFilter };
+}
+
+export function withoutUsageProviders<E extends { readonly summary: UsageSummary | null }>(
+  environments: readonly E[],
+  hiddenProviders: ReadonlySet<UsageProviderKind>,
+): readonly E[] {
+  if (hiddenProviders.size === 0) return environments;
+  return environments.map((environment) =>
+    environment.summary === null
+      ? environment
+      : {
+          ...environment,
+          summary: {
+            ...environment.summary,
+            buckets: environment.summary.buckets.filter(
+              (bucket) => !hiddenProviders.has(bucket.provider),
+            ),
+            sources: environment.summary.sources.filter(
+              (source) => !hiddenProviders.has(source.fingerprint.provider),
+            ),
+          },
+        },
+  );
+}
+
+export function toggleUsageProvider(
+  hidden: ReadonlySet<UsageProviderKind>,
+  provider: UsageProviderKind | null,
+) {
+  if (provider === null) return new Set(hidden.size === 0 ? UsageProviderKind.literals : []);
+  const next = new Set(hidden);
+  if (next.has(provider)) next.delete(provider);
+  else next.add(provider);
+  return next;
 }
 
 /** The server's reason a reset credit could not be used, or a generic line when it gave none. */
