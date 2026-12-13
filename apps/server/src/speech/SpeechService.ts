@@ -726,8 +726,9 @@ const make = Effect.gen(function* () {
               catch: (cause) => speechError("model preparation", cause),
             });
             const vadPath = yield* silenceModelPath(loaded, options, false);
-            const dictionary = normalizeSpeechCustomWords(options.speechCustomWords);
-            const customWords = dictionary.map(({ term }) => term);
+            const { terms: customWords, spellings } = normalizeSpeechCustomWords(
+              options.speechCustomWords,
+            );
             const recognitionWords = speechRecognitionWords(options.speechHints, customWords);
             // The vocabulary capability guarantees plain transcription, not translation.
             const vocabularyFor = (inference: LoadedModel) =>
@@ -783,7 +784,7 @@ const make = Effect.gen(function* () {
             );
             const correct = makeSpeechTextCorrector(
               vocabularyFor(inference).length > 0 ? [] : customWords,
-              dictionary,
+              spellings,
             );
             return yield* finalizeTranscript(
               correct(result.text),
@@ -862,10 +863,9 @@ const make = Effect.gen(function* () {
     const definition = selectedModel(settings);
     if (downloading?.modelId === definition.id) return yield* new SpeechBusyError({ operation });
     const language = effectiveSpeechLanguage(definition, options.speechLanguage);
-    const dictionary = normalizeSpeechCustomWords(options.speechCustomWords);
-    const customWords = dictionary.map(({ term }) => term);
+    const { terms: customWords, spellings } = normalizeSpeechCustomWords(options.speechCustomWords);
     const recognitionWords = speechRecognitionWords(options.speechHints, customWords);
-    let correct = makeSpeechTextCorrector(customWords, dictionary);
+    let correct = makeSpeechTextCorrector(customWords, spellings);
     const modelPath = yield* installedModelPath(definition);
     const installedVadPath = yield* store.installedPath(SILERO_VAD);
     let streamModel = yield* attempt(operation, () =>
@@ -895,7 +895,7 @@ const make = Effect.gen(function* () {
         options.speechSilenceFiltering,
         vadPath,
       );
-      correct = makeSpeechTextCorrector(vocabulary ? [] : customWords, dictionary);
+      correct = makeSpeechTextCorrector(vocabulary ? [] : customWords, spellings);
       started = true;
     };
     // Audio already fed is kept so a CPU restart can replay it; the limit caps it at one recording.

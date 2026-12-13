@@ -6,11 +6,10 @@ const LETTER = `[[\\p{L}\\p{M}\\p{N}]--[${UNSPACED_SCRIPTS}]]`;
 const WORD_CHARACTER = `[[\\p{L}\\p{M}\\p{N}\\p{Pc}]--[${UNSPACED_SCRIPTS}]]`;
 const TOKEN = new RegExp(`${LETTER}(?:[^\\s${UNSPACED_SCRIPTS}]*${LETTER})?`, "gv");
 
+type Spelling = { readonly spelling: string; readonly term: string };
+
 /** Fuzzy-matches preferred terms and rewrites aliases to their preferred spelling. */
-export function makeSpeechTextCorrector(
-  words: readonly string[],
-  dictionary: SpeechCustomWords = [],
-) {
+export function makeSpeechTextCorrector(words: readonly string[], spellings: readonly Spelling[]) {
   const MATCH_THRESHOLD = 0.18;
 
   const matchKey = (value: string) =>
@@ -172,11 +171,9 @@ export function makeSpeechTextCorrector(
   const keys = customWordKeys(words);
   const escapePattern = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const foldApostrophes = (value: string) => value.replaceAll("’", "'");
-  const escapeSpelling = (value: string) => escapePattern(value).replace(/['’]/g, "['’]");
+  const escapeSpelling = (value: string) =>
+    escapePattern(value).replace(/['’]/g, "['’]").replaceAll(" ", "[\\t\\p{Zs}]+");
 
-  const spellings = dictionary
-    .flatMap(({ term, aliases }) => [term, ...aliases].map((spelling) => ({ spelling, term })))
-    .sort((left, right) => right.spelling.length - left.spelling.length);
   if (spellings.length === 0) return apply;
   const lookup = new Map(
     spellings.map(({ spelling, term }) => [spelling.toLocaleLowerCase(), term]),
@@ -196,7 +193,7 @@ export function makeSpeechTextCorrector(
     let cursor = 0;
     for (const match of text.matchAll(pattern)) {
       output += apply(text.slice(cursor, match.index));
-      const matched = match[0].toLocaleLowerCase();
+      const matched = normalizeWord(match[0]).toLocaleLowerCase();
       output += lookup.get(matched) ?? foldedLookup.get(foldApostrophes(matched)) ?? match[0];
       cursor = match.index + match[0].length;
     }
@@ -205,7 +202,7 @@ export function makeSpeechTextCorrector(
 }
 
 export function applySpeechAliases(text: string, words: SpeechCustomWords): string {
-  return makeSpeechTextCorrector([], normalizeSpeechCustomWords(words))(text);
+  return makeSpeechTextCorrector([], normalizeSpeechCustomWords(words).spellings)(text);
 }
 
 /** Hints first, so they survive the 100-term cap that cloud providers such as xAI enforce. */
@@ -216,22 +213,22 @@ export const speechRecognitionWords = (
 
 const normalizeWord = (word: string) => word.replace(/\s+/g, " ").trim();
 
-export function normalizeSpeechCustomWords(words: SpeechCustomWords): SpeechCustomWords {
+export function normalizeSpeechCustomWords(words: SpeechCustomWords) {
   const seen = new Set<string>();
-  return words
-    .flatMap(({ term, aliases }) => {
-      const preferred = normalizeWord(term);
-      const key = preferred.toLocaleLowerCase();
-      if (!preferred || preferred.length > 50 || seen.has(key)) return [];
+  const terms: string[] = [];
+  const spellings: Spelling[] = [];
+  for (const { term, aliases } of words.slice(0, 100)) {
+    const preferred = normalizeWord(term);
+    if (!preferred || preferred.length > 50) continue;
+    // The first spelling wins, but a collision doesn't invalidate the entry's other aliases.
+    for (const spelling of [preferred, ...aliases.slice(0, 8).map(normalizeWord)]) {
+      const key = spelling.toLocaleLowerCase();
+      if (!spelling || spelling.length > 50 || seen.has(key)) continue;
       seen.add(key);
-      const normalizedAliases = aliases.flatMap((alias) => {
-        const value = normalizeWord(alias);
-        const aliasKey = value.toLocaleLowerCase();
-        if (!value || value.length > 50 || seen.has(aliasKey)) return [];
-        seen.add(aliasKey);
-        return [value];
-      });
-      return [{ term: preferred, aliases: normalizedAliases.slice(0, 8) }];
-    })
-    .slice(0, 100);
+      if (spelling === preferred) terms.push(preferred);
+      spellings.push({ spelling, term: preferred });
+    }
+  }
+  spellings.sort((left, right) => right.spelling.length - left.spelling.length);
+  return { terms, spellings };
 }
