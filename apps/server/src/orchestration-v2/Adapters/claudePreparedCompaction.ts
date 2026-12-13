@@ -77,9 +77,28 @@ export function isUnusedClaudeCompaction(text: string) {
   const entries = parseTranscript(text);
   const title = entries?.findLast((entry) => field(entry, "type") === "custom-title");
   if (!entries || field(title, "customTitle") !== CLAUDE_COMPACTION_TITLE) return false;
-  return entries.every((entry) => {
+  return entries.every((entry, index) => {
     if (field(entry, "forkedFrom") != null || field(entry, "isSidechain") === true) return true;
-    if (queuedCommand(entry) || field(entry, "type") === "assistant") return false;
+    if (queuedCommand(entry)) return false;
+    if (field(entry, "type") === "assistant") {
+      // Resuming a fork at a tool result can insert a synthetic assistant stop immediately
+      // before /compact. Reject any actual assistant work, even on a fork with our title.
+      const message = field(entry, "message");
+      const content = field(message, "content");
+      const boundary = entries[index + 1];
+      return (
+        field(message, "model") === "<synthetic>" &&
+        field(message, "stop_reason") === "stop_sequence" &&
+        Array.isArray(content) &&
+        content.length === 1 &&
+        field(content[0], "type") === "text" &&
+        field(content[0], "text") === "No response requested." &&
+        uuidOf(entry) !== undefined &&
+        field(boundary, "type") === "system" &&
+        field(boundary, "subtype") === "compact_boundary" &&
+        field(boundary, "logicalParentUuid") === uuidOf(entry)
+      );
+    }
     if (field(entry, "type") === "queue-operation" && field(entry, "operation") === "enqueue")
       return field(entry, "content") === "/compact";
     if (field(entry, "type") !== "user" || field(entry, "isCompactSummary") === true) return true;

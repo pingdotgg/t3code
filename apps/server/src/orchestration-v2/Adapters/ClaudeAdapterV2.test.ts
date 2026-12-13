@@ -3115,7 +3115,7 @@ describe("ClaudeAdapterV2 attachments, native fork & background compaction", () 
             attachment: { type: "queued_command", prompt: [pdfBlock] },
           }),
         ];
-        yield* fileSystem.writeFileString(sourcePath, `${beforeCut.join("\n")}\n`);
+        yield* fileSystem.writeFileString(sourcePath, `${beforeCut[0]}\n`);
 
         const realRunner = yield* ClaudeAdapterV2.ClaudeAgentSdkQueryRunner.pipe(
           Effect.provide(
@@ -3147,11 +3147,22 @@ describe("ClaudeAdapterV2 attachments, native fork & background compaction", () 
                   copyPath,
                   `${[
                     {
+                      type: "assistant",
+                      uuid: uuid(99),
+                      parentUuid: head,
+                      sessionId: copyId,
+                      message: {
+                        model: "<synthetic>",
+                        stop_reason: "stop_sequence",
+                        content: [{ type: "text", text: "No response requested." }],
+                      },
+                    },
+                    {
                       type: "system",
                       subtype: "compact_boundary",
                       uuid: uuid(100),
                       parentUuid: null,
-                      logicalParentUuid: head,
+                      logicalParentUuid: uuid(99),
                       compactMetadata: {
                         preservedMessages: { uuids: [JSON.parse(copied[0]!).uuid] },
                       },
@@ -3193,10 +3204,14 @@ describe("ClaudeAdapterV2 attachments, native fork & background compaction", () 
         });
         yield* h.startTurn("Run the steps");
 
-        const prepared = yield* h.runtime.prepareCompaction!({
+        const prepare = h.runtime.prepareCompaction!({
           providerThread: h.providerThread,
           modelSelection: CLAUDE_TEST_MODEL_SELECTION,
         });
+        assert.isNull(yield* prepare);
+        yield* fileSystem.writeFileString(sourcePath, `${beforeCut.join("\n")}\n`);
+        const prepared = yield* prepare;
+        assert.isNotNull(prepared);
         const applyInput = {
           providerThread: {
             ...h.providerThread,

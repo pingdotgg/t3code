@@ -373,20 +373,42 @@ describe("BackgroundCompactions", () => {
           event("provider-thread.updated", providerThread),
         ),
       );
-      expect(yield* compactions.begin(start, source)).toBe(false);
+      expect(yield* compactions.begin(start, source, {})).toBe(false);
 
       expect(yield* compactions.reserve(start)).toBe(true);
-      expect(yield* compactions.begin(start, source)).toBe(true);
+      expect(yield* compactions.begin(start, source, {})).toBe(true);
       yield* compactions.dropWhere((candidate) => candidate.providerThreadId === providerThreadId);
-      expect(yield* compactions.finish(source, compaction.prepared, {})).toBe(false);
+      expect(yield* compactions.finish(source, compaction.prepared)).toBe(false);
       expect(yield* compactions.has(providerThreadId)).toBe(false);
 
       // The native extension can release its own summary on a model change.
       expect(yield* compactions.reserve(start)).toBe(true);
-      expect(yield* compactions.begin(start, source)).toBe(true);
-      yield* compactions.finish(source, { ...compaction.prepared, isInstalled: () => false }, {});
+      expect(yield* compactions.begin(start, source, {})).toBe(true);
+      yield* compactions.finish(source, { ...compaction.prepared, isInstalled: () => false });
       expect(yield* compactions.has(providerThreadId)).toBe(false);
       expect(yield* compactions.reserve(start)).toBe(true);
+    }).pipe(Effect.provide(BackgroundCompactionService.layer)),
+  );
+
+  it.effect("leaves only a delegate's own between-turn copy for an idle follow-up", () =>
+    Effect.gen(function* () {
+      const copies = yield* BackgroundCompactionService.BackgroundCompactions;
+      const keep = copies.forFollowUp(source.providerSessionId, providerThread.id);
+      yield* copies.reserve(start);
+      yield* copies.begin(start, source, { applyPreparedCompaction: () => Effect.succeed(null) });
+      expect(yield* keep).toBe(true);
+      yield* copies.finish(source, compaction.prepared);
+      expect(yield* keep).toBe(true);
+      expect(yield* copies.forFollowUp(ProviderSessionId.make("other"), providerThread.id)).toBe(
+        false,
+      );
+      expect(yield* copies.forFollowUp(source.providerSessionId, null)).toBe(false);
+      yield* copies.dropWhere(() => true);
+      expect(yield* keep).toBe(false);
+      yield* copies.reserve(start);
+      yield* copies.begin(start, source, {});
+      yield* copies.finish(source, compaction.prepared);
+      expect(yield* keep).toBe(false);
     }).pipe(Effect.provide(BackgroundCompactionService.layer)),
   );
 
@@ -396,8 +418,8 @@ describe("BackgroundCompactions", () => {
       const ready = () =>
         Effect.gen(function* () {
           expect(yield* compactions.reserve(start)).toBe(true);
-          expect(yield* compactions.begin(start, source)).toBe(true);
-          expect(yield* compactions.finish(source, compaction.prepared, {})).toBe(true);
+          expect(yield* compactions.begin(start, source, {})).toBe(true);
+          expect(yield* compactions.finish(source, compaction.prepared)).toBe(true);
           return (yield* compactions.ready(providerThreadId))!;
         });
       const kept = yield* ready();

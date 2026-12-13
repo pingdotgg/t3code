@@ -26,7 +26,7 @@ import {
   type BackgroundCompactionStart,
   type PreparedBackgroundCompaction,
 } from "./BackgroundCompaction.ts";
-import * as Orchestrator from "./Orchestrator.ts";
+import type { OrchestratorV2Shape } from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 
@@ -34,10 +34,18 @@ type Owner = Pick<
   ProviderAdapter.ProviderAdapterV2SessionRuntime,
   "discardPreparedCompaction" | "applyPreparedCompaction"
 >;
+type Skipped = { readonly attempt: RunAttemptId } & (
+  | { readonly reason: "failed" }
+  | { readonly reason: "no-cut"; readonly inputTokens: number | undefined }
+);
 type Copy = PreparedBackgroundCompaction & { readonly owner: Owner };
 type Entry =
   | { readonly state: "starting"; readonly source: BackgroundCompactionStart }
-  | { readonly state: "preparing"; readonly source: BackgroundCompactionSource }
+  | {
+      readonly state: "preparing";
+      readonly source: BackgroundCompactionSource;
+      readonly owner: Owner;
+    }
   | ({ readonly state: "ready" | "applying" } & Copy);
 
 /**
@@ -59,12 +67,16 @@ export class BackgroundCompactions extends Context.Service<
     readonly begin: (
       start: BackgroundCompactionStart,
       source: BackgroundCompactionSource,
+      owner: Owner,
     ) => Effect.Effect<boolean>;
     /** False when the entry was dropped while it was being prepared. */
     readonly finish: (
       source: BackgroundCompactionSource,
       prepared: ProviderAdapter.ProviderAdapterV2PreparedCompaction,
-      owner: Owner,
+    ) => Effect.Effect<boolean>;
+    readonly forFollowUp: (
+      sessionId: ProviderSessionId,
+      id: ProviderThreadId | null,
     ) => Effect.Effect<boolean>;
     readonly has: (providerThreadId: ProviderThreadId) => Effect.Effect<boolean>;
     readonly dropWhere: (
@@ -111,20 +123,36 @@ export const layer = Layer.sync(BackgroundCompactions, () => {
         return true;
       }),
     ),
-    begin: Effect.fn("BackgroundCompactions.begin")((start, source) =>
+    begin: Effect.fn("BackgroundCompactions.begin")((start, source, owner) =>
       Effect.sync(() => {
         const entry = entries.get(start.providerThreadId);
         if (entry?.state !== "starting" || entry.source !== start) return false;
-        entries.set(source.providerThreadId, { state: "preparing", source });
+        entries.set(source.providerThreadId, { state: "preparing", source, owner });
         return true;
       }),
     ),
-    finish: Effect.fn("BackgroundCompactions.finish")((source, prepared, owner) =>
+    finish: Effect.fn("BackgroundCompactions.finish")((source, prepared) =>
       Effect.sync(() => {
         const entry = entries.get(source.providerThreadId);
         if (entry?.state !== "preparing" || entry.source !== source) return false;
-        entries.set(source.providerThreadId, { state: "ready", ...source, prepared, owner });
+        entries.set(source.providerThreadId, {
+          state: "ready",
+          ...source,
+          prepared,
+          owner: entry.owner,
+        });
         return true;
+      }),
+    ),
+    forFollowUp: Effect.fn("BackgroundCompactions.forFollowUp")((sessionId, id) =>
+      Effect.sync(() => {
+        const entry = id === null ? undefined : entries.get(id);
+        if (entry?.state !== "preparing" && entry?.state !== "ready") return false;
+        const source = entry.state === "preparing" ? entry.source : entry;
+        return (
+          entry.owner.applyPreparedCompaction !== undefined &&
+          source.providerSessionId === sessionId
+        );
       }),
     ),
     has: Effect.fnUntraced(function* (id) {
@@ -156,7 +184,6 @@ export const layer = Layer.sync(BackgroundCompactions, () => {
  * once the session nears the provider's own compaction point. Turn start applies it.
  */
 export const make = Effect.gen(function* () {
-  const orchestrator = yield* Orchestrator.OrchestratorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
   const compactions = yield* BackgroundCompactions;
@@ -175,7 +202,8 @@ export const make = Effect.gen(function* () {
       readonly providerThreadId: ProviderThreadId;
       readonly usedTokens: number;
       readonly unsupported: Set<ProviderThreadId>;
-      readonly failed: Map<ProviderThreadId, RunAttemptId>;
+      readonly skipped: Map<ProviderThreadId, Skipped>;
+      readonly inputTokens: number | undefined;
     }) {
       // The reservation exists now, so turning the flag off from here on drops it; an earlier
       // turn-off found nothing to drop.
@@ -227,7 +255,7 @@ export const make = Effect.gen(function* () {
         usedTokensAtCut: input.usedTokens,
       };
       if (source.requiresUnpinnedHead && providerThread.nativeConversationHeadRef !== null) return;
-      if (!(yield* compactions.begin(input.start, source))) return;
+      if (!(yield* compactions.begin(input.start, source, session.value))) return;
       yield* Effect.logInfo("background compaction started", {
         threadId: input.threadId,
         providerThreadId: providerThread.id,
@@ -241,18 +269,28 @@ export const make = Effect.gen(function* () {
               restore(prepareCompaction({ providerThread, modelSelection: run.modelSelection })),
             ),
           );
-          if (Exit.isFailure(result)) {
-            if (!Cause.hasInterruptsOnly(result.cause)) {
-              input.failed.set(providerThread.id, input.runAttemptId);
+          if (Exit.isFailure(result) || result.value === null) {
+            const dropped = yield* compactions.dropWhere((candidate) => candidate === source);
+            if (dropped.length === 0) return;
+            if (Exit.isSuccess(result)) {
+              input.skipped.set(providerThread.id, {
+                attempt: input.runAttemptId,
+                reason: "no-cut",
+                inputTokens: input.inputTokens,
+              });
+            } else if (!Cause.hasInterruptsOnly(result.cause)) {
+              input.skipped.set(providerThread.id, {
+                attempt: input.runAttemptId,
+                reason: "failed",
+              });
               yield* Effect.logWarning("background compaction failed", {
                 threadId: input.threadId,
                 cause: Cause.pretty(result.cause),
               });
             }
-            yield* compactions.dropWhere((candidate) => candidate === source);
             return;
           }
-          if (yield* compactions.finish(source, result.value, owner)) {
+          if (yield* compactions.finish(source, result.value)) {
             yield* Effect.logInfo("background compaction ready", {
               threadId: input.threadId,
               providerThreadId: providerThread.id,
@@ -274,7 +312,9 @@ export const make = Effect.gen(function* () {
       ),
   );
 
-  const start = Effect.fn("BackgroundCompactionService.start")(function* () {
+  const start = Effect.fn("BackgroundCompactionService.start")(function* (
+    events: OrchestratorV2Shape["streamDomainEvents"],
+  ) {
     const scope = yield* Effect.scope;
     // Registered before the workers so they stop first. Turn start owns any copy already taken.
     yield* Effect.addFinalizer(() =>
@@ -294,8 +334,8 @@ export const make = Effect.gen(function* () {
     const preparing = yield* FiberMap.make<ProviderThreadId>();
     // Provider threads whose session cannot prepare one; a session change may add the ability.
     const unsupported = new Set<ProviderThreadId>();
-    // A failed prepare is not retried until the provider thread starts another run.
-    const failed = new Map<ProviderThreadId, RunAttemptId>();
+    // Retry a missing cut when the input changes, never on each streaming output delta.
+    const skipped = new Map<ProviderThreadId, Skipped>();
     // Where to ask for the compaction point when token usage leaves it out.
     const sessions = new Map<
       ProviderThreadId,
@@ -401,9 +441,14 @@ export const make = Effect.gen(function* () {
       // A prepare still unwinding owns that thread until it ends; a reservation now would have
       // no fiber to remove it, since the run below skips while one is registered.
       if (yield* FiberMap.has(preparing, event.payload.providerThreadId)) return;
-      if (failed.get(start.providerThreadId) === event.payload.runAttemptId) return;
+      const last = skipped.get(start.providerThreadId);
+      if (
+        last?.attempt === event.payload.runAttemptId &&
+        (last.reason === "failed" || last.inputTokens === usage.inputTokens)
+      )
+        return;
       if (!(yield* compactions.reserve(start))) return;
-      failed.delete(start.providerThreadId);
+      skipped.delete(start.providerThreadId);
       yield* FiberMap.run(
         preparing,
         event.payload.providerThreadId,
@@ -415,12 +460,13 @@ export const make = Effect.gen(function* () {
           providerThreadId: event.payload.providerThreadId,
           usedTokens: usage.usedTokens,
           unsupported,
-          failed,
+          skipped,
+          inputTokens: usage.inputTokens,
         }),
         { onlyIfMissing: true },
       );
     });
-    yield* forkParked(Stream.runForEach(orchestrator.streamDomainEvents, onEvent));
+    yield* forkParked(Stream.runForEach(events, onEvent));
     yield* forkParked(
       settings.streamChanges.pipe(
         Stream.map((current) => current.backgroundCompactionEnabled),

@@ -8,6 +8,7 @@ import { assert, describe, it } from "@effect/vitest";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 
 import {
+  PI_T3_COMPACTION_EXTENSION_SOURCE,
   PI_T3_COMPACTION_POINT_COMMAND,
   PI_T3_COMPACTION_POINT_STATUS,
   PI_T3_MCP_EXTENSION_SOURCE,
@@ -807,11 +808,56 @@ describe("Pi background compaction", () => {
       args: string,
       ctx: unknown,
     ) => unknown;
+    const output = {
+      role: "toolResult",
+      content: [{ type: "text", text: "x".repeat(3000) + "last" }],
+    };
+    const preparation = { messagesToSummarize: [output], turnPrefixMessages: [] };
+    const compact = handlers.get("session_before_compact")!;
     await command("", ctx);
+    compact({ preparation, reason: "manual" }, ctx);
+    assert.equal(preparation.messagesToSummarize[0], output);
+    compact({ preparation, reason: "threshold" }, ctx);
+    assert.match(preparation.messagesToSummarize[0]!.content[0]!.text, /^x{1200}.*last$/s);
     await command("off", ctx);
+    preparation.messagesToSummarize = [output];
+    compact({ preparation, reason: "threshold" }, ctx);
+    assert.equal(preparation.messagesToSummarize[0], output);
     handlers.get("agent_start")!({}, ctx);
     assert.deepEqual(statuses.at(-1), [PI_T3_COMPACTION_POINT_STATUS, undefined]);
     assert.equal(statuses.length, 2);
+  });
+
+  it("waits for a useful cut and shows both ends of long results to the summarizer", () => {
+    const source = NodeModule.stripTypeScriptTypes(
+      PI_T3_COMPACTION_EXTENSION_SOURCE.replace(/^import .*;$/gm, "").replace(
+        "export default function",
+        "function",
+      ),
+    );
+    const handlers = new Map<string, Handler>();
+    NodeVM.runInNewContext(`${source}\nt3Compaction(pi)`, {
+      pi: { on: (name: string, handler: Handler) => handlers.set(name, handler) },
+      estimateTokens: (message: { content: { text: string }[] }) =>
+        message.content[0]!.text.length / 4,
+    });
+    const hook = handlers.get("session_before_compact")!;
+    const result = (text: string) => ({ role: "toolResult", content: [{ type: "text", text }] });
+    const original = result("start" + "x".repeat(12_000) + "done");
+    const preparation = {
+      settings: { keepRecentTokens: 3000 },
+      tokensBefore: 30_000,
+      messagesToSummarize: [result("short")],
+      turnPrefixMessages: [] as Array<typeof original>,
+    };
+    assert.deepEqual(hook({ preparation }, {}), { cancel: true });
+    preparation.turnPrefixMessages.push(original);
+    assert.isUndefined(hook({ preparation }, {}));
+    const text = preparation.turnPrefixMessages[0]!.content[0]!.text;
+    assert.isAtMost(text.length, 2000);
+    assert.match(text, /^start.*done$/s);
+    assert.equal(original.content[0]!.text.length, 12009);
+    assert.deepEqual(preparation.messagesToSummarize, [result("short")]);
   });
 
   it("uses a prepared compaction only while its cut is still current", async () => {
@@ -839,7 +885,7 @@ describe("Pi background compaction", () => {
         customInstructions?: string;
         sessionFile?: string;
         tokensBefore?: number;
-        settings?: { reserveTokens?: number };
+        settings?: { reserveTokens?: number; keepRecentTokens?: number };
         modelId?: string;
       } = {},
     ) =>
@@ -847,6 +893,8 @@ describe("Pi background compaction", () => {
         {
           preparation: {
             firstKeptEntryId: "e4",
+            messagesToSummarize: [],
+            turnPrefixMessages: [],
             tokensBefore: overrides.tokensBefore ?? 150_000,
             settings: overrides.settings ?? { reserveTokens: 16_384 },
           },
@@ -876,6 +924,8 @@ describe("Pi background compaction", () => {
       { modelId: "small" },
       // 20k after the copy's compaction plus 170k since its cut does not fit under 183,616.
       { tokensBefore: 270_000 },
+      // It would fit once, but leave less than one retained step for the next tool call.
+      { tokensBefore: 262_000, settings: { reserveTokens: 16_384, keepRecentTokens: 3000 } },
       // A size Pi could not compute never counts as fitting.
       { tokensBefore: Number.NaN },
       { settings: {} },
