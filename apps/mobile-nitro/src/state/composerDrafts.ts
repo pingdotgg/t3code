@@ -125,21 +125,31 @@ export function setComposerDraftText(key: string, text: string): void {
   update(key, (draft) => ({ ...draft, text }));
 }
 
+function namedRecords(records: ReadonlyArray<ComposerContextRecord>, text: string) {
+  const named = new Set(collectComposerContextReferences(text).map((ref) => ref.contextId));
+  return records.filter((record) => named.has(record.contextId));
+}
+
 /**
  * Adds the record a mention chip names; false when the draft already holds as many records as a
  * message can carry. A record already attached is replaced, so a renamed thread sends its new title.
+ * Records whose chips were removed stay for undo until the limit, then make room.
  */
 export function addComposerDraftRecord(key: string, record: ComposerContextRecord): boolean {
-  const { records } = readComposerDraft(key);
+  const { records, text } = readComposerDraft(key);
   const attached = records.some((existing) => existing.contextId === record.contextId);
-  if (!attached && records.length >= COMPOSER_CONTEXT_MAX_RECORDS) return false;
+  const kept =
+    attached || records.length < COMPOSER_CONTEXT_MAX_RECORDS
+      ? records
+      : namedRecords(records, text);
+  if (!attached && kept.length >= COMPOSER_CONTEXT_MAX_RECORDS) return false;
   update(key, (draft) => ({
     ...draft,
     records: attached
       ? draft.records.map((existing) =>
           existing.contextId === record.contextId ? record : existing,
         )
-      : [...draft.records, record],
+      : [...kept, record],
   }));
   return true;
 }
@@ -149,8 +159,7 @@ export function composerDraftContext(
   key: string,
   text: string,
 ): ReadonlyArray<ComposerContextRecord> {
-  const named = new Set(collectComposerContextReferences(text).map((ref) => ref.contextId));
-  return readComposerDraft(key).records.filter((record) => named.has(record.contextId));
+  return namedRecords(readComposerDraft(key).records, text);
 }
 
 export function clearComposerDraft(key: string): void {

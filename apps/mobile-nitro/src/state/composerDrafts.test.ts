@@ -1,4 +1,4 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { COMPOSER_CONTEXT_MAX_RECORDS, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import {
   formatComposerContextReference,
   threadContextRecord,
@@ -31,6 +31,25 @@ it("sends the renamed thread's record for a chip written before the rename", () 
   addComposerDraftRecord("renamed", after);
 
   expect(composerDraftContext("renamed", text)).toEqual([after]);
+});
+
+it("drops records whose chips were removed only once the draft hits the context limit", () => {
+  const records = Array.from({ length: COMPOSER_CONTEXT_MAX_RECORDS }, (_, index) =>
+    threadContextRecord({ ...ref, threadId: ThreadId.make(`thread-${index}`) }, `${index}`),
+  );
+  const chips = records.map(formatComposerContextReference);
+  const extra = threadContextRecord({ ...ref, threadId: ThreadId.make("extra") }, "Extra");
+
+  setComposerDraftText("limit", chips.slice(1).join(" "));
+  for (const record of records) addComposerDraftRecord("limit", record);
+  expect(readComposerDraft("limit").records).toEqual(records);
+
+  setComposerDraftText("limit", chips.join(" "));
+  expect(addComposerDraftRecord("limit", extra)).toBe(false);
+
+  setComposerDraftText("limit", chips.slice(1).join(" "));
+  expect(addComposerDraftRecord("limit", extra)).toBe(true);
+  expect(readComposerDraft("limit").records).toEqual([...records.slice(1), extra]);
 });
 
 it("does not send a record whose chip sits inside a fenced code block", () => {
