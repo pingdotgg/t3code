@@ -16,7 +16,8 @@ export function highlighterLanguageOf(language: string): string {
   return language === "gitignore" ? "ini" : language;
 }
 
-const FENCE_TITLE_ATTR_REGEX = /(?:^|\s)(?:title|file(?:name)?)=(?:"([^"]+)"|'([^']+)'|(\S+))/i;
+const FENCE_TITLE_ATTR_REGEX =
+  /(?:^|\s)(?:title|file(?:name)?)=(?:"([^"]+)"|'([^']+)'|([^\s"']\S*))/i;
 const FENCE_FILENAME_TOKEN_REGEX = /^[\w@][\w@./-]*\.[A-Za-z0-9]+$/;
 
 export function extractFenceTitle(meta: string | undefined): string | null {

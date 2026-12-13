@@ -169,10 +169,11 @@ describe("scheduled task worktree base", () => {
       ...rootTask,
       workspaceStrategy: { type: "existing_worktree", worktreePath: "/work/project-a" },
     });
-    expect(changeDraftProject(checkout, other)).toMatchObject({
-      workspace: "existing_worktree",
-      checkoutPath: "",
-    });
+    const movedCheckout = changeDraftProject(checkout, other);
+    expect(movedCheckout).toMatchObject({ workspace: "existing_worktree", checkoutPath: "" });
+    expect(changeDraftProject(movedCheckout, rootTask.projectId).checkoutPath).toBe(
+      "/work/project-a",
+    );
     const bound = editDraft({
       ...rootTask,
       threadId: ThreadId.make("thread-bound"),

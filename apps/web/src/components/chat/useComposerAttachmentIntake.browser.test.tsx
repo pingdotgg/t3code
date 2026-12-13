@@ -352,6 +352,21 @@ it("names folded pastes from the draft's current files", async () => {
   store.clearComposerContent(target);
   await fold();
   expect(added).toEqual(["pasted-text.txt", "pasted-text.txt", "pasted-text.txt"]);
+
+  // A queued message being edited keeps its attachments outside the draft.
+  store.clearComposerContent(target);
+  added.length = 0;
+  let editIntake!: Intake;
+  await using _editScreen = await render(
+    <Harness
+      input={{ ...input, existingAttachmentNames: ["pasted-text.txt"] }}
+      ready={(value) => {
+        editIntake = value;
+      }}
+    />,
+  );
+  await act(async () => void editIntake.foldPastedText(largeText, false));
+  expect(added).toEqual(["pasted-text-2.txt"]);
 });
 
 function oversizedFile(name: string, sizeBytes: number, type = "application/x-7z-compressed") {

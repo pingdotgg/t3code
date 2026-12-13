@@ -127,6 +127,18 @@ describe("detectComposerTrigger", () => {
     });
   });
 
+  it("starts a new path query at a second mention after full-width punctuation", () => {
+    const text = "请看，@src/a.ts，@b";
+    expect(detectComposerTrigger(text, text.length)).toEqual({
+      kind: "path",
+      query: "b",
+      rangeStart: "请看，@src/a.ts，".length,
+      rangeEnd: text.length,
+    });
+    const named = "@docs/说明，草稿";
+    expect(detectComposerTrigger(named, named.length)).toMatchObject({ query: "docs/说明，草稿" });
+  });
+
   it.each([
     "budget $9.99",
     "*about $20/month*",

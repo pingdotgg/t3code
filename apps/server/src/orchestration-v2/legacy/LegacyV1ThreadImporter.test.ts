@@ -5,17 +5,20 @@ import {
   type OrchestrationMessageContext,
   ThreadId,
 } from "@t3tools/contracts";
+import * as Arr from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
+import * as TestClock from "effect/testing/TestClock";
 
 import { listLinkedPullRequestThreads } from "../../pullRequest/linkedThreads.ts";
 import * as EventSink from "../EventSink.ts";
 import * as EventStore from "../EventStore.ts";
 import * as LegacyV1ThreadImporter from "./LegacyV1ThreadImporter.ts";
+import * as ProjectionMaintenance from "../ProjectionMaintenance.ts";
 import * as ProjectionReplay from "../testkit/ProjectionReplay.ts";
 import * as ProjectionStore from "../ProjectionStore.ts";
 
@@ -44,11 +47,11 @@ const layerTest = Layer.mergeAll(
   layerEventSinkProvided,
   layerImporterProvided,
   layerProjectionReplayProvided,
+  ProjectionMaintenance.layer.pipe(Layer.provide(layerDatabase)),
 );
 
-const seedPendingTranscripts = Effect.gen(function* () {
+const seedLegacyThreads = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
-  const importer = yield* LegacyV1ThreadImporter.LegacyV1ThreadImporter;
   const threadIds = [ThreadId.make("thread:first"), ThreadId.make("thread:later")];
   yield* sql`
     INSERT INTO projection_projects (
@@ -79,8 +82,86 @@ const seedPendingTranscripts = Effect.gen(function* () {
           '2026-01-02T01:00:00.000Z', '2026-01-02T01:00:00.000Z')
     `;
   }
-  yield* importer.reconcileShells;
 });
+
+it.effect("resumes interrupted transcript batches after pruning removes their message events", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const importer = yield* LegacyV1ThreadImporter.LegacyV1ThreadImporter;
+    const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:first");
+    yield* seedLegacyThreads;
+    const replies = Arr.makeBy(51, (index) => ({
+      message_id: `reply:${String(index).padStart(2, "0")}`,
+      thread_id: threadId,
+      role: "assistant",
+      text: `Reply ${index}`,
+      is_streaming: 0,
+      created_at: "2026-01-01T12:00:00.000Z",
+      updated_at: "2026-01-01T12:00:00.000Z",
+    }));
+    yield* sql`INSERT INTO projection_thread_messages ${sql.insert(replies)}`;
+    yield* importer.reconcileShells;
+
+    yield* sql`
+      CREATE TEMP TRIGGER interrupt_batch
+      BEFORE INSERT ON orchestration_v2_projection_turn_items WHEN NEW.ordinal = 52
+      BEGIN
+        SELECT RAISE(ABORT, 'interrupted during the second batch');
+      END
+    `;
+    yield* importer.ensureTranscript(threadId).pipe(Effect.flip);
+    yield* sql`DROP TRIGGER interrupt_batch`;
+    // Only the first batch and the shell preview committed. The second batch reserved positions.
+    const partial = yield* projections.getThreadProjection(threadId);
+    assert.equal(partial.messages.length, 51);
+    assert.equal(partial.turnItems.length, 51);
+
+    yield* sql`
+      CREATE TEMP TRIGGER interrupt_import
+      BEFORE UPDATE OF transcript_imported_at ON orchestration_v2_legacy_imports
+      BEGIN
+        SELECT RAISE(ABORT, 'interrupted before marking the transcript complete');
+      END
+    `;
+    yield* importer.ensureTranscript(threadId).pipe(Effect.flip);
+    yield* sql`DROP TRIGGER interrupt_import`;
+
+    yield* maintenance.pruneEventStore();
+    yield* TestClock.adjust("1 day");
+    yield* maintenance.pruneEventStore();
+    assert.deepStrictEqual(
+      yield* sql`
+        SELECT event_type FROM orchestration_events
+        WHERE event_id IN ('migration:v1:message:reply:50', 'migration:v1:turn-item:reply:50')
+      `,
+      [{ event_type: "turn-item.updated" }],
+    );
+
+    assert.deepStrictEqual(yield* importer.ensureTranscript(threadId), {
+      importedThreadCount: 1,
+      importedMessageCount: 0,
+    });
+    const projection = yield* projections.getThreadProjection(threadId);
+    const expected = ["Old question", ...replies.map((reply) => reply.text), "Latest question"];
+    assert.deepStrictEqual(
+      projection.messages.map((message) => message.text),
+      expected,
+    );
+    assert.deepStrictEqual(
+      projection.turnItems.map((item) => item.ordinal),
+      expected.map((_, index) => index + 1),
+    );
+    assert.deepStrictEqual(
+      yield* sql`
+        SELECT imported_message_count FROM orchestration_v2_legacy_imports
+        WHERE thread_id = ${threadId} AND transcript_imported_at IS NOT NULL
+      `,
+      [{ imported_message_count: expected.length }],
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
 
 it.effect(
   "keeps hydrating later transcripts after a defect and leaves the failed thread pending",
@@ -89,7 +170,8 @@ it.effect(
       const sql = yield* SqlClient.SqlClient;
       const importer = yield* LegacyV1ThreadImporter.LegacyV1ThreadImporter;
       const projections = yield* ProjectionStore.ProjectionStoreV2;
-      yield* seedPendingTranscripts;
+      yield* seedLegacyThreads;
+      yield* importer.reconcileShells;
 
       yield* importer.importPendingTranscripts.pipe(
         Effect.provideService(Statement.CurrentTransformer, (statement) => {
