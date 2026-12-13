@@ -363,3 +363,40 @@ describe("extractKeybindingOverrides", () => {
     expect(mergeWithDefaultKeybindings(compactSidebarOverride)).toEqual(standardSidebarOverride);
   });
 });
+
+describe("usage period defaults", () => {
+  // macOS takes Cmd+Shift+3 and Cmd+Shift+4 for screenshots before the app sees them.
+  it("avoids the macOS screenshot shortcuts on Mac", () => {
+    const usagePeriodRules = DEFAULT_KEYBINDINGS.filter((rule) =>
+      rule.command.startsWith("usage.period."),
+    );
+    for (const key of ["mod+shift+3", "mod+shift+4"]) {
+      const rule = usagePeriodRules.find((candidate) => candidate.key === key);
+      expect(rule?.when).toBe("usagePageOpen && !isMac");
+    }
+    expect(
+      usagePeriodRules
+        .filter((rule) => rule.when === "usagePageOpen && isMac")
+        .map((rule) => [rule.key, rule.command]),
+    ).toEqual([
+      ["mod+alt+3", "usage.period.month"],
+      ["mod+alt+4", "usage.period.quarter"],
+    ]);
+
+    const commandOptionThree = {
+      key: "£",
+      code: "Digit3",
+      metaKey: true,
+      ctrlKey: false,
+      shiftKey: false,
+      altKey: true,
+    };
+    expect(
+      DEFAULT_RESOLVED_KEYBINDINGS.filter(
+        (rule) =>
+          rule.command.startsWith("usage.period.") &&
+          matchesKeybindingShortcut(commandOptionThree, rule.shortcut, "MacIntel"),
+      ).map((rule) => rule.command),
+    ).toEqual(["usage.period.month"]);
+  });
+});
