@@ -1072,12 +1072,22 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         let pages = secondaryNavigation.viewControllers
         let columns = ChatColumns(inspector: nav)
         self.columns = columns
-        updateSidebar()
-        secondaryNavigation.setViewControllers([columns], animated: false)
-        secondaryNavigation.setNavigationBarHidden(true, animated: false)
-        columns.main.setViewControllers(pages, animated: false)
-        displayColumns()
-        revealChat()
+        func attach() {
+            updateSidebar()
+            secondaryNavigation.setViewControllers([columns], animated: false)
+            secondaryNavigation.setNavigationBarHidden(true, animated: false)
+            columns.main.setViewControllers(pages, animated: false)
+            displayColumns()
+            revealChat()
+        }
+        // Chat changes halves on Duo. Sliding out the sidebar at the same time
+        // leaves a narrow strip of chat under the hinge until the animation ends.
+        if hasHinge, geometry?.pinsSidebar == true, displayMode == .oneBesideSecondary {
+            UIView.performWithoutAnimation {
+                attach()
+                view.layoutIfNeeded()
+            }
+        } else { attach() }
     }
 
     private func sidebarOverride(in geometry: WorkspaceGeometry) -> DisplayMode? {

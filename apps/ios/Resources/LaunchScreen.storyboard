@@ -12,11 +12,28 @@
                     <view key="view" contentMode="scaleToFill" id="uCn-SQ-nYm">
                         <rect key="frame" x="0.0" y="0.0" width="393" height="852"/>
                         <autoresizingMask key="autoresizingMask" widthSizable="YES" heightSizable="YES"/>
+                        <subviews>
+                            <imageView userInteractionEnabled="NO" contentMode="scaleAspectFit" image="T3Mark" translatesAutoresizingMaskIntoConstraints="NO" id="mbn-55-kfi">
+                                <rect key="frame" x="156.5" y="402" width="80" height="48"/>
+                                <color key="tintColor" white="1" alpha="1" colorSpace="custom" customColorSpace="genericGamma22GrayColorSpace"/>
+                                <constraints>
+                                    <constraint firstAttribute="width" constant="80" id="nvX-Bz-5lw"/>
+                                    <constraint firstAttribute="height" constant="48" id="PJb-Mc-WJy"/>
+                                </constraints>
+                            </imageView>
+                        </subviews>
                         <color key="backgroundColor" white="0.0" alpha="1" colorSpace="custom" customColorSpace="genericGamma22GrayColorSpace"/>
+                        <constraints>
+                            <constraint firstItem="mbn-55-kfi" firstAttribute="centerX" secondItem="uCn-SQ-nYm" secondAttribute="centerX" id="5yH-M4-VK8"/>
+                            <constraint firstItem="mbn-55-kfi" firstAttribute="centerY" secondItem="uCn-SQ-nYm" secondAttribute="centerY" id="Ho9-B9-Ivr"/>
+                        </constraints>
                     </view>
                 </viewController>
                 <placeholder placeholderIdentifier="IBFirstResponder" id="pS4-zI-x45" userLabel="First Responder" sceneMemberID="firstResponder"/>
             </objects>
         </scene>
     </scenes>
+    <resources>
+        <image name="T3Mark" width="53" height="32"/>
+    </resources>
 </document>
