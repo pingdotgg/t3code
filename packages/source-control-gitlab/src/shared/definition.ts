@@ -102,10 +102,12 @@ export const definition = defineSourceControl({
   // `new` is glab's alias for `create`.
   changeRequestCreateCommand: /\bglab\s+mr\s+(?:create|new)\b/u,
   // Bot users, unlike GitHub's, have real profile pages.
-  authorProfileUrl: (login, repositoryUrl) =>
+  authorProfileUrl: ({ login }, repositoryUrl) =>
     new URL(`/${encodeURIComponent(login)}`, repositoryUrl).toString(),
   referenceAutolinks: gitLabReferenceAutolinks,
   reviewSummaryRequired: () => false,
+  // Approvals arrive as system notes, which activity leaves out.
+  omitsReviewVerdicts: true,
   checkoutCommandArgument: (input) => CHECKOUT_COMMAND.exec(input)?.[1]?.trim() ?? null,
   isChangeRequestReference: (url) => CHANGE_REQUEST_REFERENCE.test(url),
   checkoutChangeRequestHost: () => null,

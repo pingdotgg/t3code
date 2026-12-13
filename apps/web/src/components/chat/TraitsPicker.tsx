@@ -22,7 +22,7 @@ import {
   isClaudeUltrathinkPrompt,
   resolveSelectableModel,
 } from "@t3tools/shared/model";
-import { msg, T, useMessages } from "gt-react";
+import { msg, T, useMessages, type Msg } from "gt-react";
 import { memo } from "react";
 import { GaugeIcon } from "lucide-react";
 import {
@@ -56,11 +56,11 @@ export function readPromptUltrathink(prompt: string): PromptUltrathink {
   return isClaudeUltrathinkPrompt(prompt.replace(/^Ultrathink:\s*/i, "")) ? "body" : "prefix";
 }
 
-const SAVED_OPTION_LABELS: Readonly<Record<string, string>> = {
-  agent: msg("Agent", { $context: "model option name" }),
-  effort: msg("Effort", { $context: "model option name" }),
+const SAVED_OPTION_LABELS: Readonly<Record<string, string | Msg>> = {
+  agent: msg({ context: "model option name" })`Agent`,
+  effort: msg({ context: "model option name" })`Effort`,
   reasoningEffort: msg("Reasoning effort"),
-  variant: msg("Reasoning", { $context: "model option name" }),
+  variant: msg({ context: "model option name" })`Reasoning`,
 };
 
 function savedOptionLabel(id: string, resolve: MessageResolver): string {
@@ -285,7 +285,9 @@ export function getReasoningTraitStep(input: {
       .map((value) => ordered.findIndex((option) => option.id === value))
       .find((index) => index >= 0) ?? -1;
   const next = [...ordered.slice(position + 1), ...ordered.slice(0, Math.max(position, 0))].find(
-    (option) => choices.includes(option),
+    // A long-running turn requires an explicit pick, even when cycling past Ultra.
+    (option) =>
+      choices.includes(option) && !(input.provider === "codex" && option.id === "persistent"),
   );
   const change = next && getTraitSelectChange(selected, descriptor, input.prompt, next.id);
   return change?.modelOptions ? { prompt: change.prompt, modelOptions: change.modelOptions } : null;

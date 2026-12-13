@@ -12,7 +12,7 @@ type SelectDescriptor = Extract<ProviderOptionDescriptor, { type: "select" }>;
 
 // Older servers offer Ultracode as a level. It changes the workflow, so it keeps its name.
 // Max and Ultra sit above the bar scale. Default leaves the level to the agent.
-const NAMED_LEVELS = new Set(["ultracode", "max", "default", "ultra"]);
+const NAMED_LEVELS = new Set(["ultracode", "max", "default", "ultra", "persistent"]);
 const OFF_LEVELS = new Set(["off", "none"]);
 // More bars than this no longer fit the glyph's height in whole pixels.
 const MAX_BARS = 7;
@@ -44,7 +44,7 @@ export function resolveEffortGlyph(descriptor: SelectDescriptor, current: string
 }
 
 /** Bar heights that rise by one whole-pixel step, from about half height up to `maxBar`. */
-export function effortBarHeights(count: number, maxBar: number): number[] {
+function effortBarHeights(count: number, maxBar: number): number[] {
   // Rounding each bar separately mixes 1px and 2px steps, so round the step once.
   const step = Math.max(1, Math.round(maxBar / 2 / Math.max(count - 1, 1)));
   return Array.from({ length: count }, (_, index) => maxBar - (count - 1 - index) * step);

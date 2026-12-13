@@ -7,6 +7,7 @@ import type {
 } from "@t3tools/contracts";
 
 import { replaceTextRange } from "./composerTrigger.ts";
+import { foldSearchText } from "./path.ts";
 
 export type PullRequestComposerTrigger = {
   readonly query: string;
@@ -76,11 +77,16 @@ export function pullRequestCompletionKey(
   trigger: Pick<PullRequestComposerTrigger, "sigil" | "query"> | null,
 ): string | null {
   if (trigger === null) return null;
+  // Only an oversized query is composed: some hosts route on a short query's UTF-16 length.
+  const query =
+    trigger.query.length > MAX_COMPLETION_SEARCH_UNITS
+      ? trigger.query.normalize("NFC")
+      : trigger.query;
   let end = MAX_COMPLETION_SEARCH_UNITS;
-  const before = trigger.query.charCodeAt(end - 1);
-  const after = trigger.query.charCodeAt(end);
+  const before = query.charCodeAt(end - 1);
+  const after = query.charCodeAt(end);
   if (before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff) end -= 1;
-  return `${trigger.sigil}${trigger.query.slice(0, end)}`;
+  return `${trigger.sigil}${query.slice(0, end)}`;
 }
 
 /**
@@ -96,17 +102,22 @@ export function debouncedPullRequestCompletionSearch(
     : undefined;
 }
 
+/** Search folding plus final sigma "ς", which lowercases apart from "σ". */
+export function foldPullRequestCompletionSearch(text: string): string {
+  return foldSearchText(text).replace(/ς/g, "σ");
+}
+
 export function narrowPullRequestMentions<A extends { login: string; name: string | null }>(
   users: ReadonlyArray<A>,
   typed: string,
   limit: number,
 ): A[] {
-  const needle = typed.toLowerCase();
+  const needle = foldPullRequestCompletionSearch(typed);
   return users
     .filter(
       (user) =>
-        user.login.toLowerCase().includes(needle) ||
-        (user.name?.toLowerCase().includes(needle) ?? false),
+        foldPullRequestCompletionSearch(user.login).includes(needle) ||
+        (user.name !== null && foldPullRequestCompletionSearch(user.name).includes(needle)),
     )
     .slice(0, limit);
 }
@@ -119,13 +130,13 @@ export function narrowPullRequestReferences<
   trigger: Pick<PullRequestComposerTrigger, "sigil" | "query">,
   limit: number,
 ): A[] {
-  const needle = trigger.query.toLowerCase();
+  const needle = foldPullRequestCompletionSearch(trigger.query);
   return candidates
     .filter(
       (candidate) =>
         candidate.reference.startsWith(trigger.sigil) &&
         (String(candidate.number).startsWith(needle) ||
-          candidate.title.toLowerCase().includes(needle)),
+          foldPullRequestCompletionSearch(candidate.title).includes(needle)),
     )
     .slice(0, limit);
 }

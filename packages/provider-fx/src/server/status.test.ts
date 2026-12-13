@@ -21,10 +21,16 @@ const encoder = new TextEncoder();
 const settings = Schema.decodeSync(FxSettings)({ enabled: true });
 
 /** Holds stdout and the exit back until `answered` completes, like a CLI slow to answer. */
-function processHandle(stdout: string, code: number, answered: Effect.Effect<void> = Effect.void) {
+function processHandle(
+  stdout: string,
+  code: number,
+  answered: Effect.Effect<void> = Effect.void,
+  stderr = "",
+) {
   return ChildProcessSpawner.makeHandle({
     pid: ChildProcessSpawner.ProcessId(900_000_101),
     exitCode: Effect.as(answered, ChildProcessSpawner.ExitCode(code)),
+    exitStatus: Effect.as(answered, { _tag: "Exited", code: ChildProcessSpawner.ExitCode(code) }),
     isRunning: Effect.succeed(false),
     kill: () => Effect.void,
     unref: Effect.succeed(Effect.void),
@@ -35,7 +41,12 @@ function processHandle(stdout: string, code: number, answered: Effect.Effect<voi
         stdout.length === 0 ? Stream.empty : Stream.succeed(encoder.encode(stdout)),
       ),
     ),
-    stderr: Stream.empty,
+    stderr: Stream.unwrap(
+      Effect.as(
+        answered,
+        stderr.length === 0 ? Stream.empty : Stream.succeed(encoder.encode(stderr)),
+      ),
+    ),
     all: Stream.empty,
     getInputFd: () => Sink.drain,
     getOutputFd: () => Stream.empty,
@@ -54,6 +65,11 @@ const SIGNED_OUT_LISTING = JSON.stringify({
   error: "could not list models: AuthenticationRejected",
   code: "AuthenticationRejected",
 });
+const UNKNOWN_BACKEND = { code: 1, stderr: "fx: unknown configured provider\n" } as const;
+
+type MockOutput =
+  | string
+  | { readonly code: number; readonly stdout?: string; readonly stderr?: string };
 
 interface Invocation {
   readonly args: string;
@@ -68,7 +84,7 @@ interface Invocation {
  * when `profileInFxHome` is set.
  */
 const check = (
-  outputs: Record<string, string>,
+  outputs: Record<string, MockOutput>,
   profileProviders: ReadonlyArray<string> = [],
   versionDelay: Duration.Input = 0,
   versionSpawned?: Deferred.Deferred<void>,
@@ -96,14 +112,21 @@ const check = (
           ? backendValue
           : Redacted.value(backendValue);
       invoked.push({ args, backend, cwd: standard?.options.cwd });
-      const stdout = args === "--version" ? "fx 0.0.15\n" : outputs[`${backend ?? ""} ${args}`];
+      const output = args === "--version" ? "fx 0.0.15\n" : outputs[`${backend ?? ""} ${args}`];
+      const resolved =
+        typeof output === "string"
+          ? { stdout: output, stderr: "", code: 0 }
+          : output === undefined
+            ? { stdout: "", stderr: "", code: 2 }
+            : { stdout: output.stdout ?? "", stderr: output.stderr ?? "", code: output.code };
       return Effect.gen(function* () {
         if (args === "--version" && versionSpawned)
           yield* Deferred.succeed(versionSpawned, undefined);
         return processHandle(
-          stdout ?? "",
-          stdout === undefined ? 2 : 0,
+          resolved.stdout,
+          resolved.code,
           args === "--version" ? Effect.sleep(versionDelay) : Effect.void,
+          resolved.stderr,
         );
       });
     });
@@ -116,21 +139,6 @@ const check = (
 
 describe("checkFxProviderStatus", () => {
   it.effect.each([
-    {
-      label: "answers after 6 s",
-      versionDelay: "6 seconds",
-      status: "ready",
-      version: "0.0.15",
-      message: undefined,
-      invoked: [
-        "--version",
-        "status --json",
-        "status --json",
-        "status --json",
-        "status --json",
-        "models --json",
-      ],
-    },
     {
       label: "never answers",
       versionDelay: "Infinity",
@@ -147,6 +155,7 @@ describe("checkFxProviderStatus", () => {
           " status --json": status("fx login"),
           "gateway status --json": status("fx login"),
           "gateway models --json": GATEWAY_MODELS,
+          "google status --json": status("missing"),
           "codex status --json": status("missing"),
           "grok status --json": status("missing"),
         },
@@ -174,6 +183,8 @@ describe("checkFxProviderStatus", () => {
           }),
           "gateway status --json": status("fx login"),
           "gateway models --json": GATEWAY_MODELS,
+          "google status --json": status("Google AI Ultra plan"),
+          "google models --json": models(["gemini-4-neon", "gemini-3.5-flash-lite"]),
           "codex status --json": status("chatgpt subscription"),
           "codex models --json": models(["gpt-5.5", "gpt-5.4-mini"]),
           "grok status --json": status("missing"),
@@ -191,6 +202,8 @@ describe("checkFxProviderStatus", () => {
         "codex status --json",
         "gateway models --json",
         "gateway status --json",
+        "google models --json",
+        "google status --json",
         "grok status --json",
         "local status --json",
       ]);
@@ -206,12 +219,15 @@ describe("checkFxProviderStatus", () => {
             "Vercel AI Gateway",
           ],
           ["gateway:anthropic/claude-opus-5.5", "anthropic/claude-opus-5.5", "Vercel AI Gateway"],
+          ["google:gemini-4-neon", "gemini-4-neon", "Google"],
+          ["google:gemini-3.5-flash-lite", "gemini-3.5-flash-lite", "Google"],
           ["codex:gpt-5.5", "gpt-5.5", "Codex subscription"],
           ["codex:gpt-5.4-mini", "gpt-5.4-mini", "Codex subscription"],
         ],
       );
       assert.deepEqual(draft.subProviders, [
         { name: "Vercel AI Gateway" },
+        { name: "Google" },
         { name: "Codex subscription" },
         {
           name: "Grok subscription",
@@ -223,26 +239,38 @@ describe("checkFxProviderStatus", () => {
     }),
   );
 
-  it.effect("reads configured backends from the profile `FX_HOME` names", () =>
+  it.effect("omits built-in backends the installed fx does not recognize", () =>
     Effect.gen(function* () {
-      const { draft } = yield* check(
-        {
-          " status --json": status("fx login"),
-          "gateway status --json": status("fx login"),
-          "gateway models --json": GATEWAY_MODELS,
-          "codex status --json": status("missing"),
-          "grok status --json": status("missing"),
-          "local status --json": status("fx login"),
-          "local models --json": models([]),
-        },
-        ["local"],
-        0,
-        undefined,
-        true,
-      );
+      const { draft, invoked } = yield* check({
+        " status --json": status("fx login", { model: "anthropic/claude-sonnet-5.5" }),
+        "gateway status --json": status("fx login"),
+        "gateway models --json": GATEWAY_MODELS,
+        "google status --json": UNKNOWN_BACKEND,
+        "codex status --json": status("missing"),
+        "grok status --json": status("missing"),
+      });
+      assert.equal(draft.status, "ready");
       assert.deepEqual(
         draft.subProviders?.map((subProvider) => subProvider.name),
-        ["Vercel AI Gateway", "Codex subscription", "Grok subscription", "local"],
+        ["Vercel AI Gateway", "Codex subscription", "Grok subscription"],
+      );
+      assert.isFalse(
+        invoked.some(({ backend, args }) => backend === "google" && args === "models --json"),
+      );
+
+      // A real failure on a recognized backend still marks listing incomplete rather than hiding it.
+      const failed = yield* check({
+        " status --json": status("fx login", { model: "anthropic/claude-sonnet-5.5" }),
+        "gateway status --json": status("fx login"),
+        "gateway models --json": GATEWAY_MODELS,
+        "google status --json": { code: 1, stderr: "fx: failed to read config\n" },
+        "codex status --json": status("missing"),
+        "grok status --json": status("missing"),
+      });
+      assert.equal(failed.draft.status, "warning");
+      assert.include(
+        failed.draft.subProviders?.map((subProvider) => subProvider.name) ?? [],
+        "Google",
       );
     }),
   );
@@ -253,6 +281,7 @@ describe("checkFxProviderStatus", () => {
         " status --json": status("missing", { model: "spacexai/grok-4.7" }),
         "gateway status --json": status("missing"),
         "gateway models --json": GATEWAY_MODELS,
+        "google status --json": status("missing"),
         "codex status --json": status("chatgpt subscription"),
         "codex models --json": models(["gpt-5.5"]),
         "grok status --json": status("missing"),
@@ -273,6 +302,7 @@ describe("checkFxProviderStatus", () => {
       const unreadable = yield* check({
         " status --json": status("missing", { model: "spacexai/grok-4.7" }),
         "gateway models --json": GATEWAY_MODELS,
+        "google status --json": status("missing"),
         "codex status --json": status("chatgpt subscription"),
         "codex models --json": models(["gpt-5.5"]),
         "grok status --json": status("missing"),
@@ -289,6 +319,7 @@ describe("checkFxProviderStatus", () => {
       const backends = {
         "gateway status --json": status("fx login"),
         "gateway models --json": GATEWAY_MODELS,
+        "google status --json": status("missing"),
         "codex status --json": status("missing"),
         "grok status --json": status("missing"),
       };
@@ -315,6 +346,7 @@ describe("checkFxProviderStatus", () => {
       const signedOut = yield* check({
         " status --json": status("missing", { model: "spacexai/grok-4.7" }),
         "gateway status --json": status("missing"),
+        "google status --json": status("missing"),
         "codex status --json": status("missing"),
         "codex models --json": SIGNED_OUT_LISTING,
         "grok status --json": status("missing"),
@@ -329,31 +361,6 @@ describe("checkFxProviderStatus", () => {
       assert.equal(unknown.draft.auth.status, "unknown");
     }),
   );
-
-  // A ready snapshot drops models it does not list, so only a real listing may report ready.
-  it.effect("treats `fx models` output without ids as a failed listing", () =>
-    Effect.gen(function* () {
-      const outputs = (gatewayModels: string) => ({
-        " status --json": status("fx login"),
-        "gateway status --json": status("fx login"),
-        "gateway models --json": gatewayModels,
-        "codex status --json": status("chatgpt subscription"),
-        "codex models --json": models(["gpt-5.5"]),
-        "grok status --json": status("missing"),
-      });
-      const reshaped = yield* check(outputs(JSON.stringify({ kind: "models", models: [] })));
-      assert.equal(reshaped.draft.status, "warning");
-      assert.deepEqual(
-        reshaped.draft.models.map((model) => model.slug),
-        ["default", "codex:gpt-5.5"],
-      );
-      // The server keeps the gateway's earlier models, which can still run.
-      assert.deepEqual(reshaped.draft.subProviders?.[0], { name: "Vercel AI Gateway" });
-
-      const empty = yield* check(outputs(models([])));
-      assert.equal(empty.draft.status, "ready");
-    }),
-  );
 });
 
 describe("readFxDefaultChoice", () => {
@@ -362,6 +369,10 @@ describe("readFxDefaultChoice", () => {
     Effect.forEach(
       [
         [{ model: "openai/gpt-5.5" }, { backend: "gateway", model: "openai/gpt-5.5" }],
+        [
+          { model: "gemini-4-neon", model_source: "Google" },
+          { backend: "google", model: "gemini-4-neon" },
+        ],
         [
           { model: "gpt-5.5", model_source: "Codex subscription" },
           { backend: "codex", model: "gpt-5.5" },

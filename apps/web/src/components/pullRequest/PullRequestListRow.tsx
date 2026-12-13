@@ -6,6 +6,7 @@ import type {
 import type { ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
+import { textDirection } from "~/textDirection";
 import { RelativeTime } from "~/components/RelativeTime";
 
 import { MiddleTruncate } from "../ui/middle-truncate";
@@ -18,6 +19,9 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 export const PULL_REQUEST_ROW_CLASS =
   "group/pr-row flex w-full items-center gap-2 rounded-md py-1 pr-1 text-left";
+
+export const PULL_REQUEST_PAGE_ROW_CLASS =
+  "min-w-0 flex-1 cursor-pointer px-3 py-2.5 focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring";
 
 export const PULL_REQUEST_ROW_NUMBER_CLASS =
   "shrink-0 font-mono text-xs tabular-nums text-muted-foreground";
@@ -67,7 +71,7 @@ export function PullRequestRowLines({
   updatedAt,
 }: {
   number: ReactNode;
-  title: ReactNode;
+  title: string;
   status?: ReactNode;
   signals?: ReactNode;
   meta?: ReactNode;
@@ -78,7 +82,9 @@ export function PullRequestRowLines({
     <span className="min-w-0 flex-1">
       <span className="flex min-w-0 items-center gap-1.5">
         {number}
-        <span className="min-w-0 truncate text-sm">{title}</span>
+        <span className="min-w-0 truncate text-sm" dir={textDirection(title)}>
+          {title}
+        </span>
         {signals ? (
           <span className="flex shrink-0 items-center gap-1 text-2xs">{signals}</span>
         ) : null}

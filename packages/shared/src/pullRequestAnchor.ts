@@ -38,6 +38,8 @@ function normalizePullRequestCommentAnchor(anchor: string): string {
     .replace(/^(?:r|discussion-diff-)(\d+)(?:[lr]\d+(?:-[lr]\d+)?)?$/, "discussion_r$1");
 }
 
+const COMMIT_ID = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i;
+
 // GitHub pull request tabs and their GitLab merge request equivalents. Forgejo and Gitea spell the
 // path `/pulls/`; Bitbucket spells it `/pull-requests/` and its code tab `diff`.
 function pullRequestPathTab(pathname: string): PullRequestAnchor | null {
@@ -53,7 +55,7 @@ function pullRequestPathTab(pathname: string): PullRequestAnchor | null {
       return { kind: "code" };
     case "commits":
       if (rest === "") return { kind: "commits" };
-      return /^[a-f0-9]{40}\/?$/i.test(rest) ? { kind: "code" } : null;
+      return COMMIT_ID.test(rest.replace(/\/$/, "")) ? { kind: "code" } : null;
     case "checks":
     case "pipelines":
       return rest === "" ? { kind: "checks" } : null;
@@ -127,16 +129,23 @@ export function parsePullRequestAnchor(url: string | null | undefined): PullRequ
   }
   const fallback = pullRequestPathTab(parsed.pathname) ?? azureDevOpsQueryTab(parsed);
   const anchor = pullRequestUrlHash(url);
-  const gitLab = gitLabDiffAnchor(
-    anchor,
-    /\/-\/merge_requests\/\d+\/diffs\/?$/i.test(parsed.pathname)
-      ? parsed.searchParams.get("file")
-      : null,
-  );
+  const isGitLabMergeRequest = /\/-\/merge_requests\/\d+(?:\/|$)/i.test(parsed.pathname);
+  const gitLab = isGitLabMergeRequest
+    ? gitLabDiffAnchor(
+        anchor,
+        /\/-\/merge_requests\/\d+\/diffs\/?$/i.test(parsed.pathname)
+          ? parsed.searchParams.get("file")
+          : null,
+      )
+    : null;
   if (gitLab) return gitLab;
   if (!anchor) return fallback;
-  // GitHub line ranges may cross diff sides; file digests were MD5 before SHA-256.
-  const diff = /^diff-([a-f0-9]+)(?:([LR])(\d+)(?:-([LR])(\d+))?)?$/i.exec(anchor);
+  // GitHub line ranges may cross diff sides; file digests were MD5 before SHA-256. Only digest
+  // lengths `pullRequestDiffPathMatches` can match name a file; `#diff-a` is a heading.
+  const diff =
+    /^diff-([a-f0-9]{9}|[a-f0-9]{32}|[a-f0-9]{40}|[a-f0-9]{64})(?:([LR])(\d+)(?:-([LR])(\d+))?)?$/i.exec(
+      anchor,
+    );
   if (diff) {
     const start = Number(diff[3]);
     const end = Number(diff[5] ?? diff[3]);
@@ -159,7 +168,8 @@ export function parsePullRequestAnchor(url: string | null | undefined): PullRequ
     };
   }
   if (
-    /^(?:(?:issuecomment-|pullrequestreview-|discussion_r|r|commitcomment-|event-|note_|comment-)\d+|discussion-diff-\d+(?:[LR]\d+(?:-[LR]\d+)?)?)$/i.test(
+    (isGitLabMergeRequest && /^note_\d+$/i.test(anchor)) ||
+    /^(?:(?:issuecomment-|pullrequestreview-|discussion_r|r|commitcomment-|event-|comment-)\d+|discussion-diff-\d+(?:[LR]\d+(?:-[LR]\d+)?)?)$/i.test(
       anchor,
     )
   ) {
@@ -219,8 +229,8 @@ export function pullRequestLinkCommit(url: string | null | undefined): string | 
     const { pathname, searchParams } = new URL(url);
     const commit = /\/-\/merge_requests\/\d+\/diffs\/?$/i.test(pathname)
       ? searchParams.get("commit_id")
-      : /\/pulls?\/\d+\/commits\/([a-f0-9]{40})\/?$/i.exec(pathname)?.[1];
-    return commit && /^[a-f0-9]{40}$/i.test(commit) ? commit.toLowerCase() : null;
+      : /\/pulls?\/\d+\/commits\/([a-f0-9]+)\/?$/i.exec(pathname)?.[1];
+    return commit && COMMIT_ID.test(commit) ? commit.toLowerCase() : null;
   } catch {
     return null;
   }

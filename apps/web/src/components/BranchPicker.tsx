@@ -33,6 +33,7 @@ export function BranchPicker({
   isFetchingNextPage,
   onLoadNext,
   statusText,
+  isLoadingRefs = false,
   notice,
   originControl,
   popupProps,
@@ -52,6 +53,7 @@ export function BranchPicker({
   isFetchingNextPage: boolean;
   onLoadNext: () => void;
   statusText: string | null;
+  isLoadingRefs?: boolean;
   notice?: string | null | undefined;
   originControl?: { checked: boolean; onCheckedChange: (checked: boolean) => void } | undefined;
   popupProps: Omit<ComponentProps<typeof ComboboxPopup>, "children">;
@@ -107,7 +109,7 @@ export function BranchPicker({
       {children}
       <ComboboxPopup {...popupProps}>
         <ComboboxSearchInput
-          placeholder={gt("Search refs...")}
+          placeholder={gt`Search refs...`}
           value={query}
           onChange={(event) => {
             onQueryChange(event.target.value);
@@ -128,9 +130,11 @@ export function BranchPicker({
           }}
         />
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-          <ComboboxEmpty>
-            <T>No refs found.</T>
-          </ComboboxEmpty>
+          {!isLoadingRefs ? (
+            <ComboboxEmpty>
+              <T>No refs found.</T>
+            </ComboboxEmpty>
+          ) : null}
           <div className="relative flex min-h-0 w-full max-h-56 flex-1 flex-col overflow-hidden">
             <ComboboxListVirtualized className="flex size-full min-h-0 min-w-0 flex-col">
               <LegendList<string>
@@ -175,7 +179,7 @@ export function BranchPicker({
                     id={startFromOriginSwitchId}
                     checked={originControl.checked}
                     size="sm"
-                    aria-label={gt("Start worktree from remote")}
+                    aria-label={gt`Start worktree from remote`}
                     onCheckedChange={(checked) => originControl.onCheckedChange(Boolean(checked))}
                   />
                 </label>
@@ -222,13 +226,13 @@ export function BranchPickerRefItem({
   const hasSecondaryWorktree =
     refName.worktreePath && activeProjectCwd && refName.worktreePath !== activeProjectCwd;
   const badge = refName.current
-    ? gt("current", { $context: "git ref badge, the checked-out branch" })
+    ? gt({ context: "git ref badge, the checked-out branch" })`current`
     : hasSecondaryWorktree
-      ? gt("worktree", { $context: "git ref badge, checked out in another worktree" })
+      ? gt({ context: "git ref badge, checked out in another worktree" })`worktree`
       : refName.isRemote
-        ? gt("remote", { $context: "git ref badge, a remote branch" })
+        ? gt({ context: "git ref badge, a remote branch" })`remote`
         : refName.isDefault
-          ? gt("default", { $context: "git ref badge, the default branch" })
+          ? gt({ context: "git ref badge, the default branch" })`default`
           : null;
   return (
     <ComboboxItem

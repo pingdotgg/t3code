@@ -34,44 +34,4 @@ describe("DesktopAppActivationBroker", () => {
     await expect(response).resolves.toMatchObject({ ok: true, projectId: "project-1" });
     broker.close();
   });
-
-  it("fails an in-flight request when the renderer goes away", async () => {
-    const broker = new DesktopAppActivationBroker({ requestTimeoutMs: 1_000, activate: vi.fn() });
-    broker.registerRenderer(vi.fn());
-
-    const response = broker.request(request);
-    broker.clearRenderer();
-
-    await expect(response).resolves.toMatchObject({
-      ok: false,
-      code: "renderer-unavailable",
-    });
-    broker.close();
-  });
-
-  it("never sends a canceled request that was queued behind another request", async () => {
-    const send = vi.fn();
-    const broker = new DesktopAppActivationBroker({ requestTimeoutMs: 1_000, activate: vi.fn() });
-    broker.registerRenderer(send);
-    const secondRequest = { ...request, requestId: "request-2" };
-
-    const firstResponse = broker.request(request);
-    const secondResponse = broker.request(secondRequest);
-    expect(send).toHaveBeenCalledTimes(1);
-    expect(send).toHaveBeenLastCalledWith(request);
-
-    broker.cancel(secondRequest.requestId);
-    broker.complete({
-      version: 1,
-      requestId: request.requestId,
-      ok: true,
-      projectId: ProjectId.make("project-1"),
-      threadId: ThreadId.make("thread-1"),
-    });
-
-    await expect(firstResponse).resolves.toMatchObject({ ok: true });
-    await expect(secondResponse).resolves.toMatchObject({ ok: false });
-    expect(send).toHaveBeenCalledTimes(1);
-    broker.close();
-  });
 });

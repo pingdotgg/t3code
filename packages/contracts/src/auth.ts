@@ -521,6 +521,11 @@ export const AuthCreatePairingCredentialInput = Schema.Union([
     ...pairingCredentialFields,
     access: Schema.optionalKey(AuthMcpClientAccess),
     purpose: Schema.optionalKey(Schema.Undefined),
+    /**
+     * Only a proof from the requesting session's own DPoP key can redeem the code, so a code
+     * read off a plain-HTTP network is useless to anyone else. Hosts advertise `sessionKeyPairing`.
+     */
+    bindToSessionKey: Schema.optionalKey(Schema.Literal(true)),
   }),
   Schema.Struct({
     ...pairingCredentialFields,

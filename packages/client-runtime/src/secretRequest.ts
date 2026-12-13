@@ -11,8 +11,8 @@ import {
 import { builtInSecretProviderDefinitions } from "@t3tools/secret-provider-definitions/registry";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { mFallback, msg, type Msg } from "gt-i18n";
+import type { M } from "gt-i18n";
 
 export type SecretRequestItem = Extract<
   OrchestrationV2TurnItem,
@@ -22,7 +22,7 @@ export type SecretRequestItem = Extract<
 /** A `file` request lets the agent's commands read the value, so its card must not promise more. */
 export const secretRequestPrivacyNote = (
   item: Pick<SecretRequestItem, "delivery" | "fields">,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ) =>
   item.delivery !== "file"
     ? resolve(msg("Stored securely, never shown to the agent"))
@@ -46,7 +46,7 @@ export interface SecretRequestInput {
 
 export function secretRequestInputs(
   item: Pick<SecretRequestItem, "label" | "placeholder" | "fields">,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): ReadonlyArray<SecretRequestInput> {
   if (item.fields === undefined) {
     return [
@@ -73,9 +73,16 @@ const REASON_LINK =
 /** Drops trailing sentence punctuation; a `)` stays when the link opened a matching `(`. */
 function trimPunctuation(link: string): string {
   let end = link.length;
+  let extraClosers = 0;
+  for (const char of link) {
+    if (char === "(") extraClosers -= 1;
+    if (char === ")") extraClosers += 1;
+  }
   while (end > 0 && ".,;:!?)".includes(link[end - 1]!)) {
-    const kept = link.slice(0, end);
-    if (link[end - 1] === ")" && kept.split("(").length > kept.split(")").length - 1) break;
+    if (link[end - 1] === ")") {
+      if (extraClosers <= 0) break;
+      extraClosers -= 1;
+    }
     end -= 1;
   }
   return link.slice(0, end);
@@ -95,28 +102,61 @@ function trimEmphasis(link: string, before: string) {
   return closed ? link : trimPunctuation(link.slice(0, -run.length));
 }
 
-/** The one distinct http(s) link in `reason`, for agents that put it there instead of in `url`. */
-function reasonLink(reason: string): string | undefined {
-  const raw = Array.from(reason.matchAll(REASON_LINK), (match) => {
+function reasonLinks(reason: string) {
+  return Array.from(reason.matchAll(REASON_LINK), (match) => {
     const [, ticked, angled, target, bare] = match;
-    if (bare === undefined) return ticked ?? angled ?? target ?? "";
-    const before = reason.slice(0, match.index);
-    let link = trimPunctuation(bare);
-    for (let next = trimEmphasis(link, before); next !== link; next = trimEmphasis(link, before)) {
-      link = next;
+    const start = match.index;
+    let link = ticked ?? angled ?? target ?? "";
+    if (bare !== undefined) {
+      const before = reason.slice(0, start);
+      link = trimPunctuation(bare);
+      for (
+        let next = trimEmphasis(link, before);
+        next !== link;
+        next = trimEmphasis(link, before)
+      ) {
+        link = next;
+      }
     }
-    return link;
+    const end = start + (bare === undefined ? match[0].length : link.length);
+    return { start, end, href: secretRequestPageUrl(link)?.href ?? link, target };
   });
-  // Two spellings of one page (`https://a.dev` and `https://a.dev/`) count once.
-  const links = new Set(raw.map((link) => secretRequestPageUrl(link)?.href ?? link));
-  return links.size === 1 ? [...links][0] : undefined;
 }
 
-/** Only http(s), so an agent cannot make the card open another scheme. */
+function requestLink(url: string | undefined, links: ReturnType<typeof reasonLinks>) {
+  const first = links[0]?.href;
+  const raw = url ?? (links.every((link) => link.href === first) ? first : undefined);
+  const page = raw === undefined ? null : secretRequestPageUrl(raw);
+  return page === null ? null : { href: page.href, host: page.host };
+}
+
 export function secretRequestLink(item: Pick<SecretRequestItem, "url" | "reason">) {
-  const raw = item.url ?? reasonLink(item.reason);
-  const url = raw === undefined ? null : secretRequestPageUrl(raw);
-  return url === null ? null : { href: url.href, host: url.host };
+  return requestLink(item.url, item.url === undefined ? reasonLinks(item.reason) : []);
+}
+
+/** Match normalized destinations, but split at the original spelling in the reason. */
+export function secretRequestReasonParts(item: Pick<SecretRequestItem, "url" | "reason">) {
+  const reason = item.reason.trim();
+  const links = reasonLinks(reason);
+  const link = requestLink(item.url, links);
+  if (link === null) return { before: reason, link, after: "" };
+  const span = links.find(({ href, end }) => href === link.href && !reason.startsWith("](", end));
+  if (span === undefined) return { before: reason === "" ? "" : reason + " ", link, after: "" };
+  const after = reason.slice(span.end);
+  const before = reason.slice(0, span.start);
+  if (span.target !== undefined) {
+    const open = before.lastIndexOf("[");
+    if (open !== -1) {
+      const label = before.slice(open + 1);
+      const prefix = before.slice(0, open);
+      return label &&
+        label.toLowerCase() !== link.host &&
+        secretRequestPageUrl(label)?.href !== link.href
+        ? { before: prefix + label + " (", link, after: ")" + after }
+        : { before: prefix, link, after };
+    }
+  }
+  return { before, link, after };
 }
 
 export type SecretRequestDisplay =
@@ -137,7 +177,7 @@ const PENDING_DISPLAY: SecretRequestDisplay = { kind: "pending" };
 export function secretRequestDisplay(
   item: Pick<SecretRequestItem, "secretStatus">,
   visibility: "local" | "inherited" | "synthetic",
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): SecretRequestDisplay {
   switch (item.secretStatus) {
     case "pending":
@@ -172,18 +212,15 @@ export interface SecretRequestSource {
 const NO_SOURCES: ReadonlyArray<SecretRequestSource> = [];
 
 // Secret provider packages author this text in English; the same English, translatable here.
-const INVALID_REFERENCE_MESSAGES: ReadonlyMap<string, string> = new Map([
+const INVALID_REFERENCE_MESSAGES: ReadonlyMap<string, string | Msg> = new Map([
   [
     "Use a 1Password reference like op://vault/item/field.",
-    msg("Use a 1Password reference like {example}.", { example: "op://vault/item/field" }),
+    msg`Use a 1Password reference like ${{ example: "op://vault/item/field" }}.`,
   ],
 ]);
 
 /** A secret provider's `invalidReferenceMessage` in the UI language when it is a known one. */
-export function invalidSecretReferenceText(
-  message: string,
-  resolve: MFunctionType = mFallback,
-): string {
+export function invalidSecretReferenceText(message: string, resolve: M = mFallback): string {
   const translated = INVALID_REFERENCE_MESSAGES.get(message);
   return translated === undefined ? message : resolve(translated);
 }
@@ -198,7 +235,7 @@ const decodeConfigByKind = new Map(
 export function secretRequestSources(
   config: Pick<ServerConfig, "secretRequestReferences"> | null | undefined,
   providers: ServerSettings["secretProviders"],
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): ReadonlyArray<SecretRequestSource> {
   if (config?.secretRequestReferences !== true) return NO_SOURCES;
   return configuredSecretSources(providers, resolve);
@@ -206,7 +243,7 @@ export function secretRequestSources(
 
 export function configuredSecretSources(
   providers: ServerSettings["secretProviders"],
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): ReadonlyArray<SecretRequestSource> {
   return (Object.keys(providers) as Array<SecretProviderId>).flatMap((id) => {
     const provider = providers[id];
@@ -289,10 +326,7 @@ const USER_FACING_FAILURE_TAGS = new Set(["SecretRequestError", "EnvironmentAuth
  * Only known server errors pass their message through: anything else (transport or encoding
  * failures) gets the generic copy, so the typed value can never surface in the UI.
  */
-export function secretRequestFailureMessage(
-  failure: unknown,
-  resolve: MFunctionType = mFallback,
-): string {
+export function secretRequestFailureMessage(failure: unknown, resolve: M = mFallback): string {
   if (
     typeof failure === "object" &&
     failure !== null &&
