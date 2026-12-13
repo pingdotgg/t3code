@@ -206,6 +206,18 @@ describe("stripUnservedToolOutputImageBytes", () => {
       );
     });
 
+    it("keeps the line after a wrapped image whose last line is full width", () => {
+      const exact = png.subarray(0, 57 * 400);
+      const wrapped = exact.toString("base64").replace(/.{76}/g, "$&\n");
+      const exactNote = `[image/png base64 omitted, ${exact.length} bytes]\n`;
+
+      expect(storedOutput(`${wrapped}FAIL: validation rejected\n`)).toBe(
+        `${exactNote}FAIL: validation rejected\n`,
+      );
+      expect(storedOutput(`${wrapped}done\n`)).toBe(`${exactNote}done\n`);
+      expect(storedOutput(`${wrapped}done`)).toBe(`${exactNote}done`);
+    });
+
     it("omits an image inside a data URL and keeps the JSON around it", () => {
       const json = (body: string) => `{"url":"data:image/png;base64,${body}","ok":true}`;
 

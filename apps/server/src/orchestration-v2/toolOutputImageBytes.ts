@@ -128,6 +128,12 @@ function lineBreakEnd(text: string, index: number): number {
   return text.charCodeAt(index) === 0x0d && text.charCodeAt(index + 1) === 0x0a ? index + 2 : index;
 }
 
+function paddingEnd(text: string, index: number): number {
+  let end = index;
+  while (end < index + 2 && text.charCodeAt(end) === 0x3d) end += 1;
+  return end;
+}
+
 function imageSignatureMimeType(text: string, start: number): string | null {
   // PNG, JPEG, GIF and WebP encodings start with i, /, R and U.
   const first = text.charCodeAt(start);
@@ -145,7 +151,7 @@ function stripCommandOutputImageBase64(output: string): string {
   let copiedTo = 0;
   let index = 0;
   while (index < output.length) {
-    const lineEnd = base64RunEnd(output, index);
+    let lineEnd = base64RunEnd(output, index);
     if (lineEnd === index) {
       index += 1;
       continue;
@@ -157,27 +163,29 @@ function stripCommandOutputImageBase64(output: string): string {
       index = lineEnd;
       continue;
     }
-    let end = lineEnd;
+    let end = paddingEnd(output, lineEnd);
     let encodedLength = lineLength;
     // A line this long is a whole unwrapped encoding; the next line is other output.
-    while (lineLength < MIN_COMMAND_IMAGE_BASE64_LENGTH) {
+    while (lineLength < MIN_COMMAND_IMAGE_BASE64_LENGTH && end === lineEnd) {
       const next = lineBreakEnd(output, end);
       const nextEnd = base64RunEnd(output, next);
-      const nextLength = nextEnd - next;
-      // base64 wraps to equal lines; only the last may be shorter, and it completes a quantum.
-      if (next === end || nextLength === 0 || nextLength > lineLength) break;
-      if (nextLength < lineLength) {
-        let padded = nextEnd;
-        while (padded < nextEnd + 2 && output.charCodeAt(padded) === 0x3d) padded += 1;
-        if ((encodedLength + padded - next) % 4 !== 0) break;
-      }
-      end = nextEnd;
-      encodedLength += nextLength;
-      if (nextLength < lineLength) break;
+      const nextPaddedEnd = paddingEnd(output, nextEnd);
+      // A continuation is a whole line: text such as `FAIL: ...` after the image is not one.
+      const isWholeLine =
+        nextPaddedEnd === output.length || lineBreakEnd(output, nextPaddedEnd) !== nextPaddedEnd;
+      if (next === end || nextEnd === next || !isWholeLine) break;
+      // base64 wraps to equal lines. A shorter last line is told from a word such as `done`
+      // only by its padding, so an unpadded one stays in the output.
+      const isLastLine = nextPaddedEnd !== nextEnd;
+      const fits = isLastLine
+        ? nextPaddedEnd - next <= lineLength && (encodedLength + nextPaddedEnd - next) % 4 === 0
+        : nextEnd - next === lineLength;
+      if (!fits) break;
+      end = nextPaddedEnd;
+      encodedLength += nextEnd - next;
+      lineEnd = nextEnd;
     }
     if (encodedLength >= MIN_COMMAND_IMAGE_BASE64_LENGTH) {
-      const padding = end + 2;
-      while (end < padding && output.charCodeAt(end) === 0x3d) end += 1;
       const sizeBytes = Math.floor((encodedLength * 3) / 4);
       stripped += `${output.slice(copiedTo, index)}[${mimeType} base64 omitted, ${sizeBytes} bytes]`;
       copiedTo = end;
