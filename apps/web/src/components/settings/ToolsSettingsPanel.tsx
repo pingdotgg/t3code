@@ -719,7 +719,7 @@ function McpGatewayServerRow({
       >
         <T>Sign in</T>
       </Button>
-    ) : note?.kind === "unreachable" ? (
+    ) : note?.kind === "unreachable" || note?.kind === "sign-in-server-unreachable" ? (
       <Button
         variant="outline"
         size="sm"
@@ -882,6 +882,13 @@ function mcpServerNoteCopy(
       return {
         label: gt({ context: "MCP server did not answer" })`Unreachable`,
         detail: gt`Couldn't reach it to check for a sign-in.`,
+      };
+    case "sign-in-server-unreachable":
+      return {
+        label: gt({
+          context: "MCP server's OAuth sign-in server did not answer",
+        })`Sign-in unreachable`,
+        detail: gt`Its sign-in server didn't answer, so T3 Code couldn't check for a sign-in.`,
       };
     case "headers":
       return {

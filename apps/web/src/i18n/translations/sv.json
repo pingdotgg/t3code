@@ -20561,6 +20561,8 @@
   "507dc2d8e54de112": "Okrypterad HTTP till en annan dator; T3 Code skickar ingen inloggning dit. T3 Code har kvar inloggningen.",
   "eb18941d08cbd941": "Nåddes inte",
   "56f2dbd498ad43c7": "Kunde inte nå den för att kontrollera inloggning.",
+  "2277df34949ff282": "Inloggning nåddes inte",
+  "2decea3898f3a018": "Dess inloggningsserver svarade inte, så T3 Code kunde inte kontrollera inloggning.",
   "6e26e63dc5feafca": "Använder rubriker",
   "f32721eb9465ffc3": "Använder rubrikerna som anges här. Alla agenter får den.",
   "599789f783e8fee1": "Ingen inloggning",

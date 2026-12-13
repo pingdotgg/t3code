@@ -22169,6 +22169,8 @@
   "507dc2d8e54de112": "Nieszyfrowane HTTP do innego komputera; T3 Code nie wyśle tam logowania. T3 Code nadal przechowuje logowanie.",
   "eb18941d08cbd941": "Nieosiągalny",
   "56f2dbd498ad43c7": "Nie udało się z nim połączyć, aby sprawdzić logowanie.",
+  "2277df34949ff282": "Logowanie nieosiągalne",
+  "2decea3898f3a018": "Jego serwer logowania nie odpowiedział, więc T3 Code nie mógł sprawdzić logowania.",
   "6e26e63dc5feafca": "Używa nagłówków",
   "f32721eb9465ffc3": "Używa ustawionych tu nagłówków. Każdy agent go dostaje.",
   "599789f783e8fee1": "Bez logowania",

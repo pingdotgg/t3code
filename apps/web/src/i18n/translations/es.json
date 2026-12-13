@@ -20652,6 +20652,8 @@
   "507dc2d8e54de112": "HTTP sin cifrar a otra máquina; T3 Code no le enviará un inicio de sesión. T3 Code mantiene su inicio de sesión.",
   "eb18941d08cbd941": "Inaccesible",
   "56f2dbd498ad43c7": "No se pudo contactar con él para comprobar si requiere inicio de sesión.",
+  "2277df34949ff282": "Inicio de sesión inaccesible",
+  "2decea3898f3a018": "Su servidor de inicio de sesión no respondió, así que T3 Code no pudo comprobar si requiere inicio de sesión.",
   "6e26e63dc5feafca": "Usa encabezados",
   "f32721eb9465ffc3": "Usa los encabezados definidos aquí. Todos los agentes lo reciben.",
   "599789f783e8fee1": "Sin inicio de sesión",

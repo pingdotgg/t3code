@@ -52,6 +52,10 @@ const oauthServer = (
           refresh: { readonly status: number; readonly body: unknown } | undefined;
           /** A refresh with a set answer says it arrived, and sends it once released. */
           held: { readonly arrived: () => void; readonly release: Promise<void> } | undefined;
+          /** What every `/.well-known/` address answers instead; the documents when unset. */
+          wellKnownStatus: number | undefined;
+          /** What the sign-in server's metadata answers instead; the document when unset. */
+          metadataStatus: number | undefined;
           readonly close: () => void;
         }>((resolve) => {
           const discovery = options.discovery ?? "standard";
@@ -73,6 +77,9 @@ const oauthServer = (
                 resource: `${base}/mcp`,
                 authorization_servers: [options.authorizationServer ?? issuer],
               };
+              if (mock.wellKnownStatus !== undefined && path.includes("/.well-known/")) {
+                return json(mock.wellKnownStatus, {});
+              }
               if (path.startsWith("/.well-known/oauth-protected-resource")) {
                 return discovery === "challenge" ? json(404, {}) : json(200, resourceDocument);
               }
@@ -88,6 +95,7 @@ const oauthServer = (
                   ? "/tenant/.well-known/openid-configuration"
                   : "/.well-known/oauth-authorization-server";
               if (path === metadataPath) {
+                if (mock.metadataStatus !== undefined) return json(mock.metadataStatus, {});
                 if (options.oversizedMetadata) {
                   response.writeHead(200, { "content-type": "application/json" });
                   return response.end(JSON.stringify({ issuer, padding: "x".repeat(1024 * 1024) }));
@@ -137,6 +145,8 @@ const oauthServer = (
             held: undefined as
               | { readonly arrived: () => void; readonly release: Promise<void> }
               | undefined,
+            wellKnownStatus: undefined as number | undefined,
+            metadataStatus: undefined as number | undefined,
             close: () => server.close(),
           };
           server.listen(0, "127.0.0.1", () => {
@@ -282,7 +292,7 @@ it.effect("sends a configured client secret only to the sign-in server settings 
 
 it.effect("ignores metadata that names another issuer", () =>
   Effect.gen(function* () {
-    const mock = yield* oauthServer({ issuer: "https://issuer.example" });
+    const mock = yield* oauthServer({ metadataIssuer: () => "https://issuer.example" });
     const oauth = yield* McpClientOAuth.McpClientOAuth;
     const server: ResolvedMcpServer = {
       name: "spoofed",
@@ -308,6 +318,56 @@ it.effect("ignores an issuer template on another host or with other fixed segmen
       };
       assert.strictEqual(yield* oauth.status(server), "noSignIn");
     }
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("says a named sign-in server didn't answer, and asks it again the next time", () =>
+  Effect.gen(function* () {
+    const mock = yield* oauthServer({ discovery: "oidc-appended" });
+    const oauth = yield* McpClientOAuth.McpClientOAuth;
+    const server: ResolvedMcpServer = {
+      name: "business-central",
+      transport: { type: "http", url: mock.url, headers: [] },
+    };
+    mock.metadataStatus = 503;
+    assert.strictEqual(yield* oauth.status(server), "signInServerUnreachable");
+    const refused = yield* oauth.start(server).pipe(Effect.flip);
+    assert.strictEqual(
+      refused.detail,
+      "Couldn't reach business-central's sign-in server. Try again.",
+    );
+    // Back up: nothing was remembered, so the same look now finds the sign-in.
+    mock.metadataStatus = undefined;
+    assert.strictEqual(yield* oauth.status(server), "signedOut");
+    yield* oauth.start(server);
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("reads a server whose host fails every well-known address as having no sign-in", () =>
+  Effect.gen(function* () {
+    // A headers-authenticated server on a host that answers 500 for paths it doesn't know never
+    // asked for OAuth, so the failures say nothing about a sign-in.
+    const mock = yield* oauthServer();
+    mock.wellKnownStatus = 500;
+    const oauth = yield* McpClientOAuth.McpClientOAuth;
+    const server: ResolvedMcpServer = {
+      name: "headers",
+      transport: { type: "http", url: mock.url, headers: [] },
+    };
+    assert.strictEqual(yield* oauth.status(server), "noSignIn");
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("reports a server nothing answers at as unreachable on the first look", () =>
+  Effect.gen(function* () {
+    const mock = yield* oauthServer();
+    mock.close();
+    const oauth = yield* McpClientOAuth.McpClientOAuth;
+    const server: ResolvedMcpServer = {
+      name: "offline",
+      transport: { type: "http", url: mock.url, headers: [] },
+    };
+    assert.strictEqual(yield* oauth.status(server), "unreachable");
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 

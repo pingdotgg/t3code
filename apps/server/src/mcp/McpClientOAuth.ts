@@ -71,6 +71,12 @@ interface Discovery {
   readonly basicAuthOnly: boolean;
 }
 
+/**
+ * The server names a sign-in server whose metadata didn't load (no answer, 5xx or 429). Unlike
+ * "takes no OAuth" this is never cached: the next look asks again.
+ */
+const SIGN_IN_SERVER_UNREACHABLE = "signInServerUnreachable";
+
 interface PendingSignIn {
   readonly startedAt: number;
   readonly configuredClient: boolean;
@@ -268,12 +274,20 @@ export class McpClientOAuth extends Context.Service<
       callbackUrl: string,
     ) => Effect.Effect<void, McpClientOAuthError>;
     /**
-     * `noSignIn`: it answers but offers no OAuth sign-in; `unreachable`: nothing answered.
+     * `noSignIn`: it answers but offers no OAuth sign-in; `unreachable`: nothing answered;
+     * `signInServerUnreachable`: the sign-in server it names didn't answer.
      * Undefined for a server with no address, which runs as a command.
      */
     readonly status: (
       server: ResolvedMcpServer,
-    ) => Effect.Effect<"signedIn" | "signedOut" | "noSignIn" | "unreachable" | undefined>;
+    ) => Effect.Effect<
+      | "signedIn"
+      | "signedOut"
+      | "noSignIn"
+      | "unreachable"
+      | typeof SIGN_IN_SERVER_UNREACHABLE
+      | undefined
+    >;
     /** A fresh access token; undefined when T3 holds no usable sign-in for the server's URL. */
     readonly accessToken: (
       server: ResolvedMcpServer,
@@ -358,11 +372,16 @@ const make = Effect.gen(function* () {
       Effect.flatMap((url) => (url === undefined ? Effect.undefined : metadata(url.toString()))),
     );
 
-  const metadata = (url: string) =>
+  /** `failed`: no answer, or one that says to come back later, rather than "no document here". */
+  const fetched = (url: string) =>
     send(HttpClientRequest.get(url)).pipe(
-      Effect.map((response) => (response.status === 200 ? response.body : undefined)),
-      Effect.orElseSucceed(() => undefined),
+      Effect.map((response) => ({
+        body: response.status === 200 ? response.body : undefined,
+        failed: response.status >= 500 || response.status === 429,
+      })),
+      Effect.orElseSucceed(() => ({ body: undefined, failed: true })),
     );
+  const metadata = (url: string) => fetched(url).pipe(Effect.map((response) => response.body));
 
   /** RFC 9728 resource metadata, then RFC 8414 server metadata; null when it takes no OAuth. */
   const discover = Effect.fn("McpClientOAuth.discover")(function* (url: string) {
@@ -383,19 +402,34 @@ const make = Effect.gen(function* () {
       return null;
     }
     const servers = protectedResource?.authorization_servers;
-    const issuerText =
-      Array.isArray(servers) && typeof servers[0] === "string" ? servers[0] : resource.origin;
+    const advertised =
+      Array.isArray(servers) && typeof servers[0] === "string" ? servers[0] : undefined;
+    const issuerText = advertised ?? resource.origin;
     const issuer = parseCredentialDestination(issuerText);
     if (issuer === undefined) return null;
     const issuerPath = issuer.pathname === "/" ? "" : issuer.pathname;
+    let failed = false;
+    const serverMetadata = (location: string) =>
+      fetched(location).pipe(
+        Effect.map((response) => {
+          failed ||= response.failed;
+          return response.body;
+        }),
+      );
     const authServer =
-      (yield* metadata(`${issuer.origin}/.well-known/oauth-authorization-server${issuerPath}`)) ??
-      (yield* metadata(`${issuer.origin}/.well-known/openid-configuration${issuerPath}`)) ??
+      (yield* serverMetadata(
+        `${issuer.origin}/.well-known/oauth-authorization-server${issuerPath}`,
+      )) ??
+      (yield* serverMetadata(`${issuer.origin}/.well-known/openid-configuration${issuerPath}`)) ??
       // OpenID Connect Discovery appends to an issuer's path instead.
       (issuerPath === ""
         ? undefined
-        : yield* metadata(`${issuer.origin}${issuerPath}/.well-known/openid-configuration`));
+        : yield* serverMetadata(`${issuer.origin}${issuerPath}/.well-known/openid-configuration`));
     const value = discoveryFrom(issuer.toString(), protectedResource, authServer);
+    // Only for a sign-in server the resource itself names: a guess at the server's own origin
+    // failing says nothing about whether it takes OAuth at all.
+    if (authServer === undefined && advertised !== undefined && failed)
+      return SIGN_IN_SERVER_UNREACHABLE;
     discovered.set(url, { at: now, value });
     return value;
   });
@@ -512,6 +546,9 @@ const make = Effect.gen(function* () {
       return yield* fail(server, `${server.name} runs locally; it has no sign-in.`);
     }
     const discovery = yield* discover(url);
+    if (discovery === SIGN_IN_SERVER_UNREACHABLE) {
+      return yield* fail(server, `Couldn't reach ${server.name}'s sign-in server. Try again.`);
+    }
     if (discovery === null) {
       return yield* fail(server, `${server.name} doesn't offer an OAuth sign-in.`);
     }
@@ -774,7 +811,9 @@ const make = Effect.gen(function* () {
     const url = urlOf(server);
     if (url === undefined) return undefined;
     if ((yield* freshToken(server)) !== undefined) return "signedIn" as const;
-    if ((yield* discover(url)) !== null) return "signedOut" as const;
+    const discovery = yield* discover(url);
+    if (discovery === SIGN_IN_SERVER_UNREACHABLE) return discovery;
+    if (discovery !== null) return "signedOut" as const;
     if (yield* answers(url)) return "noSignIn" as const;
     // Asked again next time, rather than reporting a server that's back as having no sign-in.
     discovered.delete(url);

@@ -112,6 +112,11 @@ export const McpGatewayServer = Schema.Struct({
    * a command), `unreachable` when nothing answered to tell.
    */
   signIn: Schema.Literals(["signed-in", "signed-out", "no-sign-in", "unreachable"]),
+  /**
+   * With `unreachable`: the server answered and names a sign-in server, and that one didn't
+   * answer. A field of its own so a client that predates it still reads the status.
+   */
+  signInServerUnreachable: Schema.optionalKey(Schema.Boolean),
 });
 export type McpGatewayServer = typeof McpGatewayServer.Type;
 

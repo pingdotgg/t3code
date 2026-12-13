@@ -248,6 +248,8 @@ const toolsHarness = (
   enabled: boolean,
   options: {
     readonly signOutFails?: boolean;
+    /** The sign-in server `logs` names doesn't answer. */
+    readonly signInServerDown?: boolean;
     readonly extraServers?: Readonly<Record<string, McpServerConfig>>;
     readonly projectSettingsOverrides?: NonNullable<
       Parameters<typeof ServerSettings.ServerSettingsService.layerTest>[0]
@@ -287,7 +289,9 @@ const toolsHarness = (
               ? undefined
               : signedIn.has(grantOf(server))
                 ? ("signedIn" as const)
-                : ("signedOut" as const),
+                : options.signInServerDown && server.name === "logs"
+                  ? ("signInServerUnreachable" as const)
+                  : ("signedOut" as const),
           ),
         holdsToken: (server) => Effect.succeed(signedIn.has(grantOf(server))),
         start: () => Effect.succeed({ authorizationUrl: "https://logs.example/authorize" }),
@@ -401,6 +405,16 @@ it.effect("lists the environment's servers for the gateway without a secret", ()
     for (const secret of ["header-secret", "client-secret", "env-secret", "X-Api-Key"]) {
       assert.notInclude(JSON.stringify(listed), secret);
     }
+  }),
+);
+
+it.effect("tells Settings when the sign-in server a server names didn't answer", () =>
+  Effect.gen(function* () {
+    const service = yield* toolsHarness(true, { signInServerDown: true }).signIn;
+    const logs = (yield* service.gatewayServers).servers.find((s) => s.name === "logs");
+    // `unreachable` for a client that predates the field.
+    assert.strictEqual(logs?.signIn, "unreachable");
+    assert.strictEqual(logs?.signInServerUnreachable, true);
   }),
 );
 
