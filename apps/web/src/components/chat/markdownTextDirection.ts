@@ -59,8 +59,8 @@ function isolateInlineCode(node: HastNode): void {
 /**
  * Gives each top-level block the direction of its own words, so an Arabic or
  * Hebrew reply reads right to left beside English ones. Lines inside a list or
- * quote follow it, keeping markers and rules on one side. Inline code is left
- * out of the count and isolated left to right, so its punctuation stays put.
+ * quote follow it, keeping markers and rules on one side. Inline code and math
+ * stay out of the count and isolated left to right, so their punctuation stays put.
  */
 export function rehypeTextDirection() {
   return (tree: HastNode) => {
