@@ -1059,6 +1059,48 @@ it.live("a thread still held to a limited link cannot be moved on until it is ad
   ).pipe(Effect.provide(layerTestHost)),
 );
 
+// regression: #54693 a thread launched over a limited link could never be adopted
+it.live("a thread launched over a limited link can be adopted and then moved on", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      const a = yield* makeLaptop(laptopRepo, turns);
+      yield* linkTo(a.links, b, "full-access");
+      const launchedId = ThreadId.make("mcp:launch:0123456789abcdef0123456789abcdef");
+      yield* a.orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "agent",
+        creationSource: "mcp",
+        commandId: CommandId.make("command:create:launched"),
+        threadId: launchedId,
+        projectId: ProjectId.make("project:laptop"),
+        title: "Launched over a limited link",
+        modelSelection,
+        runtimeMode: "auto",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: laptopRepo,
+        linkOrigin: { sessionId: "session-elsewhere", label: "Elsewhere", access: "auto" },
+      });
+
+      const refused = yield* a.handoff
+        .start({ threadId: launchedId, environmentId: box.environmentId })
+        .pipe(Effect.flip);
+      expect(refused.message).toContain("limited link");
+
+      yield* a.handoff.adopt(launchedId);
+      const moved = yield* a.handoff.start({
+        threadId: launchedId,
+        environmentId: box.environmentId,
+      });
+      expect(moved.state).toBe("departed");
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
 it.live.each(["branch diverged"] as const)(
   "a move refused because the %s releases the source thread",
   (reason) =>

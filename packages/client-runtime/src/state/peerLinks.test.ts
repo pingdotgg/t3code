@@ -22,7 +22,11 @@ import { EnvironmentSupervisor } from "../connection/supervisor.ts";
 import type { LinkedThreadView } from "../linkedThread.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import { v2MessageRow, v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
-import { createPeerLinkEnvironmentAtoms, linkThroughRoutes } from "./peerLinks.ts";
+import {
+  createPeerLinkEnvironmentAtoms,
+  linkThroughRoutes,
+  threadAwaitsAdoption,
+} from "./peerLinks.ts";
 
 // regression: #40544 earlier messages vanished when a linked thread's view opened again
 it.effect(
@@ -189,4 +193,14 @@ describe("linkThroughRoutes", () => {
       },
     ]);
   });
+});
+
+// regression: #54693 a thread launched over a limited link showed no way to adopt it
+it("offers adoption for a thread launched here over a limited link", () => {
+  expect(
+    threadAwaitsAdoption({
+      id: "mcp:launch:0123456789abcdef0123456789abcdef",
+      linkOrigin: { sessionId: "session-elsewhere", label: "Elsewhere", access: "auto" },
+    }),
+  ).toBe(true);
 });
