@@ -8,9 +8,11 @@ import * as Random from "effect/Random";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { redactSecrets } from "../../../../fork/workflows/lib/bot.mjs";
+import { ANY_SERVER, redactSecrets } from "../../../../fork/workflows/lib/bot.mjs";
 import { prefixUpperBound } from "../workflows/WorkflowStore.ts";
 import { WorkflowThreadError } from "../workflows/WorkflowThreads.ts";
+
+export { ANY_SERVER };
 
 /** How many items it keeps; past it the oldest go. */
 export const CAP = 20_000;
@@ -19,8 +21,6 @@ const ITEMS_END = prefixUpperBound(ITEMS);
 const RECORDING = "memory/recording";
 /** How many items a bot's brief is given at most. */
 const RECALLED = 30;
-/** The source of what an unwalled bot's task saw: any server it was given, so no walled bot recalls it. */
-export const ANY_SERVER = "*";
 
 const Kind = Schema.Literals(["task", "seen", "fact"]);
 const Stored = Schema.Struct({

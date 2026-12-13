@@ -6,6 +6,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import {
+  ANY_SERVER,
   addSpent,
   addressed,
   agentDriverProblems,
@@ -34,6 +35,8 @@ import {
   newTerminator,
   normalizeQuestion,
   openerBrief,
+  ownerMemoryItems,
+  ownerMemoryNotes,
   parseStop,
   peersOf,
   planHandoff,
@@ -143,6 +146,14 @@ const Placement = Schema.Struct({
   projectPath: Schema.optional(Schema.NullOr(Schema.String)),
 });
 const Memory = Schema.Array(Schema.String);
+/** What a task left in the owner's memory, as its step journals it: keys and counts, never the text. */
+const Recorded = Schema.Struct({
+  keys: Schema.Array(Schema.String),
+  redacted: Schema.Number,
+  dropped: Schema.Number,
+  skipped: Schema.Boolean,
+  failed: Schema.NullOr(Schema.String),
+});
 const Merged = Schema.Struct({
   added: Schema.Number,
   forgotten: Schema.Number,
@@ -948,13 +959,62 @@ const bot = workflow(
             );
     }
 
+    // What the task saw, asked and answered goes to the owner's memory (BOTS.md, "The owner's memory"), scanned for
+    // secrets there; its step keeps only keys and counts. A failure to record never fails the task.
+    const recorded = yield* step(
+      "memory/record",
+      { returns: Recorded },
+      threads
+        .recordMemory(
+          ownerMemoryItems({
+            name,
+            project: own.project,
+            run: run.id,
+            sources: own.tools === undefined ? [ANY_SERVER] : own.tools.mcp,
+            text: payload.text,
+            from: payload.from ?? null,
+            answer: work.answer,
+            delivered:
+              deliveredPr ??
+              deliveredBranch ??
+              (deliveryFailed ? "nothing, its delivery failed" : "the answer"),
+            remember: work.remember,
+          }),
+        )
+        .pipe(
+          Effect.map(({ keys, redacted, dropped, skipped }) => ({
+            keys,
+            redacted,
+            dropped,
+            skipped,
+            failed: null,
+          })),
+          Effect.catch((error: { readonly reason?: string }) =>
+            Effect.succeed({
+              keys: [],
+              redacted: 0,
+              dropped: 0,
+              skipped: false,
+              failed: error.reason ?? "the owner's memory can't be written",
+            }),
+          ),
+        ),
+    );
+
     return yield* finish(
       deliveryFailed ? "failed" : "answered",
       deliveryFailed ? (delivery ?? "") : "",
       {
         answer: work.answer,
         memory: merged,
-        notes: [fromNote, delivery, handoffNote(handoffOutcome), limitNote, noCap],
+        notes: [
+          fromNote,
+          delivery,
+          handoffNote(handoffOutcome),
+          limitNote,
+          noCap,
+          ...ownerMemoryNotes(recorded),
+        ],
         branch: deliveredBranch,
         pr: deliveredPr,
         questions: questionsAsked,

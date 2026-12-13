@@ -190,7 +190,7 @@ The `bot` workflow, version 4:
      cumulative thread usage is unpriced or leaves under `$0.01` of the task ceiling. Choosing `stop` or leaving the
      question unanswered ends the run `stopped`, counts spend once, reports to the room, and lets `onEnd` clean up the
      worktree. At round 2, any further `question` is ignored (or stops cleanly if `answer` is blank).
-7. It merges `remember` and `forget` into the memory.
+7. It merges `remember` and `forget` into the memory, and, before reporting, records the task in the owner's memory (see "The owner's memory").
 8. For `"branch"` and `"pr"`, it delivers (see "Deliver").
 9. **Hand-offs (`handoff/check`, `handoff/start`):** When `handoff` is non-null, `planHandoff` normalizes `to` and
    deterministically enforces delivery success, `MAX_HOPS = 2`, self/cycle guards, and the 4,000-character text cap.
@@ -277,6 +277,11 @@ or `fact`) and the MCP servers it came from. Recording is on until the owner tur
 - **Recalled within walls:** a bot's run reads the newest 30 items of its project (`threads.recallMemory`), and a
   walled bot only those whose every source is inside its wall. What an unwalled bot's task saw is marked as from any
   server (`*`), so no walled bot recalls it. Recording (`threads.recordMemory`) gives the run back only keys and counts.
+- **What a task leaves** (step `memory/record`, before its report): a `task` item with what was asked (or handed off),
+  the answer (up to 4,000 characters) and what was delivered; and a `fact` item for each line the agent chose to
+  `remember` that the bot's own memory takes. Its sources are the bot's wall, or `*` for an unwalled bot. The step
+  journals only the keys kept and the counts, so the run's record holds none of the memory's text, and the report says
+  "Remembered N items (k secrets removed)." A recording that fails says why and never fails the task.
 - **Only Bots writes it:** `t3_workflow` refuses `store_set` and `store_delete` under `memory/`, as under `bots/` and
   `rooms/`, so no agent can forge or erase it.
 

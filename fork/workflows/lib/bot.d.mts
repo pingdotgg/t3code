@@ -194,6 +194,9 @@ export function settleRoom(
 ): RoomSettleResult;
 export function releaseClaim(current: unknown, runId: string): unknown;
 
+/** The source of what an unwalled bot's task saw: any server, so no walled bot recalls it. */
+export const ANY_SERVER: "*";
+
 /** The text with each span shaped like a secret replaced by `[redacted]`, and how many characters those spans held. */
 export function redactSecrets(text: string): {
   readonly text: string;

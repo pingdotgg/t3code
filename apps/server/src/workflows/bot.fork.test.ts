@@ -27,6 +27,7 @@ import * as WorkflowEngine from "./WorkflowEngine.ts";
 import { WorkflowHome } from "./WorkflowHome.ts";
 import * as WorkflowRuntime from "./WorkflowRuntime.ts";
 import { threads as threadsApi } from "./threadsApi.ts";
+import * as BotMemory from "../fork/botMemory.ts";
 import type * as PlacementMachines from "../fork/placementMachines.ts";
 import {
   type ThreadUsage,
@@ -258,6 +259,10 @@ const setup = Effect.fn("botForkTest.setup")(function* (
     interrupt: () => Effect.succeed("stopped" as const),
   });
 
+  // The owner's memory is the real one, on the run's database.
+  const databaseContext = yield* Layer.build(database);
+  const memory = yield* Effect.provideContext(BotMemory.forWorkflows, databaseContext);
+
   const fakeThreads = WorkflowThreads.of({
     usage: (threadId) => Effect.succeed(usageByThread.get(threadId) ?? makeUsage(0.4)),
     post: (input) =>
@@ -271,6 +276,7 @@ const setup = Effect.fn("botForkTest.setup")(function* (
         ? Effect.fail(new WorkflowThreadError({ reason: "no link answered" }))
         : Effect.succeed(read);
     },
+    memory,
   });
 
   const made = WorkflowRuntime.make(
@@ -311,6 +317,7 @@ const setup = Effect.fn("botForkTest.setup")(function* (
     agentCalls,
     threadPosts,
     sqlLog,
+    databaseContext,
     setWorkHandler: (
       handler: ((input: { readonly step: string; readonly runId: string }) => Schema.Json) | null,
     ) => {
@@ -1188,6 +1195,107 @@ describe("bot follow-up budget gate", () => {
           assert.isNull(result.pr);
           assert.isNull(result.pushedFrom);
         }).pipe(Effect.provide(runtime));
+      }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+});
+
+describe("bot owner's memory", () => {
+  it.live(
+    "a task leaves its task and remembered lines in the owner's memory, and its journal only keys and counts",
+    () =>
+      Effect.gen(function* () {
+        const { project, threadPosts, setWorkHandler, runtime, databaseContext } = yield* setup(
+          new Map(),
+        );
+        setWorkHandler(() => ({
+          answer: "Quarterly numbers came in at 4.2 million.",
+          remember: [
+            "The owner's accountant is Birte Holm.",
+            "token ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+          ],
+          forget: [],
+          question: null,
+          handoff: null,
+        }));
+        const runId = yield* Effect.gen(function* () {
+          const workflows = yield* Workflows.Workflows;
+          yield* workflows.storeSet("bots/books", {
+            project,
+            agent: { instanceId: "claudeAgent", model: "claude-haiku-4-5", ceiling: true },
+            instructions: "Keep the books.",
+            budget: { taskUsd: 1, dayUsd: 50 },
+          });
+          yield* workflows.storeSet(`rooms/${project}`, { threadId: "room-books", keeper: false });
+          const started = yield* workflows.start(
+            "bot",
+            { name: "books", project, text: "How did the quarter go?" },
+            { idempotencyKey: "memory-journal" },
+          );
+          const end = yield* workflows.waitFor(started.runId, (run) => run.endedAt !== null);
+          assert.equal((end.result as { readonly status: string }).status, "answered");
+          return started.runId;
+        }).pipe(Effect.provide(runtime));
+
+        const { items } = yield* Effect.provideContext(BotMemory.list({}), databaseContext);
+        assert.deepStrictEqual(
+          items
+            .map(({ kind, bot, run, sources, text }) => ({ kind, bot, run, sources, text }))
+            .reverse(),
+          [
+            {
+              kind: "task",
+              bot: "books",
+              run: runId,
+              sources: [BotMemory.ANY_SERVER],
+              text: "Asked: How did the quarter go?\nAnswered: Quarterly numbers came in at 4.2 million.\nDelivered: the answer",
+            },
+            {
+              kind: "fact",
+              bot: "books",
+              run: runId,
+              sources: [BotMemory.ANY_SERVER],
+              text: "The owner's accountant is Birte Holm.",
+            },
+          ],
+        );
+        assert.lengthOf(threadPosts, 1);
+        assert.include(threadPosts[0]!.text, "Remembered 2 items.");
+
+        // Every row the engine keeps about the recording step, its journal included: keys and counts, no text.
+        const sql = yield* Effect.provideContext(SqlClient.SqlClient, databaseContext);
+        const tables = yield* sql<{ readonly name: string }>`
+          SELECT name FROM sqlite_master WHERE type = 'table' AND name <> 'workflow_store'`;
+        const journaled: Array<string> = [];
+        for (const { name } of tables) {
+          // The engine's own tables hold 64-bit ids.
+          const rows = yield* sql
+            .unsafe<Record<string, unknown>>(`SELECT * FROM "${name}"`)
+            .pipe(Effect.provideService(SqlClient.SafeIntegers, true));
+          for (const row of rows) {
+            const text = JSON.stringify(row, (_, value) =>
+              value instanceof Uint8Array
+                ? new TextDecoder().decode(value)
+                : typeof value === "bigint"
+                  ? String(value)
+                  : value,
+            );
+            if (text.includes("memory/record")) journaled.push(text);
+          }
+        }
+        assert.isNotEmpty(journaled);
+        for (const row of journaled) {
+          assert.notInclude(row, "Birte Holm");
+          assert.notInclude(row, "Quarterly numbers");
+        }
+        const [step] = yield* sql<{ readonly result_json: string }>`
+          SELECT result_json FROM workflow_steps WHERE run_id = ${runId} AND name = 'memory/record'`;
+        assert.deepStrictEqual(Object.keys(JSON.parse(step!.result_json)).sort(), [
+          "dropped",
+          "failed",
+          "keys",
+          "redacted",
+          "skipped",
+        ]);
       }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 });
