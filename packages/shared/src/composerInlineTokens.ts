@@ -46,10 +46,14 @@ export const SKILL_MENTION_PATTERN = new RegExp(
   `${SKILL_MENTION_SOURCE}${SKILL_TRAILING_BOUNDARY}`,
   "gu",
 );
-// `(`, `（`, `*` or `~` before a `$` opening a formula (`($x$)`), not one closing it (`($a + *$)`).
+// `(`, `（`, `*` or `~` before a `$` that can open a formula (`($x$)`, `*$a + b$*`).
 const FORMULA_OPEN_MARKERS_REGEX = new RegExp(
-  String.raw`(?:(?<=\s|${SCRIPT_PUNCTUATION.source})[(*~]+|（[(*~]*)(?=\$+(?!${SKILL_TRAILING_END}|[\$${SKILL_TRAILING_PUNCTUATION.replace("]", "\\]")}]))`,
+  String.raw`(?:(?<=\s|${SCRIPT_PUNCTUATION.source})[(*~]+|（[(*~]*)(?=\$(?!${SKILL_TRAILING_END}|[\$${SKILL_TRAILING_PUNCTUATION.replace("]", "\\]")}]))`,
   "gu",
+);
+const AMOUNT_OPENER_REGEX = new RegExp(
+  String.raw`\$${AMOUNT}(?:-${AMOUNT})?(?![a-zA-Z0-9_-]|:[a-zA-Z0-9_-])`,
+  "y",
 );
 const MENTION_TOKEN_REGEX = /(^|\s)@(?:"((?:\\.|[^"\\])*)"|([^\s@"]+))(?=\s)/g;
 // Bound unmatched-bracket rescans to avoid quadratic work; only basenames survive, and common filesystems cap them at 255.
@@ -217,37 +221,37 @@ export function composerMathRanges(
   for (const { start, end } of links) {
     masked = masked.slice(0, start) + "x".repeat(end - start) + masked.slice(end);
   }
-  const afterDollarOnLine = (at: number) => {
-    const opener = masked.lastIndexOf("$", at);
-    return opener >= 0 && !/[\r\n]/.test(masked.slice(opener, at));
-  };
   // CJK writes `$a，$b` without an ASCII space; after a `$` on the same line, read the mark as one
   // so the skill's `$` cannot close a formula (the earlier `$` keeps the line from indenting).
   masked = masked.replace(SKILL_MENTION_PATTERN, (match, prefix: string, _: string, at: number) => {
     if (!/^[^ \r\n]/.test(prefix) || match[prefix.length] !== "$") return match;
-    return afterDollarOnLine(at) ? ` ${match.slice(1)}` : match;
+    const opener = masked.lastIndexOf("$", at);
+    return opener >= 0 && !/[\r\n]/.test(masked.slice(opener, at)) ? ` ${match.slice(1)}` : match;
   });
-  // Likewise a `$` opening `($x$)` or `*$review*` cannot close one opened by `$20` earlier on the
-  // line. Only a skill or a `$` closed later on the line opens; `$a + *$是` still closes there.
-  const skillDollars = new Set(
-    [...text.matchAll(SKILL_MENTION_PATTERN)].map((match) => match.index + match[1]!.length),
+  // A `$` after emphasis markers opens a skill (`*$review*`), so a formula closing on it is prose.
+  const markedSkills = new Set(
+    [...text.matchAll(SKILL_MENTION_PATTERN)]
+      .filter((match) => /[*~]$/.test(match[1] ?? ""))
+      .map((match) => match.index + (match[1] ?? "").length),
   );
-  const nextAt = (pattern: RegExp, from: number) => {
-    pattern.lastIndex = from;
-    return pattern.exec(masked)?.index ?? masked.length;
-  };
-  let nextDollar = -1;
-  let nextLineEnd = -1;
-  masked = masked.replace(FORMULA_OPEN_MARKERS_REGEX, (markers: string, at: number) => {
-    const dollar = at + markers.length;
-    let after = dollar;
-    while (masked[after] === "$") after += 1;
-    if (nextDollar < after) nextDollar = nextAt(/\$/g, after);
-    if (nextLineEnd < after) nextLineEnd = nextAt(/[\r\n]/g, after);
-    const opens = skillDollars.has(dollar) || nextDollar < nextLineEnd;
-    return opens && afterDollarOnLine(at) ? " ".repeat(markers.length) : markers;
+  // An amount cannot open a formula, so `$20 ($x$)` read as `$20 ($` means the markers before
+  // that `$` open the next formula; hide them and read once more.
+  let ranges = findMath(masked);
+  const markers = new Map<number, number>();
+  for (const match of masked.matchAll(FORMULA_OPEN_MARKERS_REGEX)) {
+    markers.set(match.index + match[0].length, match.index);
+  }
+  const amountFormulas = ranges.filter(({ start, end }) => {
+    AMOUNT_OPENER_REGEX.lastIndex = start;
+    return markers.has(end - 1) && AMOUNT_OPENER_REGEX.test(masked);
   });
-  return findMath(masked).map(({ start, end }) => ({
+  for (const { end } of amountFormulas) {
+    const from = markers.get(end - 1) ?? end - 1;
+    masked = masked.slice(0, from) + " ".repeat(end - 1 - from) + masked.slice(end - 1);
+  }
+  if (amountFormulas.length > 0) ranges = findMath(masked);
+  ranges = ranges.filter(({ end }) => !markedSkills.has(end - 1));
+  return ranges.map(({ start, end }) => ({
     start,
     end,
     source: text.slice(start, end),
