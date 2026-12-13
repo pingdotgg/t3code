@@ -111,6 +111,8 @@ function locator(steps) {
       return invoke("locator", name, [Function.prototype.toString.call(callback), argument, options], steps);
     };
   }
+  target.dblclick = (options) => target.click({ ...options, clickCount: 2 });
+  target.isHidden = async () => !(await target.isVisible());
   target.all = async () => {
     const count = await target.count();
     if (count > 256) throw new Error("locator.all() matched more than 256 elements. Use count() and nth() in windows.");
