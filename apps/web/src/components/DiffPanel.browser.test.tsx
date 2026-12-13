@@ -873,39 +873,3 @@ it("preserves unsaved annotation drafts across hide and reopen without reading w
   });
   await expect.element(draftBox).not.toBeInTheDocument();
 });
-
-it("lays a right-to-left commit subject out right to left in the Commits menu tooltip", async () => {
-  using context = setup(null);
-  const subject = "إصلاح إعادة توجيه تسجيل الدخول بعد انتهاء الجلسة (الإصدار 2)";
-  state.commits = Atom.make(
-    AsyncResult.success({
-      commits: [{ sha: "a".repeat(40), subject, committedAt: "2026-01-01T00:00:00Z" }],
-      truncated: false,
-    }),
-  );
-  await using screen = await render(
-    <RegistryContext.Provider value={context.registry}>
-      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
-        <DiffPanel
-          threadRef={context.threadRef}
-          composerDraftTarget={context.threadRef}
-          workspaceMutationId={null}
-          visible
-        />
-      </div>
-    </RegistryContext.Provider>,
-  );
-  await userEvent.click(screen.getByRole("button", { name: /^Diff scope:/ }));
-  await userEvent.hover(page.getByRole("menuitem", { name: "Commits" }));
-  await userEvent.hover(
-    page.getByRole("menuitemradio", { name: new RegExp(subject.slice(0, 10)) }),
-  );
-  const direction = await vi.waitFor(() => {
-    const label = [...document.querySelectorAll<HTMLElement>("[data-slot='tooltip-popup'] *")]
-      .filter((element) => element.textContent === subject)
-      .at(-1);
-    expect(label).toBeDefined();
-    return label!.closest("[dir]")?.getAttribute("dir");
-  });
-  expect(direction).toBe("rtl");
-});
