@@ -1,4 +1,3 @@
-import * as NodeCrypto from "node:crypto";
 import {
   BOT_MEMORY_MAX_CHARS,
   BotEnsureError,
@@ -24,9 +23,11 @@ import { modelSelectionCommandType, modelSelectionsEqual } from "@t3tools/shared
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import * as Context from "effect/Context";
+import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -176,9 +177,6 @@ const isNotFoundPlatformError = (error: unknown): boolean =>
   Predicate.isTagged(error, "PlatformError") &&
   (error as PlatformError.PlatformError).reason._tag === "NotFound";
 
-const computeMemoryRevision = (exists: boolean, content: string): string =>
-  exists ? NodeCrypto.createHash("sha256").update(content, "utf8").digest("hex") : "missing";
-
 const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const serverSettings = yield* ServerSettingsService.ServerSettingsService;
@@ -189,8 +187,16 @@ const make = Effect.gen(function* () {
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
+  const digest = yield* Digest.Digest;
   const random = yield* SecureRandom.SecureRandom;
   const mutex = yield* Semaphore.make(1);
+
+  const computeMemoryRevision = (exists: boolean, content: string) =>
+    exists
+      ? digest
+          .digest(Digest.sha256, new TextEncoder().encode(content))
+          .pipe(Effect.map(Hex.encode), Effect.orDie)
+      : Effect.succeed("missing");
 
   const uuid = () =>
     random
@@ -495,13 +501,13 @@ const make = Effect.gen(function* () {
       return {
         exists: false,
         content: "",
-        revision: computeMemoryRevision(false, ""),
+        revision: yield* computeMemoryRevision(false, ""),
       } as const;
     }
     return {
       exists: true,
       content,
-      revision: computeMemoryRevision(true, content),
+      revision: yield* computeMemoryRevision(true, content),
     } as const;
   });
 
@@ -690,7 +696,7 @@ const make = Effect.gen(function* () {
             exists: true,
             content: nextContent,
             updatedAt: IsoDateTime.make(DateTime.formatIso(now)),
-            revision: computeMemoryRevision(true, nextContent),
+            revision: yield* computeMemoryRevision(true, nextContent),
           } satisfies BotMemorySnapshot;
         }),
       );

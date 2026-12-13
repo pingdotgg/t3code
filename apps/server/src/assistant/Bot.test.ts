@@ -769,14 +769,11 @@ describe("BotService", () => {
         ),
         Layer.provide(
           Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
-            scratchRoot: Effect.succeed(Option.some(`${baseDir}/scratch`)),
+            namedProjectsRoot: baseDir,
+            scratchRoot: Effect.succeedSome(`${baseDir}/scratch`),
           }),
         ),
-        Layer.provide(
-          Layer.mock(ProjectService.ProjectService)({
-            bootstrapWorkspace: () => Effect.die("unused"),
-          }),
-        ),
+        Layer.provide(Layer.mock(ProjectService.ProjectService)({})),
         Layer.provide(
           Layer.mock(ProviderRegistry.ProviderRegistry)({
             getProviders: Effect.succeed([]),
@@ -785,14 +782,9 @@ describe("BotService", () => {
         Layer.provide(
           Layer.mock(ThreadManagementService.ThreadManagementService)({
             getThreadShell: () => Effect.fail(new Error("projection unavailable") as never),
-            updateThread: () => Effect.die("unused"),
           }),
         ),
-        Layer.provide(
-          Layer.mock(ThreadLaunchService.ThreadLaunchService)({
-            launchThread: () => Effect.die("unused"),
-          }),
-        ),
+        Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
         Layer.provide(NodeCrypto.layer),
       );
 
@@ -858,14 +850,11 @@ describe("BotService", () => {
           ),
           Layer.provide(
             Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
-              scratchRoot: Effect.succeed(Option.some(path.join(baseDir, "scratch"))),
+              namedProjectsRoot: baseDir,
+              scratchRoot: Effect.succeedSome(path.join(baseDir, "scratch")),
             }),
           ),
-          Layer.provide(
-            Layer.mock(ProjectService.ProjectService)({
-              bootstrapWorkspace: () => Effect.die("unused"),
-            }),
-          ),
+          Layer.provide(Layer.mock(ProjectService.ProjectService)({})),
           Layer.provide(
             Layer.mock(ProviderRegistry.ProviderRegistry)({
               getProviders: Effect.succeed([]),
@@ -874,14 +863,9 @@ describe("BotService", () => {
           Layer.provide(
             Layer.mock(ThreadManagementService.ThreadManagementService)({
               getThreadShell: () => Effect.succeed(null),
-              updateThread: () => Effect.die("unused"),
             }),
           ),
-          Layer.provide(
-            Layer.mock(ThreadLaunchService.ThreadLaunchService)({
-              launchThread: () => Effect.die("unused"),
-            }),
-          ),
+          Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
           Layer.provide(NodeCrypto.layer),
         );
 

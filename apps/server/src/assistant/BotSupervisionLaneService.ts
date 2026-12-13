@@ -1160,8 +1160,8 @@ const make = Effect.gen(function* () {
     "BotSupervisionLaneService.dismissInboxItems",
   )(function* (itemIds) {
     const uniqueIds = [...new Set(itemIds)];
-    const dismissedIds: Array<TrimmedNonEmptyString> = [];
-    const failedIds: Array<TrimmedNonEmptyString> = [];
+    const dismissedIds: Array<typeof TrimmedNonEmptyString.Type> = [];
+    const failedIds: Array<typeof TrimmedNonEmptyString.Type> = [];
     const atMs = yield* nowMs();
     for (const itemId of uniqueIds) {
       if (itemId.startsWith("triage:")) {
