@@ -588,6 +588,8 @@ it("comes back at the diff scroll position it left when remounted", async () => 
 
 it("refreshes inline review pagination when comment count or cursor changes", async () => {
   const { tab } = setup({ paged: false });
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, diffFilesCollapsed: false });
+  using _prefs = { [Symbol.dispose]: () => __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS) };
   const container = document.createElement("div");
   container.className = "flex h-[700px] w-[900px]";
   const thread = (commentCount: number, nextCommentsCursor?: string) => [
