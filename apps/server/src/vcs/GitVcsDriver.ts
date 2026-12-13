@@ -1373,59 +1373,55 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         "config",
         "--null",
         "--get-regexp",
-        "^(core\\.(sparsecheckout|autocrlf|eol|filemode|symlinks|ignorecase|precomposeunicode|checkstat|trustctime|ignorestat|attributesfile|checkroundtripencoding)|filter\\..*)$",
+        // Included and per-worktree files are listed so the cache below can tell it misses them.
+        "^(core\\.(sparsecheckout|autocrlf|eol|filemode|symlinks|ignorecase|precomposeunicode|checkstat|trustctime|ignorestat|attributesfile|checkroundtripencoding)|filter\\..*|include\\..*|includeif\\..*|extensions\\.worktreeconfig)$",
       ],
       allowNonZeroExit: true,
     });
 
-  // A copy probe and the capture after it read the same config; key it by the file Git rewrites.
+  // A copy probe and the capture after it read the same config; key it by the files Git rewrites.
   const CAPTURE_CONFIG_CACHE_TTL_MS = 60_000;
   const CAPTURE_CONFIG_CACHE_CAPACITY = 256;
   const captureConfigCache = new Map<
     string,
     { readonly result: ExecuteGitResult; readonly expiresAt: number }
   >();
-  const readCaptureConfigCached = Effect.fnUntraced(function* (
-    cwd: string,
-    gitCommonDir: string | undefined,
-  ) {
+  const readsUnwatchedConfig = (stdout: string) =>
+    /(^|\0)(include\.|includeif\.|extensions\.worktreeconfig\n)/.test(stdout);
+  const readCaptureConfigCached = Effect.fnUntraced(function* (cwd: string, gitCommonDir: string) {
     const nowMs = yield* Clock.currentTimeMillis;
     const env = yield* HostProcess.Environment;
     const home = env.HOME ?? env.USERPROFILE;
+    const xdgConfigHome =
+      env.XDG_CONFIG_HOME ?? (home === undefined ? undefined : path.join(home, ".config"));
     const configFiles = [
-      gitCommonDir === undefined ? undefined : path.join(gitCommonDir, "config"),
+      path.join(gitCommonDir, "config"),
       env.GIT_CONFIG_GLOBAL ?? (home === undefined ? undefined : path.join(home, ".gitconfig")),
-      env.XDG_CONFIG_HOME === undefined
-        ? undefined
-        : path.join(env.XDG_CONFIG_HOME, "git", "config"),
+      xdgConfigHome === undefined ? undefined : path.join(xdgConfigHome, "git", "config"),
       env.GIT_CONFIG_SYSTEM,
     ].filter((file): file is string => file !== undefined);
-    const configKey =
-      configFiles.length === 0
-        ? null
-        : (yield* Effect.forEach(
-            configFiles,
-            (file) =>
-              fileSystem.stat(file).pipe(
-                Effect.map((info) =>
-                  Option.isSome(info.mtime)
-                    ? `${file}:${info.mtime.value.getTime()}:${info.size}`
-                    : `${file}:unknown`,
-                ),
-                Effect.orElseSucceed(() => `${file}:missing`),
-              ),
-            { concurrency: "unbounded" },
-          )).join("|");
-    const cacheKey = configKey === null ? undefined : `${cwd}\0${configKey}`;
-    const cached = cacheKey === undefined ? undefined : captureConfigCache.get(cacheKey);
+    const configKey = (yield* Effect.forEach(
+      configFiles,
+      (file) =>
+        fileSystem.stat(file).pipe(
+          Effect.map((info) =>
+            Option.isSome(info.mtime)
+              ? `${file}:${info.mtime.value.getTime()}:${info.size}`
+              : `${file}:unknown`,
+          ),
+          Effect.orElseSucceed(() => `${file}:missing`),
+        ),
+      { concurrency: "unbounded" },
+    )).join("|");
+    const cacheKey = `${cwd}\0${configKey}`;
+    const cached = captureConfigCache.get(cacheKey);
     if (cached !== undefined && cached.expiresAt > nowMs) return cached.result;
     const result = yield* readCaptureConfig(cwd);
-    if (cacheKey !== undefined) {
-      captureConfigCache.set(cacheKey, { result, expiresAt: nowMs + CAPTURE_CONFIG_CACHE_TTL_MS });
-      if (captureConfigCache.size > CAPTURE_CONFIG_CACHE_CAPACITY) {
-        const oldest = captureConfigCache.keys().next().value;
-        if (oldest !== undefined) captureConfigCache.delete(oldest);
-      }
+    if (readsUnwatchedConfig(result.stdout)) return result;
+    captureConfigCache.set(cacheKey, { result, expiresAt: nowMs + CAPTURE_CONFIG_CACHE_TTL_MS });
+    if (captureConfigCache.size > CAPTURE_CONFIG_CACHE_CAPACITY) {
+      const oldest = captureConfigCache.keys().next().value;
+      if (oldest !== undefined) captureConfigCache.delete(oldest);
     }
     return result;
   });
@@ -2268,6 +2264,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           cwd: input.cwd,
           args: [...durableWrite, "update-ref", input.checkpointRef, commitOid],
         });
+        absentCheckpointRefs.delete(checkpointRefKey(input.cwd, input.checkpointRef));
         if (captureIndex !== undefined && keptIndex) {
           yield* captureIndexes.save({
             ...captureIndex,
@@ -2400,6 +2397,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           cwd: input.cwd,
           args: [...durableWrite, "update-ref", input.checkpointRef, commit.stdout.trim()],
         });
+        absentCheckpointRefs.delete(checkpointRefKey(input.cwd, input.checkpointRef));
       },
     ),
 
@@ -2457,12 +2455,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       const lines = resolved.stdout.split("\n");
       if (resolved.exitCode !== 0) {
         // A missing source ref is the common first-turn baseline; the caller's existence check
-        // would resolve the same ref again.
-        if (
-          /unknown revision|needed a single revision|bad revision|ambiguous argument/i.test(
-            resolved.stderr,
-          )
-        ) {
+        // would resolve the same ref again. Git names the first argument it could not resolve,
+        // so a ref that exists without a parent (captured on an unborn HEAD) is not marked.
+        if (resolved.stderr.includes(`'${from}^{commit}'`)) {
           rememberAbsentCheckpointRef(input.cwd, from, yield* Clock.currentTimeMillis);
         }
         return false;

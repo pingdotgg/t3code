@@ -924,7 +924,7 @@ it.effect("a capture and its neighbor reuse the same capture config read", () =>
     const sandbox = yield* fs.makeTempDirectoryScoped({ prefix: "t3-capture-config-" });
     const cwd = path.join(sandbox, "repo");
     yield* fs.makeDirectory(cwd);
-    const { checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
+    const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
     const liveProcess = yield* VcsProcess.VcsProcess;
     let configReads = 0;
     const counting = yield* GitVcsDriver.makeVcsDriverShape().pipe(
@@ -943,6 +943,16 @@ it.effect("a capture and its neighbor reuse the same capture config read", () =>
       checkpointRef: CheckpointRef.make("refs/t3/checkpoints/second"),
     });
     assert.strictEqual(configReads, 1);
+    // An included file can change without touching the files the cache watches.
+    yield* fs.writeFileString(path.join(sandbox, "included"), "[core]\n\tautocrlf = false\n");
+    yield* git(["config", "include.path", path.join(sandbox, "included")]);
+    for (const n of [3, 4]) {
+      yield* counting.checkpoints.captureCheckpoint({
+        cwd,
+        checkpointRef: CheckpointRef.make(`refs/t3/checkpoints/${n}`),
+      });
+    }
+    assert.strictEqual(configReads, 3);
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
@@ -954,7 +964,7 @@ it.effect("a missing checkpoint ref is resolved once for the copy probe and its 
     const sandbox = yield* fs.makeTempDirectoryScoped({ prefix: "t3-missing-ref-" });
     const cwd = path.join(sandbox, "repo");
     yield* fs.makeDirectory(cwd);
-    yield* makeCheckpointFixture(driver, cwd);
+    const { git } = yield* makeCheckpointFixture(driver, cwd);
     const liveProcess = yield* VcsProcess.VcsProcess;
     let revParses = 0;
     const counting = yield* GitVcsDriver.makeVcsDriverShape().pipe(
@@ -980,6 +990,19 @@ it.effect("a missing checkpoint ref is resolved once for the copy probe and its 
     // The marker is one-shot; a later check resolves the ref again.
     assert.isFalse(yield* counting.checkpoints.hasCheckpointRef({ cwd, checkpointRef: missing }));
     assert.strictEqual(revParses, afterCopy + 1);
+    // A checkpoint captured on an unborn HEAD has no parent, which fails the probe all the same.
+    const tree = (yield* git(["write-tree"])).stdout.trim();
+    const root = (yield* git(["commit-tree", tree, "-m", "root"])).stdout.trim();
+    const parentless = CheckpointRef.make("refs/t3/checkpoints/parentless");
+    yield* git(["update-ref", parentless, root]);
+    assert.isFalse(
+      yield* counting.checkpoints.copyCheckpointRefIfUnchanged({
+        cwd,
+        fromCheckpointRef: parentless,
+        toCheckpointRef: target,
+      }),
+    );
+    assert.isTrue(yield* counting.checkpoints.hasCheckpointRef({ cwd, checkpointRef: parentless }));
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
