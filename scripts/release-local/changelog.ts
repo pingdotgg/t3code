@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 
-import * as NodeOS from "node:os";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Config from "effect/Config";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -23,12 +23,12 @@ export const readOutput = Effect.fn("changelog.readOutput")(function* (
   command: string,
   args: string[],
   input?: string,
-  cwd?: string,
+  options?: Pick<ChildProcess.CommandOptions, "cwd" | "env">,
 ) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const stdin = input === undefined ? "ignore" : Stream.make(new TextEncoder().encode(input));
   const child = yield* spawner.spawn(
-    ChildProcess.make(command, args, { stdin, stderr: "inherit", cwd }),
+    ChildProcess.make(command, args, { stdin, stderr: "inherit", extendEnv: true, ...options }),
   );
   const output = yield* child.stdout.pipe(Stream.decodeText(), Stream.mkString);
   const code = yield* child.exitCode;
@@ -115,13 +115,15 @@ export const generateChangelog = Effect.fn("changelog.generate")(function* (
   };
 });
 
-const describePrompt = (release: string, commits: string) => `\
+const MODEL = "opencode-go/claude-haiku-5-5";
+
+const describePrompt = (release: string) => `\
 You write the release notes for S3 Code ${release}. S3 Code is a fork of T3 Code, a GUI for coding
 agents (Claude Code, Codex and others) with desktop, web and iOS apps and a server people run on
 their own machines; S3 Connect is its remote-access service. The notes go out by email to S3
 Connect users and are published with the update.
 
-Using the commits below (newest first), write:
+Using the commits in the attached commits.txt (newest first), write:
 - One or two sentences summing up what this release means for users.
 - Then the user-visible changes, grouped under short plain-text headings that end with a colon,
   such as "New:", "Improved:", "Fixed:", or areas like "Mobile:" and "Desktop:". Under each
@@ -130,56 +132,74 @@ Using the commits below (newest first), write:
 - Leave out tests, CI, refactors, release tooling and docs unless users would notice them.
 
 Plain text only: no Markdown headings, bold, links or code formatting. At most 3000 characters.
-Reply with the notes only, nothing before or after them.
+Reply with the notes only, nothing before or after them.`;
 
-Commits:
-${commits}`;
+const decodeEvent = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      type: Schema.String,
+      part: Schema.optional(Schema.Struct({ text: Schema.optional(Schema.NullOr(Schema.String)) })),
+    }),
+  ),
+);
 
-// Best effort: the plain list still ships if no agent CLI is signed in on this machine.
-// A launchd runner can't refresh claude's keychain sign-in (CLAUDE_CODE_OAUTH_TOKEN works);
-// codex keeps its sign-in in a file, so it is the fallback.
+// OpenCode Go only serves agent clients that send session headers, so this runs the opencode
+// CLI rather than calling the API. Its own folders keep the runner owner's opencode untouched.
+// Best effort: without OPENCODE_API_KEY the plain list still ships.
 const describe = Effect.fn("changelog.describe")(function* (release: string, range: string[]) {
   const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const key = yield* Config.Redacted("OPENCODE_API_KEY");
   const commits = (yield* git("log", "--no-merges", "--format=* %s%n%n%b", ...range, "--")).slice(
     0,
     150_000,
   );
-  const prompt = describePrompt(release, commits);
-  // Outside the repo, so its agent instructions don't load.
-  const cwd = NodeOS.tmpdir();
-  const claude = readOutput(
-    "claude",
+  const home = yield* fs.makeTempDirectoryScoped({ prefix: "s3-release-notes-" });
+  const config = path.join(home, "config", "opencode");
+  yield* fs.makeDirectory(config, { recursive: true });
+  yield* fs.writeFileString(
+    path.join(config, "opencode.json"),
+    '{"permission":{"*":"deny"},"autoupdate":false,"share":"disabled"}',
+  );
+  const attachment = path.join(home, "commits.txt");
+  yield* fs.writeFileString(attachment, commits);
+  const env = Object.fromEntries(
+    ["config", "data", "cache", "state"].map((dir) => [
+      `XDG_${dir.toUpperCase()}_HOME`,
+      path.join(home, dir),
+    ]),
+  );
+  const output = yield* readOutput(
+    "opencode",
     [
-      "-p",
-      "--model",
-      "claude-sonnet-5-5",
-      "--tools",
-      "",
-      "--strict-mcp-config",
-      "--no-session-persistence",
+      "run",
+      "--standalone",
+      "--archived",
+      "--format",
+      "json",
+      "-m",
+      MODEL,
+      "-f",
+      attachment,
+      describePrompt(release),
     ],
-    prompt,
-    cwd,
+    undefined,
+    { cwd: home, env: { ...env, OPENCODE_API_KEY: key } },
+  ).pipe(Effect.timeout("5 minutes"));
+  const events = yield* Effect.forEach(output.split("\n").filter(Boolean), (line) =>
+    decodeEvent(line),
   );
-  const last = `${cwd}/s3-release-notes-${process.pid}.txt`;
-  const codex = readOutput(
-    "codex",
-    ["exec", "--skip-git-repo-check", "--ephemeral", "-s", "read-only", "-o", last, "-"],
-    prompt,
-    cwd,
-  ).pipe(
-    Effect.andThen(fs.readFileString(last)),
-    Effect.ensuring(fs.remove(last).pipe(Effect.ignore)),
-  );
-  const summary = (yield* claude.pipe(
-    Effect.timeout("5 minutes"),
-    Effect.tapError((error) => Console.error(`claude could not write the notes: ${error}`)),
-    Effect.catch(() => codex.pipe(Effect.timeout("5 minutes"))),
-  )).trim();
+  const failure = events.find((event) => event.type === "error");
+  if (failure)
+    return yield* new ReleaseNotesError({ message: `opencode: ${output.slice(0, 500)}` });
+  const summary = events
+    .flatMap((event) => (event.type === "text" && event.part?.text ? [event.part.text] : []))
+    .join("\n")
+    .trim();
   if (!summary || summary.length > 6000)
     return yield* new ReleaseNotesError({ message: `Unusable summary (${summary.length} chars)` });
   return summary;
-});
+}, Effect.scoped);
 
 const command = Command.make(
   "changelog",

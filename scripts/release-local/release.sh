@@ -254,10 +254,11 @@ EOF
   fi
 }
 
-# An agent turns the commits into descriptive notes (changelog.txt, emailed to S3 Connect users);
-# without a signed-in `claude` CLI on the runner it falls back to the plain commit list.
+# An agent (opencode on OpenCode Go) turns the commits into descriptive notes (changelog.txt,
+# emailed to S3 Connect users); without the key it falls back to the plain commit list.
 notes_job() {
-  node scripts/release-local/changelog.ts --release "$VERSION" --previous "$PREVIOUS" --output "$OUT" --describe
+  OPENCODE_API_KEY="$(cat "$SECRETS/opencode-api-key" 2>/dev/null || true)" \
+    node scripts/release-local/changelog.ts --release "$VERSION" --previous "$PREVIOUS" --output "$OUT" --describe
 }
 
 run() {

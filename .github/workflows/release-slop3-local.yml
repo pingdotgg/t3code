@@ -161,6 +161,7 @@ jobs:
           SLOP3_IOS_PROFILES: ${{ secrets.SLOP3_IOS_PROFILES }}
           S3_DOWNLOADS_ACCESS_KEY_ID: ${{ secrets.S3_DOWNLOADS_ACCESS_KEY_ID }}
           S3_DOWNLOADS_SECRET_ACCESS_KEY: ${{ secrets.S3_DOWNLOADS_SECRET_ACCESS_KEY }}
+          SLOP3_OPENCODE_API_KEY: ${{ secrets.SLOP3_OPENCODE_API_KEY }}
         run: |
           set -euo pipefail
           umask 077
@@ -180,6 +181,7 @@ jobs:
           printf '%s\n' "$SLOP3_IOS_DIST_KEY" > "$d/ios-dist.key"
           printf '%s\n' "$SLOP3_IOS_DIST_CERT" > "$d/ios-dist.pem"
           printf '%s' "$SLOP3_IOS_PROFILES" | base64 -D | tar -xz -C "$d"
+          printf '%s\n' "$SLOP3_OPENCODE_API_KEY" > "$d/opencode-api-key"
           {
             echo "export AWS_ACCESS_KEY_ID='$S3_DOWNLOADS_ACCESS_KEY_ID'"
             echo "export AWS_SECRET_ACCESS_KEY='$S3_DOWNLOADS_SECRET_ACCESS_KEY'"

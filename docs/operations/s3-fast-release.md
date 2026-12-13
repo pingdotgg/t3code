@@ -25,12 +25,14 @@ sandboxes need the release.
 Both S3 release workflows publish [the latest changelog](https://downloads.bpafreereceipts.com/desktop/changelog.txt)
 and keep each release at `desktop/v<version>/changelog.txt`. The Mac and Linux update feeds carry
 highlights. The previous feed commit anchors the diff even if tagging failed, with the nearest
-`s3-v*` tag as a fallback. The fast release also has an agent (`claude -p` with Sonnet, no tools)
-turn the commits into descriptive notes, grouped by what users will notice, above the full list
-in `changelog.txt`. The runner's launchd session cannot refresh `claude`'s keychain sign-in, so
-it falls back to `codex exec`, which keeps its sign-in in `~/.codex`. With neither signed in, the
-release ships the plain list and logs a warning. Preview the notes locally with
-`node scripts/release-local/changelog.ts --release preview --output "$(mktemp -d)" --describe`.
+`s3-v*` tag as a fallback. The fast release also has an agent turn the commits into descriptive
+notes, grouped by what users will notice, above the full list in `changelog.txt`. It runs
+`opencode run` (Claude Haiku 5.5 on the OpenCode Go subscription, all tools denied) with its own
+config and data folders, so the runner owner's opencode setup is untouched. OpenCode Go serves
+only agent clients that send session headers, so it can't be called as a plain API. Without the
+key or if the run fails, the release ships the plain list and logs a warning. Preview the notes
+locally with `OPENCODE_API_KEY=… node scripts/release-local/changelog.ts --release preview
+--output "$(mktemp -d)" --describe`.
 
 The fast build and Mobile slop3 iOS (including EAS submissions from Release slop3) wait for the
 exact build in App Store Connect. TestFlight's **What to Test** starts with mobile changes since the
@@ -62,7 +64,9 @@ is free. A repo admin creates a registration token (Settings → Actions → Run
 self-hosted runner, the value after `--token`), and the Mac's owner runs
 `scripts/release-local/setup-runner.sh <token>` from a normal terminal in a checkout of the repo.
 The script checks the tools, registers the runner with the `slop3-release` label only, and
-installs it as a launchd agent, so it takes jobs while that user is logged in and awake.
+installs it as a launchd agent, so it takes jobs while that user is logged in and awake. The
+Mac needs `opencode` installed (the script checks), but no OpenCode sign-in: the key comes with
+the other secrets.
 
 Runners hold no keys. The workflow writes them from the repo's Actions secrets into the job's
 temp folder (the layout `release.sh` reads from `$SLOP3_RELEASE_SECRETS`) and deletes them after
@@ -76,6 +80,9 @@ the job. Rotate a key by updating its secret:
   this pipeline (EAS keeps its own). `SLOP3_IOS_PROFILES`: base64 tar.gz of the three App Store
   profiles (`ios-<bundle id>.mobileprovision`), which must name that certificate.
 - `S3_DOWNLOADS_ACCESS_KEY_ID`, `S3_DOWNLOADS_SECRET_ACCESS_KEY`: R2 upload keys.
+- `SLOP3_OPENCODE_API_KEY`: OpenCode Go key for the release-notes agent (`opencode-api-key`).
+  Use a service account key from the workspace that holds the Go subscription; releases count
+  against its usage limits.
 - `SLOP3_CLERK_SECRET_KEY`: the relay's production Clerk key, to list S3 Connect accounts.
   `SLOP3_CLOUDFLARE_EMAIL_TOKEN`: Cloudflare token `slop3-release-email` (Email Sending only).
   These two are read only by the publish job, not written to runners.

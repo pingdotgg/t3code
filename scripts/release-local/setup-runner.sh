@@ -21,6 +21,7 @@ need vp "curl -fsSL https://vite.plus | bash"
 need rustup "brew install rustup && rustup-init"
 need aws "brew install awscli"
 need jq "brew install jq"
+need opencode "curl -fsSL https://opencode.ai/install | bash"
 need git "xcode-select --install"
 if [ ${#missing[@]} -gt 0 ]; then
   printf 'Install first:\n'; printf '  - %s\n' "${missing[@]}"; exit 1
