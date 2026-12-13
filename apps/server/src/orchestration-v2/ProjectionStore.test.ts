@@ -4112,6 +4112,10 @@ it.effect("a fork reads older local history without indexing its parent", () =>
     assert.isAbove(older.items.length, 0);
     assert.isTrue(older.items.every((row) => row.visibility === "local"));
     assert.notInclude(spans, "ProjectionStore.readTimelineIndex");
+    // The window reached the fork's first own row; the cursor still counts the inherited rows.
+    const next = decodeThreadHistoryCursor(older.nextCursor!);
+    const full = yield* store.getThreadSnapshot(forkId);
+    assert.equal(full.projection.visibleTurnItems[next.p]?.sourceItemId, next.si);
 
     // Expanding the first turn's folded group reads only the fork's own rows too.
     let cursor: string | null = recent.historyCursor!;

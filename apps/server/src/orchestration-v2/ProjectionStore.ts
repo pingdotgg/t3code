@@ -9152,6 +9152,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       return {
         records,
         inheritsHistory,
+        inherited,
         isVisible,
         hidden,
         visibleBefore,
@@ -9286,7 +9287,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           items: ReadonlyArray<TimelineIndexItem>,
           from: number | null,
         ) {
-          const base = from === null ? 0 : yield* local.visibleBefore(from);
+          const base = from === null ? local.inherited : yield* local.visibleBefore(from);
           return items.filter(local.isVisible).map((item, offset): IndexedTimelineRow => ({
             ...localTimelineRow(item),
             position: base + offset,
