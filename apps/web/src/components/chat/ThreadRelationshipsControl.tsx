@@ -709,16 +709,22 @@ export function ThreadRelationshipsPanel(props: {
         })
       : null,
   );
-  const familyShellById = new Map(
-    (family.data?.threads ?? []).map((thread) => [thread.id, thread]),
-  );
+  // A mounted family query can predate an archive refresh. Use the same snapshot
+  // for grouping and rendering, and always prefer a live shell.
+  const newerFamilyShells = new Map<ThreadId, OrchestrationV2ThreadShell>();
+  for (const thread of family.data?.threads ?? []) {
+    if (liveShellIds.has(thread.id)) continue;
+    const archived = graph.nodes.get(thread.id)?.thread;
+    if (!archived || DateTime.isGreaterThan(thread.updatedAt, archived.updatedAt)) {
+      newerFamilyShells.set(thread.id, thread);
+    }
+  }
   const resolvedAgents = agents.map((row) => {
     const { threadId, edge } = row;
-    const child = familyShellById.get(threadId);
+    const child = newerFamilyShells.get(threadId);
     const agent = subagentsByThreadId.get(threadId);
     if (
       !child ||
-      liveShellIds.has(threadId) ||
       !graph.nodes.get(threadId)?.thread ||
       !agent ||
       !isFinishedAgentStatus(agent.status) ||
@@ -903,11 +909,7 @@ export function ThreadRelationshipsPanel(props: {
 
   const renderRelationshipRow = ({ threadId, edge }: ThreadRelationshipWalkRow) => {
     const node = graph.nodes.get(threadId);
-    // The family read is fresher than an archived snapshot's copy of an omitted child.
-    const childThread =
-      (liveShellIds.has(threadId) ? node?.thread : familyShellById.get(threadId)) ??
-      node?.thread ??
-      null;
+    const childThread = newerFamilyShells.get(threadId) ?? node?.thread ?? null;
     const isSubagent = edge.kind === "subagent";
     const isMergeTarget = threadId === mergeTargetThreadId;
     const isParent = isParentThreadRelationship(edge, props.threadId);
