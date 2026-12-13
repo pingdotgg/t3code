@@ -1569,7 +1569,6 @@ function ThreadListRowView(props: ThreadRowData) {
               SLIM_ISSUES_TOKEN,
               slimIssuesContent(thread, openIssues, tone),
               theme,
-              false,
             )
           : null}
         {item.hasQueuedMessages ? (
