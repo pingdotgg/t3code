@@ -22,6 +22,9 @@ import { ScreenContent } from "../../components/ui/ScreenContent";
 import { useLinkedThreadReach } from "../../state/linkedThread";
 import { environmentThreadDetails, environmentThreadShells } from "../../state/threads";
 import { useOpenLinkedThreadRead } from "./useOpenLinkedThread";
+import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
+import { ThreadCommandOutput, useCommandOutputStreaming } from "./thread-command-output";
+import { CommandCodeText } from "./thread-work-log";
 
 const KIND_LABELS = {
   subagent: msg("Subagent"),
@@ -94,6 +97,8 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
           return (
             <BackgroundWorkRow
               key={item.taskId}
+              environmentId={target.environmentId}
+              threadId={target.threadId}
               item={item}
               openTarget={openTarget}
               onOpen={openThread}
@@ -112,6 +117,8 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
 }
 
 function BackgroundWorkRow(props: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
   readonly item: PendingBackgroundWorkItem;
   readonly openTarget: SubagentThreadTarget | null;
   readonly onOpen: (child: SubagentThreadTarget, title: string) => void;
@@ -119,8 +126,10 @@ function BackgroundWorkRow(props: {
   const { item, openTarget } = props;
   const gt = useGT();
   const m = useMessages();
+  const { themeAppearance } = useAppearancePreferences();
+  const output = useCommandOutputStreaming(props.environmentId) ? item.output : undefined;
   const row = (
-    <View className="flex-row items-center gap-3 border-b border-border py-3.5">
+    <View className="flex-row items-center gap-3 py-3.5">
       <SymbolView
         name={
           item.kind === "subagent" ? "person.2" : item.kind === "monitor" ? "clock" : "terminal"
@@ -138,16 +147,37 @@ function BackgroundWorkRow(props: {
       )}
     </View>
   );
-  return openTarget === null ? (
-    <View accessible>{row}</View>
-  ) : (
-    <Pressable
-      accessibilityRole="link"
-      accessibilityLabel={gt`Open subagent ${{ label: item.label }}`}
-      onPress={() => props.onOpen(openTarget, item.label)}
-      className="active:opacity-70"
-    >
-      {row}
-    </Pressable>
+  return (
+    <View className="border-b border-border">
+      {openTarget === null ? (
+        <View accessible>{row}</View>
+      ) : (
+        <Pressable
+          accessibilityRole="link"
+          accessibilityLabel={gt`Open subagent ${{ label: item.label }}`}
+          onPress={() => props.onOpen(openTarget, item.label)}
+          className="active:opacity-70"
+        >
+          {row}
+        </Pressable>
+      )}
+      {item.command === undefined && output === undefined ? null : (
+        <View className="gap-1 pb-3.5">
+          {item.command === undefined ? null : (
+            <View className="rounded-lg border border-border px-3 py-2">
+              <CommandCodeText command={item.command} theme={themeAppearance} />
+            </View>
+          )}
+          {output === undefined ? null : (
+            <ThreadCommandOutput
+              environmentId={props.environmentId}
+              threadId={output.threadId ?? props.threadId}
+              itemId={output.itemId}
+              themeAppearance={themeAppearance}
+            />
+          )}
+        </View>
+      )}
+    </View>
   );
 }

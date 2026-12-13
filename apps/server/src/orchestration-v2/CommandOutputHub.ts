@@ -55,6 +55,10 @@ export interface CommandOutputHubShape {
   readonly append: (input: CommandOutputTarget & { readonly chunk: string }) => Effect.Effect<void>;
   /** Retains the tail briefly for settlements without output; otherwise rows use persisted output. */
   readonly finish: (input: CommandOutputTarget) => Effect.Effect<void>;
+  readonly setBackgroundCommands: (input: {
+    readonly owner: string;
+    readonly targets: ReadonlyArray<CommandOutputTarget>;
+  }) => Effect.Effect<void>;
   readonly subscribe: (
     input: CommandOutputTarget,
   ) => Stream.Stream<OrchestrationV2CommandOutputFrame, OrchestrationV2CommandOutputError>;
@@ -112,6 +116,12 @@ export const make = Effect.gen(function* () {
   const tails = new Map<string, TerminalOutputScreenState>();
   const finished = new Map<string, TerminalOutputScreenState>();
   const subscribers = new Map<string, Set<Subscriber>>();
+  const backgroundByOwner = new Map<string, ReadonlySet<string>>();
+  const endedInBackground = new Set<string>();
+  const runsInBackground = (key: string) => {
+    for (const keys of backgroundByOwner.values()) if (keys.has(key)) return true;
+    return false;
+  };
 
   const wakeAll = (key: string, chunk: string) =>
     Effect.forEach(
@@ -135,9 +145,11 @@ export const make = Effect.gen(function* () {
       if (chunk.length === 0) return Effect.void;
       const key = commandKey(target);
       const tail = appendTerminalOutputScreen(
-        tails.get(key) ?? EMPTY_TERMINAL_OUTPUT_SCREEN,
+        tails.get(key) ?? finished.get(key) ?? EMPTY_TERMINAL_OUTPUT_SCREEN,
         chunk,
       );
+      finished.delete(key);
+      endedInBackground.delete(key);
       setBounded(tails, key, tail, MAX_LIVE_COMMANDS, (oldest) => {
         // Eviction invalidates viewers' state; resync on their next frame.
         for (const subscriber of subscribers.get(oldest) ?? []) {
@@ -148,13 +160,45 @@ export const make = Effect.gen(function* () {
       return wakeAll(key, chunk);
     });
 
+  const release = (key: string, background: boolean) => {
+    const tail = tails.get(key);
+    if (tail === undefined) return;
+    tails.delete(key);
+    setBounded(finished, key, tail, MAX_FINISHED_COMMANDS, (oldest) =>
+      endedInBackground.delete(oldest),
+    );
+    if (background) endedInBackground.add(key);
+  };
+
   const finish: CommandOutputHubShape["finish"] = (target) =>
     Effect.sync(() => {
       const key = commandKey(target);
-      const tail = tails.get(key);
-      if (tail === undefined) return;
-      tails.delete(key);
-      setBounded(finished, key, tail, MAX_FINISHED_COMMANDS);
+      if (!runsInBackground(key)) release(key, false);
+    });
+
+  const setBackgroundCommands: CommandOutputHubShape["setBackgroundCommands"] = ({
+    owner,
+    targets,
+  }) =>
+    Effect.suspend(() => {
+      const previous = backgroundByOwner.get(owner) ?? new Set<string>();
+      const next = new Set(targets.map(commandKey));
+      if (next.size === 0) backgroundByOwner.delete(owner);
+      else backgroundByOwner.set(owner, next);
+      const ended = [...previous].filter((key) => !next.has(key) && !runsInBackground(key));
+      for (const key of ended) release(key, true);
+      return Effect.forEach(
+        ended,
+        (key) =>
+          Effect.forEach(
+            subscribers.get(key) ?? [],
+            (subscriber) => Queue.offer(subscriber.wake, undefined),
+            {
+              discard: true,
+            },
+          ),
+        { discard: true },
+      );
     });
 
   const subscribe: CommandOutputHubShape["subscribe"] = (target) =>
@@ -256,8 +300,11 @@ export const make = Effect.gen(function* () {
           lastFrameAt = yield* Clock.currentTimeMillis;
           throttle = COMMAND_OUTPUT_FRAME_INTERVAL_MS;
           const tail = tails.get(key) ?? finished.get(key);
-          if (settled !== undefined) {
-            if (settled.output === undefined && tail !== undefined) {
+          if (settled !== undefined && !runsInBackground(key)) {
+            if (
+              tail !== undefined &&
+              (settled.output === undefined || endedInBackground.has(key))
+            ) {
               const formatted = formatTerminalOutput(tail);
               return {
                 kind: "replace",
@@ -278,7 +325,11 @@ export const make = Effect.gen(function* () {
             subscriber.overflowed = false;
             subscriber.pendingAppend = "";
             if (tail === undefined) {
-              return { kind: "replace", ...persistedCommandOutput(snapshotOutput), running: true };
+              return {
+                kind: "replace",
+                ...persistedCommandOutput(settled === undefined ? snapshotOutput : undefined),
+                running: true,
+              };
             }
             // Include terminal state so clients interpret later appends identically.
             return {
@@ -309,7 +360,7 @@ export const make = Effect.gen(function* () {
       ),
     );
 
-  return CommandOutputHub.of({ append, finish, subscribe });
+  return CommandOutputHub.of({ append, finish, setBackgroundCommands, subscribe });
 });
 
 export const layer: Layer.Layer<
