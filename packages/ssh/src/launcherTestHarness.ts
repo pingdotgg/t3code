@@ -11,11 +11,16 @@ import * as Layer from "effect/Layer";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import { ChildProcessSpawner } from "effect/process";
-import { launchOrReuseRemoteServer, type RemoteT3RunnerOptions } from "./tunnel.ts";
+import {
+  issueRemotePairingToken,
+  launchOrReuseRemoteServer,
+  type RemoteT3RunnerOptions,
+} from "./tunnel.ts";
 
 // Capture exactly the script sent over SSH, then run it with fake remote commands.
 export const captureLauncherFor = Effect.fn("test.captureLauncher")(function* (
   runner: RemoteT3RunnerOptions,
+  operation: "launch" | "pairing" = "launch",
 ) {
   let script = "";
   const spawner = ChildProcessSpawner.make((command) =>
@@ -42,10 +47,12 @@ export const captureLauncherFor = Effect.fn("test.captureLauncher")(function* (
       });
     }),
   );
-  yield* launchOrReuseRemoteServer(
-    { alias: "test", hostname: "test.invalid", username: null, port: null },
-    undefined,
-    runner,
+  const target = { alias: "test", hostname: "test.invalid", username: null, port: null };
+  yield* (
+    operation === "launch"
+      ? launchOrReuseRemoteServer(target, undefined, runner)
+      : // The fake reply has no credential, so only the captured script matters.
+        issueRemotePairingToken(target, undefined, runner).pipe(Effect.ignore)
   ).pipe(
     Effect.provide(
       Layer.mergeAll(
@@ -55,7 +62,10 @@ export const captureLauncherFor = Effect.fn("test.captureLauncher")(function* (
       ),
     ),
   );
-  return script;
+  // The pairing script names the hashed state key; the launcher tests use "test-target".
+  return operation === "launch"
+    ? script
+    : script.replace(/^STATE_DIR=.*$/mu, 'STATE_DIR="$HOME/.t3/ssh-launch/test-target"');
 });
 
 export const captureLauncher = captureLauncherFor({ nodeScriptPath: "/fake/server.ts" });
@@ -72,6 +82,8 @@ export function runLauncher(
     readonly marker?: unknown;
     readonly archive?: boolean;
     readonly hostT3?: boolean;
+    // Runs in the same home once the launch succeeds.
+    readonly pairingScript?: string;
     readonly clearMarkerOnReady?: boolean;
     readonly recordedKind?: "managed" | "external";
     readonly clockJump?: number;
@@ -261,7 +273,8 @@ esac
         // The IPv4-only helper takes the port and two timeouts.
         executable(
           "t3",
-          `if [ "\${2:-}" = wait-ready ]; then [ "$#" = 5 ]; fi
+          `if [ "$1" = auth ]; then echo pairing host >> "$HOME/events"; printf '{"credential":"host"}\\n'; exit; fi
+if [ "\${2:-}" = wait-ready ]; then [ "$#" = 5 ]; fi
 exec "$HOME/.t3/runtime/versions/1.2.3/t3" "$@"`,
         );
         executable("uname", 'case "$1" in -s) echo Linux ;; -m) echo x86_64 ;; esac');
@@ -316,9 +329,20 @@ ${script}`,
       throw new Error(
         `launcher failed: ${result.error ?? result.status}\n${result.stderr}\n${result.stdout}\n${NodeFS.readFileSync(NodePath.join(home, "events"), "utf8")}`,
       );
+    const pairing =
+      options.pairingScript && result.status === 0
+        ? NodeChildProcess.spawnSync("/bin/sh", ["-s"], {
+            input: options.pairingScript,
+            encoding: "utf8",
+            timeout: 30_000,
+            env: { ...process.env, HOME: home, PATH: `${bin}:/usr/bin:/bin` },
+          })
+        : undefined;
     return {
       status: result.status,
       stderr: result.stderr,
+      pairingStatus: pairing?.status,
+      pairingOutput: pairing?.stdout.trim(),
       output: result.status === 0 ? JSON.parse(result.stdout.trim()) : undefined,
       events: NodeFS.readFileSync(NodePath.join(home, "events"), "utf8").trim().split("\n"),
       now: Number(NodeFS.readFileSync(NodePath.join(home, "clock"), "utf8")),

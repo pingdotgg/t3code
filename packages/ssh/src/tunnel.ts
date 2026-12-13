@@ -657,6 +657,8 @@ MANAGED_FILE="$STATE_DIR/managed"
 LOG_FILE="$STATE_DIR/server.log"
 RUNNER_FILE="$STATE_DIR/run-t3.sh"
 RUNNER_NEXT="$STATE_DIR/run-t3.next.$$"
+# Present while the host's own t3 serves this record, so pairing uses it too.
+HOST_CLI_FILE="$STATE_DIR/host-cli"
 LAUNCH_LOCK="$DEFAULT_SERVER_HOME/ssh-launch/.launch.lock"
 LAUNCH_BREAK_LOCK="$LAUNCH_LOCK.break"
 @@T3_ENSURE_T3_HOME_SCRIPT@@
@@ -1012,6 +1014,7 @@ if [ "$T3_ARCHIVE_MODE" = "1" ]; then
       { [ "$REMOTE_MANAGED" != "managed" ] || ! managed_server_running "$REMOTE_PID"; } &&
       ! find_managed_sibling "$DEFAULT_RUNTIME_PID"; then
       record_external_server
+      printf 'host\\n' >"$HOST_CLI_FILE"
       report_server
       exit 0
     fi
@@ -1021,6 +1024,7 @@ if [ "$T3_ARCHIVE_MODE" = "1" ]; then
   "$RUNNER_NEXT" --version >/dev/null
 fi
 acquire_launch_lock
+rm -f "$HOST_CLI_FILE"
 publish_runner
 read_launch_record
 # Editing a connection's alias, host, user or port changes its key, so the
@@ -1221,11 +1225,15 @@ DEFAULT_SERVER_HOME="$HOME/.t3"
 RUNNER_FILE="$STATE_DIR/run-t3.sh"
 @@T3_ENSURE_T3_HOME_SCRIPT@@
 mkdir -p "$STATE_DIR"
+PAIRING_BASE_DIR="$DEFAULT_SERVER_HOME"
+# The launch adopted a server through the host's t3, whose release may differ from the requested one.
+if [ -f "$STATE_DIR/host-cli" ] && command -v t3 >/dev/null; then
+  exec t3 auth pairing create --base-dir "$PAIRING_BASE_DIR" --json
+fi
 cat >"$RUNNER_FILE" <<'SH'
 @@T3_RUNNER_SCRIPT@@
 SH
 chmod 700 "$RUNNER_FILE"
-PAIRING_BASE_DIR="$DEFAULT_SERVER_HOME"
 "$RUNNER_FILE" auth pairing create --base-dir "$PAIRING_BASE_DIR" --json
 `;
 

@@ -1425,15 +1425,19 @@ const canBind = (port) =>
     () =>
       Effect.gen(function* () {
         const script = yield* captureLauncherFor({ archiveVersion: "1.2.4" });
+        const pairingScript = yield* captureLauncherFor({ archiveVersion: "1.2.4" }, "pairing");
         // The host took over after the managed server exited, leaving its old PID on disk.
         const result = runLauncher(script, {
           archive: true,
           hostT3: true,
           recordedKind: "managed",
           recordedServer: { pid: 99_999_999 },
+          pairingScript,
         });
         assert.deepEqual(result.output, { remotePort: 4888, serverKind: "external" });
         assert.include(result.events, "probe 4888 0");
+        assert.include(result.events, "pairing host");
+        assert.equal(result.pairingOutput, '{"credential":"host"}');
         assert.notInclude(result.events, "download");
 
         const managed = runLauncher(script, {
