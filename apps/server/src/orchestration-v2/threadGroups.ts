@@ -61,12 +61,18 @@ export function joinedGroupPinKey(
   members: ReadonlyArray<
     Pick<
       OrchestrationV2ThreadShell,
-      "lineage" | "delegatedFrom" | "workflowRun" | "pinnedAt" | "pinOrderKey" | "settledOverride"
+      | "lineage"
+      | "delegatedFrom"
+      | "workflowRun"
+      | "archivedAt"
+      | "pinnedAt"
+      | "pinOrderKey"
+      | "settledOverride"
     >
   >,
   pinnedKeys: ReadonlyArray<string | null | undefined>,
 ): string | null | undefined {
-  const listed = members.filter(listedOnItsOwn);
+  const listed = members.filter((member) => member.archivedAt === null && listedOnItsOwn(member));
   const pinned = listed.filter((member) => member.pinnedAt != null);
   const keyed =
     pinned.length > 0

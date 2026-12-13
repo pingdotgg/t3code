@@ -21,14 +21,19 @@ it("pins a thread joining a pinned or settled group at the group's place", () =>
     relationshipToParent: null,
     rootThreadId: ThreadId.make("thread-1"),
   };
-  const member = (pinOrderKey: string | null, state: "pinned" | "settled" | "active") => ({
+  const member = (
+    pinOrderKey: string | null,
+    state: "pinned" | "settled" | "active" | "archived",
+  ) => ({
     lineage,
     pinOrderKey,
-    pinnedAt: state === "pinned" ? DateTime.makeUnsafe(0) : null,
+    pinnedAt: state === "pinned" || state === "archived" ? DateTime.makeUnsafe(0) : null,
     settledOverride: state === "settled" ? ("settled" as const) : null,
-    archivedAt: null,
+    archivedAt: state === "archived" ? DateTime.makeUnsafe(0) : null,
   });
   // Clients list a group at its first key, so a settled group comes back above "o", not below it.
   const restored = joinedGroupPinKey([member("m", "settled"), member("q", "settled")], ["o", "t"]);
   assert.isTrue(restored! > "m" && restored! < "o", String(restored));
+  // Archiving keeps a pin, but an archived thread (a fork's source) no longer lists the group.
+  assert.isUndefined(joinedGroupPinKey([member("m", "archived")], []));
 });
