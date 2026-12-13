@@ -12,7 +12,7 @@ type SelectDescriptor = Extract<ProviderOptionDescriptor, { type: "select" }>;
 
 // Older servers offer Ultracode as a level. It changes the workflow, so it keeps its name.
 // Max and Ultra sit above the bar scale. Default leaves the level to the agent.
-const NAMED_LEVELS = new Set(["ultracode", "max", "default", "ultra"]);
+const NAMED_LEVELS = new Set(["ultracode", "max", "default", "ultra", "persistent"]);
 const OFF_LEVELS = new Set(["off", "none"]);
 // More bars than this no longer fit the glyph's height in whole pixels.
 const MAX_BARS = 7;
