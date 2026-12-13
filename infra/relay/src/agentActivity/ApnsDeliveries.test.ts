@@ -163,6 +163,7 @@ function layerFor(input: {
   readonly listTargets?: LiveActivities.LiveActivities["Service"]["listTargets"];
   readonly config?: RelayConfiguration.RelayConfiguration["Service"];
   readonly activityStates?: ReadonlyArray<RelayAgentActivityState>;
+  readonly listActivityStates?: AgentActivityRows.AgentActivityRows["Service"]["listForUser"];
   readonly currentActivityStates?: ReadonlyArray<RelayAgentActivityState>;
   readonly activityRecheckFails?: boolean;
   readonly execute?: (
@@ -182,10 +183,12 @@ function layerFor(input: {
           upsert: () => Effect.void,
           remove: () => Effect.void,
           prune: Effect.void,
-          listForUser: () =>
-            input.activityStates !== undefined
-              ? Effect.succeed([...input.activityStates])
-              : Effect.succeed([state]),
+          listForUser:
+            input.listActivityStates ??
+            (() =>
+              input.activityStates !== undefined
+                ? Effect.succeed([...input.activityStates])
+                : Effect.succeed([state])),
           getForUserThread: ({ userId, environmentId, threadId }) =>
             input.activityRecheckFails
               ? Effect.fail(
@@ -1220,6 +1223,7 @@ describe("ApnsDeliveries", () => {
       };
       const aggregateAB: RelayAgentActivityAggregateState = {
         ...aggregate,
+        activeCount: 2,
         updatedAt: waitingB.updatedAt,
         activities: [
           ...aggregate.activities,
@@ -1234,11 +1238,9 @@ describe("ApnsDeliveries", () => {
       };
       yield* TestClock.adjust("2 seconds");
       const jobs = yield* Effect.forEach(
-        [
-          { snapshot: aggregate, createdAt: "1970-01-01T00:00:00.000Z" },
-          { snapshot: aggregateAB, createdAt: "1970-01-01T00:00:01.000Z" },
-        ],
-        ({ snapshot, createdAt }, i) =>
+        // Same-millisecond queue timestamps prove supersession does not rely on createdAt ordering.
+        [aggregate, aggregateAB],
+        (snapshot, i) =>
           signApnsDeliveryJob({
             secret: signingConfig.apnsDeliveryJobSigningSecret,
             payload: makeApnsDeliveryJobPayload({
@@ -1247,7 +1249,7 @@ describe("ApnsDeliveries", () => {
               deviceId: target.device_id,
               token: "activity-token",
               aggregate: snapshot,
-              createdAt,
+              createdAt: "1970-01-01T00:00:00.000Z",
               expiresAt: "1970-01-01T00:10:00.000Z",
               jobId: `job-snapshot-${i}`,
             }),
@@ -1264,10 +1266,11 @@ describe("ApnsDeliveries", () => {
           ),
         );
 
+      let currentStates: ReadonlyArray<RelayAgentActivityState> = [state];
       const layer = layerFor({
         attempts,
         markedDeliveries,
-        activityStates: [state, waitingB],
+        listActivityStates: () => Effect.succeed(currentStates),
         listTargets: () => {
           const last = markedDeliveries.at(-1);
           return Effect.succeed([
@@ -1282,14 +1285,17 @@ describe("ApnsDeliveries", () => {
         },
         config: signingConfig,
         execute: (request) =>
-          Effect.sync(() =>
-            HttpClientResponse.fromWeb(
-              request,
-              (apnsCalls += 1) === 1
-                ? Response.json({ reason: "ServiceUnavailable" }, { status: 503 })
-                : new Response("", { status: 200 }),
-            ),
-          ),
+          Effect.sync(() => {
+            apnsCalls += 1;
+            if (apnsCalls === 1) {
+              currentStates = [state, waitingB];
+              return HttpClientResponse.fromWeb(
+                request,
+                Response.json({ reason: "ServiceUnavailable" }, { status: 503 }),
+              );
+            }
+            return HttpClientResponse.fromWeb(request, new Response("", { status: 200 }));
+          }),
       });
 
       const first = yield* runBatch(jobs).pipe(Effect.provide(layer));
@@ -1302,6 +1308,8 @@ describe("ApnsDeliveries", () => {
       expect(acked).toEqual(["job-snapshot-1", "job-snapshot-0"]);
       expect(apnsCalls).toBe(2);
       expect(markedDeliveries.map((delivery) => delivery.aggregate)).toEqual([aggregateAB]);
+      // deliveredAt remains the actual delivery time so the 15s update throttle stays accurate.
+      expect(markedDeliveries[0]?.deliveredAt).toBe("1970-01-01T00:00:02.000Z");
     }).pipe(Effect.provide(NodeCryptoLayer.layerMac)),
   );
 });

@@ -170,6 +170,34 @@ function aggregateNeedsAttention(aggregate: RelayAgentActivityAggregateState): b
   );
 }
 
+function sameAggregate(
+  left: RelayAgentActivityAggregateState,
+  right: RelayAgentActivityAggregateState,
+): boolean {
+  return (
+    left.title === right.title &&
+    left.subtitle === right.subtitle &&
+    left.activeCount === right.activeCount &&
+    left.updatedAt === right.updatedAt &&
+    left.activities.length === right.activities.length &&
+    left.activities.every((row, index) => {
+      const other = right.activities[index];
+      return (
+        other !== undefined &&
+        row.environmentId === other.environmentId &&
+        row.threadId === other.threadId &&
+        row.projectTitle === other.projectTitle &&
+        row.threadTitle === other.threadTitle &&
+        row.modelTitle === other.modelTitle &&
+        row.phase === other.phase &&
+        row.status === other.status &&
+        row.updatedAt === other.updatedAt &&
+        row.deepLink === other.deepLink
+      );
+    })
+  );
+}
+
 function shouldUpdateLiveActivity(input: {
   readonly previousAggregate: RelayAgentActivityAggregateState | null;
   readonly nextAggregate: RelayAgentActivityAggregateState;
@@ -432,7 +460,6 @@ interface SendLiveActivityDeliveryInputBase {
   readonly target: LiveActivityDeliveryTarget;
   readonly token: string;
   readonly sourceJobId: string;
-  readonly queuedAt: string;
 }
 
 export type SendLiveActivityDeliveryInput =
@@ -576,16 +603,25 @@ const make = Effect.gen(function* () {
   const aggregateRowsAreCurrent = Effect.fnUntraced(function* (input: {
     readonly userId: string;
     readonly aggregate: RelayAgentActivityAggregateState;
+    readonly nowMs: number;
   }) {
     return yield* activityRows.listForUser({ userId: input.userId }).pipe(
       Effect.map((currentStates) => {
+        const currentAggregate = makeAggregateState({
+          activeStates: currentStates,
+          terminalState: null,
+          nowMs: input.nowMs,
+        });
+        if (currentAggregate === null) {
+          return false;
+        }
         const currentByThread = new Map(
           currentStates.map((current) => [
             `${current.environmentId}\u0000${current.threadId}`,
             current,
           ]),
         );
-        return input.aggregate.activities.every((row) => {
+        const rowsStillMatch = input.aggregate.activities.every((row) => {
           const current = currentByThread.get(`${row.environmentId}\u0000${row.threadId}`);
           return (
             current !== undefined &&
@@ -593,6 +629,29 @@ const make = Effect.gen(function* () {
             current.updatedAt === row.updatedAt
           );
         });
+        if (!rowsStillMatch) {
+          return false;
+        }
+        // When active work exists, require the snapshot to match the full current card so a
+        // retried earlier subset (even from the same millisecond) cannot replace a newer snapshot.
+        if (currentAggregate.activeCount > 0) {
+          if (input.aggregate.activeCount !== currentAggregate.activeCount) {
+            return false;
+          }
+          const jobThreads = new Set(
+            input.aggregate.activities.map((row) => `${row.environmentId}\u0000${row.threadId}`),
+          );
+          return (
+            input.aggregate.activities.length === currentAggregate.activities.length &&
+            currentAggregate.activities.every((row) =>
+              jobThreads.has(`${row.environmentId}\u0000${row.threadId}`),
+            )
+          );
+        }
+        return (
+          input.aggregate.activeCount === 0 &&
+          currentAggregate.updatedAt.localeCompare(input.aggregate.updatedAt) <= 0
+        );
       }),
       Effect.catchCause((cause) =>
         Effect.logWarning("agent-activity aggregate recheck failed; skipping queued delivery", {
@@ -737,10 +796,12 @@ const make = Effect.gen(function* () {
       return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
     }
     deliveryTarget = currentTarget;
-    // A retried job must not replace a snapshot queued after it that already reached the card.
+    const previousAggregate = parseAggregate(currentTarget.last_aggregate_json);
     if (
-      currentTarget.last_live_activity_delivery_at !== null &&
-      Date.parse(currentTarget.last_live_activity_delivery_at) > Date.parse(input.queuedAt)
+      input.kind === "live_activity_update" &&
+      aggregate !== null &&
+      previousAggregate !== null &&
+      sameAggregate(previousAggregate, aggregate)
     ) {
       yield* attempts.completeSourceJob({
         sourceJobId: input.sourceJobId,
@@ -750,7 +811,6 @@ const make = Effect.gen(function* () {
     }
     if (alert) {
       const preferences = parsePreferences(currentTarget.preferences_json);
-      const previousAggregate = parseAggregate(currentTarget.last_aggregate_json);
       alert =
         !preferences?.notificationsEnabled || !aggregate
           ? null
@@ -772,6 +832,7 @@ const make = Effect.gen(function* () {
       !(yield* aggregateRowsAreCurrent({
         userId: input.target.user_id,
         aggregate,
+        nowMs: now.epochMilliseconds,
       }))
     ) {
       yield* attempts.completeSourceJob({
@@ -830,8 +891,7 @@ const make = Effect.gen(function* () {
         deviceId: input.target.device_id,
         kind: input.kind,
         aggregate,
-        // The job's queue time, so the check above can order snapshots by when they were queued.
-        deliveredAt: input.queuedAt,
+        deliveredAt: iso,
       });
     } else if (isPermanentApnsTokenFailure(result)) {
       yield* liveActivities.invalidateDeliveryToken({
@@ -1047,7 +1107,6 @@ const make = Effect.gen(function* () {
             },
             token: payload.target.token,
             sourceJobId: payload.jobId,
-            queuedAt: payload.createdAt,
             kind: payload.kind,
             aggregate: payload.aggregate,
             alert: payload.alert ?? null,
@@ -1062,7 +1121,6 @@ const make = Effect.gen(function* () {
             },
             token: payload.target.token,
             sourceJobId: payload.jobId,
-            queuedAt: payload.createdAt,
             kind: payload.kind,
             aggregate: payload.aggregate,
             alert: payload.alert ?? null,
