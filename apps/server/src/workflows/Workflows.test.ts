@@ -820,6 +820,7 @@ const sorted = [
       payload: Schema.Struct({
         kind: Schema.optional(Schema.String),
         tag: Schema.optional(Schema.String),
+        status: Schema.optional(Schema.Literal("skipped")),
       }),
       returns: Schema.Array(Schema.String),
     },
@@ -832,6 +833,7 @@ const sorted = [
             workflow: "sorter",
             ...(payload.kind === undefined ? {} : { kind: payload.kind }),
             ...(payload.tag === undefined ? {} : { tag: payload.tag }),
+            ...(payload.status === undefined ? {} : { status: payload.status }),
           }),
           (found) => found.map((run) => `${run.key} ${run.tags.join("+")}`).toSorted(),
         ),
@@ -3058,6 +3060,41 @@ it.effect("a list by tag keeps the runs that did something apart from skipped on
           (yield* workflows.list({ tag: "pr" })).map((listed) => listed.runId),
           run.runId,
         );
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("runs() in a step keeps the runs that did something apart from skipped ones", () =>
+  Effect.gen(function* () {
+    const { boot, database } = yield* harness();
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const run = yield* workflows.start("sorter", { tags: ["pr"] }, { idempotencyKey: "kept" });
+        yield* workflows.waitFor(run.runId, status("waiting"));
+        yield* Effect.flatMap(
+          SqlClient.SqlClient,
+          (sql) => sql`
+            WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 500)
+            INSERT INTO workflow_runs (run_id, workflow, version, engine_tag, idempotency_key,
+              title, status, pauses, started_at, updated_at, ended_at, held, tags_json)
+            SELECT 'skip-' || i, workflow, version, engine_tag, 'skip-' || i, title, 'skipped',
+              0, '2999-01-01T00:00:00.000Z', '2999-01-01T00:00:00.000Z',
+              '2999-01-01T00:00:00.000Z', 0, tags_json
+            FROM n, workflow_runs WHERE run_id = ${run.runId}
+          `,
+        ).pipe(Effect.provide(database));
+        const find = Effect.fn(function* (
+          key: string,
+          filter: { readonly tag: string; readonly status?: "skipped" },
+        ) {
+          const finder = yield* workflows.start("finder", filter, { idempotencyKey: key });
+          return (yield* workflows.waitFor(finder.runId, status("completed", "paused"))).result;
+        });
+        assert.deepStrictEqual(yield* find("ordinary", { tag: "pr" }), ["kept pr"]);
+        const skipped = yield* find("skipped", { tag: "pr", status: "skipped" });
+        assert.lengthOf(skipped as ReadonlyArray<string>, 500);
       }),
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),

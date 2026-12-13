@@ -1518,7 +1518,9 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       if (filter.before !== undefined && (yield* store.run(filter.before)) === undefined) {
         return yield* Effect.die(new Error(`runs' \`before\` names no run: ${filter.before}.`));
       }
-      return (yield* store.runsWhere(filter)).map((row) => ({
+      // Skips are left out unless asked for, before the limit, so they cannot push out the rest.
+      const where = filter.status === undefined ? { ...filter, skippedTopLevel: false } : filter;
+      return (yield* store.runsWhere(where)).map((row) => ({
         id: row.run_id,
         workflow: row.workflow,
         key: row.idempotency_key,
