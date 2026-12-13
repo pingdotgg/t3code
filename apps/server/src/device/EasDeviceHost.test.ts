@@ -15,6 +15,7 @@ import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as DeviceService from "./DeviceService.ts";
+import { AGENT_DEVICE_VERSION } from "./DeviceToolchain.ts";
 import * as EasDeviceHost from "./EasDeviceHost.ts";
 
 const APP_ID = "d763fcb8-d37c-41ea-a773-b54a0ab4a454";
@@ -285,6 +286,7 @@ describe("Expo Simulators host", () => {
         appId: APP_ID,
         platform: "IOS",
         type: "AGENT_DEVICE",
+        packageVersion: AGENT_DEVICE_VERSION,
         maxRunTimeMinutes: 25,
         maxIdleTimeMinutes: 5,
       });
