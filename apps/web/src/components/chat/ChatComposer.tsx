@@ -4915,7 +4915,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     isComposerPrimaryActionsCompact ? "true" : "false"
                   }
                   className={cn(
-                    "flex items-center justify-end gap-1.5",
+                    "relative flex items-center justify-end gap-1.5",
                     showMobilePendingAnswerActions ? "col-span-full" : "col-start-2",
                     hideFooterForAnswer && "hidden sm:flex",
                   )}
