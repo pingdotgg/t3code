@@ -109,6 +109,7 @@ import { DeferringFailedCheck } from "@t3tools/provider-core/server/managedProvi
 import { withInstanceIdentity } from "@t3tools/provider-core/server/instanceIdentity";
 import { readProviderStatusCache, resolveProviderStatusCachePath } from "../providerStatusCache.ts";
 import { discoverAntigravitySkills, resolveAntigravityUserHome } from "./AntigravitySkills.ts";
+import { withManagedRuntimeRefresh } from "../../fork/managedRuntimeRefresh.ts";
 
 const DRIVER = ProviderDriverKind.make("antigravity");
 const decodeSettings = Schema.decodeSync(AntigravitySettings);
@@ -562,7 +563,7 @@ export const AntigravityDriver: ProviderDriver<
         return manualAntigravityMaintenance;
       }
       return antigravityManagedMaintenanceCapabilities(state, updateManagedRuntime);
-    });
+    }).pipe(Effect.map((capabilities) => withManagedRuntimeRefresh(capabilities, installation)));
     const classifyModels = (draft: ServerProviderDraft) =>
       Effect.all([
         currentCatalog,
