@@ -9,7 +9,7 @@ Open the right panel in a project thread and choose **Device** (first-time setup
 - Start a stopped device or attach to a running one; open additional devices via **+ → Device**.
 - Click, drag, and type directly on the live screen; use the toolbar for Home, Back, Recents, rotate, power off, **3D view** (and fold/unfold on foldables), **Tools**, or **Float device over chat**.
 - **Tools drawer**: Inspect the foreground app, toggle dark mode, text size, accessibility overlays, mock location, app permissions, iOS VoiceOver / test push notifications, and Android orientation / network toggles.
-- Closing a tab stops streaming without powering off the device. Turn off **Settings → Devices → Use devices** to stop helper processes.
+- Closing a tab stops streaming without powering off the device. Turn off **Settings → Control → Devices → Use devices** to stop helper processes.
 
 ## Host prerequisites
 
@@ -23,9 +23,9 @@ Restart the environment server after installing SDK tools or changing `PATH` / `
 
 ## Agents and devices
 
-Enable **Settings → Devices → Agents can use devices** so agents can drive devices through `agent-device` (restart existing agent sessions after enabling). First iOS tap builds a small test runner once per server (~2 minutes).
+Enable **Settings → Control → Devices → Agents can use devices** so agents can drive devices through `agent-device` (restart existing agent sessions after enabling). First iOS tap builds a small test runner once per server (~2 minutes).
 
-When an agent opens a device, it floats over chat by default (disable **Settings → Browser → Auto-show floating preview** to open in the right panel instead). On mobile, tap the device button above the composer to watch and interact.
+When an agent opens a device, it floats over chat by default (disable **Settings → Control → Browser → Auto-show floating preview** to open in the right panel instead). On mobile, tap the device button above the composer to watch and interact.
 
 ## Remote connections
 
@@ -35,7 +35,7 @@ Device video streams through the environment server (works over LAN, Tailscale, 
 
 Use simulators/emulators on another macOS or Linux machine (e.g., a Mac build host from Linux/Windows):
 
-1. Open **Settings → Devices → Add source → Machine over SSH** and enter an SSH alias or `user@host` (uses the environment server's SSH config/keys; no password prompts).
+1. Open **Settings → Control → Devices → Add source → Machine over SSH** and enter an SSH alias or `user@host` (uses the environment server's SSH config/keys; no password prompts).
 2. Run **Test connection** to verify SSH, Node.js 22.12+, npm, and SDK tools (Android on SSH hosts requires full SDK tools + `ffmpeg` for emulators).
 3. First listing installs pinned device helpers on the SSH host.
 
@@ -45,7 +45,7 @@ Use simulators/emulators on another macOS or Linux machine (e.g., a Mac build ho
 
 Connect to a [Simlock](https://incubator.callstack.com/simlock/) device pool (requires Simlock 0.9.0 or later with `capabilities.stream.enabled` and `capabilities.input.enabled`):
 
-1. Enable **Settings → Labs → Simlock device hosts (alpha)** and **Settings → Devices → Use devices**.
+1. Enable **Settings → Labs → Simlock device hosts (alpha)** and **Settings → Control → Devices → Use devices**.
 2. Choose **Add source → Simlock pool** with an agent token (`simlock --gateway token create --role agent`) and an HTTPS gateway URL, such as one from Tailscale Serve (give each T3 server its own token; treat it like worker shell access). Agents' `agent-device` commands refuse to send the token over plain HTTP to another machine.
 3. Closing a device with **Return device to the pool** releases the lease; simulators and emulators are wiped. Toolbar tools/rotation/screenshots are unavailable in the UI (agents can still invoke them via `device_open`).
 
@@ -59,4 +59,4 @@ The enrolled phones and tablets that are ready on a connected, undrained worker 
 
 ## Device tool updates
 
-The T3 server manages device hub and `agent-device` versions automatically on itself and SSH hosts. Check versions in **Settings → Devices → Check versions**; update the remote T3 server to receive newer device tools.
+The T3 server manages device hub and `agent-device` versions automatically on itself and SSH hosts. Check versions in **Settings → Control → Devices → Check versions**; update the remote T3 server to receive newer device tools.

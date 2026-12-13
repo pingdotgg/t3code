@@ -76,6 +76,8 @@ const isClosedViewEntry = (entry: unknown): entry is ClosedViewEntry => {
         Number.isSafeInteger(surface.revealRequestId) &&
         (surface.attachment === undefined || isAttachment(surface.attachment))
       );
+    case "computer":
+      return surface.id === "computer";
     case "device":
       return (
         (surface.title === undefined || typeof surface.title === "string") &&

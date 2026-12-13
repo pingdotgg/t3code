@@ -4,6 +4,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   EnvironmentId,
   MessageId,
+  PREVIEW_AUTOMATION_SERVER_OPERATIONS,
   PREVIEW_AUTOMATION_V1_OPERATIONS,
   PreviewTabId,
   ProviderInstanceId,
@@ -396,6 +397,140 @@ it.effect.each([
       ...("shell" in row ? { shell: row.shell } : {}),
     }),
   ),
+);
+
+it.effect(
+  "preview_open snapshot=true and batched preview_act run sequentially, strip cursor noise, and close on success",
+  () =>
+    Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
+      const connected = yield* Deferred.make<void>();
+      const ops: string[] = [];
+      const events = yield* broker.connect({
+        clientId: "client-batch",
+        environmentId: scope.environmentId,
+        supportedOperations: [...PREVIEW_AUTOMATION_SERVER_OPERATIONS],
+      });
+      yield* Stream.runForEach(events, (event) => {
+        if (event.type === "connected") return Deferred.succeed(connected, undefined);
+        ops.push(event.request.operation);
+        const result =
+          event.request.operation === "select"
+            ? { selected: ["pro"] }
+            : event.request.operation === "snapshot"
+              ? {
+                  url: "https://example.com/done",
+                  title: "Done",
+                  loading: false,
+                  visibleText: "Duplicate visible text",
+                  accessibilityTree: '- button "Submit" [ref=t3-1-e1] [cursor=pointer]',
+                  consoleEntries: [
+                    { level: "log", text: "noisy info", timestamp: "t1" },
+                    { level: "error", text: "real error", timestamp: "t2" },
+                  ],
+                  networkEntries: [
+                    {
+                      url: "https://example.com/app.js",
+                      method: "GET",
+                      status: 200,
+                      failed: false,
+                      timestamp: "t1",
+                    },
+                    {
+                      url: "https://example.com/api",
+                      method: "POST",
+                      status: 500,
+                      failed: true,
+                      timestamp: "t2",
+                    },
+                  ],
+                  actionTimeline: [],
+                  screenshot: { width: 1280, height: 800 },
+                }
+              : event.request.operation === "evaluate"
+                ? { total: 111 }
+                : {
+                    available: true,
+                    visible: true,
+                    tabId: PreviewTabId.make("tab-1"),
+                    url: "https://example.com/",
+                    title: "Example",
+                    loading: false,
+                  };
+        return broker.respond({
+          clientId: "client-batch",
+          connectionId: event.connectionId,
+          requestId: event.request.requestId,
+          ok: true,
+          result,
+        });
+      }).pipe(Effect.forkScoped);
+      yield* Deferred.await(connected);
+
+      const toolkit = yield* PreviewStandardToolkit.pipe(
+        Effect.provide(McpToolAccess.HandlersLayer.layer(layerStandard)),
+      );
+      const opened = yield* toolkit
+        .handle("preview_open", { url: "https://example.com", snapshot: true })
+        .pipe(Stream.unwrap, Stream.runCollect);
+      expect(opened.at(-1)?.result).toMatchObject({
+        snapshot: {
+          accessibilityTree: '- button "Submit" [ref=t3-1-e1]',
+          consoleErrors: [{ text: "real error" }],
+          failedRequests: [{ status: 500 }],
+        },
+      });
+      expect(opened.at(-1)?.result).not.toHaveProperty("snapshot.visibleText");
+
+      const interrupted = yield* toolkit
+        .handle("preview_act", {
+          actions: [
+            { action: "select", locator: "aria-ref=t3-1-e1", values: ["pro"] },
+            { action: "click", locator: "aria-ref=t3-1-e1", modifiers: ["Shift"] },
+            { action: "press", key: "Enter" },
+          ],
+          close: true,
+        })
+        .pipe(Stream.unwrap, Stream.runCollect);
+      expect(interrupted.at(-1)?.result).toMatchObject({
+        ok: false,
+        completedCount: 1,
+        failedIndex: 1,
+        failedAction: "click",
+        results: [{ index: 0, action: "select", selectedValues: ["pro"] }],
+      });
+      expect(ops.filter((op) => op !== "status")).toEqual(["open", "snapshot", "select"]);
+      ops.length = 0;
+
+      const acted = yield* toolkit
+        .handle("preview_act", {
+          actions: [
+            { action: "type", locator: "aria-ref=t3-1-e1", text: "hello", clear: true },
+            { action: "click", locator: "aria-ref=t3-1-e1" },
+            { action: "waitFor", text: "Done" },
+            { action: "evaluate", expression: "({ total: 111 })" },
+          ],
+          snapshot: true,
+          close: true,
+        })
+        .pipe(Stream.unwrap, Stream.runCollect);
+      expect(acted.at(-1)?.result).toMatchObject({
+        ok: true,
+        completedCount: 4,
+        results: [{ index: 3, action: "evaluate", value: { total: 111 } }],
+        snapshot: { url: "https://example.com/done" },
+        closed: true,
+      });
+      expect(ops.filter((op) => op !== "status")).toEqual([
+        "type",
+        "click",
+        "waitFor",
+        "evaluate",
+        "snapshot",
+        "close",
+      ]);
+    }).pipe(withPreviewScope),
 );
 
 describe("claimPreviewRecording", () => {

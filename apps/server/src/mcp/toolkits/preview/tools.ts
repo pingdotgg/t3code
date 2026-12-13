@@ -2,14 +2,20 @@ import {
   BrowserNavigationTarget,
   OrchestratorMcpFailure,
   ToolActivityIcon,
+  PreviewAutomationActBatchResult,
   PreviewAutomationActInput,
+  PreviewAutomationCompactSnapshot,
   PreviewAutomationDialogInput,
   PreviewAutomationError,
   PreviewAutomationEvaluateInput,
   PreviewAutomationNavigateInput,
   PreviewAutomationOpenInput,
   PreviewAutomationRecordingArtifact,
+  PreviewAutomationRecordingCheckpointInput,
+  PreviewAutomationRecordingCheckpointResult,
+  PreviewAutomationRecordingStartInput,
   PreviewAutomationRecordingStatus,
+  PreviewAutomationRecordingStopInput,
   PreviewAutomationResizeInput,
   PreviewAutomationResizeResult,
   PreviewAutomationSelectResult,
@@ -27,6 +33,7 @@ import { McpSchema, Tool, Toolkit } from "effect/ai";
 
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as PreviewAutomationBroker from "../../PreviewAutomationBroker.ts";
+import { RecordingProofOutputSchema } from "../recordingProofSchema.ts";
 import * as ServerConfig from "../../../config.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -83,7 +90,10 @@ const PreviewOpenTool = browserTool(
       (fields) => ({ ...fields, target: Schema.optional(EnvironmentPortTarget) }),
       { unsafePreserveChecks: true },
     ),
-    success: PreviewAutomationStatus,
+    success: Schema.Struct({
+      ...PreviewAutomationStatus.fields,
+      snapshot: Schema.optional(PreviewAutomationCompactSnapshot),
+    }),
     failure: PreviewToolFailure,
     dependencies: [...dependencies, ServerSettings.ServerSettingsService],
   })
@@ -94,7 +104,7 @@ const PreviewOpenTool = browserTool(
 const PreviewDialogTool = browserTool(
   Tool.make("preview_dialog", {
     description:
-      "Answer `preview_status` dialogs with `promptText` for prompts. HTTP sign-in is user-only. Dismiss it with its `authChallengeId`.",
+      "Answer a dialog with optional promptText. Only users sign in to HTTP prompts. Dismiss via authChallengeId.",
     parameters: PreviewAutomationDialogInput,
     success: PreviewAutomationStatus,
     failure: PreviewToolFailure,
@@ -104,10 +114,12 @@ const PreviewDialogTool = browserTool(
 
 const PreviewNavigateTool = safeBrowserTool(
   Tool.make("preview_navigate", {
-    description:
-      "Navigate the chosen tab. Pass `url` for a website, or `target:{kind:'environment-port',port}` for a dev server. Exactly one of `url` and `target`.",
+    description: "Navigate by url or target {kind:'environment-port',port} for a dev server.",
     parameters: PreviewAutomationNavigateInput,
-    success: PreviewAutomationStatus,
+    success: Schema.Struct({
+      ...PreviewAutomationStatus.fields,
+      snapshot: Schema.optional(PreviewAutomationCompactSnapshot),
+    }),
     failure: PreviewToolFailure,
     dependencies,
   }).annotate(Tool.Title, "Navigate browser preview"),
@@ -116,7 +128,7 @@ const PreviewNavigateTool = safeBrowserTool(
 const PreviewResizeTool = safeBrowserTool(
   Tool.make("preview_resize", {
     description:
-      "Resize the chosen tab: {mode:'fill'}, {mode:'freeform',width,height}, or {mode:'preset',preset,orientation}. Changes CSS size only, not the user agent.",
+      "CSS viewport only. Use fill, freeform with width and height, or preset with optional orientation.",
     parameters: PreviewAutomationResizeInput,
     success: Schema.Struct({ ...PreviewAutomationResizeResult.fields, ...presentationFields }),
     failure: PreviewToolFailure,
@@ -128,8 +140,7 @@ const PreviewResizeTool = safeBrowserTool(
 
 const PreviewSetAppearanceTool = safeBrowserTool(
   Tool.make("preview_set_appearance", {
-    description:
-      "Set `prefers-color-scheme` for the chosen tab: 'dark', 'light', or 'system' to clear the override.",
+    description: "Override prefers-color-scheme. system resets it.",
     parameters: PreviewAutomationSetColorSchemeInput,
     success: Schema.Struct({
       ...PreviewAutomationSetColorSchemeResult.fields,
@@ -169,7 +180,7 @@ export const PreviewSnapshotTool = safeBrowserTool(
 const PreviewActTool = browserTool(
   Tool.make("preview_act", {
     description:
-      "Act on the chosen tab. Target with `locator='aria-ref=<ref>'` from `preview_snapshot`; `x` and `y` go together. `timeoutMs` defaults to 15000. click: `button`, `clickCount` 1 to 3. type: literal `text`, `clear=true` replaces it. hover: shows menus or tooltips. select: `values` in one native <select>, by value or label; for a custom dropdown, click it open, then click the option. drag: `source` onto `target`. upload: absolute `paths` answer the file picker `preview_status` reports, [] cancels it, or a `locator` sets an <input type=file>. press: one `key`, such as 'Enter', with `modifiers`, to the focused element; click a field first to focus it. scroll: the tab, or one container with a locator; positive `deltaY` scrolls down, positive `deltaX` right. Only on an `ext:` tab in the user's own browser, `handoff` with a `reason` waits while they sign in, solve a CAPTCHA or pay.",
+      "Pass action or actions (sequential, stop on error). Use locator='aria-ref=<ref>' from the latest snapshot or x,y. Click 1-3 times. Type literal text (clear replaces). Select native values by value or label, click custom options. Drag source to target. Upload absolute paths to a file input or pending picker ([] cancels). Press key with modifiers after focusing. Scroll by deltaX/Y (right/down), optionally within locator. Only on an `ext:` tab in the user's own browser, `handoff` with a `reason` waits while they sign in, solve a CAPTCHA or pay.",
     parameters: PreviewAutomationActInput,
     success: Schema.Union([
       Schema.Struct({
@@ -180,9 +191,24 @@ const PreviewActTool = browserTool(
         tabId: Schema.optional(Schema.String),
         url: Schema.optional(Schema.NullOr(Schema.String)),
         title: Schema.optional(Schema.NullOr(Schema.String)),
+        snapshot: Schema.optional(PreviewAutomationCompactSnapshot),
+        closed: Schema.optional(Schema.Boolean),
       }),
-      Schema.Struct({ ...PreviewAutomationSelectResult.fields, ...presentationFields }),
-      PreviewActionResult,
+      Schema.Struct({
+        ...PreviewAutomationActBatchResult.fields,
+        ...presentationFields,
+      }),
+      Schema.Struct({
+        ...PreviewAutomationSelectResult.fields,
+        snapshot: Schema.optional(PreviewAutomationCompactSnapshot),
+        closed: Schema.optional(Schema.Boolean),
+        ...presentationFields,
+      }),
+      Schema.Struct({
+        ...presentationFields,
+        snapshot: Schema.optional(PreviewAutomationCompactSnapshot),
+        closed: Schema.optional(Schema.Boolean),
+      }),
     ]),
     failure: PreviewToolFailure,
     dependencies,
@@ -200,7 +226,7 @@ export const PreviewEvaluateResult = Schema.Struct({
 const PreviewEvaluateTool = browserTool(
   Tool.make("preview_evaluate", {
     description:
-      "Run JavaScript in the page. It can change page state. Returns `{value}`, up to 64 KB. Needs your tab, or an unclaimed one. To read a tab the user drives, use `preview_snapshot`. Page tools write only on user request. Show results with `html_render`, never page tools.",
+      "Run page JS on tabs you own or can claim (64 KB result). Write only on request. For human-controlled tabs use preview_snapshot. Show results via html_render.",
     parameters: PreviewAutomationEvaluateInput,
     success: PreviewEvaluateResult,
     failure: PreviewToolFailure,
@@ -210,8 +236,7 @@ const PreviewEvaluateTool = browserTool(
 
 const PreviewWaitForTool = readonlyBrowserTool(
   Tool.make("preview_wait_for", {
-    description:
-      "Wait until all given locator, selector, text, and URL conditions match in the chosen tab.",
+    description: "Wait for all supplied conditions.",
     parameters: PreviewAutomationWaitForInput,
     success: PreviewActionResult,
     failure: PreviewToolFailure,
@@ -221,8 +246,8 @@ const PreviewWaitForTool = readonlyBrowserTool(
 
 const PreviewRecordingStartTool = safeBrowserTool(
   Tool.make("preview_recording_start", {
-    description: "Start recording the chosen tab.",
-    parameters: PreviewAutomationTabTargetInput,
+    description: "Start tab video. A title enables inline playback.",
+    parameters: PreviewAutomationRecordingStartInput,
     success: Schema.Struct({
       ...PreviewAutomationRecordingStatus.fields,
       maxSizeBytes: Schema.Int,
@@ -233,12 +258,29 @@ const PreviewRecordingStartTool = safeBrowserTool(
   }).annotate(Tool.Title, "Start browser recording"),
 );
 
+const PreviewRecordingCheckpointTool = safeBrowserTool(
+  Tool.make("preview_recording_checkpoint", {
+    description: "Mark a verified step (default passed). Keep detail to one short line.",
+    parameters: PreviewAutomationRecordingCheckpointInput,
+    success: Schema.Struct({
+      ...PreviewAutomationRecordingCheckpointResult.fields,
+      ...presentationFields,
+    }),
+    failure: PreviewToolFailure,
+    dependencies,
+  }).annotate(Tool.Title, "Mark recording checkpoint"),
+);
+
 const PreviewRecordingStopTool = safeBrowserTool(
   Tool.make("preview_recording_stop", {
-    description:
-      "Stop recording the chosen tab. Returns a local path to the recording file (max 50 MiB).",
-    parameters: PreviewAutomationTabTargetInput,
-    success: Schema.Struct({ ...PreviewAutomationRecordingArtifact.fields, ...presentationFields }),
+    description: "Stop tab video (50 MiB max). Inline by default with title or checkpoints.",
+    parameters: PreviewAutomationRecordingStopInput,
+    success: Schema.Struct({
+      ...PreviewAutomationRecordingArtifact.fields,
+      recordingProof: Schema.optional(RecordingProofOutputSchema),
+      message: Schema.optional(Schema.String),
+      ...presentationFields,
+    }),
     failure: PreviewToolFailure,
     dependencies: [...dependencies, FileSystem.FileSystem, ServerConfig.ServerConfig],
   }).annotate(Tool.Title, "Stop browser recording"),
@@ -256,6 +298,7 @@ export const PreviewToolkit = Toolkit.make(
   PreviewEvaluateTool,
   PreviewWaitForTool,
   PreviewRecordingStartTool,
+  PreviewRecordingCheckpointTool,
   PreviewRecordingStopTool,
 );
 
@@ -270,6 +313,7 @@ export const PreviewStandardToolkit = Toolkit.make(
   PreviewEvaluateTool,
   PreviewWaitForTool,
   PreviewRecordingStartTool,
+  PreviewRecordingCheckpointTool,
   PreviewRecordingStopTool,
 );
 

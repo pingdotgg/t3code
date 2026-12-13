@@ -715,6 +715,24 @@ export function ServerSettingsScreen() {
                 m(msg("Allow agents to use the in-app preview browser.")),
               )}
             </GroupedSection>
+            {!projectSelected ? (
+              <GroupedSection title={m(msg("Computer use"))}>
+                {toggle(
+                  "enableCua",
+                  m(msg("Enable Computer Use")),
+                  m(msg("Let agents inspect and drive native apps on this machine.")),
+                )}
+                {toggle(
+                  "allowRemoteComputerControl",
+                  m(msg("Allow linked environments")),
+                  m(
+                    msg(
+                      "Let agents on other linked machines control native apps here with approval.",
+                    ),
+                  ),
+                )}
+              </GroupedSection>
+            ) : null}
             {!projectSelected && autoSettleRef !== null ? (
               <GroupedSection title={m(msg("Usage limits"))}>
                 {toggle(
