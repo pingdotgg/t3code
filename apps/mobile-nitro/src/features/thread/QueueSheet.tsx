@@ -102,7 +102,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
   }, [queuedRuns.length]);
 
   const act = async (runId: RunId, action: QueueAction) => {
-    if (resuming || busyRunId !== null) return;
+    if (!canOperate || resuming || busyRunId !== null) return;
     const index = queuedRuns.findIndex(({ run }) => run.id === runId);
     const entry = queuedRuns[index];
     if (entry === undefined) return;
@@ -258,51 +258,53 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                     ).toLocaleUpperCase()}
                   </Text>
                 ) : null}
-                <MenuOverlay
-                  accessibilityTitle={m(msg`Actions for queued message ${{ number: index + 1 }}`)}
-                  items={[
-                    ...(offersSend
-                      ? [
-                          {
-                            id: "steer",
-                            title: m(msg("Send now")),
-                            systemImage: "arrow.up",
-                            disabled: !canSend,
-                            group: "",
-                            on: false,
-                          },
-                        ]
-                      : []),
-                    ...movesFor(index).map(({ id, title, beforeRunId }) => ({
-                      id,
-                      title,
-                      systemImage: id === "moveUp" ? "chevron.up" : "chevron.down",
-                      disabled: busy || beforeRunId === undefined,
-                      group: "",
-                      on: false,
-                    })),
-                    {
-                      id: "edit",
-                      title: m(msg({ context: "verb, menu action" })`Edit`),
-                      systemImage: "pencil",
-                      disabled: !canEdit,
-                      group: "",
-                      on: false,
-                    },
-                    {
-                      id: "remove",
-                      title: m(msg({ context: "verb, menu action" })`Remove`),
-                      destructive: true,
-                      disabled: busy,
-                      group: "",
-                      on: false,
-                    },
-                  ]}
-                  onSelect={(id) => void act(run.id, id as QueueAction)}
-                  onPress={() => void act(run.id, "edit")}
-                />
+                {canOperate ? (
+                  <MenuOverlay
+                    accessibilityTitle={m(msg`Actions for queued message ${{ number: index + 1 }}`)}
+                    items={[
+                      ...(offersSend
+                        ? [
+                            {
+                              id: "steer",
+                              title: m(msg("Send now")),
+                              systemImage: "arrow.up",
+                              disabled: !canSend,
+                              group: "",
+                              on: false,
+                            },
+                          ]
+                        : []),
+                      ...movesFor(index).map(({ id, title, beforeRunId }) => ({
+                        id,
+                        title,
+                        systemImage: id === "moveUp" ? "chevron.up" : "chevron.down",
+                        disabled: busy || beforeRunId === undefined,
+                        group: "",
+                        on: false,
+                      })),
+                      {
+                        id: "edit",
+                        title: m(msg({ context: "verb, menu action" })`Edit`),
+                        systemImage: "pencil",
+                        disabled: !canEdit,
+                        group: "",
+                        on: false,
+                      },
+                      {
+                        id: "remove",
+                        title: m(msg({ context: "verb, menu action" })`Remove`),
+                        destructive: true,
+                        disabled: busy,
+                        group: "",
+                        on: false,
+                      },
+                    ]}
+                    onSelect={(id) => void act(run.id, id as QueueAction)}
+                    onPress={() => void act(run.id, "edit")}
+                  />
+                ) : null}
               </Pressable>
-              {offersSend ? (
+              {canOperate && offersSend ? (
                 <Pressable
                   onPress={() => {
                     if (canSend) void act(run.id, "steer");
