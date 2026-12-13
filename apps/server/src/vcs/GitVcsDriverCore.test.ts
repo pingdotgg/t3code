@@ -1635,21 +1635,19 @@ it.effect("lists only current working tree roots of the requested repository", (
             ),
           );
         }
-        if (command.args.includes("--git-common-dir")) {
-          return Effect.succeed(
-            makeSuccessfulHandle(
-              command.options.cwd === unrelated ? `${unrelated}\n` : `${metadata}\n`,
-            ),
-          );
-        }
         if (command.args.includes("--show-toplevel")) {
           const cwd = command.options.cwd;
           const worktreeRoot = cwd === subdirectory ? checkout : cwd;
           const insideMetadata = cwd === metadata;
-          return Effect.succeed(makeSuccessfulHandle(`${insideMetadata}\ntrue\n${worktreeRoot}\n`));
+          const commonDir = cwd === unrelated ? unrelated : metadata;
+          return Effect.succeed(
+            makeSuccessfulHandle(
+              `${insideMetadata}\ntrue\n${worktreeRoot}\n${commonDir}\n${adminDir}\n`,
+            ),
+          );
         }
-        if (command.args.includes("--absolute-git-dir")) {
-          return Effect.succeed(makeSuccessfulHandle(`${adminDir}\n`));
+        if (command.args.includes("--git-common-dir")) {
+          return Effect.succeed(makeSuccessfulHandle(`${metadata}\n`));
         }
         return Effect.die("unexpected Git command");
       });
@@ -1665,6 +1663,20 @@ it.effect("lists only current working tree roots of the requested repository", (
       ),
     ),
   ),
+);
+
+it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32" || !gitAtLeast(36))(
+  "validates linked worktrees with newlines in their paths",
+  () =>
+    Effect.gen(function* () {
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+      const path = yield* Path.Path;
+      const cwd = yield* makeTmpDir();
+      yield* initRepoWithCommit(cwd);
+      const linked = path.join(yield* makeTmpDir(), "linked\ncheckout");
+      yield* git(cwd, ["worktree", "add", "--detach", linked]);
+      assert.deepEqual(yield* driver.listWorktreePaths(cwd), [cwd, linked]);
+    }).pipe(Effect.provide(layerTest), Effect.scoped),
 );
 
 it.effect("reads worktrees from git that rejects worktree list -z", () =>
