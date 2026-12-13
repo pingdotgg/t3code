@@ -82,10 +82,8 @@ final class TimelineHistoryTests: TimelineTestCase {
         let environment = SavedEnvironment(id: UUID().uuidString, name: "Test",
             baseURL: URL(string: "https://example.invalid")!, isCloud: false, permissions: [])
         let workspace = WorkspaceController(environment: environment)
-        defer {
-            workspace.stop()
-            ReadingPositions.remove(environmentID: environment.id)
-        }
+        defer { workspace.stop() }
+        addTeardownBlock { try await SavedPages.remove(environment.id) }
         func openChat() -> ChatController {
             let chat = ChatController(workspace: workspace, project: Project(id: "p", title: "Test"),
                                       thread: ThreadSummary(id: "t", projectId: "p", title: "Retry limits"))

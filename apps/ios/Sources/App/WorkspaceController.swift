@@ -166,7 +166,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     var chat: ChatController? { detailNavigation.topViewController as? ChatController }
     private var hasConversation: Bool { detailNavigation.viewControllers.first is ChatController }
     private weak var selectedChat: ChatController?
-    private var bookmarks: ReadingPositions
+    private let bookmarks: ReadingPositions
     private var recentText: [(id: String, rows: [String: TimelineText])] = []
     private var geometry: WorkspaceGeometry?
     private(set) var hasHinge = false {
@@ -343,7 +343,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
             if pendingTool == nil { dismissWaitingTools() }
         }
     }
-    private let savedToolPages: SavedToolPages
+    private let savedToolPages: SavedPages
     private var selectionKey: String { "openThread/" + environment.id }
     private var savedThreadID: String? { UserDefaults.standard.string(forKey: selectionKey) }
     var restoringThreadID: String? { restoredSelection ? nil : savedThreadID }
@@ -364,7 +364,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         preferredEnvironment = environment
         self.environment = environment
         bookmarks = ReadingPositions(environmentID: environment.id)
-        savedToolPages = SavedToolPages(environment.id)
+        savedToolPages = SavedPages(.tools, environment.id)
         let rpc = RPCClient(environmentID: environment.id, preferred: environment, reviewRouting: reviewRouting)
         self.rpc = rpc
         let data = WorkspaceData(rpc: rpc, environmentID: environment.id)

@@ -1,32 +1,40 @@
 import Foundation
 
-// Replacing the app can discard a swipe that is still in the preferences
-// service's write buffer. Keep the eight tool bookmarks in one atomic file.
+// Replacing the app can discard a swipe still in the preferences write buffer.
+// Write each pane's recent bookmarks to an atomic file when scrolling stops.
 @MainActor
-final class SavedToolPages {
-    private static let disk = DispatchQueue(label: "T3.savedTools", qos: .userInitiated)
+final class SavedPages {
+    enum Pane: String, CaseIterable, Sendable {
+        case chat = "readingPositions"
+        case tools = "openTool"
+
+        nonisolated func file(_ owner: WorkspaceCache.Owner) -> URL {
+            URL.applicationSupportDirectory.appending(path: self == .chat ? "ChatPages" : "ToolPages")
+                .appending(path: owner.directory)
+        }
+    }
+
+    private static let disk = DispatchQueue(label: "T3.savedPages", qos: .userInitiated)
     private static var removed: [String: ContinuousClock.Instant] = [:]
     private let owner: WorkspaceCache.Owner
+    private let path: URL
     private let legacyKey: String
     private lazy var bytes: Data? = load()
 
-    init(_ environmentID: String) {
+    init(_ pane: Pane, _ environmentID: String) {
         owner = WorkspaceCache.Owner(environmentID)
-        legacyKey = "openTool/" + environmentID
+        path = pane.file(owner)
+        legacyKey = pane.rawValue + "/" + environmentID
     }
 
-    private nonisolated static func file(_ owner: WorkspaceCache.Owner) -> URL {
-        URL.applicationSupportDirectory.appending(path: "ToolPages").appending(path: owner.directory)
-    }
-
-    private var valid: Bool {
+    fileprivate var valid: Bool {
         Self.removed[owner.directory].map { owner.opened > $0 } ?? true
     }
 
     private func load() -> Data? {
         // A replacement connection may open before the previous controller's last write.
-        Self.disk.sync { [owner, legacyKey] in
-            (try? Data(contentsOf: Self.file(owner))) ?? UserDefaults.standard.data(forKey: legacyKey)
+        Self.disk.sync { [path, legacyKey] in
+            (try? Data(contentsOf: path)) ?? UserDefaults.standard.data(forKey: legacyKey)
         }
     }
 
@@ -35,8 +43,7 @@ final class SavedToolPages {
     func save(_ value: Data) {
         guard valid, bytes != value else { return }
         bytes = value
-        Self.disk.async { [owner, legacyKey] in
-            let path = Self.file(owner)
+        Self.disk.async { [path, legacyKey] in
             do {
                 try FileManager.default.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try value.write(to: path, options: [.atomic, .completeFileProtection])
@@ -52,13 +59,20 @@ final class SavedToolPages {
     static func remove(_ environmentID: String) async throws {
         let owner = WorkspaceCache.Owner(environmentID)
         removed[owner.directory] = owner.opened
-        UserDefaults.standard.removeObject(forKey: "openTool/" + environmentID)
+        let paths = Pane.allCases.map { pane in
+            UserDefaults.standard.removeObject(forKey: pane.rawValue + "/" + environmentID)
+            return pane.file(owner)
+        }
         try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
             disk.async {
-                do { try FileManager.default.removeItem(at: file(owner)) }
-                catch CocoaError.fileNoSuchFile {}
-                catch { done.resume(throwing: error); return }
-                done.resume()
+                var failure: Error?
+                for path in paths {
+                    do { try FileManager.default.removeItem(at: path) }
+                    catch CocoaError.fileNoSuchFile {}
+                    catch { failure = error }
+                }
+                if let failure { done.resume(throwing: failure) }
+                else { done.resume() }
             }
         }
     }
@@ -66,30 +80,28 @@ final class SavedToolPages {
 
 // Save IDs and offsets only. Limit storage even for machines with thousands of threads.
 @MainActor
-struct ReadingPositions {
+final class ReadingPositions {
     private struct Position: Codable {
         let thread: String
         let bookmark: TimelineViewController.Bookmark
     }
 
-    private let key: String
-    private var positions: [Position]
+    private let pages: SavedPages
+    private lazy var positions = pages.data.flatMap { try? PropertyListDecoder().decode([Position].self, from: $0) } ?? []
     private var searches: [(thread: String, state: TimelineFindSession.State)] = []
 
     init(environmentID: String) {
-        key = "readingPositions/" + environmentID
-        let data = UserDefaults.standard.data(forKey: key)
-        positions = data.flatMap { try? PropertyListDecoder().decode([Position].self, from: $0) } ?? []
+        pages = SavedPages(.chat, environmentID)
     }
 
     subscript(thread: String) -> TimelineViewController.Bookmark? {
-        get { positions.first { $0.thread == thread }?.bookmark }
+        get { pages.valid ? positions.first { $0.thread == thread }?.bookmark : nil }
         set {
             guard self[thread] != newValue else { return }
             positions.removeAll { $0.thread == thread }
             if let newValue { positions.insert(Position(thread: thread, bookmark: newValue), at: 0) }
             if positions.count > 32 { positions.removeLast(positions.count - 32) }
-            UserDefaults.standard.set(try? PropertyListEncoder().encode(positions), forKey: key)
+            if let data = try? PropertyListEncoder().encode(positions) { pages.save(data) }
         }
     }
 
@@ -102,9 +114,5 @@ struct ReadingPositions {
             searches.insert((thread, newValue), at: 0)
             if searches.count > 32 { searches.removeLast() }
         }
-    }
-
-    nonisolated static func remove(environmentID: String) {
-        UserDefaults.standard.removeObject(forKey: "readingPositions/" + environmentID)
     }
 }

@@ -422,12 +422,11 @@ actor EnvironmentAuth {
         ReviewSavedViews.remove(environmentID: id)
         SidebarTags.remove(for: id)
         QueuedTriage.save([], for: id)
-        ReadingPositions.remove(environmentID: id)
         await ReadAloudPreferences.removeHost(for: id)
         await HomeShortcuts.update(removing: id)
         RecentChatID.remove(machine: id)
         UserDefaults.standard.removeObject(forKey: "openThread/" + id)
-        try await SavedToolPages.remove(id)
+        try await SavedPages.remove(id)
         try await FileEdits.shared.remove(environment: id)
         try await purge
     }
