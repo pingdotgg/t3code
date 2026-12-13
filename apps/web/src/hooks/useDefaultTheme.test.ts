@@ -25,10 +25,27 @@ vi.mock(import("../state/server"), async () => {
     themeServerEnvironmentThemesAtom: Atom.make([nightfall]),
   } as never;
 });
-const persistClientSettingsUpdate = vi.hoisted(() =>
-  vi.fn((update: (settings: object) => object) => Promise.resolve(update({}))),
+// Client settings as a queue of updates, like the real store: each runs on the settings saved so far.
+const client = vi.hoisted(() => ({
+  settings: { sidebarRowLayout: {} as object, sidebarRowLayoutSetAt: "" },
+  queue: Promise.resolve(),
+  fail: false,
+}));
+vi.mock(
+  import("./useSettings"),
+  () =>
+    ({
+      getClientSettings: () => client.settings,
+      persistClientSettingsUpdate: (update: (settings: typeof client.settings) => object) => {
+        const saved = client.queue.then(() => {
+          if (client.fail) throw ((client.fail = false), new Error("disk full"));
+          client.settings = update(client.settings) as typeof client.settings;
+        });
+        client.queue = saved.catch(() => undefined);
+        return saved;
+      },
+    }) as never,
 );
-vi.mock(import("./useSettings"), () => ({ persistClientSettingsUpdate }) as never);
 vi.mock(import("../state/primaryEnvironment"), async () => {
   const { Atom } = await import("effect/reactivity");
   return { localEnvironmentIdAtom: Atom.make<string | null>("env-1") } as never;
@@ -107,33 +124,56 @@ describe("adopting both defaults together", () => {
     expect(adopt({ ...defaults, defaultThemeSetAt: "2026-11-13T10:00:00.000Z" })).toEqual(expected);
   });
 
-  it("sets each newer sidebar row layout once, retrying only a failed save", async () => {
-    stubWindowStorage();
+  it("applies each newer agent layout once, and never over a later local edit", async () => {
     // Hosted web has no local environment; a paired server's set still applies.
     appAtomRegistry.set(localEnvironmentIdAtom as never, null);
-    const adoptLayout = (defaultSidebarRowLayoutSetAt: string) => {
-      const settings = { ...DEFAULT_SERVER_SETTINGS, defaultSidebarRowLayoutSetAt };
-      appAtomRegistry.set(server.configs, new Map([["remote", { settings }]]));
-      startDefaultThemeAdoption()();
-      return Promise.allSettled(persistClientSettingsUpdate.mock.results.map(({ value }) => value));
+    const stop = startDefaultThemeAdoption();
+    const serverSets = (...sets: Array<[string, object]>) => {
+      appAtomRegistry.set(
+        server.configs,
+        new Map(
+          sets.map(([setAt, layout], index) => [
+            `server-${index}`,
+            {
+              settings: {
+                ...DEFAULT_SERVER_SETTINGS,
+                defaultSidebarRowLayout: layout as never,
+                defaultSidebarRowLayoutSetAt: setAt,
+              },
+            },
+          ]),
+        ),
+      );
+      return client.queue;
     };
+    const agentLayout = { top: ["branch"] };
     try {
-      persistClientSettingsUpdate.mockClear();
-      persistClientSettingsUpdate.mockRejectedValueOnce(new Error("disk full"));
-      for (let attempt = 0; attempt < 3; attempt++) await adoptLayout("2026-11-29T10:00:00.000Z");
-      expect(persistClientSettingsUpdate.mock.calls[1]?.[0]({})).toEqual({ sidebarRowLayout: {} });
+      client.fail = true;
+      await serverSets(["2026-11-29T10:00:00.000Z", agentLayout]);
+      expect(client.settings.sidebarRowLayoutSetAt).toBe("");
+      // A failed save is retried on the next config push.
+      await serverSets(["2026-11-29T10:00:00.000Z", agentLayout]);
+      expect(client.settings).toEqual({
+        sidebarRowLayout: agentLayout,
+        sidebarRowLayoutSetAt: "2026-11-29T10:00:00.000Z",
+      });
 
-      // An older set from a stale cached config arrives while a newer one saves.
-      const newer = Promise.withResolvers<object>();
-      persistClientSettingsUpdate.mockReturnValueOnce(newer.promise);
-      const adopting = [adoptLayout("2026-11-30T10:00:00.000Z")];
-      adopting.push(adoptLayout("2026-11-29T12:00:00.000Z"));
-      newer.resolve({});
-      await Promise.all(adopting);
-      expect(persistClientSettingsUpdate).toHaveBeenCalledTimes(3);
+      // An edit saved while a newer set waits in the queue still wins.
+      const queued = serverSets(["2026-11-29T10:01:00.000Z", {}]);
+      const edited = {
+        sidebarRowLayout: { middle: ["title:wrap"] },
+        sidebarRowLayoutSetAt: "2026-11-29T10:02:00.000Z",
+      };
+      client.settings = edited;
+      await queued;
+      expect(client.settings).toEqual(edited);
+
+      // A server that reconnects later with an older reset does not undo the edit.
+      await serverSets(["2026-11-29T10:00:00.000Z", agentLayout], ["2026-11-29T10:01:00.000Z", {}]);
+      expect(client.settings).toEqual(edited);
     } finally {
+      stop();
       appAtomRegistry.set(localEnvironmentIdAtom as never, "env-1");
-      vi.unstubAllGlobals();
     }
   });
 });

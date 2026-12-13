@@ -1,15 +1,17 @@
-import { newestAgentSidebarRowLayout } from "@t3tools/client-runtime/thread-row-layout";
+import {
+  newestAgentSidebarRowLayout,
+  sidebarRowLayoutEditedAt,
+} from "@t3tools/client-runtime/thread-row-layout";
 
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { localEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { environmentServerConfigsAtom, themeServerSettingsAtom } from "../state/server";
 import { getThemeDefinition, singleAppearanceOf, subscribeToCustomThemes } from "../themePalette";
-import { persistClientSettingsUpdate } from "./useSettings";
+import { getClientSettings, persistClientSettingsUpdate } from "./useSettings";
 import { getThemeSnapshot, setAppearanceMode, setTheme } from "./useTheme";
 
 const APPLIED_DEFAULT_THEME_STORAGE_PREFIX = "t3code:default-theme-applied:v2:";
 const APPLIED_DEFAULT_APPEARANCE_STORAGE_PREFIX = "t3code:default-appearance-applied:v1:";
-const APPLIED_AGENT_SIDEBAR_ROW_LAYOUT_STORAGE_KEY = "t3code:agent-sidebar-row-layout-applied:v1";
 
 /** Include set time so reasserting the same theme still applies. */
 export function defaultThemeGeneration(theme: string, setAt: string): string {
@@ -111,39 +113,36 @@ function adoptDefaultAppearance(): boolean {
   return setAppearanceMode(defaultAppearance) && writeAppliedGeneration(storageKey, generation);
 }
 
-// The newest set started, so neither a replay nor a stale cached config can queue a save behind
-// it, even while it saves or if localStorage fails.
-let newestSidebarRowLayoutSet: { setAt: string; failed: boolean } | null = null;
+// The newest set queued, so repeated config pushes do not queue it again while it saves.
+let pendingSidebarRowLayoutSetAt = "";
 
 /**
  * Like the theme, an agent's sidebar row layout applies once per set, then local edits win. Read
  * from every connected server, so hosted web, which has no local environment, adopts it too.
  */
 function adoptAgentSidebarRowLayout(): void {
-  if (typeof window === "undefined") return;
   const newest = newestAgentSidebarRowLayout(
     appAtomRegistry.get(environmentServerConfigsAtom).values(),
-    readAppliedGeneration(APPLIED_AGENT_SIDEBAR_ROW_LAYOUT_STORAGE_KEY) ?? "",
+    getClientSettings().sidebarRowLayoutSetAt,
   );
-  if (newest === null) return;
-  const started = newestSidebarRowLayoutSet;
-  if (
-    started &&
-    (started.setAt > newest.setAt || (started.setAt === newest.setAt && !started.failed))
-  ) {
-    return;
-  }
-  const set = { setAt: newest.setAt, failed: false };
-  newestSidebarRowLayoutSet = set;
-  // Recorded only once saved, so a failed save retries on the next settings change or launch.
-  void persistClientSettingsUpdate((settings) => ({
-    ...settings,
-    sidebarRowLayout: newest.layout,
-  })).then(
-    () => writeAppliedGeneration(APPLIED_AGENT_SIDEBAR_ROW_LAYOUT_STORAGE_KEY, newest.setAt),
-    () => {
-      set.failed = true;
-    },
+  if (newest === null || newest.setAt <= pendingSidebarRowLayoutSetAt) return;
+  pendingSidebarRowLayoutSetAt = newest.setAt;
+  // Compared again once queued, so a local edit saved meanwhile still wins.
+  void persistClientSettingsUpdate((settings) =>
+    settings.sidebarRowLayoutSetAt >= newest.setAt
+      ? settings
+      : { ...settings, sidebarRowLayout: newest.layout, sidebarRowLayoutSetAt: newest.setAt },
+  ).catch(() => {
+    // Retried on the next config change or launch.
+    if (pendingSidebarRowLayoutSetAt === newest.setAt) pendingSidebarRowLayoutSetAt = "";
+  });
+}
+
+/** The time to store with a layout edited or reset in this client's Settings. */
+export function localSidebarRowLayoutSetAt(): string {
+  return sidebarRowLayoutEditedAt(
+    getClientSettings().sidebarRowLayoutSetAt,
+    new Date().toISOString(),
   );
 }
 
