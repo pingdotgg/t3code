@@ -8004,29 +8004,6 @@
   "6392f9e0f61ae70c": "Noch keine Projekte",
   "19df05d390e2c3ae": "Alle Projekte anzeigen",
   "84fa7d3765db7e84": "Noch keine Threads",
-  "57f6a7a84e965183": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Anfrage wartet"],
-        "other": [["count"], " Anfragen warten"]
-      }
-    ],
-    " länger als ",
-    ["thresholdSeconds"],
-    " s."
-  ],
-  "f9bc0acb1ca61d7a": "Anfragen ausblenden",
-  "6e31427d97fded16": "Anfragen anzeigen",
-  "c53fad41bd81565b": "Einige Anfragen sind langsam",
-  "66a2c5194e53910c": [
-    "Gestartet ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "5a1318ba39deca58": [
     {
       "i": 1,
@@ -15289,6 +15266,7 @@
   "90084d8fffa782d8": "Von dir verknüpft",
   "d7ed527e069220cf": "Aus diesem Thread erstellt",
   "8f6d43742110dd63": "Vom Agenten verknüpft",
+  "a3d03da7c8b9912e": ["verknüpft", " ", { "i": 1, "v": "v" }],
   "3b86a20ad2f01d95": "Im Stack gefunden",
   "edd5611a96a67013": "Verworfen",
   "3d6039f3e56f6448": "Warte auf Status des Hosts",
@@ -15452,6 +15430,12 @@
   "573791b020560b33": "Alle Checks wurden bestanden",
   "0e5132973ebc16b0": "Einige Checks waren nicht erfolgreich",
   "9aac6b5a4c32e535": "Einige Checks sind noch nicht abgeschlossen",
+  "f123603fdca4349c": "Checks fehlgeschlagen",
+  "f73f0112ae73e143": "Dein Review",
+  "a96d64f451f486ff": "Checks laufen",
+  "c4da46c1c7f9360f": "Review erforderlich",
+  "8bab2d861adc005b": "Bereit zum Mergen",
+  "6b283ade3bc91978": "Checks erfolgreich",
   "444097f14feb63c5": "Genehmigt",
   "1c995f89461b6918": "Frühere Änderungen genehmigt",
   "359dba03e38fe003": "Änderungen an früherem Stand angefordert",
