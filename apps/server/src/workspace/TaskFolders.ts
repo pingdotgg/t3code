@@ -1227,7 +1227,7 @@ const make = Effect.gen(function* () {
       return null;
     yield* fileSystem.makeDirectory(path.dirname(worktreePath), { recursive: true });
     const start = yield* repositoryStart(repository.path, startFromOrigin, baseBranch);
-    let claimed = false;
+    let madeBranch = false;
     yield* git
       .createWorktree(
         {
@@ -1239,22 +1239,19 @@ const make = Effect.gen(function* () {
         },
         {
           progress: {
-            onWorktreeClaimed: () =>
-              onClaimed(created).pipe(
-                Effect.andThen(
-                  Effect.sync(() => {
-                    claimed = true;
-                  }),
-                ),
-              ),
+            onBranchCreated: () =>
+              Effect.sync(() => {
+                madeBranch = true;
+              }),
+            onWorktreeClaimed: () => onClaimed(created),
           },
         },
       )
       .pipe(
-        // A cancel before the claim may land before Git tried the branch, which another process
-        // could have made meanwhile; createWorktree deletes one it made itself.
+        // A cancel may land before Git tried the branch, which another process could have made
+        // meanwhile; only one this call made is the rollback's to delete.
         Effect.onExit((exit) =>
-          Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause) && !claimed
+          Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause) && !madeBranch
             ? Effect.void
             : recordBranch(exit),
         ),
