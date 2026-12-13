@@ -92,7 +92,8 @@ export const de: Messages = {
     nightly: "Nightly",
     intelNote: "Mac mit Intel-Chip? {link}.",
     intelLink: "Lade den x64-Build herunter",
-    armNote: "Auf ARM? Lade das {deb} oder {appimage} für arm64 herunter.",
+    linuxNote:
+      "Für Updates in der App installiere das .deb-Paket oder starte die AppImage-Datei direkt. Entpackte Kopien können sich nicht selbst aktualisieren.",
     mobile: "Mobil",
     iphoneIpad: "iPhone & iPad",
     terminal: "Terminal",

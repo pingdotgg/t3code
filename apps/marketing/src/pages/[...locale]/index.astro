@@ -79,6 +79,7 @@ const mobileEndorsementRows = [
         <a
           id="download-btn"
           href="https://github.com/pingdotgg/t3code/releases"
+          data-linux-href={localizedHref(locale, "/download")}
           class="btn btn-primary btn-lg"
           data-label-mac={t.downloadForMac}
           data-label-win={t.downloadForWindows}
@@ -425,10 +426,6 @@ const mobileEndorsementRows = [
     if (platform.os === "mac") {
       return assets.find((a) => a.name.endsWith("-arm64.dmg"))?.browser_download_url ?? null;
     }
-    if (platform.os === "linux") {
-      const suffix = platform.arch === "arm64" ? "-arm64.AppImage" : "-x86_64.AppImage";
-      return assets.find((a) => a.name.endsWith(suffix))?.browser_download_url ?? null;
-    }
     return null;
   }
 
@@ -448,10 +445,11 @@ const mobileEndorsementRows = [
     if (platformLabel && ctaLabel) ctaLabel.textContent = platformLabel;
     if (kbd && platform.os !== "mac" && platform.os !== "ios") kbd.textContent = "Ctrl ⏎";
 
-    const storeUrl = getMobileStoreUrl(platform);
-    if (storeUrl) {
-      if (btn) btn.href = storeUrl;
-      if (ctaBtn) ctaBtn.href = storeUrl;
+    // Linux browsers don't reliably identify the distro. Let users choose .deb or AppImage.
+    const downloadPage = platform.os === "linux" ? btn?.dataset.linuxHref : getMobileStoreUrl(platform);
+    if (downloadPage) {
+      if (btn) btn.href = downloadPage;
+      if (ctaBtn) ctaBtn.href = downloadPage;
       return;
     }
 
@@ -1211,6 +1209,10 @@ const mobileEndorsementRows = [
     line-height: 1.55;
     letter-spacing: -0.005em;
   }
+  :global([data-platform="linux"]) .cta-actions .btn-ghost {
+    display: none;
+  }
+
   .cta-actions {
     display: flex; gap: 10px;
     justify-content: center; flex-wrap: wrap;
