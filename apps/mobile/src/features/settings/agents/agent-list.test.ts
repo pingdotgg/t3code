@@ -17,6 +17,7 @@ import {
   agentEnabled,
   agentRows,
   agentStatus,
+  agentUpdateCheck,
   agentVersion,
   isSameSavedAgent,
   planAgentCreate,
@@ -565,5 +566,63 @@ describe("planAgentCreate", () => {
         shownInstanceId: id("acpRegistry_gemini_cli_2"),
       }),
     ).toMatchObject({ mutation: { operation: "create", instanceId: "acpRegistry_gemini_cli_2" } });
+  });
+});
+
+describe("agentUpdateCheck", () => {
+  const advisory = {
+    status: "unknown" as const,
+    currentVersion: "0.166.0",
+    latestVersion: null,
+    updateCommand: "codex update",
+    canUpdate: true,
+    checkedAt: null,
+    message: null,
+  };
+  const installed = {
+    instanceId: ProviderInstanceId.make("codex"),
+    driver: driver("codex"),
+    enabled: true,
+    installed: true,
+    version: "0.166.0",
+    status: "ready",
+    auth: { status: "authenticated" },
+    checkedAt: "2026-12-13T00:00:00.000Z",
+    models: [],
+    slashCommands: [],
+    skills: [],
+    versionAdvisory: advisory,
+  } satisfies ServerProvider;
+
+  it("offers a check for an installed agent that can update or names its command", () => {
+    expect(agentUpdateCheck(installed).offered).toBe(true);
+    expect(
+      agentUpdateCheck({ ...installed, versionAdvisory: { ...advisory, canUpdate: false } })
+        .offered,
+    ).toBe(true);
+    expect(agentUpdateCheck({ ...installed, installed: false }).offered).toBe(false);
+    expect(
+      agentUpdateCheck({
+        ...installed,
+        versionAdvisory: { ...advisory, canUpdate: false, updateCommand: null },
+      }).offered,
+    ).toBe(false);
+    expect(agentUpdateCheck(undefined).offered).toBe(false);
+  });
+
+  it("reads what a finished check found", () => {
+    expect(
+      agentUpdateCheck({
+        ...installed,
+        versionAdvisory: { ...advisory, status: "current", latestVersion: "0.166.0" },
+      }).found,
+    ).toBe("current");
+    expect(agentUpdateCheck(installed).found).toBe("nothing");
+    expect(
+      agentUpdateCheck({
+        ...installed,
+        versionAdvisory: { ...advisory, status: "behind_latest", latestVersion: "0.177.4" },
+      }).found,
+    ).toBe("newer");
   });
 });

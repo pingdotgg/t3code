@@ -359,3 +359,23 @@ export function planAgentCreate(
     },
   };
 }
+
+/**
+ * Whether the agent's page offers Check for updates (an installed agent that can update, or names
+ * its update command), and what a finished check found.
+ */
+export function agentUpdateCheck(provider: ServerProvider | undefined): {
+  readonly offered: boolean;
+  readonly found: "current" | "newer" | "nothing";
+} {
+  const advisory = provider?.versionAdvisory;
+  return {
+    offered:
+      provider !== undefined &&
+      provider.installed &&
+      advisory !== undefined &&
+      (advisory.canUpdate || advisory.updateCommand !== null),
+    found:
+      advisory?.status === "current" ? "current" : advisory?.latestVersion ? "newer" : "nothing",
+  };
+}
