@@ -1472,32 +1472,95 @@ describe("replaced ACP Registry binary versions", () => {
     }).pipe(Effect.scoped, Effect.provide(registry.layer));
   });
 
-  it.effect("keeps a version on the PATH of a terminal that is still open", () => {
+  it.effect("keeps a version on the PATH of a terminal from before its shell starts", () => {
     const registry = publishedRegistry();
     return Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
       const tools = yield* makeSharedTools();
       const server = yield* tools.startServer;
       yield* launch(server);
-      yield* AcpRegistrySupport.markAcpRegistryBinaryDirectoriesInUse({
+      const reserve = AcpRegistrySupport.reserveAcpRegistryBinaryDirectories({
         toolsDir: tools.toolsDir,
         directories: [tools.binDirectory("1.2.3")],
-        pid: process.ppid,
       });
+      const starting = yield* reserve;
+      expect(starting.directories).toEqual([tools.binDirectory("1.2.3")]);
 
       registry.publish("1.2.4");
       yield* server.refreshIndex();
       yield* launch(server);
       expect(yield* tools.installed).toEqual(["1.2.3", "1.2.4"]);
 
-      const versionRoot = path.join(tools.toolsDir, "example-agent", "1.2.3");
-      yield* fileSystem.rename(
-        path.join(versionRoot, `.in-use-${process.ppid}`),
-        path.join(versionRoot, ".in-use-2147483646"),
+      yield* starting.settle(process.ppid);
+      yield* launch(server);
+      expect(yield* tools.installed).toEqual(["1.2.3", "1.2.4"]);
+
+      // A shell that never started leaves nothing behind, and a removed version is not offered.
+      const failed = yield* reserve;
+      yield* failed.settle(undefined);
+      const exited = yield* reserve;
+      yield* exited.settle(2147483646);
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      yield* fileSystem.remove(
+        path.join(tools.toolsDir, "example-agent", "1.2.3", `.in-use-${process.ppid}`),
       );
       yield* launch(server);
       expect(yield* tools.installed).toEqual(["1.2.4"]);
+      expect((yield* reserve).directories).toEqual([]);
+    }).pipe(Effect.scoped, Effect.provide(registry.layer));
+  });
+
+  it.live("a launch of a cached version waits for a prune of it that is under way", () => {
+    const registry = publishedRegistry();
+    return Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const tools = yield* makeSharedTools();
+      const pruneReached = yield* Deferred.make<void>();
+      const pruneMayFinish = yield* Deferred.make<void>();
+      const launchWaited = yield* Deferred.make<void>();
+      // Stops the pruning server between its last look at the markers and the removal.
+      const pruningFileSystem: FileSystem.FileSystem = {
+        ...fileSystem,
+        rename: (from, to) =>
+          path.basename(to).startsWith(".removing-")
+            ? Deferred.succeed(pruneReached, undefined).pipe(
+                Effect.andThen(Deferred.await(pruneMayFinish)),
+                Effect.andThen(fileSystem.rename(from, to)),
+              )
+            : fileSystem.rename(from, to),
+      };
+      const launchingFileSystem: FileSystem.FileSystem = {
+        ...fileSystem,
+        writeFileString: (file, data, options) =>
+          fileSystem
+            .writeFileString(file, data, options)
+            .pipe(
+              Effect.tapError(() =>
+                file.endsWith(".lock") ? Deferred.succeed(launchWaited, undefined) : Effect.void,
+              ),
+            ),
+      };
+      const launching = yield* tools.startServer.pipe(
+        Effect.provideService(FileSystem.FileSystem, launchingFileSystem),
+      );
+      yield* launch(launching);
+      registry.publish("1.2.4");
+      const pruning = yield* tools.startServer.pipe(
+        Effect.provideService(FileSystem.FileSystem, pruningFileSystem),
+      );
+      const prune = yield* Effect.forkChild(pruning.prepare({ agentId: "example-agent" }));
+      yield* Deferred.await(pruneReached);
+
+      const launched = yield* Effect.forkChild(
+        launching.resolve(settings(), "/workspace", {}).pipe(Effect.scoped),
+      );
+      yield* Effect.raceFirst(Fiber.join(launched), Deferred.await(launchWaited));
+      yield* Deferred.succeed(pruneMayFinish, undefined);
+      yield* Fiber.join(prune);
+
+      const resolved = yield* Fiber.join(launched);
+      expect(yield* fileSystem.exists(resolved.spawn.command)).toBe(true);
     }).pipe(Effect.scoped, Effect.provide(registry.layer));
   });
 
@@ -1520,7 +1583,6 @@ describe("replaced ACP Registry binary versions", () => {
   it.effect("keeps a version that a disabled instance's saved command points into", () => {
     const registry = publishedRegistry();
     return Effect.gen(function* () {
-      const path = yield* Path.Path;
       const tools = yield* makeSharedTools();
       const server = yield* tools.startServer;
       yield* launch(server);
@@ -1532,10 +1594,9 @@ describe("replaced ACP Registry binary versions", () => {
             driver: ProviderDriverKind.make("acpRegistry"),
             displayName: "Saved command",
             enabled: false,
-            config: {
-              source: "local",
-              commandPath: path.join(tools.binDirectory("1.2.3"), "example-agent"),
-            },
+            // Launches resolve the bare name on this PATH; the server's own PATH lacks it.
+            environment: [{ name: "PATH", value: tools.binDirectory("1.2.3"), sensitive: false }],
+            config: { source: "local", commandPath: "example-agent" },
           },
         },
       });

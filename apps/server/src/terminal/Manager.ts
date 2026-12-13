@@ -53,7 +53,7 @@ import { SpawnExecutableResolution, mergePathEntries } from "@t3tools/shared/she
 
 import {
   acpRegistryManagedBinaryDirectories,
-  markAcpRegistryBinaryDirectoriesInUse,
+  reserveAcpRegistryBinaryDirectories,
 } from "@t3tools/provider-acp-registry/server";
 import { getTerminalLabel } from "@t3tools/shared/terminalLabels";
 import * as Cause from "effect/Cause";
@@ -3514,13 +3514,14 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
               yield* HostProcess.HomeDirectory,
               session.threadId,
             );
-            let managedDirectories: ReadonlyArray<string> = [];
+            let settleManagedDirectories = (_pid: number | undefined): Effect.Effect<void> =>
+              Effect.void;
             // Append managed install directories so agent commands resolve without shadowing user/system tools.
             if (
               options.managedBinaryCacheDir !== undefined &&
               options.managedBinaryToolsDir !== undefined
             ) {
-              managedDirectories = yield* acpRegistryManagedBinaryDirectories({
+              const listedDirectories = yield* acpRegistryManagedBinaryDirectories({
                 cacheDir: options.managedBinaryCacheDir,
                 toolsDir: options.managedBinaryToolsDir,
                 platform,
@@ -3531,6 +3532,16 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
                 withShellPreparationTimeout,
                 Effect.catchTags({ TimeoutError: () => Effect.succeed([]) }),
               );
+              // Agent updates prune old versions; this shell's PATH only knows the ones listed here.
+              const reservation = yield* reserveAcpRegistryBinaryDirectories({
+                toolsDir: options.managedBinaryToolsDir,
+                directories: listedDirectories,
+              }).pipe(
+                Effect.provideService(FileSystem.FileSystem, fileSystem),
+                Effect.provideService(Path.Path, path),
+              );
+              settleManagedDirectories = reservation.settle;
+              const managedDirectories = reservation.directories;
               if (managedDirectories.length > 0) {
                 const delimiter = platform === "win32" ? ";" : ":";
                 const pathKey =
@@ -3549,21 +3560,13 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
                 }
               }
             }
-            const spawnResult = yield* trySpawn(shellCandidates, terminalEnv, session);
+            const spawnResult = yield* trySpawn(shellCandidates, terminalEnv, session).pipe(
+              Effect.onExit((exit) =>
+                settleManagedDirectories(Exit.isSuccess(exit) ? exit.value.process.pid : undefined),
+              ),
+            );
             ptyProcess = spawnResult.process;
             startedShell = spawnResult.shellLabel;
-            // Agent updates prune old versions; this shell's PATH only knows the ones listed above.
-            if (options.managedBinaryToolsDir !== undefined && managedDirectories.length > 0) {
-              yield* markAcpRegistryBinaryDirectoriesInUse({
-                toolsDir: options.managedBinaryToolsDir,
-                directories: managedDirectories,
-                pid: ptyProcess.pid,
-              }).pipe(
-                Effect.provideService(FileSystem.FileSystem, fileSystem),
-                Effect.provideService(Path.Path, path),
-              );
-            }
-
             const processPid = ptyProcess.pid;
             let eventsActivated = false;
 

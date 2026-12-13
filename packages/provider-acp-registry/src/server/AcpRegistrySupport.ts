@@ -47,6 +47,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
+import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 
@@ -611,24 +612,107 @@ const isLiveProcess = (pid: number) => {
   }
 };
 
-/** Keeps the managed binary versions on a terminal's PATH from being pruned while `pid` runs. */
-export const markAcpRegistryBinaryDirectoriesInUse = Effect.fn(
-  "markAcpRegistryBinaryDirectoriesInUse",
-)(function* (input: {
-  readonly toolsDir: string;
-  readonly directories: ReadonlyArray<string>;
-  readonly pid: number;
-}) {
+const markerPid = (entry: string) =>
+  entry.startsWith(BINARY_IN_USE_PREFIX)
+    ? Number(entry.slice(BINARY_IN_USE_PREFIX.length).split(".")[0])
+    : undefined;
+
+// Taken to install a version, to remove it, and to check that a marked version is still there.
+const acquireInstallLock = Effect.fn("AcpRegistryCatalog.acquireInstallLock")(function* (
+  lockPath: string,
+  attempts = INSTALL_LOCK_RETRY_COUNT,
+) {
   const fileSystem = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  for (const directory of input.directories) {
-    const versionRoot = managedBinaryVersionRoot(path, input.toolsDir, directory);
-    if (versionRoot === undefined) continue;
-    yield* fileSystem
-      .writeFileString(path.join(versionRoot, `${BINARY_IN_USE_PREFIX}${input.pid}`), "")
-      .pipe(Effect.ignore);
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    const acquired = yield* Effect.acquireRelease(
+      fileSystem.writeFileString(lockPath, "", { flag: "wx" }),
+      () => fileSystem.remove(lockPath, { force: true }).pipe(Effect.ignore),
+    ).pipe(
+      Effect.as(true),
+      Effect.catchIf(
+        (error) => isAlreadyExists(error),
+        () => Effect.succeed(false),
+      ),
+    );
+    if (acquired) return;
+    const now = yield* Clock.currentTimeMillis;
+    const lockInfo = yield* fileSystem.stat(lockPath).pipe(Effect.option);
+    const mtime = Option.flatMap(lockInfo, (info) => info.mtime);
+    if (Option.isSome(mtime) && now - mtime.value.getTime() > INSTALL_LOCK_STALE_MS) {
+      yield* fileSystem.remove(lockPath, { force: true });
+      continue;
+    }
+    yield* Effect.sleep(INSTALL_LOCK_RETRY_DELAY);
   }
+  return yield* new AcpRegistryError({
+    reason: "install_failed",
+    detail: `Timed out waiting for ACP Registry install lock ${lockPath}.`,
+  });
 });
+
+let terminalReservations = 0;
+
+/**
+ * Keeps the managed binary versions a new terminal will have on its PATH from being pruned.
+ * Returns the directories still installed. Call `settle` with the shell's pid once it runs,
+ * or with `undefined` when it did not start.
+ */
+export const reserveAcpRegistryBinaryDirectories = Effect.fn("reserveAcpRegistryBinaryDirectories")(
+  function* (input: { readonly toolsDir: string; readonly directories: ReadonlyArray<string> }) {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    terminalReservations += 1;
+    // The server is alive for as long as the shell is starting.
+    const reservation = `${BINARY_IN_USE_PREFIX}${process.pid}.${terminalReservations}`;
+    const reserved = new Set<string>();
+    const directories: Array<string> = [];
+    for (const directory of input.directories) {
+      const versionRoot = managedBinaryVersionRoot(path, input.toolsDir, directory);
+      if (versionRoot === undefined) {
+        directories.push(directory);
+        continue;
+      }
+      const marked = yield* fileSystem
+        .writeFileString(path.join(versionRoot, reservation), "")
+        .pipe(
+          Effect.as(true),
+          Effect.orElseSucceed(() => false),
+        );
+      if (!marked) continue;
+      reserved.add(versionRoot);
+      const target = path.relative(versionRoot, directory).split(path.sep)[0];
+      // A prune that read the markers before this one was written finishes under the lock.
+      const installed = yield* acquireInstallLock(
+        path.join(versionRoot, `${target}.lock`),
+        20,
+      ).pipe(
+        Effect.ignore,
+        Effect.andThen(fileSystem.exists(directory)),
+        Effect.orElseSucceed(() => false),
+        Effect.scoped,
+      );
+      if (installed) directories.push(directory);
+    }
+    const settle = (pid: number | undefined) =>
+      Effect.forEach(
+        reserved,
+        (versionRoot) =>
+          (pid === undefined
+            ? Effect.void
+            : fileSystem.writeFileString(
+                path.join(versionRoot, `${BINARY_IN_USE_PREFIX}${pid}`),
+                "",
+              )
+          ).pipe(
+            Effect.ignore,
+            Effect.andThen(fileSystem.remove(path.join(versionRoot, reservation), { force: true })),
+            Effect.ignore,
+          ),
+        { discard: true },
+      );
+    return { directories, settle };
+  },
+);
 
 function registryLaunchIdentity(input: {
   readonly version: string | null;
@@ -746,6 +830,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
   const sha256Hex = (data: Uint8Array) =>
     digester.digest(Digest.sha256, data).pipe(Effect.map(Hex.encode), Effect.orDie);
   const fileSystem = yield* FileSystem.FileSystem;
+  const withFileSystem = Effect.provideService(FileSystem.FileSystem, fileSystem);
   const path = yield* Path.Path;
   const httpClient = yield* HttpClient.HttpClient;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -819,22 +904,17 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
   };
   const preparedBinaryReservations = yield* Ref.make<ReadonlyMap<string, number>>(new Map());
   const binarySessions = new Map<string, number>();
-  const heldBinaryVersions = new Set<string>();
+  const ownMarker = `${BINARY_IN_USE_PREFIX}${process.pid}`;
   // Servers share the tools directory but not their loaded index or sessions. A marker named
   // for this process tells the others to keep a version this server may launch until it exits.
   const holdBinaryVersion = (versionRoot: string) =>
-    heldBinaryVersions.has(versionRoot)
-      ? Effect.void
-      : fileSystem.makeDirectory(versionRoot, { recursive: true }).pipe(
-          Effect.andThen(
-            fileSystem.writeFileString(
-              path.join(versionRoot, `${BINARY_IN_USE_PREFIX}${process.pid}`),
-              "",
-            ),
-          ),
-          Effect.tap(() => Effect.sync(() => heldBinaryVersions.add(versionRoot))),
-          Effect.ignore,
-        );
+    fileSystem.makeDirectory(versionRoot, { recursive: true }).pipe(
+      Effect.andThen(fileSystem.exists(path.join(versionRoot, ownMarker))),
+      Effect.flatMap((held) =>
+        held ? Effect.void : fileSystem.writeFileString(path.join(versionRoot, ownMarker), ""),
+      ),
+      Effect.ignore,
+    );
   const trackBinarySession = (versionRoot: string) =>
     Effect.acquireRelease(
       Effect.sync(() => {
@@ -1709,37 +1789,6 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     return installed.value;
   });
 
-  const acquireInstallLock = Effect.fn("AcpRegistryCatalog.acquireInstallLock")(function* (
-    lockPath: string,
-    attempts = INSTALL_LOCK_RETRY_COUNT,
-  ) {
-    for (let attempt = 0; attempt < attempts; attempt += 1) {
-      const acquired = yield* Effect.acquireRelease(
-        fileSystem.writeFileString(lockPath, "", { flag: "wx" }),
-        () => fileSystem.remove(lockPath, { force: true }).pipe(Effect.ignore),
-      ).pipe(
-        Effect.as(true),
-        Effect.catchIf(
-          (error) => isAlreadyExists(error),
-          () => Effect.succeed(false),
-        ),
-      );
-      if (acquired) return;
-      const now = yield* Clock.currentTimeMillis;
-      const lockInfo = yield* fileSystem.stat(lockPath).pipe(Effect.option);
-      const mtime = Option.flatMap(lockInfo, (info) => info.mtime);
-      if (Option.isSome(mtime) && now - mtime.value.getTime() > INSTALL_LOCK_STALE_MS) {
-        yield* fileSystem.remove(lockPath, { force: true });
-        continue;
-      }
-      yield* Effect.sleep(INSTALL_LOCK_RETRY_DELAY);
-    }
-    return yield* new AcpRegistryError({
-      reason: "install_failed",
-      detail: `Timed out waiting for ACP Registry install lock ${lockPath}.`,
-    });
-  });
-
   const assertExecutableInRoot = Effect.fn("AcpRegistryCatalog.assertExecutableInRoot")(function* (
     root: string,
     executablePath: string,
@@ -1834,7 +1883,9 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
             return Effect.void;
           const { commandPath } = instance.config as Record<string, unknown>;
           if (typeof commandPath !== "string" || commandPath.trim() === "") return Effect.void;
-          return resolveExecutable(commandPath.trim(), hostEnvironment).pipe(
+          // A bare name resolves on the PATH the instance launches with, not the server's.
+          return mergeProviderInstanceEnvironment(instance.environment, hostEnvironment).pipe(
+            Effect.flatMap((environment) => resolveExecutable(commandPath.trim(), environment)),
             Effect.flatMap((resolved) => pinManagedBinaryVersion(resolved ?? commandPath.trim())),
           );
         },
@@ -1853,28 +1904,24 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     const usedElsewhere = (entries: ReadonlyArray<string>) =>
       entries.includes(BINARY_PIN) ||
       entries.some((entry) => {
-        if (!entry.startsWith(BINARY_IN_USE_PREFIX)) return false;
-        const pid = Number(entry.slice(BINARY_IN_USE_PREFIX.length));
-        return pid !== process.pid && isLiveProcess(pid);
+        const pid = markerPid(entry);
+        return pid !== undefined && entry !== ownMarker && isLiveProcess(pid);
       });
     const listed = yield* fileSystem.readDirectory(versionRoot);
     const keep = active || binarySessions.has(versionRoot) || usedElsewhere(listed);
     for (const entry of listed) {
-      const pid = entry.startsWith(BINARY_IN_USE_PREFIX)
-        ? Number(entry.slice(BINARY_IN_USE_PREFIX.length))
-        : undefined;
+      const pid = markerPid(entry);
       const leftover =
         entry.startsWith(BINARY_REMOVING_PREFIX) ||
-        (pid !== undefined && (pid === process.pid ? !keep : !isLiveProcess(pid)));
+        (pid !== undefined && (entry === ownMarker ? !keep : !isLiveProcess(pid)));
       if (!leftover) continue;
       yield* fileSystem.remove(path.join(versionRoot, entry), { recursive: true, force: true });
     }
     if (keep) return;
-    heldBinaryVersions.delete(versionRoot);
     const targets = listed.filter((entry) => MANAGED_BINARY_TARGET_DIRECTORY.test(entry));
     // One attempt: a version another process is installing is not this launch's to wait for.
     for (const target of targets) {
-      yield* acquireInstallLock(path.join(versionRoot, `${target}.lock`), 1);
+      yield* withFileSystem(acquireInstallLock(path.join(versionRoot, `${target}.lock`), 1));
     }
     // A process that took the version before the locks did has left its marker by now.
     if (usedElsewhere(yield* fileSystem.readDirectory(versionRoot))) return;
@@ -1933,20 +1980,6 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
       });
     }
     const { commandSegments, installRoot, executablePath } = paths;
-    if (yield* fileSystem.exists(executablePath).pipe(Effect.orElseSucceed(() => false))) {
-      return yield* assertExecutableInRoot(installRoot, executablePath).pipe(
-        Effect.mapError((cause) =>
-          isAcpRegistryError(cause)
-            ? cause
-            : new AcpRegistryError({
-                reason: "install_failed",
-                detail: `Could not validate cached ACP Registry agent ${agent.id}.`,
-                cause,
-              }),
-        ),
-      );
-    }
-
     yield* fileSystem.makeDirectory(path.dirname(installRoot), { recursive: true }).pipe(
       Effect.mapError(
         (cause) =>
@@ -1960,7 +1993,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     const lockPath = `${installRoot}.lock`;
 
     return yield* Effect.gen(function* () {
-      yield* acquireInstallLock(lockPath).pipe(
+      yield* withFileSystem(acquireInstallLock(lockPath)).pipe(
         Effect.mapError((cause) =>
           isAcpRegistryError(cause)
             ? cause
@@ -1971,6 +2004,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
               }),
         ),
       );
+      // The cached copy is checked under the lock too: a prune of this version holds it.
       if (yield* fileSystem.exists(executablePath).pipe(Effect.orElseSucceed(() => false))) {
         return yield* assertExecutableInRoot(installRoot, executablePath);
       }
@@ -2571,7 +2605,6 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
             yield* Effect.gen(function* () {
               for (const version of yield* fileSystem.readDirectory(agentRoot)) {
                 const versionRoot = path.join(agentRoot, version);
-                heldBinaryVersions.delete(versionRoot);
                 for (const entry of yield* fileSystem.readDirectory(versionRoot)) {
                   const isTarget = MANAGED_BINARY_TARGET_DIRECTORY.test(entry);
                   const isMarker =

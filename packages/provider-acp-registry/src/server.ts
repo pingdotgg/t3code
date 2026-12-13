@@ -5,5 +5,5 @@ export {
 } from "./server/adapter.ts";
 export {
   acpRegistryManagedBinaryDirectories,
-  markAcpRegistryBinaryDirectoriesInUse,
+  reserveAcpRegistryBinaryDirectories,
 } from "./server/AcpRegistrySupport.ts";
