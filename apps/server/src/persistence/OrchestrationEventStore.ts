@@ -692,7 +692,10 @@ const makeEventStore = Effect.gen(function* () {
           SELECT 1 FROM orchestration_v2_projection_metadata
           WHERE projection_name = 'claude-transcript-ownership'
             AND last_sequence >= ${input.afterSequence}
-            AND ${input.threadId} GLOB 'thread:subagent:*'
+            AND (
+              ${input.threadId} GLOB 'thread:subagent:*'
+              OR ${input.threadId} GLOB 'thread:provider:claudeAgent:*'
+            )
             AND EXISTS (
               SELECT 1 FROM orchestration_v2_projection_threads
               WHERE thread_id = ${input.threadId}
