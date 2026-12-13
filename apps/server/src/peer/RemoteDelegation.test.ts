@@ -2879,3 +2879,54 @@ it.effect(
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
+
+it.effect(
+  "applies project-level defaultDelegateEnvironment and defaultDelegateModelSelection overrides on remote delegation",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const thread = yield* makeBoxThread;
+        const b = yield* serveBox(thread);
+        const offers = yield* SubscriptionRef.make<
+          ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+        >([]);
+        const db = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+        const laptopProjectId = ProjectId.make("project:laptop");
+        const a = yield* makeLaptop(db, offers, undefined, Effect.void, {
+          serverSettings: {
+            defaultDelegateEnvironment: null,
+            defaultDelegateModelSelection: {
+              instanceId: ProviderInstanceId.make("antigravity"),
+              model: "gemini-4-neon",
+            },
+            projectSettingsOverrides: {
+              [laptopProjectId]: {
+                defaultDelegateEnvironment: { environmentId: box.environmentId },
+                defaultDelegateModelSelection: {
+                  instanceId: boxClaude.instanceId,
+                  model: "claude-sonnet-4-6",
+                },
+              },
+            },
+          },
+        });
+        yield* linkTo(a.links, b, "full-access");
+        yield* seedParent(a);
+        const delegated = yield* a.call("delegate_task", {
+          task: "Use project override on box.",
+          mode: "async",
+          clientRequestId: "remote-project-override",
+        });
+        expect(delegated.isError, JSON.stringify(delegated.content)).toBe(false);
+        const payload = delegated.structuredContent as { taskId: NodeId; warning?: string };
+        expect(payload.warning).toBeUndefined();
+        expect((yield* Ref.get(thread.launchedWith))?.modelSelection).toEqual({
+          instanceId: boxClaude.instanceId,
+          model: "claude-sonnet-4-6",
+        });
+        yield* Ref.set(thread.status, "completed");
+        yield* Deferred.succeed(thread.finished, undefined);
+        expect(yield* taskResult(a, payload.taskId)).toMatchObject({ status: "completed" });
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);

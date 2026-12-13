@@ -35,6 +35,7 @@ import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { runtimeModeConfig, runtimeModeOptions } from "../chat/runtimeModeConfig";
 import { PULL_REQUEST_MERGE_METHOD_LABELS } from "../pullRequest/pullRequestDetail.logic";
 import { TraitsPicker } from "../chat/TraitsPicker";
+import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { toastManager } from "../ui/toast";
 import { Switch } from "../ui/switch";
@@ -188,7 +189,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
   const delegatePickerEntries = providerInstanceEntriesFor(
     delegatePickerProviders,
     delegatePickerSettings,
-    null,
+    usesRemoteDelegateProviders ? null : (target?.projectId ?? null),
   );
   const defaultDelegatePresentation = resolveDefaultDelegateModelSettingsPresentation(
     {
@@ -483,13 +484,17 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
     />
   ) : null;
 
-  const defaultDelegateRow = !isProjectScope ? (
+  const defaultDelegateRow = (
     <SettingsRow
       serverScoped
       settingKeys={["defaultDelegateModelSelection"]}
       mixed={mixedDefaultDelegate}
       {...searchableSetting("default-delegate-model")}
-      description={gt`Used by delegate_task when no target provider or model is specified. Unset inherits the parent thread's model.`}
+      description={
+        isProjectScope
+          ? gt`Model used by delegate_task in this project when no target provider or model is specified. Unset inherits the parent thread's model.`
+          : gt`Used by delegate_task when no target provider or model is specified. Unset inherits the parent thread's model. Projects can override it.`
+      }
       status={
         mixedDefaultDelegate
           ? gt`Defaults differ. Select one environment or choose a shared model to edit options.`
@@ -579,6 +584,16 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
                 }
               />
             ) : null}
+            {isProjectScope &&
+            (mixedDefaultDelegate || settings.defaultDelegateModelSelection !== null) ? (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => updateSettings({ defaultDelegateModelSelection: null })}
+              >
+                {gt({ context: "no default delegate model" })`Inherit parent model`}
+              </Button>
+            ) : null}
           </div>
         ) : (
           <span className="text-sm text-muted-foreground">
@@ -587,15 +602,19 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
         )
       }
     />
-  ) : null;
+  );
 
-  const defaultDelegateEnvironmentRow = !isProjectScope ? (
+  const defaultDelegateEnvironmentRow = (
     <SettingsRow
       serverScoped
       settingKeys={["defaultDelegateEnvironment"]}
       mixed={mixedDefaultDelegateEnvironment}
       {...searchableSetting("default-delegate-environment")}
-      description={gt`Where delegate_task runs when no target environment is specified. Unset runs on this environment.`}
+      description={
+        isProjectScope
+          ? gt`Where delegate_task runs in this project when no target environment is specified. Unset runs on this environment.`
+          : gt`Where delegate_task runs when no target environment is specified. Unset runs on this environment. Projects can override it.`
+      }
       status={
         mixedDefaultDelegateEnvironment
           ? gt`Defaults differ. Select one environment or choose a shared target.`
@@ -699,7 +718,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
         </div>
       }
     />
-  ) : null;
+  );
 
   return (
     <SettingsSection

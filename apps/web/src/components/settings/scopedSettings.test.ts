@@ -887,6 +887,7 @@ describe("model selection patches at project scope", () => {
       projectSettingsOverrides: {
         [projectId]: {
           defaultModelSelection: saved,
+          defaultDelegateModelSelection: saved,
           sourceControlWriterModelSelection: saved,
           reviewGuideModelSelection: saved,
           textGenerationModelSelection: saved,
@@ -899,15 +900,75 @@ describe("model selection patches at project scope", () => {
   it("replaces old options when changing model selections", () => {
     const plan = planScopedSettingsPatch(checkout, [customized], {
       defaultModelSelection: { instanceId: claude, model: "claude-opus-4-8" },
+      defaultDelegateModelSelection: { instanceId: claude, model: "claude-opus-4-8" },
       sourceControlWriterModelSelection: { instanceId: codex, model: "gpt-5.6-mini" },
       reviewGuideModelSelection: { instanceId: codex, model: "gpt-5.6-mini" },
       textGenerationModelSelection: { instanceId: claude, model: "claude-sonnet-4-6" },
     });
     expect(plan.serverWrites[0]?.patch.projectSettingsOverrides?.[projectId]).toEqual({
       defaultModelSelection: { instanceId: claude, model: "claude-opus-4-8" },
+      defaultDelegateModelSelection: { instanceId: claude, model: "claude-opus-4-8" },
       sourceControlWriterModelSelection: { instanceId: codex, model: "gpt-5.6-mini" },
       reviewGuideModelSelection: { instanceId: codex, model: "gpt-5.6-mini" },
       textGenerationModelSelection: { instanceId: claude, model: "claude-sonnet-4-6" },
     });
+  });
+
+  it("stores explicit null overrides and replaces defaultDelegateEnvironment whole without leaking projectId", () => {
+    const gcp = EnvironmentId.make("env-gcp");
+    const mac = EnvironmentId.make("env-mac");
+    const gcpProject = ProjectId.make("proj-gcp");
+    const envWithGlobalDelegate = environment("Server", {
+      settings: {
+        defaultDelegateModelSelection: saved,
+        defaultDelegateEnvironment: { environmentId: gcp, projectId: gcpProject },
+      },
+    });
+
+    // Switching defaultDelegateEnvironment back to Auto (omitting projectId) must not leak base.projectId.
+    const autoPlan = planScopedSettingsPatch(checkout, [envWithGlobalDelegate], {
+      defaultDelegateEnvironment: { environmentId: gcp },
+    });
+    expect(autoPlan.serverWrites[0]?.patch.projectSettingsOverrides?.[projectId]).toEqual({
+      defaultDelegateEnvironment: { environmentId: gcp },
+    });
+
+    // Switching to another environment also drops inherited projectId.
+    const switchedPlan = planScopedSettingsPatch(checkout, [envWithGlobalDelegate], {
+      defaultDelegateEnvironment: { environmentId: mac },
+    });
+    expect(switchedPlan.serverWrites[0]?.patch.projectSettingsOverrides?.[projectId]).toEqual({
+      defaultDelegateEnvironment: { environmentId: mac },
+    });
+
+    // Setting explicit null overrides stores null instead of deleting the override key.
+    const nullPlan = planScopedSettingsPatch(checkout, [envWithGlobalDelegate], {
+      defaultDelegateModelSelection: null,
+      defaultDelegateEnvironment: null,
+    });
+    expect(nullPlan.serverWrites[0]?.patch.projectSettingsOverrides?.[projectId]).toEqual({
+      defaultDelegateModelSelection: null,
+      defaultDelegateEnvironment: null,
+    });
+
+    // Clearing project overrides removes them so inheritance from global is restored.
+    const withOverrides = environment("Server", {
+      settings: {
+        defaultDelegateModelSelection: saved,
+        defaultDelegateEnvironment: { environmentId: gcp, projectId: gcpProject },
+        projectSettingsOverrides: {
+          [projectId]: {
+            defaultDelegateModelSelection: null,
+            defaultDelegateEnvironment: null,
+          },
+        },
+      },
+    });
+    const clearPlan = planScopedSettingsClear(
+      checkout,
+      [withOverrides],
+      ["defaultDelegateModelSelection", "defaultDelegateEnvironment"],
+    );
+    expect(clearPlan.serverWrites[0]?.patch.projectSettingsOverrides?.[projectId]).toBeNull();
   });
 });

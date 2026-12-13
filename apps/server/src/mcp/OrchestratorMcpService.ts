@@ -1947,7 +1947,11 @@ const make = Effect.gen(function* () {
       const settings = yield* serverSettings.getSettings.pipe(
         Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
       );
-      const defaultDelegate = settings.defaultDelegateModelSelection;
+      const effectiveSettings = resolveProjectSettings(
+        settings,
+        input.parent.thread.projectId,
+      ).settings;
+      const defaultDelegate = effectiveSettings.defaultDelegateModelSelection;
       const hasExplicitModel = input.target?.model !== undefined;
       const hasExplicitProvider =
         input.target?.providerInstanceId !== undefined || input.target?.driverKind !== undefined;
@@ -3295,8 +3299,12 @@ const make = Effect.gen(function* () {
         cwd,
       );
       const inherited = parent?.thread.modelSelection;
-      const defaultDelegate = settings.defaultDelegateModelSelection;
-      const defaultDelegateEnv = settings.defaultDelegateEnvironment;
+      const effectiveSettings =
+        parent === undefined
+          ? settings
+          : resolveProjectSettings(settings, parent.thread.projectId).settings;
+      const defaultDelegate = effectiveSettings.defaultDelegateModelSelection;
+      const defaultDelegateEnv = effectiveSettings.defaultDelegateEnvironment;
       const remoteDefaultEnvId =
         defaultDelegateEnv === null
           ? undefined
@@ -3436,18 +3444,18 @@ const make = Effect.gen(function* () {
       const explicitRemoteEnvId = hasExplicitEnvironment
         ? PeerForwarding.remoteTarget(callerScope, input.target?.environmentId)
         : undefined;
+      const { scope, parent } = yield* loadThreadCaller(callerScope, "delegate_task");
       const settings = yield* serverSettings.getSettings.pipe(
         Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
       );
-      const defaultDelegateEnv = settings.defaultDelegateEnvironment;
+      const effectiveSettings = resolveProjectSettings(settings, parent.thread.projectId).settings;
+      const defaultDelegateEnv = effectiveSettings.defaultDelegateEnvironment;
       const defaultRemoteEnvId =
         !hasExplicitEnvironment && defaultDelegateEnv !== null
           ? PeerForwarding.remoteTarget(callerScope, defaultDelegateEnv.environmentId)
           : undefined;
 
       if (explicitRemoteEnvId !== undefined) {
-        yield* requireCapability(callerScope);
-        const scope = yield* requireThreadScope(callerScope, "delegate_task");
         const effectiveProjectId =
           input.target?.projectId ??
           (defaultDelegateEnv !== null && explicitRemoteEnvId === defaultDelegateEnv.environmentId
@@ -3462,7 +3470,7 @@ const make = Effect.gen(function* () {
             environmentId: explicitRemoteEnvId,
             ...(effectiveProjectId === undefined ? {} : { projectId: effectiveProjectId }),
           },
-          defaultModelSelection: settings.defaultDelegateModelSelection,
+          defaultModelSelection: effectiveSettings.defaultDelegateModelSelection,
         });
         const taskResult = yield* input.mode === "wait"
           ? awaitTask(scope, taskId, taskId, input.timeoutMs)
@@ -3470,7 +3478,6 @@ const make = Effect.gen(function* () {
         return remoteWarning === undefined ? taskResult : { ...taskResult, warning: remoteWarning };
       }
 
-      const { scope, parent } = yield* loadThreadCaller(callerScope, "delegate_task");
       const key = yield* requestKey(input.clientRequestId);
       const commandId = stableCommandId({
         scope,
@@ -3508,7 +3515,7 @@ const make = Effect.gen(function* () {
                 environmentId: defaultRemoteEnvId,
                 ...(effectiveProjectId === undefined ? {} : { projectId: effectiveProjectId }),
               },
-              defaultModelSelection: settings.defaultDelegateModelSelection,
+              defaultModelSelection: effectiveSettings.defaultDelegateModelSelection,
               alreadyReachable: true,
             });
             const taskResult = yield* input.mode === "wait"

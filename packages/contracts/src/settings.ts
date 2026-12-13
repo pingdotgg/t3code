@@ -1251,9 +1251,17 @@ export const WorktreeCleanup = Schema.NullOr(
 );
 export type WorktreeCleanup = typeof WorktreeCleanup.Type;
 
+export const DefaultDelegateEnvironment = Schema.Struct({
+  environmentId: EnvironmentId,
+  projectId: Schema.optionalKey(ProjectId),
+});
+export type DefaultDelegateEnvironment = typeof DefaultDelegateEnvironment.Type;
+
 export const PROJECT_SCOPED_SERVER_SETTING_KEYS = [
   "worktreeCleanup",
   "defaultModelSelection",
+  "defaultDelegateModelSelection",
+  "defaultDelegateEnvironment",
   "defaultRuntimeMode",
   "defaultThreadEnvMode",
   "newWorktreesStartFromOrigin",
@@ -1295,6 +1303,8 @@ export type ProjectProviderInstanceOverride = typeof ProjectProviderInstanceOver
 export const ProjectSettingsOverrides = Schema.Struct({
   worktreeCleanup: Schema.optionalKey(WorktreeCleanup),
   defaultModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
+  defaultDelegateModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
+  defaultDelegateEnvironment: Schema.optionalKey(Schema.NullOr(DefaultDelegateEnvironment)),
   defaultRuntimeMode: Schema.optionalKey(RuntimeMode),
   defaultThreadEnvMode: Schema.optionalKey(ThreadEnvMode),
   newWorktreesStartFromOrigin: Schema.optionalKey(Schema.Boolean),
@@ -1350,6 +1360,8 @@ const NULLABLE_PROJECT_SETTINGS_OVERRIDES: ReadonlySet<ProjectScopedServerSettin
   }[ProjectScopedServerSettingKey]
 >([
   "defaultModelSelection",
+  "defaultDelegateModelSelection",
+  "defaultDelegateEnvironment",
   "sourceControlWriterModelSelection",
   "reviewGuideModelSelection",
   "pullRequestMergeMethod",
@@ -1457,12 +1469,6 @@ export const CloudSpeechCredentials = Schema.Struct({
   openrouter: CloudSpeechCredential,
   elevenlabs: CloudSpeechCredential,
 });
-
-export const DefaultDelegateEnvironment = Schema.Struct({
-  environmentId: EnvironmentId,
-  projectId: Schema.optionalKey(ProjectId),
-});
-export type DefaultDelegateEnvironment = typeof DefaultDelegateEnvironment.Type;
 
 export const DEFAULT_PEER_LINK_WAKE_TIMEOUT_SECONDS = 90;
 export const PeerLinkWakeConfig = Schema.Struct({

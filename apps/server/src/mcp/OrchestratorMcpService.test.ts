@@ -3854,6 +3854,16 @@ describe("OrchestratorMcpService provider resolution", () => {
         readonly environmentId: EnvironmentId;
         readonly projectId?: ProjectId;
       } | null;
+      readonly projectSettingsOverrides?: Record<
+        ProjectId,
+        {
+          readonly defaultDelegateModelSelection?: ModelSelection | null;
+          readonly defaultDelegateEnvironment?: {
+            readonly environmentId: EnvironmentId;
+            readonly projectId?: ProjectId;
+          } | null;
+        }
+      >;
       readonly remoteEnvironmentStatus?: {
         readonly label: string | null;
         readonly reachable: boolean;
@@ -3994,6 +4004,9 @@ describe("OrchestratorMcpService provider resolution", () => {
         ServerSettings.layerTest({
           defaultDelegateModelSelection: input.defaultDelegateModelSelection,
           defaultDelegateEnvironment: input.defaultDelegateEnvironment ?? null,
+          ...(input.projectSettingsOverrides === undefined
+            ? {}
+            : { projectSettingsOverrides: input.projectSettingsOverrides }),
         }),
         providerRegistryLayer(providers),
         adapterRegistryLayer([codexInstanceId, antigravityId]),
@@ -4468,6 +4481,173 @@ describe("OrchestratorMcpService provider resolution", () => {
           assert.deepEqual(
             (threadCommands[0] as { modelSelection: unknown }).modelSelection,
             parentSelection,
+          );
+        }),
+    );
+
+    it.effect(
+      "applies per-project overrides for defaultDelegateModelSelection and defaultDelegateEnvironment, including explicit null overrides",
+      () =>
+        Effect.gen(function* () {
+          const gcpEnvId = EnvironmentId.make("env-gcp-devbox");
+          const gcpProjectId = ProjectId.make("project:gcp");
+          const projectGcpId = ProjectId.make("project:gcp-override");
+          const projectModel: ModelSelection = {
+            instanceId: antigravityId,
+            model: "gemini-3.5-flash",
+          };
+
+          // 1. Global sets remote environment + model; project explicitly overrides both to null -> local + inherit parent.
+          const nullOverrideHarness = makeHarness({
+            defaultDelegateModelSelection: antigravityDefault,
+            defaultDelegateEnvironment: { environmentId: gcpEnvId, projectId: gcpProjectId },
+            projectSettingsOverrides: {
+              [projectId]: {
+                defaultDelegateModelSelection: null,
+                defaultDelegateEnvironment: null,
+              },
+            },
+          });
+          const nullCaps = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
+            Effect.flatMap((service) => service.capabilities(scope)),
+            Effect.provide(nullOverrideHarness.layer),
+          );
+          assert.isNull(nullCaps.defaultDelegateTarget);
+
+          const nullLocalResult = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
+            Effect.flatMap((service) =>
+              service.delegateTask(scope, {
+                task: "Run on local hardware.",
+                mode: "async",
+                clientRequestId: "project-null-override-local",
+              }),
+            ),
+            Effect.provide(nullOverrideHarness.layer),
+          );
+          assert.isUndefined(nullLocalResult.warning);
+          assert.equal((yield* Ref.get(nullOverrideHarness.remoteCalls)).length, 0);
+          const nullDispatched = yield* Ref.get(nullOverrideHarness.dispatched);
+          assert.equal(nullDispatched.length, 1);
+          assert.deepEqual(
+            (nullDispatched[0] as { modelSelection: unknown }).modelSelection,
+            parentSelection,
+          );
+
+          // Explicit remote target still respects project's null overrides (no leaked global model or projectId).
+          yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
+            Effect.flatMap((service) =>
+              service.delegateTask(scope, {
+                task: "Explicit remote under null override.",
+                target: { environmentId: gcpEnvId },
+                mode: "async",
+                clientRequestId: "project-null-override-explicit-remote",
+              }),
+            ),
+            Effect.provide(nullOverrideHarness.layer),
+          );
+          const explicitUnderNull = yield* Ref.get(nullOverrideHarness.remoteCalls);
+          assert.equal(explicitUnderNull.length, 1);
+          assert.deepEqual((explicitUnderNull[0] as { target: unknown }).target, {
+            environmentId: gcpEnvId,
+          });
+          assert.isNull(
+            (explicitUnderNull[0] as { defaultModelSelection: unknown }).defaultModelSelection,
+          );
+
+          // 2. Global is unset; project overrides both environment (with projectId) and model.
+          const projectOverrideHarness = makeHarness({
+            defaultDelegateModelSelection: null,
+            defaultDelegateEnvironment: null,
+            projectSettingsOverrides: {
+              [projectId]: {
+                defaultDelegateModelSelection: projectModel,
+                defaultDelegateEnvironment: { environmentId: gcpEnvId, projectId: projectGcpId },
+              },
+            },
+          });
+          const overrideCaps = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
+            Effect.flatMap((service) => service.capabilities(scope)),
+            Effect.provide(projectOverrideHarness.layer),
+          );
+          assert.deepEqual(overrideCaps.defaultDelegateTarget, {
+            providerInstanceId: antigravityId,
+            model: "gemini-3.5-flash",
+            options: [],
+            environmentId: gcpEnvId,
+            environmentLabel: "GCP-DevBox",
+            environmentReachable: true,
+            projectId: projectGcpId,
+          });
+
+          yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
+            Effect.flatMap((service) =>
+              service.delegateTask(scope, {
+                task: "Use project remote override.",
+                mode: "async",
+                clientRequestId: "project-remote-override-default",
+              }),
+            ),
+            Effect.provide(projectOverrideHarness.layer),
+          );
+          const projectRemoteCalls = yield* Ref.get(projectOverrideHarness.remoteCalls);
+          assert.equal(projectRemoteCalls.length, 1);
+          assert.deepEqual((projectRemoteCalls[0] as { target: unknown }).target, {
+            environmentId: gcpEnvId,
+            projectId: projectGcpId,
+          });
+          assert.deepEqual(
+            (projectRemoteCalls[0] as { defaultModelSelection: unknown }).defaultModelSelection,
+            projectModel,
+          );
+
+          // Explicit target matching the project's default remote environment also picks up project's projectId and model.
+          yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
+            Effect.flatMap((service) =>
+              service.delegateTask(scope, {
+                task: "Explicit remote matching project override.",
+                target: { environmentId: gcpEnvId },
+                mode: "async",
+                clientRequestId: "project-remote-override-explicit",
+              }),
+            ),
+            Effect.provide(projectOverrideHarness.layer),
+          );
+          const allProjectRemoteCalls = yield* Ref.get(projectOverrideHarness.remoteCalls);
+          assert.equal(allProjectRemoteCalls.length, 2);
+          assert.deepEqual((allProjectRemoteCalls[1] as { target: unknown }).target, {
+            environmentId: gcpEnvId,
+            projectId: projectGcpId,
+          });
+          assert.deepEqual(
+            (allProjectRemoteCalls[1] as { defaultModelSelection: unknown }).defaultModelSelection,
+            projectModel,
+          );
+
+          // 3. Project overrides model locally (while keeping defaultDelegateEnvironment null).
+          const localModelOverrideHarness = makeHarness({
+            defaultDelegateModelSelection: null,
+            defaultDelegateEnvironment: null,
+            projectSettingsOverrides: {
+              [projectId]: {
+                defaultDelegateModelSelection: projectModel,
+              },
+            },
+          });
+          yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
+            Effect.flatMap((service) =>
+              service.delegateTask(scope, {
+                task: "Use project model locally.",
+                mode: "async",
+                clientRequestId: "project-local-model-override",
+              }),
+            ),
+            Effect.provide(localModelOverrideHarness.layer),
+          );
+          const localModelDispatched = yield* Ref.get(localModelOverrideHarness.dispatched);
+          assert.equal(localModelDispatched.length, 1);
+          assert.deepEqual(
+            (localModelDispatched[0] as { modelSelection: unknown }).modelSelection,
+            projectModel,
           );
         }),
     );

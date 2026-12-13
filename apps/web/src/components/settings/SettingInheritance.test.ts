@@ -1,4 +1,9 @@
-import { DEFAULT_SERVER_SETTINGS, EnvironmentId, ProjectId } from "@t3tools/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  EnvironmentId,
+  ProjectId,
+  ProviderInstanceId,
+} from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -145,6 +150,52 @@ describe("settingInheritanceLayers agent feedback", () => {
     expect(layers.map((layer) => [layer.key, layer.value, layer.effective])).toEqual([
       ["environment", "When I ask", true],
       ["built-in", "Off", false],
+    ]);
+  });
+
+  it("shows explicit null project overrides for default delegate model and environment", () => {
+    const gcpEnvId = EnvironmentId.make("env-gcp");
+    const settings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      defaultDelegateModelSelection: {
+        instanceId: ProviderInstanceId.make("antigravity"),
+        model: "gemini-4-neon",
+      },
+      defaultDelegateEnvironment: { environmentId: gcpEnvId },
+      projectSettingsOverrides: {
+        [projectId]: {
+          defaultDelegateModelSelection: null,
+          defaultDelegateEnvironment: null,
+        },
+      },
+    };
+    const target = {
+      environmentId,
+      label: "Laptop",
+      projectId,
+      ...resolveProjectSettings(settings, projectId),
+    };
+    expect(
+      settingInheritanceLayers(target, settings, "defaultDelegateModelSelection").map((layer) => [
+        layer.key,
+        layer.value,
+        layer.effective,
+      ]),
+    ).toEqual([
+      ["project", "Inherit parent model", true],
+      ["environment", "gemini-4-neon", false],
+      ["built-in", "Inherit parent model", false],
+    ]);
+    expect(
+      settingInheritanceLayers(target, settings, "defaultDelegateEnvironment").map((layer) => [
+        layer.key,
+        layer.value,
+        layer.effective,
+      ]),
+    ).toEqual([
+      ["project", "This environment", true],
+      ["environment", gcpEnvId, false],
+      ["built-in", "This environment", false],
     ]);
   });
 });
