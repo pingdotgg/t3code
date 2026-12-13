@@ -5708,7 +5708,7 @@ describe("CodexAdapterV2 native goals", () => {
       Effect.gen(function* () {
         const lookupStarted = yield* Deferred.make<void>();
         const lookupAnswered = yield* Deferred.make<void>();
-        const wakeFinalHandled = yield* Deferred.make<void>();
+        const wakeTurnCompleted = yield* Deferred.make<void>();
         let turnNum = 0;
         let wakeReads = 0;
         const emptyFinal = {
@@ -5730,15 +5730,13 @@ describe("CodexAdapterV2 native goals", () => {
                 const goal = codexGoal(p.threadId!, p.status!, 10);
                 return (
                   p.status === "active"
-                    ? Deferred.await(wakeFinalHandled).pipe(
+                    ? Deferred.await(wakeTurnCompleted).pipe(
                         Effect.andThen(
-                          ctrl.schedule(
-                            ctrl.emitGoalUpdated({
-                              threadId: p.threadId!,
-                              status: "active",
-                              tokensUsed: 10,
-                            }),
-                          ),
+                          ctrl.emitGoalUpdated({
+                            threadId: p.threadId!,
+                            status: "active",
+                            tokensUsed: 11,
+                          }),
                         ),
                       )
                     : Effect.void
@@ -5765,14 +5763,32 @@ describe("CodexAdapterV2 native goals", () => {
                   yield* controller.emitTurnStarted({ threadId, turnId: "goal-turn-2" });
                   return;
                 }
+                if (resume === "explicit") {
+                  yield* controller.emitItem({
+                    threadId,
+                    turnId,
+                    phase: "completed",
+                    item: {
+                      type: "imageGeneration",
+                      id: "failed-image",
+                      status: "failed",
+                      result: "",
+                      savedPath: null,
+                    },
+                  });
+                }
                 yield* controller.emitItem({
                   threadId,
                   turnId,
                   phase: "completed",
-                  item: { ...emptyFinal, id: "empty-wake-final" },
+                  item: {
+                    ...emptyFinal,
+                    id: "empty-wake-final",
+                    text: resume === "explicit" ? "" : "\n",
+                  },
                 });
-                yield* Deferred.succeed(wakeFinalHandled, undefined);
                 yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+                yield* Deferred.succeed(wakeTurnCompleted, undefined);
               }),
             onTurnInterrupt: ({ threadId, turnId, controller }) =>
               controller.completeTurn({ threadId, turnId, status: "interrupted" }),
@@ -5804,14 +5820,26 @@ describe("CodexAdapterV2 native goals", () => {
         assert.isTrue(
           harness.eventsOf("provider_thread.updated").at(-1)?.providerThread.goal?.resumeOnWake,
         );
-        assert.isFalse(assistantMessages(harness).some((event) => event.message.text === ""));
+        assert.isFalse(
+          assistantMessages(harness).some((event) => event.message.text.trim() === ""),
+        );
         if (resume === "automatic") yield* thread.turn("/goal");
-        yield* thread.turn(resume === "explicit" ? "/goal resume" : "Child finished");
+        const wake = yield* thread.startTurn(
+          resume === "explicit" ? "/goal resume" : "Child finished",
+        );
         yield* harness.awaitEventOf(
           "provider_thread.updated",
-          (e) => e.providerThread.goal?.status === "active",
+          (e) =>
+            e.providerThread.goal?.status === "active" && e.providerThread.goal.tokensUsed === 11,
         );
-        assert.isFalse(assistantMessages(harness).some((event) => event.message.text === ""));
+        assert.isFalse(
+          assistantMessages(harness).some((event) => event.message.text.trim() === ""),
+        );
+        yield* TestClock.adjust("5 seconds");
+        assert.equal((yield* wake.awaitTerminal()).status, "completed");
+        assert.isTrue(
+          harness.eventsOf("provider_thread.updated").at(-1)?.providerThread.goal?.resumeOnWake,
+        );
         assert.isAtLeast(wakeReads, 3, "the blank wake final checks while activation is pending");
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );

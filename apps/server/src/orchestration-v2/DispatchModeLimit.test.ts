@@ -280,6 +280,8 @@ it.layer(layerWithCeiling)("runtime mode ceiling", (it) => {
     "reopened",
     "cleared",
     "own-merge",
+    "queued-unwatch",
+    "merged-notice",
     "policy-ended",
     "unwatch",
     "stop-ended",
@@ -296,7 +298,11 @@ it.layer(layerWithCeiling)("runtime mode ceiling", (it) => {
         const cancel = scenario === "unwatch" || scenario === "stop-ended";
         const blocked = scenario === "policy" || scenario === "policy-ended" || cancel;
         const ended =
-          scenario === "own-merge" || scenario === "policy-ended" || scenario === "stop-ended";
+          scenario === "own-merge" ||
+          scenario === "policy-ended" ||
+          scenario === "stop-ended" ||
+          scenario === "queued-unwatch" ||
+          scenario === "merged-notice";
         const key = { threadId, host: "github.com", repository: "test/repo", number: 1 };
         yield* engine.dispatch({
           type: "thread.pull-request.watch",
@@ -373,6 +379,17 @@ it.layer(layerWithCeiling)("runtime mode ceiling", (it) => {
             ...key,
             startedAt: watch.startedAt,
             watch: null,
+            ...(scenario === "merged-notice" && {
+              wake: {
+                text: "The PR was merged.",
+                messageId: MessageId.make("message:pr-watch:merged"),
+                notification: {
+                  source: { kind: "monitor" as const },
+                  outcome: "completed" as const,
+                  summary: "PR merged",
+                },
+              },
+            }),
           });
         } else yield* sync("release", false);
         const shell = yield* engine.getThreadShell(threadId);
@@ -440,6 +457,15 @@ it.layer(layerWithCeiling)("runtime mode ceiling", (it) => {
             (yield* releaseRuns).map((r) => r.status),
             ["queued"],
           );
+          if (scenario === "queued-unwatch") {
+            yield* engine.dispatch({
+              type: "thread.pull-request.watch",
+              commandId: CommandId.make(`${threadId}:unwatch`),
+              ...key,
+              watching: false,
+            });
+            assert.isFalse(yield* pending);
+          }
           if (scenario === "reopened") yield* sync("reopen", true);
           if (scenario === "cleared")
             yield* sink.write({
@@ -457,8 +483,9 @@ it.layer(layerWithCeiling)("runtime mode ceiling", (it) => {
           yield* engine.resumeQueuedRuns;
           assert.deepEqual(
             (yield* releaseRuns).map((r) => r.status),
-            [scenario === "own-merge" ? "starting" : "cancelled"],
+            [scenario === "own-merge" || scenario === "merged-notice" ? "starting" : "cancelled"],
           );
+          assert.equal(yield* pending, scenario === "reopened");
         }
       }),
   );

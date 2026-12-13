@@ -110,6 +110,7 @@ import {
   monitorPullRequestStamps,
   pullRequestSnapshotEndsWatch,
   type MonitorPullRequestStamp,
+  currentLinkForWatchStamp,
   type PullRequestWatchWake,
 } from "./pullRequestWatch.ts";
 import {
@@ -1286,43 +1287,6 @@ function usageLimitHoldsQueue(
   return resetAt != null && Date.parse(resetAt) > DateTime.toEpochMillis(now);
 }
 
-function isStalePullRequestWatchStamp(
-  projection: Pick<OrchestrationV2ThreadProjection, "thread" | "messages">,
-  stamp: MonitorPullRequestStamp,
-): boolean {
-  const link = threadPullRequestsOf(projection.thread).find(
-    (candidate) =>
-      candidate.source !== "stack-dismissed" && threadPullRequestKeysEqual(candidate, stamp),
-  );
-  if (link === undefined) return true;
-  if (stamp.watchEnded === true) {
-    // The final notice outlives its watch, but a replacement watch supersedes it.
-    const latestWatch = link.watch ?? link.endedWatch;
-    return latestWatch?.startedAt !== stamp.watchStartedAt;
-  }
-  if (link.watch === undefined) {
-    // A watch the server ended with a final notice still owes the wakes it queued before it.
-    const endedWithNotice = projection.messages.some((message) =>
-      monitorPullRequestStamps(message.notification?.source).some(
-        (ending) =>
-          ending.watchEnded === true &&
-          ending.watchStartedAt === stamp.watchStartedAt &&
-          threadPullRequestKeysEqual(ending, stamp),
-      ),
-    );
-    return (
-      !endedWithNotice ||
-      link.endedWatch?.startedAt !== stamp.watchStartedAt ||
-      pullRequestSnapshotEndsWatch(link.snapshot, stamp.watchStartedAt)
-    );
-  }
-  return (
-    link.watch.startedAt !== stamp.watchStartedAt ||
-    (stamp.headSha !== null && link.watch.headSha !== stamp.headSha) ||
-    pullRequestSnapshotEndsWatch(link.snapshot, link.watch.startedAt)
-  );
-}
-
 /**
  * A queued wake covering several pull requests, rebuilt from the ones still current, or
  * undefined when it needs no change.
@@ -1334,7 +1298,9 @@ function currentPullRequestWatchWake(
   const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
   const stamps = monitorPullRequestStamps(message?.notification?.source);
   if (message === undefined || stamps.length < 2) return undefined;
-  const current = stamps.filter((stamp) => !isStalePullRequestWatchStamp(projection, stamp));
+  const current = stamps.filter(
+    (stamp) => currentLinkForWatchStamp(projection, stamp) !== undefined,
+  );
   const [first, ...rest] = current;
   if (first === undefined || rest.length === stamps.length - 1) return undefined;
   const retainedSource = current.find((stamp) => stamp.sourceRunId)?.sourceRunId;
@@ -2787,7 +2753,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const stamps = monitorPullRequestStamps(message.notification?.source);
         return (
           stamps.length > 0 &&
-          stamps.every((stamp) => isStalePullRequestWatchStamp(projection, stamp))
+          stamps.every((stamp) => currentLinkForWatchStamp(projection, stamp) === undefined)
         );
       });
       while (storedQueuedRun !== undefined && (yield* staleWatchWake(storedQueuedRun))) {
@@ -5014,6 +4980,44 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandType: command.type,
         cause: `Thread ${command.threadId} is a subagent; its parent thread watches pull requests.`,
       });
+    }
+    if (command.type === "thread.pull-request.watch" && !command.watching) {
+      const link = threadPullRequestsOf(thread).find((candidate) =>
+        threadPullRequestKeysEqual(candidate, command),
+      );
+      // Active releases are invalidated by ending the watch. An already-ended watch
+      // keeps the same stamp, so cancel any quiet release still queued for it.
+      if (link?.endedWatch && !link.watch) {
+        const { runs } = yield* projectionStore
+          .getThreadRecords(thread.id, ["runs"], {
+            runStatuses: ["queued"],
+          })
+          .pipe(mapDispatchError(command));
+        const releases = runs.filter((run) =>
+          run.userMessageId.startsWith(quietReleaseMessagePrefix),
+        );
+        const messages = yield* projectionStore
+          .getMessagesById(
+            thread.id,
+            releases.map((run) => run.userMessageId),
+          )
+          .pipe(mapDispatchError(command));
+        for (const run of releases) {
+          const message = messages.get(run.userMessageId);
+          const released = message && quietReleaseWatch(thread, message);
+          if (released && threadPullRequestKeysEqual(released, link)) {
+            yield* dispatchQueuedRunCancel(
+              {
+                type: "queued-run.cancel",
+                commandId: command.commandId,
+                threadId: thread.id,
+                runId: run.id,
+              },
+              events,
+            );
+          }
+        }
+      }
     }
     let watchRunId: RunId | undefined;
     // Agent watches use the latest executed run to catch calls racing Stop; users can still watch.

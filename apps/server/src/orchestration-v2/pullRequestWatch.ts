@@ -1,11 +1,16 @@
 import type {
   OrchestrationV2Notification,
+  OrchestrationV2ThreadProjection,
   PullRequestCheck,
   PullRequestComment,
   PullRequestDetail,
   ThreadPullRequestWatch,
   ThreadPullRequestLink,
 } from "@t3tools/contracts";
+import {
+  threadPullRequestsOf,
+  threadPullRequestKeysEqual,
+} from "../sourceControl/threadPullRequests.ts";
 import * as DateTime from "effect/DateTime";
 
 /** Bounds consecutive comment-only wakes to stop bot reply loops; check, conflict, or push news resets it. */
@@ -39,6 +44,43 @@ export function pullRequestSnapshotEndsWatch(
         DateTime.makeUnsafe(watchStartedAt),
       ))
   );
+}
+
+export function currentLinkForWatchStamp(
+  projection: Pick<OrchestrationV2ThreadProjection, "thread" | "messages">,
+  stamp: MonitorPullRequestStamp,
+): ThreadPullRequestLink | undefined {
+  const link = threadPullRequestsOf(projection.thread).find(
+    (candidate) =>
+      candidate.source !== "stack-dismissed" && threadPullRequestKeysEqual(candidate, stamp),
+  );
+  if (link === undefined) return undefined;
+  if (stamp.watchEnded === true) {
+    // The final notice outlives its watch, but a replacement watch supersedes it.
+    const latestWatch = link.watch ?? link.endedWatch;
+    return latestWatch?.startedAt === stamp.watchStartedAt ? link : undefined;
+  }
+  if (link.watch === undefined) {
+    // A watch the server ended with a final notice still owes the wakes it queued before it.
+    const endedWithNotice = projection.messages.some((message) =>
+      monitorPullRequestStamps(message.notification?.source).some(
+        (ending) =>
+          ending.watchEnded === true &&
+          ending.watchStartedAt === stamp.watchStartedAt &&
+          threadPullRequestKeysEqual(ending, stamp),
+      ),
+    );
+    return endedWithNotice &&
+      link.endedWatch?.startedAt === stamp.watchStartedAt &&
+      !pullRequestSnapshotEndsWatch(link.snapshot, stamp.watchStartedAt)
+      ? link
+      : undefined;
+  }
+  return link.watch.startedAt === stamp.watchStartedAt &&
+    (stamp.headSha === null || link.watch.headSha === stamp.headSha) &&
+    !pullRequestSnapshotEndsWatch(link.snapshot, link.watch.startedAt)
+    ? link
+    : undefined;
 }
 
 export type PullRequestWatchChange =

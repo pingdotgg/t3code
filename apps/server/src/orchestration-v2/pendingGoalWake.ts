@@ -18,7 +18,11 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { threadPullRequestKeysEqual } from "../sourceControl/threadPullRequests.ts";
 import type * as ProjectionStore from "./ProjectionStore.ts";
-import { pullRequestSnapshotEndsWatch, monitorPullRequestStamps } from "./pullRequestWatch.ts";
+import {
+  currentLinkForWatchStamp,
+  pullRequestSnapshotEndsWatch,
+  monitorPullRequestStamps,
+} from "./pullRequestWatch.ts";
 import { latestStartedRun } from "./RestartBackgroundNote.ts";
 
 /** Matches planDelegatedCompletionDelivery: true while a delegated task's result still wakes the thread. */
@@ -323,8 +327,11 @@ export const hasPendingPullRequestWake = Effect.fn("PendingGoalWake.hasPendingPu
   ) {
     const { thread, runs } = records;
     if (thread.archivedAt !== null || thread.deletedAt !== null) return false;
-    const awaited = (thread.pullRequests ?? []).flatMap((link) => {
-      if (link.source === "stack-dismissed") return [];
+    const links = thread.pullRequests?.filter(
+      (link) => link.source !== "stack-dismissed" && (link.watch || link.endedWatch),
+    );
+    if (!links?.length) return false;
+    const awaited = links.flatMap((link) => {
       const pending = pendingPullRequestRelease(link);
       return pending
         ? [{ ...link, watch: pending }]
@@ -333,19 +340,31 @@ export const hasPendingPullRequestWake = Effect.fn("PendingGoalWake.hasPendingPu
           : [];
     });
     const queued = runs.filter(
-      (r) =>
-        r.status === "queued" &&
-        r.providerThreadId === thread.activeProviderThreadId &&
-        r.userMessageId.startsWith(quietReleaseMessagePrefix),
+      (r) => r.status === "queued" && r.providerThreadId === thread.activeProviderThreadId,
     );
     if (queued.length) {
       const inputs = yield* store.getMessagesById(
         thread.id,
         queued.map((r) => r.userMessageId),
       );
-      for (const msg of inputs.values()) {
-        const link = quietReleaseWatch(thread, msg);
-        if (link) awaited.push(link);
+      const messages = [...inputs.values()];
+      for (const msg of messages) {
+        if (msg.id.startsWith(quietReleaseMessagePrefix)) {
+          const link = quietReleaseWatch(thread, msg);
+          if (link) awaited.push(link);
+          continue;
+        }
+        if (msg.creationSource !== "server" || msg.createdBy !== "agent") continue;
+        const stamps = monitorPullRequestStamps(msg.notification?.source);
+        for (const stamp of stamps) {
+          const link = currentLinkForWatchStamp({ thread, messages }, stamp);
+          const watch = link?.watch ?? link?.endedWatch;
+          if (!link || !watch) continue;
+          // A batch's top-level source can belong to a different PR.
+          const owner =
+            stamp.sourceRunId ?? (stamps.length === 1 ? msg.notification?.sourceRunId : undefined);
+          awaited.push({ ...link, watch: owner ? { ...watch, adoptedByRunId: owner } : watch });
+        }
       }
     }
     return (yield* pullRequestWaitRunId(runs, thread, awaited, store)) !== undefined;
