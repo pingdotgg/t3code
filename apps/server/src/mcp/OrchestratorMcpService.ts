@@ -19,7 +19,9 @@ import {
   OrchestratorMcpFailure,
   type OrchestratorMcpCapabilitiesInput,
   type OrchestratorMcpCapabilitiesResult,
+  type OrchestratorMcpIsolationFallback,
   type OrchestratorMcpModelOption,
+  type OrchestratorMcpWorkspaceCapability,
   type OrchestratorMcpCreateThreadsInput,
   type OrchestratorMcpCreateThreadsResult,
   type OrchestratorMcpCreatedThread,
@@ -73,6 +75,7 @@ import {
   SECRET_REQUEST_UNSAVED_NOTE,
 } from "@t3tools/contracts";
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
+import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
@@ -2300,6 +2303,9 @@ const make = Effect.gen(function* () {
           ? null
           : pendingTaskApproval(childControls, task.id, childRun),
       waitTimedOut,
+      ...(task.isolationFallback === undefined
+        ? {}
+        : { isolationFallback: task.isolationFallback }),
     } satisfies OrchestratorMcpDelegateTaskResult;
     const response: OrchestratorMcpDelegateTaskResult =
       endsTaskWait(result) || task.completionDelivery?.state === "disposed"
@@ -3120,6 +3126,24 @@ const make = Effect.gen(function* () {
       const inherited = parent?.thread.modelSelection;
       const searchTerms =
         input.search?.normalize("NFD").toLowerCase().split(/\s+/).filter(Boolean) ?? [];
+      const inspectedWorkspace =
+        parent === undefined
+          ? null
+          : yield* threadLaunch.inspectProjectWorkspace(parent.thread.projectId);
+      const workspace: OrchestratorMcpWorkspaceCapability | undefined =
+        inspectedWorkspace === null
+          ? undefined
+          : {
+              vcs: inspectedWorkspace.vcs,
+              worktreeSupported: inspectedWorkspace.worktreeSupported,
+              folders: inspectedWorkspace.folders.map((folder) => ({
+                path: folder.path,
+                name: folder.name,
+                role: folder.role,
+                vcs: folder.vcs,
+                worktreeSupported: folder.worktreeSupported,
+              })),
+            };
       return {
         parentThreadId: parent?.thread.id ?? null,
         inheritedProviderInstanceId: inherited?.instanceId ?? null,
@@ -3134,6 +3158,7 @@ const make = Effect.gen(function* () {
           ) ?? [],
         runtimeMode: limits.runtimeMode,
         interactionMode: limits.interactionMode,
+        ...(workspace === undefined ? {} : { workspace }),
         providers: providers.map((provider) => {
           // Snapshots list instances any project enables; delegate_task checks the caller's project.
           const constraints = providerConstraints(
@@ -3260,74 +3285,240 @@ const make = Effect.gen(function* () {
         input.interactionMode,
       );
       let workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined;
-      if (
-        input.isolation === "worktree" &&
-        !isRetryOfAcceptedDelegation &&
-        (yield* threadLaunch.isNonGitProject(parent.thread.projectId))
-      ) {
-        const repositories = yield* threadLaunch
-          .childWorktreeRepositories({
-            projectId: parent.thread.projectId,
-            parentWorktreePath: parent.thread.worktreePath,
-          })
-          .pipe(
-            Effect.mapError((error) =>
-              failure(
-                "invalid_request",
-                `${error.detail} Use isolation "shared" to work in the parent's folder.`,
-              ),
-            ),
-          );
-        // A plain project folder has no commit of its own: each repository starts from the
-        // parent's branch where it has it, and `HEAD` leaves it on its default branch.
-        workspaceStrategy = {
-          type: "worktree",
-          baseRef: parent.thread.branch ?? "HEAD",
-          ...(repositories === undefined ? {} : { repositories }),
-        };
-      } else if (input.isolation === "worktree" && !isRetryOfAcceptedDelegation) {
+      let isolationFallback: OrchestratorMcpIsolationFallback | undefined;
+      if (input.isolation === "worktree" && !isRetryOfAcceptedDelegation) {
         const project = yield* requireProject(parent.thread.projectId);
-        const base = yield* gitDriver
-          .resolveCommit({
-            cwd: parent.thread.worktreePath ?? project.workspaceRoot,
-            revision: "HEAD",
-          })
-          .pipe(
-            Effect.mapError(() =>
-              failure("invalid_request", "Unable to resolve the parent checkout commit."),
-            ),
+        const inspectedWorkspace = yield* threadLaunch.inspectProjectWorkspace(
+          parent.thread.projectId,
+        );
+        const folders = inspectedWorkspace?.folders ?? [];
+        const rootFolder = folders.find((folder) => folder.role === "root");
+        const trackedGitFolders = folders.filter(
+          (folder) => folder.role === "tracked" && folder.vcs === "git",
+        );
+        const trackedUnusableGitFolders = folders.filter(
+          (folder) => folder.role === "tracked" && folder.vcsUnusable === true,
+        );
+
+        const resolveDirectWorktree = Effect.fn("OrchestratorMcpService.resolveDirectWorktree")(
+          function* (targetRepoRoot: string, isRootRepo: boolean) {
+            if (isRootRepo) {
+              const base = yield* gitDriver
+                .resolveCommit({
+                  cwd: parent.thread.worktreePath ?? project.workspaceRoot,
+                  revision: "HEAD",
+                })
+                .pipe(
+                  Effect.mapError(() =>
+                    failure("invalid_request", "Unable to resolve the parent checkout commit."),
+                  ),
+                );
+              // Launch preparation creates the worktree from the project root, so a
+              // parent checkout in another repository (such as a Git folder inside
+              // Scratch) would hand it a commit it cannot find.
+              if (parent.thread.worktreePath !== null) {
+                yield* gitDriver
+                  .resolveCommit({ cwd: project.workspaceRoot, revision: base.commitSha })
+                  .pipe(
+                    Effect.mapError(() =>
+                      failure(
+                        "invalid_request",
+                        `Isolation "worktree" creates the child checkout in project "${project.title}" (${project.workspaceRoot}), which does not contain the parent checkout's commit. Use isolation "shared" to work in the parent's checkout.`,
+                      ),
+                    ),
+                  );
+              }
+              // Other repositories in the project can only match a branch name, so name the
+              // parent's branch when it still points at the parent's commit.
+              const branch = parent.thread.branch;
+              const branchAtBase =
+                branch !== null &&
+                (yield* gitDriver
+                  .resolveCommit({ cwd: project.workspaceRoot, revision: `refs/heads/${branch}` })
+                  .pipe(
+                    Effect.map((resolved) => resolved.commitSha === base.commitSha),
+                    Effect.orElseSucceed(() => false),
+                  ));
+              return {
+                type: "worktree" as const,
+                baseRef: branchAtBase ? branch : base.commitSha,
+                startFromOrigin: false,
+              } satisfies OrchestrationV2ThreadLaunchWorkspaceStrategy;
+            }
+            // Creating a worktree directly in a tracked Git repository folder (including cross-drive).
+            const parentCommitInRepo =
+              parent.thread.worktreePath === null
+                ? null
+                : yield* gitDriver
+                    .resolveCommit({ cwd: parent.thread.worktreePath, revision: "HEAD" })
+                    .pipe(
+                      Effect.tap((parentHead) =>
+                        gitDriver.resolveCommit({
+                          cwd: targetRepoRoot,
+                          revision: parentHead.commitSha,
+                        }),
+                      ),
+                      Effect.orElseSucceed(() => null),
+                    );
+            const base =
+              parentCommitInRepo ??
+              (yield* gitDriver
+                .resolveCommit({ cwd: targetRepoRoot, revision: "HEAD" })
+                .pipe(
+                  Effect.mapError(() =>
+                    failure(
+                      "invalid_request",
+                      `Unable to resolve the HEAD commit in repository "${targetRepoRoot}".`,
+                    ),
+                  ),
+                ));
+            const branch = parent.thread.branch;
+            const branchAtBase =
+              branch !== null &&
+              (yield* gitDriver
+                .resolveCommit({ cwd: targetRepoRoot, revision: `refs/heads/${branch}` })
+                .pipe(
+                  Effect.map((resolved) => resolved.commitSha === base.commitSha),
+                  Effect.orElseSucceed(() => false),
+                ));
+            return {
+              type: "worktree" as const,
+              baseRef: branchAtBase ? branch : base.commitSha,
+              startFromOrigin: false,
+              repositoryRoot: targetRepoRoot,
+            } satisfies OrchestrationV2ThreadLaunchWorkspaceStrategy;
+          },
+        );
+
+        if (input.workspaceFolder !== undefined) {
+          const requestedFolder = input.workspaceFolder;
+          const requestedNormalized = normalizeProjectPathForComparison(requestedFolder);
+          const candidateFolders =
+            folders.length > 0
+              ? folders
+              : [
+                  {
+                    path: project.workspaceRoot,
+                    name: project.title,
+                    role: "root" as const,
+                    vcs: null,
+                    worktreeSupported: false,
+                  },
+                ];
+          const pathMatch = candidateFolders.find(
+            (folder) => normalizeProjectPathForComparison(folder.path) === requestedNormalized,
           );
-        // Launch preparation creates the worktree from the project root, so a
-        // parent checkout in another repository (such as a Git folder inside
-        // Scratch) would hand it a commit it cannot find.
-        if (parent.thread.worktreePath !== null) {
-          yield* gitDriver
-            .resolveCommit({ cwd: project.workspaceRoot, revision: base.commitSha })
-            .pipe(
-              Effect.mapError(() =>
-                failure(
-                  "invalid_request",
-                  `Isolation "worktree" creates the child checkout in project "${project.title}" (${project.workspaceRoot}), which does not contain the parent checkout's commit. Use isolation "shared" to work in the parent's checkout.`,
-                ),
-              ),
+          const exactNameMatches =
+            pathMatch !== undefined
+              ? [pathMatch]
+              : candidateFolders.filter((folder) => folder.name === requestedFolder);
+          const ciNameMatches =
+            exactNameMatches.length > 0
+              ? exactNameMatches
+              : candidateFolders.filter(
+                  (folder) => folder.name.toLowerCase() === requestedFolder.toLowerCase(),
+                );
+          if (ciNameMatches.length === 0) {
+            const available = candidateFolders
+              .map((folder) => `${folder.name} (${folder.path})`)
+              .join(", ");
+            return yield* failure(
+              "invalid_request",
+              `Workspace folder "${requestedFolder}" was not found in project "${project.title}". Available folders: ${available}.`,
             );
+          }
+          if (ciNameMatches.length > 1) {
+            const matches = ciNameMatches.map((folder) => folder.path).join(", ");
+            return yield* failure(
+              "invalid_request",
+              `Workspace folder "${requestedFolder}" matches multiple folders (${matches}). Pass the full folder path.`,
+            );
+          }
+          const selected = ciNameMatches[0]!;
+          if (selected.vcsUnusable === true) {
+            // Real Git error (corrupt/unreadable repository): do not swallow into fallback.
+            workspaceStrategy = yield* resolveDirectWorktree(
+              selected.path,
+              selected.role === "root",
+            );
+          } else if (selected.vcs === "git") {
+            workspaceStrategy = yield* resolveDirectWorktree(
+              selected.path,
+              selected.role === "root",
+            );
+          } else {
+            const allGitFolders = candidateFolders.filter((folder) => folder.vcs === "git");
+            isolationFallback = {
+              requested: "worktree",
+              applied: "shared",
+              reason: `Workspace folder "${selected.path}" is not a Git repository (no VCS driver resolved). Running in shared mode; ask the user whether to initialize a Git repository or choose a Git folder.`,
+              suggestion:
+                allGitFolders.length > 0 ? "specify-workspace-folder" : "ask-user-init-git",
+              ...(allGitFolders.length > 0
+                ? {
+                    candidates: allGitFolders.map((folder) => ({
+                      name: folder.name,
+                      path: folder.path,
+                    })),
+                  }
+                : {}),
+            };
+          }
+        } else {
+          const rootIsNonGit =
+            rootFolder !== undefined
+              ? rootFolder.vcs === null && rootFolder.vcsUnusable !== true
+              : yield* threadLaunch.isNonGitProject(parent.thread.projectId);
+          if (rootIsNonGit) {
+            // Preserve multi-repo TaskFolder delegation when the parent is already in a TaskFolder.
+            if (parent.thread.worktreePath !== null) {
+              const repositories = yield* threadLaunch
+                .childWorktreeRepositories({
+                  projectId: parent.thread.projectId,
+                  parentWorktreePath: parent.thread.worktreePath,
+                })
+                .pipe(Effect.orElseSucceed(() => undefined));
+              if (repositories !== undefined && repositories.length > 0) {
+                workspaceStrategy = {
+                  type: "worktree",
+                  baseRef: parent.thread.branch ?? "HEAD",
+                  repositories,
+                };
+              }
+            }
+            if (workspaceStrategy === undefined) {
+              if (trackedGitFolders.length === 1) {
+                workspaceStrategy = yield* resolveDirectWorktree(trackedGitFolders[0]!.path, false);
+              } else if (trackedGitFolders.length > 1) {
+                isolationFallback = {
+                  requested: "worktree",
+                  applied: "shared",
+                  reason: `Project root "${project.workspaceRoot}" is not a Git repository and multiple Git folders are attached (${trackedGitFolders.map((folder) => `${folder.name} (${folder.path})`).join(", ")}). Running in shared mode; pass \`workspaceFolder\` to create a worktree for a specific repository.`,
+                  suggestion: "specify-workspace-folder",
+                  candidates: trackedGitFolders.map((folder) => ({
+                    name: folder.name,
+                    path: folder.path,
+                  })),
+                };
+              } else if (trackedUnusableGitFolders.length > 0) {
+                // Real Git error (corrupt/unreadable repository): do not swallow into fallback.
+                workspaceStrategy = yield* resolveDirectWorktree(
+                  trackedUnusableGitFolders[0]!.path,
+                  false,
+                );
+              } else {
+                isolationFallback = {
+                  requested: "worktree",
+                  applied: "shared",
+                  reason: `Project directory "${project.workspaceRoot}" is not a Git repository (no VCS driver resolved). Running in shared mode in the original folder; ask the user whether to initialize a Git repository or point to the real repository.`,
+                  suggestion: "ask-user-init-git",
+                };
+              }
+            }
+          } else {
+            workspaceStrategy = yield* resolveDirectWorktree(project.workspaceRoot, true);
+          }
         }
-        // Other repositories in the project can only match a branch name, so name the
-        // parent's branch when it still points at the parent's commit.
-        const branch = parent.thread.branch;
-        const branchAtBase =
-          branch !== null &&
-          (yield* gitDriver
-            .resolveCommit({ cwd: project.workspaceRoot, revision: `refs/heads/${branch}` })
-            .pipe(
-              Effect.map((resolved) => resolved.commitSha === base.commitSha),
-              Effect.orElseSucceed(() => false),
-            ));
-        workspaceStrategy = {
-          type: "worktree",
-          baseRef: branchAtBase ? branch : base.commitSha,
-          startFromOrigin: false,
-        };
       }
       const parentNodeId = parentRun.rootNodeId;
       // The command commits the child's preparing run, which only this call
@@ -3352,6 +3543,7 @@ const make = Effect.gen(function* () {
               runtimeMode,
               interactionMode,
               ...(workspaceStrategy === undefined ? {} : { workspaceStrategy }),
+              ...(isolationFallback === undefined ? {} : { isolationFallback }),
               // Async delegations wake the parent on every child terminal; wait
               // delegations deliver through the blocking tool call until `awaitTask`
               // gives up the wait (timeout, cancelled call) and upgrades the wake.
@@ -3395,9 +3587,12 @@ const make = Effect.gen(function* () {
               runId: childRunEvent.event.payload.id,
             });
           }
-          return yield* input.mode === "wait"
+          const taskResult = yield* input.mode === "wait"
             ? awaitTask(scope, taskId, key, input.timeoutMs, restore)
             : restore(readTask(scope, taskId, false, true));
+          return isolationFallback === undefined || taskResult.isolationFallback !== undefined
+            ? taskResult
+            : { ...taskResult, isolationFallback };
         }),
       );
     }),

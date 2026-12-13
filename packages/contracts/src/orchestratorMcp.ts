@@ -41,6 +41,8 @@ import {
   OrchestrationV2Actor,
   OrchestrationV2CreationSource,
   OrchestrationV2DelegatedFrom,
+  OrchestrationV2IsolationFallback,
+  OrchestrationV2IsolationFallbackCandidate,
   OrchestrationV2RunStatus,
   OrchestrationV2TurnItemStatus,
   isProviderNativeSubagentThread,
@@ -200,7 +202,13 @@ export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
   isolation: Schema.optional(
     Schema.Literals(["shared", "worktree"]).annotate({
       description:
-        "'shared' (default): parent checkout. 'worktree': new prepared checkout from the parent commit, for a separate checkout or PR per child. Uncommitted edits stay out.",
+        "'shared' (default): parent checkout. 'worktree': new prepared checkout from the parent commit, for a separate checkout or PR per child. Uncommitted edits stay out. Falls back to 'shared' when the workspace has no Git repository (or has multiple Git folders without `workspaceFolder`).",
+    }),
+  ),
+  workspaceFolder: Schema.optional(
+    TrimmedNonEmptyString.annotate({
+      description:
+        "Project folder path or tracked folder name from `orchestrator_capabilities.workspace.folders` to create the worktree in when using `isolation: 'worktree'` in a multi-folder project.",
     }),
   ),
   mode: Schema.optional(
@@ -267,6 +275,13 @@ const OrchestratorMcpExecutedModel = Schema.NullOr(Schema.String).annotate({
     "Model the provider reported running, or null when unavailable. Can differ from the requested `model`.",
 });
 
+export const OrchestratorMcpIsolationFallbackCandidate = OrchestrationV2IsolationFallbackCandidate;
+export type OrchestratorMcpIsolationFallbackCandidate =
+  typeof OrchestratorMcpIsolationFallbackCandidate.Type;
+
+export const OrchestratorMcpIsolationFallback = OrchestrationV2IsolationFallback;
+export type OrchestratorMcpIsolationFallback = typeof OrchestratorMcpIsolationFallback.Type;
+
 export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
   taskId: NodeId,
   /** Null for a task that runs in a linked environment; see `remoteChild`. */
@@ -306,6 +321,7 @@ export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
   waitTimedOut: Schema.Boolean.annotate({
     description: "True only on the timed-out wait call. The child keeps running.",
   }),
+  isolationFallback: Schema.optional(OrchestratorMcpIsolationFallback),
   next: Schema.optional(OrchestratorMcpRunningTaskNext),
 });
 export type OrchestratorMcpDelegateTaskResult = typeof OrchestratorMcpDelegateTaskResult.Type;
@@ -883,6 +899,22 @@ export const OrchestratorMcpEnvironmentLinksResult = Schema.Struct({
 export type OrchestratorMcpEnvironmentLinksResult =
   typeof OrchestratorMcpEnvironmentLinksResult.Type;
 
+export const OrchestratorMcpWorkspaceFolder = Schema.Struct({
+  path: Schema.String,
+  name: Schema.String,
+  role: Schema.Literals(["root", "tracked"]),
+  vcs: Schema.NullOr(Schema.Literal("git")),
+  worktreeSupported: Schema.Boolean,
+});
+export type OrchestratorMcpWorkspaceFolder = typeof OrchestratorMcpWorkspaceFolder.Type;
+
+export const OrchestratorMcpWorkspaceCapability = Schema.Struct({
+  vcs: Schema.NullOr(Schema.Literal("git")),
+  worktreeSupported: Schema.Boolean,
+  folders: Schema.Array(OrchestratorMcpWorkspaceFolder),
+});
+export type OrchestratorMcpWorkspaceCapability = typeof OrchestratorMcpWorkspaceCapability.Type;
+
 export const OrchestratorMcpCapabilitiesResult = Schema.Struct({
   parentThreadId: Schema.NullOr(ThreadId),
   inheritedProviderInstanceId: Schema.NullOr(ProviderInstanceId),
@@ -890,6 +922,8 @@ export const OrchestratorMcpCapabilitiesResult = Schema.Struct({
   inheritedOptions: Schema.optional(Schema.Array(ProviderOptionSelection)),
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
+  /** Absent outside a thread scope or from linked environments on older versions. */
+  workspace: Schema.optional(OrchestratorMcpWorkspaceCapability),
   providers: Schema.Array(OrchestratorMcpProviderCapability),
   features: Schema.Struct({
     appOwnedSubagents: Schema.Boolean,
