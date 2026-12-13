@@ -519,7 +519,9 @@ export const makeAntigravityUsageCache = (): AntigravityUsageCache => ({
   dirty: false,
 });
 
-export const ANTIGRAVITY_CACHE_FILE_NAME = "usage-antigravity-cache-v1.json";
+/** A directory of files, each a whole document (see usageCacheShards.ts); v1 was one file. */
+export const ANTIGRAVITY_CACHE_DIRECTORY_NAME = "usage-antigravity-cache-v2";
+export const LEGACY_ANTIGRAVITY_CACHE_FILE_NAME = "usage-antigravity-cache-v1.json";
 const ANTIGRAVITY_CACHE_VERSION = 1 as const;
 
 type SerializedCandidate = readonly [
@@ -545,7 +547,9 @@ interface SerializedDatabaseEntry {
   readonly c?: readonly SerializedCandidate[];
 }
 
-export function encodeAntigravityUsageCache(cache: AntigravityUsageCache): string {
+export function encodeAntigravityUsageCache(
+  entries: Iterable<readonly [string, CachedDatabase]>,
+): string {
   const strings: string[] = [];
   const indexes = new Map<string, number>();
   const intern = (value: string) => {
@@ -558,7 +562,7 @@ export function encodeAntigravityUsageCache(cache: AntigravityUsageCache): strin
     return index;
   };
   const databases: Record<string, SerializedDatabaseEntry> = {};
-  for (const [canonical, entry] of cache.databases) {
+  for (const [canonical, entry] of entries) {
     if (entry.data === null) {
       databases[canonical] = { f: entry.fingerprint, n: true };
       continue;

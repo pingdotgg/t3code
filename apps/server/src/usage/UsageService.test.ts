@@ -55,7 +55,8 @@ import { totalTokens, type UsageRecord } from "@t3tools/provider-core/server/usa
 import * as UsageService from "./UsageService.ts";
 import * as MuseSdk from "../../../../packages/provider-muse/src/server/sdk.ts";
 import { MuseUsageHome } from "@t3tools/provider-muse/server";
-import { SCAN_CACHE_FILE_NAME } from "./usageScanCache.ts";
+import { usageCacheShardFileName } from "./usageCacheShards.ts";
+import { SCAN_CACHE_DIRECTORY_NAME } from "./usageScanCache.ts";
 
 vi.mock("node:fs/promises", { spy: true });
 vi.mock("../../../../packages/provider-muse/src/server/sdk.ts", async (importOriginal) => {
@@ -76,6 +77,50 @@ vi.mock("../../../../packages/provider-muse/src/server/sdk.ts", async (importOri
 const encodeUnknownJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const encodeUnknownJsonString = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const decodeUnknownJsonString = Schema.decodeSync(Schema.fromJsonString(Schema.Unknown));
+
+/** The saved scan cache file that holds a transcript's entry. */
+const scanCacheFileOf = (stateDir: string, transcriptPath: string) =>
+  NodePath.join(stateDir, SCAN_CACHE_DIRECTORY_NAME, usageCacheShardFileName(transcriptPath));
+
+interface SavedScanCache {
+  readonly files: Record<
+    string,
+    { r: unknown[][]; t: unknown[][]; mr: number; cs: Record<string, unknown> }
+  >;
+  readonly models: string[];
+  readonly sessions: string[];
+}
+
+/** The saved scan cache as the single document older versions kept. */
+async function readWholeScanCache(stateDir: string): Promise<SavedScanCache> {
+  const directory = NodePath.join(stateDir, SCAN_CACHE_DIRECTORY_NAME);
+  const whole: SavedScanCache = { files: {}, models: [], sessions: [] };
+  const intern = (table: string[], value: string) =>
+    table.includes(value) ? table.indexOf(value) : table.push(value) - 1;
+  for (const name of (await NodeFSP.readdir(directory)).toSorted()) {
+    if (!/^[0-9a-f]{2}\.json$/.test(name)) continue;
+    const { files, models, sessions, ...extra } = decodeUnknownJsonString(
+      await NodeFSP.readFile(NodePath.join(directory, name), "utf8"),
+    ) as SavedScanCache;
+    const moved = (rows: unknown[][]) =>
+      rows.map((row) =>
+        row.map((value, column) =>
+          typeof value !== "number"
+            ? value
+            : column === 1 || column === 11
+              ? intern(whole.models, models[value]!)
+              : column === 2
+                ? intern(whole.sessions, sessions[value]!)
+                : value,
+        ),
+      );
+    Object.assign(whole, extra);
+    for (const [path, file] of Object.entries(files)) {
+      whole.files[path] = { ...file, r: moved(file.r), t: moved(file.t) };
+    }
+  }
+  return whole;
+}
 
 function claudeLine(
   id: number,
@@ -536,11 +581,9 @@ describe("UsageService", () => {
         assert.deepStrictEqual((yield* service.readSummary(WINDOW)).buckets, rewritten.buckets);
         yield* service.awaitPersisted;
         const { stateDir } = yield* ServerConfig.ServerConfig;
-        const cachePath = NodePath.join(stateDir, SCAN_CACHE_FILE_NAME);
-        const originalPath = (yield* Effect.promise(() => NodeFSP.realpath(compressedPath))).slice(
-          0,
-          -4,
-        );
+        const archivedPath = yield* Effect.promise(() => NodeFSP.realpath(compressedPath));
+        const cachePath = scanCacheFileOf(stateDir, archivedPath);
+        const originalPath = archivedPath.slice(0, -4);
         yield* Effect.promise(async () => {
           const document = decodeUnknownJsonString(await NodeFSP.readFile(cachePath, "utf8")) as {
             files: Record<
@@ -1842,8 +1885,8 @@ describe("UsageService", () => {
 
           // A saved scan with an entry this server cannot read covers nothing.
           const { stateDir } = yield* ServerConfig.ServerConfig;
-          const cachePath = NodePath.join(stateDir, SCAN_CACHE_FILE_NAME);
           yield* Effect.promise(async () => {
+            const cachePath = scanCacheFileOf(stateDir, await NodeFSP.realpath(transcript));
             const document = decodeUnknownJsonString(await NodeFSP.readFile(cachePath, "utf8")) as {
               files: Record<string, Record<string, unknown>>;
             };
@@ -2236,7 +2279,7 @@ describe("UsageService", () => {
 
         yield* Effect.gen(function* () {
           const { stateDir } = yield* ServerConfig.ServerConfig;
-          const cachePath = NodePath.join(stateDir, SCAN_CACHE_FILE_NAME);
+          const cachePath = NodePath.join(stateDir, SCAN_CACHE_DIRECTORY_NAME);
           const legacyPath = NodePath.join(
             stateDir,
             version === 4 ? "usage-scan-cache.json" : `usage-scan-cache-v${version}.json`,
@@ -2247,9 +2290,7 @@ describe("UsageService", () => {
 
           yield* Effect.promise(async () => {
             const livePath = await NodeFSP.realpath(live);
-            const document = decodeUnknownJsonString(await NodeFSP.readFile(cachePath, "utf8")) as {
-              files: Record<string, { r: unknown[][]; mr: number; cs: Record<string, unknown> }>;
-            };
+            const document = await readWholeScanCache(stateDir);
             for (const [path, file] of Object.entries(document.files)) {
               file.r = file.r.map((row) => [
                 ...row.slice(0, 6),
@@ -2269,7 +2310,7 @@ describe("UsageService", () => {
               }
             }
             const text = encodeUnknownJsonString({ ...document, version });
-            await NodeFSP.rm(cachePath);
+            await NodeFSP.rm(cachePath, { recursive: true });
             await NodeFSP.writeFile(legacyPath, text);
             if (version === 6) {
               for (const [name, olderVersion] of [
@@ -2283,9 +2324,9 @@ describe("UsageService", () => {
               }
             }
             await NodeFSP.rm(deleted);
-            await NodeFSP.mkdir(`${cachePath}.stale`);
-            await NodeFSP.utimes(`${cachePath}.stale`, 0, 0);
-            await NodeFSP.mkdir(`${cachePath}.active`);
+            await NodeFSP.mkdir(`${legacyPath}.stale`);
+            await NodeFSP.utimes(`${legacyPath}.stale`, 0, 0);
+            await NodeFSP.mkdir(`${legacyPath}.active`);
           });
 
           const upgraded = yield* UsageService.make;
@@ -2296,12 +2337,12 @@ describe("UsageService", () => {
             60 + 20 * (version === 4 ? 1 : 2),
           );
           yield* upgraded.awaitPersisted;
-          assert.strictEqual(SCAN_CACHE_FILE_NAME, "usage-scan-cache-v18.json");
+          assert.strictEqual(SCAN_CACHE_DIRECTORY_NAME, "usage-scan-cache-v19");
           assert.deepStrictEqual(
             (yield* Effect.promise(() => NodeFSP.readdir(stateDir)))
               .filter((name) => name.startsWith("usage-scan-cache"))
               .toSorted(),
-            [SCAN_CACHE_FILE_NAME, `${SCAN_CACHE_FILE_NAME}.active`],
+            [SCAN_CACHE_DIRECTORY_NAME, `${NodePath.basename(legacyPath)}.active`].toSorted(),
           );
         }).pipe(
           Effect.provide(
@@ -2323,6 +2364,99 @@ describe("UsageService", () => {
           ),
         );
       }),
+  );
+
+  it.effect("saves an appended transcript without rewriting the rest of the history", () =>
+    Effect.gen(function* () {
+      const { transcript, settings, home } = yield* setup;
+      const others = Array.from({ length: 40 }, (_, index) =>
+        NodePath.join(NodePath.dirname(transcript), `history-${index}.jsonl`),
+      );
+      yield* Effect.promise(async () => {
+        await NodeFSP.writeFile(transcript, claudeLine(1000, 5));
+        for (const [index, file] of others.entries()) {
+          await NodeFSP.writeFile(file, claudeLine(index, 1, "claude-fable-5", `history-${index}`));
+        }
+      });
+      yield* Effect.gen(function* () {
+        const { stateDir } = yield* ServerConfig.ServerConfig;
+        const cacheDirectory = NodePath.join(stateDir, SCAN_CACHE_DIRECTORY_NAME);
+        const savedFiles = Effect.promise(async () => {
+          const files = new Map<string, number>();
+          for (const name of await NodeFSP.readdir(cacheDirectory)) {
+            files.set(name, (await NodeFSP.stat(NodePath.join(cacheDirectory, name))).ino);
+          }
+          return files;
+        });
+        const service = yield* UsageService.make;
+        assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 45);
+        yield* service.awaitPersisted;
+        const before = yield* savedFiles;
+
+        yield* Effect.promise(() => NodeFSP.appendFile(transcript, claudeLine(1001, 7)));
+        assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 52);
+        yield* service.awaitPersisted;
+        const after = yield* savedFiles;
+        assert.deepStrictEqual(
+          [...after].filter(([name, inode]) => before.get(name) !== inode).map(([name]) => name),
+          [usageCacheShardFileName(yield* Effect.promise(() => NodeFSP.realpath(transcript)))],
+        );
+
+        yield* Effect.promise(async () => {
+          for (const file of others) await NodeFSP.rm(file);
+        });
+        const restarted = yield* UsageService.make;
+        const restored = yield* restarted.readSummary(WINDOW);
+        assert.strictEqual(totalOutputTokens(restored), 52);
+        assert.strictEqual(restored.sources[0]?.distinctSessions, 41);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(layerService({ prefix: "usage-service-append-test", home, settings })),
+      );
+    }),
+  );
+
+  it.effect("keeps a deleted transcript when the first save after an upgrade was cut short", () =>
+    Effect.gen(function* () {
+      const { transcript, settings, home } = yield* setup;
+      const deleted = NodePath.join(NodePath.dirname(transcript), "deleted.jsonl");
+      yield* Effect.promise(async () => {
+        await NodeFSP.writeFile(transcript, claudeLine(1, 5));
+        await NodeFSP.writeFile(deleted, claudeLine(2, 7, "claude-fable-5", "session-2"));
+      });
+      yield* Effect.gen(function* () {
+        const { stateDir } = yield* ServerConfig.ServerConfig;
+        const legacyPath = NodePath.join(stateDir, "usage-scan-cache-v18.json");
+        const service = yield* UsageService.make;
+        assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 12);
+        yield* service.awaitPersisted;
+        yield* Effect.promise(async () => {
+          await NodeFSP.writeFile(
+            legacyPath,
+            encodeUnknownJsonString({ ...(await readWholeScanCache(stateDir)), version: 18 }),
+          );
+          await NodeFSP.rm(scanCacheFileOf(stateDir, await NodeFSP.realpath(deleted)));
+          await NodeFSP.rm(deleted);
+        });
+
+        const restarted = yield* UsageService.make;
+        assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 12);
+        yield* restarted.awaitPersisted;
+        assert.isFalse(
+          yield* Effect.promise(() =>
+            NodeFSP.access(legacyPath).then(
+              () => true,
+              () => false,
+            ),
+          ),
+        );
+        const reloaded = yield* UsageService.make;
+        assert.strictEqual(totalOutputTokens(yield* reloaded.readSummary(WINDOW)), 12);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(layerService({ prefix: "usage-service-cut-short-test", home, settings })),
+      );
+    }),
   );
 
   it.effect("preserves saved tokens, costs and sessions after transcript cleanup and restart", () =>

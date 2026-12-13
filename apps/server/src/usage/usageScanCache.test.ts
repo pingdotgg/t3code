@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 
 import {
   decodeScanCache,
-  makeScanCacheWriter,
+  encodeScanCache,
   type CachedFile,
   type ScanCache,
 } from "./usageScanCache.ts";
@@ -167,11 +167,11 @@ describe("scan cache round trip", () => {
         record({ model: "<synthetic>", dedupeKey: "msg_tail:" }),
       ],
     });
-    const restored = decodeScanCache(parse(makeScanCacheWriter()(cached, {})), TEST_FORMAT_MAP);
+    const restored = decodeScanCache(parse(encodeScanCache(cached, {})), TEST_FORMAT_MAP);
 
     expect(restored.size).toBe(4);
     expect(restored).toEqual(original);
-    const encoded = parse(makeScanCacheWriter()(original, {}));
+    const encoded = parse(encodeScanCache(original, {}));
     const { mt: _dates, ...undated } = encoded.files["/codex.jsonl"]!;
     const reparsed = decodeScanCache(
       { ...encoded, files: { ...encoded.files, "/codex.jsonl": undated } },
@@ -218,7 +218,7 @@ describe("scan cache round trip", () => {
         malformedRecords: [],
       };
       original.set("/clean-codex.jsonl", cleanCodex);
-      const encoded = parse(makeScanCacheWriter()(original, {}));
+      const encoded = parse(encodeScanCache(original, {}));
       const entry = encoded.files["/gone.jsonl"]!;
       const legacy = {
         ...encoded,
@@ -287,7 +287,7 @@ describe("scan cache round trip", () => {
       ["/skipped-codex.jsonl", codex([1])],
       ["/clean-codex.jsonl", codex([])],
     ]);
-    const v14 = { ...parse(makeScanCacheWriter()(original, {})), version: 14 };
+    const v14 = { ...parse(encodeScanCache(original, {})), version: 14 };
 
     const restored = decodeScanCache(JSON.parse(JSON.stringify(v14)), TEST_FORMAT_MAP);
     expect(restored.get("/skipped-codex.jsonl")).toEqual({
@@ -301,7 +301,7 @@ describe("scan cache round trip", () => {
       position: { resumeOffset: 0, guardLength: 0, guardHash: 0, state: null },
     });
     // The migrated entries persist without a state and load again under the current version.
-    expect(decodeScanCache(parse(makeScanCacheWriter()(restored, {})), TEST_FORMAT_MAP)).toEqual(
+    expect(decodeScanCache(parse(encodeScanCache(restored, {})), TEST_FORMAT_MAP)).toEqual(
       restored,
     );
   });
@@ -314,7 +314,7 @@ describe("scan cache round trip", () => {
       ...original.get("/grok/updates.jsonl")!,
       provider: "grok",
     });
-    const encoded = parse(makeScanCacheWriter()(original, {}));
+    const encoded = parse(encodeScanCache(original, {}));
     const restored = decodeScanCache({ ...encoded, version: 16 }, TEST_FORMAT_MAP);
     expect(restored.get("/grok/updates.jsonl")).toEqual({
       ...original.get("/grok/updates.jsonl"),
@@ -326,15 +326,16 @@ describe("scan cache round trip", () => {
     });
   });
 
-  it("rewrites only changed entries and still restores the whole cache", () => {
-    const write = makeScanCacheWriter();
+  it("restores a changed entry and the fields saved next to the files", () => {
     const cache = cacheWith([
       ["/a.jsonl", 100, [record()]],
       ["/b.jsonl", 200, [record({ sessionId: "session-b" })]],
     ]);
     cache.set("/b.jsonl", { ...cache.get("/b.jsonl")!, malformedRecords: [1, 2] });
     const sources = { "claude\u0000/projects": { dir: "/projects", volumeId: "1:2" } };
-    expect(decodeScanCache(parse(write(cache, { sources })), TEST_FORMAT_MAP)).toEqual(cache);
+    expect(decodeScanCache(parse(encodeScanCache(cache, { sources })), TEST_FORMAT_MAP)).toEqual(
+      cache,
+    );
 
     cache.set("/b.jsonl", {
       ...cache.get("/b.jsonl")!,
@@ -342,7 +343,7 @@ describe("scan cache round trip", () => {
       malformedRecords: [1, 2, 3, 4],
       records: [record({ sessionId: "session-c", model: "claude-opus-5-5", dedupeKey: "msg_3:" })],
     });
-    const document = parse(write(cache, { sources }));
+    const document = parse(encodeScanCache(cache, { sources }));
     expect(decodeScanCache(document, TEST_FORMAT_MAP)).toEqual(cache);
     expect(document.sources).toEqual(sources);
   });

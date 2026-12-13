@@ -342,7 +342,7 @@ describe("readAntigravityUsage", () => {
         assert.strictEqual(diskShared?.sessionId, "nested");
         assert.strictEqual(diskShared?.model, "claude-opus-4-6");
 
-        const encodedPayload = JSON.parse(encodeAntigravityUsageCache(firstCache)) as {
+        const encodedPayload = JSON.parse(encodeAntigravityUsageCache(firstCache.databases)) as {
           readonly databases: Record<string, { readonly c?: unknown[][] }>;
         };
         const reloadedCache = makeAntigravityUsageCache();

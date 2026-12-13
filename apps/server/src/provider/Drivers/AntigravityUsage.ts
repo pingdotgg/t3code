@@ -6,7 +6,6 @@ import type {
   ProviderUsageReader,
   ProviderUsageScan,
 } from "@t3tools/provider-core/server/usage";
-import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -20,15 +19,18 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
+import { makeUsageCacheShards } from "../../usage/usageCacheShards.ts";
 import { resolveAntigravityInstanceDirectories } from "../antigravityAuthSupport.ts";
 import {
-  ANTIGRAVITY_CACHE_FILE_NAME,
+  ANTIGRAVITY_CACHE_DIRECTORY_NAME,
   antigravityRateModel,
   decodeAntigravityUsageCache,
   encodeAntigravityUsageCache,
+  LEGACY_ANTIGRAVITY_CACHE_FILE_NAME,
   makeAntigravityUsageCache,
   readAntigravityUsage,
   readAntigravityUsageFromCache,
+  type CachedDatabase,
 } from "./antigravityUsageReader.ts";
 
 const PERSIST_DEBOUNCE_MS = 2_000;
@@ -57,29 +59,53 @@ const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const host = yield* ProviderHost.ProviderHost;
   const cache = makeAntigravityUsageCache();
-  const cachePath = path.join(host.paths.stateDir, ANTIGRAVITY_CACHE_FILE_NAME);
+  const legacyCachePath = path.join(host.paths.stateDir, LEGACY_ANTIGRAVITY_CACHE_FILE_NAME);
+  const shards = yield* makeUsageCacheShards<CachedDatabase>({
+    directory: path.join(host.paths.stateDir, ANTIGRAVITY_CACHE_DIRECTORY_NAME),
+    ordered: false,
+    encode: (entries) => encodeAntigravityUsageCache(entries),
+  });
   const scanLock = yield* Semaphore.make(1);
   const persistLock = yield* Semaphore.make(1);
 
+  let legacyCacheSuperseded = false;
   const ensureLoaded = yield* Effect.cached(
-    fileSystem.readFileString(cachePath).pipe(
-      Effect.flatMap((raw) => decodeCacheFile(raw)),
-      Effect.catchCause(() => Effect.succeed(null)),
-      Effect.map((document) => {
-        for (const [canonical, entry] of decodeAntigravityUsageCache(document)) {
+    Effect.gen(function* () {
+      const { documents } = yield* shards.read;
+      // The v1 file is removed after the first whole save, so one found next to a missing file
+      // still holds what that save did not reach.
+      if (documents.includes(null)) {
+        const legacy = yield* fileSystem.readFileString(legacyCachePath).pipe(
+          Effect.flatMap((raw) => decodeCacheFile(raw)),
+          Effect.catchCause(() => Effect.succeed(null)),
+        );
+        for (const [canonical, entry] of decodeAntigravityUsageCache(legacy)) {
           cache.databases.set(canonical, entry);
+          cache.dirty = true;
         }
-      }),
-    ),
+      }
+      for (const [shard, document] of documents.entries()) {
+        const decoded = decodeAntigravityUsageCache(document);
+        for (const [canonical, entry] of decoded) cache.databases.set(canonical, entry);
+        const saved = (document as { readonly databases?: object } | null)?.databases;
+        if (saved != null && Object.keys(saved).length === decoded.size) {
+          shards.adopt(shard, decoded, null);
+        }
+      }
+    }),
   );
 
   const persistNow = Effect.gen(function* () {
     if (!cache.dirty) return;
     cache.dirty = false;
-    yield* Effect.sync(() => encodeAntigravityUsageCache(cache)).pipe(
-      Effect.flatMap((contents) => writeFileStringAtomically({ filePath: cachePath, contents })),
-      Effect.provideService(FileSystem.FileSystem, fileSystem),
-      Effect.provideService(Path.Path, path),
+    yield* shards.write([...cache.databases], null).pipe(
+      Effect.andThen(
+        Effect.suspend(() => {
+          if (legacyCacheSuperseded) return Effect.void;
+          legacyCacheSuperseded = true;
+          return fileSystem.remove(legacyCachePath).pipe(Effect.ignore);
+        }),
+      ),
       Effect.catchCause(() =>
         Effect.sync(() => {
           cache.dirty = true;
