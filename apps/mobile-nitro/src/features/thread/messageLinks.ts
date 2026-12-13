@@ -4,6 +4,7 @@ import {
   normalizeMarkdownLinkDestination,
   parseMarkdownFileLink,
 } from "@t3tools/shared/markdownLinks";
+import { isAbsolutePath, isNetworkPath } from "@t3tools/shared/path";
 import {
   guessThreadLinkRef,
   parseThreadLinkHref,
@@ -54,7 +55,11 @@ export function messageLinkTarget(
   if (EXTERNAL_URL.test(url)) return { kind: "external", url };
   const file = parseMarkdownFileLink(url);
   if (file === null) return { kind: "none" };
-  if (inlineCodeFileLinkKind(url) === "directory") return { kind: "directory", path: file.path };
+  if (inlineCodeFileLinkKind(url) === "directory") {
+    return isAbsolutePath(file.path) && !isNetworkPath(file.path)
+      ? { kind: "directory", path: file.path }
+      : { kind: "none" };
+  }
   return file.line === undefined
     ? { kind: "file", path: file.path }
     : { kind: "file", path: file.path, line: file.line };

@@ -394,9 +394,9 @@ describe("V2 thread find", () => {
       assert.deepEqual((yield* cafe()).match, { entryId: "cafe", runId, occurrence: 1 });
       // A completed scan of the same query keeps counts only, and still finds the hit.
       assert.equal((yield* cafe()).match?.occurrence, 1);
-      // The snippet drops markdown marks and collapses whitespace; the render shows the path as a label.
+      // The snippet drops markup and whitespace. The literal inline path adds an earlier hit.
       const auth = yield* near("auth", "auth", "…before we touch anything else in the ", " flow.");
-      assert.deepEqual(auth.match, { entryId: "auth", runId, occurrence: 1 });
+      assert.deepEqual(auth.match, { entryId: "auth", runId, occurrence: 2 });
       // A paragraph or heading of its own has its surrounding text in other rendered blocks.
       yield* putItems([
         item("blocks", 3, "décafé\n\ncafé"),

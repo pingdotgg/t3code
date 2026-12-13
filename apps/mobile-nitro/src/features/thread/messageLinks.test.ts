@@ -84,6 +84,12 @@ describe("messageLinkTarget", () => {
       url: "http://localhost:3000/page",
     });
   });
+
+  it("rejects a network path marked as a directory link", () => {
+    expect(messageLinkTarget("file://files.example.invalid/share/#t3-inline-directory")).toEqual({
+      kind: "none",
+    });
+  });
 });
 
 describe("threadLinkRef", () => {

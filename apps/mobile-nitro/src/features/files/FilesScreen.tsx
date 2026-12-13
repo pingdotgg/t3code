@@ -1,7 +1,12 @@
 import { msg } from "gt-i18n";
 import type { EnvironmentId, ProjectEntry, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
-import { fileBasename, isAbsolutePath, resolveWorkspaceFilePath } from "@t3tools/shared/path";
+import {
+  fileBasename,
+  isAbsolutePath,
+  isNetworkPath,
+  resolveWorkspaceFilePath,
+} from "@t3tools/shared/path";
 import { AsyncResult } from "effect/reactivity";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
@@ -222,8 +227,9 @@ function ThreadFilesBrowser(props: {
     threadId: props.threadId,
   }));
   const { cwd: workspaceRoot, projectName } = useThreadWorkspace(threadRef);
-  const hostRoot = isAbsolutePath(props.initialDirectory) ? props.initialDirectory : null;
-  const initialBranch = hostRoot === null ? props.initialDirectory : "";
+  const initialDirectory = isNetworkPath(props.initialDirectory) ? "" : props.initialDirectory;
+  const hostRoot = isAbsolutePath(initialDirectory) ? initialDirectory : null;
+  const initialBranch = hostRoot === null ? initialDirectory : "";
   const cwd = hostRoot ?? workspaceRoot;
   const m = useMessages();
   const access = useFilesystemReadAccess(props.environmentId);
@@ -482,13 +488,13 @@ function ThreadFilesBrowser(props: {
   };
 
   const title =
-    props.initialDirectory !== "" && inspectorPane === null
-      ? fileBasename(props.initialDirectory)
+    initialDirectory !== "" && inspectorPane === null
+      ? fileBasename(initialDirectory)
       : m(msg({ context: "screen title, workspace files" })`Files`);
   const subtitle =
     hostRoot ??
-    (props.initialDirectory !== "" && inspectorPane === null
-      ? `${projectName} · ${props.initialDirectory}`
+    (initialDirectory !== "" && inspectorPane === null
+      ? `${projectName} · ${initialDirectory}`
       : projectName);
 
   return (
