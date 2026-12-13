@@ -48,6 +48,26 @@ function outputOf(item: OrchestrationV2TurnItem): unknown {
 }
 
 describe("stripUnservedToolOutputImageBytes", () => {
+  it("does not store a raw WebP base64 dump printed to command stdout", () => {
+    const webpBase64 = Buffer.concat([
+      Buffer.from("RIFF\u0000\u0000\u0000\u0000WEBPVP8 ", "latin1"),
+      Buffer.alloc(768 * 1024, 7),
+    ]).toString("base64");
+    const item: OrchestrationV2TurnItem = {
+      ...itemBase,
+      type: "command_execution",
+      input: "base64 -w0 /tmp/frame.webp",
+      output: webpBase64,
+    };
+
+    const stored = stripUnservedToolOutputImageBytes(item);
+    const output = stored.type === "command_execution" ? (stored.output ?? "") : "";
+
+    expect(webpBase64.startsWith("UklGR")).toBe(true);
+    expect(output).not.toContain(webpBase64);
+    expect(output.length).toBeLessThan(64 * 1024);
+  });
+
   it("replaces the base64 of Claude's structured Read result with its measured size", () => {
     const item = toolItem({
       type: "image",
