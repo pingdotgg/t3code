@@ -3,6 +3,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./mobile-terminal-input": {
+      "types": "./src/mobileTerminalInput.ts",
+      "default": "./src/mobileTerminalInput.ts"
+    },
     "./pull-request-errors": {
       "types": "./src/pullRequestErrors.ts",
       "default": "./src/pullRequestErrors.ts"
