@@ -1,0 +1,113 @@
+name: Mod Windows Installer
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feat/remote-worker-hub
+    paths:
+      - .github/workflows/mod-windows-installer.yml
+
+permissions:
+  contents: read
+
+jobs:
+  build_windows_x64:
+    name: Build Windows x64 Installer (Unsigned)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Enable Git long paths
+        shell: pwsh
+        run: git config --global core.longpaths true
+
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
+      - name: Setup Vite+
+        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
+        env:
+          VP_DOWNLOAD_TIMEOUT: "120"
+        with:
+          node-version-file: package.json
+          cache: false
+          run-install: false
+
+      - name: Resolve pnpm cache path
+        id: pnpm_cache
+        shell: pwsh
+        run: '"path=$(vp pm cache dir)" >> $env:GITHUB_OUTPUT'
+
+      - name: Cache pnpm store
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm_cache.outputs.path }}
+          key: mod-win-pnpm-v1-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'package.json') }}
+          restore-keys: mod-win-pnpm-v1-
+
+      - name: Install dependencies
+        shell: pwsh
+        run: vp install --filter=t3... --filter=@t3tools/web... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
+
+      - name: Cache resource monitor
+        id: resource_monitor_cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: native/resource-monitor/target/x86_64-pc-windows-msvc/release/t3-resource-monitor.exe
+          key: resource-monitor-x86_64-pc-windows-msvc-${{ hashFiles('.cargo/config.toml', 'native/resource-monitor/Cargo.lock', 'native/resource-monitor/Cargo.toml', 'native/resource-monitor/build.rs', 'native/resource-monitor/src/**') }}
+
+      - name: Setup Rust
+        if: steps.resource_monitor_cache.outputs.cache-hit != 'true'
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+          targets: x86_64-pc-windows-msvc
+
+      - name: Build resource monitor
+        if: steps.resource_monitor_cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml --target x86_64-pc-windows-msvc
+
+      - name: Build desktop JS bundle
+        shell: pwsh
+        env:
+          T3CODE_TELEMETRY_CHANNEL: dev
+        run: |
+          Copy-Item .env.example .env -Force
+          vp run build:desktop:bundle
+
+      - name: Build Windows x64 NSIS installer (unsigned, auto-update disabled)
+        shell: pwsh
+        env:
+          T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR: "true"
+        run: |
+          Remove-Item Env:GITHUB_REPOSITORY -ErrorAction SilentlyContinue
+          Remove-Item Env:T3CODE_DESKTOP_UPDATE_REPOSITORY -ErrorAction SilentlyContinue
+          vp run dist:desktop:artifact --platform win --target nsis --arch x64 --skip-build --verbose
+
+      - name: Collect installer artifact
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path release-publish | Out-Null
+          $installers = Get-ChildItem -Path release -Filter '*.exe' -File
+          if (-not $installers) {
+            throw "No .exe installer found in release/"
+          }
+          foreach ($file in $installers) {
+            Copy-Item $file.FullName -Destination release-publish/ -Force
+            $hash = (Get-FileHash -Algorithm SHA256 $file.FullName).Hash.ToLowerInvariant()
+            Write-Host ("Installer: {0} ({1:N2} MiB, SHA256={2})" -f $file.Name, ($file.Length / 1MB), $hash)
+          }
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: t3-code-mod-windows-x64
+          path: release-publish/*.exe
+          if-no-files-found: error
+          compression-level: 0
