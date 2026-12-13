@@ -4,9 +4,9 @@ import {
   Autocomplete,
   AutocompleteInput,
   AutocompleteItem,
-  AutocompleteList,
   AutocompletePopup,
 } from "../ui/autocomplete";
+import { useVirtualizedCombobox, VirtualizedComboboxList } from "../VirtualizedComboboxList";
 
 function nameParts(model: string) {
   return model
@@ -48,6 +48,7 @@ export function UsageModelInput({
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const combobox = useVirtualizedCombobox();
   const ranked = open ? relatedModels(models, source?.trim() ?? "") : [];
   const terms = query.toLowerCase().split(/\s+/);
   const matches = query
@@ -60,11 +61,16 @@ export function UsageModelInput({
   return (
     <Autocomplete
       mode="none"
+      virtualized
+      onItemHighlighted={(model, details) => combobox.onItemHighlighted(open, model, details)}
       openOnInputClick
       open={open}
       onOpenChange={(next) => {
         setOpen(next);
-        if (!next) setQuery("");
+        if (!next) {
+          combobox.clearHighlight();
+          setQuery("");
+        }
       }}
       items={matches}
       disabled={disabled}
@@ -82,14 +88,20 @@ export function UsageModelInput({
         spellCheck={false}
       />
       {matches.length > 0 ? (
-        <AutocompletePopup className="w-80">
-          <AutocompleteList scrollAreaClassName="max-h-60">
-            {(model: string) => (
-              <AutocompleteItem key={model} value={model}>
-                <span className="font-mono text-xs whitespace-normal break-all">{model}</span>
-              </AutocompleteItem>
-            )}
-          </AutocompleteList>
+        <AutocompletePopup className="w-80" collisionAvoidance={{ side: "none", align: "shift" }}>
+          <div className="flex min-h-0 max-h-60 flex-col">
+            <VirtualizedComboboxList
+              items={matches}
+              controller={combobox}
+              searchQuery={query}
+              estimatedItemSize={28}
+              renderItem={(model, index) => (
+                <AutocompleteItem key={model} index={index} value={model}>
+                  <span className="font-mono text-xs whitespace-normal break-all">{model}</span>
+                </AutocompleteItem>
+              )}
+            />
+          </div>
         </AutocompletePopup>
       ) : null}
     </Autocomplete>

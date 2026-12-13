@@ -141,14 +141,12 @@ export function UsagePriceOverrides({
   const focusRowRef = useRef<string | null>(null);
   const nextRowId = useRef(0);
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
-  const customModels = [
-    ...new Set(
-      selected.flatMap((environment) => [
-        ...Object.keys(environment.prices ?? {}),
-        ...Object.keys(environment.aliases ?? {}),
-      ]),
-    ),
-  ].sort();
+  const customModels = new Set(
+    selected.flatMap((environment) => [
+      ...Object.keys(environment.prices ?? {}),
+      ...Object.keys(environment.aliases ?? {}),
+    ]),
+  );
   const usedModels = new Set<string>();
   for (const environment of usage) {
     if (selectedIds !== null && !selectedIds.has(environment.environmentId)) continue;
@@ -157,7 +155,7 @@ export function UsagePriceOverrides({
     }
   }
   const models = [...usedModels].sort();
-  const priceModels = models.filter((model) => !customModels.includes(model));
+  const priceModels = models.filter((model) => !customModels.has(model));
   const aliasModels = models.filter((model) =>
     selected.every((environment) => !Object.hasOwn(environment.aliases ?? {}, model)),
   );
@@ -167,7 +165,8 @@ export function UsagePriceOverrides({
   const isInitialRow = (row: UsagePriceDraft) =>
     row.isNew ? row.id === "new:initial" : row.model === initialModel;
   const rows: readonly UsagePriceDraft[] = [
-    ...customModels
+    ...[...customModels]
+      .sort()
       .filter(
         (model) =>
           initialModel === undefined ||
@@ -196,7 +195,7 @@ export function UsagePriceOverrides({
     if (draft.model.trim() === "") errors.set(draft.id, gt`Enter a model ID.`);
     else if (
       attempt === null &&
-      (customModels.includes(draft.model.trim()) ||
+      (customModels.has(draft.model.trim()) ||
         drafts.some((other) => other.id !== draft.id && other.model.trim() === draft.model.trim()))
     )
       errors.set(draft.id, gt`This model already has a row. Edit its prices there.`);
