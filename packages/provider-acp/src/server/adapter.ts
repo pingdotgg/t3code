@@ -915,6 +915,29 @@ function acpSupportsImagePrompts(input: {
   return input.flavorSupportsImagePrompts === true || input.negotiatedImage === true;
 }
 
+function hasWavAudio(bytes: Buffer): boolean {
+  const riffSize = bytes.readUInt32LE(4);
+  const end = riffSize === 0xffffffff ? bytes.length : riffSize + 8;
+  let blockAlign = 0;
+  for (let offset = 12; offset + 8 <= end;) {
+    const tag = bytes.toString("latin1", offset, offset + 4);
+    const size = bytes.readUInt32LE(offset + 4);
+    offset += 8;
+    if (tag === "data") {
+      const length = size === 0xffffffff && riffSize === 0xffffffff ? end - offset : size;
+      return blockAlign > 0 && length >= blockAlign && offset + length <= end;
+    }
+    if (offset + size > end) return false;
+    if (tag === "fmt ") {
+      if (size < 16 || !bytes.readUInt16LE(offset + 2) || !bytes.readUInt32LE(offset + 4))
+        return false;
+      blockAlign = bytes.readUInt16LE(offset + 12);
+    }
+    offset += size + (size & 1);
+  }
+  return false;
+}
+
 export function acpScopedNativeId(instanceId: ProviderInstanceId, nativeId: string): string {
   return `provider-instance:${encodeURIComponent(instanceId)}:${nativeId}`;
 }
@@ -11744,6 +11767,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 );
               if (Option.isNone(bytes) || bytes.value.length !== attachment.sizeBytes) continue;
               remaining -= bytes.value.length;
+              if (!hasWavAudio(bytes.value)) continue;
               // ACP audio has no filename, and some files in the list may be path-only.
               if (attachments.length > 1)
                 blocks.push({ type: "text", text: `[Audio from ${path}]` });

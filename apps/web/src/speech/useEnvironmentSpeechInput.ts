@@ -97,7 +97,7 @@ export type VoiceInputPersistentDraft = {
 
 type HookInput = {
   /** Only set for a chat draft whose selected model accepts audio. */
-  readonly attachAudio?: ((file: File) => Promise<void>) | undefined;
+  readonly attachAudio?: ((wav: Uint8Array<ArrayBuffer>) => Promise<void>) | undefined;
   /** The draft's own environment. Optional transcript cleanup runs there, never on the audio destination. */
   readonly environmentId: EnvironmentId;
   /** The draft's project: its vocabulary on that environment and its name become recognition hints. */
@@ -378,8 +378,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
             if (!live() || current.disabled || !current.attachAudio) {
               throw new Error(m(msg("This draft is no longer available.")));
             }
-            const file = new File([encodeSpeechWav(samples)], "Voice.wav", { type: "audio/wav" });
-            await current.attachAudio(file);
+            await current.attachAudio(encodeSpeechWav(samples));
           }
         : null,
       label: latestRef.current.input.label ?? null,

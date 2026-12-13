@@ -4753,9 +4753,13 @@ describe("AcpAdapterV2", () => {
       const mislabeledPath = host.resolveAttachmentPath(mislabeled);
       if (mislabeledPath === null) return assert.fail("expected a mislabeled file path");
       yield* fs.writeFile(mislabeledPath, Buffer.alloc(bytes.length));
+      const empty = { ...recording, id: "no-chunks", name: "empty.wav" };
+      const emptyPath = host.resolveAttachmentPath(empty);
+      if (emptyPath === null) return assert.fail("expected an empty WAV path");
+      yield* fs.writeFile(emptyPath, Buffer.from(bytes).fill(0, 12));
       assert.equal(
         (yield* acp.thread.turn("What is in this screenshot?", {
-          attachments: [screenshot, mislabeled, recording],
+          attachments: [screenshot, mislabeled, empty, recording],
         })).terminal.status,
         "completed",
       );
@@ -4776,6 +4780,7 @@ describe("AcpAdapterV2", () => {
         .join("\n");
       assert.include(text, `[Attached image "screenshot.png" is saved at: ${screenshotPath}]`);
       assert.include(text, `[Attached file "voice.wav" is saved at: ${recordingPath}]`);
+      assert.include(text, `[Attached file "empty.wav" is saved at: ${emptyPath}]`);
     }).pipe(Effect.provide(layerTest)),
   );
 

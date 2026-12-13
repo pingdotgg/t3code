@@ -100,6 +100,20 @@ describe("environment voice input", () => {
     expect(harness.deleted).toEqual(["file:///voice.m4a"]);
     expect(harness.commits).toEqual([]);
     expect(harness.controller.currentState.phase).toBe("idle");
+
+    attach.mockRejectedValueOnce(
+      new VoiceTranscriptionError({
+        code: "transcription-failed",
+        message: "Attachment limit reached.",
+      }),
+    );
+    await harness.controller.start();
+    await harness.controller.stop();
+    expect(harness.controller.currentState).toMatchObject({
+      phase: "error",
+      error: "Attachment limit reached.",
+      errorAction: "retry",
+    });
   });
 
   it("retries failed batch audio without recording again, then deletes it", async () => {

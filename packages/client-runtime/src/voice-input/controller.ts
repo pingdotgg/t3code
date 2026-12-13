@@ -733,8 +733,12 @@ export class VoiceInputController {
 
       this.dependencies.commitDraft(result.text, result.selection);
       this.setState(IDLE_STATE);
-    } catch {
+    } catch (error) {
       if (this.isCurrent(operationToken)) {
+        if (this.recordingHandler && isVoiceTranscriptionError(error)) {
+          this.setFailure(transcriptionFailure(error, this.resolve), "retry");
+          return;
+        }
         this.setError(
           this.text(msg("Could not finish voice recording.")),
           "retry",
