@@ -8,6 +8,7 @@ import type { ResolvedMcpServer } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
 import { FetchHttpClient } from "effect/http";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -431,6 +432,37 @@ it.effect("keeps a rotated grant when the request that started its refresh is ca
     assert.strictEqual(yield* Fiber.join(waiting), "second");
     assert.strictEqual(yield* oauth.accessToken(server), "second");
     assert.deepStrictEqual(mock.grants, ["authorization_code", "refresh_token"]);
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("refreshes an idle sign-in ahead of its expiry", () =>
+  Effect.gen(function* () {
+    const mock = yield* oauthServer();
+    const server: ResolvedMcpServer = {
+      name: "idle",
+      transport: { type: "http", url: mock.url, headers: [] },
+    };
+    /** Resolves once the next refresh reaches the token endpoint, with no caller asking. */
+    const nextRefresh = (accessToken: string) => {
+      const arrived = Promise.withResolvers<void>();
+      mock.refresh = { status: 200, body: { access_token: accessToken, expires_in: 3600 } };
+      mock.held = { arrived: arrived.resolve, release: Promise.resolve() };
+      return Effect.promise(() => arrived.promise);
+    };
+    const oauth = yield* signedIn(server);
+
+    // The first token is already inside the margin: refreshed after the minimum wait.
+    const second = nextRefresh("second");
+    yield* TestClock.adjust("1 minute");
+    yield* second;
+    assert.strictEqual(yield* oauth.accessToken(server), "second");
+
+    // Its replacement lasts an hour, so the next refresh comes five minutes before it ends.
+    const third = nextRefresh("third");
+    yield* TestClock.adjust("55 minutes");
+    yield* third;
+    assert.strictEqual(yield* oauth.accessToken(server), "third");
+    assert.deepStrictEqual(mock.grants, ["authorization_code", "refresh_token", "refresh_token"]);
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 

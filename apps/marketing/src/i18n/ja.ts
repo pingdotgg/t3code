@@ -8,6 +8,7 @@ export const ja: Messages = {
       "T3 Code：オープンソースのコーディングエージェント制御プレーン。Claude Code、Codex、OpenCode、Grok Build、Muse Code、Antigravity に対応。",
     homeLabel: "T3 Code ホーム",
     docs: "ドキュメント",
+    webApp: "Webアプリ",
     download: "ダウンロード",
     starsLabel: "GitHub で T3 Code にスターを付ける（{stars} スター）",
     githubStars: "GitHub スター {stars}",

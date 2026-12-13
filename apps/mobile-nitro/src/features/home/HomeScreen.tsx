@@ -307,12 +307,12 @@ function measureChatRows(
     return ({ item, index }: { item: ListItem<Rows, K>; index: number }) => (
       <View
         ref={(view) => {
-          if (view === null) {
-            views.delete(item.key);
-          } else {
-            views.set(item.key, view);
-            schedule();
-          }
+          if (view === null) return;
+          views.set(item.key, view);
+          schedule();
+          return () => {
+            if (views.get(item.key) === view) views.delete(item.key);
+          };
         }}
       >
         {chatRenderers[type]({ item, index })}
@@ -1126,6 +1126,7 @@ function ChatsContent() {
           ? searchMatches.get(matchKey)
           : undefined,
         searchQuery: rowSearchQuery,
+        threadSwipes: preferences.threadSwipes,
         rowLayout: threadRowLayout,
         selected: selectedThreadKey === `${environmentId}:${thread.id}`,
         selectionMode,
@@ -1153,6 +1154,7 @@ function ChatsContent() {
       searchMatches,
       rowSearchQuery,
       threadRowLayout,
+      preferences.threadSwipes,
       selectedThreadKey,
       selectionMode,
       selectedThreadKeys,
@@ -1238,6 +1240,7 @@ function ChatsContent() {
   const canFit =
     items.length * SHELF_MIN_HEIGHT < listHeight &&
     (layout.workingCount > 0 || layout.snoozedCount > 0 || layout.settledCount > 0);
+  if (!canFit && shelfGap > 0) setShelfGap(0);
   const spacing = useMemo(
     () => (canFit && width > 0 ? measureChatRows(rows, listHeight, setShelfGap) : null),
     [canFit, rows, listHeight, width],
