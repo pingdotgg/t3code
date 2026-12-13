@@ -220,6 +220,7 @@ const hasLegacyTerminalHistoryName = (threadId: string) =>
 const terminalHistoryFileName = (threadPart: string, terminalPart: string | null) =>
   terminalPart === null ? `${threadPart}.log` : `${threadPart}_${terminalPart}.log`;
 const REPORT_ENTRY_LIMIT = 200;
+const WORKTREE_BYTES_ENTRY_LIMIT = 2_000_000;
 const isGitCommandError = Schema.is(GitCommandError);
 const isManagedWorktreeError = Schema.is(ManagedWorktreeError);
 
@@ -227,6 +228,15 @@ function cleanupFailureReason(error: { readonly message: string }) {
   return isGitCommandError(error)
     ? `${error.command}: ${error.detail.split(/\r?\n/)[0]}${error.reason ? ` (${error.reason})` : ""}`
     : (error.message.split(/\r?\n/)[0] ?? error.message);
+}
+
+function reclaimableFileBytes(stat: FileSystem.File.Info) {
+  // Removing a shared hardlink leaves its blocks allocated.
+  if (Option.getOrElse(stat.nlink, () => 1n) !== 1n) return 0;
+  return Option.match(stat.blocks, {
+    onNone: () => Number(stat.size),
+    onSome: (blocks) => Number(blocks * 512n),
+  });
 }
 
 const worktreeCleanupEnabled = (rules: WorktreeCleanupRules) =>
@@ -601,6 +611,7 @@ const make = Effect.gen(function* () {
             'printf "%s\\0" "$toplevel/$sm_path"',
           ],
           maxOutputBytes: 64 * 1024,
+          appendTruncationMarker: true,
         });
         if (submodules.stdoutTruncated || submodules.stderrTruncated) return incomplete;
         for (const submodule of submodules.stdout.split("\0").filter(Boolean)) {
@@ -642,42 +653,43 @@ const make = Effect.gen(function* () {
       );
       const pending = [root];
       let entries = 1;
+      let directories = 1;
       let bytes = 0;
+      let bytesExceeded = false;
+      const readDirectoriesOnly = (target: string) =>
+        Effect.tryPromise({
+          try: () => NodeFSP.readdir(target, { withFileTypes: true }),
+          catch: (cause) => new WorktreeDirectoryReadError({ cause }),
+        }).pipe(
+          Effect.map((dirents) => ({
+            target,
+            bytes: 0,
+            names: dirents.map((entry) => entry.name),
+            children: dirents.filter((entry) => entry.isDirectory()).map((entry) => entry.name),
+            directoriesOnly: true,
+          })),
+        );
       while (pending.length > 0) {
         const inspected = yield* Effect.forEach(
           pending.splice(-8),
           // Untraced: this runs once per entry, and a worktree can hold millions.
           Effect.fnUntraced(function* (target) {
-            const empty = { target, bytes: 0, names: [], children: [] };
+            const empty = { target, bytes: 0, names: [], children: [], directoriesOnly: false };
             const inStore = skipped !== null && (target === skipped || inside(skipped, target));
             if (inStore && !inspectRepositories) return empty;
             const stat = yield* fs.lstat(target);
             if (stat.type === "SymbolicLink") return empty;
             if ((yield* fs.realPath(target)) !== target) return null;
             if (stat.type === "Directory") {
-              if (!inStore) {
+              if (!inStore && !bytesExceeded) {
                 const names = yield* fs.readDirectory(target);
-                return { target, bytes: 0, names, children: names };
+                return { target, bytes: 0, names, children: names, directoriesOnly: false };
               }
-              // The store is excluded from reclaimed bytes; only walk its directories.
-              const dirents = yield* Effect.tryPromise({
-                try: () => NodeFSP.readdir(target, { withFileTypes: true }),
-                catch: (cause) => new WorktreeDirectoryReadError({ cause }),
-              });
-              return {
-                target,
-                bytes: 0,
-                names: dirents.map((entry) => entry.name),
-                children: dirents.filter((entry) => entry.isDirectory()).map((entry) => entry.name),
-              };
+              // Excluded from reclaimed bytes; only walk its directories for nested-repo safety.
+              return yield* readDirectoriesOnly(target);
             }
-            // Removing a shared hardlink leaves its blocks allocated.
-            if (stat.type !== "File" || Option.getOrElse(stat.nlink, () => 1n) !== 1n) return empty;
-            const bytes = Option.match(stat.blocks, {
-              onNone: () => Number(stat.size),
-              onSome: (blocks) => Number(blocks * 512n),
-            });
-            return { ...empty, bytes };
+            if (bytesExceeded || stat.type !== "File") return empty;
+            return { ...empty, bytes: reclaimableFileBytes(stat) };
           }),
           { concurrency: "unbounded" },
         );
@@ -692,17 +704,30 @@ const make = Effect.gen(function* () {
             if (isNestedRepository(result.target, names))
               return { bytes: null, reason: "contains a nested Git repository" };
           }
-          bytes += result.bytes;
-          entries += result.names.length;
-          if (entries > 2_000_000) return incomplete;
-          for (const name of result.children) {
+          let children = result.children;
+          if (!bytesExceeded) {
+            bytes += result.bytes;
+            entries += result.names.length;
+            if (entries > WORKTREE_BYTES_ENTRY_LIMIT) {
+              bytesExceeded = true;
+              if (!inspectRepositories) return { bytes: null, reason: null };
+            }
+          }
+          if (bytesExceeded) {
+            if (!result.directoriesOnly && children.length > 0) {
+              children = (yield* readDirectoriesOnly(result.target)).children;
+            }
+            directories += children.length;
+            if (directories > WORKTREE_BYTES_ENTRY_LIMIT) return incomplete;
+          }
+          for (const name of children) {
             const child = path.join(result.target, name);
             if (!inside(root, child)) return incomplete;
             if (ownCheckouts.size === 0 || !ownCheckouts.has(pathKey(child))) pending.push(child);
           }
         }
       }
-      return { bytes, reason: null };
+      return { bytes: bytesExceeded ? null : bytes, reason: null };
     },
     // No time limit: the entry cap bounds the walk, and a removal that timed out would
     // repeat the whole walk on every sweep without ever deleting the worktree.
@@ -1308,6 +1333,7 @@ const make = Effect.gen(function* () {
       cwd,
       args: ["ls-files", "--stage", "-z"],
       maxOutputBytes: 16 * 1024 * 1024,
+      appendTruncationMarker: true,
     });
     if (index.stdoutTruncated) return false;
     let nested = false;
@@ -1328,6 +1354,7 @@ const make = Effect.gen(function* () {
           cwd,
           args,
           maxOutputBytes,
+          appendTruncationMarker: true,
         });
       const admin = yield* inspect(["rev-parse", "--absolute-git-dir"]);
       if (admin.stdoutTruncated || admin.stderrTruncated)
@@ -1449,6 +1476,7 @@ const make = Effect.gen(function* () {
       args,
       allowNonZeroExit: true,
       timeoutMs: 300_000,
+      appendTruncationMarker: true,
     });
     if (result.exitCode !== 0)
       return yield* new GitCommandError({
@@ -1744,7 +1772,7 @@ const make = Effect.gen(function* () {
         const force =
           submodules.force || (yield* nestedGitlinksOnly(checkoutPath, nestedCheckouts));
         if (phase === "remove" && rules.worktreeKeepWhen === "tracked-changes" && !force)
-          yield* cleanupGit(checkoutPath, ["clean", "-ffdx"], "git clean");
+          yield* cleanupGit(checkoutPath, ["clean", "-ffdx", "-q"], "git clean");
         return {
           keep: force ? yield* localChangesReason(checkoutPath, rules, nestedCheckouts) : null,
           force,
@@ -1982,10 +2010,14 @@ const make = Effect.gen(function* () {
               `${base.commitSha}...${head.commitSha}`,
             ],
             allowNonZeroExit: true,
+            appendTruncationMarker: true,
           })
           .pipe(
             Effect.map(
-              (result) => result.exitCode === 0 && trimAsciiWhitespace(result.stdout) === "",
+              (result) =>
+                result.exitCode === 0 &&
+                !result.stdoutTruncated &&
+                trimAsciiWhitespace(result.stdout) === "",
             ),
           ));
       if (integrated && unchangedApplies && !detached)
@@ -2088,10 +2120,14 @@ const make = Effect.gen(function* () {
                   `${headSha}...${head.commitSha}`,
                 ],
                 allowNonZeroExit: true,
+                appendTruncationMarker: true,
               })
               .pipe(
                 Effect.map(
-                  (result) => result.exitCode === 0 && trimAsciiWhitespace(result.stdout) === "",
+                  (result) =>
+                    result.exitCode === 0 &&
+                    !result.stdoutTruncated &&
+                    trimAsciiWhitespace(result.stdout) === "",
                 ),
               ));
           if (shippedByPatch) return { eligible: true, reason: "parent's pull request was merged" };
@@ -3316,7 +3352,7 @@ const make = Effect.gen(function* () {
               retention.worktreeKeepWhen === "tracked-changes" &&
               !submodules.force
             )
-              yield* cleanupGit(worktreePath, ["clean", "-ffdx"], "git clean");
+              yield* cleanupGit(worktreePath, ["clean", "-ffdx", "-q"], "git clean");
             const adminDir = yield* worktreeAdminDir(worktreePath);
             yield* removeLinkedWorktree({
               stopWorktreeIndexRefresh: git.stopWorktreeIndexRefresh,
@@ -3507,7 +3543,7 @@ const make = Effect.gen(function* () {
               return;
             yield* fs.remove(target);
             removed.files++;
-            removed.bytes += Number(stat.size);
+            removed.bytes += reclaimableFileBytes(stat);
           }
         }
       }

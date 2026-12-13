@@ -62,6 +62,7 @@ import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
 import { resolveProjectFileBackedSetting } from "@t3tools/shared/projectSettings";
 import { gitCommandDuration, gitCommandsTotal, withMetrics } from "../observability/Metrics.ts";
+import { collapseBinaryFormatPatches, isBinaryFormat } from "./binaryFormatDiff.ts";
 import { branchNameFromHeadRef } from "./gitRefs.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import { removeEmptyDirectory, type RemoveEmptyDirectoryError } from "./removeEmptyDirectory.ts";
@@ -379,13 +380,14 @@ function parseReviewNumstatWithMeta(stdout: string): ParsedReviewNumstat {
     const previousPath = match[3] === "" ? fields[++index]! : null;
     const filePath = previousPath !== null ? fields[++index]! : match[3]!;
     const changeType = changeTypes.get(filePath);
-    if (match[1] === "-") binaryPaths.add(filePath);
+    const binary = match[1] === "-" || isBinaryFormat(filePath);
+    if (binary) binaryPaths.add(filePath);
     files.push({
       path: filePath,
       previousPath,
       ...(changeType === undefined ? {} : { changeType }),
-      additions: match[1] === "-" ? 0 : Number(match[1]),
-      deletions: match[2] === "-" ? 0 : Number(match[2]),
+      additions: binary ? 0 : Number(match[1]),
+      deletions: binary ? 0 : Number(match[2]),
     });
   }
   return { files, rawByPath, binaryPaths };
@@ -1261,7 +1263,10 @@ const collectOutput = Effect.fnUntraced(function* (
   onLine: ((line: string) => Effect.Effect<void, never>) | undefined,
   keepLineCallbacksAfterTruncation = false,
 ): Effect.fn.Return<{ readonly text: string; readonly truncated: boolean }, GitCommandError> {
-  const lineDecoder = keepLineCallbacksAfterTruncation && onLine ? new TextDecoder() : null;
+  const lineDecoder =
+    keepLineCallbacksAfterTruncation && onLine
+      ? new TextDecoder("utf-8", { ignoreBOM: true })
+      : null;
   const lineStreamDecoder = new TextDecoder("utf-8", { ignoreBOM: true });
   const chunks: Array<Uint8Array> = [];
   let bytes = 0;
@@ -7618,6 +7623,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               cwd,
               [...diffArgs, ...patchArgs, commit.parent, commit.sha, "--", ...pathArgs],
               { maxOutputBytes: patchLimit, appendTruncationMarker: true },
+            ).pipe(
+              Effect.map((result) => ({
+                ...result,
+                stdout: collapseBinaryFormatPatches(result.stdout),
+              })),
             );
       // Attributes and config can still change what Git diffs between two fixed commits.
       const files =
@@ -7802,6 +7812,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         cwd,
         [...diffArgs, ...patchArgs, stat.ref, "--", ...pathArgs],
         { maxOutputBytes: patchLimit, appendTruncationMarker: true, env },
+      ).pipe(
+        Effect.map((result) => ({ ...result, stdout: collapseBinaryFormatPatches(result.stdout) })),
       );
       if (stat.files === undefined) {
         return { ...patch, stdoutTruncated: true, files: undefined };
@@ -9280,6 +9292,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                 createdBranch = true;
               }),
             ),
+            Effect.andThen(progress?.onBranchCreated?.() ?? Effect.void),
             Effect.uninterruptible,
           );
           if (options?.generatedBranchName) {
@@ -10264,6 +10277,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         executeGitWithStableDiagnostics("GitVcsDriver.removeWorktree", cwd, args, {
           timeoutMs: WORKTREE_REMOVE_TIMEOUT_MS,
           allowNonZeroExit: true,
+          appendTruncationMarker: true,
         }).pipe(Effect.map((result) => ({ ...result, args }))),
     }).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
@@ -10680,6 +10694,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       "GitVcsDriver.listWorktreePaths",
       cwd,
       [],
+      { maxOutputBytes: REF_SNAPSHOT_MAX_OUTPUT_BYTES, appendTruncationMarker: true },
     );
     if (stdoutTruncated) return [];
     const candidates = stdout.split("\0\0").flatMap((record, index) => {

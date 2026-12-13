@@ -13,6 +13,7 @@ import * as Stream from "effect/Stream";
 import type * as GitVcsDriver from "./GitVcsDriver.ts";
 import { removeEmptyDirectory } from "./removeEmptyDirectory.ts";
 
+const STATUS_CHECK_MAX_BYTES = 64 * 1024;
 const STDERR_TAIL_CHARS = 2000;
 // Git's own removal and the checks that mirror it share one bound.
 export const WORKTREE_REMOVE_TIMEOUT_MS = 5 * 60_000;
@@ -333,12 +334,22 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
     ) {
       return yield* refuse("working trees containing submodules cannot be moved or removed");
     }
-    const status = yield* gitOutput(
-      worktreePath,
-      [...statusConfig, "status", "--porcelain", "--ignore-submodules=none"],
-      boundEnv,
-    );
-    if (status !== "")
+    const status = yield* input.execute({
+      operation: input.operation,
+      cwd: worktreePath,
+      args: [
+        ...statusConfig,
+        "status",
+        "--porcelain",
+        "--untracked-files=normal",
+        "--ignore-submodules=none",
+      ],
+      maxOutputBytes: STATUS_CHECK_MAX_BYTES,
+      appendTruncationMarker: true,
+      timeoutMs: WORKTREE_REMOVE_TIMEOUT_MS,
+      env: boundEnv,
+    });
+    if (status.stdout !== "" || status.stdoutTruncated)
       return yield* refuse(
         `'${worktreePath}' contains modified or untracked files, use --force to delete it`,
       );

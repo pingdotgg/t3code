@@ -136,7 +136,7 @@ export const make = (
                   ? execution.pipe(
                       Effect.withSpan("desktop.ipc.invoke", { attributes: routineSpan }),
                     )
-                  : execution,
+                  : Effect.withTracerEnabled(execution, false),
               );
             });
           },
@@ -178,7 +178,9 @@ export const make = (
                 return yield* handler();
               }).pipe(Effect.annotateLogs({ channel }));
               event.returnValue = runSync(
-                traced ? execution.pipe(Effect.withSpan("desktop.ipc.invokeSync")) : execution,
+                traced
+                  ? execution.pipe(Effect.withSpan("desktop.ipc.invokeSync"))
+                  : Effect.withTracerEnabled(execution, false),
               );
             });
           },
