@@ -19,6 +19,7 @@ import {
 } from "react";
 
 import { makeWorkspaceFileDropHandlers } from "../components/chat/workspaceFileDrop";
+import { useThreadIntentPrefetch } from "../components/sidebar/useThreadIntentPrefetch";
 import { useThreadHasUnsentDraft } from "../composerDraftStore";
 import { useNowMinute } from "../hooks/useNowMinute";
 import {
@@ -57,6 +58,7 @@ type SweepAction = "settle" | "unsettle" | "unsnooze";
  */
 export interface SidebarCompactThreadRowProps {
   readonly thread: SidebarThreadSummary;
+  readonly preview?: boolean | undefined;
   /** "unsnooze" marks a row in the Snoozed shelf. */
   readonly variantAction: SweepAction;
   readonly sortable?:
@@ -148,6 +150,8 @@ export const SidebarCompactThreadRow = memo(function SidebarCompactThreadRow(
   const m = useMessages();
   const threadRef = scopeThreadRef(thread.environmentId, thread.id);
   const threadKey = scopedThreadKey(threadRef);
+  const intent = useThreadIntentPrefetch(threadRef);
+  const prefetch = props.preview || props.isRouteThread || isRenaming ? undefined : intent;
   const localLastVisitedAt = useUiStateStore((state) => state.threadLastVisitedAtById[threadKey]);
   const isSelected = useThreadSelectionStore((state) => state.selectedThreadKeys.has(threadKey));
   const lastVisitedAt = resolveThreadLastVisitedAt(thread.lastVisitedAt, localLastVisitedAt);
@@ -288,7 +292,12 @@ export const SidebarCompactThreadRow = memo(function SidebarCompactThreadRow(
                 sortable?.isDragging &&
                   "bg-sidebar bg-linear-to-b from-sidebar-row-active to-sidebar-row-active opacity-100 shadow-lg",
               )}
-              onPointerEnter={measureTitle}
+              onPointerEnter={(event) => {
+                measureTitle();
+                prefetch?.onPointerEnter(event);
+              }}
+              onPointerLeave={intent.onPointerLeave}
+              onPointerDown={prefetch?.onPointerDown}
               onFocus={measureTitle}
               onClick={(event) => onThreadClick(event, threadRef)}
               onDoubleClick={(event) => {

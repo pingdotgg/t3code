@@ -1,3 +1,4 @@
+import { GTProvider } from "gt-react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 // The jsdom test environment cannot load this repo's test setup (it imports
@@ -134,7 +135,11 @@ let container: HTMLDivElement;
 
 function render(rows: ReadonlyArray<SidebarCompactThreadRowProps>) {
   return act(async () => {
-    root.render(<ThreadList rows={rows} />);
+    root.render(
+      <GTProvider locale="en" translations={{}}>
+        <ThreadList rows={rows} />
+      </GTProvider>,
+    );
   });
 }
 
@@ -163,13 +168,14 @@ afterEach(() => {
 });
 
 describe("Thread list setting", () => {
-  it("defaults to Compact", async () => {
-    expect(DEFAULT_CLIENT_SETTINGS.sidebarThreadList).toBe("compact");
+  it("defaults to Detailed", async () => {
+    expect(DEFAULT_CLIENT_SETTINGS.sidebarThreadList).toBe("detailed");
     await render([rowProps()]);
-    expect(compactRows()).toHaveLength(1);
+    expect(compactRows()).toHaveLength(0);
   });
 
   it("switches between compact and upstream rows at once, with the same props", async () => {
+    await setThreadList("compact");
     const rows = [rowProps(), rowProps({ thread: thread("second") })];
     await render(rows);
     expect(compactRows()).toHaveLength(2);
@@ -187,6 +193,7 @@ describe("Thread list setting", () => {
   });
 
   it("keeps upstream's rows in a build with the upstream surface", async () => {
+    await setThreadList("compact");
     surface.sidebarThreadRow = "upstream";
     await render([rowProps()]);
     expect(compactRows()).toHaveLength(0);
@@ -195,6 +202,9 @@ describe("Thread list setting", () => {
 });
 
 describe("SidebarCompactThreadRow", () => {
+  beforeEach(async () => {
+    await setThreadList("compact");
+  });
   it("shows the project icon, title and relative time on one line", async () => {
     await render([rowProps()]);
     const [row] = compactRows();
@@ -362,6 +372,32 @@ describe("SidebarCompactThreadRow", () => {
     );
     expect(time?.closest(".text-sm, .text-xs")?.classList.contains("text-sm")).toBe(true);
     expect(badge?.closest(".text-sm, .text-xs")?.classList.contains("text-sm")).toBe(true);
+  });
+
+  it("warms only the intended chat and releases it when the row leaves", async () => {
+    const { appAtomRegistry } = await import("../rpc/atomRegistry");
+    const { environmentThreadStateAtom } = await import("../state/threads");
+    const target = rowProps();
+    await render([target, rowProps({ thread: thread("preview"), preview: true })]);
+    const release = vi.fn();
+    const mount = vi.spyOn(appAtomRegistry, "mount").mockReturnValue(release);
+    try {
+      const down = (index: number) =>
+        compactRows()[index]!.dispatchEvent(
+          new window.PointerEvent("pointerdown", { bubbles: true }),
+        );
+      down(1);
+      expect(mount).not.toHaveBeenCalled();
+      down(0);
+      down(0);
+      expect(mount).toHaveBeenCalledExactlyOnceWith(
+        environmentThreadStateAtom(target.thread.environmentId, target.thread.id),
+      );
+      await render([]);
+      expect(release).toHaveBeenCalledOnce();
+    } finally {
+      mount.mockRestore();
+    }
   });
 
   it("opens and renames the thread like upstream's row", async () => {
