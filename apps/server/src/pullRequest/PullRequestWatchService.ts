@@ -189,7 +189,37 @@ const make = Effect.gen(function* () {
           }),
         );
       if (read?.state === "merged" || read?.state === "closed") return alreadyEnded(read.state);
-      checksPendingAtStart = read === undefined ? undefined : read.checksState === "pending";
+      checksPendingAtStart =
+        read === undefined
+          ? undefined
+          : read.checksState !== undefined
+            ? read.checksState === "pending"
+            : yield* pullRequests
+                .checks({
+                  projectId: thread.projectId,
+                  host: target.host,
+                  repository: target.repository,
+                  number: target.number,
+                })
+                .pipe(
+                  // Some hosts leave the rollup out of summaries. A required check that has not
+                  // reported can wait on the agent, like a merge queue awaiting enrollment, so it
+                  // is not CI running.
+                  Effect.map((result) => {
+                    const reported = (result?.checks ?? []).filter(
+                      (check) => check.unreported !== true && check.placeholder !== true,
+                    );
+                    return (
+                      !reported.some(
+                        (check) => check.status === "failure" || check.status === "cancelled",
+                      ) &&
+                      reported.some(
+                        (check) => check.status === "pending" || check.status === "action-required",
+                      )
+                    );
+                  }),
+                  Effect.orElseSucceed(() => false),
+                );
       checksStateAtStart = read?.checksState ?? undefined;
     }
     if (watching && (stoppedBy.get(callKey) ?? 0) > call) {

@@ -4,6 +4,7 @@ import {
   ThreadId,
   PullRequestOperationError,
   PullRequestUnavailableError,
+  type PullRequestCheck,
   type PullRequestSummary,
   type OrchestrationV2ServerCommand as OrchestrationCommand,
   type OrchestrationProjectShell,
@@ -115,6 +116,7 @@ interface HarnessOptions {
   readonly readFailure?: PullRequestService.PullRequestError;
   readonly readState?: PullRequestSummary["state"];
   readonly readChecksState?: PullRequestSummary["checksState"];
+  readonly readChecks?: ReadonlyArray<PullRequestCheck>;
   /** Holds only the first project lookup, so a later call can finish first. */
   readonly holdProject?: {
     readonly reached: Deferred.Deferred<void>;
@@ -188,6 +190,10 @@ const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
                 }),
           ),
         ),
+      checks: () =>
+        Effect.succeed(
+          options.readChecks === undefined ? null : { state: "open", checks: options.readChecks },
+        ),
     }),
     Layer.succeed(SecureRandom.SecureRandom, testCrypto),
   );
@@ -201,6 +207,15 @@ const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
   };
 });
 
+const ciCheck = (name: string, status: PullRequestCheck["status"]): PullRequestCheck => ({
+  name,
+  status,
+  description: null,
+  url: null,
+  required: true,
+});
+const queueCheck: PullRequestCheck = { ...ciCheck("gitea-mq", "pending"), unreported: true };
+
 describe("PullRequestWatchService", () => {
   it.effect("links an unlinked watch even while the host has a transient read failure", () =>
     Effect.gen(function* () {
@@ -208,6 +223,9 @@ describe("PullRequestWatchService", () => {
         [{ readChecksState: "pending" }, true],
         [{ readChecksState: "failing" }, false],
         [{}, false],
+        // A summary without a rollup seeds from the checks; an unreported queue is not running CI.
+        [{ readChecks: [ciCheck("validate", "pending"), queueCheck] }, true],
+        [{ readChecks: [ciCheck("validate", "success"), queueCheck] }, false],
         [
           {
             readFailure: new PullRequestOperationError({
