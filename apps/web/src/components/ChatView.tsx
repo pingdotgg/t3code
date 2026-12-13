@@ -37,6 +37,7 @@ import {
   reconcileOptimisticUserMessages,
 } from "./chat/optimisticUserMessages";
 import { useTimelineRewind } from "./chat/useTimelineRewind";
+import { backgroundTasksForBanner } from "./coordinator/coordinatorHub.logic";
 import { useThreadLifecycle } from "./chat/useThreadLifecycle";
 import { useRightPanelActions } from "./chat/useRightPanelActions";
 import { type TerminalLaunchContext, useChatTerminalActions } from "./chat/useChatTerminalActions";
@@ -508,6 +509,7 @@ type ChatViewProps =
       forceExpandedMobileComposer?: boolean;
       /** A side chat in its parent's right panel; the parent keeps the keyboard and workspace UI. */
       embedded?: SideChatParentPanel;
+      workerBoardVisible?: boolean;
       showEmbeddedUsage?: boolean;
       routeKind: "server";
       draftId?: never;
@@ -2937,7 +2939,10 @@ export default function ChatView(props: ChatViewProps) {
     isWorking,
     // A waiting run is checkpoint drain; Stop there reaches its background work.
     runIsLive: (isWorking && activeRuntime?.status !== "waiting") || phase === "connecting",
-    pendingBackgroundTasks,
+    pendingBackgroundTasks: backgroundTasksForBanner(
+      pendingBackgroundTasks,
+      props.routeKind === "server" && props.workerBoardVisible === true,
+    ),
     turnItems: serverProjection?.turnItems ?? EMPTY_TURN_ITEMS,
     activePendingApproval,
     activePendingUserInput,

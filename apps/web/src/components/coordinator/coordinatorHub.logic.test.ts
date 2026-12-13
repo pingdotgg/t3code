@@ -10,6 +10,8 @@ import { describe, expect, it } from "vite-plus/test";
 
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import {
+  backgroundTasksForBanner,
+  coordinatorRowRuntime,
   buildCoordinatorThreadTitle,
   classifyWorkerKanbanColumn,
   deriveProjectWorkerCards,
@@ -81,6 +83,38 @@ function makeShell(
     ...rest,
   };
 }
+
+describe("coordinator background work", () => {
+  const tasks = [{ kind: "subagent", taskId: "child" }] as const;
+
+  it("only hides a worker-only roster while the board is visible", () => {
+    expect(backgroundTasksForBanner(tasks, true)).toEqual([]);
+    expect(backgroundTasksForBanner(tasks, false)).toBe(tasks);
+    const mixed = [...tasks, { kind: "command", taskId: "build", awaited: true }] as const;
+    expect(backgroundTasksForBanner(mixed, true)).toBe(mixed);
+  });
+
+  it("keeps ordinary waits and active coordinator waits", () => {
+    const thread = makeShell({
+      id: "parent",
+      pendingBackgroundTasks: tasks,
+      runtime: {
+        status: "idle",
+        activeRunId: null,
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        providerName: null,
+        lastError: null,
+        updatedAt: "2026-12-12T10:00:00.000Z",
+      },
+    });
+    expect(coordinatorRowRuntime(thread, false, undefined)).toBe(thread.runtime);
+    expect(coordinatorRowRuntime(thread, true, undefined)).toBeNull();
+    const named = { ...thread, title: buildCoordinatorThreadTitle("Project") };
+    expect(coordinatorRowRuntime(named, false, undefined)).toBeNull();
+    const running = { ...thread.runtime!, status: "running" as const };
+    expect(coordinatorRowRuntime({ ...named, runtime: running }, false, undefined)).toBe(running);
+  });
+});
 
 describe("resolveCoordinatorProviderCandidate", () => {
   const instanceId = ProviderInstanceId.make("antigravity_anticoordinator");

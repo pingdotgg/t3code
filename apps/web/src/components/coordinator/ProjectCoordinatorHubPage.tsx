@@ -30,6 +30,7 @@ import {
 import { useState, type PointerEvent as ReactPointerEvent } from "react";
 
 import { isElectron } from "~/env";
+import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useSidebarProjectGroups } from "~/hooks/useSidebarProjectGroups";
 import type { SideChatParentPanel } from "~/lib/sideChatPane";
@@ -151,6 +152,7 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
   const preferredProviderInstanceId = useCoordinatorHubStore(
     (state) => state.preferredProviderInstanceId,
   );
+  const boardFits = useMediaQuery("md");
   const boardOpen = useCoordinatorHubStore((state) =>
     projectGroup ? (state.boardOpenByProjectKey[projectGroup.projectKey] ?? true) : true,
   );
@@ -745,6 +747,7 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
                 threadId={coordinatorRef.threadId}
                 routeKind="server"
                 embedded={hubParentPanel}
+                workerBoardVisible={boardOpen && boardFits}
                 showEmbeddedUsage
               />
             </div>

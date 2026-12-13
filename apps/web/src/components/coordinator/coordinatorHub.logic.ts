@@ -85,6 +85,32 @@ export function isCoordinatorThreadTitle(title: string): boolean {
   return title.trim().toLowerCase().startsWith(COORDINATOR_TITLE_PREFIX.toLowerCase());
 }
 
+type BackgroundTasks = EnvironmentThreadShell["pendingBackgroundTasks"];
+
+export function backgroundTasksForBanner(tasks: BackgroundTasks, boardVisible: boolean) {
+  // Stop interrupts the whole roster, so keep mixed work visible together.
+  return boardVisible && tasks.every((task) => task.kind === "subagent") ? [] : tasks;
+}
+
+export function coordinatorRowRuntime(
+  thread: EnvironmentThreadShell,
+  bound: boolean,
+  provider: Pick<ProviderInstanceEntry, "instanceId" | "displayName"> | undefined,
+) {
+  if (
+    thread.runtime?.status === "idle" &&
+    thread.runtime.activeRunId === null &&
+    thread.pendingBackgroundTasks.length > 0 &&
+    thread.pendingBackgroundTasks.every((task) => task.kind === "subagent") &&
+    (bound ||
+      isCoordinatorThreadTitle(thread.title) ||
+      (provider && isCoordinatorProviderEntry(provider)))
+  ) {
+    return null;
+  }
+  return thread.runtime;
+}
+
 export function buildCoordinatorThreadTitle(projectName: string): string {
   const trimmed = projectName.trim();
   return trimmed.length > 0 ? `${COORDINATOR_TITLE_PREFIX} ${trimmed}` : COORDINATOR_TITLE_PREFIX;
