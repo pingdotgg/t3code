@@ -638,23 +638,30 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
           className="min-h-0 flex-1 overscroll-contain p-1.5"
         />
         <footer className="flex items-center justify-between border-t border-border/60 px-2 py-1.5 text-2xs text-muted-foreground">
-          <span>
-            {linkCount > 0
-              ? gt(
-                  "{openCount, plural, one {{openCount} open} other {{openCount} open}} · {linkCount, plural, one {{linkCount} linked} other {{linkCount} linked}}",
-                  { openCount, linkCount },
-                )
-              : null}
-            {lastSynced ? (
+          <span className="flex min-w-0 flex-wrap gap-x-2">
+            {linkCount > 0 ? (
               <>
-                {" · "}
+                <span>
+                  {gt("{count, plural, one {{count} linked} other {{count} linked}}", {
+                    count: linkCount,
+                  })}
+                </span>
+                <span>
+                  {gt("{count, plural, one {{count} open} other {{count} open}}", {
+                    count: openCount,
+                  })}
+                </span>
+              </>
+            ) : null}
+            {lastSynced ? (
+              <span>
                 <T context="followed by a relative time such as 5m ago or just now">
                   synced{" "}
                   <Var>
                     <RelativeTime timestamp={lastSynced} />
                   </Var>
                 </T>
-              </>
+              </span>
             ) : null}
           </span>
           <Button size="xs" variant="ghost" onClick={openLinkDialog}>
