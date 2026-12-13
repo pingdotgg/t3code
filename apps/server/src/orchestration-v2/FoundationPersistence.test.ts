@@ -2384,6 +2384,57 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
     }).pipe(Effect.provide(Layer.fresh(layerEffectOutboxProvided))),
   );
 
+  it.effect("claims other threads' work ahead of a deleted thread's cleanup", () =>
+    Effect.gen(function* () {
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const workerId = "deleted-cleanup-worker";
+      const deletedThreadId = ThreadId.make("thread:foundation-deleted-cleanup:deleted");
+      const deleteCommandId = CommandId.make("command:foundation-deleted-cleanup:delete");
+      yield* outbox.enqueue(
+        (["scheduled-tasks.cleanup", "terminal.cleanup", "thread-content.purge"] as const).map(
+          (type, index) => ({
+            id: `effect:foundation-deleted-cleanup:a-${index}-${type}`,
+            commandId: deleteCommandId,
+            threadId: deletedThreadId,
+            request: { type },
+          }),
+        ),
+      );
+      yield* outbox.enqueue([
+        {
+          id: "effect:foundation-deleted-cleanup:b-archive-cleanup",
+          commandId: CommandId.make("command:foundation-deleted-cleanup:archive"),
+          threadId: ThreadId.make("thread:foundation-deleted-cleanup:archived"),
+          request: { type: "terminal.cleanup" },
+        },
+        {
+          id: "effect:foundation-deleted-cleanup:c-turn-start",
+          commandId: CommandId.make("command:foundation-deleted-cleanup:turn"),
+          threadId: ThreadId.make("thread:foundation-deleted-cleanup:live"),
+          request: {
+            type: "provider-turn.start",
+            runId: RunId.make("run:foundation-deleted-cleanup"),
+          },
+        },
+      ]);
+
+      const claimed: Array<string> = [];
+      while (true) {
+        const next = yield* outbox.claimNext({ workerId });
+        if (Option.isNone(next)) break;
+        claimed.push(next.value.id);
+        yield* outbox.succeed({ effectId: next.value.id, workerId });
+      }
+      assert.deepEqual(claimed, [
+        "effect:foundation-deleted-cleanup:b-archive-cleanup",
+        "effect:foundation-deleted-cleanup:c-turn-start",
+        "effect:foundation-deleted-cleanup:a-0-scheduled-tasks.cleanup",
+        "effect:foundation-deleted-cleanup:a-1-terminal.cleanup",
+        "effect:foundation-deleted-cleanup:a-2-thread-content.purge",
+      ]);
+    }).pipe(Effect.provide(Layer.fresh(layerEffectOutboxProvided))),
+  );
+
   it.effect("keeps later thread effects behind an earlier effect waiting to retry", () =>
     Effect.gen(function* () {
       const outbox = yield* EffectOutbox.EffectOutboxV2;
