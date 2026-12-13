@@ -35,14 +35,15 @@ export function nextScheduledRunAt(
   if (time === null) return null;
   const weekdays =
     schedule.weekdays && schedule.weekdays.length > 0 ? new Set(schedule.weekdays) : null;
+  const fromWeekday = DateTime.toParts(from).weekDay;
   for (let offset = -1; offset <= 7; offset += 1) {
-    const targetDay = DateTime.add(from, { days: offset });
-    if (weekdays !== null && !weekdays.has(DateTime.toParts(targetDay).weekDay)) continue;
-    // Resolve the wall time afresh: keeping the offset of `from` would pick the
-    // repeated fall-back hour once `from` is in it, scheduling the slot twice.
-    const candidate = DateTime.mutate(targetDay, (date) =>
-      date.setUTCHours(time.hour, time.minute, 0, 0),
-    );
+    if (weekdays !== null && !weekdays.has((fromWeekday + offset + 7) % 7)) continue;
+    // Set the calendar day and time together before resolving the zone. Resolving an
+    // intermediate time in a DST gap can move it to the wrong weekday.
+    const candidate = DateTime.mutate(from, (date) => {
+      date.setUTCDate(date.getUTCDate() + offset);
+      date.setUTCHours(time.hour, time.minute, 0, 0);
+    });
     if (DateTime.toEpochMillis(candidate) <= DateTime.toEpochMillis(from)) continue;
     return candidate;
   }
