@@ -3,6 +3,7 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   emptySelection,
   isSelected,
+  matchingPullRequestLabels,
   selectionChanges,
   toggleSelection,
   type SelectionDraft,
@@ -25,5 +26,21 @@ describe("pull request selection draft", () => {
       add: ["docs", "feature"],
       remove: ["bug"],
     });
+  });
+
+  it("finds labels by names and descriptions typed without their accents", () => {
+    const label = (name: string, description: string | null = null) => ({
+      name,
+      color: null,
+      description,
+      isApplied: false,
+    });
+    const labels = [label("Priorité"), label("ux", "Expérience utilisateur"), label("bug")];
+    const names = (query: string) =>
+      matchingPullRequestLabels(labels, query).map((entry) => entry.name);
+    expect(names("priorite")).toEqual(["Priorité"]);
+    expect(names("experience")).toEqual(["ux"]);
+    expect(names("ux exp")).toEqual(["ux"]);
+    expect(names("  ")).toEqual(["Priorité", "ux", "bug"]);
   });
 });

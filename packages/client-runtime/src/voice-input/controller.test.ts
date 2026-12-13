@@ -4,7 +4,6 @@ import {
   resetVoiceInputGlobalsForTests,
   resolveTranscriptCommit,
   VoiceInputController,
-  VOICE_RECORDING_LIMIT_SECONDS,
   type VoiceDraftSnapshot,
   type VoiceInputControllerDependencies,
   type VoiceRecorder,
@@ -272,12 +271,30 @@ describe("VoiceInputController", () => {
     expect(denied.recorder.record).not.toHaveBeenCalled();
   });
 
-  it("uses the native five-minute cap and commits one final transcript", async () => {
+  it("reports a missing microphone instead of a generic start failure", async () => {
+    const missing = createHarness();
+    missing.recorder.prepareToRecordAsync.mockRejectedValueOnce(
+      new DOMException("No microphone found", "NotFoundError"),
+    );
+    await missing.controller.start();
+    expect(missing.controller.currentState.phase).toBe("error");
+    expect(missing.controller.currentState.error).toContain("No microphone found");
+    expect(missing.controller.currentState.errorCode).toBe("microphone-missing");
+    expect(missing.controller.currentState.errorAction).toBe("settings");
+    expect(missing.recorder.record).not.toHaveBeenCalled();
+
+    const generic = createHarness();
+    generic.recorder.prepareToRecordAsync.mockRejectedValueOnce(new Error("device busy"));
+    await generic.controller.start();
+    expect(generic.controller.currentState.error).toContain("Could not start voice recording");
+    expect(generic.controller.currentState.errorCode).toBe("start-failed");
+    expect(generic.controller.currentState.errorAction).toBe("retry");
+  });
+
+  it("records without a duration limit and commits one final transcript", async () => {
     const harness = createHarness();
     await harness.controller.start();
-    expect(harness.recorder.record).toHaveBeenCalledWith({
-      forDuration: VOICE_RECORDING_LIMIT_SECONDS,
-    });
+    expect(harness.recorder.record).toHaveBeenCalledWith();
     await harness.controller.handleRecorderStatus({
       isFinished: true,
       hasError: false,
@@ -432,13 +449,31 @@ describe("VoiceInputController", () => {
     });
     await harness.controller.start();
     const stopping = harness.controller.stop();
+    expect(await harness.controller.stop()).toBe(false);
     await transcriptionEntered.promise;
     harness.setDraft(draft({ ownerKey: "environment:other-thread" }));
     transcription.resolve("late text");
-    await stopping;
+    expect(await stopping).toBe(false);
 
     expect(harness.commits).toEqual([]);
     expect(harness.controller.currentState.error).toContain("draft changed");
+  });
+
+  it("resolves stop to false when idle or when no speech is detected, keeping the draft", async () => {
+    const harness = createHarness({
+      getTranscriber: () => ({ prepare: async () => preparedTranscription(async () => "   ") }),
+    });
+    expect(await harness.controller.stop()).toBe(false);
+
+    await harness.controller.start();
+    expect(await harness.controller.stop()).toBe(false);
+
+    expect(harness.commits).toEqual([]);
+    expect(harness.controller.currentState).toMatchObject({
+      phase: "error",
+      errorCode: "no-speech",
+      errorAction: "retry",
+    });
   });
 
   it("discards recorder errors and audio interruptions without transcribing", async () => {

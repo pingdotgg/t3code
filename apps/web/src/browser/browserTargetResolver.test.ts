@@ -25,6 +25,7 @@ describe("browser target resolver", () => {
     expect(() =>
       resolveReachableExternalServerUrl(environmentId, "http://localhost:3000/docs"),
     ).toThrow();
+    expect(() => resolveReachableExternalServerUrl(environmentId, "http://[::]:8000/")).toThrow();
     readPreparedConnection.mockReturnValue(undefined);
     expect(() =>
       resolveReachableExternalServerUrl(environmentId, "http://localhost:3000/docs"),
@@ -33,6 +34,9 @@ describe("browser target resolver", () => {
     expect(
       resolveReachableExternalServerUrl(environmentId, "http://localhost:3000/docs?x=1#top"),
     ).toBe("http://192.168.1.25:3000/docs?x=1#top");
+    expect(resolveReachableExternalServerUrl(environmentId, "http://[::]:8000/")).toBe(
+      "http://192.168.1.25:8000/",
+    );
   });
 
   it("maps discovered loopback servers onto a remote environment host", async () => {

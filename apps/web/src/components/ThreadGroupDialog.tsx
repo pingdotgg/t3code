@@ -18,7 +18,9 @@ import {
 } from "../state/entities";
 import { threadEnvironment } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
+import { textDirection } from "../textDirection";
 import { Button } from "./ui/button";
+import { DialogWindow } from "./DialogWindow";
 import {
   Dialog,
   DialogPopup,
@@ -36,18 +38,24 @@ type Request =
   | { kind: "add"; threads: readonly Thread[] }
   | { kind: "rename" | "dissolve"; threads: readonly Thread[]; group: ThreadGroup };
 
-const useRequest = create<{ request: Request | null }>(() => ({ request: null }));
+const useRequest = create<{ request: (Request & { key: string }) | null }>(() => ({
+  request: null,
+}));
 export function openThreadGroupDialog(request: Request) {
-  useRequest.setState({ request });
-}
-
-function close() {
-  useRequest.setState({ request: null });
+  useRequest.setState({ request: { ...request, key: randomUUID() } });
 }
 
 export function ThreadGroupDialogHost() {
   const request = useRequest((s) => s.request);
-  return request ? <ThreadGroupDialog request={request} /> : null;
+  if (!request) return null;
+  const close = () => {
+    if (useRequest.getState().request === request) useRequest.setState({ request: null });
+  };
+  return (
+    <DialogWindow key={request.key} onWindowClosed={close}>
+      <ThreadGroupDialog request={request} close={close} />
+    </DialogWindow>
+  );
 }
 
 type GroupChange = { readonly thread: Thread; readonly group: ThreadGroup | null };
@@ -100,7 +108,7 @@ export function useSetThreadGroups() {
   };
 }
 
-function ThreadGroupDialog({ request }: { request: Request }) {
+function ThreadGroupDialog({ request, close }: { request: Request; close: () => void }) {
   const gt = useGT();
   const shells = useThreadShells();
   const all = filterVisibleThreadListThreads(shells, {
@@ -176,6 +184,7 @@ function ThreadGroupDialog({ request }: { request: Request }) {
             {removing ? null : (
               <Input
                 aria-label={gt`Group name`}
+                dir="auto"
                 autoFocus
                 placeholder={gt`Group name`}
                 value={name}
@@ -200,7 +209,9 @@ function ThreadGroupDialog({ request }: { request: Request }) {
                       className="flex h-9 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-sm hover:bg-accent"
                     >
                       <ListTreeIcon className="size-4 shrink-0 text-muted-foreground" />
-                      <span className="truncate">{g.name}</span>
+                      <span className="truncate" dir={textDirection(g.name)}>
+                        {g.name}
+                      </span>
                     </button>
                   ))}
               </div>

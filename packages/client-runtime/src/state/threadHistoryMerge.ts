@@ -11,6 +11,11 @@ import * as DateTime from "effect/DateTime";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Result from "effect/Result";
 
+export type ThreadHistoryRow = OrchestrationV2ProjectedTurnItem & {
+  /** The disclosure still owns its loaded rows after the last page clears the cursor. */
+  readonly workAnchorId?: string;
+};
+
 export type ThreadHistoryGapSeam = {
   readonly seamItemId: string;
   readonly ordinal: number;
@@ -186,7 +191,13 @@ export function mergeOlderHistoryIntoProjection(
   );
   const turnItemById = new Map(projection.turnItems.map((item) => [String(item.id), item]));
   const pageKeys = new Set<string>();
-  const page: OrchestrationV2ProjectedTurnItem[] = [];
+  const page: ThreadHistoryRow[] = [];
+  const earlierWork =
+    work &&
+    !work.deferredTurn &&
+    !projection.runs.find((run) => run.id === anchor?.item.runId)?.completedAt
+      ? { workAnchorId: work.anchorId }
+      : undefined;
   for (const pageRow of olderItems) {
     if (
       work &&
@@ -226,7 +237,7 @@ export function mergeOlderHistoryIntoProjection(
       if (row.item.runId !== null && rolledBackRuns.has(row.item.runId)) continue;
     }
     pageKeys.add(key);
-    page.push(row);
+    page.push(earlierWork ? { ...row, ...earlierWork } : row);
     if (
       (row.visibility === "local" || row.sourceThreadId === projection.thread.id) &&
       !turnItemById.has(String(row.sourceItemId))
@@ -250,7 +261,7 @@ export function mergeOlderHistoryIntoProjection(
     const item = { ...anchor.item };
     if (work.nextCursor === null) delete item.deferredWork;
     else item.deferredWork = { ...deferred, cursor: work.nextCursor };
-    const updated = { ...anchor, item };
+    const updated = { ...anchor, item, ...earlierWork };
     const section = [
       ...page,
       ...projection.visibleTurnItems

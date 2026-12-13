@@ -1,6 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
-  VOICE_RECORDING_LIMIT_SECONDS,
   VoiceInputController,
   VoiceTranscriptionError,
   throwIfVoiceTranscriptionAborted,
@@ -21,7 +20,7 @@ import { m as mNow } from "../../i18n/messages.ts";
 import { onAppStateChange } from "../../platform/deviceSignals.ts";
 import { readPreferences, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { getNativeVoice, voiceRouteAtom } from "../../state/voice.ts";
+import { dictationEnabledAtom, getNativeVoice, voiceRouteAtom } from "../../state/voice.ts";
 import {
   type MicrophoneEntry,
   microphoneOrder,
@@ -29,7 +28,7 @@ import {
   rememberMicrophones,
 } from "./microphonePriority.ts";
 
-const LEVEL_COUNT = 24;
+const LEVEL_COUNT = 128;
 const METERING_INTERVAL_MS = 80;
 const NOISE_FLOOR_DECIBELS = -60;
 const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: null };
@@ -132,6 +131,8 @@ export type VoiceInputSnapshot = {
   readonly elapsedSeconds: number;
   readonly levels: ReadonlyArray<number>;
   readonly focusedOwners: ReadonlySet<string>;
+  /** The draft already held text when this recording began, so its meter must not cover it. */
+  readonly draftHadText: boolean;
 };
 
 const EMPTY_SNAPSHOT: VoiceInputSnapshot = {
@@ -141,6 +142,7 @@ const EMPTY_SNAPSHOT: VoiceInputSnapshot = {
   elapsedSeconds: 0,
   levels: SILENT_LEVELS,
   focusedOwners: new Set(),
+  draftHadText: false,
 };
 
 function capturesAudio(phase: VoiceInputPhase): boolean {
@@ -159,14 +161,15 @@ class GlobalVoiceSession {
   private readonly listeners = new Set<() => void>();
   private meteringTimer: ReturnType<typeof setInterval> | null = null;
   private unsubscribeRoute: (() => void) | null = null;
+  private unsubscribeDictation: (() => void) | null = null;
   private unsubscribeAppState: (() => void) | null = null;
   private readonly recorder: VoiceRecorder & { uri: string | null } = {
     uri: null,
     prepareToRecordAsync: async () => {
       this.recorder.uri = await getNativeVoice().prepareRecording();
     },
-    record: ({ forDuration }) => {
-      getNativeVoice().startRecording(forDuration);
+    record: () => {
+      getNativeVoice().startRecording();
     },
     stop: () => getNativeVoice().stopRecording(),
   };
@@ -187,10 +190,12 @@ class GlobalVoiceSession {
   }
 
   start(target: VoiceInputTarget): Promise<void> {
+    if (!appAtomRegistry.get(dictationEnabledAtom)) return Promise.resolve();
     const controller = this.ensureController();
     if (voiceInputBlocksSubmission(controller.currentState)) return Promise.resolve();
     this.target = target;
     this.startText = target.readDraft()?.text ?? null;
+    this.publish({ ...this.snapshot, draftHadText: (this.startText?.trim().length ?? 0) > 0 });
     return controller.start();
   }
 
@@ -212,6 +217,9 @@ class GlobalVoiceSession {
     this.unsubscribeRoute = appAtomRegistry.subscribe(voiceRouteAtom, () => {
       this.controller?.cancel();
     });
+    this.unsubscribeDictation = appAtomRegistry.subscribe(dictationEnabledAtom, (enabled) => {
+      if (!enabled && this.controller?.currentState.phase === "preparing") this.controller.cancel();
+    });
     this.unsubscribeAppState = onAppStateChange((state) => {
       if (state === "background") {
         void this.controller?.appMovedToBackground();
@@ -220,6 +228,7 @@ class GlobalVoiceSession {
     this.controller = new VoiceInputController({
       resolve: mNow,
       recorder: this.recorder,
+      canStart: () => appAtomRegistry.get(dictationEnabledAtom),
       getTranscriber: () => {
         const route = appAtomRegistry.get(voiceRouteAtom);
         if (route !== null) return route.transcriber;
@@ -316,10 +325,7 @@ class GlobalVoiceSession {
     const levels = levelsChanged
       ? [...this.snapshot.levels.slice(1), nextLevel]
       : this.snapshot.levels;
-    const elapsedSeconds = Math.min(
-      VOICE_RECORDING_LIMIT_SECONDS,
-      Math.max(0, Math.floor(sample.durationMillis / 1_000)),
-    );
+    const elapsedSeconds = Math.max(0, Math.floor(sample.durationMillis / 1_000));
     if (levelsChanged || elapsedSeconds !== this.snapshot.elapsedSeconds) {
       this.publish({ ...this.snapshot, levels, elapsedSeconds });
     }
@@ -333,6 +339,8 @@ class GlobalVoiceSession {
   dispose(): void {
     this.unsubscribeRoute?.();
     this.unsubscribeRoute = null;
+    this.unsubscribeDictation?.();
+    this.unsubscribeDictation = null;
     this.unsubscribeAppState?.();
     this.unsubscribeAppState = null;
     this.stopRecordingActivity();
@@ -405,6 +413,7 @@ export function useLocalSpeechAvailable(): boolean {
 }
 
 export function useGlobalVoiceInput() {
+  const enabled = useAtomValue(dictationEnabledAtom);
   const route = useAtomValue(voiceRouteAtom);
   const snapshot = useSyncExternalStore(
     globalVoiceSession.subscribe,
@@ -412,7 +421,7 @@ export function useGlobalVoiceInput() {
     globalVoiceSession.getSnapshot,
   );
   const localSpeech = useLocalSpeechAvailable();
-  const isAvailable = route !== null ? route.transcriber !== null : localSpeech;
+  const isAvailable = enabled && (route !== null ? route.transcriber !== null : localSpeech);
   return {
     ...snapshot,
     isAvailable,
