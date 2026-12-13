@@ -22008,7 +22008,6 @@
   "b29c533ced7a7884": "Daily processed tokens by provider",
   "5785fd3d7b2b3e8d": "Daily cost by provider",
   "5012753505e77a68": "Input",
-  "2c18e34f42b2ebb5": "~ Estimated cost",
   "5cfb53d6b102b371": ["Unpriced: ", ["models"]],
   "cfdd9ed540dfeb1c": ["Turns without usage: ", ["count"]],
   "a1837e8970bd115d": [["count"], " tokens"],

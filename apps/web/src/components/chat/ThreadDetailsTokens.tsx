@@ -57,7 +57,6 @@ export function ThreadDetailsTokens({
       gt`Cache hit: ${{ percent: formatPercent(totals.cachedInputTokens / input, undefined, locale) }}`,
     );
   }
-  if (cost.estimated && cost.costUsd !== null) notes.push(gt`~ Estimated cost`);
   if (cost.unpricedTokens > 0) {
     const unpriced = gt`${{ count: formatCount(cost.unpricedTokens, locale) }} tokens`;
     const models = cost.unpricedModels.length

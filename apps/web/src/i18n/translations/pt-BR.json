@@ -22305,7 +22305,6 @@
   "b29c533ced7a7884": "Tokens processados por dia, por provedor",
   "5785fd3d7b2b3e8d": "Custo por dia, por provedor",
   "5012753505e77a68": "Entrada",
-  "2c18e34f42b2ebb5": "~ Custo estimado",
   "5cfb53d6b102b371": ["Sem preço: ", ["models"]],
   "cfdd9ed540dfeb1c": ["Turnos sem dados de uso: ", ["count"]],
   "a1837e8970bd115d": [["count"], " tokens"],
