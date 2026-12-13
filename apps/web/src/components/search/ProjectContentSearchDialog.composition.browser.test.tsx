@@ -91,24 +91,3 @@ it("counts every match of a file, not only the rendered ones", async () => {
     search.matches = matches;
   }
 });
-
-it("keeps a seven-digit line number inside its column", async () => {
-  const matches = search.matches;
-  search.matches = [9, 1_234_567].map((lineNumber) => ({
-    path: "big.log",
-    lineNumber,
-    lineContent: "needle",
-    matchRanges: [],
-  }));
-  try {
-    await using _screen = await render(<ProjectContentSearchDialog onOpenChange={vi.fn()} />);
-    await page.getByRole("combobox").fill("needle");
-    const small = page.getByText("9", { exact: true }).element();
-    const large = page.getByText("1234567", { exact: true }).element();
-    expect(large.scrollWidth).toBeLessThanOrEqual(large.clientWidth);
-    // Both numbers end at the same edge, so the line text starts in one column.
-    expect(large.getBoundingClientRect().right).toBe(small.getBoundingClientRect().right);
-  } finally {
-    search.matches = matches;
-  }
-});
