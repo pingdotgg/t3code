@@ -1097,6 +1097,7 @@ const layerMakeServer = Layer.unwrap(
     const runtimeStateParked = yield* Deferred.make<void>();
     const tailscaleParked = yield* Deferred.make<void>();
     const tailscaleServePublished = yield* Deferred.make<boolean>();
+    const tailscaleServeRepaired = yield* Deferred.make<void>();
     const cloudLinkParked = yield* Deferred.make<void>();
     const routesReady = yield* Deferred.make<void>();
     const layerLauncher = ServiceLauncherClient.layer;
@@ -1166,6 +1167,7 @@ const layerMakeServer = Layer.unwrap(
                 localPort: address.port,
                 servePort: config.tailscaleServePort,
                 localHost: loopbackUrlHostForAddress(address),
+                onRepaired: Deferred.succeed(tailscaleServeRepaired, undefined).pipe(Effect.asVoid),
               });
             }).pipe(
               Effect.onExit((exit) =>
@@ -1398,6 +1400,7 @@ const layerMakeServer = Layer.unwrap(
       activate: Deferred.succeed(activation, undefined).pipe(Effect.asVoid),
       abort: (error) => Deferred.die(activation, error).pipe(Effect.asVoid),
       awaitTailscaleServePublished: Deferred.await(tailscaleServePublished),
+      awaitTailscaleServeRepaired: Deferred.await(tailscaleServeRepaired),
       awaitAuxiliaryParked: Effect.all(
         [
           Deferred.await(runtimeStateParked),

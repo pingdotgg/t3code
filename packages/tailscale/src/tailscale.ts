@@ -767,12 +767,13 @@ const TAILSCALE_SERVE_REPAIR_INTERVAL = Duration.seconds(30);
  * Publishes `localHost:localPort` on Tailscale Serve's HTTPS `servePort` for the lifetime of the
  * scope, leaving another live server's route alone, claiming the port once it is empty or left on
  * a dead port, and turning off only the root route we still own on release. Returns whether
- * startup published the route.
+ * startup published the route; `onRepaired` runs each time the background loop publishes it later.
  */
 export const manageTailscaleServe = Effect.fn("tailscale.manageTailscaleServe")(function* (input: {
   readonly localPort: number;
   readonly servePort: number;
   readonly localHost?: string;
+  readonly onRepaired?: Effect.Effect<void>;
 }): Effect.fn.Return<
   boolean,
   never,
@@ -891,6 +892,7 @@ export const manageTailscaleServe = Effect.fn("tailscale.manageTailscaleServe")(
                 servePort: configured.route.servePort,
               }),
             ),
+            Effect.andThen(input.onRepaired ?? Effect.void),
           )
         : Effect.void,
     ),

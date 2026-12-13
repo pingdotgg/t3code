@@ -22,6 +22,7 @@ import {
   acceptsPrivateNetworkConnection,
   closeNonPrivateNetworkConnections,
   headlessServeOutput,
+  tailscaleServeRepairedOutput,
   loopbackUrlHostForAddress,
   resolveHeadlessConnectionString,
   resolveLocalOrigin,
@@ -242,14 +243,21 @@ describe("headlessServeOutput", () => {
     }),
   );
 
-  const serveOutput = (awaitTailscaleServePublished: Effect.Effect<boolean>) =>
+  const serveOutput = (
+    awaitTailscaleServePublished: Effect.Effect<boolean>,
+    awaitRepaired?: Effect.Effect<void>,
+  ) =>
     Effect.gen(function* () {
       const servedUrl = "https://devbox.tail1234.ts.net:8443/";
       let resolved = 0;
-      const fiber = yield* headlessServeOutput({
-        serviceManaged: false,
-        awaitTailscaleServePublished,
-      }).pipe(
+      const fiber = yield* (
+        awaitRepaired
+          ? tailscaleServeRepairedOutput({
+              awaitPublished: awaitTailscaleServePublished,
+              awaitRepaired,
+            })
+          : headlessServeOutput({ serviceManaged: false, awaitTailscaleServePublished })
+      ).pipe(
         Effect.provide(
           Layer.mergeAll(
             Layer.mock(EnvironmentAuth.EnvironmentAuth)({
@@ -325,6 +333,31 @@ describe("headlessServeOutput", () => {
         expect(text).toContain("Pairing URL: http://127.0.0.1:3773/pair#token=FIXTURECODE1");
         expect(text).toContain("t3 pair --tailscale");
       }),
+  );
+
+  it.effect("prints the Serve pairing link once the repair loop publishes Serve", () =>
+    Effect.gen(function* () {
+      const repaired = yield* Deferred.make<void>();
+      const { fiber, resolved } = yield* serveOutput(
+        Effect.succeed(false),
+        Deferred.await(repaired),
+      );
+      yield* TestClock.adjust("10 minutes");
+      expect(fiber.pollUnsafe()).toBeUndefined();
+      expect(resolved()).toBe(0);
+
+      yield* Deferred.succeed(repaired, undefined);
+      const text = yield* Fiber.join(fiber);
+      expect(text).toContain("Pairing URL: https://devbox.tail1234.ts.net:8443/pair#token=");
+      expect(text).not.toContain("t3 pair --tailscale");
+    }),
+  );
+
+  it.effect("prints nothing more when Tailscale Serve published at startup", () =>
+    Effect.gen(function* () {
+      const { fiber } = yield* serveOutput(Effect.succeed(true), Effect.void);
+      expect(yield* Fiber.join(fiber)).toBeUndefined();
+    }),
   );
 
   it.effect("prints the address and the pair command for the background service", () =>

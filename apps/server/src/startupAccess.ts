@@ -255,9 +255,12 @@ export const renderTerminalQrCode = (value: string, margin = 2): string => {
   return rows.join("\n");
 };
 
-const formatHeadlessServeOutput = (accessInfo: HeadlessServeAccessInfo): string =>
+const formatHeadlessServeOutput = (
+  accessInfo: HeadlessServeAccessInfo,
+  options: { readonly heading: string; readonly tailscaleServeMissing: boolean },
+): string =>
   [
-    "T3 Code server is ready.",
+    options.heading,
     `Connection string: ${accessInfo.connectionString}`,
     `Token: ${accessInfo.token}`,
     `Pairing URL: ${accessInfo.pairingUrl}`,
@@ -270,6 +273,15 @@ const formatHeadlessServeOutput = (accessInfo: HeadlessServeAccessInfo): string 
           "Warning: this address uses plain HTTP. Anyone on the same network can read the",
           "token and control this machine. Use it over a VPN or tailnet you trust.",
         ]),
+    ...(options.tailscaleServeMissing
+      ? [
+          "",
+          isLoopbackHost(new URL(accessInfo.connectionString).hostname)
+            ? "Tailscale Serve is not set up, so this link only works on this machine."
+            : "Tailscale Serve is not set up, so this link does not use your tailnet.",
+          "Once it is, run `t3 pair --tailscale` to pair a device over Tailscale.",
+        ]
+      : []),
     "",
     renderTerminalQrCode(accessInfo.pairingUrl),
     "",
@@ -317,12 +329,9 @@ const resolveTailscaleServeConnectionString = Effect.fn("resolveTailscaleServeCo
 );
 
 const issueHeadlessServeAccessInfo = Effect.fn("issueHeadlessServeAccessInfo")(function* (
-  awaitTailscaleServePublished: Effect.Effect<boolean>,
+  connectionString: string,
 ) {
   const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
-  const connectionString =
-    (yield* resolveTailscaleServeConnectionString(awaitTailscaleServePublished)) ??
-    (yield* resolveServeConnectionString);
   const issued = yield* serverAuth.issueStartupPairingCredential();
 
   return {
@@ -342,10 +351,16 @@ export const headlessServeOutput = Effect.fn("headlessServeOutput")(function* (o
   readonly awaitTailscaleServePublished?: Effect.Effect<boolean>;
 }) {
   if (!options.serviceManaged) {
+    const serverConfig = yield* ServerConfig.ServerConfig;
+    const served = yield* resolveTailscaleServeConnectionString(
+      options.awaitTailscaleServePublished ?? Effect.succeed(true),
+    );
     return formatHeadlessServeOutput(
-      yield* issueHeadlessServeAccessInfo(
-        options.awaitTailscaleServePublished ?? Effect.succeed(true),
-      ),
+      yield* issueHeadlessServeAccessInfo(served ?? (yield* resolveServeConnectionString)),
+      {
+        heading: "T3 Code server is ready.",
+        tailscaleServeMissing: serverConfig.tailscaleServeEnabled && served === undefined,
+      },
     );
   }
   return [
@@ -355,3 +370,28 @@ export const headlessServeOutput = Effect.fn("headlessServeOutput")(function* (o
     "",
   ].join("\n");
 });
+
+/**
+ * When startup printed the bound address because Tailscale Serve setup did not publish, the
+ * pairing details for the Serve address once the repair loop publishes it.
+ */
+export const tailscaleServeRepairedOutput = Effect.fn("tailscaleServeRepairedOutput")(
+  function* (options: {
+    readonly awaitPublished: Effect.Effect<boolean>;
+    readonly awaitRepaired: Effect.Effect<void>;
+  }) {
+    const serverConfig = yield* ServerConfig.ServerConfig;
+    if (!serverConfig.tailscaleServeEnabled || (yield* options.awaitPublished)) {
+      return undefined;
+    }
+    yield* options.awaitRepaired;
+    const served = yield* resolveTailscaleServeConnectionString(Effect.succeed(true));
+    if (served === undefined) {
+      return undefined;
+    }
+    return formatHeadlessServeOutput(yield* issueHeadlessServeAccessInfo(served), {
+      heading: "Tailscale Serve is set up.",
+      tailscaleServeMissing: false,
+    });
+  },
+);

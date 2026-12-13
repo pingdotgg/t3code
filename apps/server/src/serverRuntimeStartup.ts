@@ -56,7 +56,11 @@ import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
 import { getServerOwners } from "./telemetry/Identify.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
-import { headlessServeOutput, resolveLocalOrigin } from "./startupAccess.ts";
+import {
+  headlessServeOutput,
+  resolveLocalOrigin,
+  tailscaleServeRepairedOutput,
+} from "./startupAccess.ts";
 
 export class ServerRuntimeStartupError extends Schema.TaggedError<ServerRuntimeStartupError>()(
   "ServerRuntimeStartupError",
@@ -436,6 +440,7 @@ interface StartupOptions {
   readonly activate?: Effect.Effect<void>;
   readonly awaitAuxiliaryParked?: Effect.Effect<void>;
   readonly awaitTailscaleServePublished?: Effect.Effect<boolean>;
+  readonly awaitTailscaleServeRepaired?: Effect.Effect<void>;
   readonly abort?: (error: ServerRuntimeStartupError) => Effect.Effect<void>;
 }
 
@@ -694,6 +699,17 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
               : {}),
           });
           yield* runStartupPhase("headless.output", Console.log(output));
+          if (
+            !launcher.managed &&
+            options?.awaitTailscaleServePublished &&
+            options.awaitTailscaleServeRepaired
+          ) {
+            const repaired = yield* tailscaleServeRepairedOutput({
+              awaitPublished: options.awaitTailscaleServePublished,
+              awaitRepaired: options.awaitTailscaleServeRepaired,
+            });
+            if (repaired !== undefined) yield* Console.log(repaired);
+          }
         } else {
           yield* Effect.logDebug("startup phase: browser open check");
           yield* openStartupBrowser;
