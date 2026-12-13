@@ -5,6 +5,7 @@ import {
   withFileDiffFold,
   withPullRequestDiffFold,
   type FileDiffFoldChoices,
+  type PullRequestDiffFolds,
 } from "@t3tools/client-runtime/pull-request-diff-fold";
 import {
   parsePullRequestAnchor,
@@ -13,13 +14,14 @@ import {
   resolvePullRequestAnchorRange,
 } from "@t3tools/shared/pullRequestAnchor";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { textDirection } from "~/textDirection";
 import type {
   CodeViewItem,
   DiffLineAnnotation,
   FileDiffMetadata,
   SelectedLineRange,
 } from "@pierre/diffs";
-import type { CodeViewAnnotationArgs, CodeViewDiffItem } from "@pierre/diffs/react";
+import type { CodeViewAnnotationArgs, CodeViewDiffItem, CodeViewHandle } from "@pierre/diffs/react";
 import type {
   EnvironmentId,
   PullRequestDetailView,
@@ -69,6 +71,7 @@ import { m } from "~/i18n/messages";
 
 import { observeIntersection } from "~/lib/observeIntersection";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { useClientSettings, updateClientSettings } from "~/hooks/useSettings";
 import { useRenderedAppearance } from "~/hooks/useTheme";
 import { areAllDiffFilesCollapsed } from "~/lib/diffCollapse";
@@ -119,6 +122,7 @@ import { DiffFileTree } from "../diffs/DiffFileTree";
 import { getDiffHeaderFileKey } from "../diffs/diffHeaderClick";
 import { FileExplorerPane } from "../files/FileExplorerPane";
 import { useCodeViewFileReveal } from "../diffs/useCodeViewFileReveal";
+import { useCodeViewScrollRestore } from "../diffs/useCodeViewScrollRestore";
 import { useHideTestFiles } from "../diffs/useHideTestFiles";
 import { diffFileTreeEntries } from "../diffs/diffFileTree.logic";
 import { StyledDiffCodeView } from "../diffs/StyledDiffCodeView";
@@ -138,6 +142,7 @@ import {
 import { toastManager } from "../ui/toast";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import {
+  explainUnanchoredReviewSelection,
   getReviewPositionAnchor,
   InlineReviewThreads,
   PendingReviewCommentCard,
@@ -447,6 +452,9 @@ function newestCommitsFirst({ commits, provider }: PullRequestDetailView) {
   );
 }
 
+// Session-only: switching threads unmounts the panel, and the Code tab comes back as it was left.
+const foldsByScopeKey = new Map<string, PullRequestDiffFolds>();
+
 function PullRequestCodeTab({
   scrollerRef,
   environmentId,
@@ -501,17 +509,6 @@ function PullRequestCodeTab({
     diffLayout: settings.diffLayout,
     wordWrap: settings.wordWrap,
   }));
-  const [folds, setFolds] = useState(EMPTY_PULL_REQUEST_DIFF_FOLDS);
-  const foldGroup = (path: string) => {
-    const group = isTestChangedFile(path) ? folds.test : folds.source;
-    return group.override === null && settings.diffFilesCollapsed
-      ? { ...group, override: "folded" as const }
-      : group;
-  };
-  const setFoldChoices = (
-    path: string,
-    update: (choices: FileDiffFoldChoices) => FileDiffFoldChoices,
-  ) => setFolds((current) => withPullRequestDiffFold(current, isTestChangedFile(path), update));
   const [lastViewedFileKey, setLastViewedFileKey] = useState<string | null>(null);
   const [visibleCommitCount, setVisibleCommitCount] = useState(COMMIT_PAGE_SIZE);
   const diffLayout = settings.diffLayout;
@@ -548,12 +545,31 @@ function PullRequestCodeTab({
   // The panel keeps this mounted across pull requests, so an open composer would otherwise
   // survive the switch and attach its comment to whichever one is on screen when it is sent.
   const [stateScopeKey, setStateScopeKey] = useState(scopeKey);
+  const [folds, setFoldsState] = useState(
+    () => foldsByScopeKey.get(scopeKey) ?? EMPTY_PULL_REQUEST_DIFF_FOLDS,
+  );
+  const setFolds = (update: (current: PullRequestDiffFolds) => PullRequestDiffFolds) =>
+    setFoldsState((current) => {
+      const next = update(current);
+      foldsByScopeKey.set(scopeKey, next);
+      return next;
+    });
+  const foldGroup = (path: string) => {
+    const group = isTestChangedFile(path) ? folds.test : folds.source;
+    return group.override === null && settings.diffFilesCollapsed
+      ? { ...group, override: "folded" as const }
+      : group;
+  };
+  const setFoldChoices = (
+    path: string,
+    update: (choices: FileDiffFoldChoices) => FileDiffFoldChoices,
+  ) => setFolds((current) => withPullRequestDiffFold(current, isTestChangedFile(path), update));
   if (stateScopeKey !== scopeKey) {
     setStateScopeKey(scopeKey);
     setLastViewedFileKey(null);
     setDraft(null);
     setSelectedLines(null);
-    setFolds(EMPTY_PULL_REQUEST_DIFF_FOLDS);
+    setFoldsState(foldsByScopeKey.get(scopeKey) ?? EMPTY_PULL_REQUEST_DIFF_FOLDS);
     setVisibleCommitCount(COMMIT_PAGE_SIZE);
     setOrphansOpen(false);
     setSliceState({ key: scopeKey, cursor: null, slices: NO_SLICES });
@@ -1055,6 +1071,17 @@ function PullRequestCodeTab({
     if (nextCursor === null) return;
     setSliceState((previous) => ({ ...previous, cursor: nextCursor }));
   };
+  const codeViewScroll = useCodeViewScrollRestore(
+    scopeKey,
+    loadedSlices.length > 0 && nextCursor === null,
+    canLoadNextSlice ? loadNextSlice : null,
+  );
+  const attachCodeView = useStableCallback(
+    (handle: CodeViewHandle<ReviewAnnotationGroup, undefined> | null) => {
+      codeViewScroll.attach(handle);
+      codeViewReveal.attach(handle);
+    },
+  );
   const sentinelRef = (node: HTMLDivElement | null) => {
     if (node === null || !canLoadNextSlice) return;
     return observeIntersection(
@@ -1103,6 +1130,7 @@ function PullRequestCodeTab({
   const revealFile = (path: string, range?: SelectedLineRange) => {
     const item = items.find((candidate) => resolveFileDiffPath(candidate.fileDiff) === path);
     if (item === undefined) return;
+    codeViewScroll.discard();
     // Record the unfold even when already open, so a Viewed mark that loads later cannot fold it.
     setFoldChoices(path, (current) =>
       withFileDiffFold(current, buildFileDiffFoldKey(item.fileDiff), false),
@@ -1115,6 +1143,7 @@ function PullRequestCodeTab({
     const shownTestKeys = annotatedFiles.flatMap((file) =>
       isTestChangedFile(file.path) ? [file.foldKey] : [],
     );
+    codeViewScroll.discard();
     setFolds((current) =>
       foldAllPullRequestDiffs(
         current,
@@ -1129,6 +1158,7 @@ function PullRequestCodeTab({
   const beginComment = (
     range: SelectedLineRange | null,
     context: { item: CodeViewItem<ReviewAnnotationGroup> },
+    explainInvalidSelection = false,
   ) => {
     if (!range || !canSelectLines || withheldRefetching) return;
     const item = context.item;
@@ -1145,7 +1175,10 @@ function PullRequestCodeTab({
     const anchor =
       (sourceFile && resolveDiffReviewAnchor(sourceFile, range, rangeComments)) ??
       resolveDiffReviewAnchor(file, range, rangeComments);
-    if (anchor === null) return;
+    if (anchor === null) {
+      if (explainInvalidSelection) explainUnanchoredReviewSelection();
+      return;
+    }
     setDraft({
       identityKey: buildFileDiffIdentityKey(file),
       fileVersion: buildFileDiffContentVersion(file),
@@ -1266,8 +1299,13 @@ function PullRequestCodeTab({
     enableGutterUtility: canSelectLines && draft === null && !withheldRefetching,
     enableLineSelection: canSelectLines && draft === null && !withheldRefetching,
     onGutterUtilityClick: beginComment,
-    onLineSelectionEnd: beginComment,
+    // A gutter click also ends a selection, so only the selection explains a missing anchor.
+    onLineSelectionEnd: (
+      range: SelectedLineRange | null,
+      context: { item: CodeViewItem<ReviewAnnotationGroup> },
+    ) => beginComment(range, context, true),
     onPostRender: (fileContainer: HTMLElement, instance: object) => {
+      codeViewScroll.flush();
       codeViewReveal.flush();
       // Containers are reused across files, so the flag is set or cleared on every render.
       fileContainer.toggleAttribute(
@@ -1502,7 +1540,10 @@ function PullRequestCodeTab({
               className="min-w-0 max-w-64 shrink-[999]"
               aria-label={gt`Diff scope: ${{ scope: scopeLabel }}`}
             >
-              <span className={cn("truncate", selectedCommit && "hidden @xl:inline")}>
+              <span
+                className={cn("truncate", selectedCommit && "hidden @xl:inline")}
+                dir={textDirection(scopeLabel)}
+              >
                 {scopeLabel}
               </span>
               {selectedCommit ? (
@@ -1526,7 +1567,14 @@ function PullRequestCodeTab({
                   <DropdownMenuRadioItem key={entry.oid} value={entry.oid} closeOnClick>
                     <span className="flex items-center gap-2">
                       <SharedTooltipTrigger
-                        render={<span className="min-w-0 truncate">{entry.messageHeadline}</span>}
+                        render={
+                          <span
+                            className="min-w-0 truncate"
+                            dir={textDirection(entry.messageHeadline)}
+                          >
+                            {entry.messageHeadline}
+                          </span>
+                        }
                         label={entry.messageHeadline}
                       />
                       <span className="ml-auto shrink-0 font-mono text-xs text-muted-foreground">
@@ -2073,6 +2121,7 @@ function PullRequestCodeTab({
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <div
           className="relative min-h-0 min-w-0 flex-1"
+          aria-keyshortcuts="Space Shift+Space"
           onWheelCapture={codeViewReveal.cancel}
           onTouchStartCapture={codeViewReveal.cancel}
           onPointerDownCapture={codeViewReveal.cancel}
@@ -2103,7 +2152,8 @@ function PullRequestCodeTab({
                 node?.setAttribute("data-workspace-focus-default", "");
                 scrollerRef(node);
               }}
-              viewerRef={codeViewReveal.attach}
+              viewerRef={attachCodeView}
+              onScroll={codeViewScroll.onScroll}
               items={items}
               selectedLines={selectedLines}
               onSelectedLinesChange={setSelectedLines}
@@ -2135,6 +2185,7 @@ function PullRequestCodeTab({
                 },
               )} #${{ number: detail.number }} files`}
               entries={fileTreeEntries}
+              expansionKey={scopeKey}
               onSelectFile={revealFile}
               footer={
                 nextCursor === null ? null : (

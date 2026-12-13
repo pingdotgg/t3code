@@ -6,6 +6,7 @@ import {
   buildReviewSectionItems,
   filterReviewParsedDiffToFolder,
   resolveReviewSelectedSectionId,
+  reviewDefaultSectionFor,
   type ReviewRenderableFile,
   type ReviewSectionItem,
 } from "./reviewModel";
@@ -28,6 +29,17 @@ describe("resolveReviewSelectedSectionId", () => {
   it("shows the default while the picked section loads and returns to the pick once it does", () => {
     expect(resolveReviewSelectedSectionId([changes], "turn:2")).toBe("git:branch-range");
     expect(resolveReviewSelectedSectionId([turn, changes], "turn:2")).toBe("turn:2");
+  });
+
+  it("opens on the kind picked last, falling back to Changes while it is missing", () => {
+    const olderTurn = makeSection("turn:1");
+    const sections = [turn, olderTurn, changes];
+    expect(reviewDefaultSectionFor(sections, "turn:2")).toBe("latest-turn");
+    expect(reviewDefaultSectionFor(sections, "turn:1")).toBeNull();
+    expect(reviewDefaultSectionFor(sections, "git:branch-range")).toBe("branch-range");
+    expect(resolveReviewSelectedSectionId(sections, null, "latest-turn")).toBe("turn:2");
+    expect(resolveReviewSelectedSectionId([changes], null, "latest-turn")).toBe("git:branch-range");
+    expect(resolveReviewSelectedSectionId(sections, "turn:1", "latest-turn")).toBe("turn:1");
   });
 });
 

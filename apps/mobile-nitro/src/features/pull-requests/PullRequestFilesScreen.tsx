@@ -79,14 +79,14 @@ function FileRow(props: Rows["file"]) {
           {file.path.split("/").at(-1) ?? file.path}
         </Text>
         {file.previousPath ? (
-          <Text fontSize={12} color={theme.secondary} numberOfLines={1}>
+          <Text fontSize={12} color={theme.secondary} numberOfLines={1} iosRenderer="label">
             {m(msg`Renamed from ${{ path: file.previousPath }}`)}
           </Text>
         ) : null}
       </View>
-      <Text fontSize={13} fontWeight="semibold" color={theme.done}>{`+${file.additions}`}</Text>
+      <Text fontSize={13} fontWeight="semibold" color={theme.online}>{`+${file.additions}`}</Text>
       <Text fontSize={13} fontWeight="semibold" color={theme.danger}>{`−${file.deletions}`}</Text>
-      {props.viewed ? <Icon name="checkmark.circle.fill" size={17} color={theme.done} /> : null}
+      {props.viewed ? <Icon name="checkmark.circle.fill" size={17} color={theme.online} /> : null}
       <Icon name="chevron.right" size={12} color={theme.tertiary} />
     </Pressable>
   );

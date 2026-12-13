@@ -288,6 +288,58 @@ describe("readOpenCodeUsage", () => {
       });
     }).pipe(Effect.provide(NodeServices.layer)),
   );
+
+  it.effect("rereads only new OpenCode 2 messages after a WAL checkpoint", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "usage-reader-test-" });
+      const db = yield* openDatabase(path.join(dir, "opencode.db"));
+      yield* db.unsafe("PRAGMA journal_mode = WAL");
+      yield* db.unsafe("PRAGMA wal_autocheckpoint = 0");
+      yield* db.unsafe(
+        "CREATE TABLE session_message (id TEXT, session_id TEXT, type TEXT, seq INTEGER, time_created INTEGER, time_updated INTEGER, data TEXT)",
+      );
+      const created = 1780000000000;
+      const insert = (seq: number) =>
+        db.unsafe("INSERT INTO session_message VALUES (?, ?, ?, ?, ?, ?, ?)", [
+          `assistant-${seq}`,
+          "session-1",
+          "assistant",
+          seq,
+          created + seq,
+          created + seq,
+          JSON.stringify({
+            time: { created: created + seq },
+            model: { id: "big-pickle", providerID: "opencode" },
+            content: [],
+            cost: 0.01,
+            tokens: { input: 10, output: 2, reasoning: 0, cache: { read: 0, write: 0 } },
+          }),
+        ]);
+      for (let seq = 1; seq <= 5; seq++) yield* insert(seq);
+      assert.strictEqual((yield* readOpenCodeUsage(dir, 0)).files[0]?.records.length, 5);
+
+      yield* insert(6);
+      yield* db.unsafe("PRAGMA wal_checkpoint(TRUNCATE)");
+      let bodiesRead = 0;
+      const originalAll = NodeSqlite.StatementSync.prototype.all;
+      yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          vi.spyOn(NodeSqlite.StatementSync.prototype, "all").mockImplementation(function (
+            this: NodeSqlite.StatementSync,
+            ...params
+          ) {
+            if (this.sourceSQL.includes("data ->")) bodiesRead += params.length;
+            return originalAll.apply(this, params);
+          }),
+        ),
+        (spy) => Effect.sync(() => spy.mockRestore()),
+      );
+      assert.strictEqual((yield* readOpenCodeUsage(dir, 0)).files[0]?.records.length, 6);
+      assert.strictEqual(bodiesRead, 1);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
 });
 import * as NodeSqlite from "node:sqlite";
 

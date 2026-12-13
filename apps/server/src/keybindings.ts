@@ -715,12 +715,11 @@ const make = Effect.gen(function* () {
   });
 
   const start = Effect.gen(function* () {
-    const alreadyStarted = yield* Ref.get(startedRef);
+    const alreadyStarted = yield* Ref.getAndSet(startedRef, true);
     if (alreadyStarted) {
       return yield* Deferred.await(startedDeferred);
     }
 
-    yield* Ref.set(startedRef, true);
     const startup = Effect.gen(function* () {
       yield* startWatcher;
       yield* syncDefaultKeybindingsOnStartup;
@@ -760,9 +759,6 @@ const make = Effect.gen(function* () {
           // A saved rule overrides every inherited default for its command.
           let siblingDefaults: ReadonlyArray<KeybindingRule> = [];
           if (
-            (!replaceTarget ||
-              (replaceTarget.command === rule.command &&
-                DEFAULT_KEYBINDINGS.some((entry) => isSameKeybindingRule(entry, replaceTarget)))) &&
             !customConfig.some(({ rule: entry }) => entry?.command === rule.command) &&
             decodeResolvedKeybindingFromConfigExit(rule)._tag === "Success"
           ) {

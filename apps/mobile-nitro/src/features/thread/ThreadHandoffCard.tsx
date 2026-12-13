@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { environmentTurnedOff } from "@t3tools/client-runtime/state/connections";
 import { threadAwaitsAdoption } from "@t3tools/client-runtime/state/peerLinks";
 import {
   isAtomCommandInterrupted,
@@ -14,7 +15,7 @@ import { Text, View } from "nitro-ui-renderer";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { useIsFocused } from "../../lib/screenState.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { environmentPresentations } from "../../state/environments.ts";
+import { environmentCatalog, environmentPresentations } from "../../state/environments.ts";
 import {
   threadHandoffEnvironment,
   useCanMoveThreads,
@@ -96,6 +97,7 @@ export function ThreadHandoffCard(props: { readonly thread: EnvironmentThreadShe
     threadHandoffEnvironment.adopt.permissionAtom(thread.environmentId),
   );
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
+  const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
   const [cancelling, setCancelling] = useState(false);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const handoff = thread.handoff;
@@ -116,10 +118,12 @@ export function ThreadHandoffCard(props: { readonly thread: EnvironmentThreadShe
     latestRef.current = { moved, navigation, connection, title: thread.title };
   }, [moved, navigation, connection, thread.title]);
 
-  // A departed thread follows to the destination machine once focused, pairing first if needed.
+  // A departed thread follows to the destination machine once focused, pairing first if needed,
+  // unless the user switched that machine off; then this copy stays.
+  const turnedOff = moved !== null && environmentTurnedOff(catalog, moved.environmentId);
   useEffect(() => {
     const current = latestRef.current.moved;
-    if (movedId === undefined || current === null || !screenFocused) return;
+    if (movedId === undefined || current === null || !screenFocused || turnedOff) return;
     if (connectedThere) {
       latestRef.current.navigation.replace("Thread", {
         environmentId: current.environmentId,
@@ -132,7 +136,7 @@ export function ThreadHandoffCard(props: { readonly thread: EnvironmentThreadShe
     if (followTried.has(current.environmentId)) return;
     followTried.add(current.environmentId);
     void latestRef.current.connection.connect();
-  }, [movedId, connectedThere, screenFocused]);
+  }, [movedId, connectedThere, screenFocused, turnedOff]);
 
   if (handoff === null && threadAwaitsAdoption(thread)) {
     return <AdoptMovedThread thread={thread} canAdopt={canAdopt} />;
@@ -250,7 +254,19 @@ export function ThreadHandoffCard(props: { readonly thread: EnvironmentThreadShe
             label={m(msg("Dismiss"))}
             compact
             tone="text"
-            onPress={() => setDismissed(handoff.handoffId)}
+            onPress={() => {
+              // Hidden here at once; clearing it on the environment closes it on every device.
+              setDismissed(handoff.handoffId);
+              void runAtomCommand(
+                appAtomRegistry,
+                threadHandoffEnvironment.cancel,
+                {
+                  environmentId: thread.environmentId,
+                  input: { threadId: thread.id, handoffId: handoff.handoffId },
+                },
+                { reportFailure: false },
+              );
+            }}
           />
         </View>
       ) : null}

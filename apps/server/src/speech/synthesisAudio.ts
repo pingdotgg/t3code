@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - lamejs loads from disk outside the bundle.
+// oxlint-disable effecttsgo/node-builtin-import -- lamejs loads from disk outside the bundle.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
@@ -163,7 +163,7 @@ export function peakLimiter(sampleRate: number, channels: number, ceiling = 0.89
   // Starts with a span of silence, so even a peak at the very start ramps down in time.
   let held = new Float32Array(span * channels);
   // The targets of the last frames out, so a ramp continues across parts.
-  let recent: number[] = Array.from({ length: span }, () => 1);
+  const recent = new Float32Array(span).fill(1);
   let gain = 1;
   const run = (input: Float32Array, final: boolean) => {
     const samples = new Float32Array(held.length + input.length);
@@ -188,17 +188,18 @@ export function peakLimiter(sampleRate: number, channels: number, ceiling = 0.89
       if (window[0]! >= frame + span) window.shift();
       ahead[frame] = needed[window[0]!]!;
     }
-    const targets = [...recent, ...ahead.subarray(0, ready)];
-    let sum = recent.reduce((total, target) => total + target, 0);
+    let sum = 0;
+    for (const target of recent) sum += target;
     const out = new Float32Array(ready * channels);
     for (let frame = 0; frame < ready; frame++) {
-      sum += targets[span + frame]! - targets[frame]!;
+      sum += ahead[frame]! - (frame < span ? recent[frame]! : ahead[frame - span]!);
       const ramp = sum / span;
       gain = ramp < gain ? ramp : gain + (ramp - gain) * release;
       for (let channel = 0; channel < channels; channel++)
         out[frame * channels + channel] = samples[frame * channels + channel]! * gain;
     }
-    recent = targets.slice(ready);
+    if (ready >= span) recent.set(ahead.subarray(ready - span, ready));
+    else recent.copyWithin(0, ready).set(ahead.subarray(0, ready), span - ready);
     held = samples.slice(ready * channels);
     return out;
   };
