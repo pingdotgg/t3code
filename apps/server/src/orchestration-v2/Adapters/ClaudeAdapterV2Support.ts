@@ -346,7 +346,8 @@ export const layerQueryRunner: Layer.Layer<
           catch: (cause) => new ClaudeAgentSdkQueryRunnerError({ cause, method: "load" }),
         }).pipe(
           Effect.flatMap(({ makeClaudeQueryRunner }) =>
-            makeClaudeQueryRunner.pipe(Effect.provide(services)),
+            // The layer's own context, as an eager build had: merging would keep the first caller's span.
+            makeClaudeQueryRunner.pipe(Effect.setContext(services)),
           ),
           Effect.tap((runner) =>
             Effect.sync(() => {

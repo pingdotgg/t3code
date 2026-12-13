@@ -1002,9 +1002,15 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
           platform,
           baseEnv: environment,
         });
-        const { makeAntigravityAcpRuntime } = yield* Effect.promise(
-          () => import("./acp/AntigravityAcpSupport.ts"),
-        );
+        const { makeAntigravityAcpRuntime } = yield* Effect.tryPromise({
+          try: () => import("./acp/AntigravityAcpSupport.ts"),
+          catch: (cause) =>
+            new AntigravityInstallationError({
+              operation: "verify",
+              detail: "Failed to load the Antigravity ACP runtime.",
+              cause,
+            }),
+        });
         const runtime = yield* makeAntigravityAcpRuntime({
           spawn: buildAntigravityAcpSpawnInput({
             installation: executable,

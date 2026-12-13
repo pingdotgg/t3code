@@ -602,7 +602,7 @@ const makeOpenCodeRuntime = Effect.gen(function* () {
       catch: (cause) =>
         new OpenCodeRuntimeError({
           operation: "createOpenCodeSdkClient",
-          detail: `Failed to load the OpenCode SDK: ${openCodeRuntimeErrorDetail(cause)}`,
+          detail: "Failed to load the OpenCode SDK.",
           cause,
         }),
     });
