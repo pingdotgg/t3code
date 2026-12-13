@@ -124,7 +124,20 @@ describe("Codex replay fixtures", () => {
       const driver = fixture.providers.find((provider) => provider.driver === "codex")!;
       const result = yield* runReplayFixture({
         fixtureName: fixture.name,
-        buildInput: fixture.buildInput,
+        // The closure follows the parent's completion, so thread idle does not cover it. The
+        // parent's item is the last record the closure persists.
+        buildInput: () => ({
+          steps: [
+            ...fixture.buildInput().steps,
+            {
+              type: "await_run_status",
+              targetRunIndex: 1,
+              status: "completed",
+              waitForTurnItemType: "subagent",
+              waitForTurnItemStatus: "interrupted",
+            },
+          ],
+        }),
         driver: { ...driver, assertOutput: () => undefined },
         harness: CodexOrchestratorReplayHarness,
         materializeWorkspace: (transcript, workspace) =>
