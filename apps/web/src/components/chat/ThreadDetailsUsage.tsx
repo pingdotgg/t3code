@@ -17,10 +17,12 @@ import {
 import { formatDuration, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 import { Link } from "@tanstack/react-router";
 import { groupBy } from "effect/Array";
+import * as Schema from "effect/Schema";
 import { msg, part, plural, useGT, useMessages } from "gt-react";
 import { ChevronDownIcon, TrendingUpIcon } from "lucide-react";
 import { useId, useRef, useState, type ReactNode, type RefObject } from "react";
 
+import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useEnvironmentScope } from "../../state/session";
@@ -46,6 +48,8 @@ import {
   resolveThreadDetailsLimits,
   resolveThreadHttpQuotas,
 } from "./ThreadDetailsUsage.logic";
+
+const CollapsedLimitGroups = Schema.Array(Schema.String);
 
 const PACE_LABEL: Record<LimitPace, string> = {
   ahead: msg("Ahead of pace"),
@@ -83,6 +87,11 @@ export function ThreadDetailsUsage({
   const gt = useGT();
   const m = useMessages();
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
+  const [collapsed, setCollapsed] = useLocalStorage(
+    `t3code:thread-details:collapsed-limits:${JSON.stringify([environmentId, providerInstanceId])}`,
+    [],
+    CollapsedLimitGroups,
+  );
   const limitsRef = useRef<HTMLDivElement>(null);
   const nowMinute = useNowMinute();
   const now = Date.parse(`${nowMinute}:00Z`);
@@ -151,7 +160,17 @@ export function ThreadDetailsUsage({
           }));
           const summary = limits.length > 3 ? limits.slice(0, 2) : limits;
           return (
-            <Collapsible key={key} defaultOpen className="col-span-3 min-w-0">
+            <Collapsible
+              key={key}
+              open={!collapsed.includes(key)}
+              onOpenChange={(open) =>
+                setCollapsed((groups) => {
+                  const others = groups.filter((id) => id !== key);
+                  return open ? others : [...others, key];
+                })
+              }
+              className="col-span-3 min-w-0"
+            >
               <CollapsibleTrigger render={<ThreadDetailsControl />} className="group/limits">
                 {driver ? (
                   <ProviderInstanceIcon
