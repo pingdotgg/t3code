@@ -38,6 +38,7 @@ final class ToolOutputTextView: AccessibleTextView, FindText {
     private var target: Target?
     private var scheduled = false
     private var repairedViewport = false
+    private var resizing = false
     private var highlightRange: NSRange?
     var followsOutputEnd = false
 
@@ -72,7 +73,8 @@ final class ToolOutputTextView: AccessibleTextView, FindText {
 
     private var readingTarget: Target? {
         if let target { return target }
-        guard bounds.minY + adjustedContentInset.top > 0, let (start, distance) = topReadingPosition,
+        guard bounds.minY + adjustedContentInset.top > 0,
+              let (start, distance) = resizing ? visibleReadingPosition : topReadingPosition,
               let range = textRange(from: start, to: start) else { return nil }
         return (range, distance)
     }
@@ -283,10 +285,13 @@ final class ToolOutputTextView: AccessibleTextView, FindText {
                 // The keyboard can shorten the pane without another text layout.
                 scheduleMatchCheck()
             }
-            guard newValue.width != bounds.width, bounds.width > 0, newValue.width > 0 else {
+            guard !resizing, newValue.width != bounds.width, bounds.width > 0, newValue.width > 0 else {
                 super.bounds = newValue
                 return
             }
+            // Reading the top line can ask Auto Layout to apply this same width again.
+            resizing = true
+            defer { resizing = false }
             // An animated text container can apply stale geometry when the fold ends.
             UIView.performWithoutAnimation {
                 // Rewrapping changes the first word of a line. Reuse the same character

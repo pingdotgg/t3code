@@ -109,6 +109,10 @@ extension UITextView {
     // A hit test then returns the end of the document, many screens away.
     var topReadingPosition: (position: UITextPosition, distance: CGFloat)? {
         layoutIfNeeded()
+        return visibleReadingPosition
+    }
+
+    var visibleReadingPosition: (position: UITextPosition, distance: CGFloat)? {
         let top = bounds.minY + adjustedContentInset.top
         guard let start = closestPosition(to: CGPoint(x: textContainerInset.left, y: top)) else { return nil }
         let rect = caretRect(for: start)

@@ -4,6 +4,46 @@ import XCTest
 
 final class MarkdownAccessibilityTests: XCTestCase {
     @MainActor
+    func testReturningToScrolledOutputOnTheCoverKeepsTheTopLine() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.keyWindow
+        let window = UIWindow(windowScene: scene)
+        defer {
+            window.isHidden = true
+            previous?.makeKey()
+        }
+        let navigation = UINavigationController(rootViewController: UIViewController())
+        window.rootViewController = navigation
+        window.makeKeyAndVisible()
+        let reader = OutputReaderController()
+        reader.loadViewIfNeeded()
+        let text = reader.text
+        reader.display((0..<300).map { "Check \($0) " + String(repeating: "station ", count: 13) }.joined(separator: "\n"))
+
+        func show(width: CGFloat) async {
+            navigation.view.frame.size.width = width
+            navigation.view.layoutIfNeeded()
+            text.setNeedsLayout()
+            navigation.pushViewController(reader, animated: false)
+            navigation.view.layoutIfNeeded()
+            await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+            window.layoutIfNeeded()
+        }
+
+        await show(width: 670)
+        text.contentOffset.y = 1300
+        let start = try XCTUnwrap(text.topReadingPosition)
+        let offset = text.offset(from: text.beginningOfDocument, to: start.position)
+        XCTAssertGreaterThan(offset, 0)
+        navigation.popViewController(animated: false)
+        navigation.view.layoutIfNeeded()
+        await show(width: 466)
+        let position = try XCTUnwrap(text.position(from: text.beginningOfDocument, offset: offset))
+        let top = text.bounds.minY + text.adjustedContentInset.top
+        XCTAssertEqual(text.caretRect(for: position).minY - top, start.distance, accuracy: 1)
+    }
+
+    @MainActor
     func testFindReachesOtherPartsOfAnAttachmentAndWraps() async throws {
         let reader = OutputReaderController()
         reader.loadViewIfNeeded()
