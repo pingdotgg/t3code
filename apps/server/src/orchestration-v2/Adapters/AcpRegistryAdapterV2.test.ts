@@ -3193,6 +3193,123 @@ describe("AcpRegistryAdapterV2", () => {
     }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
 
+  it.effect.each([
+    {
+      agent: "Qwen Code",
+      commandPath: "/usr/local/bin/qwen",
+      commandArgs: ["--acp"],
+      // Qwen Code 0.29.10 as recorded from a live `qwen --acp` turn.
+      toolCall: {
+        toolCallId: "ask-color",
+        title: "Ask user 1 question",
+        kind: "think",
+        status: "pending",
+        rawInput: {
+          questions: [
+            {
+              question: "Which color do you prefer?",
+              header: "Color",
+              options: [{ label: "Red" }, { label: "Blue" }],
+              multiSelect: false,
+            },
+          ],
+        },
+        _meta: { toolName: "ask_user_question", qwenInteractionKind: "user_question" },
+      },
+      options: [
+        { optionId: "proceed_once", name: "Submit", kind: "allow_once" },
+        { optionId: "cancel", name: "Cancel", kind: "reject_once" },
+      ],
+    },
+    {
+      agent: "Command Code",
+      commandPath: "/usr/local/bin/cmd",
+      commandArgs: ["acp"],
+      // Command Code's requestQuestion() encodes each answer as its own allow_once option.
+      toolCall: {
+        toolCallId: "ask-color",
+        title: "ask_user_question",
+        kind: "other",
+        status: "pending",
+        rawInput: {
+          questions: [
+            {
+              question: "Which color do you prefer?",
+              header: "Color",
+              options: [{ label: "Red (Recommended)" }, { label: "Blue" }],
+              multiSelect: false,
+            },
+          ],
+        },
+      },
+      options: [
+        { optionId: "option_0", name: "Red (Recommended)", kind: "allow_once" },
+        { optionId: "option_1", name: "Blue", kind: "allow_once" },
+      ],
+    },
+  ])(
+    "asks the user a local $agent agent's question in full access instead of answering it",
+    ({ commandPath, commandArgs, toolCall, options }) =>
+      Effect.gen(function* () {
+        const session = yield* openClaudeReplaySession(
+          [
+            ...claudeFrames.open.map((entry) =>
+              entry.frame.method === "initialize" && entry.type === "emit_inbound"
+                ? {
+                    ...entry,
+                    frame: {
+                      ...entry.frame,
+                      result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] },
+                    },
+                  }
+                : entry,
+            ),
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "session/prompt", params: "<any>" },
+            },
+            {
+              type: "emit_inbound",
+              frame: {
+                kind: "request",
+                method: "session/request_permission",
+                params: { sessionId: CLAUDE_ROOT_SESSION, toolCall, options },
+              },
+            },
+            {
+              type: "expect_outbound",
+              frame: { kind: "response", method: "session/request_permission", result: "<any>" },
+            },
+            {
+              type: "emit_inbound",
+              frame: {
+                kind: "response",
+                method: "session/prompt",
+                result: { stopReason: "end_turn" },
+              },
+            },
+            claudeFrames.closeRequest,
+            claudeFrames.closed,
+          ],
+          undefined,
+          false,
+          { source: "local", commandPath, commandArgs },
+          undefined,
+          "full-access",
+        );
+        yield* session.runtime.startTurn(session.turnInput(1)).pipe(Effect.forkScoped);
+        const seen = yield* session.until(
+          (event) =>
+            event.type === "turn.terminal" ||
+            (event.type === "runtime_request.updated" && event.runtimeRequest.status === "pending"),
+        );
+        const first = seen.at(-1)!;
+        assert.equal(first.type, "runtime_request.updated");
+        if (first.type !== "runtime_request.updated") return;
+        assert.equal(first.runtimeRequest.kind, "user_input");
+      }).pipe(Effect.provide(layerTest), Effect.scoped),
+  );
+
   it.effect.each(["error", "end_turn"])(
     "hands live Claude child tools to the next run after %s and keeps nested output in the child",
     (stopReason) =>
