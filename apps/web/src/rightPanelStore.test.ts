@@ -25,6 +25,7 @@ beforeEach(() => {
   useClosedViewStore.setState({ entries: [] });
   useDiffPanelStore.setState({
     byThreadKey: {},
+    defaultScope: "branch",
     branchBaseRefByThreadKey: {},
     gitRepositoryPathByThreadKey: {},
   });
@@ -187,7 +188,7 @@ describe("rightPanelStore", () => {
     expect(store.openProactive(refA, completedDiff, store.getUserActionRevision(refA))).toBe(true);
 
     expect(selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, refA)).toBe("diff");
-    expect(selectThreadDiffPanelSelection(useDiffPanelStore.getState().byThreadKey, refA)).toEqual({
+    expect(selectThreadDiffPanelSelection(useDiffPanelStore.getState(), refA)).toEqual({
       kind: "turn",
       turnId: completedDiff.turnId,
       filePath: null,
