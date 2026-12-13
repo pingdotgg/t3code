@@ -1184,20 +1184,11 @@ export function EnvironmentProviderSettings({
         <SettingsRow
           {...searchableSetting("provider-auto-update")}
           settingKeys={["autoUpdateProviders"]}
-          description={
-            settings.enableProviderUpdateChecks
-              ? gt`Install newer provider CLIs on ${{ environment: environmentLabel }} when no agent is working. Pinned or manually installed CLIs are left alone.`
-              : gt`Turn on provider update checks in Maintenance settings to update provider CLIs automatically.`
-          }
+          description={gt`Install newer provider CLIs when no agent is working. Needs provider update checks; pinned or manually installed CLIs are left alone.`}
           control={
             <Switch
               checked={settings.autoUpdateProviders}
-              disabled={
-                readOnly ||
-                !canWriteSettings ||
-                !canManageProviders ||
-                (!settings.enableProviderUpdateChecks && !settings.autoUpdateProviders)
-              }
+              disabled={readOnly || !canWriteSettings || !canManageProviders}
               onCheckedChange={(checked) =>
                 updateSettings({ autoUpdateProviders: Boolean(checked) })
               }

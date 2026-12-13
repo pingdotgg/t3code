@@ -20552,12 +20552,7 @@
   "6e01051c277edcf0": "Streamowanie odpowiedzi",
   "bcc780e6b128c078": "Sprawdzanie aktualizacji dostawców",
   "43ce31475247915b": "Automatycznie aktualizuj CLI dostawców",
-  "690ffa21900823bf": [
-    "Instaluj nowsze CLI dostawców na ",
-    ["environment"],
-    ", gdy żaden agent nie pracuje. Przypięte lub ręcznie zainstalowane CLI pozostają bez zmian."
-  ],
-  "02b4f04e2b76ee6f": "Włącz sprawdzanie aktualizacji dostawców w ustawieniach konserwacji, aby automatycznie aktualizować CLI dostawców.",
+  "f1dda22dd1fee9bf": "Instaluj nowsze narzędzia CLI dostawców, gdy żaden agent nie pracuje. Wymaga sprawdzania aktualizacji dostawców; przypięte lub ręcznie zainstalowane CLI pozostają bez zmian.",
   "57f49234792f5ab8": "Kontynuuj wątki po restartach",
   "786cf46a0c226dc5": "Aktywność w tle",
   "ed2b58aa84b4ca1c": "Nie usypiaj podczas pracy agentów",

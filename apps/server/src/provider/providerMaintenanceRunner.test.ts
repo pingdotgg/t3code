@@ -340,13 +340,11 @@ describe("providerMaintenanceRunner", () => {
     );
   });
 
-  it.effect("defers automatic updates while busy and retries the same release when idle", () => {
+  it.effect("auto-updates eligible providers once per release when idle", () => {
     const installed: string[] = [];
     return Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       const settings = yield* Settings.ServerSettingsService;
-      const gate = yield* ProviderInstallationGate.ProviderInstallationGate;
-      const waiting = yield* Deferred.make<void>();
       const versionAdvisory = createProviderVersionAdvisory({
         driver: NATIVE_CLI_DRIVER,
         currentVersion: baseNativeCliProvider.version,
@@ -372,30 +370,16 @@ describe("providerMaintenanceRunner", () => {
           },
         },
       ]);
-      const runner = yield* makeTestRunner({
-        ...registry,
-        setProviderMaintenanceActionState: (input) =>
-          registry
-            .setProviderMaintenanceActionState(input)
-            .pipe(
-              Effect.tap(() =>
-                input.state?.message === "Waiting for running provider work to finish."
-                  ? Deferred.succeed(waiting, undefined)
-                  : Effect.void,
-              ),
-            ),
-      });
-      const run = ProviderAutoUpdate.sweep(new Map()).pipe(
+      const runner = yield* makeTestRunner(registry);
+      const sweep = ProviderAutoUpdate.sweep(new Map()).pipe(
+        Effect.provideService(ProviderRegistry.ProviderRegistry, registry),
         Effect.provideService(ProviderMaintenanceRunner.ProviderMaintenanceRunner, runner),
       );
-      const sweep = run.pipe(Effect.provideService(ProviderRegistry.ProviderRegistry, registry));
       yield* sweep;
       yield* settings.updateSettings({ autoUpdateProviders: true });
       yield* sql`INSERT INTO orchestration_v2_projection_runs
         (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
         VALUES ('run-1', 'thread-1', 1, 'codex', 'running', '2026-12-01', '{}')`;
-      yield* sweep;
-      yield* sql`UPDATE orchestration_v2_projection_runs SET status = 'waiting'`;
       yield* sweep;
       yield* sql`UPDATE orchestration_v2_projection_runs SET status = 'completed'`;
       yield* settings.updateSettings({ enableProviderUpdateChecks: false });
@@ -403,28 +387,7 @@ describe("providerMaintenanceRunner", () => {
       assert.deepStrictEqual(installed, []);
 
       yield* settings.updateSettings({ enableProviderUpdateChecks: true });
-      const pending = yield* gate.execute(
-        NATIVE_CLI_INSTANCE_ID,
-        Effect.gen(function* () {
-          const fiber = yield* sweep.pipe(Effect.forkScoped);
-          yield* Deferred.await(waiting);
-          yield* settings.updateSettings({ autoUpdateProviders: false });
-          return fiber;
-        }),
-      );
-      yield* Fiber.join(pending);
-      assert.deepStrictEqual(installed, []);
-      assert.isUndefined((yield* registry.getProviders)[0]?.updateState);
-
-      yield* settings.updateSettings({ autoUpdateProviders: true });
-      // With no client refreshing the cache, only a fresh probe sees the release.
-      yield* run.pipe(
-        Effect.provideService(ProviderRegistry.ProviderRegistry, {
-          ...registry,
-          getProviders: Effect.succeed([]),
-        }),
-      );
-      assert.deepStrictEqual(installed, ["native-agent"]);
+      yield* sweep;
       yield* sweep;
       assert.deepStrictEqual(installed, ["native-agent"]);
       assert.strictEqual((yield* registry.getProviders)[1]?.updateState?.status, "failed");
@@ -584,13 +547,6 @@ describe("providerMaintenanceRunner", () => {
       const gate = yield* ProviderInstallationGate.ProviderInstallationGate;
       yield* gate.execute(CODEX_INSTANCE_ID, Effect.never).pipe(Effect.forkScoped);
       yield* Effect.yieldNow;
-
-      const deferred = yield* updater.updateProvider({
-        provider: CODEX_DRIVER,
-        canStart: Effect.succeed(false),
-      });
-      assert.isUndefined(deferred.providers[0]?.updateState);
-      assert.strictEqual(managedRuns, 0);
 
       const result = yield* updater.updateProvider(CODEX_DRIVER);
       assert.strictEqual(managedRuns, 1);

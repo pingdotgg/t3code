@@ -19165,12 +19165,7 @@
   "6e01051c277edcf0": "Affichage progressif des réponses",
   "bcc780e6b128c078": "Vérification des mises à jour des fournisseurs",
   "43ce31475247915b": "Mettre à jour automatiquement les CLI des fournisseurs",
-  "690ffa21900823bf": [
-    "Installer les nouvelles CLI des fournisseurs sur ",
-    ["environment"],
-    " lorsqu’aucun agent ne travaille. Les CLI épinglées ou installées manuellement ne sont pas modifiées."
-  ],
-  "02b4f04e2b76ee6f": "Activez la vérification des mises à jour des fournisseurs dans Maintenance pour mettre à jour les CLI automatiquement.",
+  "f1dda22dd1fee9bf": "Installer les CLI des fournisseurs plus récentes lorsqu'aucun agent ne travaille. Nécessite la vérification des mises à jour des fournisseurs ; les CLI épinglées ou installées manuellement ne sont pas modifiées.",
   "57f49234792f5ab8": "Poursuivre les fils après un redémarrage",
   "786cf46a0c226dc5": "Activité en arrière-plan",
   "ed2b58aa84b4ca1c": "Empêcher la mise en veille pendant que les agents travaillent",
