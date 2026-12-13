@@ -508,6 +508,35 @@ it.layer(
     Layer.provideMerge(NodeServices.layer),
   ),
 )("static HTTP responses", (it) => {
+  it.effect("skips compression only for direct local requests for built assets", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const staticDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-static-local-" });
+      const file = "assets/client-12345678.js";
+      yield* fs.makeDirectory(path.join(staticDir, ".vite"));
+      yield* fs.makeDirectory(path.join(staticDir, "assets"));
+      yield* fs.writeFileString(
+        path.join(staticDir, ".vite", "manifest.json"),
+        JSON.stringify({ client: { file } }),
+      );
+      yield* fs.writeFileString(path.join(staticDir, file), "a".repeat(4096));
+      const request = yield* makeStaticRequest(staticDir);
+      const headers = { "accept-encoding": "gzip" };
+      const local = yield* request("/" + file, { headers });
+      expect(local.headers["content-encoding"]).toBeUndefined();
+      expect(local.headers.vary).toContain("Accept-Encoding");
+      expect(yield* local.text).toBe("a".repeat(4096));
+      for (const forwarded of [
+        { ...headers, "x-forwarded-for": "192.0.2.1" },
+        { "accept-encoding": "gzip, identity;q=0" },
+      ]) {
+        const response = yield* request("/" + file, { method: "HEAD", headers: forwarded });
+        expect(response.headers["content-encoding"]).toBe("gzip");
+      }
+    }),
+  );
+
   it.effect("revalidates non-HTML files and returns changed contents", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

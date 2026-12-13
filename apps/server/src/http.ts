@@ -1012,11 +1012,26 @@ const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
           }
         : {};
     };
-    const headers: Record<string, string> = {
+    const baseHeaders: Record<string, string> = {
       "Cache-Control": cacheControl,
       ...(isHtml ? SPA_FRAME_HEADERS : {}),
-      ...validators(fileInfo),
     };
+    // Direct local clients can read built assets faster over loopback than we can
+    // compress them. Keep negotiation for proxies and explicit identity preferences.
+    if (
+      immutable &&
+      isLoopbackHostname(url.value.hostname) &&
+      Option.exists(request.remoteAddress, isLoopbackHostname) &&
+      !request.headers.forwarded &&
+      !request.headers["x-forwarded-for"] &&
+      !request.headers["x-forwarded-host"] &&
+      !request.headers["x-forwarded-proto"] &&
+      !/identity|\*/i.test(request.headers["accept-encoding"] ?? "")
+    ) {
+      baseHeaders["Content-Encoding"] = "identity";
+      baseHeaders.Vary = "Accept-Encoding";
+    }
+    const headers = { ...baseHeaders, ...validators(fileInfo) };
     const etag = headers.ETag;
     const lastModified = headers["Last-Modified"];
 
@@ -1042,8 +1057,7 @@ const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
       const info = yield* fileSystem.stat(filePath);
       return HttpServerResponse.uint8Array(bytes, {
         headers: {
-          "Cache-Control": cacheControl,
-          ...(isHtml ? SPA_FRAME_HEADERS : {}),
+          ...baseHeaders,
           ...validators({ ...info, size: ByteSize.bytes(bytes.byteLength) }),
         },
         contentType,

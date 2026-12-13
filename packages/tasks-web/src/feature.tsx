@@ -218,7 +218,8 @@ export const TASKS_WEB_FEATURE = defineExperimentalWebFeature({
       description: msg("Live threads, subagents, releases, and schedules."),
       shortcut: "K",
       icon: CpuIcon,
-      load: () => import("./ui/TasksPanel.tsx"),
+      load: () =>
+        import("./ui/CueBrainView.tsx").then(({ CueBrainView }) => ({ default: CueBrainView })),
     },
     {
       id: "instructions",

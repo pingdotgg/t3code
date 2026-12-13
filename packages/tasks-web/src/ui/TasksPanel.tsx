@@ -17,7 +17,6 @@ import {
 import { AutomationsView } from "../planner/ui/AutomationsView.tsx";
 import { PlannerView } from "../planner/ui/PlannerView.tsx";
 import { windowStoreFor } from "../planner/windows/windowStore.ts";
-import { CueBrainView } from "./CueBrainView.tsx";
 import { openTaskInPanel, setPanelTaskKey } from "./openTask.ts";
 import { taskKey } from "./shared.ts";
 import { shownTasksGrouping, useTaskList } from "./useTaskList.ts";
@@ -26,20 +25,6 @@ import { useTasksWorkspaceData } from "./useWorkspaceData.ts";
 import { type TaskFiltersScope, useTasksPageFilters } from "./pageFilters.ts";
 import { usePagesProjectFilter } from "./usePagesProjectFilter.ts";
 import { ProjectFilterSelect } from "./ProjectFilterSelect.tsx";
-
-/**
- * The Cue right-panel surface beside a thread: one unified proactive sidebar
- * (Needs you deck, Working strip, and live Schedules) with no tab switching.
- */
-export default function TasksPanel(props: ExperimentalWebRightPanelSurfaceProps) {
-  return (
-    <CueBrainView
-      environmentId={props.environmentId}
-      threadId={props.threadId}
-      projectId={props.projectId}
-    />
-  );
-}
 
 /** Which list a launcher entry of its own opens: one view, with no switches. */
 type TasksPanelEntry = "my-tasks" | "worker-tasks" | "automations" | "routines";
