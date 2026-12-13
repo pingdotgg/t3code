@@ -68,7 +68,6 @@ interface AppearancePreferencesContextValue {
   readonly themeVariablesByAppearance: Readonly<
     Record<MobileThemeAppearance, MobileThemeVariables>
   >;
-  readonly systemColorPalettes: ReturnType<typeof readSystemColorPalettes>;
   readonly isReady: boolean;
   readonly setThemeIdForAppearance: (
     appearance: MobileThemeAppearance,
@@ -120,6 +119,13 @@ const systemColorPalettesAtom = Atom.make((get): MaterialYouPalettes | null => {
   });
   return initial;
 }).pipe(Atom.withLabel("mobile:system-color-palettes"));
+
+const noSystemColorPalettesAtom = Atom.make<MaterialYouPalettes | null>(null);
+
+/** The wallpaper palettes, for previews of Material You while another theme is on screen. */
+export function useSystemColorPalettes() {
+  return useAtomValue(systemColorPalettesAtom);
+}
 
 function resolveThemeVariablesByAppearance(
   themeIds: MobileThemeIds,
@@ -189,20 +195,9 @@ function currentRuntimeState() {
   return appliedRuntimeState ?? appAtomRegistry.get(themeRuntimeStateAtom);
 }
 
-/**
- * App-lifetime: applies theme preferences to the native runtime and holds the
- * system palette listeners. Holding them here instead of `keepAlive` lets the
- * fast-refresh disposer release the replaced module's AppState listeners.
- */
+/** App-lifetime: applies theme preferences to the native runtime. */
 export function installAppearanceRuntime(): () => void {
-  const unsubscribeRuntime = appAtomRegistry.subscribe(themeRuntimeStateAtom, applyThemeRuntime, {
-    immediate: true,
-  });
-  const releasePalettes = appAtomRegistry.mount(systemColorPalettesAtom);
-  return () => {
-    unsubscribeRuntime();
-    releasePalettes();
-  };
+  return appAtomRegistry.subscribe(themeRuntimeStateAtom, applyThemeRuntime, { immediate: true });
 }
 
 export function AppearancePreferencesProvider(props: { readonly children: ReactNode }) {
@@ -230,7 +225,13 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
   );
   const themeId = themeIds[themeAppearance];
   const systemColorsActive = themeId === "material-you" && isSystemColorsAvailable;
-  const systemColorPalettes = useAtomValue(systemColorPalettesAtom);
+  // Only a Material You theme reads the wallpaper palettes, a native call and two listeners.
+  const systemColorPalettes = useAtomValue(
+    isSystemColorsAvailable &&
+      (themeIds.light === "material-you" || themeIds.dark === "material-you")
+      ? systemColorPalettesAtom
+      : noSystemColorPalettesAtom,
+  );
   const themeVariablesByAppearance = resolveThemeVariablesByAppearance(
     themeIds,
     systemColorPalettes,
@@ -340,7 +341,6 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
       systemColorsActive,
       themeVariables,
       themeVariablesByAppearance,
-      systemColorPalettes,
       isReady,
       setThemeIdForAppearance,
       setThemeIdForBothAppearances,
@@ -369,7 +369,6 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
       systemColorsActive,
       themeVariables,
       themeVariablesByAppearance,
-      systemColorPalettes,
       isReady,
       setThemeIdForAppearance,
       setThemeIdForBothAppearances,

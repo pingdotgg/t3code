@@ -4,6 +4,7 @@ import type { NavigationState } from "@react-navigation/native";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 
+import { whenLaunchSettled } from "../../lib/launchSettled";
 import { whenRootNavigationReady } from "../../lib/rootNavigation";
 import { consumeAndroidLaunchIntent } from "../../native/androidLaunchIntent";
 import { environmentCatalog } from "../../connection/catalog";
@@ -177,13 +178,21 @@ export function installAppShortcuts(navigate: (href: string) => void): () => voi
       navigate(href);
     }
   });
-  if (Platform.OS !== "android") {
-    return () => {
-      disposed = true;
-      subscription.remove();
-    };
+  let disposeRecents = () => {};
+  // The launcher list reads storage and calls the shortcut manager, which the first frame skips.
+  if (Platform.OS === "android") {
+    void whenLaunchSettled().then(() => {
+      if (!disposed) disposeRecents = installRecentThreadShortcuts();
+    });
   }
+  return () => {
+    disposed = true;
+    subscription.remove();
+    disposeRecents();
+  };
+}
 
+function installRecentThreadShortcuts(): () => void {
   const recents = createRecentThreadShortcuts({
     load: loadRecentThreadShortcuts,
     save: saveRecentThreadShortcuts,
@@ -203,9 +212,7 @@ export function installAppShortcuts(navigate: (href: string) => void): () => voi
     { immediate: true },
   );
   return () => {
-    disposed = true;
     if (installedRecents === recents) installedRecents = null;
-    subscription.remove();
     unsubscribe();
     unsubscribeCatalog();
   };

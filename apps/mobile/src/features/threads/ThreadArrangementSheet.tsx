@@ -1,6 +1,5 @@
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import { SheetHeader } from "../../components/ui/SheetHeader";
-import { appAtomRegistry } from "../../state/atom-registry";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
@@ -33,11 +32,7 @@ import {
   useOlderSettledShelf,
   useOlderSettledShelfGrowth,
 } from "../../state/olderSettledShelf";
-import {
-  pendingThreadOrderAtom,
-  threadDropBusyAtom,
-  threadArrangementOpenAtom,
-} from "../../state/thread-order";
+import { pendingThreadOrderAtom, threadDropBusyAtom } from "../../state/thread-order";
 import { queuedThreadKeysAtom } from "../../state/use-thread-outbox";
 import { useThreadListActions } from "../home/useThreadListActions";
 import {
@@ -183,7 +178,7 @@ function DragHandle(props: {
   );
 }
 
-function ThreadArrangementSheet(props: { onClose: () => void }) {
+export function ThreadArrangementSheet(props: { onClose: () => void }) {
   const gt = useGT();
   const m = useMessages();
   const { appearance } = useAppearancePreferences();
@@ -661,11 +656,4 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
       </GestureHandlerRootView>
     </Modal>
   );
-}
-
-export function ThreadArrangementHost() {
-  const open = useAtomValue(threadArrangementOpenAtom);
-  return open ? (
-    <ThreadArrangementSheet onClose={() => appAtomRegistry.set(threadArrangementOpenAtom, false)} />
-  ) : null;
 }

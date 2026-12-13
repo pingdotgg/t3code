@@ -6,7 +6,7 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
 }
 
-const MEDIUM_LAYOUT_MIN_WIDTH = 600;
+export const MEDIUM_LAYOUT_MIN_WIDTH = 600;
 const EXPANDED_LAYOUT_MIN_WIDTH = 720;
 const SPLIT_LAYOUT_MIN_HEIGHT = 600;
 

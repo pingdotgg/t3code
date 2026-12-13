@@ -60,6 +60,7 @@ import {
   deriveWorkspacePaneLayout,
   isPrimarySidebarPinned,
   isWorkspaceListPath,
+  MEDIUM_LAYOUT_MIN_WIDTH,
   nativeInspectorColumnWidth,
 } from "../../lib/layout";
 import type { ThreadListFilters } from "../../persistence/mobile-preferences";
@@ -369,6 +370,9 @@ function AdaptiveWorkspaceLayoutContent(
     setHinge(next);
     setWindowHinge(nextWindow);
   };
+  // Phone-width windows never span a hinge, so they skip the observer; folding drops its last report.
+  const observesHinge = baseLayout.usesSplitView || viewportWidth >= MEDIUM_LAYOUT_MIN_WIDTH;
+  if (!observesHinge && (hinge !== null || windowHinge !== null)) handleHingeChange(null, null);
   const layout = useMemo(() => {
     const aligned = alignListPaneToHinge({
       layout: baseLayout,
@@ -1034,7 +1038,7 @@ function AdaptiveWorkspaceLayoutContent(
       testID="adaptive-workspace-layout"
       className={Platform.OS === "android" ? "flex-1 flex-row bg-header" : "flex-1 flex-row"}
     >
-      <AndroidHingeObserver onChange={handleHingeChange} />
+      {observesHinge ? <AndroidHingeObserver onChange={handleHingeChange} /> : null}
       {shouldRenderNavigationRail ? (
         <Animated.View className="shrink self-stretch" style={railAnimatedStyle} />
       ) : null}
