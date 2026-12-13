@@ -161,6 +161,7 @@ import {
 } from "@t3tools/provider-core/server/failure";
 import { acpSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
 import {
+  hasWavHeader,
   isProviderNativeImageAttachment,
   providerMessageTextWithAttachmentPaths,
 } from "@t3tools/provider-core/server/attachmentPrompt";
@@ -11707,18 +11708,54 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           messageText: string,
           attachments: ReadonlyArray<ChatAttachment>,
         ) {
-          // Without image prompts the saved path already in the message text is how the agent
-          // reaches the image; a flavor's own builder checks the capabilities it is handed.
-          if (!flavor.buildAttachmentPrompt) {
-            return supportsImagePrompts ? yield* imageAttachmentBlocks(attachments) : [];
-          }
           const setup = yield* Ref.get(activeSessionSetup);
+          const promptCapabilities = setup?.initializeResult.agentCapabilities?.promptCapabilities;
+          if (!flavor.buildAttachmentPrompt) {
+            const blocks = supportsImagePrompts ? yield* imageAttachmentBlocks(attachments) : [];
+            if (promptCapabilities?.audio !== true) return blocks;
+            // Five minutes of 16 kHz mono PCM16 fits in 10 MiB. Larger files stay path-only.
+            let remaining = 10 * 1024 * 1024;
+            for (const attachment of attachments) {
+              if (
+                attachment.type !== "file" ||
+                ("source" in attachment && attachment.source?._tag === "pasted-text") ||
+                !attachment.name.toLowerCase().endsWith(".wav") ||
+                attachment.sizeBytes > remaining
+              )
+                continue;
+              const path = host.resolveAttachmentPath(attachment);
+              if (path === null) continue;
+              const bytes = yield* fileSystem
+                .stream(path, { bytesToRead: attachment.sizeBytes + 1 })
+                .pipe(
+                  Stream.takeWhile(
+                    (chunk, index) =>
+                      index > 0 ||
+                      hasWavHeader(Buffer.from(chunk.subarray(0, 12)), attachment.sizeBytes),
+                  ),
+                  Stream.runCollect,
+                  Effect.map((chunks) => Buffer.concat(chunks)),
+                  Effect.option,
+                );
+              if (Option.isNone(bytes) || bytes.value.length !== attachment.sizeBytes) continue;
+              remaining -= bytes.value.length;
+              // ACP audio has no filename, and some files in the list may be path-only.
+              if (attachments.length > 1)
+                blocks.push({ type: "text", text: `[Audio from ${path}]` });
+              blocks.push({
+                type: "audio",
+                data: bytes.value.toString("base64"),
+                mimeType: "audio/wav",
+              });
+            }
+            return blocks;
+          }
           return yield* flavor
             .buildAttachmentPrompt({
               text: messageText,
               attachments,
               resolveAttachmentPath: host.resolveAttachmentPath,
-              promptCapabilities: setup?.initializeResult.agentCapabilities?.promptCapabilities,
+              promptCapabilities,
             })
             .pipe(
               Effect.mapError(
