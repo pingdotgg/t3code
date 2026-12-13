@@ -510,6 +510,31 @@ function isCodexGoalsUnsupportedError(error: unknown): boolean {
   );
 }
 
+// Codex's built-in permission profile for each sandbox an access mode can widen to.
+const CODEX_MODE_SANDBOX_PROFILES = {
+  dangerFullAccess: ":danger-full-access",
+  workspaceWrite: ":workspace",
+} as const;
+
+/**
+ * Codex 0.176+ checks a turn's sandbox against managed `allowed_permission_profiles` and rejects
+ * the turn before it starts. Read-only is never matched: the managed default could grant more.
+ */
+function codexModeSandboxRejected(
+  error: unknown,
+  sandboxPolicy: CodexSchema.V2TurnStartParams__SandboxPolicy | null | undefined,
+): boolean {
+  if (sandboxPolicy?.type !== "dangerFullAccess" && sandboxPolicy?.type !== "workspaceWrite") {
+    return false;
+  }
+  const profile = CODEX_MODE_SANDBOX_PROFILES[sandboxPolicy.type];
+  return (
+    isCodexAppServerRequestError(error) &&
+    error.code === -32600 &&
+    error.errorMessage.includes(`managed requirements do not allow \`${profile}\``)
+  );
+}
+
 function isCodexThreadNotFoundError(error: unknown): boolean {
   return (
     isCodexAppServerRequestError(error) &&
@@ -8932,16 +8957,28 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             }
             pendingTurn.hasPrompt = input.length > 0;
             pendingTurn.startSent = true;
-            const started = yield* client
-              .request("turn/start", {
-                ...turnStartParams,
-                input,
-                // Retries and continuations resend no prompt, so they carry no steers to confirm.
-                ...(turnInput.message.carriedSteerMessageIds === undefined || input.length === 0
-                  ? {}
-                  : { clientUserMessageId: turnInput.message.messageId }),
-              })
-              .pipe(withAppServerDeadline("turn/start"));
+            const startParams = {
+              ...turnStartParams,
+              input,
+              // Retries and continuations resend no prompt, so they carry no steers to confirm.
+              ...(turnInput.message.carriedSteerMessageIds === undefined || input.length === 0
+                ? {}
+                : { clientUserMessageId: turnInput.message.messageId }),
+            };
+            const { sandboxPolicy: _modeSandbox, ...managedSandboxParams } = startParams;
+            const started = yield* client.request("turn/start", startParams).pipe(
+              withAppServerDeadline("turn/start"),
+              // A policy that disallows the mode's profile gets the thread's managed default.
+              Effect.catchIf(
+                (error) =>
+                  turnInput.runtimePolicy.sandboxPolicy === undefined &&
+                  codexModeSandboxRejected(error, startParams.sandboxPolicy),
+                () =>
+                  client
+                    .request("turn/start", managedSandboxParams)
+                    .pipe(withAppServerDeadline("turn/start")),
+              ),
+            );
             const previousTurn =
               previousTurns.get(started.turn.id) ??
               (yield* Ref.get(activeTurns)).get(started.turn.id);

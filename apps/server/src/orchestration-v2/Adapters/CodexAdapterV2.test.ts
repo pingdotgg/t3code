@@ -861,10 +861,9 @@ function codexReplayPreamble(input: {
 }
 
 /**
- * Every turn/start follows a config/read, and a thread's first turn on a connection names it
- * unless the transcript names it itself. A thread start, resume or fork follows a config/read
- * unless it retries a failed request or the transcript reads config itself. Inserts those
- * exchanges and shifts later client ids.
+ * Inserts the config/read before each turn/start and thread start, resume or fork, and the name
+ * on a thread's first turn, then shifts later client ids. A retry of a failed request, a read the
+ * transcript makes itself, or a name it sets itself gets none.
  */
 function withConfigReadBeforeTurnStart(
   entries: ReadonlyArray<CodexReplay.CodexAppServerReplayEntry>,
@@ -909,7 +908,7 @@ function withConfigReadBeforeTurnStart(
           { config: {}, origins: {} },
         ]);
       }
-      if (frame.method === "turn/start") {
+      if (frame.method === "turn/start" && failedMethod !== frame.method) {
         if (!namedThreads.has(params.threadId)) {
           namedThreads.add(params.threadId);
           exchanges.push(["thread/name/set", { threadId: params.threadId, name: threadName }, {}]);
@@ -5799,6 +5798,81 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         );
       }
     }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("starts the turn on the managed default when policy disallows the mode's profile", () =>
+    Effect.gen(function* () {
+      const nativeThreadId = "managed-profile-thread";
+      const nativeTurnId = "managed-profile-turn";
+      const prompt = "Reply OK.";
+      const preamble = codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt });
+      const turnStartIndex = preamble.findIndex(
+        (entry) => entry.type === "expect_outbound" && entry.label === "turn/start",
+      );
+      const turnStart = preamble[turnStartIndex];
+      assert(turnStart?.type === "expect_outbound" && Predicate.isObject(turnStart.frame));
+      const { sandboxPolicy: _sandboxPolicy, ...managedParams } = turnStart.frame.params as Record<
+        string,
+        unknown
+      >;
+      const harness = yield* makeCodexReplayHarness(
+        makeCodexReplayTranscript({
+          scenario: "codex-managed-permission-profile",
+          entries: [
+            ...preamble.slice(0, turnStartIndex + 1),
+            {
+              type: "emit_inbound",
+              label: "turn/start rejected",
+              frame: {
+                id: 3,
+                error: {
+                  code: -32600,
+                  message: "managed requirements do not allow `:danger-full-access`",
+                },
+              },
+            },
+            {
+              type: "expect_outbound",
+              label: "turn/start",
+              frame: { id: 4, method: "turn/start", params: managedParams },
+            },
+            {
+              type: "emit_inbound",
+              label: "turn/start",
+              frame: {
+                id: 4,
+                result: { turn: makeCodexReplayTurn({ id: nativeTurnId, status: "inProgress" }) },
+              },
+            },
+            ...preamble.slice(turnStartIndex + 2),
+            {
+              type: "emit_inbound",
+              frame: {
+                method: "turn/completed",
+                params: {
+                  threadId: nativeThreadId,
+                  turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
+                },
+              },
+            },
+          ],
+        }),
+      );
+      yield* harness.runtime.startTurn(
+        makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("managed-profile-attempt"),
+          text: prompt,
+        }),
+      );
+      yield* harness.firstTerminal;
+      assert.deepEqual(
+        harness.terminalEvents().map((event) => event.status),
+        ["completed"],
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   it.effect("reports a thread another Codex client is writing to as in use", () =>
