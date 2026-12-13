@@ -734,6 +734,20 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         if needed != needsRecovery || edit.hasBOM != self.edit?.hasBOM { persist(immediate: true) }
     }
 
+    private struct CodeStyle: Equatable {
+        let language: String
+        let font: UIFont
+        let wraps: Bool
+    }
+    private typealias PreparedCode = (style: CodeStyle, text: NSAttributedString, lines: [Int]?, width: CGFloat)
+
+    private var codeStyle: CodeStyle? {
+        guard edit == nil, !prefersTable, !renderedMarkdown else { return nil }
+        let preferences = ReadingPreferences()
+        let font = preferences.sizes.codeFont(for: traitCollection.preferredContentSizeCategory)
+        return CodeStyle(language: copyLanguage ?? ext, font: font, wraps: preferences.wrapsCode)
+    }
+
     private func read(keepingPosition: Bool = false) {
         guard edit == nil else { return }
         request?.cancel()
@@ -744,18 +758,28 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         setFileMenu { [weak self] in self?.fileMenu([]) }
         if !keepingPosition { text.attributedText = nil }
         contentUnavailableConfiguration = UIContentUnavailableConfiguration.loading()
-        // Start the read during the navigation transition, even on the first layout.
+        // Code can be styled while UIKit is still building the split view.
+        // A Markdown preview needs the final width of the pane.
+        let style = codeStyle
         request = Task.detached(priority: .userInitiated) { [weak self, files, path, editKey, serverCopy] in
             let recovery = await FileEdits.shared.contains(editKey)
             guard !Task.isCancelled else { return }
             let result: Result<WorkspaceDocument, Error>
             do { result = .success(try await files.read(path, watching: !serverCopy)) }
             catch { result = .failure(error) }
-            await self?.finishReading(result, recovery: recovery)
+            guard !Task.isCancelled else { return }
+            let prepared: PreparedCode?
+            if let style, case .success(let file) = result, file.canFormat {
+                let (text, lines) = InlineSourceTextView.styleSource(
+                    file.text, language: style.language, font: style.font, indexed: false)
+                let width = style.wraps ? 0 : await TextColumns.codeWidth(file.text, font: style.font)
+                prepared = (style, text, lines, width)
+            } else { prepared = nil }
+            await self?.finishReading(result, recovery: recovery, prepared: prepared)
         }
     }
 
-    private func finishReading(_ result: Result<WorkspaceDocument, Error>, recovery: Bool) {
+    private func finishReading(_ result: Result<WorkspaceDocument, Error>, recovery: Bool, prepared: sending PreparedCode?) {
         guard !Task.isCancelled else { return }
         hasRecovery = recovery && !serverCopy && !WorkspaceFiles.isAbsolute(path)
         switch result {
@@ -763,7 +787,11 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             contentUnavailableConfiguration = nil
             watchStopped = !serverCopy && result.watchVersion == nil
             document = result
-            display()
+            configureReader()
+            if let prepared, prepared.style == codeStyle, text.markedTextRange == nil {
+                displaySource(result.text, styled: prepared.text, starts: prepared.lines,
+                              font: prepared.style.font, codeWidth: prepared.width, markdown: false)
+            } else { updateFormatting() }
         case .failure(let error):
             var message = UIContentUnavailableConfiguration.empty()
             readingStatus.text = nil
@@ -1217,6 +1245,12 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             document = next
             configureReader()
         }
+        displaySource(source, styled: styled, starts: starts, font: font, codeWidth: codeWidth, markdown: markdown)
+        if next != nil { showFileUpdate() }
+    }
+
+    private func displaySource(_ source: String, styled: NSAttributedString, starts: [Int]?,
+                               font: UIFont, codeWidth: CGFloat, markdown: Bool) {
         if table != nil { removeTable(); updateFileStatus() }
         let replacing = edit == nil && !markdown && !text.text.utf8.elementsEqual(source.utf8)
         text.preservingSourcePosition(replacingWith: replacing ? source : nil) {
@@ -1229,15 +1263,14 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             self.text.showLines(starts, font: font)
             self.columns.fit(codeWidth, margins: self.text.lineMargins)
         }
-        if let pendingScroll, file != nil {
+        if let pendingScroll, document != nil {
             self.pendingScroll = nil
             text.restoreScroll(pendingScroll, line: line)
             line = nil
-        } else if let line, file != nil {
+        } else if let line, document != nil {
             self.line = nil
             text.revealLine(number: line, column: column, countsBytes: ext != "rs")
         }
-        if next != nil { showFileUpdate() }
     }
 
     private func notifyEditorChanged() {
