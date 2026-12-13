@@ -200,8 +200,10 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         return text.isDragging || text.isDecelerating || columns.isDragging || columns.isDecelerating
     }
     private var width: CGFloat = 0
+    private var preparedRead: (() -> Void)?
     private var request: Task<Void, Never>? {
         didSet {
+            preparedRead = nil
             cancelRefresh()
             if request == nil { refreshChangedFile() }
         }
@@ -480,6 +482,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                                                name: FileEdits.protectionChanged, object: nil)
         updateProtection()
         if resumeEdit { contentUnavailableConfiguration = UIContentUnavailableConfiguration.loading() }
+        else if request != nil { showLoading() }
         else { read() }
     }
 
@@ -557,6 +560,10 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         if available > 0, width != available {
             width = available
             if renderedMarkdown, edit == nil { updateFormatting() }
+        }
+        if let preparedRead, available > 0, view.window != nil {
+            self.preparedRead = nil
+            preparedRead()
         }
     }
 
@@ -754,10 +761,24 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         render?.cancel()
         document = nil
         removeTable()
+        if !keepingPosition { text.attributedText = nil }
+        fetch()
+        showLoading()
+    }
+
+    // A restored file can start loading while UIKit attaches its navigation stack.
+    func prepareFirstRead() {
+        guard !resumeEdit, !isViewLoaded, request == nil else { return }
+        fetch()
+    }
+
+    private func showLoading() {
         navigationItem.pinnedTrailingGroup = nil
         setFileMenu { [weak self] in self?.fileMenu([]) }
-        if !keepingPosition { text.attributedText = nil }
         contentUnavailableConfiguration = UIContentUnavailableConfiguration.loading()
+    }
+
+    private func fetch() {
         // Code can be styled while UIKit is still building the split view.
         // A Markdown preview needs the final width of the pane.
         let style = codeStyle
@@ -781,6 +802,16 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
 
     private func finishReading(_ result: Result<WorkspaceDocument, Error>, recovery: Bool, prepared: sending PreparedCode?) {
         guard !Task.isCancelled else { return }
+        // A fast reply can beat the first layout. Restoring a passage needs the real pane width.
+        if !appeared && (viewIfLoaded?.window == nil || width == 0) {
+            preparedRead = { [weak self] in self?.applyRead(result, recovery: recovery, prepared: prepared) }
+            viewIfLoaded?.setNeedsLayout()
+            return
+        }
+        applyRead(result, recovery: recovery, prepared: prepared)
+    }
+
+    private func applyRead(_ result: Result<WorkspaceDocument, Error>, recovery: Bool, prepared: PreparedCode?) {
         hasRecovery = recovery && !serverCopy && !WorkspaceFiles.isAbsolute(path)
         switch result {
         case .success(let result):

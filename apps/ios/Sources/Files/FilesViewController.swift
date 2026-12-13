@@ -321,6 +321,7 @@ final class FilesViewController: UITableViewController, UISearchBarDelegate {
         // A reader can start above Files. A modal preview needs Files on screen first.
         guard case .reader(let reader) = pending else { return [self] }
         pending = nil
+        reader.prepareFirstRead()
         return [self, reader]
     }
 
