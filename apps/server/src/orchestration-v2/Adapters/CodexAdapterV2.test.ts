@@ -4828,72 +4828,60 @@ describe("CodexAdapterV2 subagents, rollback, fork & unconfirmed Stop", () => {
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
-  it.effect("ends a native child when Codex closes it without a turn completion", () =>
-    Effect.gen(function* () {
-      const childTurnId = "child-turn-1";
-      const { harness, thread, controller, hasPendingBackgroundWork, continuationRequests } =
-        yield* openCodexHarness({
-          scenario: "codex-native-child-closed",
-          client: {
-            onTurnStart: ({ threadId, turnId, controller }) =>
-              Effect.gen(function* () {
-                yield* controller.emitSubagentStarted({
-                  parentThreadId: threadId,
-                  parentTurnId: turnId,
-                  childThreadId,
-                  childTurnId,
-                });
-                yield* controller.emitAgentText({
-                  threadId: childThreadId,
-                  turnId: childTurnId,
-                  text: "CHILD_REPORT",
-                });
-                yield* controller.completeTurn({ threadId, turnId, status: "completed" });
-              }),
-          },
+  // The recorded replay in CodexReplayFixtures covers the closure itself; Codex does not produce
+  // these orderings on demand.
+  it.effect(
+    "keeps a closed native child ended after unrelated closures, a late completion and a second closure",
+    () =>
+      Effect.gen(function* () {
+        const childTurnId = "child-turn-1";
+        const { harness, thread, controller, hasPendingBackgroundWork, continuationRequests } =
+          yield* openCodexHarness({
+            scenario: "codex-native-child-closed",
+            client: {
+              onTurnStart: ({ threadId, turnId, controller }) =>
+                Effect.gen(function* () {
+                  yield* controller.emitSubagentStarted({
+                    parentThreadId: threadId,
+                    parentTurnId: turnId,
+                    childThreadId,
+                    childTurnId,
+                  });
+                  yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+                }),
+            },
+          });
+        yield* thread.turn("Spawn child.");
+        yield* controller.emitNotification("thread/closed", { threadId: "unrelated-thread" });
+        assert.isTrue(yield* hasPendingBackgroundWork);
+
+        yield* controller.emitNotification("thread/closed", { threadId: childThreadId });
+        assert.isFalse(yield* hasPendingBackgroundWork);
+        yield* harness.awaitEventOf(
+          "provider_turn.updated",
+          (e) =>
+            e.providerTurn.nativeTurnRef?.nativeId === childTurnId &&
+            e.providerTurn.status === "interrupted",
+        );
+
+        yield* controller.completeTurn({
+          threadId: childThreadId,
+          turnId: childTurnId,
+          status: "completed",
         });
-      yield* thread.turn("Spawn child.");
-      assert.isTrue(yield* hasPendingBackgroundWork);
-
-      yield* controller.emitNotification("thread/closed", { threadId: "unrelated-thread" });
-      assert.isTrue(yield* hasPendingBackgroundWork);
-
-      yield* controller.emitNotification("thread/closed", { threadId: childThreadId });
-      assert.isFalse(yield* hasPendingBackgroundWork);
-      yield* harness.awaitEventOf("subagent.updated", (e) => e.subagent.status === "interrupted");
-      yield* harness.awaitEventOf(
-        "provider_turn.updated",
-        (e) =>
-          e.providerTurn.nativeTurnRef?.nativeId === childTurnId &&
-          e.providerTurn.status === "interrupted",
-      );
-
-      // A late completion or a second closure must not reopen the child or wake the parent.
-      yield* controller.completeTurn({
-        threadId: childThreadId,
-        turnId: childTurnId,
-        status: "completed",
-      });
-      yield* controller.emitNotification("thread/closed", { threadId: childThreadId });
-      // Read from the adapter: a reopened child would count as pending work before the
-      // harness has recorded its event.
-      assert.isFalse(yield* hasPendingBackgroundWork);
-      const child = harness.subagents().at(-1);
-      assert.equal(child?.status, "interrupted");
-      assert.equal(child?.result, "CHILD_REPORT");
-      assert.deepEqual(
-        harness.terminals().map((terminal) => terminal.status),
-        ["completed"],
-      );
-      assert.deepEqual(
-        harness
-          .eventsOf("provider_turn.updated")
-          .filter((e) => e.providerTurn.nativeTurnRef?.nativeId === childTurnId)
-          .map((e) => e.providerTurn.status),
-        ["running", "interrupted"],
-      );
-      assert.isEmpty(continuationRequests);
-    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+        yield* controller.emitNotification("thread/closed", { threadId: childThreadId });
+        // Read from the adapter: a reopened child would count as pending work before the
+        // harness has recorded its event.
+        assert.isFalse(yield* hasPendingBackgroundWork);
+        assert.deepEqual(
+          harness
+            .eventsOf("provider_turn.updated")
+            .filter((e) => e.providerTurn.nativeTurnRef?.nativeId === childTurnId)
+            .map((e) => e.providerTurn.status),
+          ["running", "interrupted"],
+        );
+        assert.isEmpty(continuationRequests);
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   it.effect.each(["completed", "failed"] as const)(

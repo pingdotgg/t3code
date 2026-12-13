@@ -35,6 +35,44 @@ const renameRecordedThread =
     ),
   });
 
+const record = (value: unknown): Record<string, unknown> =>
+  Predicate.isObject(value) ? { ...value } : {};
+
+/**
+ * Ends the recorded child the way Codex ended the child of an archived parent in a live run: no
+ * turn/completed and no "completed" activity arrive, the child thread unloads and closes, and the
+ * app-server keeps running.
+ */
+const closeChildWithoutCompletion = (
+  transcript: ProviderReplayTranscript,
+): ProviderReplayTranscript => {
+  const inbound = transcript.entries.map((entry) => {
+    const frame = record(entry.type === "emit_inbound" ? entry.frame : undefined);
+    const params = record(frame.params);
+    return { method: frame.method, threadId: params.threadId, item: record(params.item) };
+  });
+  const threadId = inbound.find(({ item }) => item.type === "subAgentActivity")?.item.agentThreadId;
+  const closure = [
+    { method: "thread/status/changed", params: { threadId, status: { type: "notLoaded" } } },
+    { method: "thread/closed", params: { threadId } },
+  ];
+  return {
+    ...transcript,
+    entries: [
+      ...transcript.entries.filter(
+        (entry, index) =>
+          entry.type !== "runtime_exit" &&
+          !(inbound[index]!.method === "turn/completed" && inbound[index]!.threadId === threadId) &&
+          !(
+            inbound[index]!.item.type === "subAgentActivity" &&
+            inbound[index]!.item.kind === "completed"
+          ),
+      ),
+      ...closure.map((frame) => ({ type: "emit_inbound" as const, label: frame.method, frame })),
+    ],
+  };
+};
+
 describe("Codex replay fixtures", () => {
   itRunsReplayFixtures("codex", (input) =>
     runReplayFixture({
@@ -77,6 +115,34 @@ describe("Codex replay fixtures", () => {
       });
       const projection = [...result.projections.values()][0];
       assert.equal(projection?.providerTurns[0]?.promptDropped, received ? undefined : true);
+    }).pipe(Effect.provide(NodeCrypto.layerSecureRandom)),
+  );
+
+  it.effect("ends a native child whose thread Codex closes without completing its turn", () =>
+    Effect.gen(function* () {
+      const fixture = findReplayFixture("subagent_v2")!;
+      const driver = fixture.providers.find((provider) => provider.driver === "codex")!;
+      const result = yield* runReplayFixture({
+        fixtureName: fixture.name,
+        buildInput: fixture.buildInput,
+        driver: { ...driver, assertOutput: () => undefined },
+        harness: CodexOrchestratorReplayHarness,
+        materializeWorkspace: (transcript, workspace) =>
+          Effect.succeed(materializeReplayTranscriptWorkspace(transcript, workspace)),
+        transformTranscript: closeChildWithoutCompletion,
+      });
+      const parent = [...result.projections.values()].find(
+        (projection) => projection.subagents.length > 0,
+      )!;
+      const subagent = parent.subagents[0]!;
+      const child = result.projections.get(subagent.childThreadId!)!;
+      assert.deepEqual(
+        parent.runs.map((run) => run.status),
+        ["completed"],
+      );
+      assert.equal(subagent.status, "interrupted");
+      assert.equal(subagent.result, "Hello.");
+      assert.equal(child.providerTurns[0]?.status, "interrupted");
     }).pipe(Effect.provide(NodeCrypto.layerSecureRandom)),
   );
 });
