@@ -58,6 +58,8 @@ export interface SettlementPullRequest {
 }
 
 const DAY_MS = 24 * 60 * 60 * 1_000;
+// Work often continues after a merge, so a finished pull request waits for the thread to go quiet.
+const FINISHED_PULL_REQUEST_QUIET_MS = 60 * 60 * 1_000;
 const SETTLE_SCRIPT_SLOT_TIMEOUT = "5 minutes";
 
 function toMillis(value: DateTime.Utc | null | undefined): number | null {
@@ -80,8 +82,15 @@ function threadActivityAtMs(thread: ProjectionStore.ProjectionSettlementCandidat
       toMillis(thread.latestRunRequestedAt),
       toMillis(thread.latestRunStartedAt),
       toMillis(thread.latestRunCompletedAt),
+      toMillis(thread.lastExecutedRunCompletedAt),
     ]) ?? DateTime.toEpochMillis(thread.createdAt)
   );
+}
+
+/** Opening the thread counts as using it. Open times come from the server clock. */
+function threadUsedAtMs(thread: ProjectionStore.ProjectionSettlementCandidate): number {
+  const activityAtMs = threadActivityAtMs(thread);
+  return Math.max(activityAtMs, thread.opens?.openedAt ?? activityAtMs);
 }
 
 function pullRequestMatchesProject(
@@ -235,7 +244,9 @@ export function resolveAutoSettlementAt(input: {
   if (!isAutoSettlementCandidate(thread, input.nowMs)) return null;
   const activityAtMs = threadActivityAtMs(thread);
   if (pullRequest !== null && pullRequestSettles(thread, pullRequest, input.autoSettleOnMerge)) {
-    return DateTime.makeUnsafe(activityAtMs);
+    return input.nowMs - threadUsedAtMs(thread) >= FINISHED_PULL_REQUEST_QUIET_MS
+      ? DateTime.makeUnsafe(activityAtMs)
+      : null;
   }
   // Snooze defers inactivity settlement only; a finished pull request still settles the thread.
   if (isSnoozed(thread, input.nowMs)) return null;
@@ -398,6 +409,7 @@ export const make = Effect.gen(function* () {
           commandId: CommandId.make(`server:auto-settle:${thread.id}:${uuid}`),
           threadId: thread.id,
           snapshotAt: thread.updatedAt,
+          snapshotOpenedAt: thread.opens?.openedAt ?? null,
           settledAt,
         });
         return null;
@@ -451,6 +463,12 @@ export const make = Effect.gen(function* () {
           thread.branch !== null ||
           thread.linkedPullRequest != null ||
           thread.branchPullRequest != null,
+      )
+      // No pull request settles a thread still in use, so skip its host and git reads until then.
+      .filter(
+        (thread) =>
+          deferred.has(thread.id) ||
+          nowMs - threadUsedAtMs(thread) >= FINISHED_PULL_REQUEST_QUIET_MS,
       );
     const [lookup] = lookupCandidates;
     if (threadId !== undefined && lookup !== undefined) {

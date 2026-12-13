@@ -321,6 +321,33 @@ describe("resolveAutoSettlementAt", () => {
       }),
     ).toEqual(shell().createdAt);
   });
+
+  it("settles a finished pull request's thread only after an hour without work or opens", () => {
+    const HOUR_MS = 60 * 60 * 1_000;
+    // The merge woke the agent, whose turn just ended.
+    const thread = shell({
+      latestUserMessageAt: at(-30 * 60 * 1_000),
+      latestRunCompletedAt: at(-1_000),
+    });
+    const input = {
+      thread,
+      pullRequest: { state: "merged" as const, mergedAt: DateTime.formatIso(at(-10 * 60 * 1_000)) },
+      nowMs: NOW_MS,
+      autoSettleAfterDays: 7,
+      autoSettleOnMerge: true,
+    };
+    expect(ThreadSettlementService.resolveAutoSettlementAt(input)).toBeNull();
+    expect(
+      ThreadSettlementService.resolveAutoSettlementAt({ ...input, nowMs: NOW_MS + HOUR_MS }),
+    ).toEqual(at(-1_000));
+    expect(
+      ThreadSettlementService.resolveAutoSettlementAt({
+        ...input,
+        thread: { ...thread, opens: { openedAt: NOW_MS + HOUR_MS / 2, score: 1, picks: [] } },
+        nowMs: NOW_MS + HOUR_MS,
+      }),
+    ).toBeNull();
+  });
 });
 
 describe("isSnoozed", () => {
