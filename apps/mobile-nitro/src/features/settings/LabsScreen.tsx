@@ -97,12 +97,7 @@ function LabsWarning() {
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <ScrollPage gap={36} paddingTop={32} paddingBottom={24} paddingHorizontal={32}>
         <View key="header" layout={{ alignItems: "center", gap: 20 }}>
-          <View
-            layout={{ width: 64, height: 64, alignItems: "center", justifyContent: "center" }}
-            style={{ background: theme.warningBackground, cornerRadius: 16 }}
-          >
-            <Icon name="flask" size={30} color={theme.warningForeground} />
-          </View>
+          <Icon name="flask" size={44} color={theme.warningForeground} />
           <Text
             fontSize={24}
             fontWeight="bold"

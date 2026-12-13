@@ -54,9 +54,7 @@ export function SettingsLabsRouteScreen() {
           contentContainerClassName="gap-9 px-8 pt-8 pb-6"
         >
           <View className="items-center gap-5">
-            <View className="size-16 items-center justify-center rounded-2xl bg-warning">
-              <SymbolView name="flask" size={30} tintColorClassName="accent-warning-foreground" />
-            </View>
+            <SymbolView name="flask" size={44} tintColorClassName="accent-warning-foreground" />
             <Text className="text-center text-2xl font-t3-bold text-foreground">
               {gt`Labs features are not stable`}
             </Text>
