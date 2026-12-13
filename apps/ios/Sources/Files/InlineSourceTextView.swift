@@ -39,7 +39,7 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
     private var gutterCover: UIView?
     private weak var keys: SourceKeys?
     private var lastSize = CGSize.zero
-    private var caretWasVisible = false
+    private var visibleCaret: (range: NSRange, distance: CGFloat)?
     private var followedSelection: (range: NSRange, atTop: Bool, distance: CGFloat?)?
     private var pannedLink = false
     private var match: NSRange?
@@ -132,6 +132,7 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
         }
         pannedLink = false
         highlight = nil
+        visibleCaret = nil
         followedSelection = nil
         followsMatch = false
         searchBar?.beganReading()
@@ -586,7 +587,7 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
             searchBar?.beganReading()
         }
         if followsMatch {
-            caretWasVisible = false
+            visibleCaret = nil
             let top = adjustedContentInset.top, bottom = adjustedContentInset.bottom
             let height = bounds.height - top - bottom
             guard !isTracking, !isDecelerating, height > 0, let range = selectedTextRange else { return }
@@ -603,12 +604,14 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
         // Keep the chosen line through a resize even if the keyboard closes.
         guard (isEditable && isFirstResponder) || followedSelection != nil,
               bounds.height > 0, var caret = editingTarget else {
-            caretWasVisible = false
+            visibleCaret = nil
             return
         }
-        // A display change can adjust the offset again after the last resize.
-        // Follow the current range until the user scrolls or moves the selection.
-        let follow = followedSelection != nil || (resized && caretWasVisible)
+        // A tap moves the caret without typing. Keep that row through the
+        // keyboard's later offset changes, just as we do after a keystroke.
+        if resized, followedSelection == nil, let visibleCaret, visibleCaret.range == selectedRange {
+            followedSelection = (selectedRange, false, visibleCaret.distance)
+        }
         if !isTracking, !isDecelerating, !pannedLink || isEditable { columns?.reveal(caret, gutter: gutterWidth) }
         if followedSelection?.atTop == true, !isTracking, !isDecelerating,
            caret.maxY <= bounds.height - adjustedContentInset.top - adjustedContentInset.bottom {
@@ -616,7 +619,7 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
             // first line and insertion still fit together.
             let top = -adjustedContentInset.top
             if abs(contentOffset.y - top) > 0.5 { contentOffset.y = top }
-        } else if follow, !isTracking, !isDecelerating {
+        } else if followedSelection != nil, !isTracking, !isDecelerating {
             // After rewrapping, distant line positions can still be estimates.
             if !bounds.insetBy(dx: 0, dy: -bounds.height).intersects(caret),
                let layout = textLayoutManager, let content = layout.textContentManager,
@@ -645,7 +648,9 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
             let target = max(0, y) - adjustedContentInset.top
             if abs(contentOffset.y - target) > 0.5 { contentOffset.y = target }
         }
-        caretWasVisible = readingPage.intersects(caret)
+        let page = readingPage
+        visibleCaret = page.intersects(caret) && !isTracking && !isDecelerating
+            ? (selectedRange, max(0, caret.minY - page.minY)) : nil
     }
 
     // After a fold TextKit can put two different paragraphs at the same y.
