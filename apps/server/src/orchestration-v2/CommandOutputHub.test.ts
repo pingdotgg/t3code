@@ -316,6 +316,8 @@ layer("CommandOutputHub", (it) => {
       const running = yield* writeCommandItem(threadId, { status: "running", output: "first\n" });
       yield* hub.append({ threadId, itemId: ITEM_ID, chunk: "first\nready\n" });
       assert.deepInclude(yield* hub.withLiveOutput(running), { output: "first\nready\n" });
+      yield* hub.finish({ threadId, itemId: ITEM_ID });
+      assert.deepInclude(yield* hub.withLiveOutput(running), { output: "first\nready\n" });
       const settled = { ...running, status: "completed" as const, output: "done\n" };
       assert.equal(yield* hub.withLiveOutput(settled), settled);
     }),

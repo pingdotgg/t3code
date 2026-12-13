@@ -326,7 +326,8 @@ export const make = Effect.gen(function* () {
       if (item.type !== "command_execution" || !isOrchestrationV2WorkActive(item.status)) {
         return item;
       }
-      const tail = tails.get(commandKey({ threadId: item.threadId, itemId: item.id }));
+      const key = commandKey({ threadId: item.threadId, itemId: item.id });
+      const tail = tails.get(key) ?? finished.get(key);
       return tail === undefined ? item : { ...item, output: formatTerminalOutput(tail).text };
     });
 
