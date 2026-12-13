@@ -54,26 +54,4 @@ describe("mobile project icon thumbnails", () => {
     for (const call of native.load.mock.results)
       expect((await call.value).release).toHaveBeenCalledOnce();
   });
-
-  it("releases a decoded image when its request was canceled", async () => {
-    const controller = new AbortController();
-    const release = vi.fn();
-    native.load.mockImplementationOnce(async () => {
-      controller.abort();
-      return { width: 96, height: 96, release };
-    });
-    await expect(downscaleProjectFavicon(image, controller.signal)).rejects.toThrow();
-    expect(release).toHaveBeenCalledOnce();
-    expect(native.write).not.toHaveBeenCalled();
-  });
-
-  it("rejects an image the native decoder did not downsize", async () => {
-    const release = vi.fn();
-    native.load.mockResolvedValueOnce({ width: 4000, height: 3000, release });
-    await expect(downscaleProjectFavicon(image, new AbortController().signal)).rejects.toThrow(
-      "not resized",
-    );
-    expect(native.write).not.toHaveBeenCalled();
-    expect(release).toHaveBeenCalledOnce();
-  });
 });

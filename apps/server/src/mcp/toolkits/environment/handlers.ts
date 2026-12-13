@@ -1,6 +1,5 @@
 import {
   type McpServerConfig,
-  type McpServerName,
   type McpServerProjectOverride,
   type McpServerVariable,
   OrchestratorMcpFailure,
@@ -13,6 +12,7 @@ import * as Option from "effect/Option";
 import * as Environment from "../../../environment/ServerEnvironment.ts";
 import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
+import * as McpSignIn from "../../../mcpApps/McpSignIn.ts";
 import * as Project from "../../../project/ProjectService.ts";
 import * as SecretRequests from "../../../secrets/SecretRequests.ts";
 import * as Settings from "../../../serverSettings.ts";
@@ -20,6 +20,26 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { readCaller, unavailable } from "../../threadAccess.ts";
 import { EnvironmentToolkit } from "./tools.ts";
+
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+const MARK = /^\p{M}/u;
+
+// Keep whole grapheme clusters within the code point limit so a flag or joined emoji is never cut.
+function cutInstructions(text: string, limit: number) {
+  const starts: number[] = [];
+  let count = 0;
+  for (const { index, segment } of graphemes.segment(text)) {
+    count += Array.from(segment).length;
+    if (count > limit) {
+      // Segmenter splits some dependent vowel signs (Myanmar ါ) off their letter; drop the letter too.
+      let end = index;
+      while (end > 0 && MARK.test(text.slice(end, end + 2))) end = starts.pop() ?? 0;
+      return { text: text.slice(0, end), truncated: true };
+    }
+    starts.push(index);
+  }
+  return { text, truncated: false };
+}
 
 export function preferences(settings: ServerSettings) {
   const {
@@ -29,7 +49,7 @@ export function preferences(settings: ServerSettings) {
     backgroundActivity,
     sourceControlWritingStyle,
   } = settings;
-  const characters = Array.from(sourceControlWritingStyle.customInstructions);
+  const instructions = cutInstructions(sourceControlWritingStyle.customInstructions, 4000);
   return {
     defaultThreadEnvMode,
     newWorktreesStartFromOrigin,
@@ -37,8 +57,8 @@ export function preferences(settings: ServerSettings) {
     backgroundActivity: { profile: backgroundActivity.profile },
     sourceControlWritingStyle: {
       ...sourceControlWritingStyle,
-      customInstructions: characters.slice(0, 4000).join(""),
-      truncated: characters.length > 4000,
+      customInstructions: instructions.text,
+      truncated: instructions.truncated,
     },
   };
 }
@@ -350,12 +370,15 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
           server === null
             ? null
             : yield* mcpServerConfig(server, current.mcpServers[name], caller?.projectId);
-        const patch: { readonly [key in McpServerName]: McpServerConfig | null } = {
-          [name]: config,
-        };
-        const saved = yield* settings
-          .updateSettings({ mcpServers: patch })
-          .pipe(Effect.mapError(unavailable));
+        const saved = yield* (yield* McpSignIn.McpSignIn)
+          .saveServer({ threadId: scope.thread?.threadId, name, config })
+          .pipe(
+            Effect.mapError((error) =>
+              error._tag === "ProviderMcpSignInError"
+                ? new OrchestratorMcpFailure({ code: "orchestration_error", message: error.detail })
+                : unavailable(),
+            ),
+          );
         return mcpServersView(saved.mcpServers);
       });
       return yield* scope.thread === undefined

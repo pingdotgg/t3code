@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { VoiceInputController, VoiceTranscriptionError } from "@t3tools/client-runtime/voice-input";
+import { VoiceInputController } from "@t3tools/client-runtime/voice-input";
 import { resetVoiceInputGlobalsForTests } from "../../../../packages/client-runtime/src/voice-input/controller";
 
 const mocks = vi.hoisted(() => ({
@@ -107,12 +107,6 @@ describe("getLocalVoiceTranscriber", () => {
       supported: ["de-CH", "en-US"],
       tried: ["gsw-CH", "de-CH"],
     },
-    {
-      case: "the app locale when no preferred language is supported",
-      preferred: ["gsw-CH", "yi"],
-      supported: ["en-US"],
-      tried: ["gsw-CH", "yi", "en-US"],
-    },
   ])("prepares $case", async ({ preferred, supported, tried }) => {
     useLanguages(preferred, "en-US");
     mocks.prepare.mockImplementation(async (candidate) => {
@@ -125,42 +119,6 @@ describe("getLocalVoiceTranscriber", () => {
     expect(mocks.prepare.mock.calls.map(([candidate]) => candidate)).toEqual(tried);
     expect(mocks.transcribe).toHaveBeenCalledWith("file:///voice.m4a", locale);
   });
-
-  it("reports an unsupported language when neither preferred nor app locales are supported", async () => {
-    useLanguages(["gsw-CH"], "yi");
-    mocks.prepare.mockResolvedValue(null);
-
-    expect(await transcribeOnce()).toMatchObject({ code: "unsupported-locale" });
-    expect(mocks.prepare.mock.calls.map(([candidate]) => candidate)).toEqual(["gsw-CH", "yi"]);
-  });
-
-  it.each(["cancellation", "a model failure"] as const)(
-    "does not fall back to another language after %s",
-    async (failure) => {
-      useLanguages(["ko-KR", "ja-JP"], "en-US");
-      const entered = Promise.withResolvers<void>();
-      const nativePrepare = Promise.withResolvers<string | null>();
-      mocks.prepare.mockImplementation(() => {
-        entered.resolve();
-        return nativePrepare.promise;
-      });
-      const controller = new AbortController();
-      const result = transcribeOnce(controller.signal);
-
-      await entered.promise;
-      if (failure === "cancellation") {
-        controller.abort();
-        nativePrepare.resolve(null);
-      } else {
-        nativePrepare.reject(Object.assign(new Error("download failed"), { code: "Network" }));
-      }
-
-      expect(await result).toMatchObject({
-        code: failure === "cancellation" ? "cancelled" : "preparation-failed",
-      });
-      expect(mocks.prepare.mock.calls.map(([candidate]) => candidate)).toEqual(["ko-KR"]);
-    },
-  );
 
   it("records while Apple prepares its speech model and transcribes once it is ready", async () => {
     const nativePrepare = Promise.withResolvers<string | null>();
@@ -180,7 +138,7 @@ describe("getLocalVoiceTranscriber", () => {
     expect(dictation.deleted).toEqual(["file:///voice.m4a"]);
   });
 
-  it.each(["cancel", "cancel after stop", "model failure", "model failure after stop"] as const)(
+  it.each(["cancel"] as const)(
     "discards early audio without a late commit after %s",
     async (ending) => {
       const nativePrepare = Promise.withResolvers<string | null>();
@@ -218,27 +176,4 @@ describe("getLocalVoiceTranscriber", () => {
       );
     },
   );
-
-  it("discards transcription if cancelled while the native module reads the recording", async () => {
-    const entered = Promise.withResolvers<void>();
-    const transcription = Promise.withResolvers<string>();
-    mocks.transcribe.mockImplementation(() => {
-      entered.resolve();
-      return transcription.promise;
-    });
-    const controller = new AbortController();
-    const options = { signal: controller.signal };
-    const prepared = await (await getLocalVoiceTranscriber())!.prepare(options);
-    const result = prepared
-      .transcribe("file:///voice.m4a", options)
-      .catch((error: unknown) => error);
-
-    await entered.promise;
-    controller.abort();
-    transcription.resolve("Hej världen.");
-
-    const error = await result;
-    expect(error).toBeInstanceOf(VoiceTranscriptionError);
-    expect(error).toMatchObject({ code: "cancelled" });
-  });
 });

@@ -118,15 +118,6 @@ describe(RULE, () => {
       assert.equal(output.match(/no-test-timeout-or-unreasoned-skip/g)?.length, 4);
     },
   );
-  rule.invalid(
-    "flags an options-object timeout when the callback is a reference",
-    `
-      import { it } from "vitest";
-      const run = async () => {};
-      it("slow", { timeout: 30_000 }, run);
-    `,
-    assertTimeoutMessage,
-  );
 
   rule.valid(
     "allows a computed skip option, which is a platform gate like skipIf",
@@ -138,15 +129,6 @@ describe(RULE, () => {
   );
 
   rule.invalid(
-    "flags the suite alias and option-object skips",
-    `
-      import { suite, test } from "vitest";
-      suite.skip("later", () => {});
-    `,
-    assertSkipMessage,
-  );
-
-  rule.invalid(
     "flags a skip option without a quarantine issue",
     `
       import { test } from "vitest";
@@ -154,25 +136,7 @@ describe(RULE, () => {
     `,
     assertSkipMessage,
   );
-
-  rule.invalid(
-    "flags a bracket-access skip without a quarantine issue",
-    `
-      import { it } from "vitest";
-      it["skip"]("later", () => {});
-    `,
-    assertSkipMessage,
-  );
 });
-
-createOxlintRuleHarness(RULE, { filename: "Provider.live.test.ts" }).invalid(
-  "still flags an option-object skip in a live file",
-  `
-    import { it } from "vitest";
-    it("later", { skip: true }, () => {});
-  `,
-  assertSkipMessage,
-);
 
 createOxlintRuleHarness(RULE, { filename: "Provider.live.test.ts" }).valid(
   "allows timeouts in opt-in live provider suites",

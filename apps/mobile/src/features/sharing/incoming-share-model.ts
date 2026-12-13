@@ -274,6 +274,7 @@ export async function buildIncomingShareDraft(input: {
   readonly fileReader: IncomingShareFileReader;
   readonly id: string;
   readonly createdAt: string;
+  readonly resizeImages?: boolean;
 }): Promise<IncomingShareDraft> {
   const attachments: DraftComposerAttachment[] = [];
   const warnings: string[] = [];
@@ -444,10 +445,15 @@ export async function buildIncomingShareDraft(input: {
         uri: `data:${mimeType};base64,${sharedBase64}`,
         mimeType,
         base64: sharedBase64,
+        resize: input.resizeImages,
       });
       const base64 = fitted?.base64 ?? sharedBase64;
       const decodedSize = estimateBase64ByteSize(base64);
-      if (decodedSize <= 0 || decodedSize > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
+      if (decodedSize <= 0) {
+        warnings.push(m(msg`'${{ name }}' is empty or could not be read.`));
+        continue;
+      }
+      if (decodedSize > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
         warnings.push(m(msg`'${{ name }}' exceeds the 10 MB attachment limit.`));
         continue;
       }

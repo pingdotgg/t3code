@@ -14,7 +14,9 @@ import { type ReactNode, useRef, useState } from "react";
 
 import { environmentCatalog } from "~/connection/catalog";
 import { cn } from "~/lib/utils";
+import { textDirection } from "~/textDirection";
 import type { EnvironmentPresentation } from "~/state/environments";
+import type { AddEnvironmentPrefill } from "~/state/linkedThreadView";
 import { peerLinkEnvironment } from "~/state/peerLinks";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useClientSettings } from "../../hooks/useSettings";
@@ -31,6 +33,7 @@ import {
   type FleetNode,
   type FleetStack,
   fleetLinkBackOffered,
+  fleetNameMatches,
   fleetSummary,
   fleetTwoWayLinks,
   isLinkEdge,
@@ -134,7 +137,8 @@ export interface FleetDetailsProps {
   /** The list's own row for a saved environment, or null where the list has none. */
   readonly renderSavedEnvironment: (environment: EnvironmentPresentation) => ReactNode;
   readonly renderConnectMachine: (environmentId: EnvironmentId) => ReactNode;
-  readonly onAddEnvironment: (host?: string) => void;
+  /** Pairs with a machine seen only through a link, as that machine and at its address. */
+  readonly onAddEnvironment: (target: AddEnvironmentPrefill) => void;
 }
 
 const SECTION = "px-3 py-3 sm:px-4";
@@ -325,7 +329,9 @@ function LinkButton({
         onClick={() => onSelect({ kind: "edge", id: edge.id })}
       >
         <AccessMeter access={edge.link.access} className="text-foreground/80" />
-        <span className="truncate font-medium text-foreground">{label}</span>
+        <span className="truncate font-medium text-foreground" dir={textDirection(label)}>
+          {label}
+        </span>
         <span className="truncate text-foreground/80">
           {m(accessConfig[edge.link.access].label)}
         </span>
@@ -441,11 +447,10 @@ function StackDetails({
       },
     ];
   });
-  const needle = query.trim().toLocaleLowerCase();
-  const shown =
-    needle === ""
-      ? members
-      : members.filter((member) => member.label.toLocaleLowerCase().includes(needle));
+  const filtering = query.trim() !== "";
+  const shown = filtering
+    ? members.filter((member) => fleetNameMatches(member.label, query))
+    : members;
   const range =
     stack.firstLabel === stack.lastLabel
       ? stack.firstLabel
@@ -524,11 +529,11 @@ function StackDetails({
               }}
             />
           </div>
-          {needle === "" ? null : (
+          {filtering ? (
             <span role="status" className="text-muted-foreground">
               {gt`${{ shown: shown.length }} of ${{ count: members.length }}`}
             </span>
-          )}
+          ) : null}
         </div>
       ) : null}
       <div
@@ -566,7 +571,9 @@ function MemberButton({
       className="grid w-full cursor-pointer grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-x-3 rounded-md px-1.5 text-left outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset lg:grid-cols-[minmax(0,12rem)_minmax(0,10rem)_minmax(0,1fr)_auto]"
       onClick={() => onSelect({ kind: "node", id: member.id })}
     >
-      <span className="truncate font-medium text-foreground">{member.label}</span>
+      <span className="truncate font-medium text-foreground" dir={textDirection(member.label)}>
+        {member.label}
+      </span>
       <span className="truncate text-foreground/80">{member.detail}</span>
       <span className="hidden truncate font-mono text-2xs text-muted-foreground lg:block">
         {member.address}
@@ -743,11 +750,19 @@ function NodeDetails({
     return (
       <div className={SECTION}>
         <div className="flex flex-wrap items-start justify-between gap-2">
-          <Heading detail={gt`Known only through a link`}>{node.label}</Heading>
+          <Heading detail={gt`Known only through a link`}>
+            <span dir={textDirection(node.label)}>{node.label}</span>
+          </Heading>
           <Button
             size="xs"
             variant="outline"
-            onClick={() => onAddEnvironment(node.address ?? undefined)}
+            onClick={() =>
+              onAddEnvironment({
+                environmentId: node.environmentId,
+                label: node.label,
+                host: node.address,
+              })
+            }
           >
             <PlusIcon className="size-3" />
             {gt`Add environment`}

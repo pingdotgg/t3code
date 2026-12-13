@@ -293,7 +293,7 @@ const emptyAcpRegistryAvailableCommands = (): AcpRegistryAvailableCommands => ({
   skills: [],
 });
 
-export function acpRegistryAdvertisesModelCatalog(
+function acpRegistryAdvertisesModelCatalog(
   configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption> | null | undefined,
   modelState?: EffectAcpSchema.SessionModelState | null,
 ): boolean {
@@ -318,8 +318,9 @@ export function normalizeAcpRegistryCommands(
     seen.add(key);
     const description = boundedText(command.description, MAX_DESCRIPTION_LENGTH);
     const hint = command.input ? boundedText(command.input.hint, MAX_DESCRIPTION_LENGTH) : "";
-    if (name.startsWith("$")) {
-      const skillName = boundedOpaqueValue(name.slice(1), MAX_ID_LENGTH);
+    const isDollarSkill = name.startsWith("$");
+    if (isDollarSkill || command._meta?.["cognition.ai/category"] === "Skills") {
+      const skillName = isDollarSkill ? boundedOpaqueValue(name.slice(1), MAX_ID_LENGTH) : name;
       if (skillName === undefined) continue;
       skills.push({
         name: skillName,
@@ -907,7 +908,8 @@ export const listAcpRegistrySessions = Effect.fn("AcpRegistryProbe.listSessions"
         },
       ];
     });
-    const nextCursor = listed.nextCursor || null;
+    // ACP marks a later page by the presence of `nextCursor`, so an empty one still continues.
+    const nextCursor = listed.nextCursor ?? null;
     const isLong =
       nextCursor !== null && nextCursor.length > ACP_REGISTRY_LEGACY_SESSION_CURSOR_MAX_LENGTH;
     // Uncapped: the driver's session pages split a large agent page into list results.

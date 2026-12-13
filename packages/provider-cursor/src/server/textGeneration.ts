@@ -253,52 +253,50 @@ export const makeCursorTextGeneration = Effect.fn("makeCursorTextGeneration")(fu
         getSdkModels?.() ?? [],
       );
       const runInWorker = sdkRunner?.textGenerate;
-      const executePrompt: Effect.Effect<RunResult, TextGenerationError> =
-        runInWorker !== undefined
-          ? runInWorker({
-              prompt,
-              apiKey,
-              model: resolvedModel,
-              cwd,
-              stateRoot,
-            }).pipe(
-              Effect.mapError((error) => sdkFailure(workerTextGenerationDetail(error))(error)),
-            )
-          : yield* Effect.gen(function* () {
-              const { Agent } = yield* Effect.try({
-                try: sdk.load,
-                catch: sdkFailure("Cursor SDK could not be loaded."),
-              });
-              const store = yield* Effect.acquireRelease(
-                Effect.tryPromise({
-                  try: () =>
-                    sdk.loadSqlite().SqliteLocalAgentStore.open({ workspaceRef: cwd, stateRoot }),
-                  catch: sdkFailure("Cursor SDK agent store could not be opened."),
-                }),
-                (store) =>
-                  Effect.tryPromise({
-                    try: () => store.dispose(),
-                    catch: sdkFailure("Cursor SDK agent store could not be disposed."),
-                  }).pipe(Effect.ignore({ log: true })),
-              );
-              const textGenerationErrorDetail = {
-                create: "Cursor SDK agent could not be created.",
-                dispose: "Cursor SDK agent could not be disposed.",
-                send: "Cursor SDK request could not be sent.",
-                cancel: "Cursor SDK run could not be cancelled.",
-                wait: "Cursor SDK run failed.",
-              } as const;
-              return runCursorTextGenerationWithStore({
-                Agent,
-                store: Object.assign(store, { persistRunEvents: false }),
-                prompt,
-                apiKey,
-                model: resolvedModel,
-                cwd,
-                mapError: (step, cause) => sdkFailure(textGenerationErrorDetail[step])(cause),
-                logDisposeErrors: true,
-              });
-            });
+      let executePrompt: Effect.Effect<RunResult, TextGenerationError>;
+      if (runInWorker !== undefined) {
+        executePrompt = runInWorker({
+          prompt,
+          apiKey,
+          model: resolvedModel,
+          cwd,
+          stateRoot,
+        }).pipe(Effect.mapError((error) => sdkFailure(workerTextGenerationDetail(error))(error)));
+      } else {
+        const { Agent } = yield* Effect.try({
+          try: sdk.load,
+          catch: sdkFailure("Cursor SDK could not be loaded."),
+        });
+        const store = yield* Effect.acquireRelease(
+          Effect.tryPromise({
+            try: () =>
+              sdk.loadSqlite().SqliteLocalAgentStore.open({ workspaceRef: cwd, stateRoot }),
+            catch: sdkFailure("Cursor SDK agent store could not be opened."),
+          }),
+          (store) =>
+            Effect.tryPromise({
+              try: () => store.dispose(),
+              catch: sdkFailure("Cursor SDK agent store could not be disposed."),
+            }).pipe(Effect.ignore({ log: true })),
+        );
+        const textGenerationErrorDetail = {
+          create: "Cursor SDK agent could not be created.",
+          dispose: "Cursor SDK agent could not be disposed.",
+          send: "Cursor SDK request could not be sent.",
+          cancel: "Cursor SDK run could not be cancelled.",
+          wait: "Cursor SDK run failed.",
+        } as const;
+        executePrompt = runCursorTextGenerationWithStore({
+          Agent,
+          store: Object.assign(store, { persistRunEvents: false }),
+          prompt,
+          apiKey,
+          model: resolvedModel,
+          cwd,
+          mapError: (step, cause) => sdkFailure(textGenerationErrorDetail[step])(cause),
+          logDisposeErrors: true,
+        });
+      }
       const request = Effect.gen(function* () {
         const promptResult = yield* executePrompt;
         const rawResult = promptResult.result?.trim() ?? "";

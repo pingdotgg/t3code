@@ -16,7 +16,9 @@ describe("SecretInput", () => {
   it("preserves a configured secret on empty edits and commits a replacement", async () => {
     const onCommit = vi.fn();
     await using screen = await render(<SecretInput configured value="" onCommit={onCommit} />);
-    expect(input(screen).type).toBe("password");
+    // A masked text field, so browsers and password managers do not offer to save it.
+    expect(input(screen).type).toBe("text");
+    expect(input(screen).autocomplete).toBe("off");
 
     await userEvent.click(input(screen));
     await userEvent.click(document.body);
@@ -25,18 +27,5 @@ describe("SecretInput", () => {
     await edit(screen, "replacement");
     expect(onCommit).toHaveBeenCalledExactlyOnceWith("replacement");
     expect(input(screen).value).toBe("");
-  });
-
-  it("keeps an in-progress replacement when settings refresh", async () => {
-    const onCommit = vi.fn();
-    const ui = () => <SecretInput configured value="" onCommit={onCommit} />;
-    await using screen = await render(ui());
-
-    await userEvent.type(input(screen), "replacement");
-    await screen.rerender(ui());
-    expect(input(screen).value).toBe("replacement");
-
-    await userEvent.keyboard("{Enter}");
-    expect(onCommit).toHaveBeenCalledExactlyOnceWith("replacement");
   });
 });

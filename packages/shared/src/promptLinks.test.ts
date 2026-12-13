@@ -7,6 +7,8 @@ import {
   parseThreadLinkPrompt,
   promptLinkAppPath,
   promptLinkDeepLink,
+  promptLinkRepositoryName,
+  type PromptLinkSourceControl,
   sanitizeLinkedPrompt,
   withoutPromptLinkParams,
 } from "./promptLinks.ts";
@@ -25,74 +27,75 @@ describe("sanitizeLinkedPrompt", () => {
     });
   });
 
-  it("keeps emoji sequences intact", () => {
-    const family = "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}";
-    const heart = "\u2764\uFE0F";
-    expect(sanitizeLinkedPrompt(`${family} ${heart}`)).toEqual({
-      text: `${family} ${heart}`,
+  it("keeps the first line's indentation of a multiline prompt", () => {
+    expect(sanitizeLinkedPrompt('\n    if ready:\n        print("go")\n')).toEqual({
+      text: '    if ready:\n        print("go")',
       hiddenCharacters: 0,
     });
-    expect(sanitizeLinkedPrompt("a\u200Db").hiddenCharacters).toBe(1);
-    expect(sanitizeLinkedPrompt("\u{1F468}\u200D").hiddenCharacters).toBe(1);
-    expect(sanitizeLinkedPrompt("\u{20000}\u200D\u{20001}").hiddenCharacters).toBe(1);
+    expect(sanitizeLinkedPrompt("  Rate me  ").text).toBe("Rate me");
   });
 });
 
+const noSourceControl: PromptLinkSourceControl = {
+  repository: () => null,
+  pullRequest: () => null,
+};
+
 describe("parseNewThreadLink", () => {
-  it("reads a shared prompt with its optional repository and model", () => {
-    const result = parseNewThreadLink(
-      "?prompt=Rate+me&repo=https://github.com/pingdotgg/t3code.git&provider=Codex&model=gpt-5",
-    );
-    expect(result).toEqual({
+  it("reads a shared prompt with its optional model", () => {
+    expect(
+      parseNewThreadLink("?prompt=Rate+me&provider=Codex&model=gpt-5", noSourceControl),
+    ).toEqual({
       ok: true,
       value: {
         kind: "new",
         prompt: { text: "Rate me", hiddenCharacters: 0 },
-        repository: { owner: "pingdotgg", name: "t3code" },
+        repository: null,
         provider: "codex",
         model: "gpt-5",
       },
     });
-    for (const repo of [
-      "https://github.com/octocat/Hello-World?tab=readme-ov-file",
-      "https://github.com/octocat/Hello-World/?tab=readme-ov-file#readme",
-      "https://github.com/octocat/Hello-World#readme",
-    ]) {
-      const link = parseNewThreadLink(new URLSearchParams({ prompt: "x", repo }).toString());
-      expect(link.ok && link.value.kind === "new" && link.value.repository).toEqual({
-        owner: "octocat",
-        name: "Hello-World",
-      });
-    }
   });
 
-  it("reads a pull request link, whose prompt is optional", () => {
-    for (const pr of [
-      "pingdotgg/t3code/42",
-      "pingdotgg/t3code%2342",
-      "https://github.com/pingdotgg/t3code/pull/42/files",
+  it("expands GitHub short forms and reads full URLs as written", () => {
+    const seen: Array<string> = [];
+    const recording: PromptLinkSourceControl = {
+      repository: (url) => (seen.push(url), null),
+      pullRequest: (url) => (seen.push(url), null),
+    };
+    for (const search of [
+      "?prompt=x&repo=octocat/Hello-World.git",
+      "?prompt=x&repo=https://bitbucket.org/a/b",
+      "?pr=octocat/Hello-World/4",
+      "?pr=octocat/Hello-World%234",
+      "?pr=https://bitbucket.org/a/b/pull-requests/4",
     ]) {
-      expect(parseNewThreadLink(`?pr=${pr}`)).toEqual({
-        ok: true,
-        value: {
-          kind: "pull-request",
-          pullRequest: { owner: "pingdotgg", name: "t3code", number: 42 },
-          prompt: null,
-        },
-      });
+      parseNewThreadLink(search, recording);
     }
+    expect(seen).toEqual([
+      "https://github.com/octocat/Hello-World",
+      "https://bitbucket.org/a/b",
+      "https://github.com/octocat/Hello-World/pull/4",
+      "https://github.com/octocat/Hello-World/pull/4",
+      "https://bitbucket.org/a/b/pull-requests/4",
+    ]);
   });
 
   it("refuses links it cannot open safely", () => {
-    expect(parseNewThreadLink("?repo=a/b").ok).toBe(false);
-    expect(parseNewThreadLink("?prompt=%E2%80%8B").ok).toBe(false);
+    expect(parseNewThreadLink("?repo=a/b", noSourceControl).ok).toBe(false);
+    expect(parseNewThreadLink("?prompt=%E2%80%8B", noSourceControl).ok).toBe(false);
     expect(parseThreadLinkPrompt("?prompt=%E2%80%8B").ok).toBe(false);
-    expect(parseNewThreadLink("?prompt=x&repo=../etc").ok).toBe(false);
-    const treeLink = "https://github.com/octocat/Hello-World/tree/main?tab=readme-ov-file";
-    expect(
-      parseNewThreadLink(new URLSearchParams({ prompt: "x", repo: treeLink }).toString()).ok,
-    ).toBe(false);
-    expect(parseNewThreadLink(`?prompt=${"x".repeat(8_001)}`).ok).toBe(false);
+    expect(parseNewThreadLink("?prompt=x&repo=a/b", noSourceControl).ok).toBe(false);
+    expect(parseNewThreadLink("?pr=a/b/1", noSourceControl).ok).toBe(false);
+    expect(parseNewThreadLink(`?prompt=${"x".repeat(8_001)}`, noSourceControl).ok).toBe(false);
+  });
+});
+
+describe("promptLinkRepositoryName", () => {
+  it("names a repository off GitHub with its host", () => {
+    const repository = (host: string) => ({ host, path: "a/b", url: `https://${host}/a/b` });
+    expect(promptLinkRepositoryName(repository("github.com"))).toBe("a/b");
+    expect(promptLinkRepositoryName(repository("bitbucket.org"))).toBe("bitbucket.org/a/b");
   });
 });
 
@@ -111,13 +114,21 @@ describe("link round trips", () => {
   it("builds a link that parses back to the same prompt", () => {
     const link = buildNewThreadLink({
       prompt: "Swear count & rating?",
-      repository: { owner: "pingdotgg", name: "t3code" },
+      repository: {
+        host: "bitbucket.org",
+        path: "pingdotgg/t3code",
+        url: "https://bitbucket.org/pingdotgg/t3code",
+      },
       provider: "claudeAgent",
       model: "opus",
     });
     const path = promptLinkAppPath(link);
     expect(path).toBe(new URL(link).pathname + new URL(link).search);
-    const parsed = parseNewThreadLink(new URL(link).search);
+    expect(new URL(link).searchParams.get("repo")).toBe("https://bitbucket.org/pingdotgg/t3code");
+    const parsed = parseNewThreadLink(new URL(link).search, {
+      ...noSourceControl,
+      repository: (url) => ({ host: "bitbucket.org", path: "pingdotgg/t3code", url }),
+    });
     expect(parsed.ok && parsed.value.kind === "new" && parsed.value.prompt.text).toBe(
       "Swear count & rating?",
     );
@@ -153,10 +164,6 @@ describe("link round trips", () => {
     expect(promptLinkAppPath("https://app.t3.codes/settings/general")).toBeNull();
     expect(promptLinkAppPath("https://evil.test/new?prompt=hi")).toBeNull();
     expect(promptLinkAppPath("t3code://app/index.html")).toBeNull();
-  });
-
-  it("normalizes a trailing slash on hosted new-thread prompt links", () => {
-    expect(promptLinkAppPath("https://app.t3.codes/new/?prompt=hi")).toBe("/new?prompt=hi");
   });
 
   it("maps links in browsers without URL.canParse, such as Safari before 17", () => {

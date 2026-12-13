@@ -13,7 +13,7 @@ import { Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { useServerConfigs } from "./entities";
+import { environmentPresentations } from "./presentation";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "./query";
 
 export type { IssueListTarget };
@@ -28,16 +28,35 @@ const linkedIssueRef = ({ projectId, tracker, host, scope, key }: ThreadIssueLin
   key,
 });
 
+function useLinkedIssueReadMode(environmentId: EnvironmentId, enabled: boolean) {
+  return useAtomValue(environmentPresentations.serverConfigsAtom, (configs) => {
+    if (!enabled) return null;
+    const capabilities = configs.get(environmentId)?.environment.capabilities;
+    if (capabilities?.issues !== true) return null;
+    return capabilities.gitLabIssueSummaries === true ? "summary" : "detail";
+  });
+}
+
+function linkedIssueQuery(
+  environmentId: EnvironmentId,
+  link: ThreadIssueLink,
+  mode: "summary" | "detail",
+  mountScope?: string,
+) {
+  const target = { environmentId, input: linkedIssueRef(link) };
+  return mode === "summary" && link.tracker === "gitlab"
+    ? issueEnvironment.summary(target, mountScope)
+    : issueEnvironment.detail(target, mountScope);
+}
+
 export function useLinkedIssueDetail(
   environmentId: EnvironmentId,
   link: ThreadIssueLink | undefined,
   mountScope?: "sidebar" | "thread-details" | "linked-items" | "sidebar-tooltip",
 ) {
-  const configs = useServerConfigs();
+  const mode = useLinkedIssueReadMode(environmentId, link !== undefined);
   return useEnvironmentQuery(
-    link && configs.get(environmentId)?.environment.capabilities.issues === true
-      ? issueEnvironment.detail({ environmentId, input: linkedIssueRef(link) }, mountScope)
-      : null,
+    link && mode ? linkedIssueQuery(environmentId, link, mode, mountScope) : null,
   ).data;
 }
 
@@ -47,19 +66,14 @@ export function useSidebarLinkedIssueState(
   environmentId: EnvironmentId,
   links: ReadonlyArray<ThreadIssueLink> | undefined,
 ) {
-  const configs = useServerConfigs();
+  const mode = useLinkedIssueReadMode(environmentId, Boolean(links?.length));
   const aggregate =
-    links?.length && configs.get(environmentId)?.environment.capabilities.issues === true
+    links?.length && mode
       ? Atom.make((get): IssueState | null => {
           const states = links.map(
             (link) =>
               selectEnvironmentQueryData(
-                get(
-                  issueEnvironment.detail(
-                    { environmentId, input: linkedIssueRef(link) },
-                    "sidebar",
-                  ),
-                ),
+                get(linkedIssueQuery(environmentId, link, mode, "sidebar")),
               )?.state,
           );
           const open = states.find((state) => state?.category === "open");
