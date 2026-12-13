@@ -301,6 +301,15 @@ const setup = Effect.fn("botForkTest.setup")(function* (
   // The owner's memory is the real one, on the run's database.
   const databaseContext = yield* Layer.build(database);
   const memory = yield* Effect.provideContext(BotMemory.forWorkflows, databaseContext);
+  // As asked: where the task's thread is, its wall, and whose task it was.
+  const seenAsked: Array<unknown> = [];
+  let readSeen = (
+    seenIn: BotSeen.SeenIn,
+  ): Effect.Effect<ReturnType<typeof BotSeen.seenOf>, WorkflowThreadError> =>
+    Effect.sync(() => {
+      seenAsked.push(seenIn);
+      return [] as ReturnType<typeof BotSeen.seenOf>;
+    });
   let recallFails: string | null = null;
 
   const fakeThreads = WorkflowThreads.of({
@@ -317,8 +326,8 @@ const setup = Effect.fn("botForkTest.setup")(function* (
         : Effect.succeed(read);
     },
     memory: {
-      // What a task saw isn't read here: no thread holds tool calls in this fake.
-      record: BotSeen.withSeen(memory.record, () => Effect.succeed([])),
+      // What a task saw, as the server's reader would give it: none unless a test says.
+      record: BotSeen.withSeen(memory.record, (seenIn) => readSeen(seenIn)),
       recall: (query) =>
         recallFails === null
           ? memory.recall(query)
@@ -365,6 +374,10 @@ const setup = Effect.fn("botForkTest.setup")(function* (
     threadPosts,
     sqlLog,
     databaseContext,
+    seenAsked,
+    setReadSeen: (next: typeof readSeen) => {
+      readSeen = next;
+    },
     startAttempts,
     resultAttempts,
     /** Holds the start or the result of the named agent step until the server stops; `reached` once it's held. */
@@ -1427,7 +1440,9 @@ describe("bot owner's memory", () => {
           "failed",
           "keys",
           "redacted",
+          "seen",
           "skipped",
+          "unseen",
         ]);
       }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
@@ -1541,6 +1556,112 @@ describe("bot owner's memory", () => {
           harness.resultAttempts.filter((step) => step === "work/0").length,
           2,
           "its result was watched again after the restart",
+        );
+      }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
+  it.live(
+    "a task leaves what it saw through its wall's servers, each sourced to the server it called",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* setup(
+          new Map(),
+          new Map([["ia", { driver: "acpRegistry", acpAgentId: "invincible-agent" }]]),
+        );
+        harness.setWorkHandler(() => ({
+          answer: "Issue 12 is about the login page.",
+          remember: [],
+          forget: [],
+          question: null,
+          handoff: null,
+        }));
+        harness.setReadSeen((seenIn) =>
+          Effect.sync(() => {
+            harness.seenAsked.push(seenIn);
+            return BotSeen.seenOf(
+              [
+                {
+                  toolName: "github.get_issue",
+                  input: { number: 12 },
+                  output: "Login page broken",
+                },
+                { toolName: "Bash", input: "ls", output: "README.md" },
+              ],
+              seenIn.wall ?? [],
+              seenIn.wall ?? ["*"],
+            );
+          }),
+        );
+        const runId = yield* Effect.gen(function* () {
+          const workflows = yield* Workflows.Workflows;
+          yield* workflows.storeSet("bots/triage", {
+            project: harness.project,
+            agent: { instanceId: "ia", model: "m1", ceiling: true },
+            instructions: "Triage issues.",
+            budget: { taskUsd: 1, dayUsd: 50 },
+            tools: { mcp: ["github"] },
+          });
+          yield* workflows.storeSet(`rooms/${harness.project}`, {
+            threadId: "room-triage",
+            keeper: false,
+          });
+          const started = yield* workflows.start(
+            "bot",
+            { name: "triage", project: harness.project, text: "What is issue 12?" },
+            { idempotencyKey: "memory-seen" },
+          );
+          const end = yield* workflows.waitFor(started.runId, (run) => run.endedAt !== null);
+          assert.equal((end.result as { readonly status: string }).status, "answered");
+          return started.runId;
+        }).pipe(Effect.provide(harness.runtime));
+
+        // Asked where the task's thread is, with its wall, for this bot, project and run.
+        const work = harness.agentCalls.find((call) => call.step === "work/0")!;
+        assert.deepStrictEqual(harness.seenAsked, [
+          {
+            thread: { threadId: harness.workSteps.find((one) => one.step === "work/0")!.threadId },
+            wall: ["github"],
+            bot: "triage",
+            project: normalizeProjectPath(harness.project),
+            run: runId,
+          },
+        ]);
+        assert.isDefined(work);
+        const { items } = yield* Effect.provideContext(BotMemory.list({}), harness.databaseContext);
+        const seen = items.filter((one) => one.kind === "seen");
+        assert.deepStrictEqual(
+          seen.map(({ sources, text }) => ({ sources, text })),
+          [{ sources: ["github"], text: 'github · get_issue({"number":12}): Login page broken' }],
+        );
+        assert.include(harness.threadPosts[0]!.text, "Remembered 2 items.");
+
+        // The step's journal holds counts: nothing of what the task saw.
+        const sql = yield* Effect.provideContext(SqlClient.SqlClient, harness.databaseContext);
+        const [step] = yield* sql<{ readonly result_json: string }>`
+          SELECT result_json FROM workflow_steps WHERE run_id = ${runId} AND name = 'memory/record'`;
+        assert.notInclude(step!.result_json, "Login page broken");
+        assert.include(JSON.parse(step!.result_json), { seen: 1, unseen: null });
+
+        // A read that fails keeps the rest and says why.
+        harness.setReadSeen(() =>
+          Effect.fail(
+            new WorkflowThreadError({ reason: "What the task saw can't be read: no link" }),
+          ),
+        );
+        harness.threadPosts.length = 0;
+        yield* Effect.gen(function* () {
+          const workflows = yield* Workflows.Workflows;
+          const started = yield* workflows.start(
+            "bot",
+            { name: "triage", project: harness.project, text: "And issue 13?" },
+            { idempotencyKey: "memory-seen-unread" },
+          );
+          yield* workflows.waitFor(started.runId, (run) => run.endedAt !== null);
+        }).pipe(Effect.provide(harness.runtime));
+        assert.include(harness.threadPosts[0]!.text, "Remembered 1 item.");
+        assert.include(
+          harness.threadPosts[0]!.text,
+          "What it saw through MCP servers wasn't remembered: What the task saw can't be read: no link.",
         );
       }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );

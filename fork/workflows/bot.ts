@@ -154,6 +154,9 @@ const Recorded = Schema.Struct({
   dropped: Schema.Number,
   skipped: Schema.Boolean,
   failed: Schema.NullOr(Schema.String),
+  /** How many of the task's MCP calls were offered as seen items, and why they couldn't be read, if not. */
+  seen: Schema.optionalKey(Schema.Number),
+  unseen: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 const Merged = Schema.Struct({
   added: Schema.Number,
@@ -1002,14 +1005,24 @@ const bot = workflow(
               (deliveryFailed ? "nothing, its delivery failed" : "the answer"),
             remember: work.remember,
           }),
+          // What it saw through MCP servers, read from its thread, here or on the linked machine.
+          {
+            thread,
+            wall: own.tools === undefined ? null : own.tools.mcp,
+            bot: name,
+            project: normalizeProjectPath(own.project),
+            run: run.id,
+          },
         )
         .pipe(
-          Effect.map(({ keys, redacted, dropped, skipped }) => ({
+          Effect.map(({ keys, redacted, dropped, skipped, seen, unseen }) => ({
             keys,
             redacted,
             dropped,
             skipped,
             failed: null,
+            seen,
+            unseen,
           })),
           Effect.catch((error: { readonly reason?: string }) =>
             Effect.succeed({

@@ -1167,9 +1167,18 @@ export function ownerMemoryItems({
 }
 
 /** What the report says of what a task left in the owner's memory; nothing when recording is off. */
-export function ownerMemoryNotes({ keys, redacted, dropped, skipped, failed = null }) {
+export function ownerMemoryNotes({
+  keys,
+  redacted,
+  dropped,
+  skipped,
+  failed = null,
+  unseen = null,
+}) {
   if (failed !== null) return [`Nothing was remembered: ${failed}.`];
   if (skipped) return [];
+  const unread =
+    unseen === null ? [] : [`What it saw through MCP servers wasn't remembered: ${unseen}.`];
   const removed =
     redacted === 0 ? "" : ` (${redacted} ${redacted === 1 ? "secret" : "secrets"} removed)`;
   const notes = [`Remembered ${keys.length} ${keys.length === 1 ? "item" : "items"}${removed}.`];
@@ -1178,7 +1187,7 @@ export function ownerMemoryNotes({ keys, redacted, dropped, skipped, failed = nu
       `${dropped} ${dropped === 1 ? "item wasn't" : "items weren't"} kept: mostly a secret.`,
     );
   }
-  return notes;
+  return [...notes, ...unread];
 }
 
 /** What the report says of the memory's merge: the lines its cap dropped, and why lines were refused. */

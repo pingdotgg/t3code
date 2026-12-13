@@ -283,9 +283,11 @@ or `fact`) and the MCP servers it came from. Recording is on until the owner tur
   bot's own lines. A recall that fails says so in the brief ("Memory not recalled: …"), and the task goes on.
 - **What a task leaves** (step `memory/record`, before its report): a `task` item with what was asked (or handed off),
   the answer (up to 4,000 characters) and what was delivered; and a `fact` item for each line the agent chose to
-  `remember` that the bot's own memory takes. Its sources are the bot's wall, or `*` for an unwalled bot. The step
-  journals only the keys kept and the counts, so the run's record holds none of the memory's text, and the report says
-  "Remembered N items (k secrets removed)." A recording that fails says why and never fails the task.
+  `remember` that the bot's own memory takes; and a `seen` item for each of its latest 20 calls to an MCP server (see
+  below), read in the same step from its thread, here or on the linked machine it ran on. Their sources are the bot's
+  wall, or `*` for an unwalled bot. The step journals only the keys kept and the counts, so the run's record holds none
+  of the memory's text, and the report says "Remembered N items (k secrets removed)." A recording that fails says why
+  and never fails the task; a read of what it saw that fails leaves the rest recorded, and the report says why.
 - **What a task saw** through MCP servers is read from its thread (`apps/server/src/fork/botSeen.ts`): a tool call
   counts when its name is a server's as the agent writes it (Claude Code `mcp__<server>__<tool>`, Codex and ACP agents
   `<server>.<tool>`), for the wall's servers or, unwalled, the servers of the machine it ran on; never T3's own tools or

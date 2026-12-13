@@ -1936,6 +1936,10 @@ NodeTest.test("the report says what a task left in the owner's memory", () => {
     "1 item wasn't kept: mostly a secret.",
   ]);
   NodeAssert.deepEqual(notes({ skipped: true }), []);
+  NodeAssert.deepEqual(notes({ keys: ["a"], unseen: "the linked machine took too long" }), [
+    "Remembered 1 item.",
+    "What it saw through MCP servers wasn't remembered: the linked machine took too long.",
+  ]);
   NodeAssert.deepEqual(notes({ failed: "the store is locked" }), [
     "Nothing was remembered: the store is locked.",
   ]);
