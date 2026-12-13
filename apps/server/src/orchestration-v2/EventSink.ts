@@ -71,8 +71,8 @@ export class LaunchDraftChangedError extends Schema.TaggedError<LaunchDraftChang
 ) {
   override get message(): string {
     if (this.reason === "preparing")
-      return "Send again after workspace setup finishes. If setup stopped, retry the original launch without a prompt or start a new thread.";
-    return "The thread changed before the first prompt was sent. Check the thread and send again.";
+      return "Try again after workspace setup finishes. If setup stopped, retry the original launch without a prompt or start a new thread.";
+    return "The thread changed. Check its workspace and messages, then try again.";
   }
 }
 export const isLaunchDraftChangedError = Schema.is(LaunchDraftChangedError);

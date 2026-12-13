@@ -5052,7 +5052,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
     origin: "direct" | "side-chat" | "auto-settle" = "direct",
   ) {
-    const { thread, draft } = yield* readThreadForMutation(command);
+    // An empty launch has no run to block a move. Check its setup receipt
+    // at commit, including when the launch started after this read.
+    const move =
+      command.type === "thread.workspace.move"
+        ? yield* loadProjectionForCommand(command, ["runs", "runtimeRequests"], {
+            turnItemTypes: [],
+          })
+        : undefined;
+    const { thread, draft } = move
+      ? {
+          thread: move.thread,
+          draft: move.runs.length === 0 ? launchDraft(move.thread) : undefined,
+        }
+      : yield* readThreadForMutation(command);
     if (command.type === "thread.metadata.update" && command.continuation !== undefined) {
       yield* checkMessageTarget(command, thread);
     }
@@ -5393,7 +5406,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
 
     let workspaceChanged = false;
-    if (command.type === "thread.workspace.move") {
+    if (command.type === "thread.workspace.move" && move) {
       yield* refuseMovedThread(command, thread.handoff);
       const reject = (cause: string) =>
         new OrchestratorDispatchError({
@@ -5415,10 +5428,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (thread.handoff?.state === "pending") {
         return yield* reject("Cancel the current machine move before changing workspace.");
       }
-      const records = yield* loadProjectionForCommand(command, ["runs", "runtimeRequests"], {
-        turnItemTypes: [],
-      });
-      const blocker = yield* getWorkspaceMoveBlocker(records);
+      const blocker = yield* getWorkspaceMoveBlocker(move);
       if (blocker !== null) {
         return yield* reject(
           blocker === "unfinished-work"
@@ -18328,7 +18338,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.interaction-mode.set":
       case "thread.model-selection.set":
       case "provider.switch":
-        yield* dispatchThreadMutation(command, events, effects);
+        expectedDraft = yield* dispatchThreadMutation(command, events, effects);
         break;
       case "thread.metadata.update": {
         const continuation = metadataUpdateContinuation(command);
