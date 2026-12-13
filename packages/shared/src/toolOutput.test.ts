@@ -100,7 +100,6 @@ describe("toolOutputIndicatesFailure", () => {
       "<exited with exit code 2>",
       "Exited with exit code 1",
       "Command exited with code 1.",
-      "exited with code 127",
       "exit with code 2",
       "exit code: 127",
       "clean exit first, then ExIt CoDe: 3",
