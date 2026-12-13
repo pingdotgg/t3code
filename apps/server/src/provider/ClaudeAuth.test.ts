@@ -63,6 +63,7 @@ const makeHarness = Effect.fn("ClaudeAuth.test.makeHarness")(function* (
     { mode: 0o755 },
   );
   let changes = 0;
+  let authentications = 0;
   const controller = yield* makeClaudeAuth({
     instanceId: ProviderInstanceId.make("claudeAgent"),
     credentialKey: `claude:home:${dir}`,
@@ -70,6 +71,9 @@ const makeHarness = Effect.fn("ClaudeAuth.test.makeHarness")(function* (
     environment: { PATH: "/usr/bin:/bin", HOME: dir },
     onChanged: Effect.sync(() => {
       changes++;
+    }),
+    onAuthenticated: Effect.sync(() => {
+      authentications++;
     }),
   }).pipe(Effect.provideService(HostProcess.HomeDirectory, dir));
   const waitFor = (predicate: (state: ProviderAuthState) => boolean) =>
@@ -81,14 +85,23 @@ const makeHarness = Effect.fn("ClaudeAuth.test.makeHarness")(function* (
       state.phase === "succeeded" || state.phase === "failed" || state.phase === "cancelled",
   );
   const waiting = waitFor((state) => state.phase === "waiting");
-  return { fs, dir, controller, waiting, finished, changes: () => changes };
+  return {
+    fs,
+    dir,
+    controller,
+    waiting,
+    finished,
+    changes: () => changes,
+    authentications: () => authentications,
+  };
 });
 
 // The fixtures are /bin/sh scripts.
 describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude Code sign-in", () => {
   it.live("passes the pasted code to the CLI and checks auth status", () =>
     Effect.gen(function* () {
-      const { fs, dir, controller, waiting, finished, changes } = yield* makeHarness();
+      const { fs, dir, controller, waiting, finished, changes, authentications } =
+        yield* makeHarness();
       yield* controller.start(owner, Effect.void, "console", undefined, "client");
       const prompt = yield* waiting;
       assert.deepInclude(prompt.interaction, {
@@ -102,6 +115,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude Code si
       assert.strictEqual(yield* fs.readFileString(`${dir}/received`), "good-code");
       assert.strictEqual((yield* fs.readFileString(`${dir}/method`)).trim(), "--console");
       assert.strictEqual(changes(), 1);
+      assert.strictEqual(authentications(), 1);
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
@@ -140,13 +154,16 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude Code si
 
   it.live("fails when the CLI exits 0 but auth status is signed out", () =>
     Effect.gen(function* () {
-      const { controller, waiting, finished } = yield* makeHarness({ statusSaysSignedOut: true });
+      const { controller, waiting, finished, authentications } = yield* makeHarness({
+        statusSaysSignedOut: true,
+      });
       yield* controller.start(owner, Effect.void, "claudeai", undefined, "client");
       const prompt = yield* waiting;
       yield* controller.complete(owner, { flowId: prompt.flowId!, callbackUrl: "good-code" });
       const done = yield* finished;
       assert.strictEqual(done.phase, "failed");
       assert.include(done.message, "did not report a signed-in account");
+      assert.strictEqual(authentications(), 0);
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 

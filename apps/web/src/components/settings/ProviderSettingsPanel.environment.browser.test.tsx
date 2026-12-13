@@ -249,6 +249,40 @@ async function setup() {
 }
 
 describe("EnvironmentProviderSettings routing", () => {
+  it("hides update actions when provider authentication is missing", async () => {
+    await setup();
+    state.settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: {
+        [codexId]: { driver: ProviderDriverKind.make("codex"), enabled: true },
+      },
+    };
+    await setProviders([
+      {
+        ...provider(),
+        auth: { status: "unauthenticated" },
+        compatibilityAdvisory: {
+          status: "broken",
+          latestVersionStatus: "supported",
+          message: "Use the recommended version.",
+          recommendedRange: null,
+          recommendedVersion: "1.0.5",
+        },
+        versionAdvisory: {
+          ...provider().versionAdvisory!,
+          canInstallVersion: true,
+        },
+      },
+    ]);
+    await using _screen = await render(panel({ targetInstanceId: codexId }));
+
+    await expect.element(page.getByRole("button", { name: "Update now" })).not.toBeInTheDocument();
+    await expect
+      .element(page.getByRole("button", { name: "Install v1.0.5" }))
+      .not.toBeInTheDocument();
+    expect(state.updateProvider).not.toHaveBeenCalled();
+  });
+
   it("does not substitute another account when the requested instance was removed", async () => {
     await setup();
     await setProviders([provider()]);

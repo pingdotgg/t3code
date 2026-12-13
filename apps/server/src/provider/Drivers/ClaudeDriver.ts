@@ -20,6 +20,7 @@ import { makeClaudeTextGeneration } from "../../textGeneration/ClaudeTextGenerat
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as ServerConfig from "../../config.ts";
+import * as ServerSettings from "../../serverSettings.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import { makeLazyProviderAdapter } from "@t3tools/provider-core/server/lazyAdapter";
@@ -75,6 +76,37 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { makeClaudeMaintenanceResolution } from "./ClaudeMaintenance.ts";
 const decodeClaudeSettings = Schema.decodeSync(ClaudeSettings);
 
+export const persistClaudeConnectionAfterAuth = (input: {
+  readonly instanceId: ProviderInstance["instanceId"];
+  readonly enabled: boolean;
+  readonly config: ClaudeSettings;
+  readonly refresh: Effect.Effect<Pick<ServerProvider, "auth">>;
+  readonly serverSettings: ServerSettings.ServerSettingsService["Service"];
+}) =>
+  input.refresh.pipe(
+    Effect.flatMap((provider) =>
+      provider.auth.status !== "authenticated"
+        ? Effect.void
+        : input.serverSettings.getSettings.pipe(
+            Effect.flatMap((settings) =>
+              Object.hasOwn(settings.providerInstances, input.instanceId)
+                ? Effect.void
+                : input.serverSettings
+                    .updateProviderInstance({
+                      operation: "create",
+                      instanceId: input.instanceId,
+                      instance: {
+                        driver: DRIVER_KIND,
+                        enabled: input.enabled,
+                        config: input.config,
+                      },
+                    })
+                    .pipe(Effect.asVoid),
+            ),
+          ),
+    ),
+  );
+
 const DRIVER_KIND = ProviderDriverKind.make("claudeAgent");
 const CAPABILITIES_PROBE_TTL = Duration.minutes(5);
 
@@ -96,7 +128,8 @@ export type ClaudeDriverEnv =
   | ModelCatalog.ModelCatalog
   | Path.Path
   | ProviderEventLoggers.ProviderEventLoggers
-  | ServerConfig.ServerConfig;
+  | ServerConfig.ServerConfig
+  | ServerSettings.ServerSettingsService;
 
 export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.Path> = {
   driverKind: DRIVER_KIND,
@@ -125,6 +158,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     const { stateDir } = yield* ServerConfig.ServerConfig;
     const httpClient = yield* HttpClient.HttpClient;
     const latestVersions = yield* ProviderLatestVersions.ProviderLatestVersions;
+    const serverSettings = yield* ServerSettings.ServerSettingsService;
     const resetCreditCoordinator = yield* ResetCreditCoordinator.ResetCreditCoordinator;
     const catalogService = yield* ModelCatalog.ModelCatalog;
     const modelCatalog = catalogService
@@ -455,6 +489,13 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         Effect.andThen(snapshot.refresh),
         Effect.ignore,
       ),
+      onAuthenticated: persistClaudeConnectionAfterAuth({
+        instanceId,
+        enabled,
+        config,
+        refresh: snapshot.refresh,
+        serverSettings,
+      }).pipe(Effect.ignore),
     });
 
     // Same rules as Codex: serialised on the config directory that holds the
