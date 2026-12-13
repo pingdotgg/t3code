@@ -197,6 +197,8 @@ export const ProviderAdapterV2Event = Schema.Union([
     threadId: ThreadId,
     itemId: TurnItemId,
     chunk: Schema.String,
+    /** `chunk` is the whole output so far, for snapshot providers whose output was rewritten. */
+    replace: Schema.optional(Schema.Boolean),
   }),
   /** Unpersisted predicted next prompt; arrives after the run's root terminal. */
   Schema.Struct({

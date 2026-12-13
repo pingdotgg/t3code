@@ -3600,7 +3600,19 @@ describe("AcpAdapterV2", () => {
                       title: "Watch ticks",
                       kind: "execute" as const,
                       status: "in_progress" as const,
-                      rawOutput: `tick ${index + 1}`,
+                      rawOutput: Array.from(
+                        { length: index + 1 },
+                        (_, tick) => `tick ${tick + 1}\n`,
+                      ).join(""),
+                    })),
+                    // Output T3 does not show, such as an agent's own _meta, changes nothing stored.
+                    ...Array.from({ length: 25 }, (_, index) => ({
+                      sessionUpdate: "tool_call_update" as const,
+                      toolCallId: "meta-ticker",
+                      title: "Watch ticks",
+                      kind: "execute" as const,
+                      status: "in_progress" as const,
+                      _meta: { progress: index },
                     })),
                     ...Array.from({ length: 5 }, (_, index) => ({
                       sessionUpdate: "tool_call_update" as const,
@@ -3658,12 +3670,15 @@ describe("AcpAdapterV2", () => {
           now: yield* DateTime.now,
         }),
       );
-      const items = Array.from(
+      const events = Array.from(
         yield* runtime.events.pipe(
           Stream.takeUntil((event) => event.type === "turn.terminal"),
           Stream.runCollect,
         ),
-      ).flatMap((event) => (event.type === "turn_item.updated" ? [event.turnItem] : []));
+      );
+      const items = events.flatMap((event) =>
+        event.type === "turn_item.updated" ? [event.turnItem] : [],
+      );
       for (const toolCallId of ["root-write", "child-write"]) {
         const writes = items.filter((item) => item.nativeItemRef?.nativeId?.endsWith(toolCallId));
         assert.isAtLeast(writes.length, chunks / 10, toolCallId);
@@ -3671,18 +3686,39 @@ describe("AcpAdapterV2", () => {
         assert.equal(writes.at(-1)?.status, "completed", toolCallId);
         assert.include(JSON.stringify(writes.at(-1)), "END_OF_FILE", toolCallId);
       }
-      for (const [toolCallId, word] of [
-        ["ticker", "tick"],
-        ["text-ticker", "tock"],
+      // Running command output streams live; only the first and settled rows are stored.
+      const liveOutput = (toolCallId: string) => {
+        const itemId = items.find((item) => item.nativeItemRef?.nativeId === toolCallId)?.id;
+        return events.flatMap((event) =>
+          event.type === "command_output.delta" && event.itemId === itemId
+            ? [{ chunk: event.chunk, replace: event.replace === true }]
+            : [],
+        );
+      };
+      for (const [toolCallId, output] of [
+        ["ticker", "tick 1\ntick 2\ntick 3\ntick 4\ntick 5\n"],
+        ["text-ticker", "tock 5"],
+        ["meta-ticker", undefined],
       ] as const) {
-        const ticks = items.filter((item) => item.nativeItemRef?.nativeId?.endsWith(toolCallId));
-        for (let tick = 1; tick <= 5; tick++) {
-          assert.isTrue(
-            ticks.some((item) => JSON.stringify(item).includes(`${word} ${tick}`)),
-            `${word} ${tick} must persist`,
-          );
-        }
+        const stored = items.filter((item) => item.nativeItemRef?.nativeId === toolCallId);
+        assert.deepEqual(
+          stored.map((item) => item.status),
+          ["running", "completed"],
+          toolCallId,
+        );
+        const settled = stored.at(-1);
+        assert.equal(settled?.type === "command_execution" ? settled.output : undefined, output);
       }
+      assert.deepEqual(liveOutput("ticker"), [
+        { chunk: "tick 1\ntick 2\n", replace: true },
+        { chunk: "tick 3\n", replace: false },
+        { chunk: "tick 4\n", replace: false },
+        { chunk: "tick 5\n", replace: false },
+      ]);
+      assert.deepEqual(
+        liveOutput("text-ticker").map(({ chunk, replace }) => `${replace}:${chunk}`),
+        ["true:tock 2", "true:tock 3", "true:tock 4", "true:tock 5"],
+      );
     }).pipe(Effect.provide(layerTest)),
   );
 

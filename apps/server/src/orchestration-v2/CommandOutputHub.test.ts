@@ -262,6 +262,25 @@ layer("CommandOutputHub", (it) => {
     }),
   );
 
+  it.effect("a replacing chunk resets live output a viewer already has", () =>
+    Effect.gen(function* () {
+      const hub = yield* CommandOutputHub.CommandOutputHub;
+      const threadId = yield* seedThread;
+      yield* writeCommandItem(threadId, { status: "running" });
+      yield* hub.append({ threadId, itemId: ITEM_ID, chunk: "line 1\nline 2\n" });
+      const frames = yield* subscribeFrames(threadId);
+      assert.equal((yield* takeFrame(frames)).text, "line 1\nline 2\n");
+      yield* TestClock.adjust("1 second");
+      yield* hub.append({ threadId, itemId: ITEM_ID, chunk: "line 2\nline 3\n", replace: true });
+      assert.deepEqual(yield* takeFrame(frames), {
+        kind: "replace",
+        text: "line 2\nline 3\n",
+        truncated: false,
+        running: true,
+      });
+    }),
+  );
+
   it.effect("an interrupted command ends the stream with the output it printed", () =>
     Effect.gen(function* () {
       const hub = yield* CommandOutputHub.CommandOutputHub;

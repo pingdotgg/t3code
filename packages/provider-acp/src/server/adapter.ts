@@ -16,7 +16,7 @@ import {
   type OrchestrationV2ProviderTurn,
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2Subagent,
-  type OrchestrationV2TurnItem,
+  OrchestrationV2TurnItem,
   type OrchestrationV2UserInputQuestion,
   type OrchestrationV2WebSearchResult,
   type ProviderApprovalDecision,
@@ -2138,6 +2138,10 @@ interface ActiveAcpTurn {
   /** Tools the agent failed after Stop; later updates keep them interrupted. */
   readonly stoppedToolCallIds: Set<string>;
   readonly toolUpdatesSkipped: Map<string, number>;
+  /** Output of running commands sent live but not stored, by tool call id. */
+  readonly liveCommandOutput: Map<string, string>;
+  /** Last stored item of each running tool, by tool call id. */
+  readonly storedRunningTools: Map<string, OrchestrationV2TurnItem>;
   readonly toolStartedAt: Map<string, DateTime.Utc>;
   readonly subagents: Map<string, ActiveAcpSubagent>;
   readonly subagentsBySessionId: Map<string, ActiveAcpSubagent>;
@@ -2713,26 +2717,32 @@ const emptySnapshotState = (): SnapshotMessageState => ({
 /** How long a Stop waits for the agent to confirm before the user is offered Force stop. */
 const ACP_STOP_CONFIRM_TIMEOUT_MS = 10_000;
 const TOOL_UPDATE_PERSIST_EVERY = 10;
+const sameTurnItem = Schema.toEquivalence(OrchestrationV2TurnItem);
 
 // Agents can resend whole calls while streaming arguments.
-function shouldPersistToolUpdate(
+// "output" means only the visible output changed; running commands stream it live instead.
+function toolUpdatePersistence(
   context: Pick<ActiveAcpTurn, "toolUpdatesSkipped">,
   key: string,
   previous: AcpToolCallState | undefined,
   next: AcpToolCallState,
   reportedStatus: AcpToolCallState["status"],
-): boolean {
+): "persist" | "output" | "checkpoint" | "skip" {
   const skipped = context.toolUpdatesSkipped.get(key) ?? 0;
-  const persist =
+  const decision =
     reportedStatus === "completed" ||
     reportedStatus === "failed" ||
     previous === undefined ||
     previous.status !== next.status ||
-    previous.title !== next.title ||
-    toolCallVisibleOutputChanged(previous, next) ||
-    skipped + 1 >= TOOL_UPDATE_PERSIST_EVERY;
-  context.toolUpdatesSkipped.set(key, persist ? 0 : skipped + 1);
-  return persist;
+    previous.title !== next.title
+      ? "persist"
+      : toolCallVisibleOutputChanged(previous, next)
+        ? "output"
+        : skipped + 1 >= TOOL_UPDATE_PERSIST_EVERY
+          ? "checkpoint"
+          : "skip";
+  context.toolUpdatesSkipped.set(key, decision === "skip" ? skipped + 1 : 0);
+  return decision;
 }
 
 export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
@@ -4930,7 +4940,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           context.tools.set(key, merged);
           if (
             projectedStatus === undefined &&
-            !shouldPersistToolUpdate(context, key, previous, merged, merged.status)
+            toolUpdatePersistence(context, key, previous, merged, merged.status) === "skip"
           )
             return;
           const mcpIdentity = extractMcpToolCallIdentity(merged, {
@@ -6751,16 +6761,17 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               return;
             }
           }
-          if (
-            stoppedStatus === undefined &&
-            !shouldPersistToolUpdate(
-              context,
-              toolCall.toolCallId,
-              previous,
-              toolCall,
-              merged.status,
-            )
-          ) {
+          const persistence =
+            stoppedStatus === undefined
+              ? toolUpdatePersistence(
+                  context,
+                  toolCall.toolCallId,
+                  previous,
+                  toolCall,
+                  merged.status,
+                )
+              : "persist";
+          if (persistence === "skip") {
             yield* rearmDeferredFinalize(context);
             return;
           }
@@ -7067,6 +7078,40 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               inputVariant,
             });
           }
+          // Storing a snapshot per output update grows storage with chunks times output.
+          if (
+            persistence === "output" &&
+            turnItem.type === "command_execution" &&
+            status === "running"
+          ) {
+            const output = turnItem.output ?? "";
+            const sent = context.liveCommandOutput.get(toolCall.toolCallId);
+            const appends = sent !== undefined && output.startsWith(sent);
+            context.liveCommandOutput.set(toolCall.toolCallId, output);
+            yield* emitProviderEvent({
+              type: "command_output.delta",
+              driver,
+              threadId: context.input.threadId,
+              itemId: turnItemId,
+              chunk: appends ? output.slice(sent.length) : output,
+              ...(appends ? {} : { replace: true }),
+            });
+            yield* rearmDeferredFinalize(context);
+            return;
+          }
+          // A checkpoint flushes skipped updates; when they changed nothing shown, there is nothing to store.
+          const stored = context.storedRunningTools.get(toolCall.toolCallId);
+          if (
+            persistence === "checkpoint" &&
+            stored !== undefined &&
+            sameTurnItem(stored, { ...turnItem, updatedAt: stored.updatedAt })
+          ) {
+            yield* rearmDeferredFinalize(context);
+            return;
+          }
+          if (status === "running") context.storedRunningTools.set(toolCall.toolCallId, turnItem);
+          else context.storedRunningTools.delete(toolCall.toolCallId);
+          context.liveCommandOutput.delete(toolCall.toolCallId);
           yield* emitProviderEvent({ type: "turn_item.updated", driver, turnItem });
           if (
             projectedStatus === undefined &&
@@ -12426,6 +12471,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               attemptedInputRecoveryKeys: new Set(),
               stoppedToolCallIds: new Set(),
               toolUpdatesSkipped: new Map(),
+              liveCommandOutput: new Map(),
+              storedRunningTools: new Map(),
               toolStartedAt: new Map(),
               subagents: new Map(),
               subagentsBySessionId: new Map(),
