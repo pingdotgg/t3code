@@ -227,6 +227,32 @@ const pullRequestObservationsAtom = Atom.family((key: string) =>
   ),
 );
 
+// Checks poll independently and should not regroup the list.
+const observedMetadataAtom = Atom.family((key: string) =>
+  Atom.make((get) => get(pullRequestObservationsAtom(key)).metadata?.summary),
+);
+
+// A detail read can settle a conflict while the page still holds an older list or continuation.
+export function withObservedMergeability<Entry extends PullRequestListEntry>(
+  get: <A>(atom: Atom.Atom<A>) => A,
+  environmentId: EnvironmentId,
+  entry: Entry,
+): Entry {
+  if (entry.state !== "open") return entry;
+  const summary = get(observedMetadataAtom(pullRequestSummaryKey(environmentId, entry)));
+  if (
+    summary?.state !== "open" ||
+    summary.mergeability === undefined ||
+    summary.mergeability === "unknown" ||
+    summary.mergeability === entry.mergeability ||
+    summary.headBranch !== entry.headBranch ||
+    summary.baseBranch !== entry.baseBranch ||
+    comparePullRequestSummaries(entry, summary) <= 0
+  )
+    return entry;
+  return { ...entry, mergeability: summary.mergeability };
+}
+
 export function observePullRequestChecks(
   current: PullRequestObservations,
   incoming: ObservedPullRequestChecks,

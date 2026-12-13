@@ -1,5 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import { SourceControlProviderKind, type PullRequestReaction } from "@t3tools/contracts";
@@ -770,6 +772,77 @@ describe("listChangeRequestsAcross", () => {
     viewer: "viewer",
     limit: 50,
   };
+  it.effect(
+    "rechecks only unresolved open rows on both list paths and isolates missing answers",
+    () =>
+      Effect.gen(function* () {
+        const item = { ...searched("acme/web"), mergeability: "unknown" as const };
+        const docs = { ...item, repository: "acme/docs" };
+        const items = [
+          item,
+          docs,
+          { ...item, number: 2, state: "closed" as const },
+          { ...searched("acme/web"), number: 3 },
+          { ...item, number: 4 },
+          { ...item, number: 5 },
+        ];
+        const reads: string[] = [];
+        const provider = yield* make.pipe(
+          Effect.provide(
+            Layer.mock(GitHubPullRequestApi.GitHubPullRequestApi)({
+              listPullRequests: () =>
+                Effect.succeed({ items: [item], truncated: true, continues: false }),
+              searchPullRequests: () => Effect.succeed({ items, truncated: false }),
+              getPullRequestSummary: ({ repository, number }) => {
+                reads.push(repository + "#" + number);
+                if (number === 4) return Effect.never;
+                if (number === 5) {
+                  return Effect.succeed({
+                    ...item,
+                    number,
+                    baseBranch: "release",
+                    mergeability: "conflicting" as const,
+                  });
+                }
+                return repository === "acme/docs"
+                  ? Effect.fail(
+                      new GitHubPullRequestApi.GitHubViewerLoginUnavailableError({
+                        cwd: across.cwd,
+                      }),
+                    )
+                  : Effect.succeed({ ...item, mergeability: "conflicting" as const });
+              },
+            }),
+          ),
+        );
+        const search = yield* provider.listChangeRequestsAcross!(across).pipe(Effect.forkChild);
+        const list = yield* provider
+          .listChangeRequests({ ...across, repository: item.repository })
+          .pipe(Effect.forkChild);
+        yield* TestClock.adjust("6 seconds");
+        expect((yield* Fiber.join(search)).items.map((row) => row.mergeability)).toEqual([
+          "conflicting",
+          "unknown",
+          "unknown",
+          "mergeable",
+          "unknown",
+          "unknown",
+        ]);
+        expect(yield* Fiber.join(list)).toMatchObject({
+          items: [{ mergeability: "conflicting" }],
+          truncated: true,
+          continues: false,
+        });
+        expect(reads.sort()).toEqual([
+          "acme/docs#1",
+          "acme/web#1",
+          "acme/web#1",
+          "acme/web#4",
+          "acme/web#5",
+        ]);
+      }),
+  );
+
   type Search = Parameters<
     GitHubPullRequestApi.GitHubPullRequestApi["Service"]["searchPullRequests"]
   >[0];

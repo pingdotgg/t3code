@@ -51,6 +51,7 @@ vi.mock("@t3tools/client-runtime/state/pull-requests", async (importOriginal) =>
 });
 import { environmentProjects } from "./projects";
 import {
+  withObservedMergeability,
   newestPullRequestObservation,
   observedPullRequestSummary,
   observePullRequestChecks,
@@ -289,6 +290,32 @@ describe("pull request list answers across a reload", () => {
     createdAt: openMergeRequest.createdAt,
     updatedAt: openMergeRequest.updatedAt,
   };
+
+  effectIt.effect("held rows follow newer conflict verdicts for the same PR and branches", () =>
+    Effect.gen(function* () {
+      const row = { ...listEntry(42), mergeability: "unknown" as const, observedAt: 10 };
+      const read = (entry: PullRequestListEntry) =>
+        withObservedMergeability((atom) => registry.get(atom), local, entry);
+      const detail = observations.handlers!.detail!;
+      const target = { environmentId: local, input: row };
+      yield* detail(
+        target,
+        { ...openMergeRequest, ...row, observedAt: 20, mergeability: "conflicting" },
+        registry,
+      );
+      const conflicting = read(row);
+      expect(conflicting.mergeability).toBe("conflicting");
+      expect(read({ ...row, host: "other.example.com" }).mergeability).toBe("unknown");
+      expect(read({ ...row, baseBranch: "release" }).mergeability).toBe("unknown");
+      expect(read({ ...row, observedAt: 30 }).mergeability).toBe("unknown");
+      yield* detail(
+        target,
+        { ...openMergeRequest, ...row, observedAt: 40, mergeability: "mergeable" },
+        registry,
+      );
+      expect(read(conflicting).mergeability).toBe("mergeable");
+    }),
+  );
 
   effectIt.effect("shares live observations between GitLab checkout and hosted references", () =>
     Effect.gen(function* () {

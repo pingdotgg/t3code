@@ -26,6 +26,7 @@ import {
   type ProviderRepositoryRef,
 } from "@t3tools/source-control-core/server/PullRequestProvider";
 import type {
+  GitHubPullRequestListItem,
   GitHubRepositoryAccess,
   GitHubViewerAccess,
   GitHubWorkflowRunApproval,
@@ -270,6 +271,45 @@ const rendersEmpty = (body: string): boolean =>
 export const make = Effect.gen(function* () {
   const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
 
+  // A cold GitHub listing can start the mergeability calculation. Give it one
+  // batched summary read before the server caches the page, without retrying search.
+  const resolveMergeability = <Item extends GitHubPullRequestListItem>(
+    input: { readonly cwd: string; readonly host: string },
+    items: ReadonlyArray<Item>,
+    repositoryOf: (item: Item) => string,
+  ) => {
+    const pending = (item: Item) => item.state === "open" && item.mergeability === "unknown";
+    if (!items.some(pending)) return Effect.succeed(items);
+    return Effect.forEach(
+      items,
+      (item) => {
+        if (!pending(item)) return Effect.succeed(item);
+        return cli
+          .getPullRequestSummary({
+            cwd: input.cwd,
+            host: input.host,
+            repository: repositoryOf(item),
+            number: item.number,
+          })
+          .pipe(
+            Effect.timeout("4 seconds"),
+            Effect.map((summary) =>
+              summary.state === "open" &&
+              summary.headBranch === item.headBranch &&
+              summary.baseBranch === item.baseBranch &&
+              summary.updatedAt === item.updatedAt &&
+              summary.mergeability !== undefined &&
+              summary.mergeability !== "unknown"
+                ? { ...item, mergeability: summary.mergeability }
+                : item,
+            ),
+            Effect.orElseSucceed(() => item),
+          );
+      },
+      { concurrency: "unbounded" },
+    ).pipe(Effect.delay("1 second"));
+  };
+
   // GitHub does not index every repository for search: a renamed one answers for its old name
   // with silence rather than with an error. Where search has any pull request for a repository it
   // covers it, so its silence on a page is a real empty answer; any other the caller reads on its
@@ -434,13 +474,17 @@ export const make = Effect.gen(function* () {
         })
         .pipe(
           Effect.mapError(fail("listChangeRequests")),
-          Effect.map((page) => ({
-            ...page,
-            items: page.items.map((item) => ({
-              ...(page.continues ? withViewerRequested(item, input) : item),
-              author: withAvatar(item.author, new Map<string, string>(), input.host),
-            })),
-          })),
+          Effect.flatMap((page) =>
+            resolveMergeability(input, page.items, () => input.repository).pipe(
+              Effect.map((items) => ({
+                ...page,
+                items: items.map((item) => ({
+                  ...(page.continues ? withViewerRequested(item, input) : item),
+                  author: withAvatar(item.author, new Map<string, string>(), input.host),
+                })),
+              })),
+            ),
+          ),
         ),
 
     listChangeRequestsAcross: (input) =>
@@ -460,14 +504,22 @@ export const make = Effect.gen(function* () {
         .pipe(
           Effect.mapError(fail("listChangeRequestsAcross")),
           Effect.flatMap((batch) =>
-            Effect.map(unresolvedBySearch(input, batch), (unresolved) => ({
-              truncated: batch.truncated,
-              items: batch.items.map((item) => ({
-                ...withViewerRequested(item, input),
-                author: withAvatar(item.author, new Map<string, string>(), input.host),
+            Effect.all(
+              [
+                unresolvedBySearch(input, batch),
+                resolveMergeability(input, batch.items, (item) => item.repository),
+              ],
+              { concurrency: 2 },
+            ).pipe(
+              Effect.map(([unresolved, items]) => ({
+                truncated: batch.truncated,
+                items: items.map((item) => ({
+                  ...withViewerRequested(item, input),
+                  author: withAvatar(item.author, new Map<string, string>(), input.host),
+                })),
+                unresolved,
               })),
-              unresolved,
-            })),
+            ),
           ),
         ),
 
