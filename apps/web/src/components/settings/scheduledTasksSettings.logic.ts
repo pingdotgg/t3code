@@ -46,6 +46,7 @@ import {
 } from "../../timestampFormat";
 
 import type { ResolvedSettingsScope } from "./settingsScope";
+import { type RoomScheduleSearch, roomScheduleSearch } from "../bots/roomSchedule";
 
 /** Abbreviated weekday name, 0 = Sunday. */
 export function weekdayShortLabel(day: number, locale: string = getActiveLocale()): string {
@@ -116,7 +117,7 @@ const decodeScheduledTaskId = Schema.decodeUnknownOption(ScheduledTaskId);
 export function validateScheduledTasksSearch(raw: Record<string, unknown>): {
   environmentId?: EnvironmentId | undefined;
   taskId?: ScheduledTaskId | undefined;
-} {
+} & RoomScheduleSearch {
   // A present but invalid key decodes to explicit undefined so the router's search merge cannot
   // keep the raw value; an absent key stays absent so retainSettingsScope still carries the scope.
   return {
@@ -126,6 +127,8 @@ export function validateScheduledTasksSearch(raw: Record<string, unknown>): {
     ...(Object.hasOwn(raw, "taskId")
       ? { taskId: Option.getOrUndefined(decodeScheduledTaskId(raw.taskId)) }
       : {}),
+    // Fork: the Bots panel's "Schedule a message" link (components/bots/roomSchedule.ts).
+    ...roomScheduleSearch(raw),
   };
 }
 

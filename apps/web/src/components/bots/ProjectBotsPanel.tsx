@@ -22,6 +22,7 @@ import { Link } from "@tanstack/react-router";
 import { AsyncResult } from "effect/reactivity";
 import {
   BotIcon,
+  CalendarClockIcon,
   ExternalLinkIcon,
   MessageSquarePlusIcon,
   PencilIcon,
@@ -35,6 +36,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { randomUUID } from "~/lib/utils";
+import { defaultRoomPrompt, roomScheduleLinkSearch } from "./roomSchedule";
 import { useProjects } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { providersIgnoringCheckedAtAtom, serverEnvironment } from "../../state/server";
@@ -720,6 +722,33 @@ export function ProjectBotsPanel({
                         Open room thread
                         <ExternalLinkIcon />
                       </Button>
+                      {selectedProjectEntry !== undefined ? (
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          render={
+                            <Link
+                              to="/settings/scheduled-tasks"
+                              search={roomScheduleLinkSearch({
+                                environmentId,
+                                threadId: ThreadId.make(data.room.threadId),
+                                projectId: selectedProjectEntry.id,
+                                prompt:
+                                  composerText.trim() !== ""
+                                    ? composerText
+                                    : defaultRoomPrompt(
+                                        data.bots
+                                          .filter((item) => item.record?.listen === true)
+                                          .map((item) => item.name),
+                                      ),
+                              })}
+                            />
+                          }
+                        >
+                          <CalendarClockIcon />
+                          Schedule a message
+                        </Button>
+                      ) : null}
                     </>
                   )}
                 </div>
