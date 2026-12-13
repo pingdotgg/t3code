@@ -162,8 +162,12 @@ const make = Effect.gen(function* () {
       }));
     },
     Effect.mapError(
-      () =>
-        new UsageReadError({ reason: "scanFailed", detail: "Could not read usage limit history." }),
+      (cause) =>
+        new UsageReadError({
+          reason: "scanFailed",
+          detail: "Could not read usage limit history.",
+          cause,
+        }),
     ),
   );
 

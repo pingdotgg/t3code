@@ -15,6 +15,7 @@ import { shortcutLabelForCommand } from "../../keybindings";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import { useEnvironments, type EnvironmentPresentation } from "../../state/environments";
 import { primaryServerKeybindingsAtom } from "../../state/server";
+import { textDirection } from "../../textDirection";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { isProjectPinShortcut, ProjectPinButton } from "../ProjectPinButton";
@@ -195,7 +196,11 @@ function ScopeOptionLabel({
     <>
       <PickerRowContent
         icon={option.icon}
-        title={<span className="truncate">{option.label}</span>}
+        title={
+          <span className="truncate" dir={textDirection(option.label)}>
+            {option.label}
+          </span>
+        }
         description={
           option.secondary ? (
             <span className="truncate text-xs text-muted-foreground">{option.secondary}</span>
@@ -262,7 +267,9 @@ function ScopeMenu({
       className="min-w-0 max-w-72 shrink"
     >
       {icon}
-      <span className="min-w-0 truncate">{label}</span>
+      <span className="min-w-0 truncate" dir={textDirection(label)}>
+        {label}
+      </span>
       <ChevronDownIcon
         aria-hidden
         strokeWidth={1.75}

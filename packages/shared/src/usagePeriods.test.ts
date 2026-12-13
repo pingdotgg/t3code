@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off -- This fixture anchors a calendar year across leap day.
+// oxlint-disable effecttsgo/global-date -- This fixture anchors a calendar year across leap day.
 import { expect, it } from "vite-plus/test";
 import {
   usageDateRange,

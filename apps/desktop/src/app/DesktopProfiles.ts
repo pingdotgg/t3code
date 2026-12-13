@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Profiles run as detached app processes that outlive this one.
+// oxlint-disable effecttsgo/node-builtin-import -- Profiles run as detached app processes that outlive this one.
 import * as NodeChildProcess from "node:child_process";
 
 import {
@@ -1001,12 +1001,18 @@ const make = Effect.gen(function* () {
 
 export const layer = Layer.effect(DesktopProfiles, make);
 
+const layerTestWith = (mobile: boolean) =>
+  Layer.mock(DesktopProfiles, {
+    isMobileProfile: Effect.succeed(mobile),
+    startedAsMobile: mobile,
+    registryChanges: Stream.empty,
+    windowTitleProfileName: Effect.succeedNone,
+    stateDirOf: (id) => id,
+    announceShown: Effect.void,
+  });
+
 /** The default profile alone, reachable from T3 Mobile, as every install starts. */
-export const layerTest = Layer.mock(DesktopProfiles, {
-  isMobileProfile: Effect.succeed(true),
-  startedAsMobile: true,
-  registryChanges: Stream.empty,
-  windowTitleProfileName: Effect.succeedNone,
-  stateDirOf: (id) => id,
-  announceShown: Effect.void,
-});
+export const layerTest = layerTestWith(true);
+
+/** This window's profile while another one is the T3 Mobile profile. */
+export const layerTestNotMobile = layerTestWith(false);

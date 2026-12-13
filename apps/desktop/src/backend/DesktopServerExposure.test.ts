@@ -189,13 +189,7 @@ describe("DesktopServerExposure", () => {
     },
     {
       name: "another profile is the T3 Mobile one",
-      profilesLayer: Layer.mock(DesktopProfiles.DesktopProfiles, {
-        isMobileProfile: Effect.succeed(false),
-        startedAsMobile: false,
-        registryChanges: Stream.empty,
-        windowTitleProfileName: Effect.succeedNone,
-        stateDirOf: (id) => id,
-      }),
+      profilesLayer: DesktopProfiles.layerTestNotMobile,
     },
   ];
   it.effect.each(keepsClientsLocal)("starts local-only, Serve off, when $name", (setup) =>

@@ -692,8 +692,10 @@ describe("CloudManagedEndpointRuntime", () => {
         const logPath = path.join(baseDir, "userdata", "logs", "relay-client.ndjson");
         const existingLog = "x".repeat(1024 * 1024);
         if (rotationBlocked) {
-          yield* fs.makeDirectory(`${logPath}.2`, { recursive: true });
-          yield* fs.writeFileString(`${logPath}.2/blocked`, "blocks rotation");
+          // The oldest backup cannot move into the slot it is parked in during rotation.
+          yield* fs.makeDirectory(`${logPath}.rotating.oldest`, { recursive: true });
+          yield* fs.writeFileString(`${logPath}.rotating.oldest/blocked`, "blocks rotation");
+          yield* fs.writeFileString(`${logPath}.2`, "oldest backup");
           yield* fs.writeFileString(logPath, existingLog);
         }
         const warnings: unknown[] = [];

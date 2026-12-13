@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off -- Period windows use native calendar arithmetic alongside the viewer-zone windows in usageFormat.
+// oxlint-disable effecttsgo/global-date -- Period windows use native calendar arithmetic alongside the viewer-zone windows in usageFormat.
 import { UsageDay, type UsageSummaryInput } from "@t3tools/contracts";
 import { makeWindow } from "./usageFormat.ts";
 

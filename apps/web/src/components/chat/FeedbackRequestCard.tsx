@@ -121,58 +121,61 @@ function PendingFeedbackRequest(props: {
     <section
       data-v2-item-type={props.item.type}
       aria-label={m(TITLE)}
-      className="flex min-w-0 flex-col gap-3 rounded-xl border border-border/60 bg-card p-4"
+      className="flex min-w-0 flex-col rounded-xl border border-border/60 bg-card p-1"
     >
-      <div className="flex min-w-0 flex-col gap-1">
-        <h3 className="flex items-center gap-1.5 text-sm font-medium text-foreground">
-          <MessageSquareIcon className="size-3.5 shrink-0 text-icon-muted" aria-hidden />
+      <div className="flex min-h-9 min-w-0 items-center gap-2 px-2.5 pb-1">
+        <MessageSquareIcon aria-hidden className="size-4 shrink-0 text-icon-muted" />
+        <h3 className="min-w-0 flex-1 text-sm font-medium text-foreground">
           <T>Send this report to the T3 team?</T>
         </h3>
-        <p className="text-xs text-muted-foreground">
+      </div>
+      <div className="flex min-w-0 flex-col gap-2.5 rounded-lg border border-border bg-background px-2.5 pt-2 pb-2.5">
+        <p className="min-w-0 px-1 text-xs text-muted-foreground">
           <T>This is everything that leaves your machine. Nothing is sent unless you press Send.</T>
         </p>
-      </div>
-      {props.item.conversationTrace !== undefined ? (
-        <label className="flex min-w-0 items-center justify-between gap-3">
-          <span className="flex min-w-0 flex-col">
-            <span className="text-sm text-foreground">
-              <T>Include the conversation</T>
+        {props.item.conversationTrace !== undefined ? (
+          <label className="flex min-w-0 items-center justify-between gap-3 px-1">
+            <span className="flex min-w-0 flex-col">
+              <span className="text-sm text-foreground">
+                <T>Include the conversation</T>
+              </span>
+              <span className="text-xs text-muted-foreground">
+                {feedbackConversationHint(props.item.conversationTrace, m)}
+              </span>
             </span>
-            <span className="text-xs text-muted-foreground">
-              {feedbackConversationHint(props.item.conversationTrace, m)}
-            </span>
-          </span>
-          <Switch
-            size="sm"
-            checked={includeConversation}
-            onCheckedChange={setIncludeConversation}
+            <Switch
+              size="sm"
+              checked={includeConversation}
+              onCheckedChange={setIncludeConversation}
+              disabled={disabled}
+            />
+          </label>
+        ) : null}
+        <div className="px-1">
+          <FeedbackPreview preview={feedbackCardPreview(props.item, includeConversation)} />
+        </div>
+        {error !== null ? (
+          <p role="alert" className="px-1 text-xs text-destructive">
+            {error}
+          </p>
+        ) : !canAnswer ? (
+          <p className="px-1 text-xs text-muted-foreground">
+            <T>Only someone who can run agents on this machine can send or decline it.</T>
+          </p>
+        ) : null}
+        <div className="flex flex-wrap items-center justify-end gap-1">
+          <Button type="button" disabled={disabled} onClick={() => void send("send")}>
+            <T>Send</T>
+          </Button>
+          <Button
+            type="button"
+            variant="ghost-muted"
             disabled={disabled}
-          />
-        </label>
-      ) : null}
-      <FeedbackPreview preview={feedbackCardPreview(props.item, includeConversation)} />
-      {error !== null ? (
-        <p role="alert" className="text-xs text-destructive">
-          {error}
-        </p>
-      ) : !canAnswer ? (
-        <p className="text-xs text-muted-foreground">
-          <T>Only someone who can run agents on this machine can send or decline it.</T>
-        </p>
-      ) : null}
-      <div className="flex items-center justify-end gap-2">
-        <Button
-          type="button"
-          size="sm"
-          variant="ghost-muted"
-          disabled={disabled}
-          onClick={() => void send("decline")}
-        >
-          <T>Don't send</T>
-        </Button>
-        <Button type="button" size="sm" disabled={disabled} onClick={() => void send("send")}>
-          <T>Send</T>
-        </Button>
+            onClick={() => void send("decline")}
+          >
+            <T>Don't send</T>
+          </Button>
+        </div>
       </div>
     </section>
   );

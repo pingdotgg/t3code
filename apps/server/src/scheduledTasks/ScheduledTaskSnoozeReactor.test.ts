@@ -55,7 +55,7 @@ const layerTest = (
   wrapOrchestrator: (
     engine: Orchestrator.OrchestratorV2["Service"],
   ) => Orchestrator.OrchestratorV2["Service"] = (engine) => engine,
-  pendingDispatches: Parameters<typeof ScheduledTaskService.readThreadSchedule>[2] = undefined,
+  pendingDispatches?: Parameters<typeof ScheduledTaskService.readThreadSchedule>[2],
   wrapEventSink?: (sink: EventSink.EventSinkV2Shape) => EventSink.EventSinkV2Shape,
   subscribeChanges: ScheduledTaskService.ScheduledTaskService["Service"]["subscribeChanges"] = Effect.succeed(
     Effect.never,
