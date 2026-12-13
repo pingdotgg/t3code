@@ -95,22 +95,31 @@ describe("Spec: Server Restart Continuation & Recovery", () => {
       Story.runs(t1, ["cancelled", "queued:held", "queued:held", "running"]),
       Story.emit(Provider.turnCompleted(t1)),
       Story.turnStarts(t1, "first follow-up"),
-      Story.when(Thread.send(t1, "late follow-up")),
-      Story.projection(t1, ({ runs }) => {
-        // A second restart between deliveries must still recognize the entire queue.
-        const queued = runs.filter((run) => run.status === "queued");
-        assert.lengthOf(queued, 2);
-        for (const run of queued) {
-          assert.isFalse(run.queueHeld);
-          assert.deepEqual(run.queueHoldOwner, { reason: "restart", runId: runs[0]!.id });
-        }
-      }),
       Story.emit(Provider.turnCompleted(t1)),
       Story.turnStarts(t1, "second follow-up"),
+      Story.when(Thread.send(t1, "late follow-up")),
+      Story.projection(t1, ({ runs }) => {
+        // A restart at the second follow-up's checkpoint sees only this new message waiting.
+        const late = runs.find((run) => run.status === "queued");
+        assert.isFalse(late?.queueHeld);
+        assert.deepEqual(late?.queueHoldOwner, { reason: "restart", runId: runs[0]!.id });
+      }),
       Story.emit(Provider.turnCompleted(t1)),
       Story.turnStarts(t1, "late follow-up"),
       Story.emit(Provider.turnCompleted(t1)),
       Story.runs(t1, ["cancelled", "completed", "completed", "completed", "completed"]),
+    );
+  });
+
+  it.effect("holds the first follow-up sent during an interrupted continuation", () => {
+    const t1 = Thread.ref("restart-interrupted");
+    return autoContinueStory(
+      Story.runningTurn(t1, "first task"),
+      Story.reconcile("startup"),
+      Story.turnStarts(t1, /Continue where/),
+      Story.when(Thread.send(t1, "follow-up")),
+      Story.emit(Provider.turnInterrupted(t1)),
+      Story.runs(t1, ["cancelled", "interrupted", "queued:held"]),
     );
   });
 

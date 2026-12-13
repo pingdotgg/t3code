@@ -284,8 +284,11 @@ export const layer: Layer.Layer<
             stopRequest === undefined ? ("completed" as const) : ("interrupted" as const);
           const settlesRun = legacyWaiting || stopRequest !== undefined;
           // Omit delegatedCompletion to preserve cohort writes made after capture loaded the run.
-          const { delegatedCompletion: _delegatedCompletion, ...runWithoutDelegatedCompletion } =
-            currentRun;
+          const {
+            delegatedCompletion: _delegatedCompletion,
+            queueHoldOwner: _queueHoldOwner,
+            ...settledRun
+          } = currentRun;
           yield* eventSink.commitCommand({
             commandId,
             threadId: input.threadId,
@@ -383,12 +386,12 @@ export const layer: Layer.Layer<
                 occurredAt: capturedAt,
                 payload: settlesRun
                   ? {
-                      ...runWithoutDelegatedCompletion,
+                      ...settledRun,
                       status: settledStatus,
                       completedAt: capturedAt,
                       checkpointId: checkpoint.id,
                     }
-                  : { ...runWithoutDelegatedCompletion, checkpointId: checkpoint.id },
+                  : { ...settledRun, checkpointId: checkpoint.id },
               },
               ...(!settlesRun
                 ? []

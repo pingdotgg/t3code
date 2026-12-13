@@ -2848,8 +2848,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
       // A new send can acquire the thread lock before the completion reaction does.
       const latest = latestExecutedRun(projection.runs);
-      if (latest?.status === "completed" && projection.runs.some(hasRestartHold)) {
-        yield* releaseCompletedHolds(threadId, latest.id);
+      if (
+        latest?.status === "completed" &&
+        projection.runs.some(hasRestartHold) &&
+        (yield* releaseCompletedHolds(threadId, latest.id))
+      ) {
         projection = yield* readCommandProjection(threadId, recentRuns);
       }
 
@@ -3435,7 +3438,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : "automatic-queue";
       const startingRun: OrchestrationV2Run = {
         ...queuedRun,
-        queueHoldOwner: undefined,
+        // New sends can still join the last released turn until its checkpoint settles.
+        queueHoldOwner: isReleasedRestartRun(queuedRun) ? queuedRun.queueHoldOwner : undefined,
         providerThreadId: queuedProviderThread.id,
         ordinal,
         status: "starting",
@@ -3869,7 +3873,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       threadId,
       ["runs", "messages", "turnItems"],
       {
-        messageIds: held.map((run) => run.userMessageId),
+        runStatuses: ["failed", "interrupted"],
+        includeLatestExecutedRun: true,
+        messageIds: held.filter((run) => !run.queueHoldOwner).map((run) => run.userMessageId),
         turnItemTypes: ["run_interrupt_request"],
         turnItemStatuses: ["completed"],
         turnItemRunIds: [completedRunId],
@@ -3895,13 +3901,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const recovered = new Set<RunId>();
     if (held.some(hasRestartHold) && !(yield* awaitsRestartContinuation(latest))) {
       // A turn that lost background work still needs its separate continuation.
-      const runs = new Map(projection.runs.map((run) => [run.id, run]));
       let source = latest.restartCancelledBackgroundWork?.length
         ? latest.restartContinuationOfRunId
         : restartQueueSource(latest, held);
       while (source !== undefined && !recovered.has(source)) {
         recovered.add(source);
-        source = runs.get(source)?.restartContinuationOfRunId;
+        if (source === latest.id) break;
+        source = (yield* projectionStore.getRun(threadId, source))?.restartContinuationOfRunId;
       }
     }
     const released = held.filter((run) =>
@@ -3917,10 +3923,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         runId: run.id,
         providerInstanceId: run.providerInstanceId,
         occurredAt: now,
-        // A crash before promotion re-holds queued messages. Keep their owner until start.
         payload: { ...run, queueHeld: false },
       })),
     );
+    return true;
   });
 
   // A steer still pending after its run ended was never read: the provider marks one it read
@@ -9016,14 +9022,30 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.steerFollowUpOfRunId === undefined
         ? undefined
         : projection.runs.find((run) => run.id === command.steerFollowUpOfRunId);
-    // A restart can still be waiting in the outbox when the next message arrives.
+    const userPrompt = command.createdBy === "user" && command.scheduledTaskId === undefined;
+    // The first follow-up can arrive during a continuation, or after the last queued run starts.
+    const activeRecovery =
+      userPrompt &&
+      activeRun !== undefined &&
+      (activeRun.restartContinuationOfRunId !== undefined ||
+        activeRun.queueHoldOwner?.reason === "restart") &&
+      !(yield* stopReachedRun(command, command.threadId, activeRun.id))
+        ? activeRun
+        : undefined;
+    // A restart can still be waiting in the outbox when the first message arrives.
     const recoveringQueue =
-      command.restartContinuationOfRunId === undefined && projection.runs.some(hasRestartHold);
+      command.restartContinuationOfRunId === undefined &&
+      (activeRecovery?.restartContinuationOfRunId !== undefined ||
+        projection.runs.some(hasRestartHold));
     const restartSource =
-      recoveringQueue && !activeRun ? latestStartedRun(projection.runs) : undefined;
+      !activeRun && (userPrompt || recoveringQueue) ? latestStartedRun(projection.runs) : undefined;
     const pendingRestart =
       restartSource &&
-      (yield* awaitsRestartContinuation(restartSource).pipe(mapDispatchError(command)))
+      restartSource.providerInstanceId === projection.thread.providerInstanceId &&
+      (isRestartContinuationSource(restartSource, projection.providerTurns) ||
+        continuationFailedBeforePrompt(restartSource, projection.providerTurns)) &&
+      (yield* awaitsRestartContinuation(restartSource).pipe(mapDispatchError(command))) &&
+      !(yield* stopReachedRun(command, command.threadId, restartSource.id))
         ? restartSource
         : undefined;
     const queueBehindRun = activeRun ?? pendingRestart ?? worktreeMissingRun ?? steerFollowUpSource;
@@ -9062,11 +9084,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const worktreeSetupUnresolved = worktreeSetupPending(projection);
     const sentByUserFromClient =
       command.steerFollowUpOfRunId === undefined &&
-      command.createdBy === "user" &&
-      (command.creationSource === "web" || command.creationSource === "mobile") &&
-      command.scheduledTaskId === undefined;
+      userPrompt &&
+      (command.creationSource === "web" || command.creationSource === "mobile");
     const restartHoldOfRunId =
-      recoveringQueue && steerFollowUpSource?.status !== "cancelled"
+      (recoveringQueue || pendingRestart !== undefined) &&
+      steerFollowUpSource?.status !== "cancelled"
         ? (pendingRestart?.id ??
           restartQueueSource(activeRun ?? steerFollowUpSource, projection.runs))
         : undefined;
@@ -9190,15 +9212,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   }),
               ),
             );
-      const queueIsHeld = projection.runs.some(
-        (candidate) => candidate.status === "queued" && candidate.queueHeld === true,
-      );
-      // A send behind a released message must survive another restart even after that message starts.
+      const queueIsHeld =
+        restartHoldOfRunId !== undefined ||
+        projection.runs.some(
+          (candidate) => candidate.status === "queued" && candidate.queueHeld === true,
+        );
       const releasedOwner =
-        command.createdBy === "user" &&
-        command.scheduledTaskId === undefined &&
-        queuedRunStop === undefined
-          ? projection.runs.find(isReleasedRestartRun)?.queueHoldOwner
+        userPrompt && queuedRunStop === undefined
+          ? (activeRecovery?.queueHoldOwner ??
+            projection.runs.find(isReleasedRestartRun)?.queueHoldOwner)
           : undefined;
       // Buffered wakes need a T3 run for output the CLI already started producing.
       // Stop still holds wakes that arrive before the active run settles.
@@ -19321,7 +19343,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           .withLock(
             threadId,
             (run.status === "completed"
-              ? releaseCompletedHolds(threadId, run.id)
+              ? releaseCompletedHolds(threadId, run.id).pipe(Effect.asVoid)
               : Effect.void
             ).pipe(
               Effect.andThen(
