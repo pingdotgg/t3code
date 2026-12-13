@@ -717,11 +717,14 @@ private final class SheetController: NSObject, UISearchResultsUpdating,
     super.init()
     root.title = title
     navigation.setNavigationBarHidden(title.isEmpty, animated: false)
-    // A sheet that applies its changes on confirm cancels them on close, as in apps/mobile. On
-    // iOS 26 the system draws Done as a prominent checkmark and Cancel as an X.
-    root.navigationItem.leftBarButtonItem = UIBarButtonItem(
-      systemItem: onConfirm == nil ? .close : .cancel,
-      primaryAction: UIAction { [weak self] _ in self?.dismiss() })
+    // The searchable picker dismisses on selection and keeps the bar for search.
+    if hasIndependentLists && onConfirm == nil {
+      root.navigationItem.leftBarButtonItem = nil
+    } else {
+      root.navigationItem.leftBarButtonItem = UIBarButtonItem(
+        systemItem: onConfirm == nil ? .close : .cancel,
+        primaryAction: UIAction { [weak self] _ in self?.dismiss() })
+    }
     root.navigationItem.rightBarButtonItem = onConfirm.map { onConfirm in
       let done = UIBarButtonItem(
         systemItem: .done,
