@@ -157,6 +157,49 @@ it.layer(layerTest)("ContextHandoffService token cap", (it) => {
       assert.equal(handoff.history?.omittedItems, 0);
     }),
   );
+
+  it.effect("leaves an automatic usage-limit resume message out of the history", () =>
+    Effect.gen(function* () {
+      const service = yield* ContextHandoffService.ContextHandoffServiceV2;
+      const resume = importedItem({
+        role: "user",
+        id: "resume",
+        text: "Continue where you left off.",
+        ordinal: 3,
+      });
+      const handoff = yield* service.prepareProviderHandoff({
+        threadId: ThreadId.make("thread:legacy-context"),
+        targetRunId: RunId.make("run:handoff"),
+        transferId: null,
+        fromProviderThreadIds: [ProviderThreadId.make("provider-thread:source")],
+        toProviderThreadId: ProviderThreadId.make("provider-thread:target"),
+        fromProviderInstanceId: ProviderInstanceId.make("codex"),
+        toProviderInstanceId: ProviderInstanceId.make("claude"),
+        coveredRunOrdinals: { from: 1, to: 2 },
+        createdAt: DateTime.makeUnsafe("2026-01-02T00:00:00.000Z"),
+        strategy: "full_thread_summary",
+        runs: [
+          {
+            id: RunId.make("run:resumed"),
+            status: "completed",
+            userMessageId: MessageId.make("message:resume"),
+            usageLimitContinuationOfRunId: RunId.make("run:limited"),
+          },
+        ],
+        items: [
+          importedItem({ role: "user", id: "request", text: "Write a plan", ordinal: 1 }),
+          importedItem({ role: "user", id: "rule", text: "Only touch src/.", ordinal: 2 }),
+          resume,
+          importedItem({ role: "assistant", id: "reply", text: "Done.", ordinal: 4 }),
+        ],
+      });
+      assert.deepEqual(
+        handoff.history?.messages.map((message) => message.text),
+        ["Write a plan", "Only touch src/.", "Done."],
+      );
+      assert.notInclude(handoff.history?.omittedItemIds ?? [], resume.id);
+    }),
+  );
 });
 
 it.effect("caps the side chat context block without summarizing discarded parent history", () =>

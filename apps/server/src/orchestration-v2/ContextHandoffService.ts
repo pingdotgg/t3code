@@ -48,6 +48,11 @@ export class ContextHandoffPrepareError extends Schema.TaggedError<ContextHandof
 export const ContextHandoffServiceV2Error = Schema.Union([ContextHandoffPrepareError]);
 export type ContextHandoffServiceV2Error = typeof ContextHandoffServiceV2Error.Type;
 
+type HandoffRun = Pick<
+  OrchestrationV2Run,
+  "id" | "status" | "userMessageId" | "usageLimitContinuationOfRunId"
+>;
+
 export interface ContextHandoffServiceV2Shape {
   readonly prepareLegacyImport: (input: {
     readonly threadId: ThreadId;
@@ -81,7 +86,7 @@ export interface ContextHandoffServiceV2Shape {
     readonly fromProviderInstanceId: ProviderInstanceId;
     readonly toProviderInstanceId: ProviderInstanceId;
     readonly coveredRunOrdinals: OrchestrationV2ContextHandoff["coveredRunOrdinals"];
-    readonly runs?: ReadonlyArray<OrchestrationV2Run>;
+    readonly runs?: ReadonlyArray<HandoffRun>;
     readonly strategy: Extract<
       OrchestrationV2ContextHandoff["strategy"],
       "delta_since_target_last_seen" | "full_thread_summary"
@@ -520,7 +525,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
       readonly fromProviderInstanceId: ProviderInstanceId;
       readonly toProviderInstanceId: ProviderInstanceId;
       readonly coveredRunOrdinals: OrchestrationV2ContextHandoff["coveredRunOrdinals"];
-      readonly runs?: ReadonlyArray<OrchestrationV2Run>;
+      readonly runs?: ReadonlyArray<HandoffRun>;
       readonly strategy: Extract<
         OrchestrationV2ContextHandoff["strategy"],
         "delta_since_target_last_seen" | "full_thread_summary"
@@ -547,6 +552,12 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
           ),
         );
       const runStatuses = new Map(input.runs?.map((run) => [run.id, run.status]));
+      // The server sends these itself after a usage limit resets; nobody wrote them.
+      const usageLimitResumeMessageIds = new Set(
+        input.runs?.flatMap((run) =>
+          run.usageLimitContinuationOfRunId === undefined ? [] : [run.userMessageId],
+        ),
+      );
       const coverage = handoffCoverage({
         ...input,
         threadId: input.sourceThreadId ?? input.threadId,
@@ -554,6 +565,8 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
       const selected = selectHistory({
         messages: input.items.flatMap((item) => {
           if ("skipped" in item) return [];
+          if (item.type === "user_message" && usageLimitResumeMessageIds.has(item.messageId))
+            return [];
           const message = historicalMessage(limitCommandOutput(item));
           return message === null
             ? []

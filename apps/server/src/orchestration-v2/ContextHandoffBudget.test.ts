@@ -291,6 +291,38 @@ describe("handoff budget", () => {
       assert.include(ids, TurnItemId.make("f1"));
       assert.isAtMost(selected.messages.filter((m) => m.kind === "error").length, 1);
     });
+
+    const replies = Array.from({ length: 12 }, (_, i) => assistant(900 + i, "word ".repeat(1_000)));
+    const selectedKinds = (candidates: ReadonlyArray<OrchestrationV2HistoricalMessage>) =>
+      selectHistory({ messages: candidates, coverage: "runs 1-912", budget }).messages;
+
+    it("limits changed paths to a share of the budget so conversation still fills", () => {
+      const selected = selectedKinds([
+        user(1, "Refactor the parser."),
+        ...Array.from({ length: 400 }, (_, i) =>
+          fileChange(i + 2, `src/${"deep/".repeat(40)}${i}.ts`),
+        ),
+        ...replies,
+      ]);
+      assert.isAtLeast(selected.filter((m) => m.kind === "assistant_message").length, 9);
+      assert.include(
+        selected.map((m) => m.itemId),
+        TurnItemId.make("f401"),
+      );
+    });
+
+    it("spends the changed-path share on distinct paths, not on repeats of one file", () => {
+      const selected = selectedKinds([
+        user(1, "Refactor the parser."),
+        fileChange(1, "src/old.ts"),
+        ...Array.from({ length: 400 }, (_, i) => fileChange(i + 2, "src/parser.ts")),
+        ...replies,
+      ]);
+      assert.include(
+        selected.map((m) => m.itemId),
+        TurnItemId.make("f1"),
+      );
+    });
   });
 
   it("points history recovery at the omitted items instead of a read from the thread's start", () => {

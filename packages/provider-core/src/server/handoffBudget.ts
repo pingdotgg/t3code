@@ -294,26 +294,44 @@ export function selectHistory(input: {
     input.budget -
     // Reserve both counters and the ID list at maximum width so the final context cannot exceed the budget.
     historyCost([], contextFor(messages.length, maxOmitted, widestIds, true));
-  const tryAdd = (index: number) => {
+  // A provider that keeps failing the same way repeats one error per run; only the newest is kept.
+  const latestError = new Map<string, number>();
+  messages.forEach((message, index) => {
+    if (message.kind === "error") latestError.set(message.text, index);
+  });
+  const tryAdd = (index: number, limit = Infinity) => {
     const message = messages[index];
-    if (message === undefined || selected.has(index) || message.text.length > remaining) return;
+    if (message === undefined || selected.has(index) || message.text.length > remaining) return 0;
+    if (message.kind === "error" && latestError.get(message.text) !== index) return 0;
     // Selection visits items out of order. Reserve full IDs until we know which items are adjacent.
     const cost = Math.max(
       Buffer.byteLength(JSON.stringify(historyResponseItems([message], "")[1])) + 1,
       Buffer.byteLength(JSON.stringify(renderHistoricalMessage(message))) + 4,
     );
-    if (cost > remaining) return;
+    if (cost > Math.min(remaining, limit)) return 0;
     selected.add(index);
     remaining -= cost;
+    return cost;
   };
   // Tool items also carry role "assistant", so priority goes by kind. Conversation fills before
-  // tool activity, except the latest activity item, which holds the newest outcome.
+  // tool activity, except the latest activity item, which holds the newest outcome, and changed
+  // file paths, which are the task's state.
   const isTurn = (message: OrchestrationV2HistoricalMessage) =>
     CONVERSATION_KINDS.has(message.kind);
   tryAdd(messages.findLastIndex((message) => message.kind === "user_message"));
   tryAdd(messages.findLastIndex((message) => message.kind === "assistant_message"));
   tryAdd(messages.findIndex((message) => message.kind === "user_message"));
   tryAdd(messages.findLastIndex((message) => !isTurn(message)));
+  // Each distinct path list once, newest first, within an eighth of the budget so a long edit
+  // history cannot crowd out the conversation.
+  let fileChangeBudget = input.budget / 8;
+  const filePaths = new Set<string>();
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index]!;
+    if (message.kind !== "file_change" || filePaths.has(message.text)) continue;
+    fileChangeBudget -= selected.has(index) ? 0 : tryAdd(index, fileChangeBudget);
+    if (selected.has(index)) filePaths.add(message.text);
+  }
   for (let index = messages.length - 1; index >= 0; index--) {
     if (isTurn(messages[index]!)) tryAdd(index);
   }
