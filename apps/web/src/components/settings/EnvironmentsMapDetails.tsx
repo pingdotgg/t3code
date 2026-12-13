@@ -273,7 +273,7 @@ function FleetMachineLoadRow({
       >
         <span className="truncate">{node.label}</span>
       </Button>
-      <MachineLoadGauges load={load} tooltipSide="top" />
+      <MachineLoadGauges load={load} tooltipSide="top" allDisks />
     </li>
   );
 }

@@ -601,6 +601,7 @@ export function UsageRow({
   muted = false,
   opensUsage = false,
   tooltipSide = "left",
+  className,
 }: {
   readonly label: string;
   /** Bar fill from 0 to 100. Null hides the bar. */
@@ -617,6 +618,7 @@ export function UsageRow({
   readonly opensUsage?: boolean;
   /** Left clears the details card's edge; side-by-side rows open above so they don't cover their neighbours. */
   readonly tooltipSide?: "left" | "top";
+  readonly className?: string | undefined;
 }) {
   const gt = useGT();
   // A description is only read on focus, so NVDA browse mode would skip these details.
@@ -627,6 +629,7 @@ export function UsageRow({
       opensUsage
         ? "group cursor-pointer active:bg-black/[0.06] dark:active:bg-white/[0.12]"
         : "cursor-default",
+      className,
     ),
   };
   return (
