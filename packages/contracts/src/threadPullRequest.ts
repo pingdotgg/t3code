@@ -108,6 +108,13 @@ export const ThreadPullRequestWatch = Schema.Struct({
   rebaseRequired: Schema.optional(Schema.Boolean),
   /** Last removal seen; null after an empty read, absent before the first read. */
   mergeQueueRemovalId: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+  /** Digest of the last isolated bot update and its check and review evidence. */
+  botUpdate: Schema.optional(
+    Schema.Struct({
+      evidence: TrimmedNonEmptyString,
+      comment: TrimmedNonEmptyString,
+    }),
+  ),
   /** Consecutive comment-only wakes; limited to prevent bot loops. */
   wakes: NonNegativeInt,
   /**

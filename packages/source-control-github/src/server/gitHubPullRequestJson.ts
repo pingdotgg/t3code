@@ -703,20 +703,26 @@ function toCheckEntries(raw: ReadonlyArray<CheckFields> | null | undefined): Rea
       const replacedBy = check.isRequired === true ? `${lineageOf(run)} ${name}` : lineageOf(run);
       if (run.runNumber < (newestRunNumber.get(replacedBy) ?? run.runNumber)) return [];
     }
+    // Commit statuses can link to arbitrary jobs. Only an Actions check supplies
+    // both workflow metadata and a job URL that distinguishes reruns of that run.
+    const started = realTimestamp(check.startedAt);
+    const job = check.detailsUrl?.match(
+      /^https:\/\/github\.com\/[^/]+\/[^/]+\/actions\/runs\/(\d+\/job\/\d+)$/u,
+    );
     return [
       {
         check: {
           name,
           status,
+          ...(run &&
+            started &&
+            job && { attemptId: `${run.workflow.id}:${run.runNumber}:${job[1]}:${started}` }),
           description: trimmed(check.description),
           url: trimmed(check.detailsUrl) ?? trimmed(check.targetUrl),
           ...(typeof check.isRequired === "boolean" ? { required: check.isRequired } : {}),
         },
         workflowName: trimmed(check.workflowName),
-        at:
-          status === "pending"
-            ? STILL_RUNNING
-            : (realTimestamp(check.completedAt) ?? realTimestamp(check.startedAt)),
+        at: status === "pending" ? STILL_RUNNING : (realTimestamp(check.completedAt) ?? started),
       },
     ];
   });

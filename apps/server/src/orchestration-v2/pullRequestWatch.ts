@@ -5,6 +5,7 @@ import type {
   PullRequestDetail,
   ThreadPullRequestWatch,
 } from "@t3tools/contracts";
+import { sha256Hex } from "@t3tools/shared/sha256";
 import * as DateTime from "effect/DateTime";
 
 /** Bounds consecutive comment-only wakes to stop bot reply loops; check, conflict, or push news resets it. */
@@ -63,6 +64,7 @@ export function evaluatePullRequestWatch(
     | "author"
     | "rebaseRequired"
     | "mergeQueueRemoval"
+    | "reviewDecision"
   >,
   remarks: ReadonlyArray<PullRequestComment> | null,
   now: number,
@@ -242,7 +244,38 @@ export function evaluatePullRequestWatch(
       remark.author?.login.toLowerCase() !== own
     );
   });
-  const actionable = fresh.filter((remark) => !isReviewAcknowledgement(remark));
+  // A run URL can stay the same across retries. Only compare successful GitHub
+  // jobs with attempt-specific IDs, and forget the comparison on incomplete reads.
+  const bot = fresh.length === 1 ? fresh[0] : undefined;
+  let botUpdate: ThreadPullRequestWatch["botUpdate"];
+  if (
+    (bot !== undefined || watch.botUpdate !== undefined) &&
+    remarks !== null &&
+    detail.headSha !== undefined &&
+    detail.reviewDecision !== undefined &&
+    detail.mergeability === "mergeable" &&
+    !detail.rebaseRequired &&
+    !unread &&
+    checks.length > 0 &&
+    checks.every((check) => check.status === "success" && check.attemptId !== undefined)
+  ) {
+    const evidence = sha256Hex(
+      JSON.stringify([detail.headSha, detail.reviewDecision, checks, detail.mergeQueueRemoval]),
+    );
+    if (bot?.kind === "issue-comment" && bot.author?.isBot === true && bot.body.trim() !== "") {
+      botUpdate = { evidence, comment: sha256Hex(JSON.stringify({ ...bot, editedAt: null })) };
+    } else if (fresh.length === 0 && watch.botUpdate?.evidence === evidence) {
+      botUpdate = watch.botUpdate;
+    }
+  }
+  const repeated =
+    bot?.editedAt != null &&
+    botUpdate !== undefined &&
+    botUpdate.evidence === watch.botUpdate?.evidence &&
+    botUpdate.comment === watch.botUpdate.comment &&
+    !headMoved &&
+    changes.length === 0;
+  const actionable = repeated ? [] : fresh.filter((remark) => !isReviewAcknowledgement(remark));
   if (actionable.length > 0) changes.push({ kind: "remarks", remarks: actionable });
   const latest = Math.max(through, ...fresh.map((remark) => Date.parse(activeAt(remark))));
   const atLatest = fresh.filter((remark) => Date.parse(activeAt(remark)) === latest);
@@ -299,6 +332,7 @@ export function evaluatePullRequestWatch(
       approvalAnnounced,
       remarksThrough,
       remarkIds,
+      ...(botUpdate !== undefined && { botUpdate }),
       conflicting,
       rebaseRequired,
       mergeQueueRemovalId,

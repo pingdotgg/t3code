@@ -692,6 +692,71 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(evaluatePullRequestWatch(unreadable.next, failed, noRemarks).changes, []);
   });
 
+  it("ignores only unchanged bot edits with the same review and check evidence", () => {
+    const body = "report ".repeat(50);
+    const status = {
+      ...remark("automation", "2026-10-02T12:04:00Z", body),
+      kind: "issue-comment" as const,
+      author: { login: "automation", name: null, avatarUrl: null, isBot: true },
+      path: null,
+    };
+    const job = {
+      ...check("build", "success"),
+      url: `${run(1)}/job/101`,
+      required: true,
+      attemptId: "job-101",
+    };
+    const green = { ...detail({ checks: [job] }), reviewDecision: "approved" as const };
+    const first = evaluatePullRequestWatch(watch(), green, [status]);
+    const edited = { ...status, editedAt: "2026-10-02T12:06:00Z" };
+    const repeat = evaluatePullRequestWatch(first.next, green, [edited]);
+    assert.deepEqual(repeat.changes, []);
+    assert.equal(repeat.next.remarksThrough, edited.editedAt);
+    assert.equal(repeat.next.wakes, 0);
+    const another = { ...edited, editedAt: "2026-10-02T12:07:00Z" };
+    for (const variation of [
+      { ...green, headSha: "bbbbbbbbbb" },
+      { ...green, reviewDecision: "changes-requested" as const },
+      { ...green, checks: [{ ...job, url: `${run(1)}/job/102` }] },
+      { ...green, checks: [{ ...job, attemptId: "job-102" }] },
+      { ...green, checks: [{ ...job, attemptId: undefined }] },
+      { ...green, checks: [{ ...job, url: run(1) }] },
+      { ...green, checks: [{ ...job, url: null }] },
+      { ...green, checks: [{ ...job, status: "pending" as const }] },
+      { ...green, checks: [{ ...job, placeholder: true }] },
+      { ...green, checks: [{ ...job, status: "failure" as const }] },
+      { ...green, checks: [] },
+    ]) {
+      const result = evaluatePullRequestWatch(repeat.next, variation, [another]);
+      assert.isTrue(result.changes.some((change) => change.kind === "remarks"));
+      const gap = evaluatePullRequestWatch(repeat.next, variation, []);
+      const recovered = evaluatePullRequestWatch(gap.next, green, [another]);
+      assert.isTrue(recovered.changes.some((change) => change.kind === "remarks"));
+    }
+    const unknown = { ...green, checks: [{ ...job, attemptId: undefined }] };
+    const unverified = evaluatePullRequestWatch(watch(), unknown, [status]);
+    assert.deepEqual(evaluatePullRequestWatch(unverified.next, unknown, [edited]).changes, [
+      { kind: "remarks", remarks: [edited] },
+    ]);
+    const human = remark("reviewer", "2026-10-02T12:07:00Z");
+    assert.deepEqual(evaluatePullRequestWatch(repeat.next, green, [another, human]).changes, [
+      { kind: "remarks", remarks: [another, human] },
+    ]);
+    const incomplete = evaluatePullRequestWatch(repeat.next, green, null);
+    assert.isUndefined(incomplete.next.botUpdate);
+    const quiet = evaluatePullRequestWatch(repeat.next, green, [edited]);
+    assert.deepEqual(evaluatePullRequestWatch(quiet.next, green, [another]).changes, []);
+    for (const changed of [
+      { ...another, body: body + "new finding" },
+      { ...another, id: "other" },
+      { ...another, author: { ...status.author, isBot: false } },
+    ]) {
+      assert.deepEqual(evaluatePullRequestWatch(repeat.next, green, [changed]).changes, [
+        { kind: "remarks", remarks: [changed] },
+      ]);
+    }
+  });
+
   it("reports remarks from others once and never the agent's own", () => {
     const comments = [
       remark("agent-user", "2026-10-02T12:05:00Z", "Fixed in the latest push."),
