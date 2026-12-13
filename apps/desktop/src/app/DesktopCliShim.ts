@@ -90,10 +90,14 @@ export const renderCliShim = (input: {
     ...header,
     // Extract-and-run would make the runtime start the app instead of mounting it.
     "unset APPIMAGE_EXTRACT_AND_RUN",
+    // A killed launcher can leave an extraction behind, so use the install's own scratch
+    // directory even when the caller's temporary directory is on a RAM-backed filesystem.
+    'scratch="$home/scratch/tmp"',
+    '(umask 077; mkdir -p "$scratch") || exit 1',
+    'work=$(mktemp -d "$scratch/t3-cli-appimage.XXXXXXXXXX") || exit 1',
     // Its own session keeps a group signal (Ctrl-C, SSH hangup) from unmounting it under the
     // running server, and ignoring TERM survives a stop sent to every process (systemd's default).
     // Without setsid the extract fallback runs.
-    "work=$(mktemp -d) || exit 1",
     "trap '' TERM",
     'setsid "$app" --appimage-mount >"$work/mount" 2>/dev/null &',
     "mounter=$!",
@@ -130,6 +134,11 @@ export const renderCliShim = (input: {
     'if [ -z "$mount" ]; then',
     '  wait "$mounter" 2>/dev/null',
     "  mounter=",
+    // systemd-tmpfiles skips a locked directory. Keep the lock open through the CLI's lifetime.
+    "  if command -v flock >/dev/null 2>&1; then",
+    '    exec 8<"$work"',
+    "    flock -n 8 || exit 1",
+    "  fi",
     '  (cd "$work" && "$app" --appimage-extract >/dev/null) || { echo "Could not open $app." >&2; exit 1; }',
     '  mount="$work/squashfs-root"',
     "fi",

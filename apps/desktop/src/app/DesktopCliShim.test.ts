@@ -89,6 +89,21 @@ describe("renderCliShim", () => {
     expect(closedStdin.status).toBe(3);
   });
 
+  it("keeps fallback extraction under the install's scratch directory", () => {
+    const { root, shim } = fakeAppImage(false);
+    const callerTemp = NodePath.join(root, "caller-tmp");
+    const scratch = NodePath.join(root, "home", "scratch", "tmp");
+    NodeFS.mkdirSync(callerTemp);
+
+    const result = run(shim, ["--version"], { TMPDIR: callerTemp });
+
+    expect(result.status).toBe(3);
+    expect(result.stdout).toContain(scratch + NodePath.sep);
+    expect(result.stdout).toContain("squashfs-root/resources/app.asar/apps/server/dist/bin.mjs");
+    expect(NodeFS.readdirSync(callerTemp)).toEqual([]);
+    expect(NodeFS.readdirSync(scratch)).toEqual([]);
+  });
+
   // AppImageLauncher's binfmt-bypass runs the runtime as a child, and a caller that ignores HUP
   // leaves both ignoring it on top of the TERM the shim ignores.
   it.skipIf(!hasSetsid)("tears down the whole mounter session on exit", () => {
