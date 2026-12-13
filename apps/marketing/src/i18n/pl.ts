@@ -24,8 +24,7 @@ export const pl: Messages = {
     title: "T3 Code | Open source'owa płaszczyzna sterowania dla agentów kodujących",
     description: "T3 Code. Open source'owa płaszczyzna sterowania dla agentów kodujących.",
     heroTitle: ["Open source'owa", "płaszczyzna sterowania", "dla agentów kodujących."],
-    heroSub:
-      "Orkiestruj Claude Code, Codex, Antigravity, OpenCode, Grok Build i Muse Code z jednego miejsca. Używaj własnej subskrypcji. Sforkuj całość.",
+    heroSub: "Pracuj równolegle z Claude Code, Codexem i innymi agentami.",
     downloadForMac: "Pobierz na macOS",
     downloadForWindows: "Pobierz na Windows",
     downloadForLinux: "Pobierz na Linuksa",
@@ -39,44 +38,21 @@ export const pl: Messages = {
     endorsementsLabel: "Opinie programistów",
     readPost: "Przeczytaj post {handle} na X",
     harnessTitle: "Przynieś własną subskrypcję",
-    harnessBody:
-      "T3 Code nie odsprzedaje tokenów. Podłącz Claude Code, Codex, Antigravity, OpenCode, Grok Build lub Muse Code z danymi uwierzytelniającymi, które już masz. My nimi orkiestrujemy, a Ty zachowujesz swój plan.",
-    googleSignIn: "Logowanie Google",
-    harnessPoints: [
-      "Bez odsprzedaży kluczy. Bez limitów.",
-      "Zmieniaj modele w trakcie wątku.",
-      "Kolejne harnessy wypuszczamy co tydzień.",
-    ],
-    gitVisualLabel:
-      "Ilustracja przepływu Git w T3 Code: przegląd diffa, commit i push zmian oraz otwarcie pull requesta.",
+    harnessBody: "Zaloguj się na swoje konta i zmieniaj model w trakcie rozmowy.",
+    gitVisualLabel: "Pull request ze zmianami w trzech plikach",
     prReady: "Gotowy",
     prCommits: "3 commity",
-    viewDiff: "Zobacz diff",
-    openPullRequest: "Otwórz pull request",
-    commitPush: "Commit i push",
-    gitTitle: "Jeden przycisk: commit, push i PR.",
+    gitTitle: "Zrób commit, wyślij zmiany i otwórz PR.",
     gitBody:
       "Pracuj na bieżącej gałęzi albo utwórz osobne drzewo robocze dla wątku. Przejrzyj diff i otwórz PR na GitHubie bez wychodzenia z wątku.",
-    gitPoints: [
-      "Automatycznie generowane tytuły i opisy PR",
-      "Przegląd diffa przed pushem",
-      "Draft PR, stack PR, amend PR",
-      "Działa z Twoim istniejącym logowaniem do GitHuba",
-    ],
-    openTitle: "Po swojemu, nawet bez forka.",
     appearancePath: "Ustawienia → Wygląd",
     themeBody:
-      "W przeglądarce i aplikacji desktopowej możesz wybrać osobne motywy dla trybu jasnego i ciemnego. Zaimportuj motyw z VS Code albo stwórz własny za pomocą CSS.",
+      "W przeglądarce i aplikacji komputerowej możesz wybrać motyw dla każdego trybu, zaimportować motyw z VS Code lub napisać własny CSS.",
+    themeLight: "Jasny",
+    themeDark: "Ciemny",
     themeAlt: "Podgląd jasnych i ciemnych motywów w T3 Code",
-    forkTitle: "Chcesz zmienić działanie aplikacji?",
-    forkBody:
-      "Zrób fork T3 Code, żeby stworzyć własny widok zmian lub napisać adapter dla dostawcy.",
-    stars: "{stars} gwiazdek",
     forkOnGithub: "Forkuj na GitHubie",
     browseSource: "Przeglądaj kod źródłowy",
-    ctaTitle: "Twoi agenci zasługują na coś lepszego niż terminal.",
-    ctaSub:
-      "T3 Code jest darmowy, open source i szybki. Zainstaluj go, podłącz harness, za który już płacisz, i pozwól agentom zabrać się do pracy.",
     otherPlatforms: "Inne platformy",
   },
   download: {

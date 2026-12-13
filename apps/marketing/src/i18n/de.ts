@@ -23,8 +23,7 @@ export const de: Messages = {
     title: "T3 Code | Die Open-Source-Steuerzentrale für Coding-Agenten",
     description: "T3 Code. Die Open-Source-Steuerzentrale für Coding-Agenten.",
     heroTitle: ["Die Open-Source-", "Steuerzentrale", "für Coding-Agenten."],
-    heroSub:
-      "Steuere Claude Code, Codex, Antigravity, OpenCode, Grok Build und Muse Code von einer Oberfläche aus. Nutze dein eigenes Abo. Forke das ganze Ding.",
+    heroSub: "Nutze Claude Code, Codex und andere Agenten parallel.",
     downloadForMac: "Für macOS herunterladen",
     downloadForWindows: "Für Windows herunterladen",
     downloadForLinux: "Für Linux herunterladen",
@@ -40,43 +39,21 @@ export const de: Messages = {
     readPost: "Beitrag von {handle} auf X lesen",
     harnessTitle: "Bring dein eigenes Abo mit",
     harnessBody:
-      "T3 Code verkauft keine Tokens weiter. Verbinde Claude Code, Codex, Antigravity, OpenCode, Grok Build oder Muse Code mit den Zugangsdaten, die du schon hast. Wir orchestrieren sie, du behältst dein Abo.",
-    googleSignIn: "Google-Anmeldung",
-    harnessPoints: [
-      "Keine weiterverkauften Keys. Keine Kontingentgrenzen.",
-      "Modell mitten im Thread wechseln.",
-      "Jede Woche neue Agenten.",
-    ],
-    gitVisualLabel:
-      "Illustration des Git-Workflows in T3 Code: Diff prüfen, Änderungen committen und pushen, Pull Request öffnen.",
+      "Melde dich mit deinen bestehenden Konten an und wechsle das Modell mitten im Thread.",
+    gitVisualLabel: "Ein Pull Request mit drei geänderten Dateien",
     prReady: "Bereit",
     prCommits: "3 Commits",
-    viewDiff: "Diff ansehen",
-    openPullRequest: "Pull Request öffnen",
-    commitPush: "Commit & Push",
-    gitTitle: "Ein Klick für Commit, Push und PR.",
+    gitTitle: "Committen, pushen und einen PR öffnen.",
     gitBody:
       "Arbeite im aktuellen Branch oder gib einem Thread einen eigenen Worktree. Prüfe den Diff und öffne direkt im Thread einen PR auf GitHub.",
-    gitPoints: [
-      "Automatisch generierte PR-Titel und -Beschreibungen",
-      "Inline-Diff-Review vor dem Push",
-      "Draft-PRs, gestapelte PRs, PRs nachbessern",
-      "Funktioniert mit deinem bestehenden GitHub-Login",
-    ],
-    openTitle: "Dein Stil. Auch ohne Fork.",
     appearancePath: "Einstellungen → Darstellung",
     themeBody:
-      "Wähle im Browser und in der Desktop-App eigene Designs für den hellen und den dunklen Modus. Importiere ein VS Code-Design oder erstelle dein eigenes mit CSS.",
+      "Wähle im Web und auf dem Desktop für jeden Modus ein Design, importiere ein VS Code-Design oder schreibe eigenes CSS.",
+    themeLight: "Hell",
+    themeDark: "Dunkel",
     themeAlt: "Vorschau heller und dunkler Designs in T3 Code",
-    forkTitle: "Du willst die Funktionen ändern?",
-    forkBody:
-      "Mit einem Fork von T3 Code kannst du eine eigene Diff-Ansicht bauen oder einen Anbieter-Adapter schreiben.",
-    stars: "{stars} Sterne",
     forkOnGithub: "Auf GitHub forken",
     browseSource: "Quellcode ansehen",
-    ctaTitle: "Deine Agenten verdienen Besseres als ein Terminal.",
-    ctaSub:
-      "T3 Code ist kostenlos, Open Source und schnell. Installier es, verbinde die Agenten, für die du schon zahlst, und lass sie direkt loslegen.",
     otherPlatforms: "Andere Plattformen",
   },
   download: {

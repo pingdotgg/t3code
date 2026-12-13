@@ -23,8 +23,7 @@ export const ja: Messages = {
     title: "T3 Code | オープンソースのコーディングエージェント制御プレーン",
     description: "T3 Code。オープンソースのコーディングエージェント制御プレーン。",
     heroTitle: ["オープンソースの", "コーディングエージェント", "制御プレーン。"],
-    heroSub:
-      "Claude Code、Codex、Antigravity、OpenCode、Grok Build、Muse Code をひとつの画面からオーケストレーション。サブスクリプションは手持ちのものをそのまま。まるごとフォークも自由です。",
+    heroSub: "Claude Code、Codex などのエージェントを並行して使えます。",
     downloadForMac: "macOS 版をダウンロード",
     downloadForWindows: "Windows 版をダウンロード",
     downloadForLinux: "Linux 版をダウンロード",
@@ -39,44 +38,21 @@ export const ja: Messages = {
     endorsementsLabel: "開発者の声",
     readPost: "X で {handle} の投稿を読む",
     harnessTitle: "サブスクは持ち込みで",
-    harnessBody:
-      "T3 Code はトークンの上乗せ販売を行いません。すでにお持ちの認証情報で、Claude Code、Codex、Antigravity、OpenCode、Grok Build、Muse Code をつなぐだけ。T3 Code は制御プレーンのみを提供。プランは今のままで。",
-    googleSignIn: "Google でサインイン",
-    harnessPoints: [
-      "キーの再販なし。使用量の上限なし。",
-      "スレッドの途中でモデルを切り替え。",
-      "対応エージェントは毎週追加。",
-    ],
-    gitVisualLabel:
-      "T3 Code の Git ワークフローの図：diff を確認し、変更をコミットしてプッシュし、プルリクエストを作成する。",
+    harnessBody: "いつものアカウントでログインして、スレッドの途中でもモデルを切り替えられます。",
+    gitVisualLabel: "3 ファイルを変更したプルリクエスト",
     prReady: "準備完了",
     prCommits: "3 コミット",
-    viewDiff: "diff を表示",
-    openPullRequest: "プルリクエストを作成",
-    commitPush: "コミット＆プッシュ",
-    gitTitle: "ボタンひとつでコミット、プッシュ、PR 作成。",
+    gitTitle: "コミット、プッシュ、PR 作成。",
     gitBody:
       "現在のブランチで作業することも、スレッド専用のワークツリーを作ることもできます。スレッドを開いたまま diff を確認し、GitHub に PR を作成できます。",
-    gitPoints: [
-      "PR のタイトルと本文を自動生成",
-      "プッシュ前にインラインで diff をレビュー",
-      "ドラフト PR、スタック PR、PR の修正",
-      "既存の GitHub 認証をそのまま利用",
-    ],
-    openTitle: "フォークしなくても、自分好みに。",
     appearancePath: "設定 → 外観",
     themeBody:
-      "Web 版とデスクトップ版では、ライトモードとダークモードで別々のテーマを選べます。VS Code のテーマを読み込んだり、カスタム CSS で自作したりすることもできます。",
+      "Web 版とデスクトップ版では、モード別にテーマを選んだり、VS Code のテーマを取り込んだり、独自の CSS を書いたりできます。",
+    themeLight: "ライト",
+    themeDark: "ダーク",
     themeAlt: "T3 Code のライトテーマとダークテーマのプレビュー",
-    forkTitle: "機能も変えたい？",
-    forkBody:
-      "T3 Code をフォークして、独自の diff ビューアを作ったり、プロバイダー用のアダプターを書いたりできます。",
-    stars: "{stars} スター",
     forkOnGithub: "GitHub でフォーク",
     browseSource: "ソースを見る",
-    ctaTitle: "あなたのエージェントに、ターミナルよりふさわしい場所を。",
-    ctaSub:
-      "T3 Code は無料、オープンソースで、高速です。インストールしたら、お使いのハーネスをつなぐだけ。すぐに仕事に取り掛かれます。",
     otherPlatforms: "ほかのプラットフォーム",
   },
   download: {
