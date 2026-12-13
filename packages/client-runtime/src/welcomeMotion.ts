@@ -40,6 +40,12 @@ function ease(t: number) {
   return 1 - (1 - t) ** 3;
 }
 
+/** How far the art still is from its slot, measured from where the launch splash drew frame 0. */
+export function splashLift(ms: number) {
+  "worklet";
+  return 1 - smooth(step(ms, 0, 800));
+}
+
 export function contentOpacity(ms: number) {
   "worklet";
   return smooth(step(ms, 240, 440));
