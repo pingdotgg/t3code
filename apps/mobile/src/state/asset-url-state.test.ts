@@ -13,3 +13,18 @@ describe("deriveAssetUrlState", () => {
     }
   });
 });
+
+describe("deriveAssetUrlState during a transient outage", () => {
+  const success = {
+    _tag: "Success",
+    url: "https://env.example/assets/image.png?token=signed",
+    expiresAt: Number.MAX_SAFE_INTEGER,
+  } as const;
+
+  // regression: #54948 an already-loaded inline image turned into "Image unavailable" while reconnecting
+  it("keeps an already-resolved URL while the environment reconnects", () => {
+    expect(deriveAssetUrlState({ connectionPhase: "reconnecting", shared: success })).toEqual(
+      success,
+    );
+  });
+});
