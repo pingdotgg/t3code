@@ -2353,7 +2353,7 @@ export const stageLinuxCaptureHelper = Effect.fn("stageLinuxCaptureHelper")(func
     `release/t3-${input.backend}-snap-shot`,
   );
   if (!reuseHelpers) {
-    const spawnCommand = yield* resolveSpawnCommand("blaze", [
+    const spawnCommand = yield* resolveSpawnCommand("cargo", [
       "build",
       "--locked",
       "--release",
@@ -2368,7 +2368,7 @@ export const stageLinuxCaptureHelper = Effect.fn("stageLinuxCaptureHelper")(func
         shell: spawnCommand.shell,
       }),
       {
-        label: `blaze build ${input.backend} capture helper (${rustTarget})`,
+        label: `cargo build ${input.backend} capture helper (${rustTarget})`,
         verbose: input.verbose,
       },
     );
@@ -2413,7 +2413,7 @@ export const stageResourceMonitor = Effect.fn("stageResourceMonitor")(function* 
 
   for (const rustTarget of rustTargets) {
     if (!reuseResourceMonitor) {
-      const spawnCommand = yield* resolveSpawnCommand("blaze", [
+      const spawnCommand = yield* resolveSpawnCommand("cargo", [
         "build",
         "--locked",
         "--release",
@@ -2428,7 +2428,7 @@ export const stageResourceMonitor = Effect.fn("stageResourceMonitor")(function* 
           shell: spawnCommand.shell,
         }),
         {
-          label: `blaze build resource monitor (${rustTarget})`,
+          label: `cargo build resource monitor (${rustTarget})`,
           verbose: input.verbose,
         },
       );
