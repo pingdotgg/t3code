@@ -103,6 +103,7 @@ describe("decodePreferences", () => {
       ],
       workingShelfEnabled: false,
       boringSidebarEnabled: true,
+      labsWarningAccepted: true,
       useLastProjectForNewThreads: false,
       lastThreadProject: { environmentId: "env-1", projectId: "proj-1" },
       navigationTabOrder: ["threads", "issues", "pullRequests", "usage"],
