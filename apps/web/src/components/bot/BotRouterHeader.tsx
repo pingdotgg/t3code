@@ -68,29 +68,14 @@ export function BotRouterHeaderAddon({
   lanes,
   environmentSelector,
   onOpenLane,
-  bypassedCount,
-  pendingCount,
 }: {
   readonly lanes: ReadonlyArray<BotSupervisionLaneSummary>;
   readonly environmentSelector: React.ReactNode;
   readonly onOpenLane: (laneThreadId: ThreadId) => void;
-  readonly bypassedCount: number;
-  readonly pendingCount: number;
 }) {
-  const gt = useGT();
   return (
     <span className="flex min-w-0 items-center gap-2">
       <ActiveLanesPill lanes={lanes} onOpenLane={onOpenLane} />
-      <span className="flex shrink-0 items-center gap-2.5 text-xs text-muted-foreground @max-[34rem]/chat-header:hidden">
-        <span className="whitespace-nowrap">
-          {gt`Bypassed`}{" "}
-          <span className="font-medium tabular-nums text-foreground">{bypassedCount}</span>
-        </span>
-        <span className="whitespace-nowrap">
-          {gt`Needs a person`}{" "}
-          <span className="font-medium tabular-nums text-foreground">{pendingCount}</span>
-        </span>
-      </span>
       {environmentSelector}
     </span>
   );

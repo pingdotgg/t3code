@@ -1248,6 +1248,60 @@ export const BotRouterDismissInboxItemResult = Schema.Struct({
 });
 export type BotRouterDismissInboxItemResult = typeof BotRouterDismissInboxItemResult.Type;
 
+export const BotRouterDismissInboxItemsInput = Schema.Struct({
+  itemIds: Schema.Array(TrimmedNonEmptyString).check(
+    Schema.isMinLength(1),
+    Schema.isMaxLength(200),
+  ),
+});
+export type BotRouterDismissInboxItemsInput = typeof BotRouterDismissInboxItemsInput.Type;
+
+export const BotRouterDismissInboxItemsResult = Schema.Struct({
+  ok: Schema.Boolean,
+  dismissedCount: NonNegativeInt,
+});
+export type BotRouterDismissInboxItemsResult = typeof BotRouterDismissInboxItemsResult.Type;
+
+export const BOT_MEMORY_MAX_CHARS = 32_000;
+
+export const BotMemorySnapshot = Schema.Struct({
+  exists: Schema.Boolean,
+  content: Schema.String,
+  updatedAt: Schema.NullOr(IsoDateTime),
+});
+export type BotMemorySnapshot = typeof BotMemorySnapshot.Type;
+
+export const BotMemoryUpdateInput = Schema.Union([
+  Schema.Struct({
+    mode: Schema.Literal("replace"),
+    content: Schema.String.check(Schema.isMaxLength(BOT_MEMORY_MAX_CHARS)),
+  }),
+  Schema.Struct({
+    mode: Schema.Literal("append"),
+    entry: TrimmedNonEmptyString.check(Schema.isMaxLength(500)),
+  }),
+]);
+export type BotMemoryUpdateInput = typeof BotMemoryUpdateInput.Type;
+
+export class BotMemoryError extends Schema.TaggedError<
+  BotMemoryError,
+  { readonly brand: unique symbol }
+>()("BotMemoryError", {
+  reason: Schema.Literals(["disabled", "too_large", "io_failed"]),
+  cause: Schema.optional(Schema.Defect()),
+}) {
+  override get message(): string {
+    switch (this.reason) {
+      case "disabled":
+        return "Bot is disabled in server settings.";
+      case "too_large":
+        return "Bot memory exceeds the maximum allowed size.";
+      case "io_failed":
+        return "Could not read or update Bot memory.";
+    }
+  }
+}
+
 export const BotRouterConfirmIssueCreateInput = Schema.Struct({
   itemId: TrimmedNonEmptyString,
 });

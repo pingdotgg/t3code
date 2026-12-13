@@ -7,6 +7,7 @@ import {
   type BotRouterActOnTriageResult,
   type BotRouterConfirmIssueCreateResult,
   type BotRouterDismissInboxItemResult,
+  type BotRouterDismissInboxItemsResult,
   type BotRouterInboxDeliveryPayload,
   type BotRouterInboxIssueCreatePayload,
   type BotRouterInboxItem,
@@ -139,6 +140,9 @@ export class BotSupervisionLaneService extends Context.Service<
     readonly recordEscalation: (input: BotSupervisionRecordEscalationInput) => Effect.Effect<void>;
     readonly resolveInboxItems: (input: BotSupervisionResolveInboxInput) => Effect.Effect<void>;
     readonly dismissInboxItem: (itemId: string) => Effect.Effect<BotRouterDismissInboxItemResult>;
+    readonly dismissInboxItems: (
+      itemIds: ReadonlyArray<string>,
+    ) => Effect.Effect<BotRouterDismissInboxItemsResult>;
     readonly getRouterOverview: () => Effect.Effect<BotRouterOverviewSnapshot>;
     /** Put a proposed external issue in the Router inbox for explicit confirmation. */
     readonly proposeIssueCreate: (
@@ -1151,6 +1155,32 @@ const make = Effect.gen(function* () {
     });
   });
 
+  const dismissInboxItems: BotSupervisionLaneService["Service"]["dismissInboxItems"] = Effect.fn(
+    "BotSupervisionLaneService.dismissInboxItems",
+  )(function* (itemIds) {
+    const uniqueIds = [...new Set(itemIds)];
+    let dismissedCount = 0;
+    const atMs = yield* nowMs();
+    for (const itemId of uniqueIds) {
+      if (itemId.startsWith("triage:")) {
+        if (Option.isSome(triage)) {
+          const result = yield* triage.value.ignoreProposal(itemId);
+          if (result.ok) dismissedCount += 1;
+        }
+        continue;
+      }
+      const entry = inbox.find((candidate) => candidate.id === itemId);
+      if (entry !== undefined && entry.resolvedAtMs === null) {
+        entry.resolvedAtMs = atMs;
+        dismissedCount += 1;
+      }
+    }
+    return {
+      ok: dismissedCount > 0,
+      dismissedCount: NonNegativeInt.make(dismissedCount),
+    } satisfies BotRouterDismissInboxItemsResult;
+  });
+
   const actOnTriageProposal: BotSupervisionLaneService["Service"]["actOnTriageProposal"] =
     Effect.fn("BotSupervisionLaneService.actOnTriageProposal")(function* (input) {
       if (Option.isNone(triage)) {
@@ -1400,6 +1430,7 @@ const make = Effect.gen(function* () {
     recordEscalation,
     resolveInboxItems,
     dismissInboxItem,
+    dismissInboxItems,
     getRouterOverview,
     proposeIssueCreate,
     confirmIssueCreate,

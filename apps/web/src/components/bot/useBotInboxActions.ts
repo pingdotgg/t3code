@@ -1,11 +1,14 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   formatBotInboxSubject,
+  partitionBotRouterInboxItems,
+  resolveBotHeaderBadgeState,
   resolveBotInboxPrimaryKind,
   upsertSettledReceipt,
   visibleSettledReceipts,
   type BotInboxActionKind,
   type BotInboxPrimaryActionKind,
+  type BotRouterUpdateGroup,
 } from "@t3tools/client-runtime/bot-inbox";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -145,6 +148,9 @@ export function useBotInboxActions({
   const dismissItem = useAtomCommand(serverEnvironment.botRouterDismissInboxItem, {
     reportFailure: false,
   });
+  const dismissItems = useAtomCommand(serverEnvironment.botRouterDismissInboxItems, {
+    reportFailure: false,
+  });
   const mutateWorkItem = useAtomCommand(serverEnvironment.mutateWorkItem, {
     reportFailure: false,
   });
@@ -161,7 +167,11 @@ export function useBotInboxActions({
   // A synchronous guard stops same-tick duplicate RPCs (a stream card and the queue dock both
   // clicked), while the state map drives spinners and per-card disabling.
   const inFlightByItemId = useRef<Set<string>>(new Set());
+  const inFlightGroups = useRef<Set<string>>(new Set());
+  const clearingAllRef = useRef(false);
   const [busyByItemId, setBusyByItemId] = useState<Record<string, BotInboxActionKind>>({});
+  const [busyGroupKeys, setBusyGroupKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const [clearingAllUpdates, setClearingAllUpdates] = useState(false);
   const [receiptState, setReceiptState] = useState<ReceiptState>(() => ({
     environmentId,
     receipts: [],
@@ -171,8 +181,9 @@ export function useBotInboxActions({
   if (receiptState.environmentId !== environmentId) {
     setReceiptState({ environmentId, receipts: [] });
   }
-  const items =
-    overview === null || overview === undefined ? [] : rankInboxItems(overview.inboxItems);
+  const items = Array.isArray(overview?.inboxItems) ? rankInboxItems(overview.inboxItems) : [];
+  const buckets = partitionBotRouterInboxItems(items);
+  const badge = resolveBotHeaderBadgeState(buckets);
   const activeItemIds = new Set(items.map((item) => item.id));
   const rawReceipts = receiptState.environmentId === environmentId ? receiptState.receipts : [];
   const settledReceipts = visibleSettledReceipts(rawReceipts, activeItemIds);
@@ -255,6 +266,67 @@ export function useBotInboxActions({
     end(item.id);
     if (result._tag === "Success") {
       recordReceipt(item, "dismiss");
+      onRefresh();
+      return;
+    }
+    if (!isAtomCommandInterrupted(result)) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt`Could not dismiss`,
+          description: thrownErrorMessage(squashAtomCommandFailure(result), m) ?? gt`Try again.`,
+        }),
+      );
+    }
+  };
+
+  const dismissGroup = async (group: BotRouterUpdateGroup) => {
+    if (!canDismiss || group.itemIds.length === 0 || inFlightGroups.current.has(group.key)) return;
+    inFlightGroups.current.add(group.key);
+    setBusyGroupKeys((current) => new Set([...current, group.key]));
+    const result = await dismissItems({
+      environmentId,
+      input: { itemIds: [...group.itemIds] },
+    });
+    inFlightGroups.current.delete(group.key);
+    setBusyGroupKeys((current) => {
+      const next = new Set(current);
+      next.delete(group.key);
+      return next;
+    });
+    if (result._tag === "Success") {
+      const first = group.items[0];
+      if (first !== undefined) recordReceipt(first, "dismiss");
+      onRefresh();
+      return;
+    }
+    if (!isAtomCommandInterrupted(result)) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt`Could not dismiss`,
+          description: thrownErrorMessage(squashAtomCommandFailure(result), m) ?? gt`Try again.`,
+        }),
+      );
+    }
+  };
+
+  const dismissAllUpdates = async () => {
+    const allIds = buckets.updates.flatMap((group) => group.itemIds);
+    if (!canDismiss || allIds.length === 0 || clearingAllRef.current) return;
+    clearingAllRef.current = true;
+    setClearingAllUpdates(true);
+    const result = await dismissItems({
+      environmentId,
+      input: { itemIds: allIds },
+    });
+    clearingAllRef.current = false;
+    setClearingAllUpdates(false);
+    if (result._tag === "Success") {
+      for (const group of buckets.updates) {
+        const first = group.items[0];
+        if (first !== undefined) recordReceipt(first, "dismiss");
+      }
       onRefresh();
       return;
     }
@@ -519,20 +591,26 @@ export function useBotInboxActions({
     };
   };
 
-  const lanes = overview?.lanes ?? [];
+  const lanes = Array.isArray(overview?.lanes) ? overview.lanes : [];
   const existingLaneIds = new Set(
     lanes.filter((lane) => lane.laneExists).map((lane) => String(lane.laneThreadId)),
   );
 
   return {
     items,
+    buckets,
+    badge,
     lanes,
     existingLaneIds,
     settledReceipts,
     busyByItemId,
+    busyGroupKeys,
+    clearingAllUpdates,
     permissions,
     performWatchdogAction,
     dismiss,
+    dismissGroup,
+    dismissAllUpdates,
     confirmScope,
     refreshDeliveryStatus,
     confirmCreate,

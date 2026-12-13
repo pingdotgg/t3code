@@ -709,6 +709,27 @@ describe("BotService", () => {
           assert.include(refreshedAgentsMd, "Auto-remediation is **disabled**");
           assert.include(refreshedAgentsMd, "Only summarize diffs.");
           assert.equal(preservedMemory, "# Custom Notes\nKeep this!\n");
+
+          const initialMem = yield* service.readMemory();
+          assert.isTrue(initialMem.exists);
+          assert.equal(initialMem.content, "# Custom Notes\nKeep this!\n");
+
+          const appendedMem = yield* service.updateMemory({
+            mode: "append",
+            entry: "Prefer HTML mockups for UI proposals",
+          });
+          assert.isTrue(appendedMem.exists);
+          assert.equal(
+            appendedMem.content,
+            "# Custom Notes\nKeep this!\n- Prefer HTML mockups for UI proposals\n",
+          );
+
+          const replacedMem = yield* service.updateMemory({
+            mode: "replace",
+            content: "# Fresh Notes\n- Keep PRs concise\n",
+          });
+          assert.equal(replacedMem.content, "# Fresh Notes\n- Keep PRs concise\n");
+          assert.equal(yield* fileSystem.readFileString(memoryPath), replacedMem.content);
         }).pipe(Effect.provide(layer));
       }).pipe(Effect.provide(NodeServices.layer)),
   );
@@ -5589,6 +5610,12 @@ describe("BotSupervisionLaneService triage forwarding", () => {
             title: "Router",
             worktreePath: `${baseDir}/scratch/bot`,
           }),
+          makeThreadShell({
+            id: ThreadId.make("thread:batch"),
+            projectId: ProjectId.make("project:app"),
+            title: "Sync upstream",
+            worktreePath: `${baseDir}/project`,
+          }),
         ],
         triage: {
           syncSettings: () => Effect.void,
@@ -5608,6 +5635,30 @@ describe("BotSupervisionLaneService triage forwarding", () => {
         const result = yield* lane.dismissInboxItem("triage:abc");
         assert.isTrue(result.ok);
         assert.deepEqual(ignored, ["triage:abc"]);
+
+        const threadId = ThreadId.make("thread:batch");
+        yield* lane.recordEscalation({
+          targetThreadId: threadId,
+          targetTitle: "Sync upstream",
+          kind: "milestone_ready",
+          summary: "Run completed",
+        });
+        yield* lane.recordEscalation({
+          targetThreadId: threadId,
+          targetTitle: "Sync upstream",
+          kind: "mention",
+          summary: "Mentioned",
+          dedupeKey: "thread:batch:m1",
+        });
+        const before = yield* lane.getRouterOverview();
+        const ids = before.inboxItems.map((entry) => entry.id);
+        assert.equal(ids.length, 2);
+
+        const batch = yield* lane.dismissInboxItems([...ids, ids[0]!]);
+        assert.isTrue(batch.ok);
+        assert.equal(batch.dismissedCount, 2);
+        const after = yield* lane.getRouterOverview();
+        assert.equal(after.inboxItems.length, 0);
       }).pipe(Effect.provide(fixture.layer));
     }).pipe(Effect.provide(NodeServices.layer)),
   );
@@ -5707,6 +5758,7 @@ function makeLaneMock(input: {
     resolveInboxItems: (resolution) =>
       Ref.update(input.resolvedRef, (items) => [...items, resolution]).pipe(Effect.asVoid),
     dismissInboxItem: () => Effect.succeed({ ok: false }),
+    dismissInboxItems: () => Effect.succeed({ ok: false, dismissedCount: NonNegativeInt.make(0) }),
     proposeIssueCreate: () => Effect.die("proposeIssueCreate is not used by this mock"),
     confirmIssueCreate: () => Effect.die("confirmIssueCreate is not used by this mock"),
     executeIssueCreateProposal: () =>

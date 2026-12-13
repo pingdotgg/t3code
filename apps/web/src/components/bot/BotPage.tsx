@@ -55,13 +55,11 @@ import { Spinner } from "../ui/spinner";
 import { BotLaneView } from "./BotLaneView";
 import { BotLedgerView } from "./BotLedgerView";
 import { BotPetIcon } from "./BotPetIcon";
-import { BotQueueDock } from "./BotQueueDock";
 import {
   BotRouterFallbackHeader,
   BotRouterHeaderAddon,
   BotRouterHeaderTrailing,
 } from "./BotRouterHeader";
-import { BotStreamInbox } from "./BotStreamInbox";
 import { BotWatchdogPanel } from "./BotWatchdogPanel";
 import { BOT_TOPBAR_ROW_CLASS } from "./botTopbar";
 import { useBotInboxActions, type BotInboxActions } from "./useBotInboxActions";
@@ -390,21 +388,6 @@ function BotRouterView({
   readonly onOpenLedger: () => void;
 }) {
   const gt = useGT();
-  const [highlightedItemId, setHighlightedItemId] = useState<string | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the jump highlight after a short beat
-  useEffect(() => {
-    if (highlightedItemId === null) return;
-    const timer = window.setTimeout(() => setHighlightedItemId(null), 2_200);
-    return () => window.clearTimeout(timer);
-  }, [highlightedItemId]);
-  const focusInboxItem = (itemId: string) => {
-    setHighlightedItemId(itemId);
-    for (const element of document.querySelectorAll<HTMLElement>("[data-bot-inbox-card-id]")) {
-      if (element.dataset.botInboxCardId !== itemId) continue;
-      element.scrollIntoView({ block: "center", behavior: "smooth" });
-      break;
-    }
-  };
   const canEnsureBot = useAtomValue(serverEnvironment.ensureBot.permissionAtom(environmentId));
   const ensureBot = useAtomCommand(serverEnvironment.ensureBot, { reportFailure: false });
   const [ensuredState, setEnsuredState] = useState<{
@@ -494,21 +477,15 @@ function BotRouterView({
       lanes={lanes}
       environmentSelector={environmentSelector}
       onOpenLane={onOpenLane}
-      bypassedCount={overview?.totalBypassedEventCount ?? 0}
-      pendingCount={inbox.items.length}
     />
   );
   const headerTrailing = <BotRouterHeaderTrailing onOpenLedger={onOpenLedger} />;
-  // Both slots render nothing in their empty state, but only a null slot keeps the timeline's
-  // own empty placeholder, so decide here instead of after the child has rendered.
-  const streamInbox =
-    inbox.items.length === 0 && inbox.settledReceipts.length === 0 ? null : (
-      <BotStreamInbox inbox={inbox} highlightedItemId={highlightedItemId} onOpenLane={onOpenLane} />
-    );
-  const queueDock =
-    inbox.items.length === 0 && inbox.lanes.length === 0 ? null : (
-      <BotQueueDock inbox={inbox} onFocusItem={focusInboxItem} onOpenLane={onOpenLane} />
-    );
+  const botDetailsRuntime = {
+    overview,
+    inbox,
+    onOpenLane,
+    onOpenLedger,
+  };
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -532,8 +509,7 @@ function BotRouterView({
             botPage
             botHeaderAddon={headerAddon}
             botHeaderTrailing={headerTrailing}
-            botTimelineFooter={streamInbox}
-            botComposerAccessory={queueDock}
+            botDetailsRuntime={botDetailsRuntime}
           />
         ) : (
           <>

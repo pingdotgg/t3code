@@ -508,8 +508,13 @@ import {
   BotLaneEnsureResult,
   BotLaneReadInput,
   BotLaneReadResult,
+  BotMemoryError,
+  BotMemorySnapshot,
+  BotMemoryUpdateInput,
   BotRouterDismissInboxItemInput,
   BotRouterDismissInboxItemResult,
+  BotRouterDismissInboxItemsInput,
+  BotRouterDismissInboxItemsResult,
   BotRouterConfirmIssueCreateInput,
   BotRouterConfirmIssueCreateResult,
   BotRouterActOnTriageInput,
@@ -859,8 +864,11 @@ export const WS_METHODS = {
   botRouterGetOverview: "bot.router.getOverview",
   botLaneEnsure: "bot.lane.ensure",
   botRouterDismissInboxItem: "bot.router.dismissInboxItem",
+  botRouterDismissInboxItems: "bot.router.dismissInboxItems",
   botRouterConfirmIssueCreate: "bot.router.confirmIssueCreate",
   botRouterActOnTriage: "bot.router.actOnTriage",
+  botMemoryRead: "bot.memory.read",
+  botMemoryUpdate: "bot.memory.update",
   serverSignalProcess: "server.signalProcess",
   serverReportClientActivity: "server.reportClientActivity",
   serverGetUsageSummary: "server.getUsageSummary",
@@ -1631,6 +1639,12 @@ const WsBotRouterDismissInboxItemRpc = Rpc.make(WS_METHODS.botRouterDismissInbox
   error: Schema.Union([BotLaneEnsureError, EnvironmentAuthorizationError]),
 });
 
+const WsBotRouterDismissInboxItemsRpc = Rpc.make(WS_METHODS.botRouterDismissInboxItems, {
+  payload: BotRouterDismissInboxItemsInput,
+  success: BotRouterDismissInboxItemsResult,
+  error: Schema.Union([BotLaneEnsureError, EnvironmentAuthorizationError]),
+});
+
 const WsBotRouterConfirmIssueCreateRpc = Rpc.make(WS_METHODS.botRouterConfirmIssueCreate, {
   payload: BotRouterConfirmIssueCreateInput,
   success: BotRouterConfirmIssueCreateResult,
@@ -1641,6 +1655,18 @@ const WsBotRouterActOnTriageRpc = Rpc.make(WS_METHODS.botRouterActOnTriage, {
   payload: BotRouterActOnTriageInput,
   success: BotRouterActOnTriageResult,
   error: Schema.Union([BotLaneEnsureError, EnvironmentAuthorizationError]),
+});
+
+const WsBotMemoryReadRpc = Rpc.make(WS_METHODS.botMemoryRead, {
+  payload: Schema.Struct({}),
+  success: BotMemorySnapshot,
+  error: Schema.Union([BotMemoryError, EnvironmentAuthorizationError]),
+});
+
+const WsBotMemoryUpdateRpc = Rpc.make(WS_METHODS.botMemoryUpdate, {
+  payload: BotMemoryUpdateInput,
+  success: BotMemorySnapshot,
+  error: Schema.Union([BotMemoryError, EnvironmentAuthorizationError]),
 });
 
 const WsServerGetUsageSummaryRpc = Rpc.make(WS_METHODS.serverGetUsageSummary, {
@@ -3407,8 +3433,11 @@ export const WsRpcGroup = RpcGroup.make(
   WsBotRouterGetOverviewRpc,
   WsBotLaneEnsureRpc,
   WsBotRouterDismissInboxItemRpc,
+  WsBotRouterDismissInboxItemsRpc,
   WsBotRouterConfirmIssueCreateRpc,
   WsBotRouterActOnTriageRpc,
+  WsBotMemoryReadRpc,
+  WsBotMemoryUpdateRpc,
   WsServerGetUsageSummaryRpc,
   WsServerRefreshUsageRatesRpc,
   WsServerSignalProcessRpc,

@@ -2,6 +2,7 @@ import {
   BOT_ROUTER_INBOX_KIND_PRIORITY,
   type BotRouterInboxItem,
   type BotRouterInboxItemKind,
+  type ThreadId,
 } from "@t3tools/contracts";
 import { msg, type Msg } from "gt-i18n";
 
@@ -25,6 +26,36 @@ export const BOT_ROUTER_INBOX_KIND_LABELS: Readonly<Record<BotRouterInboxItemKin
     })`New issue`,
   };
 
+/** Low-urgency status notifications that fold per thread rather than competing with blockers. */
+function isBotUpdateInboxKind(kind: BotRouterInboxItemKind): boolean {
+  return kind === "milestone_ready" || kind === "mention";
+}
+
+export interface BotRouterUpdateGroup {
+  readonly key: string;
+  readonly targetThreadId: ThreadId | null;
+  readonly targetTitle: string;
+  readonly laneThreadId: ThreadId | null;
+  readonly latestCreatedAt: string;
+  readonly items: readonly BotRouterInboxItem[];
+  readonly itemIds: readonly string[];
+  readonly milestoneCount: number;
+  readonly mentionCount: number;
+}
+
+export interface BotRouterInboxBuckets {
+  /** Decisions and blockers that require explicit human confirmation or input. */
+  readonly needsYou: readonly BotRouterInboxItem[];
+  /** Milestone and mention notifications grouped per thread to eliminate duplicate stacks. */
+  readonly updates: readonly BotRouterUpdateGroup[];
+}
+
+export interface BotHeaderBadgeState {
+  readonly count: number;
+  readonly urgent: boolean;
+  readonly danger: boolean;
+}
+
 /**
  * Unresolved high-signal items, most urgent first; resolved items are dropped. The rank comes
  * from the shared contract constant so the server, web, and mobile agree on one order.
@@ -40,6 +71,112 @@ export function rankBotRouterInboxItems(
       if (rankDelta !== 0) return rankDelta;
       return right.createdAt.localeCompare(left.createdAt);
     });
+}
+
+/**
+ * Splits ranked inbox items into actionable blockers (`needsYou`) and per-thread grouped updates
+ * (`milestone_ready` + `mention`), so repeated mentions on one thread collapse to one row.
+ */
+export function partitionBotRouterInboxItems(
+  items: readonly BotRouterInboxItem[],
+): BotRouterInboxBuckets {
+  const ranked = rankBotRouterInboxItems(items);
+  const needsYou: BotRouterInboxItem[] = [];
+  const updateGroups = new Map<
+    string,
+    {
+      targetThreadId: ThreadId | null;
+      targetTitle: string;
+      laneThreadId: ThreadId | null;
+      latestCreatedAt: string;
+      items: BotRouterInboxItem[];
+      milestoneCount: number;
+      mentionCount: number;
+    }
+  >();
+
+  for (const item of ranked) {
+    if (!isBotUpdateInboxKind(item.kind)) {
+      needsYou.push(item);
+      continue;
+    }
+    const key = item.targetThreadId !== null ? `thread:${item.targetThreadId}` : `item:${item.id}`;
+    const existing = updateGroups.get(key);
+    if (existing === undefined) {
+      updateGroups.set(key, {
+        targetThreadId: item.targetThreadId,
+        targetTitle: item.targetTitle,
+        laneThreadId: item.laneThreadId,
+        latestCreatedAt: item.createdAt,
+        items: [item],
+        milestoneCount: item.kind === "milestone_ready" ? 1 : 0,
+        mentionCount: item.kind === "mention" ? 1 : 0,
+      });
+      continue;
+    }
+    existing.items.push(item);
+    if (item.createdAt.localeCompare(existing.latestCreatedAt) > 0) {
+      existing.latestCreatedAt = item.createdAt;
+      if (item.targetTitle.trim() !== "") existing.targetTitle = item.targetTitle;
+    }
+    if (existing.laneThreadId === null && item.laneThreadId !== null) {
+      existing.laneThreadId = item.laneThreadId;
+    }
+    if (item.kind === "milestone_ready") existing.milestoneCount += 1;
+    if (item.kind === "mention") existing.mentionCount += 1;
+  }
+
+  const updates: BotRouterUpdateGroup[] = Array.from(updateGroups.entries())
+    .map(([key, group]) => ({
+      key,
+      targetThreadId: group.targetThreadId,
+      targetTitle: group.targetTitle,
+      laneThreadId: group.laneThreadId,
+      latestCreatedAt: group.latestCreatedAt,
+      items: group.items,
+      itemIds: group.items.map((entry) => entry.id),
+      milestoneCount: group.milestoneCount,
+      mentionCount: group.mentionCount,
+    }))
+    .sort((left, right) => right.latestCreatedAt.localeCompare(left.latestCreatedAt));
+
+  return { needsYou, updates };
+}
+
+/** Badge summary for collapsed or narrow panel toggles: counts unique decision cards + update groups. */
+export function resolveBotHeaderBadgeState(buckets: BotRouterInboxBuckets): BotHeaderBadgeState {
+  const count = buckets.needsYou.length + buckets.updates.length;
+  const danger = buckets.needsYou.some((item) => item.kind === "watchdog_circuit_open");
+  const urgent = buckets.needsYou.length > 0;
+  return { count, urgent, danger };
+}
+
+const STARTER_MEMORY_BOILERPLATE =
+  /^(?:Persistent coordination notes|\(Record user|\(Track ongoing)/i;
+
+/** Extracts concise bullet lines from `MEMORY.md` for the numbered preview list in the right panel. */
+export function parseBotMemoryEntries(content: string): readonly string[] {
+  const entries: string[] = [];
+  for (const rawLine of content.replaceAll("\r\n", "\n").split("\n")) {
+    const trimmed = rawLine.trim();
+    if (trimmed.length === 0 || trimmed.startsWith("#") || /^[-*_]{3,}$/.test(trimmed)) continue;
+    const stripped = trimmed.replace(/^(?:[-*+]\s+|\d+\.\s+)/, "").trim();
+    if (stripped.length === 0 || STARTER_MEMORY_BOILERPLATE.test(stripped)) continue;
+    entries.push(stripped);
+  }
+  return entries;
+}
+
+/** Extracts non-empty instruction lines for the standing instructions preview. */
+export function parseBotInstructionBullets(instructions: string): readonly string[] {
+  const lines: string[] = [];
+  for (const rawLine of instructions.replaceAll("\r\n", "\n").split("\n")) {
+    const trimmed = rawLine.trim();
+    if (trimmed.length === 0) continue;
+    const stripped = trimmed.replace(/^(?:[-*+]\s+|\d+\.\s+)/, "").trim();
+    if (stripped.length > 0) lines.push(stripped);
+  }
+  return lines;
 }
 
 /** The one decision a Router card offers; `null` when the reader can only open or dismiss it. */

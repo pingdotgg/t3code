@@ -137,6 +137,7 @@ vi.mock("../../state/server", () => {
       wechat: () => token("wechat"),
       botWatchdogAction: token("botWatchdogAction"),
       botRouterDismissInboxItem: token("dismissInboxItem"),
+      botRouterDismissInboxItems: token("dismissInboxItems"),
       mutateWorkItem: token("mutateWorkItem"),
       refreshWorkItemDelivery: token("refreshWorkItemDelivery"),
       botRouterConfirmIssueCreate: token("confirmIssueCreate"),
@@ -572,15 +573,24 @@ it("mounts no composer accessory when the inbox is empty", () => {
   expect(mocks.threadRoute?.botTab?.feedFooter).toBeNull();
 });
 
-it("mounts the dock for a pending decision and opens the ledger tab from a delivery card", () => {
+const openQueueSheet = (host: HTMLElement) => {
+  act(() => {
+    const trigger = host.querySelector("button[aria-expanded]");
+    expect(trigger).not.toBeNull();
+    trigger!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  });
+};
+
+it("mounts the dock for a pending decision, keeps the feed clean, and opens the ledger tab from the sheet", () => {
   mocks.overview = overviewWith([deliveryItem]);
   renderThreadScreen();
 
-  expect(mocks.threadRoute?.botTab?.composerAccessory).not.toBeNull();
-  const footer = mocks.threadRoute?.botTab?.feedFooter;
-  expect(footer).not.toBeNull();
+  expect(mocks.threadRoute?.botTab?.feedFooter).toBeNull();
+  const accessory = mocks.threadRoute?.botTab?.composerAccessory;
+  expect(accessory).not.toBeNull();
 
-  const slot = renderSlot(footer);
+  const slot = renderSlot(accessory);
+  openQueueSheet(slot.host);
   act(() => clickButtonIn(slot.host, "Open ledger"));
   slot.dispose();
 
@@ -596,7 +606,8 @@ it("mounts the dock for a pending decision and opens the ledger tab from a deliv
 it("opens the target thread instead of a lane the server never created", () => {
   mocks.overview = overviewWith([approvalItem], [laneFor(false)]);
   renderThreadScreen();
-  const slot = renderSlot(mocks.threadRoute?.botTab?.feedFooter);
+  const slot = renderSlot(mocks.threadRoute?.botTab?.composerAccessory);
+  openQueueSheet(slot.host);
 
   expect(buttonByLabelIn(slot.host, "Open thread")).not.toBeUndefined();
   expect(buttonByLabelIn(slot.host, "Open lane")).toBeUndefined();
@@ -615,7 +626,8 @@ it("opens the target thread instead of a lane the server never created", () => {
 it("keeps Open thread reachable when an escalated approval also has an existing lane", () => {
   mocks.overview = overviewWith([approvalItem], [laneFor(true)]);
   renderThreadScreen();
-  const slot = renderSlot(mocks.threadRoute?.botTab?.feedFooter);
+  const slot = renderSlot(mocks.threadRoute?.botTab?.composerAccessory);
+  openQueueSheet(slot.host);
 
   expect(buttonByLabelIn(slot.host, "Open thread")).not.toBeUndefined();
   expect(buttonByLabelIn(slot.host, "Open lane")).not.toBeUndefined();
@@ -669,7 +681,8 @@ it("clarifies into the visible Bot thread without pushing a duplicate route", as
   }));
 
   renderThreadScreen();
-  const slot = renderSlot(mocks.threadRoute?.botTab?.feedFooter);
+  const slot = renderSlot(mocks.threadRoute?.botTab?.composerAccessory);
+  openQueueSheet(slot.host);
   await act(async () => clickButtonIn(slot.host, "Clarify"));
   slot.dispose();
 
@@ -727,5 +740,62 @@ it("pins Open supervision inside the queue sheet and opens the supervision route
       name: "BotSupervision",
       params: { environmentId: THREAD_ENV, botName: "Bot" },
     },
+  });
+});
+
+it("groups repeated mentions and milestones inside the mobile queue sheet and clears them in one batch", async () => {
+  mocks.commands.dismissInboxItems = vi.fn(async () => ({
+    _tag: "Success",
+    value: { ok: true, dismissedCount: 3 },
+  }));
+  mocks.overview = overviewWith([
+    {
+      id: "ms:1",
+      kind: "milestone_ready" as const,
+      targetThreadId: TARGET_THREAD,
+      targetTitle: "Sync upstream",
+      laneThreadId: null,
+      summary: "Run completed",
+      detail: null,
+      requestId: null,
+      createdAt: "2026-01-01T01:00:00Z",
+      resolvedAt: null,
+    },
+    {
+      id: "m:1",
+      kind: "mention" as const,
+      targetThreadId: TARGET_THREAD,
+      targetTitle: "Sync upstream",
+      laneThreadId: null,
+      summary: "Mentioned",
+      detail: null,
+      requestId: null,
+      createdAt: "2026-01-01T02:00:00Z",
+      resolvedAt: null,
+    },
+    {
+      id: "m:2",
+      kind: "mention" as const,
+      targetThreadId: TARGET_THREAD,
+      targetTitle: "Sync upstream",
+      laneThreadId: null,
+      summary: "Mentioned",
+      detail: null,
+      requestId: null,
+      createdAt: "2026-01-01T03:00:00Z",
+      resolvedAt: null,
+    },
+  ]);
+
+  renderThreadScreen();
+  const slot = renderSlot(mocks.threadRoute?.botTab?.composerAccessory);
+  openQueueSheet(slot.host);
+  expect(slot.host.textContent).toContain("×3");
+  await act(async () => clickButtonIn(slot.host, "Clear all"));
+  slot.dispose();
+
+  expect(mocks.commands.dismissInboxItems).toHaveBeenCalledWith({
+    environmentId: THREAD_ENV,
+    input: { itemIds: ["ms:1", "m:2", "m:1"] },
   });
 });

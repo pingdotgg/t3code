@@ -1,8 +1,13 @@
 import {
+  BOT_MEMORY_MAX_CHARS,
   BotEnsureError,
   type BotEnsureInput,
   type BotEnsureResult,
+  BotMemoryError,
+  type BotMemorySnapshot,
+  type BotMemoryUpdateInput,
   CommandId,
+  IsoDateTime,
   MessageId,
   type ModelSelection,
   ProjectId,
@@ -40,6 +45,10 @@ export class BotService extends Context.Service<
   BotService,
   {
     readonly ensure: (input: BotEnsureInput) => Effect.Effect<BotEnsureResult, BotEnsureError>;
+    readonly readMemory: () => Effect.Effect<BotMemorySnapshot, BotMemoryError>;
+    readonly updateMemory: (
+      input: BotMemoryUpdateInput,
+    ) => Effect.Effect<BotMemorySnapshot, BotMemoryError>;
   }
 >()("t3/assistant/BotService") {}
 
@@ -438,7 +447,110 @@ const make = Effect.gen(function* () {
     );
   });
 
-  return BotService.of({ ensure });
+  const resolveMemoryWorkspaceDir = Effect.fn("BotService.resolveMemoryWorkspaceDir")(function* (
+    settings: ServerSettings,
+  ) {
+    if (settings.botThreadId !== null) {
+      const existing = yield* threadManagement
+        .getThreadShell(settings.botThreadId)
+        .pipe(Effect.orElseSucceed(() => null));
+      if (existing?.worktreePath != null) {
+        return existing.worktreePath;
+      }
+    }
+    const scratchRoot = yield* managedFolders.scratchRoot;
+    return Option.isSome(scratchRoot)
+      ? path.join(scratchRoot.value, BOT_FOLDER)
+      : path.resolve(config.baseDir, BOT_FOLDER);
+  });
+
+  const readMemory: BotService["Service"]["readMemory"] = Effect.fn("BotService.readMemory")(
+    function* () {
+      const settings = yield* serverSettings.getSettings.pipe(
+        Effect.mapError((cause) => new BotMemoryError({ reason: "io_failed", cause })),
+      );
+      if (!settings.botEnabled) {
+        return yield* new BotMemoryError({ reason: "disabled" });
+      }
+      const botWorkspaceDir = yield* resolveMemoryWorkspaceDir(settings);
+      const memoryPath = path.join(botWorkspaceDir, "MEMORY.md");
+      const exists = yield* fileSystem
+        .exists(memoryPath)
+        .pipe(Effect.mapError((cause) => new BotMemoryError({ reason: "io_failed", cause })));
+      if (!exists) {
+        return { exists: false, content: "", updatedAt: null } satisfies BotMemorySnapshot;
+      }
+      const [content, stat] = yield* Effect.all([
+        fileSystem
+          .readFileString(memoryPath)
+          .pipe(Effect.mapError((cause) => new BotMemoryError({ reason: "io_failed", cause }))),
+        fileSystem.stat(memoryPath).pipe(Effect.orElseSucceed(() => null)),
+      ]);
+      const updatedAt =
+        stat !== null && Option.isSome(stat.mtime)
+          ? IsoDateTime.make(stat.mtime.value.toISOString())
+          : null;
+      return { exists: true, content, updatedAt } satisfies BotMemorySnapshot;
+    },
+  );
+
+  const updateMemory: BotService["Service"]["updateMemory"] = Effect.fn("BotService.updateMemory")(
+    function* (input) {
+      return yield* mutex.withPermit(
+        Effect.gen(function* () {
+          const settings = yield* serverSettings.getSettings.pipe(
+            Effect.mapError((cause) => new BotMemoryError({ reason: "io_failed", cause })),
+          );
+          if (!settings.botEnabled) {
+            return yield* new BotMemoryError({ reason: "disabled" });
+          }
+          const botWorkspaceDir = yield* resolveMemoryWorkspaceDir(settings);
+          const memoryPath = path.join(botWorkspaceDir, "MEMORY.md");
+          yield* fileSystem
+            .makeDirectory(botWorkspaceDir, { recursive: true })
+            .pipe(Effect.mapError((cause) => new BotMemoryError({ reason: "io_failed", cause })));
+
+          let nextContent: string;
+          if (input.mode === "replace") {
+            nextContent = input.content.replaceAll("\r\n", "\n");
+          } else {
+            const exists = yield* fileSystem
+              .exists(memoryPath)
+              .pipe(Effect.mapError((cause) => new BotMemoryError({ reason: "io_failed", cause })));
+            const current = exists
+              ? yield* fileSystem
+                  .readFileString(memoryPath)
+                  .pipe(
+                    Effect.mapError((cause) => new BotMemoryError({ reason: "io_failed", cause })),
+                  )
+              : buildBotStarterMemoryMd(settings.botName);
+            const normalizedEntry = input.entry.replaceAll("\r\n", "\n").trim();
+            const line =
+              !normalizedEntry.includes("\n") && !/^(?:[-*+]\s+|\d+\.\s+|#)/.test(normalizedEntry)
+                ? `- ${normalizedEntry}`
+                : normalizedEntry;
+            const trimmedCurrent = current.replaceAll("\r\n", "\n").trimEnd();
+            nextContent = trimmedCurrent.length > 0 ? `${trimmedCurrent}\n${line}\n` : `${line}\n`;
+          }
+
+          if (nextContent.length > BOT_MEMORY_MAX_CHARS) {
+            return yield* new BotMemoryError({ reason: "too_large" });
+          }
+          yield* fileSystem
+            .writeFileString(memoryPath, nextContent)
+            .pipe(Effect.mapError((cause) => new BotMemoryError({ reason: "io_failed", cause })));
+          const now = yield* DateTime.now;
+          return {
+            exists: true,
+            content: nextContent,
+            updatedAt: IsoDateTime.make(DateTime.formatIso(now)),
+          } satisfies BotMemorySnapshot;
+        }),
+      );
+    },
+  );
+
+  return BotService.of({ ensure, readMemory, updateMemory });
 });
 
 export const layer = Layer.effect(BotService, make);

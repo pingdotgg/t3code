@@ -126,10 +126,12 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   // still authorizes it, but it needs no client pre-flight guard to mount the query atom.
   [WS_METHODS.botLaneEnsure]: AuthOrchestrationOperateScope,
   [WS_METHODS.botRouterDismissInboxItem]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botRouterDismissInboxItems]: AuthOrchestrationOperateScope,
   // Every triage action stays local: launch a thread, create a Todo, fill a prompt, or ignore.
   [WS_METHODS.botRouterActOnTriage]: AuthOrchestrationOperateScope,
   // Confirming a proposal creates an external issue, as `workItems.createIssue` does.
   [WS_METHODS.botRouterConfirmIssueCreate]: AuthSourceControlWriteScope,
+  [WS_METHODS.botMemoryUpdate]: AuthOrchestrationOperateScope,
   [WS_METHODS.workItemsGenerateDraft]: AuthOrchestrationOperateScope,
   [WS_METHODS.workItemsMutate]: AuthOrchestrationOperateScope,
   [WS_METHODS.workItemsCreateIssue]: AuthSourceControlWriteScope,

@@ -119,7 +119,9 @@ function setupState(settings: Record<string, unknown>) {
   // Reset client settings so a case cannot inherit another case's panel preferences.
   __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
   state.settings = settings;
-  state.configs = new Map([[ENV, { settings }]]);
+  state.configs = new Map([
+    [ENV, { settings, environment: { capabilities: { commandOutputStreaming: false } } }],
+  ]);
   state.threads = [shell("alpha", { title: "Alpha" })];
   state.projects = [];
   state.delegated = new Set();
@@ -175,7 +177,15 @@ it("renders Bot details items independently of regular thread details items", as
     );
   });
 
-  for (const name of ["Lineage", "Supervised threads", "Agent tasks", "Machine load"]) {
+  for (const name of [
+    "Standing instructions",
+    "Inbox & work items",
+    "Supervised threads",
+    "Lineage",
+    "Memory",
+    "Agent tasks",
+    "Machine load",
+  ]) {
     await expect.element(page.getByRole("menuitemcheckbox", { name })).toBeVisible();
   }
   await expect.element(page.getByRole("menuitem", { name: "Reset to default" })).toBeVisible();
@@ -190,8 +200,11 @@ it("offers Choose what to show when every Bot item is hidden and restores one", 
   });
   setClientSettings({
     botDetailsItems: {
-      lineage: false,
+      instructions: false,
+      inbox: false,
       supervisedThreads: false,
+      lineage: false,
+      memory: false,
       tasks: false,
       machineLoad: false,
     },
@@ -300,4 +313,41 @@ it("explains how to opt in when no thread is supervised", async () => {
 
   await expect.element(page.getByText(/No supervised threads yet/)).toBeVisible();
   await expect.element(page.getByText(/Mention @Bot in a thread/)).toBeVisible();
+});
+
+it("pins active background work at the top of Supervised threads with Stop", async () => {
+  setupState({
+    ...DEFAULT_SERVER_SETTINGS,
+    botEnabled: true,
+    botThreadId: null,
+    botGlobalSupervision: false,
+  });
+  const onStop = vi.fn(async () => {});
+
+  await using _screen = await render(
+    <BotSupervisedThreadsPanel
+      environmentId={ENV}
+      lanes={[]}
+      backgroundWork={{
+        threadId: THREAD,
+        tasks: [
+          {
+            taskId: "bg:1",
+            kind: "subagent",
+            description: "Inspect BotQueueDock count bug",
+            status: "running",
+          } as never,
+        ],
+        turnItems: [],
+        stopDisabled: false,
+        stopping: false,
+        onStop,
+        onOpenThread: vi.fn(),
+      }}
+    />,
+  );
+
+  await expect.element(page.getByText("Inspect BotQueueDock count bug")).toBeVisible();
+  await page.getByRole("button", { name: "Stop" }).click();
+  expect(onStop).toHaveBeenCalledTimes(1);
 });

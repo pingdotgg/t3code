@@ -411,7 +411,9 @@ import {
   WorkspaceTitlebarControls,
 } from "./chat/PanelLayoutControls";
 import type { ExpandedImagePreview } from "./chat/ExpandedImagePreview";
-import { BotDetailsPanel } from "./bot/BotDetailsPanel";
+import { BotDetailsPanel, type BotDetailsPanelRuntime } from "./bot/BotDetailsPanel";
+import { BotQueueDock } from "./bot/BotQueueDock";
+import { resolveBotDetailsVisibility } from "./bot/botDetailsItems";
 import { ThreadDetailsPanel } from "./chat/ThreadDetailsPanel";
 import { resolveThreadDetailsVisibility } from "./chat/threadDetailsItems";
 import { NoActiveThreadState } from "./NoActiveThreadState";
@@ -564,7 +566,7 @@ type ChatViewProps =
       botHeaderAddon?: ReactNode;
       botHeaderTrailing?: ReactNode;
       botSubHeader?: ReactNode;
-      botTimelineFooter?: ReactNode;
+      botDetailsRuntime?: BotDetailsPanelRuntime;
       botComposerAccessory?: ReactNode;
       routeKind: "server";
       draftId?: never;
@@ -580,7 +582,7 @@ type ChatViewProps =
       botHeaderAddon?: never;
       botHeaderTrailing?: never;
       botSubHeader?: never;
-      botTimelineFooter?: never;
+      botDetailsRuntime?: never;
       botComposerAccessory?: never;
       routeKind: "draft";
       draftId: DraftId;
@@ -667,7 +669,7 @@ export default function ChatView(props: ChatViewProps) {
     botHeaderAddon,
     botHeaderTrailing,
     botSubHeader,
-    botTimelineFooter,
+    botDetailsRuntime,
     botComposerAccessory,
   } = props;
   const embedded = parentPanel !== undefined;
@@ -2496,6 +2498,7 @@ export default function ChatView(props: ChatViewProps) {
     ),
   );
   const threadDetailsVisibility = resolveThreadDetailsVisibility(settings);
+  const botDetailsVisibility = resolveBotDetailsVisibility(settings);
   const inlineDetailsPanelOpen = threadPanelPresentation === "inline" && threadPanelOpen;
   const inlineDetailsPanelCoversControls =
     inlineDetailsPanelOpen &&
@@ -3033,6 +3036,8 @@ export default function ChatView(props: ChatViewProps) {
     activeBranchMismatchKey,
     attentionNow,
     workNow,
+    backgroundWork,
+    runStopping,
     childInputNow,
     goalNow,
     handleSwitchCheckoutToThread,
@@ -3915,8 +3920,20 @@ export default function ChatView(props: ChatViewProps) {
     workLocallyResendReady,
   ]);
 
+  const openBotDetailsPanelStable = useStableCallback(() => {
+    if (!activeThreadRef) return;
+    useRightPanelStore
+      .getState()
+      .setThreadPanelOpen(activeThreadRef, threadPanelPresentation, true);
+  });
+  const botPanelHostsBackgroundWork =
+    (botPage || isActiveBot) &&
+    inlineDetailsPanelOpen &&
+    botDetailsVisibility.supervisedThreads &&
+    backgroundWork !== null;
+  const visibleWorkNow = botPanelHostsBackgroundWork && !runStopping ? null : workNow;
   const shownThreadSyncPhase = activeEnvironmentUnavailable ? null : delayedThreadSyncPhase;
-  const hasThreadNow = attentionNow !== null || workNow !== null || goalNow !== null;
+  const hasThreadNow = attentionNow !== null || visibleWorkNow !== null || goalNow !== null;
   const queuedRunCount = serverProjection ? getUserQueuedThreadRuns(serverProjection).length : 0;
   // The queue control is mounted for every server thread but joins the footer only while it shows
   // something, by its own rule: an optimistic message stops counting once the server has it.
@@ -3940,7 +3957,7 @@ export default function ChatView(props: ChatViewProps) {
       .join(" · ") || null;
   // The end of the timeline holds the thread's present and next turns: what it is doing now,
   // its lifecycle status, guest messages awaiting you, then your queued messages.
-  const baseTimelineFooter =
+  const timelineFooter =
     pendingHandoff === null &&
     !hasThreadNow &&
     threadStatusLine === null &&
@@ -3958,7 +3975,12 @@ export default function ChatView(props: ChatViewProps) {
             />
           </div>
         )}
-        <ThreadNow key={routeThreadKey} attention={attentionNow} work={workNow} goal={goalNow} />
+        <ThreadNow
+          key={routeThreadKey}
+          attention={attentionNow}
+          work={visibleWorkNow}
+          goal={goalNow}
+        />
         {threadStatusLine}
         {pendingGuestMessageCount > 0 && isServerThread && activeThread ? (
           <GuestPendingMessages
@@ -3975,20 +3997,6 @@ export default function ChatView(props: ChatViewProps) {
             checking={workspaceRecovery.isPending}
             onCheck={workspaceRecovery.refresh}
           />
-        ) : null}
-      </>
-    );
-  // Bot decisions are drawn as messages in the reader's own column; they share the timeline footer
-  // so the empty state disappears as soon as a pending card or a settled receipt exists.
-  const hasBotTimelineFooter = botTimelineFooter !== null && botTimelineFooter !== undefined;
-  const timelineFooter =
-    baseTimelineFooter === null && !hasBotTimelineFooter ? null : (
-      <>
-        {baseTimelineFooter}
-        {hasBotTimelineFooter ? (
-          <div className="messages-timeline-row-frame">
-            <div className="chat-content-lane">{botTimelineFooter}</div>
-          </div>
         ) : null}
       </>
     );
@@ -4216,10 +4224,35 @@ export default function ChatView(props: ChatViewProps) {
       {rightPanelMaximized ? panelToggleControls : null}
     </WorkspaceTitlebarControls>
   ) : null;
+  const botThreadPanelBadge =
+    botDetailsRuntime !== undefined && botDetailsRuntime.inbox.badge.count > 0
+      ? {
+          count: botDetailsRuntime.inbox.badge.count,
+          tone: botDetailsRuntime.inbox.badge.danger
+            ? ("danger" as const)
+            : botDetailsRuntime.inbox.badge.urgent
+              ? ("warning" as const)
+              : ("default" as const),
+        }
+      : null;
   // The Bot page keeps only the thread-details and split-panel toggles in the header.
   const botHeaderPanelControls = (
-    <PanelLayoutControls {...panelToggleControlProps} shortcuts={undefined} rightPanelAvailable />
+    <PanelLayoutControls
+      {...panelToggleControlProps}
+      shortcuts={undefined}
+      threadPanelBadge={botThreadPanelBadge}
+      rightPanelAvailable
+    />
   );
+  const effectiveBotComposerAccessory =
+    botComposerAccessory ??
+    (botPage && botDetailsRuntime !== undefined && !inlineDetailsPanelOpen ? (
+      <BotQueueDock
+        inbox={botDetailsRuntime.inbox}
+        onOpenPanel={openBotDetailsPanelStable}
+        onOpenLane={botDetailsRuntime.onOpenLane}
+      />
+    ) : null);
   const workspaceFileDropHandlers = makeWorkspaceFileDropHandlers({
     setDragActive: setIsWorkspaceFileDragActive,
     addFiles: addDroppedFilesToComposer,
@@ -4247,6 +4280,8 @@ export default function ChatView(props: ChatViewProps) {
       <div
         className={cn(
           "flex min-h-0 min-w-0 flex-col overflow-x-hidden",
+          (botPage || isActiveBot) &&
+            "[--thread-details-panel-width:var(--bot-details-panel-width)]",
           rightPanelMaximized ? "w-0 flex-none" : "flex-1",
         )}
         data-chat-column-maximized-away={rightPanelMaximized ? "true" : "false"}
@@ -4703,7 +4738,7 @@ export default function ChatView(props: ChatViewProps) {
                                 routeThreadRef={routeThreadRef}
                                 draftId={draftId}
                                 hideBotBadge={embedded || botPage}
-                                botComposerAccessory={botComposerAccessory}
+                                botComposerAccessory={effectiveBotComposerAccessory}
                                 activeThreadId={activeThreadId}
                                 activeThread={activeThread}
                                 activeThreadShell={activeThreadShell}
@@ -5011,6 +5046,8 @@ export default function ChatView(props: ChatViewProps) {
                     environmentId={detailsEnvironmentId}
                     threadId={detailsThreadId}
                     taskList={detailsTaskList}
+                    botRuntime={botDetailsRuntime}
+                    backgroundWork={backgroundWork}
                   />
                 ) : (
                   <ThreadDetailsPanel
