@@ -211,6 +211,7 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        highlightVisibleLines()
         restoreText()
     }
 
@@ -266,6 +267,8 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        highlights?.cancel()
+        highlights = nil
         if let next = navigationController?.topViewController as? GitTextReader, next.diff === self { return }
         stopObserving()
     }
@@ -756,9 +759,9 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
         highlights?.cancel()
         highlights = Task { [weak self] in
             await Task.yield()
-            guard let self, !Task.isCancelled else { return }
+            guard let self, !Task.isCancelled, tableView.window != nil else { return }
             for index in tableView.indexPathsForVisibleRows ?? [] {
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, tableView.window != nil else { return }
                 guard let cell = tableView.cellForRow(at: index) as? GitLineCell, cell.needsHighlight else { continue }
                 let file = files[index.section]
                 await cell.highlight((file.path as NSString).pathExtension, comparison: file.comparison(at: index.row))
