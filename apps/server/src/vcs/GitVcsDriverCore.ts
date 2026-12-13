@@ -4536,15 +4536,16 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         (defaultBranch === null && (refName === "main" || refName === "master")));
     const needsFallbackAhead = includeDivergence && !upstreamRef && refName !== null;
     const needsAheadOfDefault = includeDivergence && refName !== null && !isDefaultBranch;
+    // Totals would fail on the remembered listing anyway, so skip resolving the merge base too.
+    const untrackedTotalsBackingOff =
+      failedListing?.roots === untrackedRootsKey &&
+      (yield* Clock.currentTimeMillis) < failedListing.retryAt;
     const [baseAheadCount, branchChanges] = yield* Effect.all(
       [
         refName !== null && (needsFallbackAhead || needsAheadOfDefault)
           ? computeAheadCountAgainstBase(cwd, refName).pipe(Effect.orElseSucceed(() => 0))
           : Effect.succeed(0),
-        // Skip base resolution during backoff. The check before listing still covers concurrent polls.
-        options?.includeBranchChanges &&
-        (failedListing?.roots !== untrackedRootsKey ||
-          (yield* Clock.currentTimeMillis) >= failedListing.retryAt)
+        options?.includeBranchChanges && !untrackedTotalsBackingOff
           ? readBranchChangeTotals(totalsCwd, refName, {
               untrackedRoots,
               untrackedRootsGeneration: rootsGeneration.generation,
