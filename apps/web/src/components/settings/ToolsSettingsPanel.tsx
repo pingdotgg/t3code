@@ -719,7 +719,9 @@ function McpGatewayServerRow({
       >
         <T>Sign in</T>
       </Button>
-    ) : note?.kind === "unreachable" ? (
+    ) : note?.kind === "unreachable" ||
+      note?.kind === "resource-check-failed" ||
+      note?.kind === "authorization-server-check-failed" ? (
       <Button
         variant="outline"
         size="sm"
@@ -882,6 +884,16 @@ function mcpServerNoteCopy(
       return {
         label: gt({ context: "MCP server did not answer" })`Unreachable`,
         detail: gt`Couldn't reach it to check for a sign-in.`,
+      };
+    case "resource-check-failed":
+      return {
+        label: gt({ context: "MCP server's sign-in check failed" })`Check failed`,
+        detail: gt`Its sign-in details didn't load.`,
+      };
+    case "authorization-server-check-failed":
+      return {
+        label: gt({ context: "MCP server's sign-in check failed" })`Check failed`,
+        detail: gt`Its sign-in server's details didn't load.`,
       };
     case "headers":
       return {

@@ -561,6 +561,11 @@ const make = Effect.gen(function* () {
             summary: summaries.get(server.name) ?? "",
             ...(icon === undefined ? {} : { icon }),
             ...(unavailable === undefined ? {} : { unavailable }),
+            ...(signIn === "resourceMetadataFailed"
+              ? { signInCheckFailed: "resource" as const }
+              : signIn === "authorizationMetadataFailed"
+                ? { signInCheckFailed: "authorization-server" as const }
+                : {}),
             signIn:
               signIn === "signedIn" && stillHolds
                 ? ("signed-in" as const)
@@ -568,7 +573,9 @@ const make = Effect.gen(function* () {
                   ? ("signed-out" as const)
                   : signIn === "signedOut"
                     ? ("signed-out" as const)
-                    : signIn === "unreachable"
+                    : signIn === "unreachable" ||
+                        signIn === "resourceMetadataFailed" ||
+                        signIn === "authorizationMetadataFailed"
                       ? ("unreachable" as const)
                       : ("no-sign-in" as const),
           };

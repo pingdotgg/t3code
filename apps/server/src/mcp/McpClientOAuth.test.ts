@@ -40,6 +40,8 @@ const oauthServer = (
     readonly templatedIssuer?: boolean;
     /** Its metadata answers 503 this many times first. */
     readonly metadataFailures?: number;
+    /** Its resource metadata answers 503 this many times first. */
+    readonly resourceMetadataFailures?: number;
   } = {},
 ) =>
   Effect.acquireRelease(
@@ -58,6 +60,7 @@ const oauthServer = (
         }>((resolve) => {
           const discovery = options.discovery ?? "standard";
           let metadataFailures = options.metadataFailures ?? 0;
+          let resourceMetadataFailures = options.resourceMetadataFailures ?? 0;
           const grants: Array<string> = [];
           const tokenRequests: Array<TokenRequest> = [];
           const server = NodeHttp.createServer((request, response) => {
@@ -77,6 +80,10 @@ const oauthServer = (
                 authorization_servers: [options.authorizationServer ?? issuer],
               };
               if (path.startsWith("/.well-known/oauth-protected-resource")) {
+                if (resourceMetadataFailures > 0) {
+                  resourceMetadataFailures -= 1;
+                  return json(503, {});
+                }
                 return discovery === "challenge" ? json(404, {}) : json(200, resourceDocument);
               }
               if (discovery === "challenge" && path === "/prm") return json(200, resourceDocument);
@@ -270,7 +277,8 @@ it.effect("ignores metadata that names another issuer", () =>
       name: "spoofed",
       transport: { type: "http", url: mock.url, headers: [] },
     };
-    assert.strictEqual(yield* oauth.status(server), "noSignIn");
+    // The issuer it names doesn't answer here, so the check fails rather than finding no sign-in.
+    assert.strictEqual(yield* oauth.status(server), "authorizationMetadataFailed");
     assert.deepStrictEqual(mock.grants, []);
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
@@ -499,9 +507,23 @@ it.effect("says which discovery step failed and asks again after a failure that 
       name: "flaky",
       transport: { type: "http", url: mock.url, headers: [] },
     };
-    assert.strictEqual(yield* oauth.status(server), "noSignIn");
+    assert.strictEqual(yield* oauth.status(server), "authorizationMetadataFailed");
     const error = yield* Effect.flip(oauth.start(server));
     assert.include(error.detail, "authorization server's metadata couldn't be fetched");
+    assert.strictEqual(yield* oauth.status(server), "signedOut");
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("blames the resource metadata when only it failed", () =>
+  Effect.gen(function* () {
+    // Its authorization server lives under a path, so the resource origin T3 falls back to has none.
+    const mock = yield* oauthServer({ discovery: "oidc-appended", resourceMetadataFailures: 2 });
+    const oauth = yield* McpClientOAuth.McpClientOAuth;
+    const server: ResolvedMcpServer = {
+      name: "flaky",
+      transport: { type: "http", url: mock.url, headers: [] },
+    };
+    assert.strictEqual(yield* oauth.status(server), "resourceMetadataFailed");
     assert.strictEqual(yield* oauth.status(server), "signedOut");
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );

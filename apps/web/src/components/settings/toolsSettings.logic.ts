@@ -16,6 +16,8 @@ export type McpServerNoteKind =
   | "signed-in-local"
   | "signed-in-insecure"
   | "unreachable"
+  | "resource-check-failed"
+  | "authorization-server-check-failed"
   | "headers"
   | "no-sign-in"
   | "local"
@@ -86,7 +88,14 @@ export function mcpServerNote(
     case "labs-off":
     default:
       if (server.signIn === "unreachable") {
-        return { kind: "unreachable", tone: "error" };
+        switch (server.signInCheckFailed) {
+          case "resource":
+            return { kind: "resource-check-failed", tone: "error" };
+          case "authorization-server":
+            return { kind: "authorization-server-check-failed", tone: "error" };
+          default:
+            return { kind: "unreachable", tone: "error" };
+        }
       }
       if (server.signIn === "no-sign-in") {
         return config?.transport.type === "http" && config.transport.headers.length > 0

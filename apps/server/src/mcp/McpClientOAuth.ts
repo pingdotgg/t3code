@@ -71,6 +71,15 @@ interface Discovery {
   readonly basicAuthOnly: boolean;
 }
 
+/**
+ * Why sign-in can't start, safe to show. `stalled` names the step whose metadata request timed out
+ * or failed in a way that may pass; such a failure is never cached.
+ */
+interface DiscoveryFailure {
+  readonly reason: string;
+  readonly stalled?: "resource" | "authorizationServer";
+}
+
 interface PendingSignIn {
   readonly startedAt: number;
   readonly configuredClient: boolean;
@@ -274,12 +283,21 @@ export class McpClientOAuth extends Context.Service<
       callbackUrl: string,
     ) => Effect.Effect<void, McpClientOAuthError>;
     /**
-     * `noSignIn`: it answers but offers no OAuth sign-in; `unreachable`: nothing answered.
+     * `noSignIn`: it answers but offers no OAuth sign-in; `unreachable`: nothing answered;
+     * `resourceMetadataFailed` / `authorizationMetadataFailed`: that step's metadata didn't come.
      * Undefined for a server with no address, which runs as a command.
      */
     readonly status: (
       server: ResolvedMcpServer,
-    ) => Effect.Effect<"signedIn" | "signedOut" | "noSignIn" | "unreachable" | undefined>;
+    ) => Effect.Effect<
+      | "signedIn"
+      | "signedOut"
+      | "noSignIn"
+      | "unreachable"
+      | "resourceMetadataFailed"
+      | "authorizationMetadataFailed"
+      | undefined
+    >;
     /** A fresh access token; undefined when T3 holds no usable sign-in for the server's URL. */
     readonly accessToken: (
       server: ResolvedMcpServer,
@@ -297,7 +315,10 @@ const make = Effect.gen(function* () {
   const digest = yield* Digest.Digest;
   const random = yield* SecureRandom.SecureRandom;
   const pending = new Map<string, PendingSignIn>();
-  const discovered = new Map<string, { readonly at: number; readonly value: Discovery | string }>();
+  const discovered = new Map<
+    string,
+    { readonly at: number; readonly value: Discovery | DiscoveryFailure }
+  >();
   // Per server, so one slow sign-in server never holds another server's requests.
   const refreshLock = yield* KeyedLock.make<string>();
   /** Grants a refresh rotated that couldn't be saved yet; they stay authoritative until saved. */
@@ -384,57 +405,78 @@ const make = Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
     const cached = discovered.get(url);
     if (cached !== undefined && now - cached.at < DISCOVERY_TTL_MS) return cached.value;
-    let transient = false;
-    const fetchMetadata = (metadataUrl: string) =>
+    let resourceFailed = false;
+    let authorizationServerFailed = false;
+    const fetchMetadata = (metadataUrl: string, onFailure: () => void) =>
       metadataOrFailure(metadataUrl).pipe(
         Effect.map((result) => {
-          if (result.failed) transient = true;
+          if (result.failed) onFailure();
           return result.body;
         }),
       );
-    const settle = (value: Discovery | string) => {
-      if (typeof value !== "string" || !transient) discovered.set(url, { at: now, value });
+    const fetchResource = (metadataUrl: string) =>
+      fetchMetadata(metadataUrl, () => (resourceFailed = true));
+    const fetchAuthorizationServer = (metadataUrl: string) =>
+      fetchMetadata(metadataUrl, () => (authorizationServerFailed = true));
+    const settle = (value: Discovery | DiscoveryFailure) => {
+      if (!("stalled" in value)) discovered.set(url, { at: now, value });
       return value;
     };
+    const failure = (reason: string): DiscoveryFailure => ({ reason });
     const resource = parseCredentialDestination(url);
-    if (resource === undefined) return "its address isn't one T3 signs in to";
+    if (resource === undefined) return failure("its address isn't one T3 signs in to");
     const resourcePath = resource.pathname === "/" ? "" : resource.pathname;
     const protectedResource =
-      (yield* fetchMetadata(
+      (yield* fetchResource(
         `${resource.origin}/.well-known/oauth-protected-resource${resourcePath}`,
       )) ??
-      (yield* fetchMetadata(`${resource.origin}/.well-known/oauth-protected-resource`)) ??
+      (yield* fetchResource(`${resource.origin}/.well-known/oauth-protected-resource`)) ??
       (yield* challengedMetadata(resource));
     // A resource document naming another resource describes some other server (RFC 9728 §3.3).
     const named = stringOf(protectedResource?.resource);
     if (named !== undefined && !sameIdentifier(named, url)) {
-      return settle("its OAuth resource metadata names another server");
+      return settle(failure("its OAuth resource metadata names another server"));
     }
     const servers = protectedResource?.authorization_servers;
     const issuerText =
       Array.isArray(servers) && typeof servers[0] === "string" ? servers[0] : resource.origin;
     const issuer = parseCredentialDestination(issuerText);
     if (issuer === undefined) {
-      return settle("its authorization server's address isn't one T3 signs in to");
+      return settle(failure("its authorization server's address isn't one T3 signs in to"));
     }
     const issuerPath = issuer.pathname === "/" ? "" : issuer.pathname;
     const authServer =
-      (yield* fetchMetadata(
+      (yield* fetchAuthorizationServer(
         `${issuer.origin}/.well-known/oauth-authorization-server${issuerPath}`,
       )) ??
-      (yield* fetchMetadata(`${issuer.origin}/.well-known/openid-configuration${issuerPath}`)) ??
+      (yield* fetchAuthorizationServer(
+        `${issuer.origin}/.well-known/openid-configuration${issuerPath}`,
+      )) ??
       // OpenID Connect Discovery appends to an issuer's path instead.
       (issuerPath === ""
         ? undefined
-        : yield* fetchMetadata(`${issuer.origin}${issuerPath}/.well-known/openid-configuration`));
+        : yield* fetchAuthorizationServer(
+            `${issuer.origin}${issuerPath}/.well-known/openid-configuration`,
+          ));
     if (authServer === undefined) {
+      // Without its resource metadata, T3 only guessed the authorization server's address.
+      if (protectedResource === undefined && resourceFailed) {
+        return settle({
+          reason: "its OAuth resource metadata couldn't be fetched; try again",
+          stalled: "resource",
+        });
+      }
       return settle(
-        transient
-          ? "its authorization server's metadata couldn't be fetched; try again"
-          : "its authorization server publishes no OAuth metadata",
+        authorizationServerFailed
+          ? {
+              reason: "its authorization server's metadata couldn't be fetched; try again",
+              stalled: "authorizationServer",
+            }
+          : failure("its authorization server publishes no OAuth metadata"),
       );
     }
-    return settle(discoveryFrom(issuer.toString(), protectedResource, authServer));
+    const value = discoveryFrom(issuer.toString(), protectedResource, authServer);
+    return settle(typeof value === "string" ? failure(value) : value);
   });
 
   const readStored = Effect.fn("McpClientOAuth.readStored")(function* (server: ResolvedMcpServer) {
@@ -549,8 +591,11 @@ const make = Effect.gen(function* () {
       return yield* fail(server, `${server.name} runs locally; it has no sign-in.`);
     }
     const discovery = yield* discover(url);
-    if (typeof discovery === "string") {
-      return yield* fail(server, `${server.name} doesn't offer an OAuth sign-in: ${discovery}.`);
+    if ("reason" in discovery) {
+      return yield* fail(
+        server,
+        `${server.name} doesn't offer an OAuth sign-in: ${discovery.reason}.`,
+      );
     }
     if (!tokenEndpointTrusted(server, discovery.issuer, discovery.tokenEndpoint)) {
       return yield* refuseTrust(server);
@@ -811,7 +856,10 @@ const make = Effect.gen(function* () {
     const url = urlOf(server);
     if (url === undefined) return undefined;
     if ((yield* freshToken(server)) !== undefined) return "signedIn" as const;
-    if (typeof (yield* discover(url)) !== "string") return "signedOut" as const;
+    const discovery = yield* discover(url);
+    if (!("reason" in discovery)) return "signedOut" as const;
+    if (discovery.stalled === "resource") return "resourceMetadataFailed" as const;
+    if (discovery.stalled === "authorizationServer") return "authorizationMetadataFailed" as const;
     if (yield* answers(url)) return "noSignIn" as const;
     // Asked again next time, rather than reporting a server that's back as having no sign-in.
     discovered.delete(url);

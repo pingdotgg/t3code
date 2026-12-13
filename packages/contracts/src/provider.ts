@@ -112,6 +112,11 @@ export const McpGatewayServer = Schema.Struct({
    * a command), `unreachable` when nothing answered to tell.
    */
   signIn: Schema.Literals(["signed-in", "signed-out", "no-sign-in", "unreachable"]),
+  /**
+   * With `unreachable`: the sign-in metadata that didn't come, the server's own (`resource`) or
+   * its authorization server's. Absent when the server itself didn't answer.
+   */
+  signInCheckFailed: Schema.optionalKey(Schema.Literals(["resource", "authorization-server"])),
 });
 export type McpGatewayServer = typeof McpGatewayServer.Type;
 

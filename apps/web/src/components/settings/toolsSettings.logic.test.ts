@@ -5,7 +5,7 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { isAgentMcpServerInT3 } from "./toolsSettings.logic";
+import { isAgentMcpServerInT3, mcpServerNote } from "./toolsSettings.logic";
 
 const transport = { type: "http", url: "https://tracker.example/mcp", headers: [] } as const;
 const agentServer = (name: string): AgentMcpServer => ({
@@ -32,5 +32,22 @@ describe("isAgentMcpServerInT3", () => {
         }),
       ).toBe(false);
     }
+  });
+});
+
+describe("mcpServerNote", () => {
+  it("says which sign-in check failed, even for a server that uses headers", () => {
+    const withHeaders: McpServerConfig = {
+      enabled: true,
+      transport: { ...transport, headers: [{ name: "X-Key", value: "v", sensitive: false }] },
+    };
+    const server = { name: "bc", summary: transport.url, signIn: "unreachable" } as const;
+    expect(
+      mcpServerNote({ ...server, signInCheckFailed: "authorization-server" }, withHeaders)?.kind,
+    ).toBe("authorization-server-check-failed");
+    expect(mcpServerNote({ ...server, signInCheckFailed: "resource" }, withHeaders)?.kind).toBe(
+      "resource-check-failed",
+    );
+    expect(mcpServerNote(server, withHeaders)?.kind).toBe("unreachable");
   });
 });
