@@ -42,6 +42,7 @@ export function useMcpSignInDialog(
   const gt = useGT();
   const formId = useId();
   const { copyToClipboard, isCopied } = useCopyToClipboard();
+  const [open, setOpen] = useState(false);
   const [signIn, setSignIn] = useState<SignIn | null>(null);
   const [callbackUrl, setCallbackUrl] = useState("");
   // Counts attempts, so a result that lands after a close or a restart changes nothing.
@@ -49,19 +50,34 @@ export function useMcpSignInDialog(
   // A second thread may report the same failure while the browser is open.
   const [active, setActive] = useState<typeof options>(null);
 
-  const close = () => {
+  const reset = () => {
     attempt.current += 1;
+    setOpen(false);
     setSignIn(null);
     setActive(null);
   };
+  // Starting again replaces the pending attempt, so its address could no longer finish it.
+  const close = () => {
+    if (signIn?.phase === "ready") {
+      attempt.current += 1;
+      setOpen(false);
+    } else {
+      reset();
+    }
+  };
   const done = (server: string) => {
-    close();
+    reset();
     toastManager.add({ type: "success", title: gt`Signed in to ${{ server }}` });
   };
   const begin = async () => {
+    if (active && signIn?.phase === "ready") {
+      setOpen(true);
+      return;
+    }
     const flow = active ?? options;
     if (!flow) return;
     const current = ++attempt.current;
+    setOpen(true);
     setActive(flow);
     setSignIn({ phase: "starting" });
     setCallbackUrl("");
@@ -91,7 +107,7 @@ export function useMcpSignInDialog(
 
   const dialog = active && (
     <Dialog
-      open={signIn !== null}
+      open={open}
       onOpenChange={(open) => {
         if (!open) close();
       }}
