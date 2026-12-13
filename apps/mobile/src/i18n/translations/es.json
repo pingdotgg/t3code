@@ -13590,7 +13590,7 @@
   "2cec26b48868bb17": "Crear",
   "24f4b84c739c460f": ["¿Desagrupar ", ["name"], "?"],
   "3399ff8d8652ca56": "Los hilos se quedan en sus listas actuales.",
-  "4ae50f4e814f3569": "Mantén juntos en la lista de hilos los hilos relacionados de una máquina, con hilos de otros proyectos y máquinas. Sus agentes pueden leer y cambiar los grupos. Actívalo en cada máquina. Mantén pulsado un hilo para añadirlo a un grupo, o el encabezado de un grupo para renombrarlo o desagruparlo.",
+  "139f31dfbc8b51d1": "Agrupa hilos por tema entre distintos proyectos y máquinas. Mantén pulsado un hilo y elige «Más → Añadir al grupo» (en Android, «Más → Organizar → Añadir al grupo»). Mantén pulsado el encabezado de un grupo para renombrarlo o desagruparlo. Cada hilo se agrupa automáticamente con sus bifurcaciones y los hilos que inicia su agente. Los subagentes quedan aparte. Activa esta opción en cada máquina. Los agentes pueden leer y modificar los grupos.",
   "47cd1f3aafc890ef": [
     ["count", "plural", { "one": [["shown"], " hilo"], "other": [["shown"], " hilos"] }]
   ],
@@ -13608,7 +13608,7 @@
   "5de57696f3ecc2e5": "Oculta los hilos del grupo.",
   "1055bdbfa8f7525f": "Los hilos de un grupo aparecen juntos, también entre proyectos y máquinas.",
   "1d712cbfb1c36bc6": "Nombre del grupo",
-  "af6b4f3907152a1f": "Mantén juntos en la lista de hilos los hilos relacionados de una máquina, con hilos de otros proyectos y máquinas. Sus agentes pueden leer y cambiar los grupos. Actívalo en cada máquina. Crea y edita los grupos en la web o en el escritorio.",
+  "116b8592c7f1ee72": "Agrupa hilos por tema entre distintos proyectos y máquinas. En la web o la aplicación de escritorio, elige «Añadir a un grupo…» en el menú de un hilo de la barra lateral (en «Organizar» si aparece). Cada hilo se agrupa automáticamente con sus bifurcaciones y los hilos que inicia su agente. Los subagentes quedan aparte. Activa esta opción en cada máquina. Los agentes pueden leer y modificar los grupos.",
   "2f50aa20dc2b1bf0": "Grupos de hilos",
   "d8869422c5aa73ba": "barra lateral simple",
   "389e6062b31e2e28": "agrupar por proyecto",

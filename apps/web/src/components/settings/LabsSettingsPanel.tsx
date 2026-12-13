@@ -173,7 +173,7 @@ function ThreadGroupsRow() {
       serverScoped
       {...searchableSetting("thread-groups")}
       settingKeys={["threadGroupsEnabled"]}
-      description={gt`Keep this machine's related threads together in the sidebar, with threads from other projects and machines. Its agents can read and change groups. Turn it on for each machine. While off, its threads keep their groups but nothing shows them.`}
+      description={gt`To group threads by topic across projects and machines, choose Add to group… in a thread's sidebar menu (under Organize if shown). A thread automatically groups with its forks and the threads its agent starts. Subagents stay separate. Turn this on for each machine. Agents can read and change groups. Turning it off hides groups without deleting them.`}
       control={
         <ScopedSwitch
           settingKeys={["threadGroupsEnabled"]}

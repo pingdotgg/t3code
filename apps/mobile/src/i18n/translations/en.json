@@ -13369,7 +13369,7 @@
   "2cec26b48868bb17": "Create",
   "24f4b84c739c460f": ["Ungroup ", ["name"], "?"],
   "3399ff8d8652ca56": "Threads stay in their current lists.",
-  "4ae50f4e814f3569": "Keep a machine's related threads together in the thread list, with threads from other projects and machines. Its agents can read and change groups. Turn it on for each machine. Long press a thread to add it to a group, or a group's heading to rename or ungroup it.",
+  "139f31dfbc8b51d1": "Group threads by topic across projects and machines. Long press a thread and choose More → Add to group (More → Organize → Add to group on Android). Long press a group heading to rename or ungroup it. A thread automatically groups with its forks and the threads its agent starts. Subagents stay separate. Turn this on for each machine. Agents can read and change groups.",
   "47cd1f3aafc890ef": [
     ["count", "plural", { "one": [["shown"], " thread"], "other": [["shown"], " threads"] }]
   ],
@@ -13387,7 +13387,7 @@
   "5de57696f3ecc2e5": "Hides the group's threads.",
   "1055bdbfa8f7525f": "Threads in a group list together, also across projects and machines.",
   "1d712cbfb1c36bc6": "Group name",
-  "af6b4f3907152a1f": "Keep a machine's related threads together in the thread list, with threads from other projects and machines. Its agents can read and change groups. Turn it on for each machine. Create and edit groups on web or desktop.",
+  "116b8592c7f1ee72": "Group threads by topic across projects and machines. On web or desktop, choose Add to group… in a thread's sidebar menu (under Organize if shown). A thread automatically groups with its forks and the threads its agent starts. Subagents stay separate. Turn this on for each machine. Agents can read and change groups.",
   "2f50aa20dc2b1bf0": "Thread groups",
   "d8869422c5aa73ba": "boring sidebar",
   "389e6062b31e2e28": "group by project",

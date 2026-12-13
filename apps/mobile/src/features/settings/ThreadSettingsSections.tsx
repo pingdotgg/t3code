@@ -123,7 +123,7 @@ export function SettingsLabsRouteScreen() {
           icon="square.grid.2x2"
           capability="threadGroups"
           setting="threadGroupsEnabled"
-          description={gt`Keep a machine's related threads together in the thread list, with threads from other projects and machines. Its agents can read and change groups. Turn it on for each machine. Long press a thread to add it to a group, or a group's heading to rename or ungroup it.`}
+          description={gt`Group threads by topic across projects and machines. Long press a thread and choose More → Add to group (More → Organize → Add to group on Android). Long press a group heading to rename or ungroup it. A thread automatically groups with its forks and the threads its agent starts. Subagents stay separate. Turn this on for each machine. Agents can read and change groups.`}
         />
         <MachineBetaSection
           title={gt`Fast worktree checkout`}
