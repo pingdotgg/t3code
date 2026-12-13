@@ -371,6 +371,8 @@ const startSeededApp = Effect.fn("clientMetrics.startSeededApp")(function* (
         "devReplay",
         "--model",
         model,
+        // A pending approval can hold its checkout for the whole benchmark.
+        ...(model === "approval" ? ["--worktree", "main", "--branch", "bench-approval"] : []),
         "--wait",
         "--json",
       ],
