@@ -258,6 +258,11 @@ export function ArchivedThreadsPanel() {
 
   type ArchivedThread = (typeof archivedGroups)[number]["threads"][number];
 
+  const clearSearch = () => {
+    setSearchQuery("");
+    searchInputRef.current?.focus();
+  };
+
   const reportFailure = (result: AtomCommandResult<unknown, unknown> | null, title: string) => {
     if (result?._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
     const error = squashAtomCommandFailure(result);
@@ -430,7 +435,21 @@ export function ArchivedThreadsPanel() {
       ) : (
         <>
           <SettingsSearchTarget {...searchableSetting("archive")}>
-            <InputGroup>
+            <InputGroup
+              onKeyDown={(event) => {
+                if (event.key !== "Escape" || event.defaultPrevented) return;
+                if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+                const composing = event.nativeEvent.isComposing || event.keyCode === 229;
+                if (composing) {
+                  event.stopPropagation();
+                  return;
+                }
+                if (searchQuery.length === 0 && !event.repeat) return;
+                event.preventDefault();
+                event.stopPropagation();
+                clearSearch();
+              }}
+            >
               <InputGroupAddon>
                 <SearchIcon aria-hidden />
               </InputGroupAddon>
@@ -446,19 +465,6 @@ export function ArchivedThreadsPanel() {
                 placeholder={gt`Search archived threads`}
                 value={searchQuery}
                 onChange={(event) => setSearchQuery(event.currentTarget.value)}
-                onKeyDown={(event) => {
-                  if (event.key !== "Escape" || event.defaultPrevented) return;
-                  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-                  const composing = event.nativeEvent.isComposing || event.keyCode === 229;
-                  if (composing) {
-                    event.stopPropagation();
-                    return;
-                  }
-                  if (searchQuery.length === 0 && !event.repeat) return;
-                  event.preventDefault();
-                  event.stopPropagation();
-                  setSearchQuery("");
-                }}
               />
               {searchQuery.length > 0 ? (
                 <InputGroupAddon align="inline-end">
@@ -467,10 +473,7 @@ export function ArchivedThreadsPanel() {
                     size="icon-micro"
                     variant="ghost-muted"
                     aria-label={gt`Clear search`}
-                    onClick={() => {
-                      setSearchQuery("");
-                      searchInputRef.current?.focus();
-                    }}
+                    onClick={clearSearch}
                   >
                     <XIcon className="size-3" />
                   </Button>
