@@ -54,19 +54,22 @@ describe("stripUnservedToolOutputImageBytes", () => {
     bytes.writeUInt32LE(bytes.length - 8, 4);
     bytes.write("WEBPVP8L", 8);
     const image = bytes.toString("base64");
+    const small = Buffer.from(bytes.subarray(0, 36));
+    small.writeUInt32LE(small.length - 8, 4);
+    const thumbnail = small.toString("base64");
     bytes.write("WAVE", 8);
     const audio = bytes.toString("base64");
     const item = {
       ...itemBase,
       type: "command_execution",
       input: "inspect",
-      output: `${image}${image}ERROR: failed\n${audio}\n${image}==`,
+      output: `${image}${image}ERROR: failed\n${audio}\n${thumbnail}${image}==`,
       exitCode: 1,
     } as const;
     const marker = "[WebP 1x1, 280000 base64 characters omitted]";
     expect(stripUnservedToolOutputImageBytes(item)).toEqual({
       ...item,
-      output: `${marker}${marker}ERROR: failed\n${audio}\n${marker}==`,
+      output: `${marker}${marker}ERROR: failed\n${audio}\n${thumbnail}${marker}==`,
     });
   });
 

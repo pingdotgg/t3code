@@ -117,9 +117,11 @@ function boundCommandWebp(encoded: string): string {
     // A provider can truncate stdout, or another image or diagnostic can follow without a newline.
     const fileBytes = header.readUInt32LE(4) + 8;
     let length = Math.min(encoded.length - offset, Math.ceil((fileBytes * 4) / 3));
-    if (length <= MAX_COMMAND_IMAGE_CHARS) break;
     while (length % 4 !== 0 && encoded[offset + length] === "=") length++;
-    output += `[WebP ${dimensions.width}x${dimensions.height}, ${length} base64 characters omitted]`;
+    output +=
+      length <= MAX_COMMAND_IMAGE_CHARS
+        ? encoded.slice(offset, offset + length)
+        : `[WebP ${dimensions.width}x${dimensions.height}, ${length} base64 characters omitted]`;
     offset += length;
   }
   return output + encoded.slice(offset);
