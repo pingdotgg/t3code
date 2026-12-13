@@ -1609,8 +1609,8 @@ it.effect("a launch the box accepted before a restart is attached and followed o
   }),
 );
 
-it.effect.each(["task_cancel", "the parent's Stop", "the Stop command's own commit"] as const)(
-  "%s on a task whose launch reply was lost stops its thread there after a restart",
+it.effect.each(["task_cancel", "row Stop", "parent Stop", "Stop commit"] as const)(
+  "%s on a task whose launch reply was lost reaches the peer after a restart",
   (ending) =>
     Effect.gen(function* () {
       const launches = captureLaunches(yield* FetchHttpClient.Fetch);
@@ -1641,7 +1641,19 @@ it.effect.each(["task_cancel", "the parent's Stop", "the Stop command's own comm
               if (ending === "task_cancel") {
                 const cancelled = yield* before.call("task_cancel", { taskId: task.taskId });
                 expect(cancelled.structuredContent).toMatchObject({ status: "cancel_requested" });
-              } else if (ending === "the parent's Stop") {
+              } else if (ending === "row Stop") {
+                yield* before.orchestrator.dispatch({
+                  type: "subagent.stop",
+                  threadId: parentThreadId,
+                  runId: parentRunId,
+                  subagentId: task.taskId,
+                  commandId: CommandId.make("command:stop:launching-task"),
+                });
+                expect(yield* taskResult(before, task.taskId)).toMatchObject({
+                  remoteLaunch: { stopScope: "run" },
+                  completionDelivery: { state: "disposed" },
+                });
+              } else if (ending === "parent Stop") {
                 yield* before.threads.stopDelegatedTasks({
                   threadId: parentThreadId,
                   commandId: CommandId.make("command:stop:laptop-parent-launching"),
@@ -1687,7 +1699,7 @@ it.effect.each(["task_cancel", "the parent's Stop", "the Stop command's own comm
           const stopped = yield* stoppedThere(after, taskId, null);
           expect(stopped?.remoteChild?.threadId).toBe(yield* Ref.get(thread.launched));
           expect(stopped?.status).toBe(ending === "task_cancel" ? "cancelled" : "interrupted");
-          if (ending === "the Stop command's own commit") {
+          if (ending === "Stop commit") {
             // The queued effect of that Stop must not add a second stop after attachment.
             expect(yield* after.worker.drain()).toBeGreaterThan(0);
             const parent = yield* after.orchestrator.getThreadProjection(parentThreadId);
@@ -1695,7 +1707,9 @@ it.effect.each(["task_cancel", "the parent's Stop", "the Stop command's own comm
               stopped?.remoteChild,
             );
           }
-          expect(yield* Ref.get(thread.stops)).toEqual(["thread.stop", "delegated-tasks"]);
+          expect(yield* Ref.get(thread.stops)).toEqual(
+            ending === "row Stop" ? ["interrupt"] : ["thread.stop", "delegated-tasks"],
+          );
           expect(launches.state.keys).toHaveLength(sent);
           expect(yield* after.projections.getOpenRemoteDelegatedTasks).toEqual([]);
           expect(yield* after.unsettledLaunches).toBe(0);

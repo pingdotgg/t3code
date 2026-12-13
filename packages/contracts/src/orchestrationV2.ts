@@ -1133,6 +1133,8 @@ export const OrchestrationV2RemoteTaskChild = Schema.Struct({
    * after a result. A task cancellation has no count and keeps its own receipt.
    */
   stopCount: Schema.optional(NonNegativeInt),
+  /** Stop on a task row only owns the original run. */
+  stopScope: Schema.optional(Schema.Literal("run")),
 });
 export type OrchestrationV2RemoteTaskChild = typeof OrchestrationV2RemoteTaskChild.Type;
 
@@ -1144,6 +1146,7 @@ export type OrchestrationV2RemoteTaskChild = typeof OrchestrationV2RemoteTaskChi
 const OrchestrationV2RemoteTaskLaunch = Schema.Struct({
   environmentId: EnvironmentId,
   label: Schema.String,
+  stopScope: Schema.optional(Schema.Literal("run")),
 });
 
 export const OrchestrationV2Subagent = Schema.Struct({
@@ -4226,6 +4229,7 @@ const OrchestrationV2InternalCommand = Schema.Union([
     stoppedThere: Schema.optional(Schema.Literals(["ran-out", "stopped"])),
     /** The stop generation this report acknowledges; absent for the original unnumbered stop. */
     stopCount: Schema.optional(NonNegativeInt),
+    stopScope: Schema.optional(Schema.Literal("run")),
   }),
   /**
    * Owes a stop to the thread there of a remote task that already has its result, as Stop on

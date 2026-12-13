@@ -482,11 +482,13 @@ function SubagentRowItem(props: {
   const failed = status === "failed";
   const attentionKind = childShell === null ? null : subagentRequest(childShell);
   const attention =
-    attentionKind === "approval"
-      ? gt`Needs approval`
-      : attentionKind === "user_input"
-        ? gt`Needs input`
-        : null;
+    subagent?.remoteLaunch && status === "pending"
+      ? threadRelationshipStatusLabel("starting", m)
+      : attentionKind === "approval"
+        ? gt`Needs approval`
+        : attentionKind === "user_input"
+          ? gt`Needs input`
+          : null;
   const preview = formatCompactPreview(
     (subagent ? subagentDetailPreview(subagent) : null) ??
       (childShell?.latestVisibleMessage?.role === "assistant"
@@ -631,6 +633,13 @@ function SubagentRowItem(props: {
         titleBadge={
           <>
             {openDot(childThreadId)}
+            {subagent?.remoteLaunch ? (
+              <span className="truncate text-2xs text-muted-foreground">
+                <T>
+                  on <Var>{subagent.remoteLaunch.label}</Var>
+                </T>
+              </span>
+            ) : null}
             {row.childCount > 0 ? (
               <span className="inline-flex shrink-0 items-center gap-0.5 text-2xs text-muted-foreground">
                 <GitForkIcon aria-hidden className="size-3" />

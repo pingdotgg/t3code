@@ -175,6 +175,11 @@ const notRecorded = new OrchestratorMcpFailure({
   code: "orchestration_error",
   message: "Unable to record the delegated task.",
 });
+const unreadableLaunch = new OrchestratorMcpFailure({
+  code: "orchestration_error",
+  message:
+    "This server cannot read the saved launch. Its key is still reserved. Restore the receipt or use a compatible server, then retry with the same key.",
+});
 
 const parentMissing = new OrchestratorMcpFailure({
   code: "thread_not_found",
@@ -377,7 +382,7 @@ const make = Effect.gen(function* () {
       Effect.tapError(() =>
         Effect.logWarning("remote-delegation.launch-unreadable", { taskId: row.task_id }),
       ),
-      Effect.mapError(() => notRecorded),
+      Effect.mapError(() => unreadableLaunch),
     );
 
   /** The kept launch of `taskId`, or else the one that holds `key` for its thread and environment. */
@@ -669,7 +674,7 @@ const make = Effect.gen(function* () {
   const orNotRecorded = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     effect.pipe(
       Effect.tapError((cause) => Effect.logWarning("remote-delegation.record-failed", { cause })),
-      Effect.mapError(() => notRecorded),
+      Effect.mapError((cause) => (cause === unreadableLaunch ? unreadableLaunch : notRecorded)),
     );
 
   /**
@@ -823,12 +828,12 @@ const make = Effect.gen(function* () {
       ).pipe(
         Effect.orElseSucceed(() => undefined),
         Effect.flatMap((found) =>
-          found === false
+          found === "missing"
             ? endLaunch(kept, unsaid).pipe(
                 Effect.ignoreCause({ log: true }),
                 Effect.andThen(Effect.fail(failure)),
               )
-            : found === undefined
+            : found === undefined || found === "no-run"
               ? recordLaunching(kept).pipe(orNotRecorded)
               : recordThread(found, kept.modelSelection),
         ),
@@ -1014,7 +1019,7 @@ const make = Effect.gen(function* () {
 
   /**
    * Looks for the thread a launch names there, as the link session and under the modes it left
-   * by. False when the tool there says it is missing, undefined with no link left to ask by. A
+   * by. A successful read can find the thread without its original run. A
    * look with no answer in time fails, which says nothing about the thread.
    */
   const findLaunched = (there: ThreadScope, launch: Launch) =>
@@ -1032,27 +1037,31 @@ const make = Effect.gen(function* () {
         launchBinding(launch),
       )
       .pipe(
-        Effect.flatMap((read) => {
+        Effect.map((read) => {
           // On a long thread the first run has left the recent page. The launch command
           // names both the thread and its initial message. Never follow a later run instead.
           const first = read.items[0];
+          const original = read.recentRuns.find((run) => run.ordinal === 1);
+          if (original?.status === "rolled_back") return "no-run" as const;
           const runId =
-            read.recentRuns.find((run) => run.ordinal === 1)?.runId ??
-            (first?.messageId === MessageId.make(launch.threadId) ? first.runId : null);
-          if (runId === null) return Effect.fail(notSettledYet);
-          return Effect.succeed({
+            original?.runId ??
+            (first?.messageId === MessageId.make(launch.threadId) && first.createdBy === "agent"
+              ? first.runId
+              : null);
+          if (runId === null) return "no-run" as const;
+          return {
             environmentId: launch.environmentId,
             threadId: launch.threadId,
             label: launch.label,
             title: launch.title,
             runId,
-          } satisfies OrchestrationV2RemoteTaskChild);
+          } satisfies OrchestrationV2RemoteTaskChild;
         }),
         // Only the tool there can say the thread is missing: the same code from this side is
         // about the parent here.
         Effect.catchIf(
           (error) => isReturnedThere(error) && error.code === "thread_not_found",
-          () => Effect.succeed(false as const),
+          () => Effect.succeed("missing" as const),
         ),
         // A refused read (for example an unsupported argument on an older peer)
         // says nothing about the launch. Only losing the caller or link ends lookup.
@@ -1149,7 +1158,7 @@ const make = Effect.gen(function* () {
     // A look with no answer in time is no miss: it fails, and the next one asks again.
     const lookedAt = yield* DateTime.now;
     const found = yield* findLaunched(there, launch);
-    if (found !== undefined && found !== false) {
+    if (typeof found === "object") {
       // An open task runs on as its thread. An ended one owes it a stop, as any ended task does.
       if (task === undefined) {
         // The peer can commit before the first local task write fails. Retry that write
@@ -1170,12 +1179,19 @@ const make = Effect.gen(function* () {
     // Not there now, but a send that left may still be on its way.
     const since = launch.refused?.at ?? task?.completedAt ?? launch.createdAt;
     if (
-      found === false &&
+      found !== undefined &&
       Duration.isLessThan(DateTime.distance(since, lookedAt), LAUNCH_ARRIVAL)
     ) {
       return yield* notSettledYet;
     }
-    if (launch.refused !== undefined) yield* endLaunch(launch, launch.refused.reason);
+    if (launch.refused !== undefined) {
+      yield* endLaunch(
+        launch,
+        found === "no-run"
+          ? unconfirmed(launch.label, "The linked thread no longer identifies the original run.")
+          : launch.refused.reason,
+      );
+    }
     return true;
   });
 
@@ -1376,16 +1392,23 @@ const make = Effect.gen(function* () {
    * A queued or displaced run shares the thread. A delayed task cancel can also find
    * its run finished and new work in progress. Parent Stop still covers follow-up work.
    */
-  const stopTaskThere = (
+  const stopTaskThere = Effect.fn("RemoteDelegation.stopTaskThere")(function* (
     scope: ThreadScope,
     remote: OrchestrationV2RemoteTaskChild,
     key: string,
     reason: string | undefined,
     runOnly: ReturnType<typeof stopReceipt>,
     source: "cancel" | "parent",
-  ) => {
+  ) {
     const runId = remote.runId;
-    if (runId === undefined) return stopThere(scope, remote, key, reason);
+    if (runId === undefined) {
+      if (remote.stopScope === "run")
+        return yield* new OrchestratorMcpFailure({
+          code: "run_not_found",
+          message: "The linked task has no identifiable run. Check the linked thread.",
+        });
+      return yield* stopThere(scope, remote, key, reason);
+    }
     const stopRun = forwarding
       .interruptThread(scope, remote.environmentId, {
         threadId: remote.threadId,
@@ -1394,7 +1417,8 @@ const make = Effect.gen(function* () {
         clientRequestId: `${key}:${remote.threadId}`,
       })
       .pipe(Effect.asVoid);
-    const look = forwarding
+    if (remote.stopScope === "run" || (yield* runOnly.chosen)) return yield* stopRun;
+    return yield* forwarding
       .readThread(scope, remote.environmentId, {
         threadId: remote.threadId,
         limit: 1,
@@ -1421,8 +1445,7 @@ const make = Effect.gen(function* () {
           runScoped ? Effect.andThen(runOnly.keep, stopRun) : stopThere(scope, remote, key, reason),
         ),
       );
-    return runOnly.chosen.pipe(Effect.flatMap((chosen) => (chosen ? stopRun : look)));
-  };
+  });
 
   /**
    * The last reply `runId` gave on the task's thread there, which is its
@@ -1924,6 +1947,9 @@ const make = Effect.gen(function* () {
       }
       const there = followScope(scope.thread, remote);
       if (task.result !== null) {
+        if (remote.stopScope === "run") {
+          return { taskId: task.id, status: terminalStatus(task.status) };
+        }
         // Best effort: the result stands whether or not the stop gets there.
         yield* stopThere(there, remote, key, reason).pipe(
           answeredInTime,

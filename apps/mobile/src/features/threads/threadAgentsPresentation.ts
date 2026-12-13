@@ -74,7 +74,14 @@ function rowStatusLabel(
 export function resolveSubagentRowPresentation(
   subagent: Pick<
     OrchestrationV2Subagent,
-    "title" | "prompt" | "status" | "progress" | "result" | "childThreadId" | "remoteChild"
+    | "title"
+    | "prompt"
+    | "status"
+    | "progress"
+    | "result"
+    | "childThreadId"
+    | "remoteChild"
+    | "remoteLaunch"
   >,
   canOpenRemote = false,
   resolve: MessageResolver = m,
@@ -83,12 +90,15 @@ export function resolveSubagentRowPresentation(
   return {
     title: rowTitle(subagent, resolve),
     detail: subagentCardPreview(subagent),
-    statusLabel: rowStatusLabel(subagent.status, resolve),
+    statusLabel: rowStatusLabel(
+      subagent.remoteLaunch && subagent.status === "pending" ? "waiting" : subagent.status,
+      resolve,
+    ),
     tone: rowTone(subagent.status),
     live,
     canOpenThread:
       subagent.childThreadId !== null || (subagent.remoteChild !== undefined && canOpenRemote),
-    runsOn: subagent.remoteChild?.label ?? null,
+    runsOn: subagent.remoteChild?.label ?? subagent.remoteLaunch?.label ?? null,
   };
 }
 

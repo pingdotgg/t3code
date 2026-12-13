@@ -11877,7 +11877,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         candidate.remoteLaunch !== undefined &&
         candidate.remoteChild === undefined,
     );
-    if (task === undefined) {
+    // A Stop can arrive while a launch reply is in flight. If the reply has
+    // no run ID, keep the launch for the follower's bounded lookup.
+    if (
+      task === undefined ||
+      (task.remoteLaunch?.stopScope === "run" && !command.remoteChild.runId)
+    ) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
         commandType: command.type,
@@ -11886,6 +11891,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     const now = yield* DateTime.now;
     const open = task.result === null;
+    const remoteChild =
+      task.remoteLaunch?.stopScope === "run"
+        ? { ...command.remoteChild, stopScope: task.remoteLaunch.stopScope }
+        : command.remoteChild;
     const emitEvent = emit(events, command);
     yield* emitEvent({
       type: "subagent.updated",
@@ -11896,7 +11905,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       occurredAt: now,
       payload: {
         ...withoutRemoteLaunch(task),
-        remoteChild: command.remoteChild,
+        remoteChild,
         providerInstanceId: command.modelSelection.instanceId,
         model: command.modelSelection.model,
         modelSelection: command.modelSelection,
@@ -11929,7 +11938,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         occurredAt: now,
         payload: {
           ...withoutRemoteLaunch(item),
-          remoteChild: command.remoteChild,
+          remoteChild,
           providerInstanceId: command.modelSelection.instanceId,
           ...(open ? { status: "running" as const } : {}),
           updatedAt: now,
@@ -11988,10 +11997,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (command.stoppedThere === "stopped" && command.stopCount !== task.remoteChild?.stopCount)
       return;
     // A task still launching has no thread there to mark stopped: it only takes its result.
-    const remoteChild =
-      task.remoteChild === undefined || command.stoppedThere === undefined
-        ? task.remoteChild
-        : { ...task.remoteChild, stoppedThere: true };
+    let remoteChild = task.remoteChild;
+    if (remoteChild && command.stoppedThere !== undefined)
+      remoteChild = { ...remoteChild, stoppedThere: true };
     // The first result stands; a repeated follower report records nothing, which
     // the dispatcher refuses. A stop there after the result is still recorded, but
     // a run that ended by itself does not settle a stop the task here still owes.
@@ -12030,12 +12038,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const now = yield* DateTime.now;
     // Stop may overtake an in-flight task_cancel. Give it a separate receipt so
     // neither the cancel's run-only choice nor its late reply can settle this Stop.
-    const parentStop = command.status === "interrupted" && command.stoppedThere === undefined;
+    const rowStop = command.stopScope === "run";
+    if (remoteChild && command.status === "interrupted" && command.stoppedThere === undefined) {
+      remoteChild = rowStop
+        ? { ...remoteChild, stopScope: "run" }
+        : { ...remoteChild, stopCount: 0 };
+    }
     const updatedTask: OrchestrationV2Subagent = {
       ...task,
-      ...(remoteChild === undefined
-        ? {}
-        : { remoteChild: parentStop ? { ...remoteChild, stopCount: 0 } : remoteChild }),
+      ...(remoteChild ? { remoteChild } : {}),
+      ...(rowStop && task.remoteLaunch
+        ? { remoteLaunch: { ...task.remoteLaunch, stopScope: "run" } }
+        : {}),
+      ...(rowStop ? { completionDelivery: { state: "disposed", observedByRunId: null } } : {}),
       status: command.status,
       result: command.result,
       ...(command.executedModel === undefined ? {} : { executedModel: command.executedModel }),
@@ -12115,6 +12130,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         occurredAt: now,
         payload: {
           ...item,
+          ...(task.remoteChild === undefined ? {} : { remoteChild: task.remoteChild }),
+          ...(task.remoteLaunch === undefined ? {} : { remoteLaunch: task.remoteLaunch }),
           status: task.status,
           result: task.result,
           completedAt: now,
@@ -12359,7 +12376,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           // receipt if the result won the race. Only a separate Stop gets a new generation.
           ...(command.type === "delegated_task.remote.complete" && command.status === "cancelled"
             ? {}
-            : { stopCount: (remoteChild.stopCount ?? 0) + 1 }),
+            : { stopScope: undefined, stopCount: (remoteChild.stopCount ?? 0) + 1 }),
         },
         updatedAt: now,
       },
@@ -15729,6 +15746,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ]);
     const run = projection.runs.find((candidate) => candidate.id === command.runId);
     const subagent = projection.subagents.find((candidate) => candidate.id === command.subagentId);
+    // The launch can attach between the client's read and this command. Keep the
+    // Stop on the task in either case and never target the thread's current turn.
+    if (
+      subagent?.origin === "app_owned" &&
+      subagent.childThreadId === null &&
+      subagent.runId === command.runId &&
+      (subagent.remoteLaunch !== undefined || subagent.remoteChild?.runId !== undefined)
+    ) {
+      if (subagent.result !== null) return;
+      return yield* dispatchRemoteDelegatedTaskComplete(
+        {
+          type: "delegated_task.remote.complete",
+          commandId: command.commandId,
+          parentThreadId: command.threadId,
+          taskId: subagent.id,
+          status: "interrupted",
+          result: "Stop requested by user for this task's original run.",
+          stopScope: "run",
+        },
+        events,
+      );
+    }
     // User Stop cancels app-owned tasks with no bound child run unless they are the child's
     // original task, regardless of other child work. Bound runs keep their settlement path
     // because results may still arrive; the client's next child stop interrupts the run.
