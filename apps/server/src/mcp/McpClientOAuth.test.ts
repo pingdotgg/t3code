@@ -293,6 +293,24 @@ it.effect("ignores metadata that names another issuer", () =>
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
+it.effect("ignores an issuer template on another host or with other fixed segments", () =>
+  Effect.gen(function* () {
+    const oauth = yield* McpClientOAuth.McpClientOAuth;
+    for (const metadataIssuer of [
+      () => "https://issuer.example/{tenantid}",
+      (base: string) => `${base}/{tenantid}/v2.0`,
+      (base: string) => `${base}/other/{tenantid}`,
+    ]) {
+      const mock = yield* oauthServer({ discovery: "oidc-appended", metadataIssuer });
+      const server: ResolvedMcpServer = {
+        name: "spoofed-template",
+        transport: { type: "http", url: mock.url, headers: [] },
+      };
+      assert.strictEqual(yield* oauth.status(server), "noSignIn");
+    }
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
 it.effect("refreshes a Basic-only client with Basic, and a new client ID needs a new sign-in", () =>
   Effect.gen(function* () {
     const mock = yield* oauthServer({ basicOnly: true });
