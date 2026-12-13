@@ -6484,6 +6484,60 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
               );
             }),
         );
+
+        it.effect("catches up with a remote whose other branches move on every connection", () =>
+          Effect.gen(function* () {
+            const path = yield* Path.Path;
+            const cwd = yield* makeTmpDir();
+            const remote = yield* makeTmpDir("git-vcs-driver-remote-");
+            const updater = yield* makeTmpDir("git-vcs-driver-updater-");
+            const { initialBranch } = yield* initRepoWithCommit(cwd);
+            yield* git(remote, ["init", "--bare"]);
+            yield* git(cwd, ["remote", "add", "origin", remote]);
+            yield* git(cwd, ["push", "-u", "origin", initialBranch]);
+
+            yield* git(updater, ["clone", remote, "."]);
+            yield* git(updater, ["config", "user.email", "test@test.com"]);
+            yield* git(updater, ["config", "user.name", "Test"]);
+            yield* writeTextFile(updater, "remote.txt", "remote\n");
+            yield* git(updater, ["add", "remote.txt"]);
+            yield* git(updater, ["commit", "-m", "remote commit"]);
+            yield* git(updater, ["push", "origin", initialBranch]);
+            const remoteTip = (yield* git(updater, ["rev-parse", "HEAD"])).trim();
+
+            // A remote with many active branches: some branch moves after every connection.
+            yield* git(cwd, [
+              "config",
+              "remote.origin.uploadpack",
+              `f() { git upload-pack "$@"; GIT_AUTHOR_NAME=x GIT_AUTHOR_EMAIL=x GIT_COMMITTER_NAME=x GIT_COMMITTER_EMAIL=x git --git-dir='${remote}' update-ref refs/heads/busy "$(echo $$ | git --git-dir='${remote}' commit-tree ${remoteTip}^{tree})"; }; f`,
+            ]);
+            yield* git(cwd, ["config", "fetch.unpackLimit", "1"]);
+            const packDirectory = path.join(cwd, ".git", "objects", "pack");
+            const driver = yield* GitVcsDriver.GitVcsDriver;
+
+            for (let poll = 0; poll < 3; poll++) {
+              yield* driver.statusDetailsRemote(cwd);
+              yield* TestClock.adjust("20 minutes");
+            }
+
+            assert.equal(
+              (yield* git(cwd, ["rev-parse", `refs/remotes/origin/${initialBranch}`])).trim(),
+              remoteTip,
+              "the tracking ref never reached the remote's branch",
+            );
+            const packsHoldingRemoteCommit = yield* Effect.forEach(
+              NodeFS.readdirSync(packDirectory).filter((name) => name.endsWith(".idx")),
+              (index) => git(cwd, ["verify-pack", "-v", path.join(packDirectory, index)]),
+            ).pipe(
+              Effect.map((listings) => listings.filter((listing) => listing.includes(remoteTip))),
+            );
+            assert.lengthOf(
+              packsHoldingRemoteCommit,
+              1,
+              "every poll downloaded the remote's commit again",
+            );
+          }),
+        );
       },
     );
 
