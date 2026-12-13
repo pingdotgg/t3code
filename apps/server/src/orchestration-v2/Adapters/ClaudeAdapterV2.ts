@@ -6210,6 +6210,7 @@ interface ActiveClaudeProviderRetry {
 }
 
 interface ActiveClaudeSubagent {
+  readonly toolCalls: Map<string, ActiveClaudeToolCall>;
   task: OrchestrationV2Subagent;
   readonly nativeTaskType: string | undefined;
   readonly confirmedOutcome: ProviderAdapter.ProviderAdapterV2SubagentOutcome | undefined;
@@ -6296,6 +6297,10 @@ interface ActiveClaudeToolCall {
   readonly startedAt: DateTime.Utc;
   readonly presentation?: ClaudeToolPresentation;
   backgrounded?: boolean;
+  outputTail?: {
+    readonly fiber: Fiber.Fiber<void>;
+    readonly stop: Deferred.Deferred<void>;
+  };
 }
 
 interface ClaudeSubagentProjectionTarget {
@@ -7081,16 +7086,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         );
         const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
         const activeTurn = yield* Ref.make<ActiveClaudeTurnContext | null>(null);
-        const taskOutputTails = new Map<
-          string,
-          { readonly fiber: Fiber.Fiber<void>; readonly stop: Deferred.Deferred<void> }
-        >();
         // Waits for the tail's last read so its output lands before the call settles.
-        const stopTaskOutputTail = (toolUseId: string) =>
+        const stopTaskOutputTail = (toolCall: ActiveClaudeToolCall) =>
           Effect.suspend(() => {
-            const tail = taskOutputTails.get(toolUseId);
-            if (tail === undefined) return Effect.void;
-            taskOutputTails.delete(toolUseId);
+            const tail = toolCall.outputTail;
+            if (!tail) return Effect.void;
+            delete toolCall.outputTail;
             return Deferred.succeed(tail.stop, undefined).pipe(
               Effect.andThen(Fiber.await(tail.fiber)),
               Effect.asVoid,
@@ -7295,7 +7296,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         // Background subagents can finish after root settlement; retain their registry for wake evidence and hydration.
         const sessionSubagentsByTaskId = yield* Ref.make(new Map<string, ActiveClaudeSubagent>());
         const sessionSubagentTaskIdsByToolUseId = yield* Ref.make(new Map<string, string>());
-        const subagentToolCalls = new Map<string, ActiveClaudeToolCall>();
         const pendingSubagentLaunchesByToolUseId = new Map<string, PendingClaudeSubagentLaunch>();
         const settledTurnByNativeThread = new Map<string, ActiveClaudeTurnContext>();
         const subagentStopOutcomes = new Map<
@@ -8960,7 +8960,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         }) {
           if (
             resume.toolUseId === undefined ||
-            findToolCall(resume.context, resume.toolUseId) === undefined ||
+            findTaskToolCall(resume.context, resume.toolUseId) === undefined ||
             resume.context.subagentsByTaskId.has(resume.taskId) ||
             (yield* Ref.get(sessionSubagentsByTaskId)).has(resume.taskId)
           ) {
@@ -8987,6 +8987,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           const ids = claudeSubagentIds(resume.context, resume.taskId);
           const now = yield* DateTime.now;
           const subagent: ActiveClaudeSubagent = {
+            toolCalls: new Map(),
             nativeTaskType: undefined,
             confirmedOutcome: undefined,
             childThread: null,
@@ -9295,11 +9296,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               if (toolCalls.size === 0) return;
               yield* endToolCalls({
                 context: null,
-                toolCalls: [...toolCalls.values()],
+                toolCalls,
                 status: "interrupted",
                 completedAt: now,
               });
-              toolCalls.clear();
             });
             if (restarted) yield* endOpenToolCalls();
             // Retries can rewrite transcripts past the cursor; rereading from zero repeats only already shown items.
@@ -9778,6 +9778,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           } satisfies OrchestrationV2Subagent;
           const subagent = {
             task,
+            toolCalls: existingSubagent?.toolCalls ?? new Map<string, ActiveClaudeToolCall>(),
             nativeTaskType: input.nativeTaskType ?? existingSubagent?.nativeTaskType,
             confirmedOutcome:
               input.nativeOutcome !== undefined || input.processExited === true
@@ -9832,18 +9833,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           if (!accepted) return;
           if (input.nativeOutcome !== undefined) appliedSubagentOutcomes.add(input.nativeOutcome);
           if (existingSubagent !== undefined && input.status !== "running") {
-            const openCalls = [...subagentToolCalls.values()].filter(
-              (toolCall) => toolCall.threadId === existingSubagent.childThreadId,
-            );
             yield* endToolCalls({
               context: input.context,
-              toolCalls: openCalls,
+              toolCalls: existingSubagent.toolCalls,
               status: input.status === "cancelled" ? "interrupted" : "failed",
               completedAt: yield* DateTime.now,
             });
-            for (const toolCall of openCalls) {
-              subagentToolCalls.delete(toolCall.nativeItemId);
-            }
           }
           input.context.subagentsByTaskId.set(input.taskId, subagent);
           if (input.toolUseId !== undefined) {
@@ -10233,27 +10228,43 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           return registered ?? context.subagentsByToolUseId.get(toolUseId);
         });
 
-        const findToolCall = (context: ActiveClaudeTurnContext, nativeItemId: string) =>
-          context.toolCalls.get(nativeItemId) ?? subagentToolCalls.get(nativeItemId);
-        const toolCallsFor = (context: ActiveClaudeTurnContext, toolCall: ActiveClaudeToolCall) =>
-          toolCall.runId === null ? subagentToolCalls : context.toolCalls;
+        // Some task frames omit the parent. Never send live output to a guessed owner.
+        const findTaskToolCall = (
+          context: ActiveClaudeTurnContext | null,
+          nativeItemId: string,
+          parentTaskId?: string,
+        ) => {
+          const children = Ref.getUnsafe(sessionSubagentsByTaskId);
+          if (parentTaskId !== undefined)
+            return children.get(parentTaskId)?.toolCalls.get(nativeItemId);
+          let match = context?.toolCalls.get(nativeItemId);
+          for (const child of children.values()) {
+            const call = child.toolCalls.get(nativeItemId);
+            if (!call) continue;
+            if (match) return undefined;
+            match = call;
+          }
+          return match;
+        };
 
         const ensureToolCallStarted = Effect.fnUntraced(function* (input: {
           readonly context: ActiveClaudeTurnContext;
           readonly nativeItemId: string;
           readonly toolName: string;
           readonly toolInput: ClaudeNativeToolInput;
-          readonly parentToolUseId: string | null;
+          readonly subagent: ActiveClaudeSubagent | undefined;
           readonly presentation?: ClaudeToolPresentation | undefined;
         }) {
-          const existing = findToolCall(input.context, input.nativeItemId);
+          const { subagent } = input;
+          const registry = (subagent ?? input.context).toolCalls;
+          const existing = registry.get(input.nativeItemId);
           if (existing !== undefined) {
             // Permission callbacks can start calls before assistant frames provide their display name and icon.
             if (input.presentation === undefined || existing.presentation !== undefined) {
               return existing;
             }
             const presented = { ...existing, presentation: input.presentation };
-            toolCallsFor(input.context, presented).set(input.nativeItemId, presented);
+            registry.set(input.nativeItemId, presented);
             const updatedAt = yield* DateTime.now;
             yield* emitToolCallArtifacts(
               buildToolCallArtifacts({
@@ -10277,10 +10288,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             );
             return presented;
           }
-          const subagent =
-            input.parentToolUseId === null
-              ? undefined
-              : yield* resolveSubagentByToolUseId(input.context, input.parentToolUseId);
           const call = {
             nativeItemId: input.nativeItemId,
             toolName: input.toolName,
@@ -10367,7 +10374,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           childThreadId: subagent.childThreadId,
           childRootNodeId: subagent.childRootNodeId,
           nextOrdinal: () => ++subagent.nextChildItemOrdinal,
-          toolCalls: subagentToolCalls,
+          toolCalls: subagent.toolCalls,
         });
 
         const startSubagentToolCall = (
@@ -10559,7 +10566,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             (toolNonExecutionKind === "user-rejected" &&
               input.context !== null &&
               (yield* Ref.get(interruptedTurns)).has(input.context.providerTurnId));
-          yield* stopTaskOutputTail(toolCall.nativeItemId);
+          yield* stopTaskOutputTail(toolCall);
           yield* emitToolCallArtifacts(
             buildToolCallArtifacts({
               idPrefix: toolCall.idPrefix,
@@ -11064,15 +11071,16 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
 
         const endToolCalls = Effect.fnUntraced(function* (input: {
           readonly context: ActiveClaudeTurnContext | null;
-          readonly toolCalls: ReadonlyArray<ActiveClaudeToolCall>;
+          readonly toolCalls: Map<string, ActiveClaudeToolCall>;
           readonly status: Extract<
             OrchestrationV2ProviderTurn["status"],
             "interrupted" | "failed" | "cancelled"
           >;
           readonly completedAt: DateTime.Utc;
         }) {
-          for (const toolCall of input.toolCalls) {
-            yield* stopTaskOutputTail(toolCall.nativeItemId);
+          const calls = [...input.toolCalls.values()];
+          for (const toolCall of calls) {
+            yield* stopTaskOutputTail(toolCall);
             yield* emitToolCallArtifacts(
               buildToolCallArtifacts({
                 idPrefix: toolCall.idPrefix,
@@ -11094,22 +11102,20 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               }),
             );
           }
+          input.toolCalls.clear();
         });
         const endSubagentCallsOfClosedQuery = Effect.fnUntraced(function* (
           nativeThreadId: string,
           status: "interrupted" | "failed",
         ) {
           const settled = settledTurnByNativeThread.get(nativeThreadId);
-          if (settled === undefined || subagentToolCalls.size === 0) {
-            return;
+          if (settled === undefined) return;
+          const completedAt = yield* DateTime.now;
+          for (const { toolCalls } of (yield* Ref.get(sessionSubagentsByTaskId)).values()) {
+            if (toolCalls.size > 0) {
+              yield* endToolCalls({ context: settled, toolCalls, status, completedAt });
+            }
           }
-          yield* endToolCalls({
-            context: settled,
-            toolCalls: [...subagentToolCalls.values()],
-            status,
-            completedAt: yield* DateTime.now,
-          });
-          subagentToolCalls.clear();
         });
 
         const emitSteerStatus = (
@@ -11397,28 +11403,22 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             }
           }
           const liveQuery = yield* Ref.get(queryContext);
-          const runningChildThreadIds = new Set(
-            [...(yield* Ref.get(sessionSubagentsByTaskId)).values()].flatMap((subagent) =>
+          const ending = {
+            context: input.context,
+            status: input.status === "completed" ? "failed" : input.status,
+            completedAt: input.completedAt,
+          } as const;
+          yield* endToolCalls({ ...ending, toolCalls: input.context.toolCalls });
+          for (const subagent of (yield* Ref.get(sessionSubagentsByTaskId)).values()) {
+            if (subagent.toolCalls.size === 0) continue;
+            if (
               subagent.task.status === "running" &&
               (input.status === "completed" ||
                 (liveQuery !== null && subagent.task.runId !== input.context.input.runId)) &&
               liveQuery?.subagentsFromEarlierProcesses.has(subagent) !== true
-                ? [subagent.childThreadId]
-                : [],
-            ),
-          );
-          const endingSubagentCalls = [...subagentToolCalls.values()].filter(
-            (toolCall) => !runningChildThreadIds.has(toolCall.threadId),
-          );
-          yield* endToolCalls({
-            context: input.context,
-            toolCalls: [...input.context.toolCalls.values(), ...endingSubagentCalls],
-            status: input.status === "completed" ? "failed" : input.status,
-            completedAt: input.completedAt,
-          });
-          input.context.toolCalls.clear();
-          for (const toolCall of endingSubagentCalls) {
-            subagentToolCalls.delete(toolCall.nativeItemId);
+            )
+              continue;
+            yield* endToolCalls({ ...ending, toolCalls: subagent.toolCalls });
           }
 
           const fallbackText = joinFallbackText(
@@ -12404,12 +12404,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         const backgroundTaskLaunch = (
           activeContext: ActiveClaudeTurnContext | null,
           toolUseId: string | undefined,
+          parentTaskId?: string,
         ): Pick<OrchestrationV2PendingBackgroundTask, "command" | "itemId" | "sourceThreadId"> => {
           // A background subagent keeps launching shells after the root turn settles.
           const launch =
             toolUseId === undefined
               ? undefined
-              : (activeContext?.toolCalls.get(toolUseId) ?? subagentToolCalls.get(toolUseId));
+              : findTaskToolCall(activeContext, toolUseId, parentTaskId);
           const command =
             launch?.classification.itemType === "command_execution" ||
             launch?.toolName === "Monitor"
@@ -12466,7 +12467,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               if (task !== null) {
                 // A foreground command Claude moved to the background first appears here.
                 nextTasks.push({
-                  ...backgroundTaskLaunch(input.activeContext, task.nativeItemId),
+                  ...backgroundTaskLaunch(
+                    input.activeContext,
+                    task.nativeItemId,
+                    task.parentTaskId,
+                  ),
                   ...task,
                 });
               }
@@ -12493,7 +12498,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               return false;
             }
             yield* upsertPendingBackgroundTask(input.nativeThreadId, {
-              ...backgroundTaskLaunch(input.activeContext, message.tool_use_id),
+              ...backgroundTaskLaunch(
+                input.activeContext,
+                message.tool_use_id,
+                message.parent_task_id,
+              ),
               ...claudePendingBackgroundTask({
                 taskId: message.task_id,
                 taskType: claudeTaskTypeFromSdkMessage(message),
@@ -12573,13 +12582,16 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             return null;
           }
           const userResults = claudeToolResultBlocksFromUserMessage(message);
+          const parentToolUseId = parentToolUseIdFromSdkMessage(message);
+          const owner =
+            parentToolUseId === null
+              ? settled
+              : yield* resolveSubagentByToolUseId(settled, parentToolUseId);
           if (
             message.type === "user" &&
             userResults.length > 0 &&
             userResults.length === message.message.content.length &&
-            userResults.every(
-              (toolResult) => findToolCall(settled, toolResult.tool_use_id) !== undefined,
-            )
+            userResults.every((toolResult) => owner?.toolCalls.has(toolResult.tool_use_id))
           ) {
             return settled;
           }
@@ -12592,7 +12604,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               ? [entry]
               : [],
           );
-          const parentToolUseId = parentToolUseIdFromSdkMessage(message);
           const taskId =
             message.type === "system" && message.subtype === "task_progress"
               ? message.task_id
@@ -13493,10 +13504,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           }
 
           const frameParentToolUseId = parentToolUseIdFromSdkMessage(message);
-          if (
-            frameParentToolUseId !== null &&
-            (yield* resolveSubagentByToolUseId(context, frameParentToolUseId)) === undefined
-          ) {
+          const frameSubagent =
+            frameParentToolUseId === null
+              ? undefined
+              : yield* resolveSubagentByToolUseId(context, frameParentToolUseId);
+          if (frameParentToolUseId !== null && frameSubagent === undefined) {
             const droppedToolUseId = yield* Ref.modify(
               pendingSubagentFramesByToolUseId,
               (current) => {
@@ -13536,7 +13548,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               const tailedCall =
                 message.tool_use_id === undefined
                   ? undefined
-                  : findToolCall(context, message.tool_use_id);
+                  : findTaskToolCall(context, message.tool_use_id, message.parent_task_id);
               if (tailedCall !== undefined && message.is_backgrounded === true) {
                 tailedCall.backgrounded = true;
               }
@@ -13546,7 +13558,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 // Older Claude Code builds omit the flag on foreground calls.
                 message.is_backgrounded !== true &&
                 tailedCall?.classification.itemType === "command_execution" &&
-                !taskOutputTails.has(tailedCall.nativeItemId)
+                tailedCall.outputTail === undefined
               ) {
                 const itemId = transcriptItemId(tailedCall.nativeItemId, tailedCall.idPrefix);
                 const stop = yield* Deferred.make<void>();
@@ -13568,7 +13580,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   Effect.provideService(Path.Path, path),
                   Effect.forkIn(sessionScope),
                 );
-                taskOutputTails.set(tailedCall.nativeItemId, { fiber, stop });
+                tailedCall.outputTail = { fiber, stop };
               }
               context.ignoredTaskIds.add(message.task_id);
               yield* applyBackgroundTaskRosterMessage({
@@ -13854,7 +13866,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               nativeItemId: toolUse.id,
               toolName: toolUse.name,
               toolInput: nativeToolInput,
-              parentToolUseId: parentToolUseIdFromSdkMessage(message),
+              subagent: frameSubagent,
               presentation:
                 toolPresentations.get(toolUse.id) ??
                 mcpToolPresentation({
@@ -13883,7 +13895,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
 
           for (const { toolResult, output } of claudeToolResultEntriesFromMessage(message)) {
             // A foreground fork's stream opens with a placeholder result for its own launch call.
-            if (parentToolUseIdFromSdkMessage(message) === toolResult.tool_use_id) continue;
+            if (frameParentToolUseId === toolResult.tool_use_id) continue;
+            const registry = (frameSubagent ?? context).toolCalls;
+            const existing = registry.get(toolResult.tool_use_id);
             const subagent = yield* resolveSubagentByToolUseId(context, toolResult.tool_use_id);
             const runHandles = parseClaudeWorkflowRunHandles(claudeNativeToolOutputValue(output));
             if (subagent !== undefined && runHandles !== undefined) {
@@ -13897,10 +13911,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             }
             // Resume tool results only acknowledge delivery; only Agent launch results may settle subagents.
             // Agent tool_uses project as subagent rows and never enter toolCalls.
-            if (
-              subagent !== undefined &&
-              findToolCall(context, toolResult.tool_use_id) === undefined
-            ) {
+            if (subagent !== undefined && existing === undefined) {
               if (!claudeToolResultSettlesSubagent(toolResult, output)) continue;
               const result = claudeSubagentResultText(output);
               yield* updateClaudeSubagentNode({
@@ -13933,18 +13944,17 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     : "completed",
               });
             }
-            const parentToolUseId = parentToolUseIdFromSdkMessage(message);
             const toolCall =
-              findToolCall(context, toolResult.tool_use_id) ??
+              existing ??
               (yield* ensureToolCallStarted({
                 context,
                 nativeItemId: toolResult.tool_use_id,
                 toolName: toolNameFromClaudeToolResult(toolResult),
                 toolInput: EMPTY_CLAUDE_NATIVE_TOOL_INPUT,
-                parentToolUseId,
+                subagent: frameSubagent,
               }));
             const appOutput =
-              parentToolUseId === null &&
+              frameParentToolUseId === null &&
               toolCall.runId !== null &&
               !isClaudeToolResultError(toolResult)
                 ? yield* captureClaudeMcpApp({ liveQuery, toolCall, output })
@@ -13952,7 +13962,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             yield* settleToolCall({
               context,
               toolCall,
-              registry: toolCallsFor(context, toolCall),
+              registry,
               message,
               toolResult,
               output:
@@ -14614,6 +14624,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           }
 
           const nativeRequestId = callbackOptions.toolUseID;
+          const subagent =
+            callbackOptions.agentID === undefined
+              ? undefined
+              : (yield* Ref.get(sessionSubagentsByTaskId)).get(callbackOptions.agentID);
           const nativeToolInput = claudeNativeToolInputFromRecord(toolInput);
           const heldForEcho = context.heldRootFrames.length > 0;
           const startToolCall = toolName !== "Agent" && options?.startToolCall !== false;
@@ -14632,7 +14646,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               nativeItemId: nativeRequestId,
               toolName,
               toolInput: nativeToolInput,
-              parentToolUseId: null,
+              subagent,
             });
           }
 
@@ -14649,7 +14663,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 nativeItemId: nativeRequestId,
                 toolName,
                 toolInput: nativeToolInput,
-                parentToolUseId: null,
+                subagent,
               });
             }
           }

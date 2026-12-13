@@ -8544,6 +8544,41 @@ describe("ClaudeAdapterV2 subagents, workflows & native goals", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("routes overlapping tool results to the child that started each call", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      yield* h.startTurn("Run both checks.");
+      yield* h.claude.emitAll([
+        subagentStarted({ taskId: "first", toolUseId: "launch-a" }),
+        subagentStarted({ taskId: "second", toolUseId: "launch-b" }),
+        ...subagentAssistant({ parentToolUseId: "launch-a", bashToolUseId: "shared" }),
+        ...subagentAssistant({ parentToolUseId: "launch-b", bashToolUseId: "shared" }),
+        subagentToolResult("launch-b", "shared", "B"),
+        subagentToolResult("launch-a", "shared", "A"),
+      ]);
+      yield* h.finishTurn();
+
+      const children = new Map(
+        h.harness
+          .eventsOf("subagent.updated")
+          .map(({ subagent }) => [subagent.nativeTaskRef?.nativeId, subagent.childThreadId]),
+      );
+      assert.deepEqual(
+        h.harness
+          .eventsOf("turn_item.updated")
+          .flatMap(({ turnItem }) =>
+            turnItem.type === "command_execution" && turnItem.status === "completed"
+              ? [[turnItem.threadId, turnItem.output]]
+              : [],
+          ),
+        [
+          [children.get("second"), "B"],
+          [children.get("first"), "A"],
+        ],
+      );
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("streams a background subagent's work while the root turn is idle", () =>
     Effect.gen(function* () {
       const TASK_ID = "task-live-idle";
