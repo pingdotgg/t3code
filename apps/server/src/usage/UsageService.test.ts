@@ -2312,8 +2312,15 @@ describe("UsageService", () => {
           const degraded = yield* UsageService.make.pipe(
             Effect.provideService(FileSystem.FileSystem, faultyFs),
           );
-          // Delta entry (10) + new live file (5) are preserved even while archive is unreadable.
-          assert.strictEqual(totalOutputTokens(yield* degraded.readSummary(WINDOW)), 15);
+          // Delta entry (10) + new live file (5) are preserved even while archive is unreadable,
+          // and transcript sources stay marked refreshing so clients do not treat totals as final.
+          const degradedSummary = yield* degraded.readSummary(WINDOW);
+          assert.strictEqual(totalOutputTokens(degradedSummary), 15);
+          assert.strictEqual(
+            degradedSummary.sources.find((source) => source.fingerprint.provider === "claude")
+              ?.refreshing,
+            true,
+          );
           yield* degraded.awaitPersisted;
           // Archive must still exist on disk untouched.
           assert.isTrue(yield* realFs.exists(archivePath));
@@ -2336,12 +2343,61 @@ describe("UsageService", () => {
           yield* Effect.promise(() => NodeFSP.rm(transcript));
 
           // Once EIO clears, the degraded instance must replace its stale delta with the newer
-          // 21-token transcript entry (not overwrite it back to 10) while keeping its 5-token fresh.jsonl.
+          // 21-token transcript entry (not overwrite it back to 10) while keeping its 5-token fresh.jsonl,
+          // and clear the refreshing marker.
           failArchive = false;
-          assert.strictEqual(totalOutputTokens(yield* degraded.readSummary(WINDOW)), count + 26);
+          const recoveredInProcess = yield* degraded.readSummary(WINDOW);
+          assert.strictEqual(totalOutputTokens(recoveredInProcess), count + 26);
+          assert.isUndefined(
+            recoveredInProcess.sources.find((source) => source.fingerprint.provider === "claude")
+              ?.refreshing,
+          );
           yield* degraded.awaitPersisted;
           const recovered = yield* UsageService.make;
           assert.strictEqual(totalOutputTokens(yield* recovered.readSummary(WINDOW)), count + 26);
+
+          // Scanning a compressed replacement (history.jsonl.zst) while archive load is blocked
+          // must supersede archived history.jsonl even if the compressed file is deleted before recovery.
+          const currentArchiveName = (yield* Effect.promise(() => NodeFSP.readdir(stateDir))).find(
+            (name) =>
+              name.startsWith(`${SCAN_CACHE_FILE_NAME}.`) &&
+              !name.includes(".tmp-") &&
+              name !== SCAN_CACHE_FILE_NAME,
+          );
+          assert.isDefined(currentArchiveName);
+          const currentArchivePath = NodePath.join(stateDir, currentArchiveName!);
+          let failForZst = true;
+          const zstFaultyFs: FileSystem.FileSystem = {
+            ...realFs,
+            readFileString: (target, encoding) =>
+              failForZst && target === currentArchivePath
+                ? Effect.fail(
+                    PlatformError.systemError({
+                      _tag: "Unknown",
+                      module: "FileSystem",
+                      method: "readFileString",
+                      pathOrDescriptor: target,
+                      description: "EIO",
+                    }),
+                  )
+                : realFs.readFileString(target, encoding),
+          };
+          const compressedHistory = `${history}.zst`;
+          yield* Effect.promise(() =>
+            NodeFSP.writeFile(compressedHistory, NodeZlib.zstdCompressSync(claudeLine(99_001, 4))),
+          );
+          const zstDegraded = yield* UsageService.make.pipe(
+            Effect.provideService(FileSystem.FileSystem, zstFaultyFs),
+          );
+          // Delta has transcript (21) + fresh (5), live compressedHistory has 4 -> 30 total.
+          assert.strictEqual(totalOutputTokens(yield* zstDegraded.readSummary(WINDOW)), 30);
+          yield* Effect.promise(() => NodeFSP.rm(compressedHistory));
+          failForZst = false;
+          // Recovery must NOT re-add superseded history.jsonl (8192); total stays 30.
+          assert.strictEqual(totalOutputTokens(yield* zstDegraded.readSummary(WINDOW)), 30);
+          yield* zstDegraded.awaitPersisted;
+          const afterZstRestart = yield* UsageService.make;
+          assert.strictEqual(totalOutputTokens(yield* afterZstRestart.readSummary(WINDOW)), 30);
         }).pipe(
           Effect.scoped,
           Effect.provide(layerService({ prefix: "usage-archive-eio", home, settings })),
@@ -2527,7 +2583,8 @@ describe("UsageService", () => {
           assert.strictEqual(totalOutputTokens(yield* seed.readSummary(WINDOW)), 100);
           yield* seed.awaitPersisted;
 
-          // Demote saved v19 cache to a legacy v18 file and delete its transcript.
+          // Demote saved v19 cache to a legacy v18 file, place an invalid `{}` v19 envelope beside
+          // it, and delete its transcript so recovery proves invalid v19 falls back to v18.
           const v19Path = NodePath.join(stateDir, SCAN_CACHE_FILE_NAME);
           const v18Path = NodePath.join(stateDir, "usage-scan-cache-v18.json");
           yield* Effect.promise(async () => {
@@ -2537,7 +2594,7 @@ describe("UsageService", () => {
             >;
             doc["version"] = 18;
             await NodeFSP.writeFile(v18Path, encodeUnknownJsonString(doc));
-            await NodeFSP.rm(v19Path);
+            await NodeFSP.writeFile(v19Path, "{}");
             await NodeFSP.rm(transcript);
           });
 
@@ -2569,7 +2626,7 @@ describe("UsageService", () => {
           yield* service.awaitPersisted;
           // Legacy v18 must NOT be deleted or replaced with an incomplete v19 while unreadable.
           assert.isTrue(yield* realFs.exists(v18Path));
-          assert.isFalse(yield* realFs.exists(v19Path));
+          assert.strictEqual(yield* realFs.readFileString(v19Path), "{}");
 
           // Once EIO clears, the same instance migrates v18 + fresh.jsonl cleanly to v19.
           failLegacy = false;

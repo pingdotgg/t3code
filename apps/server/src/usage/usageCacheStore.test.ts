@@ -516,16 +516,22 @@ describe("makeUsageCacheStore", () => {
               )
               .pipe(Effect.provideService(FileSystem.FileSystem, pausedFsA)),
           );
-          // Wait until writerA has hardlinked its new archive, then let writerB finish and run pruneStaleArchives.
-          yield* Deferred.await(linkedSignal);
-          yield* writerB.write(
-            new Map([
-              ["stable", loadedB.entries.get("stable")!],
-              ["active", { rows: 12, tag: "from-B" }],
-            ]),
-            {},
+          // Wait for either the link signal or writerA exiting early (e.g. inline fallback),
+          // and always release resumeA in a finalizer so writerA never hangs if writerB fails.
+          const reachedLink = yield* Effect.raceFirst(
+            Deferred.await(linkedSignal).pipe(Effect.as(true)),
+            Fiber.await(fiberA).pipe(Effect.as(false)),
           );
-          yield* Deferred.succeed(resumeA, undefined);
+          assert.isTrue(reachedLink);
+          yield* writerB
+            .write(
+              new Map([
+                ["stable", loadedB.entries.get("stable")!],
+                ["active", { rows: 12, tag: "from-B" }],
+              ]),
+              {},
+            )
+            .pipe(Effect.ensuring(Deferred.succeed(resumeA, undefined)));
           yield* Fiber.join(fiberA);
 
           // A healthy restart must read the manifest and its archive without NotFound.

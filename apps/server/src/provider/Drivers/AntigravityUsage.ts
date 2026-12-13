@@ -79,32 +79,37 @@ const make = Effect.gen(function* () {
   const parseDatabaseFingerprint = (fingerprint: string) => {
     const [mainPart = "", walPart = "-"] = fingerprint.split("/");
     const parsePart = (part: string) => {
-      if (part === "-" || part === "") return { size: 0, mtimeMs: 0 };
-      const [sizeRaw, mtimeRaw] = part.split(":");
+      if (part === "-" || part === "") return { size: 0, mtimeMs: 0, ctimeMs: 0 };
+      const [sizeRaw, mtimeRaw, ctimeRaw] = part.split(":");
       const size = Number(sizeRaw);
       const mtimeMs = Number(mtimeRaw);
+      const ctimeMs = Number(ctimeRaw);
       return {
         size: Number.isFinite(size) ? size : 0,
         mtimeMs: Number.isFinite(mtimeMs) ? mtimeMs : 0,
+        ctimeMs: Number.isFinite(ctimeMs) ? ctimeMs : 0,
       };
     };
     const main = parsePart(mainPart);
     const wal = parsePart(walPart);
     return {
       mtimeMs: Math.max(main.mtimeMs, wal.mtimeMs),
+      ctimeMs: Math.max(main.ctimeMs, wal.ctimeMs),
       size: main.size + wal.size,
     };
   };
 
+  // Only replace a verified local scan when the recovered fingerprint is strictly newer;
+  // do not use candidate counts since a restored database can legitimately have fewer records.
   const isNewerCachedDatabase = (candidate: CachedDatabase, existing: CachedDatabase): boolean => {
     const nextMeta = parseDatabaseFingerprint(candidate.fingerprint);
     const currentMeta = parseDatabaseFingerprint(existing.fingerprint);
     return (
       nextMeta.mtimeMs > currentMeta.mtimeMs ||
-      (nextMeta.mtimeMs === currentMeta.mtimeMs && nextMeta.size > currentMeta.size) ||
+      (nextMeta.mtimeMs === currentMeta.mtimeMs && nextMeta.ctimeMs > currentMeta.ctimeMs) ||
       (nextMeta.mtimeMs === currentMeta.mtimeMs &&
-        nextMeta.size === currentMeta.size &&
-        (candidate.data?.candidates.length ?? 0) > (existing.data?.candidates.length ?? 0))
+        nextMeta.ctimeMs === currentMeta.ctimeMs &&
+        nextMeta.size > currentMeta.size)
     );
   };
 
@@ -123,7 +128,9 @@ const make = Effect.gen(function* () {
             );
             const snapshot = Result.isSuccess(snapshotResult) ? snapshotResult.success : null;
             let blocked = snapshot !== null ? snapshot.blocked : store.isBlocked();
-            let entries: Map<string, CachedDatabase> | null = snapshot?.entries ?? null;
+            let entries: Map<string, CachedDatabase> | null = snapshot?.validEnvelope
+              ? snapshot.entries
+              : null;
             let loadedLegacy = false;
             if (!blocked && entries === null) {
               const legacyResult = yield* Effect.result(
@@ -308,6 +315,7 @@ const make = Effect.gen(function* () {
       readonly existingDirs: ReadonlySet<string>;
     },
     markRefreshing: boolean,
+    cacheBlocked: boolean,
   ): ProviderUsageScan[] => {
     const scanned: ProviderUsageScan[] = [];
     for (const dir of dirs) {
@@ -324,7 +332,7 @@ const make = Effect.gen(function* () {
         files: filesForDir,
         status: failed ? "partial" : "ok",
         ...(failed ? { message: "Some Antigravity history could not be read." } : {}),
-        ...(markRefreshing && hasRecords ? { refreshing: true as const } : {}),
+        ...(cacheBlocked || (markRefreshing && hasRecords) ? { refreshing: true as const } : {}),
       });
     }
     return scanned;
@@ -372,11 +380,12 @@ const make = Effect.gen(function* () {
     const rootsKey = dirs.join("\0");
 
     if (fromMemory && (cache.resolved?.rootsKey === rootsKey || cache.databases.size > 0)) {
+      const blockedBeforeRead = loadBlocked;
       const cachedResult = yield* readAntigravityUsageFromCache(dirs, windowStartMs, cache).pipe(
         Effect.provideService(Path.Path, path),
       );
       if (cachedResult.files.some((file) => file.records.length > 0)) {
-        return buildScanned(dirs, cachedResult, true);
+        return buildScanned(dirs, cachedResult, true, blockedBeforeRead || loadBlocked);
       }
     }
 
@@ -388,10 +397,11 @@ const make = Effect.gen(function* () {
       cache.lastScannedAtMs > 0 &&
       nowMs - cache.lastScannedAtMs <= maxStaleMs
     ) {
+      const blockedBeforeRead = loadBlocked;
       const cachedResult = yield* readAntigravityUsageFromCache(dirs, windowStartMs, cache).pipe(
         Effect.provideService(Path.Path, path),
       );
-      return buildScanned(dirs, cachedResult, false);
+      return buildScanned(dirs, cachedResult, false, blockedBeforeRead || loadBlocked);
     }
 
     return yield* scanLock.withPermit(
@@ -404,22 +414,25 @@ const make = Effect.gen(function* () {
           cache.lastScannedAtMs > 0 &&
           insideNowMs - cache.lastScannedAtMs <= maxStaleMs
         ) {
+          const blockedBeforeRead = loadBlocked;
           const cachedResult = yield* readAntigravityUsageFromCache(
             dirs,
             windowStartMs,
             cache,
           ).pipe(Effect.provideService(Path.Path, path));
-          return buildScanned(dirs, cachedResult, false);
+          return buildScanned(dirs, cachedResult, false, blockedBeforeRead || loadBlocked);
         }
+        const blockedBeforeRead = loadBlocked;
         const result = yield* readAntigravityUsage(dirs, windowStartMs, cache).pipe(
           Effect.provideService(FileSystem.FileSystem, fileSystem),
           Effect.provideService(Path.Path, path),
         );
+        const scanBlocked = blockedBeforeRead || loadBlocked;
         // Never mark a partial scan fresh; a transient DB lock or blocked cache load must retry on the next read.
         cache.lastScannedAtMs =
-          result.errors.length === 0 && !loadBlocked ? yield* Clock.currentTimeMillis : 0;
+          result.errors.length === 0 && !scanBlocked ? yield* Clock.currentTimeMillis : 0;
         if (cache.dirty) yield* schedulePersist;
-        return buildScanned(dirs, result, false);
+        return buildScanned(dirs, result, false, scanBlocked);
       }),
     );
   });

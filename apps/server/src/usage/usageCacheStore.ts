@@ -112,6 +112,7 @@ export function makeUsageCacheStore<Entry>(options: {
           document: current.document,
           entries: current.entries,
           complete: current.complete,
+          validEnvelope: current.validEnvelope,
           blocked: false,
         };
       }
@@ -125,6 +126,7 @@ export function makeUsageCacheStore<Entry>(options: {
           document: current.document,
           entries: new Map<string, Entry>(),
           complete: false,
+          validEnvelope: false,
           blocked: false,
         };
       }
@@ -143,6 +145,7 @@ export function makeUsageCacheStore<Entry>(options: {
               document: current.document,
               entries: new Map(current.entries),
               complete: false,
+              validEnvelope: true,
               blocked: true,
             };
           }
@@ -155,6 +158,7 @@ export function makeUsageCacheStore<Entry>(options: {
               document: current.document,
               entries: new Map(current.entries),
               complete: false,
+              validEnvelope: true,
               blocked: true,
             };
           }
@@ -165,6 +169,7 @@ export function makeUsageCacheStore<Entry>(options: {
             document: current.document,
             entries: new Map(current.entries),
             complete: false,
+            validEnvelope: true,
             blocked: false,
           };
         }
@@ -182,6 +187,7 @@ export function makeUsageCacheStore<Entry>(options: {
           document: current.document,
           entries: new Map(current.entries),
           complete: false,
+          validEnvelope: true,
           blocked: blockedReadError !== undefined,
         };
       }
@@ -199,6 +205,7 @@ export function makeUsageCacheStore<Entry>(options: {
           document: current.document,
           entries: new Map(current.entries),
           complete: false,
+          validEnvelope: true,
           blocked: false,
         };
       }
@@ -217,7 +224,13 @@ export function makeUsageCacheStore<Entry>(options: {
       }
       const complete = current.complete && base.complete;
       archive = complete ? { id, entries: base.entries } : undefined;
-      return { document: current.document, entries, complete, blocked: false };
+      return {
+        document: current.document,
+        entries,
+        complete,
+        validEnvelope: true,
+        blocked: false,
+      };
     }
     return yield* Effect.die("unreachable");
   });

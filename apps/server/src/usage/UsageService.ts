@@ -863,6 +863,7 @@ export const make = Effect.gen(function* () {
   let scanCacheLoadBlocked = false;
   const degradedLoadedFiles = new Map<string, CachedFile>();
   const degradedLoadedSources = new Map<string, typeof CachedSource.Type>();
+  const supersededWhileBlocked = new Set<string>();
   const loadScanCacheLock = yield* Semaphore.make(1);
   const scanStore = makeUsageCacheStore<CachedFile>({
     filePath: scanCachePath,
@@ -885,7 +886,8 @@ export const make = Effect.gen(function* () {
             );
             const snapshot = Result.isSuccess(snapshotResult) ? snapshotResult.success : null;
             let blocked = snapshot !== null ? snapshot.blocked : scanStore.isBlocked();
-            let document: unknown = snapshot?.document ?? null;
+            let document: unknown = snapshot?.validEnvelope ? snapshot.document : null;
+            let loadedLegacy = false;
             if (!blocked && document === null) {
               for (const fileName of LEGACY_SCAN_CACHE_FILE_NAMES) {
                 const legacyResult = yield* Effect.result(
@@ -895,6 +897,7 @@ export const make = Effect.gen(function* () {
                 );
                 if (Result.isSuccess(legacyResult)) {
                   document = legacyResult.success;
+                  loadedLegacy = true;
                   cacheDirty = true;
                   break;
                 }
@@ -913,11 +916,15 @@ export const make = Effect.gen(function* () {
               if (!blocked) {
                 degradedLoadedFiles.clear();
                 degradedLoadedSources.clear();
+                supersededWhileBlocked.clear();
               }
               scanCacheLoaded = true;
               return;
             }
-            const decoded = snapshot?.entries ?? decodeScanCache(document, transcriptFormats);
+            const decoded =
+              snapshot?.validEnvelope && !loadedLegacy
+                ? snapshot.entries
+                : decodeScanCache(document, transcriptFormats);
             if (!wasBlocked) {
               for (const [filePath, entry] of decoded) {
                 setFileCache(filePath, entry);
@@ -925,10 +932,11 @@ export const make = Effect.gen(function* () {
               }
             } else {
               // Restore recovered snapshot key order (duplicate attribution is order-sensitive)
-              // while preserving fresher locally scanned entries.
+              // while preserving fresher locally scanned entries and compressed-file supersessions.
               const merged = new Map<string, CachedFile>();
               const nextDegraded = new Map<string, CachedFile>();
               for (const [filePath, entry] of decoded) {
+                if (supersededWhileBlocked.has(filePath)) continue;
                 const existing = fileCache.get(filePath);
                 const useRecovered =
                   existing === undefined ||
@@ -948,7 +956,7 @@ export const make = Effect.gen(function* () {
                 degradedLoadedFiles.set(filePath, entry);
               }
             }
-            if (snapshot?.complete && !blocked && !cacheDirty) {
+            if (snapshot?.complete && !loadedLegacy && !blocked && !cacheDirty) {
               persistedFileCacheVersion = fileCacheVersion;
             }
             scanCacheLoaded = true;
@@ -966,7 +974,7 @@ export const make = Effect.gen(function* () {
                 }
               }
               // Coverage describes the saved files, so it needs every one, in this version's format.
-              if (snapshot?.complete && !blocked && fileCache.size > 0) {
+              if (snapshot?.complete && !loadedLegacy && !blocked && fileCache.size > 0) {
                 for (const [key, since] of Object.entries(sources.value.coveredSince ?? {})) {
                   if (!wasBlocked || !coveredSince.has(key)) coveredSince.set(key, since);
                 }
@@ -975,6 +983,7 @@ export const make = Effect.gen(function* () {
             if (!blocked) {
               degradedLoadedFiles.clear();
               degradedLoadedSources.clear();
+              supersededWhileBlocked.clear();
             }
           }),
         ),
@@ -1518,6 +1527,7 @@ export const make = Effect.gen(function* () {
             tailRecords: correctedBatch(update.entry.tailRecords),
           };
           setFileCache(path, stored);
+          supersededWhileBlocked.delete(path);
           cacheDirty = true;
           return { path, records, malformedRecords, cached: stored };
         }
@@ -1529,7 +1539,13 @@ export const make = Effect.gen(function* () {
       if (file.failed || !file.path.endsWith(".jsonl.zst")) continue;
       const originalPath = file.path.slice(0, -4);
       // A successfully read archive replaces the original's saved records and diagnostics.
-      if (!livePaths.has(originalPath) && deleteFileCache(originalPath)) cacheDirty = true;
+      if (!livePaths.has(originalPath)) {
+        if (deleteFileCache(originalPath)) cacheDirty = true;
+        if (scanCacheLoadBlocked) {
+          supersededWhileBlocked.add(originalPath);
+          cacheDirty = true;
+        }
+      }
     }
     const unread = failedPaths + read.filter((file) => file.failed).length;
     if (unread === 0) {
@@ -1898,6 +1914,7 @@ export const make = Effect.gen(function* () {
       readonly preFiltered: boolean;
     }
 
+    const scanBlocked = scanCacheLoadBlocked;
     const filesByDir: DirFileEntry[][] = scannedDirs.map(({ provider, dir, files }) => {
       const retainedFiles: ScannedFile[] = [...(files ?? [])];
       if (transcriptFormats.has(provider)) {
@@ -2309,9 +2326,11 @@ export const make = Effect.gen(function* () {
                 .filter(Boolean)
                 .join(" ")
             : sourceMessage,
-        // A saved answer misses what changed since its scan, so the client must ask again. An
-        // empty source stays unmarked: it would only flash a loading row.
-        ...(refreshing || (fromMemory && counted && transcriptFormats.has(provider))
+        // A saved answer misses what changed since its scan, and a blocked archive load misses
+        // unreadable cached history, so the client must ask again and skip persisting partial totals.
+        ...(refreshing ||
+        (((fromMemory && counted) || scanBlocked || scanCacheLoadBlocked) &&
+          transcriptFormats.has(provider))
           ? { refreshing: true }
           : {}),
       });
@@ -2384,6 +2403,7 @@ export const make = Effect.gen(function* () {
     const isSettledSummary =
       !fromMemory &&
       !staleFileSnapshot &&
+      !scanBlocked &&
       !scanCacheLoadBlocked &&
       scanFileCacheVersion === fileCacheVersion &&
       pendingAccessRequests.length === 0 &&
