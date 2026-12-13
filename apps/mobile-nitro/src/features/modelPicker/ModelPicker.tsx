@@ -1,6 +1,7 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { rankModelPickerSearch } from "@t3tools/client-runtime/model-search";
 import { isReasoningSelect } from "@t3tools/client-runtime/model-traits";
+import { formatProviderUpdateRequiredNotice } from "@t3tools/client-runtime/providerUpdateRequiredModels";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { resolveUnstartedThreadModelSelection } from "@t3tools/client-runtime/state/unstarted-thread-model";
 import {
@@ -47,7 +48,7 @@ import {
   ViewController,
 } from "nitro-ui-renderer";
 
-import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { m as mNow, useLocale, useMessages } from "../../i18n/messages.ts";
 import { useViewControllerSize } from "../../navigation/createSheetStackNavigator.tsx";
 import { appAtomRegistry } from "../../state/registry.ts";
 import {
@@ -621,6 +622,7 @@ function EmptyView(props: { readonly message: string }) {
 function ModelPickerContent() {
   const theme = useTheme();
   const m = useMessages();
+  const locale = useLocale();
   const insets = useSafeArea("top", "bottom", "left", "right");
   const sheetSize = useViewControllerSize(useRootContext());
   const target = useAtomValue(targetAtom);
@@ -916,6 +918,18 @@ function ModelPickerContent() {
         data: { providerKey: rail, expanded: legacyExpanded },
       });
     }
+  }
+
+  for (const provider of providers) {
+    if (!groups.some((group) => group.providerKey === provider.instanceId)) continue;
+    if (!searching && provider.instanceId !== rail) continue;
+    const notice = formatProviderUpdateRequiredNotice(provider, query, m, locale);
+    if (notice === null) continue;
+    mainItems.push({
+      type: "empty",
+      key: `updateRequired:${provider.instanceId}`,
+      data: { message: notice },
+    });
   }
 
   if (!searching && !pinsOptions) {
