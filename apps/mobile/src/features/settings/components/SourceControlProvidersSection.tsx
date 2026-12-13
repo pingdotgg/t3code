@@ -1,20 +1,18 @@
 import { useAtomValue } from "@effect/atom-react";
-import { sourceControlInstallHintText } from "@t3tools/client-runtime/contract-labels";
 import { isSourceControlProviderOffered } from "@t3tools/client-runtime/operations/projects";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   readHostCredentialSettings,
   sourceControlClients,
+  sourceControlHostSettingsFields,
+  sourceControlProviderReady,
+  sourceControlProviderSummary,
   type SourceControlDefinition,
   type SourceControlHostCredentials,
+  type SourceControlHostSettings,
 } from "@t3tools/client-runtime/source-control-clients";
-import type {
-  EnvironmentId,
-  SettingsSecretValue,
-  SourceControlProviderDiscoveryItem,
-} from "@t3tools/contracts";
+import type { EnvironmentId, SettingsSecretValue } from "@t3tools/contracts";
 import * as Option from "effect/Option";
-import * as Schema from "effect/Schema";
 import { useNavigation } from "@react-navigation/native";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
@@ -24,7 +22,7 @@ import { tryOpenExternalUrl } from "../../../lib/openExternalUrl";
 import { AppText as Text } from "../../../components/ui/AppText";
 import { Button } from "../../../components/ui/Button";
 import { SecretTextInput } from "../../../components/ui/SecretTextInput";
-import { m, type MessageResolver } from "../../../i18n/messages";
+import { m } from "../../../i18n/messages";
 import { useEnvironmentQuery } from "../../../state/query";
 import { serverEnvironment } from "../../../state/server";
 import { sourceControlEnvironment } from "../../../state/sourceControl";
@@ -43,48 +41,6 @@ const saveFailure = (result: Parameters<typeof squashAtomCommandFailure>[0]) => 
 const hasToken = (token: SettingsSecretValue | undefined) =>
   typeof token === "string" ? token.length > 0 : token !== undefined;
 
-export const sourceControlProviderReady = (item: SourceControlProviderDiscoveryItem) =>
-  item.status === "available" && item.auth.status === "authenticated";
-
-/** The line under a provider's name: whether it works on this server, and what to do if not. */
-export function sourceControlProviderSummary(
-  item: SourceControlProviderDiscoveryItem,
-  resolve: MessageResolver = m,
-): string {
-  const installHint = sourceControlInstallHintText(item.installHint, resolve);
-  if (item.status !== "available")
-    return resolve(msg("Not available on this server: {hint}", { hint: installHint }));
-  const { auth } = item;
-  const detail = Option.getOrNull(auth.detail);
-  if (auth.status === "authenticated") {
-    const account = Option.getOrNull(auth.account);
-    if (account && detail)
-      return resolve(msg("Authenticated as {account} · {detail}", { account, detail }));
-    if (account) return resolve(msg("Authenticated as {account}", { account }));
-    if (detail) return resolve(msg("Authenticated · {detail}", { detail }));
-    return resolve(msg("Authenticated"));
-  }
-  if (auth.status === "unauthenticated") {
-    if (!item.executable) return resolve(msg("Available. {hint}", { hint: installHint }));
-    if (auth.accounts?.some((entry) => entry.authenticated))
-      return (
-        detail ?? resolve(msg("Every {provider} host is turned off.", { provider: item.label }))
-      );
-    return resolve(
-      msg(
-        "Not authenticated on this server. Sign in with the {tool} tool on the server host, or save a token here.",
-        { tool: item.executable },
-      ),
-    );
-  }
-  return resolve(
-    msg("Could not verify {provider}. {detail}", {
-      provider: item.label,
-      detail: detail ?? installHint,
-    }),
-  );
-}
-
 /**
  * Every hosting integration each selected environment knows: whether it works there, whether
  * the project pickers offer it, and its credentials where the app can set them.
@@ -102,8 +58,8 @@ export function SourceControlProvidersSection(props: {
           environment={environment}
           title={
             props.environments.length > 1
-              ? gt("Source control providers · {environment}", { environment: environment.label })
-              : gt("Source control providers")
+              ? gt`Source control providers · ${{ environment: environment.label }}`
+              : gt`Source control providers`
           }
           disabled={!props.canWrite(environment.environmentId)}
         />
@@ -136,7 +92,7 @@ function EnvironmentProviders(props: {
     return discovery.error ? (
       <SettingsSection title={props.title} footer={discovery.error}>
         <View className="p-4">
-          <Button label={gt("Scan again")} tone="secondary" onPress={discovery.refresh} />
+          <Button label={gt`Scan again`} tone="secondary" onPress={discovery.refresh} />
         </View>
       </SettingsSection>
     ) : null;
@@ -170,9 +126,7 @@ function EnvironmentProviders(props: {
                 }
               : {})}
             toggle={{
-              accessibilityLabel: gt("Offer {provider} when adding or publishing a project", {
-                provider: item.label,
-              }),
+              accessibilityLabel: gt`Offer ${{ provider: item.label }} when adding or publishing a project`,
               value: isSourceControlProviderOffered(offered, item.kind),
               disabled,
               onValueChange: (value) =>
@@ -201,7 +155,7 @@ export function SourceControlTokenForm(props: {
   // Translates the GitHub definition's English `tokenAccess`, as the web settings do.
   const tokenAccess =
     definition.kind === "github"
-      ? gt("read and write access to pull requests and contents")
+      ? gt`read and write access to pull requests and contents`
       : credentials.tokenAccess;
   const { tokens } = readHostCredentialSettings(
     props.environment.serverConfig.settings,
@@ -246,19 +200,10 @@ export function SourceControlTokenForm(props: {
   return (
     <View className="gap-3 p-4">
       <Text className="text-xs leading-relaxed text-foreground-muted">
-        {gt(
-          "A token saved here is used before {envVar} and the {cliName} login, so {provider} works without the {cliLabel}. Give it {access}.",
-          {
-            envVar: credentials.tokenEnvVar,
-            cliName: credentials.cliName,
-            provider: definition.label,
-            cliLabel: credentials.cliLabel,
-            access: tokenAccess,
-          },
-        )}
+        {gt`A token saved here is used before ${{ envVar: credentials.tokenEnvVar }} and the ${{ cliName: credentials.cliName }} login, so ${{ provider: definition.label }} works without the ${{ cliLabel: credentials.cliLabel }}. Give it ${{ access: tokenAccess }}.`}
       </Text>
       <ConnectionFormField
-        label={gt("Host", { $context: "source control host name field" })}
+        label={gt({ context: "source control host name field" })`Host`}
         autoCapitalize="none"
         autoCorrect={false}
         keyboardType="url"
@@ -268,11 +213,11 @@ export function SourceControlTokenForm(props: {
         onChangeText={setHost}
       />
       <SecretTextInput
-        accessibilityLabel={gt("{provider} token", { provider: definition.label })}
+        accessibilityLabel={gt`${{ provider: definition.label }} token`}
         placeholder={
           saved
-            ? gt("Saved. Enter a new token to replace it")
-            : gt("Token", { $context: "access token field" })
+            ? gt`Saved. Enter a new token to replace it`
+            : gt({ context: "access token field" })`Token`
         }
         value={draft}
         onChangeText={setDraft}
@@ -283,11 +228,8 @@ export function SourceControlTokenForm(props: {
       />
       <Text className="text-xs text-foreground-muted">
         {savedHosts.length === 0
-          ? gt("No token saved; the server uses {envVar} or the {cliName} login.", {
-              envVar: credentials.tokenEnvVar,
-              cliName: credentials.cliName,
-            })
-          : gt("Saved for {hosts}.", { hosts: savedHosts.join(", ") })}
+          ? gt`No token saved; the server uses ${{ envVar: credentials.tokenEnvVar }} or the ${{ cliName: credentials.cliName }} login.`
+          : gt`Saved for ${{ hosts: savedHosts.join(", ") }}.`}
       </Text>
       {failure ? (
         <Text selectable className="text-xs text-danger-foreground">
@@ -297,7 +239,7 @@ export function SourceControlTokenForm(props: {
       <View className="flex-row flex-wrap justify-end gap-2">
         {target || defaultHost ? (
           <Button
-            label={gt("Create a token")}
+            label={gt`Create a token`}
             tone="text"
             size="compact"
             onPress={() =>
@@ -310,7 +252,7 @@ export function SourceControlTokenForm(props: {
         ) : null}
         {saved ? (
           <Button
-            label={gt("Remove", { $context: "verb, removes a saved token" })}
+            label={gt({ context: "verb, removes a saved token" })`Remove`}
             tone="secondary"
             size="compact"
             disabled={locked}
@@ -318,7 +260,7 @@ export function SourceControlTokenForm(props: {
           />
         ) : null}
         <Button
-          label={gt("Save")}
+          label={gt`Save`}
           tone="primary"
           size="compact"
           loading={saving}
@@ -330,37 +272,11 @@ export function SourceControlTokenForm(props: {
   );
 }
 
-type HostSettings = NonNullable<SourceControlDefinition["settings"]>;
-
-/** The fields a host declares, in its own order, with what its schema says about each. */
-function hostSettingsFields(settings: HostSettings) {
-  const order = Schema.resolveAnnotations(settings)?.providerSettingsFormSchema?.order ?? [];
-  const position = (key: string) => (order.includes(key) ? order.indexOf(key) : order.length);
-  return Object.keys(settings.fields)
-    .sort((left, right) => position(left) - position(right))
-    .flatMap((key) => {
-      const field = settings.fields[key]!;
-      const annotations = Schema.resolveAnnotationsKey(field) ?? Schema.resolveAnnotations(field);
-      const form = annotations?.providerSettingsForm ?? {};
-      if (form.hidden) return [];
-      return [
-        {
-          key,
-          label: typeof annotations?.title === "string" ? annotations.title : key,
-          description:
-            typeof annotations?.description === "string" ? annotations.description : undefined,
-          placeholder: form.placeholder,
-          secret: form.control === "password",
-        },
-      ];
-    });
-}
-
 /** Credentials for a host that names its own fields rather than one token per host. */
 export function SourceControlHostFieldsForm(props: {
   readonly environment: SettingsTarget;
   readonly definition: SourceControlDefinition;
-  readonly settings: HostSettings;
+  readonly settings: SourceControlHostSettings;
   readonly disabled: boolean;
   readonly onSaved: () => void;
 }) {
@@ -375,7 +291,7 @@ export function SourceControlHostFieldsForm(props: {
   const [drafts, setDrafts] = useState<Readonly<Record<string, string>>>({});
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  const fields = hostSettingsFields(props.settings);
+  const fields = sourceControlHostSettingsFields(props.settings);
   const isSet = (key: string) => {
     const value = saved[key];
     return typeof value === "string" ? value.length > 0 : value !== undefined;
@@ -414,7 +330,7 @@ export function SourceControlHostFieldsForm(props: {
               <SecretTextInput
                 accessibilityLabel={field.label}
                 placeholder={
-                  isSet(field.key) ? gt("Saved. Enter a new value to replace it") : field.label
+                  isSet(field.key) ? gt`Saved. Enter a new value to replace it` : field.label
                 }
                 value={drafts[field.key] ?? ""}
                 onChangeText={(value) => setDrafts({ ...drafts, [field.key]: value })}
@@ -451,7 +367,7 @@ export function SourceControlHostFieldsForm(props: {
       <View className="flex-row flex-wrap justify-end gap-2">
         {fields.some((field) => isSet(field.key)) ? (
           <Button
-            label={gt("Remove", { $context: "verb, removes saved credentials" })}
+            label={gt({ context: "verb, removes saved credentials" })`Remove`}
             tone="secondary"
             size="compact"
             disabled={locked}
@@ -459,7 +375,7 @@ export function SourceControlHostFieldsForm(props: {
           />
         ) : null}
         <Button
-          label={gt("Save")}
+          label={gt`Save`}
           tone="primary"
           size="compact"
           loading={saving}

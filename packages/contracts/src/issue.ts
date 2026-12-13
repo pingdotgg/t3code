@@ -103,10 +103,14 @@ export const IssueScopeRef = Schema.Struct({
 });
 export type IssueScopeRef = typeof IssueScopeRef.Type;
 
+export const ISSUE_CANDIDATES_QUERY_MAX_LENGTH = 320;
+
 export const IssueCandidatesInput = Schema.Struct({
   ...IssueScopeRef.fields,
   /** A name or email to search people for, where the candidates offer `assigneeSearch`. */
-  query: Schema.optional(Schema.String.check(Schema.isMaxLength(320))),
+  query: Schema.optional(
+    Schema.String.check(Schema.isMaxLength(ISSUE_CANDIDATES_QUERY_MAX_LENGTH)),
+  ),
 });
 export type IssueCandidatesInput = typeof IssueCandidatesInput.Type;
 
@@ -268,6 +272,8 @@ export const IssueDetail = Schema.Struct({
   commentAudiences: Schema.optional(Schema.Boolean),
   /** Where older comments carry on; null once the conversation is whole. */
   commentsCursor: Schema.NullOr(TrimmedNonEmptyString),
+  /** The issue was read but its comments were not, so `comments` is not the conversation. */
+  commentsUnavailable: Schema.optionalKey(Schema.Boolean),
   events: Schema.Array(IssueEvent),
   linkedPullRequests: Schema.Array(IssueLinkedPullRequest),
 });

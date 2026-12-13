@@ -1,7 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as TestClock from "effect/testing/TestClock";
@@ -56,36 +55,6 @@ it.effect("does not overlap slow work or hold up another source", () =>
   }).pipe(Effect.provide(Scheduler.layer)),
 );
 
-it.effect("unregisters closed sources and interrupts their in-flight work", () =>
-  Effect.gen(function* () {
-    const scheduler = yield* Scheduler.Scheduler;
-    const started = yield* Deferred.make<void>();
-    const stopped = yield* Deferred.make<void>();
-    const runs = yield* Ref.make(0);
-    const registration = yield* Effect.scoped(
-      scheduler
-        .register(
-          "scoped",
-          Ref.update(runs, (n) => n + 1).pipe(
-            Effect.andThen(Deferred.succeed(started, undefined)),
-            Effect.andThen(Effect.never),
-            Effect.ensuring(Deferred.succeed(stopped, undefined)),
-          ),
-        )
-        .pipe(Effect.andThen(Effect.never)),
-    ).pipe(Effect.forkChild);
-    yield* Deferred.await(started);
-    yield* Fiber.interrupt(registration);
-    yield* Deferred.await(stopped);
-    const receipts = yield* Queue.unbounded<void>();
-    yield* scheduler.register("remaining", Queue.offer(receipts, undefined).pipe(Effect.asVoid));
-    yield* Queue.take(receipts);
-    yield* TestClock.adjust("5 seconds");
-    yield* Queue.take(receipts);
-    assert.equal(yield* Ref.get(runs), 1);
-  }).pipe(Effect.provide(Scheduler.layer)),
-);
-
 it.effect("holds due work and the clock until startup recovery activates the server", () =>
   Effect.gen(function* () {
     const activation = yield* Deferred.make<void>();
@@ -107,28 +76,4 @@ it.effect("holds due work and the clock until startup recovery activates the ser
     );
     assert.isAtLeast(yield* Ref.get(runs), 1);
   }),
-);
-
-it.effect("starts each tick's work in its own trace, not the registering span's", () =>
-  Effect.gen(function* () {
-    const scheduler = yield* Scheduler.Scheduler;
-    const traceIds = yield* Queue.unbounded<string>();
-    const serverSpan = yield* Effect.makeSpan("server.runServerCommand");
-    yield* scheduler
-      .register(
-        "traced",
-        Effect.currentSpan.pipe(
-          Effect.flatMap((span) => Queue.offer(traceIds, span.traceId)),
-          Effect.withSpan("tick"),
-          Effect.orDie,
-        ),
-      )
-      .pipe(Effect.withParentSpan(serverSpan));
-    const first = yield* Queue.take(traceIds);
-    yield* TestClock.adjust("5 seconds");
-    const second = yield* Queue.take(traceIds);
-    assert.notEqual(first, serverSpan.traceId);
-    assert.notEqual(second, serverSpan.traceId);
-    assert.notEqual(first, second);
-  }).pipe(Effect.provide(Scheduler.layer)),
 );

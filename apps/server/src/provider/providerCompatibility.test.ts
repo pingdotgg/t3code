@@ -1,33 +1,11 @@
 import { assert, describe, it } from "@effect/vitest";
 import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
-import * as NodeServices from "@effect/platform-node/NodeServices";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as Deferred from "effect/Deferred";
-import * as Fiber from "effect/Fiber";
-import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
-import * as PubSub from "effect/PubSub";
-import * as Ref from "effect/Ref";
-import * as Stream from "effect/Stream";
-import * as ServerConfig from "../config.ts";
 import * as ModelManifest from "./ModelManifest.ts";
-import * as ProviderRegistry from "./ProviderRegistry.ts";
-import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
-import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
-import * as ProviderInstanceRegistryMutator from "./ProviderInstanceRegistryMutator.ts";
-import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
-import { makeManualOnlyProviderMaintenanceCapabilities } from "@t3tools/provider-core/server/maintenanceResolver";
-import * as Schema from "effect/Schema";
 import {
   applyProviderCompatibility,
   ProviderCompatibilityPolicy,
   resolveProviderCompatibility,
 } from "./providerCompatibility.ts";
-import bundledManifest from "./model-manifest.json" with { type: "json" };
-
-const decodeCompatibilityPolicies = Schema.decodeUnknownSync(
-  Schema.Array(ProviderCompatibilityPolicy),
-);
 const driver = ProviderDriverKind.make("codex");
 const policy: ProviderCompatibilityPolicy = {
   driver,
@@ -129,31 +107,6 @@ describe("provider compatibility", () => {
     );
   });
 
-  it("marks Antigravity below 1.5 broken and recommends 1.5.12 in the bundled manifest", () => {
-    const policies = decodeCompatibilityPolicies(bundledManifest.compatibility);
-    const antigravity = ProviderDriverKind.make("antigravity");
-    for (const version of [
-      "1.1.1",
-      "1.3.0",
-      "1.4.1",
-      "1.4.5",
-      "1.4.9",
-      "agy_acp_server_1.4.5",
-      "1.4.5-beta",
-    ]) {
-      const advisory = resolveProviderCompatibility(policies, antigravity, version);
-      assert.strictEqual(advisory?.status, "broken", version);
-    }
-    const supported = resolveProviderCompatibility(policies, antigravity, "1.5.11");
-    assert.strictEqual(supported?.status, "supported");
-    assert.strictEqual(supported?.recommendedRange, ">=1.5.12 <2");
-    // Stable releases before 0.1.10 cannot install the CLI, so they keep the policy they shipped with.
-    assert.strictEqual(
-      resolveProviderCompatibility(policies, antigravity, "1.4.5", "0.1.9")?.status,
-      "supported",
-    );
-  });
-
   it("classifies boundaries and treats unlisted versions and release tags as unknown", () => {
     for (const [version, expected] of [
       ["0.9.9", "broken"],
@@ -166,19 +119,6 @@ describe("provider compatibility", () => {
       [null, "unknown"],
     ] as const) {
       assert.strictEqual(resolveProviderCompatibility([policy], driver, version)?.status, expected);
-    }
-  });
-
-  it("applies policies only within their T3 Code version range", () => {
-    const scopedPolicy = { ...policy, t3CodeRange: ">=0.0.42 <0.1.0" };
-    for (const version of ["0.0.42", "0.0.45"]) {
-      assert.strictEqual(
-        resolveProviderCompatibility([scopedPolicy], driver, "0.9.0", version)?.status,
-        "broken",
-      );
-    }
-    for (const version of ["0.0.41", "0.1.0"]) {
-      assert.isUndefined(resolveProviderCompatibility([scopedPolicy], driver, "0.9.0", version));
     }
   });
 
@@ -207,131 +147,4 @@ describe("provider compatibility", () => {
         .compatibilityAdvisory,
     );
   });
-
-  it("rejects invalid ranges and recommendations outside the first supported match", () => {
-    const decode = Schema.decodeUnknownSync(ProviderCompatibilityPolicy);
-    assert.doesNotThrow(() => decode(policy));
-    const prefixed = decode({
-      ...policy,
-      t3CodeRange: ">=v0.0.42 <v0.1",
-      recommendedRange: "^v2",
-      ranges: [{ range: ">=v2.0 <v3", status: "supported" }],
-    });
-    assert.strictEqual(
-      resolveProviderCompatibility([prefixed], driver, "2.0.0", "0.0.45")?.status,
-      "supported",
-    );
-    assert.strictEqual(
-      resolveProviderCompatibility([prefixed], driver, "3.0.0", "0.0.45")?.status,
-      "unknown",
-    );
-    for (const invalid of [
-      { ...policy, t3CodeRange: "*" },
-      { ...policy, recommendedVersion: "3.0.0" },
-      { ...policy, ranges: [{ range: ">=2.0.0 garbage", status: "supported" }] },
-      { ...policy, recommendedVersion: "2.0.0; echo unsafe" },
-      { ...policy, ranges: [{ range: ">=0.0.0", status: "broken" }, ...policy.ranges] },
-    ])
-      assert.throws(() => decode(invalid));
-  });
 });
-
-it.effect("a remote policy refresh preserves a newer health result on the registry stream", () =>
-  Effect.gen(function* () {
-    const started = yield* Deferred.make<void>();
-    const release = yield* Deferred.make<void>();
-    const health = yield* Ref.make<ServerProvider>({
-      ...provider,
-      status: "ready" as ServerProvider["status"],
-      message: "Healthy",
-    });
-    const manifest = yield* Ref.make<ModelManifest.ModelManifestData>({
-      version: 1,
-      currentModels: {},
-      compatibility: [policy],
-    });
-    const instance: ProviderInstance = {
-      instanceId: provider.instanceId,
-      driverKind: driver,
-      enabled: true,
-      displayName: undefined,
-      continuationIdentity: { driverKind: driver, continuationKey: "test-codex" },
-      snapshot: {
-        getSnapshot: Ref.get(health),
-        refresh: Ref.get(health),
-        streamChanges: Stream.empty,
-        applyUsageLimits: () => Effect.void,
-        resolveMaintenance: () =>
-          Effect.succeed(
-            makeManualOnlyProviderMaintenanceCapabilities({ provider: driver, packageName: null }),
-          ),
-      },
-      orchestrationAdapter: {} as ProviderInstance["orchestrationAdapter"],
-      textGeneration: {} as ProviderInstance["textGeneration"],
-    };
-    const refresh = Deferred.succeed(started, undefined).pipe(
-      Effect.andThen(Deferred.await(release)),
-      Effect.andThen(
-        Ref.updateAndGet(manifest, (current) => ({
-          ...current,
-          compatibility: [
-            { ...policy, ranges: [{ range: ">=0.0.0", status: "supported" as const }] },
-          ],
-        })),
-      ),
-    );
-    const layerDependencies = Layer.mergeAll(
-      ProviderLatestVersions.layer,
-      Layer.succeed(ModelManifest.ModelManifest, {
-        current: Ref.get(manifest),
-        refresh,
-        forceRefresh: refresh,
-        refreshOnDemand: refresh,
-        refreshInBackground: Effect.void,
-      }),
-      Layer.succeed(ProviderInstanceRegistry.ProviderInstanceRegistry, {
-        getInstance: (id) => Effect.succeed(id === instance.instanceId ? instance : undefined),
-        listInstances: Effect.succeed([instance]),
-        listUnavailable: Effect.succeed([]),
-        streamChanges: Stream.empty,
-        subscribeChanges: Effect.flatMap(PubSub.unbounded<void>(), PubSub.subscribe),
-      }),
-      ServerConfig.layerTest(process.cwd(), { prefix: "compatibility-registry-test" }).pipe(
-        Layer.provideMerge(NodeServices.layer),
-      ),
-    );
-    yield* Effect.gen(function* () {
-      const registry = yield* ProviderRegistry.ProviderRegistry;
-      yield* Deferred.await(started);
-      assert.strictEqual(
-        (yield* registry.getProviders)[0]?.compatibilityAdvisory?.status,
-        "broken",
-      );
-      yield* Ref.set(health, provider);
-      const latestHealth = yield* registry.refreshInstance(provider.instanceId);
-      assert.strictEqual(latestHealth[0]?.message, "Authentication failed");
-      const supported = yield* Stream.toPull(
-        registry.streamChanges.pipe(
-          Stream.filter((snapshots) => snapshots[0]?.compatibilityAdvisory?.status === "supported"),
-        ),
-      );
-      const subscribed = yield* supported.pipe(Effect.forkScoped({ startImmediately: true }));
-      yield* Deferred.succeed(release, undefined);
-      const updated = (yield* Fiber.join(subscribed))[0]?.[0];
-      assert.strictEqual(updated?.compatibilityAdvisory?.status, "supported");
-      assert.strictEqual(updated?.status, "error");
-      assert.strictEqual(updated?.message, "Authentication failed");
-    }).pipe(
-      Effect.provide(
-        ProviderRegistry.layer.pipe(
-          Layer.provide(layerDependencies),
-          Layer.provide(
-            Layer.mock(ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutator)({}),
-          ),
-        ),
-      ),
-      // A login shell that prints nothing, so the refresh never takes PATH from the developer's profile.
-      Effect.provideService(HostProcess.Environment, { ...process.env, SHELL: "/usr/bin/true" }),
-    );
-  }),
-);

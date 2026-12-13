@@ -117,7 +117,7 @@ export function PreviewAnnotationSpeech({
         current.current.speech.cancel();
         toastManager.add({
           type: "error",
-          title: gt("Could not update annotation voice input"),
+          title: gt`Could not update annotation voice input`,
           description: thrownErrorMessage(error, m) ?? String(error),
         });
       }

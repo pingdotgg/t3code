@@ -192,14 +192,14 @@ export function mcpHandoffAction(app: McpApp, mcpUrl: string, resolve: MessageRe
   switch (handoff.kind) {
     case "open":
       return {
-        label: resolve(msg("Open in {app}", { app: app.name })),
+        label: resolve(msg`Open in ${{ app: app.name }}`),
         link: handoff.link(mcpUrl),
         appLink: null,
         copy: null,
       };
     case "copy-url":
       return {
-        label: resolve(msg("Copy URL and open {app}", { app: app.name })),
+        label: resolve(msg`Copy URL and open ${{ app: app.name }}`),
         link: handoff.link,
         appLink: null,
         copy: { text: mcpUrl, title: resolve(msg("URL copied")) },
@@ -207,7 +207,7 @@ export function mcpHandoffAction(app: McpApp, mcpUrl: string, resolve: MessageRe
     case "copy-message": {
       const message = handoff.message(mcpUrl);
       return {
-        label: resolve(msg("Copy message and open {app}", { app: app.name })),
+        label: resolve(msg`Copy message and open ${{ app: app.name }}`),
         link: handoff.link,
         appLink: handoff.appLink?.(message) ?? null,
         copy: { text: message, title: resolve(msg("Message copied")) },

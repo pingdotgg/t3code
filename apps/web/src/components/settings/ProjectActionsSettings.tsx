@@ -1,6 +1,7 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
 import { useScopedSettingsWriteAllowed } from "./useScopedSettings";
+import { scopedSettingsTargetMember } from "./scopedSettings";
 import { AuthSettingsWriteScope } from "@t3tools/contracts";
 import { EnvironmentId, type T3ProjectFileScript } from "@t3tools/contracts";
 import {
@@ -33,14 +34,20 @@ import {
 } from "../ui/menu";
 import { ProjectActionsList } from "./ProjectActionsList";
 import { useProjectScriptSettings } from "./useProjectScriptSettings";
-import { SettingsRow, SettingsSection } from "./settingsLayout";
+import {
+  SettingsInertControl,
+  SettingsRow,
+  SettingsSection,
+  useSettingsControlLock,
+} from "./settingsLayout";
 import { useSettingsScope } from "./SettingsScopeContext";
+
+const ACTION_SETTING_KEYS = ["defaultProjectScripts"] as const;
 
 export function ProjectActionsSettings() {
   const gt = useGT();
   const { scope, targets, target } = useSettingsScope();
   const { environments } = useEnvironments();
-  const isProjectScope = scope.kind === "project" || scope.kind === "checkout";
   const representativeConfig = target
     ? environments.find((environment) => environment.environmentId === target.environmentId)
         ?.serverConfig
@@ -53,16 +60,13 @@ export function ProjectActionsSettings() {
   );
   const canWriteSettings = useScopedSettingsWriteAllowed();
   const [request, setRequest] = useState<ProjectScriptEditorRequest | null>(null);
-  const memberById = new Map(
-    isProjectScope ? scope.members.map((member) => [member.id, member]) : [],
-  );
   const { saving, persist, submit } = useProjectScriptSettings(
     targets.flatMap((candidate) => {
       const environment = environments.find(
         (entry) => entry.environmentId === candidate.environmentId,
       );
       if (!environment?.serverConfig) return [];
-      const member = candidate.projectId ? memberById.get(candidate.projectId) : undefined;
+      const member = scopedSettingsTargetMember(scope, candidate);
       return [
         {
           environmentId: candidate.environmentId,
@@ -74,7 +78,7 @@ export function ProjectActionsSettings() {
     }),
   );
 
-  const representativeMember = target?.projectId ? memberById.get(target.projectId) : undefined;
+  const representativeMember = target ? scopedSettingsTargetMember(scope, target) : undefined;
   const t3File = useT3ProjectFileState(
     representativeMember?.environmentId ?? EnvironmentId.make("none"),
     representativeMember?.workspaceRoot ?? null,
@@ -113,85 +117,80 @@ export function ProjectActionsSettings() {
         error:
           error instanceof Error
             ? (thrownErrorMessage(error, m) ?? error.message)
-            : gt("Failed to import action."),
+            : gt`Failed to import action.`,
       });
     }
   };
 
-  return (
-    <SettingsSection id="project-actions" title={gt("Actions")}>
-      <SettingsRow
-        serverScoped
-        settingKeys={["defaultProjectScripts"]}
-        mixed={mixed}
-        title={gt("Actions")}
-        description={gt(
-          "Commands that run in this project's checkout or its worktree, with optional shortcuts.",
-        )}
-        onResetOverride={() => void persist(() => null)}
-        control={
-          <div className="flex flex-wrap items-center gap-1.5">
-            {importableScripts.length > 0 ? (
-              <Menu>
-                <MenuTrigger
-                  render={
-                    <Button
-                      id="import-scripts"
-                      size="xs"
-                      variant="ghost"
-                      disabled={saving || !canWriteSettings}
-                      type="button"
-                    />
-                  }
-                >
-                  <T>Import scripts</T>
-                  <ChevronDownIcon className="size-3.5" />
-                </MenuTrigger>
-                <MenuPopup align="end">
-                  <MenuGroup>
-                    <MenuGroupLabel>
-                      <T>Import from t3.json</T>
-                    </MenuGroupLabel>
-                    <p className="px-2 pb-2 text-pretty text-sm text-muted-foreground">
-                      <T>Add actions declared by this checkout without editing them first.</T>
-                    </p>
-                  </MenuGroup>
-                  <MenuSeparator />
-                  {importableScripts.map((fileScript) => (
-                    <MenuItem
-                      key={`${fileScript.name} ${fileScript.command}`}
-                      onClick={() => void importFileScript(fileScript)}
-                    >
-                      <ScriptIcon icon={fileScript.icon ?? "play"} className="size-4 shrink-0" />
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate font-medium">{fileScript.name}</div>
-                        <div className="truncate font-mono text-muted-foreground">
-                          {fileScript.command}
-                        </div>
-                      </div>
-                    </MenuItem>
-                  ))}
-                </MenuPopup>
-              </Menu>
-            ) : null}
+  const isEnvironmentScope = scope.kind !== "project" && scope.kind !== "checkout";
+  const actionsLock = useSettingsControlLock({
+    serverScoped: true,
+    settingKeys: ACTION_SETTING_KEYS,
+  });
+  const importMenu =
+    importableScripts.length > 0 ? (
+      <Menu>
+        <MenuTrigger
+          render={
             <Button
+              id="import-scripts"
               size="xs"
-              variant="outline"
-              disabled={saving || !canWriteSettings || targets.length === 0}
-              onClick={() => setRequest({ scriptId: null, initial: EMPTY_PROJECT_SCRIPT_INPUT })}
+              variant="ghost"
+              disabled={saving || !canWriteSettings}
+              type="button"
+            />
+          }
+        >
+          <T>Import scripts</T>
+          <ChevronDownIcon className="size-3.5" />
+        </MenuTrigger>
+        <MenuPopup align="end">
+          <MenuGroup>
+            <MenuGroupLabel>
+              <T>Import from t3.json</T>
+            </MenuGroupLabel>
+            <p className="px-2 pb-2 text-pretty text-sm text-muted-foreground">
+              <T>Add actions declared by this checkout without editing them first.</T>
+            </p>
+          </MenuGroup>
+          <MenuSeparator />
+          {importableScripts.map((fileScript) => (
+            <MenuItem
+              key={`${fileScript.name} ${fileScript.command}`}
+              onClick={() => void importFileScript(fileScript)}
             >
-              <PlusIcon className="size-3.5" />
-              <T>Add action</T>
-            </Button>
-          </div>
-        }
-      />
+              <ScriptIcon icon={fileScript.icon ?? "play"} className="size-4 shrink-0" />
+              <div className="min-w-0 flex-1">
+                <div className="truncate font-medium">{fileScript.name}</div>
+                <div className="truncate font-mono text-muted-foreground">{fileScript.command}</div>
+              </div>
+            </MenuItem>
+          ))}
+        </MenuPopup>
+      </Menu>
+    ) : null;
+
+  return (
+    <SettingsSection
+      id="project-actions"
+      title={isEnvironmentScope ? gt`Default actions` : gt`Actions`}
+      description={
+        isEnvironmentScope
+          ? gt`Inherited by every project on this environment unless overridden.`
+          : undefined
+      }
+      headerAction={
+        importMenu && actionsLock.reason !== undefined ? (
+          <SettingsInertControl reason={actionsLock.reason}>{importMenu}</SettingsInertControl>
+        ) : (
+          importMenu
+        )
+      }
+    >
       {mixed ? (
         <SettingsRow
-          title={gt("Different actions across checkouts")}
-          description={gt(
-            "Narrow the selection above to one checkout to edit its list. Adding an action here adds it to every selected checkout.",
-          )}
+          title={gt`Different actions across checkouts`}
+          description={gt`Narrow the selection above to one checkout to edit its list. Adding an action here adds it to every selected checkout.`}
         />
       ) : (
         <ProjectActionsList
@@ -201,12 +200,38 @@ export function ProjectActionsSettings() {
           onEdit={(script) => setRequest(editorRequestForScript(script, keybindings))}
         />
       )}
+      <SettingsRow
+        serverScoped
+        settingKeys={ACTION_SETTING_KEYS}
+        mixed={mixed}
+        title={
+          <span className="inline-flex items-center gap-2">
+            <PlusIcon className="size-3.5 text-muted-foreground" />
+            {gt`Add action`}
+          </span>
+        }
+        description={
+          isEnvironmentScope
+            ? gt`Runs in each project's checkout or worktree, with an optional shortcut.`
+            : gt`Runs in this checkout or its worktree, with an optional shortcut.`
+        }
+        onResetOverride={() => void persist(() => null)}
+        control={
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={saving || !canWriteSettings || targets.length === 0}
+            onClick={() => setRequest({ scriptId: null, initial: EMPTY_PROJECT_SCRIPT_INPUT })}
+          >
+            <PlusIcon className="size-3.5" />
+            {gt({ context: "verb, adds a project action" })`Add`}
+          </Button>
+        }
+      />
       {t3File.status === "invalid" ? (
         <SettingsRow
-          title={gt("t3.json is invalid")}
-          description={gt(
-            "A t3.json exists in this checkout but fails to parse, so every action and icon it declares is ignored. Check the JSON syntax and icon values.",
-          )}
+          title={gt`t3.json is invalid`}
+          description={gt`A t3.json exists in this checkout but fails to parse, so every action and icon it declares is ignored. Check the JSON syntax and icon values.`}
           className="text-warning"
         />
       ) : null}

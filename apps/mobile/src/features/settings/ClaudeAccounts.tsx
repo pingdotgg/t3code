@@ -16,6 +16,7 @@ import { TextInput, View } from "react-native";
 import { m } from "../../i18n/messages";
 
 import * as Dialog from "../../components/ui/Dialog";
+import { ProviderIcon } from "../../components/ProviderIcon";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ControlPill } from "../../components/ui/ControlPill";
 import { ListActionRow } from "../../components/ui/ListActionRow";
@@ -56,7 +57,7 @@ function useProviderInstanceMutation(environment: SettingsTarget) {
       setError(
         failure instanceof Error
           ? (errorDisplayMessage(failure, m) ?? failure.message)
-          : gt("Could not save the {provider} account.", { provider: "Claude" }),
+          : gt`Could not save the ${{ provider: "Claude" }} account.`,
       );
     }
     return false;
@@ -67,9 +68,11 @@ function useProviderInstanceMutation(environment: SettingsTarget) {
 export function ClaudeAccount({
   environment,
   provider,
+  divider,
 }: {
   readonly environment: SettingsTarget;
   readonly provider: ServerProvider;
+  readonly divider: boolean;
 }) {
   const gt = useGT();
   const [editing, setEditing] = useState(false);
@@ -78,13 +81,13 @@ export function ClaudeAccount({
   const configDir = claudeConfigDir(instance);
   const name = provider.displayName ?? "Claude";
   const status = !provider.enabled
-    ? gt("Turned off")
+    ? gt`Turned off`
     : provider.auth.status === "authenticated"
-      ? gt("Signed in")
+      ? gt`Signed in`
       : provider.auth.status === "unauthenticated"
-        ? gt("Not signed in")
+        ? gt`Not signed in`
         : !provider.installed
-          ? gt("Not installed")
+          ? gt`Not installed`
           : null;
   const removable =
     provider.instanceId !== DEFAULT_CLAUDE_INSTANCE_ID &&
@@ -93,12 +96,12 @@ export function ClaudeAccount({
       `providerInstances.${provider.instanceId}`,
     );
   const actions: MenuAction[] = [
-    { id: "edit", title: gt("Edit"), image: "pencil" },
+    { id: "edit", title: gt`Edit`, image: "pencil" },
     ...(removable
       ? [
           {
             id: "remove",
-            title: gt("Remove"),
+            title: gt`Remove`,
             image: "trash",
             attributes: { destructive: true },
           } satisfies MenuAction,
@@ -107,15 +110,12 @@ export function ClaudeAccount({
   ];
   function remove() {
     Dialog.alert(
-      gt("Remove {account}?", { account: name }),
-      gt(
-        "It leaves the model picker on {environment}. The config folder and its sign-in stay on the server.",
-        { environment: environment.label },
-      ),
+      gt`Remove ${{ account: name }}?`,
+      gt`It leaves the model picker on ${{ environment: environment.label }}. The config folder and its sign-in stay on the server.`,
       [
-        { text: gt("Cancel"), style: "cancel" },
+        { text: gt`Cancel`, style: "cancel" },
         {
-          text: gt("Remove"),
+          text: gt`Remove`,
           style: "destructive",
           onPress: () => {
             void run({ operation: "remove", instanceId: provider.instanceId });
@@ -125,21 +125,24 @@ export function ClaudeAccount({
     );
   }
   return (
-    <View className="border-t border-border-subtle">
+    <View className={divider ? "border-t border-border-subtle" : undefined}>
       <View className="min-h-16 flex-row items-center gap-3 px-4 py-3">
+        <ProviderIcon provider={provider.driver} size={22} />
         <View className="min-w-0 shrink grow gap-0.5">
           <Text textRole="body" className="text-foreground" numberOfLines={1}>
             {name}
           </Text>
           <Text textRole="footnote" className="text-foreground-muted" numberOfLines={2}>
-            {[status, configDir || gt("Default config folder")].filter(Boolean).join(" · ")}
+            {[name === "Claude" ? null : "Claude", status, configDir || gt`Default config folder`]
+              .filter(Boolean)
+              .join(" · ")}
           </Text>
         </View>
         {editing ? null : (
           <Menu
             accessible
             accessibilityRole="button"
-            accessibilityLabel={gt("{account} options", { account: name })}
+            accessibilityLabel={gt`${{ account: name }} options`}
             title={name}
             actions={actions}
             onPressAction={({ nativeEvent }) => {
@@ -150,7 +153,7 @@ export function ClaudeAccount({
           >
             <ControlPill
               icon="ellipsis"
-              accessibilityLabel={gt("{account} options", { account: name })}
+              accessibilityLabel={gt`${{ account: name }} options`}
               disabled={pending}
             />
           </Menu>
@@ -187,11 +190,8 @@ export function AddClaudeAccount({ environment }: { readonly environment: Settin
       ) : (
         <ListActionRow
           icon="plus"
-          label={gt("Add {provider} account", { provider: "Claude" })}
-          description={gt(
-            "Use a {provider} config folder that is already signed in on this server.",
-            { provider: "Claude" },
-          )}
+          label={gt`Add ${{ provider: "Claude" }} account`}
+          description={gt`Use a ${{ provider: "Claude" }} config folder that is already signed in on this server.`}
           onPress={() => setAdding(true)}
         />
       )}
@@ -246,21 +246,13 @@ function ClaudeAccountForm({
   return (
     <View className="gap-2 px-4 py-3">
       <Text textRole="footnote" className="text-foreground-muted">
-        {gt(
-          "Point at a {variable} folder on {environment} where {product} is already signed in. Sign in there with the {cli} first.",
-          {
-            variable: "CLAUDE_CONFIG_DIR",
-            environment: environment.label,
-            product: "Claude Code",
-            cli: "Claude CLI",
-          },
-        )}
+        {gt`Point at a ${{ variable: "CLAUDE_CONFIG_DIR" }} folder on ${{ environment: environment.label }} where ${{ product: "Claude Code" }} is already signed in. Sign in there with the ${{ cli: "Claude CLI" }} first.`}
       </Text>
-      {field("name", gt("Account name"), gt("Name, e.g. Work"))}
+      {field("name", gt`Account name`, gt`Name, e.g. Work`)}
       {field(
         "configDir",
-        gt("{provider} config folder", { provider: "Claude" }),
-        gt("Config folder, e.g. {path}", { path: "~/.claude-work" }),
+        gt`${{ provider: "Claude" }} config folder`,
+        gt`Config folder, e.g. ${{ path: "~/.claude-work" }}`,
       )}
       {error ? (
         <Text accessibilityRole="alert" className="text-danger-foreground">
@@ -268,10 +260,10 @@ function ClaudeAccountForm({
         </Text>
       ) : null}
       <View className="flex-row justify-end gap-2">
-        <ControlPill variant="pill" label={gt("Cancel")} disabled={pending} onPress={onDone} />
+        <ControlPill variant="pill" label={gt`Cancel`} disabled={pending} onPress={onDone} />
         <ControlPill
           variant="primary"
-          label={instanceId === null ? gt("Add") : gt("Save")}
+          label={instanceId === null ? gt`Add` : gt`Save`}
           disabled={pending}
           onPress={save}
         />

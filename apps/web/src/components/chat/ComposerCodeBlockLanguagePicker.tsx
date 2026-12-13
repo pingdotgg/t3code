@@ -21,6 +21,7 @@ import {
   ComboboxSearchInput,
   ComboboxTrigger,
 } from "../ui/combobox";
+import { composerFloatingLayerProps } from "./composerEventScope";
 import { PierreEntryIcon } from "./PierreEntryIcon";
 
 function LanguageIcon(props: { language: string; theme: "light" | "dark" }) {
@@ -73,9 +74,7 @@ export function ComposerCodeBlockLanguagePicker(props: {
               variant="ghost-muted"
               size="xs"
               disabled={props.disabled}
-              aria-label={gt("Code language: {language}", {
-                language: codeLanguageLabel(props.language, messages),
-              })}
+              aria-label={gt`Code language: ${{ language: codeLanguageLabel(props.language, messages) }}`}
             />
           }
         >
@@ -83,10 +82,10 @@ export function ComposerCodeBlockLanguagePicker(props: {
           <span className="max-w-40 truncate">{codeLanguageLabel(props.language, messages)}</span>
           <ChevronDownIcon className="opacity-60" />
         </ComboboxTrigger>
-        <ComboboxPopup align="start" className="w-56">
+        <ComboboxPopup align="start" className="w-56" {...composerFloatingLayerProps}>
           <ComboboxSearchInput
-            aria-label={gt("Search languages")}
-            placeholder={gt("Search languages")}
+            aria-label={gt`Search languages`}
+            placeholder={gt`Search languages`}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
           />
