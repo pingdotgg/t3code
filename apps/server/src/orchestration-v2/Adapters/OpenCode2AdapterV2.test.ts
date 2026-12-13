@@ -1083,8 +1083,10 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
         const finalCommand = commandItems.at(-1);
         // Polling and reconnect add no running command snapshots; only settlement writes another row.
         assert.equal(commandItems.length, commandCountAtLaunch + 1);
-        assert.isTrue(
-          commandItems.filter((i) => i.status === "running").every((i) => i.output === undefined),
+        // One running row stores output so the wire flags it fetchable for detail-only views.
+        assert.lengthOf(
+          commandItems.filter((i) => i.status === "running" && i.output !== undefined),
+          1,
         );
         assert.deepEqual(
           deltas.map((d) => ({
@@ -1324,11 +1326,10 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
           type: "command_execution",
           input: info.command,
         });
+        assert.equal(projected.turnItem.output, "retained");
         if (discovery === "settled") {
-          assert.equal(projected.turnItem.output, "retained");
           assert.deepEqual(deltas, []);
         } else {
-          assert.isUndefined(projected.turnItem.output);
           assert.deepEqual(
             deltas.map((d) => ({
               threadId: d.threadId,

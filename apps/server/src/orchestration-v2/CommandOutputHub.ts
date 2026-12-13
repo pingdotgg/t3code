@@ -57,6 +57,10 @@ export interface CommandOutputHubShape {
   ) => Effect.Effect<void>;
   /** Retains the tail briefly for settlements without output; otherwise rows use persisted output. */
   readonly finish: (input: CommandOutputTarget) => Effect.Effect<void>;
+  /** Running command rows store output at most once, so on-demand item reads take the live tail. */
+  readonly withLiveOutput: (
+    item: OrchestrationV2TurnItem | null,
+  ) => Effect.Effect<OrchestrationV2TurnItem | null>;
   readonly subscribe: (
     input: CommandOutputTarget,
   ) => Stream.Stream<OrchestrationV2CommandOutputFrame, OrchestrationV2CommandOutputError>;
@@ -317,7 +321,16 @@ export const make = Effect.gen(function* () {
       ),
     );
 
-  return CommandOutputHub.of({ append, finish, subscribe });
+  const withLiveOutput: CommandOutputHubShape["withLiveOutput"] = (item) =>
+    Effect.sync(() => {
+      if (item?.type !== "command_execution" || !isOrchestrationV2WorkActive(item.status)) {
+        return item;
+      }
+      const tail = tails.get(commandKey({ threadId: item.threadId, itemId: item.id }));
+      return tail === undefined ? item : { ...item, output: formatTerminalOutput(tail).text };
+    });
+
+  return CommandOutputHub.of({ append, finish, subscribe, withLiveOutput });
 });
 
 export const layer: Layer.Layer<

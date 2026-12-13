@@ -1159,6 +1159,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         startedAt?: DateTime.Utc;
         recoveredRunId?: RunId | null;
         published?: boolean;
+        outputPublished?: boolean;
       }
     >();
 
@@ -2102,6 +2103,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       return commitShellOutput(shell, next);
     });
 
+    const needsOutputRow = (shell: TrackedShell) =>
+      shell.outputPublished !== true && shell.output.length > 0;
+
     const readShellDelta = (id: string, settled = false) =>
       readShellOutput(id, settled).pipe(
         Effect.tapCause((cause) => Effect.logDebug("Could not read OpenCode shell output.", cause)),
@@ -2144,8 +2148,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     ) {
       const shell = shells.get(id);
       if (shell === undefined) return;
-      // Live output streams via command_output.delta; persist the bounded tail only on settlement.
-      const output = status === "running" ? undefined : shell.output;
+      // Live output streams via command_output.delta. A running row stores output once so the wire
+      // flags it fetchable (the fetch reads the live tail); settlement stores the bounded tail.
+      const output = status !== "running" || needsOutputRow(shell) ? shell.output : undefined;
+      if (output !== undefined) shell.outputPublished = true;
       if (shell.turn === undefined || shell.toolId === undefined || shell.tool === undefined) {
         const updatedAt = yield* DateTime.now;
         const { threadId, itemId } = shellOutputTarget(id, shell);
@@ -2308,7 +2314,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               );
               shells.delete(id);
             } else {
-              if (shell.published !== true) yield* emitShell(id, "running");
+              if (shell.published !== true || needsOutputRow(shell))
+                yield* emitShell(id, "running");
               yield* emitShellOutputDelta(id, delta, fromStart);
             }
           }).pipe(
@@ -4307,6 +4314,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                   )
                     return;
                   const delta = commitShellOutput(shell, next);
+                  if (needsOutputRow(shell)) yield* emitShell(snapshot.id, "running");
                   yield* emitShellOutputDelta(snapshot.id, delta, snapshot.cursor === 0);
                 }),
               ),

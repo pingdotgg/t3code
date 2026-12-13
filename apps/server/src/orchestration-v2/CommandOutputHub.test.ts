@@ -152,6 +152,7 @@ const writeCommandItem = (
         },
       ],
     });
+    return item;
   });
 
 const subscribeFrames = (threadId: ThreadId) =>
@@ -305,6 +306,18 @@ layer("CommandOutputHub", (it) => {
       });
       const late = yield* subscribeFrames(threadId);
       assert.equal((yield* takeFrame(late)).text, "retained\nmore\n");
+    }),
+  );
+
+  it.effect("an item read gets a running command's live tail, not a settled one's", () =>
+    Effect.gen(function* () {
+      const hub = yield* CommandOutputHub.CommandOutputHub;
+      const threadId = yield* seedThread;
+      const running = yield* writeCommandItem(threadId, { status: "running", output: "first\n" });
+      yield* hub.append({ threadId, itemId: ITEM_ID, chunk: "first\nready\n" });
+      assert.deepInclude(yield* hub.withLiveOutput(running), { output: "first\nready\n" });
+      const settled = { ...running, status: "completed" as const, output: "done\n" };
+      assert.equal(yield* hub.withLiveOutput(settled), settled);
     }),
   );
 });
