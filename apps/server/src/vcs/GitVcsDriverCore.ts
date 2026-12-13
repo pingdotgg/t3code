@@ -2837,6 +2837,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       readonly detail: string;
     }
   >();
+  // Bumped when status sees a cwd's untracked roots change, so a listing that overlapped the change
+  // cannot store a failure for roots that are gone.
+  const untrackedRootsGenerations = new Map<
+    string,
+    { readonly roots: string; readonly generation: number }
+  >();
+  let untrackedRootsGeneration = 0;
   // Keyed by cwd: the HEAD and merge base whose totals diff failed, retried after a backoff.
   const branchTotalsDiffFailures = new Map<
     string,
@@ -4486,8 +4493,19 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
     // Refreshes that skip totals still see the roots change, so a returning root is scanned again.
     const totalsCwd = repositoryPaths?.worktreeRoot ?? cwd;
-    if (untrackedTotalsFailures.get(totalsCwd)?.roots !== untrackedRoots.join("\0")) {
+    const untrackedRootsKey = untrackedRoots.join("\0");
+    if (untrackedTotalsFailures.get(totalsCwd)?.roots !== untrackedRootsKey) {
       untrackedTotalsFailures.delete(totalsCwd);
+    }
+    let rootsGeneration = untrackedRootsGenerations.get(totalsCwd);
+    if (rootsGeneration?.roots !== untrackedRootsKey) {
+      rootsGeneration = { roots: untrackedRootsKey, generation: ++untrackedRootsGeneration };
+      untrackedRootsGenerations.delete(totalsCwd);
+      untrackedRootsGenerations.set(totalsCwd, rootsGeneration);
+      if (untrackedRootsGenerations.size > STATUS_UPSTREAM_REFRESH_CACHE_CAPACITY) {
+        const oldestKey = untrackedRootsGenerations.keys().next().value;
+        if (oldestKey !== undefined) untrackedRootsGenerations.delete(oldestKey);
+      }
     }
 
     // A checkout or commit between rev-parse and status invalidates the pinned diff.
@@ -4525,6 +4543,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         options?.includeBranchChanges
           ? readBranchChangeTotals(totalsCwd, refName, {
               untrackedRoots,
+              untrackedRootsGeneration: rootsGeneration.generation,
               headOid,
               ...(cwd === repositoryPaths?.worktreeRoot && pinnedHead === headOid
                 ? { workingTreeTotals: { insertions, deletions } }
@@ -6261,6 +6280,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     branch: string | null,
     options?: {
       readonly untrackedRoots: ReadonlyArray<string>;
+      readonly untrackedRootsGeneration: number;
       readonly headOid: string | null;
       readonly workingTreeTotals?: { readonly insertions: number; readonly deletions: number };
       readonly indexPath?: string;
@@ -6329,19 +6349,24 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
           );
     if ("unavailable" in untracked) {
-      const count = remembered?.roots === rootsKey ? remembered.count + 1 : 1;
-      untrackedTotalsFailures.delete(cwd);
-      untrackedTotalsFailures.set(cwd, {
-        roots: rootsKey,
-        count,
-        retryAt:
-          (yield* Clock.currentTimeMillis) +
-          Math.min(UNTRACKED_TOTALS_RETRY_MIN_MS * 2 ** (count - 1), UNTRACKED_TOTALS_RETRY_MAX_MS),
-        detail: untracked.unavailable,
-      });
-      if (untrackedTotalsFailures.size > STATUS_UPSTREAM_REFRESH_CACHE_CAPACITY) {
-        const oldestKey = untrackedTotalsFailures.keys().next().value;
-        if (oldestKey !== undefined) untrackedTotalsFailures.delete(oldestKey);
+      if (untrackedRootsGenerations.get(cwd)?.generation === options?.untrackedRootsGeneration) {
+        const count = remembered?.roots === rootsKey ? remembered.count + 1 : 1;
+        untrackedTotalsFailures.delete(cwd);
+        untrackedTotalsFailures.set(cwd, {
+          roots: rootsKey,
+          count,
+          retryAt:
+            (yield* Clock.currentTimeMillis) +
+            Math.min(
+              UNTRACKED_TOTALS_RETRY_MIN_MS * 2 ** (count - 1),
+              UNTRACKED_TOTALS_RETRY_MAX_MS,
+            ),
+          detail: untracked.unavailable,
+        });
+        if (untrackedTotalsFailures.size > STATUS_UPSTREAM_REFRESH_CACHE_CAPACITY) {
+          const oldestKey = untrackedTotalsFailures.keys().next().value;
+          if (oldestKey !== undefined) untrackedTotalsFailures.delete(oldestKey);
+        }
       }
       return yield* new GitCommandError({
         operation: "GitVcsDriver.readBranchChangeTotals",
