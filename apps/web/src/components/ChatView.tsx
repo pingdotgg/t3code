@@ -379,6 +379,12 @@ import {
 } from "./chat/PanelLayoutControls";
 import type { ExpandedImagePreview } from "./chat/ExpandedImagePreview";
 import { ThreadDetailsPanel } from "./chat/ThreadDetailsPanel";
+import {
+  ThreadDetailsContext,
+  ThreadDetailsUsage,
+  type ThreadDetailsUsageInput,
+} from "./chat/ThreadDetailsUsage";
+import { resolveThreadDetailsVisibility } from "./chat/threadDetailsItems";
 import { NoActiveThreadState } from "./NoActiveThreadState";
 import {
   offersWorkspaceModes,
@@ -502,6 +508,7 @@ type ChatViewProps =
       forceExpandedMobileComposer?: boolean;
       /** A side chat in its parent's right panel; the parent keeps the keyboard and workspace UI. */
       embedded?: SideChatParentPanel;
+      showEmbeddedUsage?: boolean;
       routeKind: "server";
       draftId?: never;
     }
@@ -515,6 +522,24 @@ type ChatViewProps =
       routeKind: "draft";
       draftId: DraftId;
     };
+
+function EmbeddedUsage({
+  environmentId,
+  usage,
+}: {
+  environmentId: EnvironmentId;
+  usage: ThreadDetailsUsageInput;
+}) {
+  const visible = useClientSettings(resolveThreadDetailsVisibility);
+  return (
+    <div className="max-h-40 shrink-0 overflow-y-auto border-b border-border/65 empty:hidden">
+      {visible.usage ? <ThreadDetailsUsage {...usage} environmentId={environmentId} /> : null}
+      {visible.context && usage.contextWindow ? (
+        <ThreadDetailsContext usage={usage.contextWindow} />
+      ) : null}
+    </div>
+  );
+}
 
 const DismissedFallbackWindowSchema = Schema.NullOr(Schema.String);
 
@@ -3985,6 +4010,13 @@ export default function ChatView(props: ChatViewProps) {
     worktreePath: detailsWorktreePath,
   } = activeThread;
   const detailsTaskList = embedded ? null : findLatestTaskList(serverProjection);
+  const threadUsage = {
+    providerInstanceId: activeProviderInstanceId,
+    model: activeUsageModel,
+    providers: providerStatuses,
+    sources: serverConfig?.usageLimitSources ?? EMPTY_USAGE_LIMIT_SOURCES,
+    contextWindow: activeContextWindow,
+  };
 
   const content = (
     <div
@@ -4010,6 +4042,9 @@ export default function ChatView(props: ChatViewProps) {
         inert={rightPanelMaximized}
         onMouseUp={preventMiddleClickPasteOutsideEditable}
       >
+        {props.embedded && props.showEmbeddedUsage ? (
+          <EmbeddedUsage environmentId={environmentId} usage={threadUsage} />
+        ) : null}
         {embedded ? null : (
           <header
             ref={threadPanelPopoverAnchorRef}
@@ -4666,13 +4701,7 @@ export default function ChatView(props: ChatViewProps) {
                   onAddProjectScript={saveProjectScriptStable}
                   onUpdateProjectScript={updateProjectScriptStable}
                   onDeleteProjectScript={deleteProjectScriptStable}
-                  usage={{
-                    providerInstanceId: activeProviderInstanceId,
-                    model: activeUsageModel,
-                    providers: providerStatuses,
-                    sources: serverConfig?.usageLimitSources ?? EMPTY_USAGE_LIMIT_SOURCES,
-                    contextWindow: activeContextWindow,
-                  }}
+                  usage={threadUsage}
                   taskList={detailsTaskList}
                 />
 

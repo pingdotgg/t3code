@@ -734,6 +734,7 @@ export function ProjectCoordinatorHubPage(props: { readonly projectKey: string }
                 threadId={coordinatorRef.threadId}
                 routeKind="server"
                 embedded={hubParentPanel}
+                showEmbeddedUsage
               />
             </div>
           </>
