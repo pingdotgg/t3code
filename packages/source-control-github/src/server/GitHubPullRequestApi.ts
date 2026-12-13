@@ -65,7 +65,9 @@ import {
 } from "./pullRequestMutations.graphql.ts";
 import {
   PullRequestActionState,
+  PullRequestActionStateEnterprise,
   PullRequestCore,
+  PullRequestCoreEnterprise,
   PullRequestReadsGraphQLGroup,
   type PullRequestMergeRules,
   type RepositoryMergeMethods,
@@ -411,7 +413,13 @@ const toleratingMissingPullRef =
       ),
     );
 const decodePullRequestCore = Schema.decodeUnknownEffect(PullRequestCore.result);
+const decodePullRequestCoreEnterprise = Schema.decodeUnknownEffect(
+  PullRequestCoreEnterprise.result,
+);
 const decodePullRequestActionState = Schema.decodeUnknownEffect(PullRequestActionState.result);
+const decodePullRequestActionStateEnterprise = Schema.decodeUnknownEffect(
+  PullRequestActionStateEnterprise.result,
+);
 
 /** A large pull request can produce a multi-megabyte patch; past this it is truncated. */
 const DIFF_MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
@@ -1752,24 +1760,30 @@ export const make = Effect.gen(function* () {
   const getPullRequestDetail: GitHubPullRequestApi["Service"]["getPullRequestDetail"] = (input) => {
     const { owner, name } = parseRepositorySelector(input.repository);
     const operation = "getPullRequestDetail";
-    const read = (requestedReviewers: number) =>
-      client
-        .PullRequestCore({
-          owner,
-          name,
-          number: input.number,
-          headRef: `refs/pull/${input.number}/head`,
-          required: asksRequired(input.host),
-          requestedReviewers,
-          mergeQueue: input.host.toLowerCase() === "github.com",
-          branchRules: input.host.toLowerCase() === "github.com",
-        })
-        .pipe(toleratingMissingPullRef(decodePullRequestCore));
+    const githubDotCom = input.host.toLowerCase() === "github.com";
+    const read = (requestedReviewers: number) => {
+      const variables = {
+        owner,
+        name,
+        number: input.number,
+        headRef: `refs/pull/${input.number}/head`,
+        required: asksRequired(input.host),
+        requestedReviewers,
+        mergeQueue: githubDotCom,
+      };
+      return githubDotCom
+        ? client
+            .PullRequestCore({ ...variables, branchRules: true })
+            .pipe(toleratingMissingPullRef(decodePullRequestCore))
+        : client
+            .PullRequestCoreEnterprise(variables)
+            .pipe(toleratingMissingPullRef(decodePullRequestCoreEnterprise));
+    };
     return SourceControlRateLimit.Interactive.pipe(
       Effect.flatMap((allowReserve) =>
         readRequestedReviewers(input, 100, read).pipe(
           graphql({ ...input, operation, allowReserve }),
-          Effect.flatMap((result) =>
+          Effect.flatMap((result: PullRequestCore.Result) =>
             found({ ...input, operation })(toPullRequestCore(result)).pipe(
               Effect.filterOrElse(
                 (core) => !core.checksTruncated,
@@ -1789,7 +1803,7 @@ export const make = Effect.gen(function* () {
               Effect.flatMap((core) => {
                 const repository = result.repository;
                 const pr = repository?.pullRequest;
-                if (repository == null || pr == null) return Effect.succeed(core);
+                if (!githubDotCom || repository == null || pr == null) return Effect.succeed(core);
                 return readPullRequestMergeCapabilities(
                   { ...input, operation, allowReserve },
                   repository,
@@ -3092,23 +3106,28 @@ export const make = Effect.gen(function* () {
         const { owner, name } = parseRepositorySelector(input.repository);
         // Fresh head and merge-queue state determine the mutation's revision and route.
         const target = { ...input, operation: "runPullRequestAction" };
-        const branchRules =
-          input.host.toLowerCase() === "github.com" &&
-          (action === "merge" || action === "enable-auto-merge");
-        const repository = yield* client
-          .PullRequestActionState({
-            owner,
-            name,
-            number: input.number,
-            headRef: `refs/pull/${input.number}/head`,
-            branchRules,
-          })
-          .pipe(
-            toleratingMissingPullRef(decodePullRequestActionState),
-            graphql({ ...target, allowReserve: true }),
-            Effect.map((result) => result.repository),
-            Effect.flatMap(found(target)),
-          );
+        const variables = {
+          owner,
+          name,
+          number: input.number,
+          headRef: `refs/pull/${input.number}/head`,
+        };
+        const read =
+          input.host.toLowerCase() === "github.com"
+            ? client
+                .PullRequestActionState({
+                  ...variables,
+                  branchRules: action === "merge" || action === "enable-auto-merge",
+                })
+                .pipe(toleratingMissingPullRef(decodePullRequestActionState))
+            : client
+                .PullRequestActionStateEnterprise(variables)
+                .pipe(toleratingMissingPullRef(decodePullRequestActionStateEnterprise));
+        const repository = yield* read.pipe(
+          graphql({ ...target, allowReserve: true }),
+          Effect.map((result: PullRequestActionState.Result) => result.repository),
+          Effect.flatMap(found(target)),
+        );
         const state = yield* found(target)(repository.pullRequest);
         if (action === "disable-auto-merge") {
           return yield* actionSummary(
