@@ -156,14 +156,22 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
     private lazy var column = ComposerStack(rows: [notice, rewindNotice, freshNotice, editNotice, savedDraft, offlineButton],
                                             content: [suggestions, surface])
 
-    static func removeDrafts(environmentID: String) {
+    static func failedToSave(_ keys: Dictionary<String, ComposerDraft>.Keys) {
+        for composer in live.allObjects {
+            guard let key = composer.draftKey, keys.contains(key) else { continue }
+            composer.error(String(localized: "Couldn’t save"))
+        }
+    }
+
+    @discardableResult
+    static func removeDrafts(environmentID: String) -> Bool {
         for composer in live.allObjects where composer.target?.id.hasPrefix(environmentID + "/") == true {
             composer.editor.undoManager?.removeAllActions(withTarget: composer.editor)
             composer.target = nil
             composer.draftIdentity = UUID()
         }
-        ComposerDrafts.remove(environmentID: environmentID)
         ComposerModelKey.forget(in: environmentID)
+        return ComposerDrafts.remove(environmentID: environmentID)
     }
 
     private static let live = NSHashTable<ComposerViewController>.weakObjects()
@@ -206,9 +214,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
     private static func promote(_ source: ComposerDraft, from key: String, to destination: String) -> Bool {
         guard key != destination, var value = ComposerDrafts.readIfValid(destination) else { return false }
         value.mergeAfterLaunch(source)
-        ComposerDrafts.save(value, for: destination)
-        ComposerDrafts.save(.init(), for: key)
-        ComposerDrafts.persist()
+        guard ComposerDrafts.commit([destination: value, key: .init()]) else { return false }
         for composer in live.allObjects {
             if composer.draftKey == key {
                 composer.target?.id = destination
@@ -295,8 +301,10 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
             // Never persist replies under the old project key. A relaunch would strand them there.
             guard promote(value, from: key, to: reply.environmentID + "/thread/" + created.id) else { return false }
         } else {
-            ComposerDrafts.save(value, for: key)
-            ComposerDrafts.persist()
+            guard ComposerDrafts.commit([key: value]) else {
+                delivering.remove(attempt.messageID)
+                return false
+            }
             for composer in live.allObjects where composer.draftKey == key {
                 composer.applyDelivery(value)
             }
@@ -375,14 +383,15 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
                                directory: launch ? chat.project.workspaceRoot : chat.cwd, branch: chat.thread?.branch,
                                selection: selection, previous: launch ? nil : current,
                                launchDraft: launch ? key : nil, cachedModelFingerprint: chat.detail?.offlineModel?.fingerprint)
+        let previous = draft
         draft.queue.append(send)
         if launch { draft.choice = selection }
         draft.acknowledge(attempt.message)
+        guard ComposerDrafts.commit([key: draft]) else { draft = previous; return }
         error(nil)
         showDraft(focusEditor: false)
         if launch { chat.updateWorkspaceTitle() }
         editor.undoManager?.removeAllActions(withTarget: editor)
-        persist()
         UIImpactFeedbackGenerator(style: .light, view: self.send).impactOccurred()
         UIAccessibility.post(notification: .announcement, argument: String(localized: "Queued for delivery"))
     }
@@ -542,12 +551,13 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
             pending = PendingSend(threadID: threadID ?? UUID().uuidString, workspace: workspace, message: message)
         }
         let previousFiles = draft.pendingSend?.message.attachments ?? []
-        draft.workspace = workspace
-        draft.choiceSubmitted = choiceSubmitted
-        draft.pendingSend = pending
-        ComposerDrafts.save(draft, for: target.id)
         // The server can commit before the normal draft debounce fires.
-        persist()
+        var sending = draft
+        sending.workspace = workspace
+        sending.choiceSubmitted = choiceSubmitted
+        sending.pendingSend = pending
+        guard ComposerDrafts.commit([target.id: sending]) else { throw ComposerProblem("Couldn’t save") }
+        draft = sending
         ComposerDrafts.removeUnused(previousFiles)
         return pending
     }

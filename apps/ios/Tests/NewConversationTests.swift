@@ -212,14 +212,14 @@ final class NewConversationTests: XCTestCase {
             ComposerDrafts.remove(environmentID: environment)
             file.remove()
         }
-        let unreadable = "composer.draft." + environment + "/new/p"
+        let unreadable = environment + "/new/p"
         let data = Data("unreadable".utf8)
-        UserDefaults.standard.set(data, forKey: unreadable)
+        try DraftStore.open().write([unreadable: data])
         let key = try XCTUnwrap(SavedDraft.start(environmentID: environment, projectID: "p", open: []))
         ComposerDrafts.save(ComposerDraft(attachments: [file]), for: environment + "/" + key)
         let saved = try XCTUnwrap(SavedDraft.read(environment + "/" + key, environmentID: environment))
         XCTAssertFalse(saved.discard(open: []))
-        XCTAssertEqual(UserDefaults.standard.data(forKey: unreadable), data)
+        XCTAssertEqual(try DraftStore.open().read(unreadable), data)
         XCTAssertTrue(FileManager.default.fileExists(atPath: file.fileURL.path))
     }
 }

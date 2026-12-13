@@ -1,4 +1,5 @@
 import Foundation
+import SQLite3
 
 struct ComposerSubmission: Sendable {
     let text: String
@@ -502,16 +503,165 @@ extension ComposerDraft {
     }
 }
 
+// Keep a draft, its queued replies and its delivery ID together. Moving a draft
+// from a new conversation to a thread must also remove the old row atomically.
+final class DraftStore: @unchecked Sendable {
+    // After initialization all access to the connection runs on this queue.
+    // An explicit Send or discard waits for older saves before it can commit.
+    private let disk = DispatchQueue(label: "T3.drafts", qos: .userInitiated)
+    private let db: OpaquePointer
+    @MainActor private static var active: DraftStore?
+
+    @MainActor static func open() throws -> DraftStore {
+        if let active { return active }
+        let store = try DraftStore(at: URL.applicationSupportDirectory.appending(path: "Drafts.sqlite"), defaults: .standard)
+        active = store
+        return store
+    }
+
+    init(at file: URL, defaults: UserDefaults) throws {
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        var handle: OpaquePointer?
+        let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FILEPROTECTION_COMPLETE
+        guard sqlite3_open_v2(file.path, &handle, flags, nil) == SQLITE_OK, let handle else {
+            sqlite3_close(handle)
+            throw ComposerProblem("Couldn’t save")
+        }
+        db = handle
+        try execute("PRAGMA secure_delete = ON")
+        let prefix = "composer.draft."
+        let prior = defaults.dictionaryRepresentation().filter { $0.key.hasPrefix(prefix) }
+        let version = try statement("PRAGMA user_version") { query in
+            try check(sqlite3_step(query), is: SQLITE_ROW)
+            return sqlite3_column_int(query, 0)
+        }
+        if version == 0 {
+            // Preferences can outlive a successful removal on disk. Import once,
+            // even if a later update finds old queued sends in preferences again.
+            try transaction {
+                try execute("CREATE TABLE drafts (id TEXT PRIMARY KEY, body BLOB NOT NULL) WITHOUT ROWID")
+                for (key, value) in prior {
+                    try set(String(key.dropFirst(prefix.count)), value as? Data ?? Data())
+                }
+                try execute("PRAGMA user_version = 1")
+            }
+        }
+        guard version <= 1 else { throw ComposerProblem("Couldn’t save") }
+        for key in prior.keys { defaults.removeObject(forKey: key) }
+    }
+
+    deinit { sqlite3_close(db) }
+
+    private func check(_ result: Int32, is expected: Int32 = SQLITE_OK) throws {
+        guard result == expected else { throw ComposerProblem("Couldn’t save") }
+    }
+
+    private func execute(_ sql: String) throws {
+        try check(sqlite3_exec(db, sql, nil, nil, nil))
+    }
+
+    private func statement<T>(_ sql: String, _ work: (OpaquePointer) throws -> T) throws -> T {
+        var query: OpaquePointer?
+        try check(sqlite3_prepare_v2(db, sql, -1, &query, nil))
+        guard let query else { throw ComposerProblem("Couldn’t save") }
+        defer { sqlite3_finalize(query) }
+        return try work(query)
+    }
+
+    private func transaction(_ work: () throws -> Void) throws {
+        try execute("BEGIN IMMEDIATE")
+        do {
+            try work()
+            try execute("COMMIT")
+        } catch {
+            try? execute("ROLLBACK")
+            throw error
+        }
+    }
+
+    func keys() throws -> Set<String> {
+        try disk.sync {
+            try statement("SELECT id FROM drafts") { query in
+                var result: Set<String> = []
+                while true {
+                    let step = sqlite3_step(query)
+                    if step == SQLITE_DONE { return result }
+                    try check(step, is: SQLITE_ROW)
+                    guard let text = sqlite3_column_text(query, 0) else { throw ComposerProblem("Couldn’t save") }
+                    let count = Int(sqlite3_column_bytes(query, 0))
+                    result.insert(String(decoding: UnsafeBufferPointer(start: text, count: count), as: UTF8.self))
+                }
+            }
+        }
+    }
+
+    func read(_ key: String) throws -> Data? {
+        try disk.sync {
+            try statement("SELECT body FROM drafts WHERE id = ?") { query in
+                try bind(key, to: query)
+                let step = sqlite3_step(query)
+                if step == SQLITE_DONE { return nil }
+                try check(step, is: SQLITE_ROW)
+                guard let bytes = sqlite3_column_blob(query, 0) else { return Data() }
+                return Data(bytes: bytes, count: Int(sqlite3_column_bytes(query, 0)))
+            }
+        }
+    }
+
+    func write(_ changes: [String: Data?]) throws {
+        try disk.sync { try apply(changes) }
+    }
+
+    func saveWhileTyping(_ drafts: [String: ComposerDraft], completion: @escaping @MainActor @Sendable (Bool) -> Void) {
+        disk.async { [self] in
+            let saved = (try? apply(Self.encode(drafts))) != nil
+            DispatchQueue.main.async { completion(saved) }
+        }
+    }
+
+    static func encode(_ drafts: [String: ComposerDraft]) throws -> [String: Data?] {
+        try drafts.mapValues { $0 == ComposerDraft() ? nil : try JSONEncoder().encode($0) }
+    }
+
+    private func apply(_ changes: [String: Data?]) throws {
+        try transaction {
+            for (key, value) in changes { try set(key, value) }
+        }
+    }
+
+    private static let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+
+    private func bind(_ key: String, to query: OpaquePointer) throws {
+        try check(sqlite3_bind_text(query, 1, key, Int32(key.utf8.count), Self.transient))
+    }
+
+    private func set(_ key: String, _ value: Data?) throws {
+        let sql = value == nil ? "DELETE FROM drafts WHERE id = ?" : "INSERT OR REPLACE INTO drafts VALUES (?, ?)"
+        try statement(sql) { query in
+            try bind(key, to: query)
+            if let value {
+                try value.withUnsafeBytes { bytes in
+                    try check(sqlite3_bind_blob64(query, 2, bytes.baseAddress, UInt64(bytes.count), Self.transient))
+                }
+            }
+            try check(sqlite3_step(query), is: SQLITE_DONE)
+        }
+    }
+}
+
 @MainActor enum ComposerDrafts {
     static let didPersist = Notification.Name("ComposerDrafts.didPersist")
-    private static let prefix = "composer.draft."
-    private static var changes: [String: ComposerDraft] = [:]
+    private final class Change {
+        let draft: ComposerDraft
+        init(_ draft: ComposerDraft) { self.draft = draft }
+    }
+
+    private static var changes: [String: Change] = [:]
     private static var flush: Task<Void, Never>?
 
     static func keys(startingWith start: String) -> [String] {
-        let saved = UserDefaults.standard.dictionaryRepresentation().keys
-            .filter { $0.hasPrefix(prefix + start) }.map { String($0.dropFirst(prefix.count)) }
-        return Array(Set(saved).union(changes.keys.filter { $0.hasPrefix(start) }))
+        let saved = (try? DraftStore.open().keys()) ?? []
+        return saved.union(changes.keys).filter { $0.hasPrefix(start) }
     }
 
     static func read(_ key: String) -> ComposerDraft {
@@ -519,10 +669,12 @@ extension ComposerDraft {
     }
 
     static func readIfValid(_ key: String) -> ComposerDraft? {
-        if let draft = changes[key] { return draft }
-        guard let value = UserDefaults.standard.object(forKey: prefix + key) else { return .init() }
-        guard let data = value as? Data else { return nil }
-        guard var draft = try? JSONDecoder().decode(ComposerDraft.self, from: data) else { return nil }
+        if let change = changes[key] { return change.draft }
+        let bytes: Data?
+        do { bytes = try DraftStore.open().read(key) }
+        catch { return nil }
+        guard let bytes else { return .init() }
+        guard var draft = try? JSONDecoder().decode(ComposerDraft.self, from: bytes) else { return nil }
         if let old = draft.outbox, draft.queue.isEmpty {
             draft.outbox = nil
             draft.queue = [old]
@@ -532,24 +684,45 @@ extension ComposerDraft {
     }
 
     static func save(_ draft: ComposerDraft, for key: String) {
-        changes[key] = draft
+        changes[key] = Change(draft)
         guard flush == nil else { return }
         flush = Task {
             try? await Task.sleep(for: .milliseconds(200))
-            persist()
             flush = nil
+            guard !changes.isEmpty else { return }
+            let batch = changes
+            do {
+                try DraftStore.open().saveWhileTyping(batch.mapValues(\.draft)) { saved in
+                    // A newer edit, delivery or account removal can finish before this callback.
+                    let current = batch.filter { changes[$0.key] === $0.value }.mapValues(\.draft)
+                    if saved { didSave(current) }
+                    else { ComposerViewController.failedToSave(current.keys) }
+                }
+            } catch {
+                ComposerViewController.failedToSave(batch.mapValues(\.draft).keys)
+            }
         }
     }
 
-    static func persist() {
-        for (key, draft) in changes {
-            let value = draft == ComposerDraft() ? nil : try? JSONEncoder().encode(draft)
-            UserDefaults.standard.set(value, forKey: prefix + key)
+    @discardableResult
+    static func persist() -> Bool { commit(changes.mapValues(\.draft)) }
+
+    static func commit(_ drafts: [String: ComposerDraft]) -> Bool {
+        guard !drafts.isEmpty else { return true }
+        do {
+            try DraftStore.open().write(DraftStore.encode(drafts))
+        } catch {
+            ComposerViewController.failedToSave(drafts.keys)
+            return false
         }
-        guard !changes.isEmpty else { return }
-        let saved = changes
-        changes.removeAll()
-        NotificationCenter.default.post(name: didPersist, object: saved)
+        didSave(drafts)
+        return true
+    }
+
+    private static func didSave(_ drafts: [String: ComposerDraft]) {
+        guard !drafts.isEmpty else { return }
+        for key in drafts.keys { changes[key] = nil }
+        NotificationCenter.default.post(name: didPersist, object: drafts)
     }
 
     // Another draft or an unconfirmed send can still reference the same local file.
@@ -557,7 +730,8 @@ extension ComposerDraft {
         guard !files.isEmpty else { return [] }
         var unused = Set(files.map(\.id)).subtracting(DraftUndoFiles.holds.keys)
         guard !unused.isEmpty else { return [] }
-        for id in keys(startingWith: "") where id != key {
+        guard let saved = try? DraftStore.open().keys() else { return nil }
+        for id in saved.union(changes.keys) where id != key {
             guard let saved = readIfValid(id) else { return nil }
             unused.subtract(saved.localFiles.map(\.id))
             if unused.isEmpty { return [] }
@@ -569,15 +743,18 @@ extension ComposerDraft {
         unusedFiles(files)?.forEach { $0.remove() }
     }
 
-    static func remove(environmentID: String) {
+    @discardableResult
+    static func remove(environmentID: String) -> Bool {
+        guard let saved = try? DraftStore.open().keys() else { return false }
         var files: [ComposerAttachment] = []
-        for id in keys(startingWith: environmentID + "/") {
-            let draft = read(id)
-            files += draft.localFiles
-            changes[id] = .init()
+        var cleared: [String: ComposerDraft] = [:]
+        for id in saved.union(changes.keys) where id.hasPrefix(environmentID + "/") {
+            files += read(id).localFiles
+            cleared[id] = .init()
         }
-        persist()
+        guard commit(cleared) else { return false }
         removeUnused(files)
+        return true
     }
 }
 

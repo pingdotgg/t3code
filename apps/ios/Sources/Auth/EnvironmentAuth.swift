@@ -417,7 +417,7 @@ actor EnvironmentAuth {
 
     private static func discardLocalData(_ id: String) async throws {
         async let purge: Void = WorkspaceData.purgeCache(environmentID: id)
-        await ComposerViewController.removeDrafts(environmentID: id)
+        let removedDrafts = await ComposerViewController.removeDrafts(environmentID: id)
         ReviewDrafts.remove(environmentID: id)
         ReviewSavedViews.remove(environmentID: id)
         SidebarTags.remove(for: id)
@@ -429,6 +429,7 @@ actor EnvironmentAuth {
         try await SavedPages.remove(id)
         try await FileEdits.shared.remove(environment: id)
         try await purge
+        if !removedDrafts { throw ComposerProblem("Couldn’t save") }
     }
 
     func pair(_ link: String, addingRouteTo machine: SavedEnvironment? = nil) async throws -> SavedEnvironment {

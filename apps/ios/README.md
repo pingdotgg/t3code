@@ -17,6 +17,8 @@ Use a separate T3 home directory for the prototype host. It adds a database migr
 
 The prototype uses the T3 Connect service and the [development mobile callback](../../docs/operations/02_connect-setup.md). The system browser handles sign-in. The full account callback still needs verification with a real account.
 
+If you update from Build 126 or earlier, install over the existing app to keep its data. The app moves your saved message drafts, queued replies and pending sends to protected storage on the phone. Older builds cannot read changes saved in the new format. Before you switch back to an older build, copy any unsent text and check pending sends.
+
 ## Widgets and Live Activities
 
 In the **T3Code** scheme, open **Settings → This device**. Turn on **Agent activity**, **Subscription usage** or **Live Activities**. All three start off. To add a widget to the Home Screen or Lock Screen, select **T3 Native** in the widget gallery.

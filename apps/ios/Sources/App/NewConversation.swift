@@ -265,8 +265,10 @@ extension ComposerReference {
         let environment = target.environment.id
         let key = Self.start(environmentID: environment, projectID: project.id, open: target.reservedDraftIDs)
         let id = environment + "/" + (key ?? "new/" + project.id)
-        ComposerDrafts.save(copy, for: id)
-        ComposerDrafts.persist()
+        guard ComposerDrafts.commit([id: copy]) else {
+            copy.attachments.forEach { $0.remove() }
+            throw ComposerProblem("Couldn’t save")
+        }
         return id
     }
 
@@ -274,8 +276,7 @@ extension ComposerReference {
         let id = preview.id
         guard canDiscard(open: open), ComposerDrafts.readIfValid(id) == draft,
               let unused = ComposerDrafts.unusedFiles(draft.localFiles, excluding: id) else { return false }
-        ComposerDrafts.save(.init(), for: id)
-        ComposerDrafts.persist()
+        guard ComposerDrafts.commit([id: .init()]) else { return false }
         unused.forEach { $0.remove() }
         return true
     }
