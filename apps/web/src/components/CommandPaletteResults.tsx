@@ -4,7 +4,7 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import { type ResolvedKeybindingsConfig } from "@t3tools/contracts";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { ChevronRightIcon } from "lucide-react";
-import { type RefObject, useState } from "react";
+import { Fragment, type RefObject, useState } from "react";
 import { T } from "gt-react";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
@@ -200,12 +200,17 @@ function ThreadRowContext({
 }) {
   if (!item.threadSearch || !(item.threadContentMatch || item.matchHint)) return null;
   // A "Project: …" hint already names the project.
-  const context = [item.threadSearch.projectTitle, item.threadSearch.environmentLabel]
-    .filter((part) => part && part !== item.matchHint?.text)
-    .join(" · ");
-  return context ? (
+  const parts = [item.threadSearch.projectTitle, item.threadSearch.environmentLabel].filter(
+    (part): part is string => !!part && part !== item.matchHint?.text,
+  );
+  return parts.length > 0 ? (
     <span className="max-w-[45%] shrink-0 truncate text-muted-foreground/70 text-xs">
-      {context}
+      {parts.map((part, index) => (
+        <Fragment key={part}>
+          {index > 0 ? " · " : null}
+          <bdi dir={textDirection(part)}>{part}</bdi>
+        </Fragment>
+      ))}
     </span>
   ) : null;
 }
