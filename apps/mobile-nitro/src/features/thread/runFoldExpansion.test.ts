@@ -235,6 +235,32 @@ describe("runFoldExpansion", () => {
     controller.dispose();
   });
 
+  it("forgets a failed load once the fold stops presenting those anchors", async () => {
+    const runId = RunId.make("run-failed");
+    const requested: string[] = [];
+    const controller = createRunFoldExpansionController({
+      loadAnchor: async (workAnchorId) => {
+        requested.push(workAnchorId);
+        return false;
+      },
+      onStateChange: () => {},
+    });
+    const deferredFold = makeFoldEntry(runId, {
+      expanded: true,
+      deferredWorkItemIds: ["anchor-a"],
+    });
+
+    controller.toggle(runId, deferredFold.deferredWorkItemIds);
+    await drainPromises();
+    expect(isRunFoldLoadFailed(deferredFold, controller.getState().failedAnchorsByRun)).toBe(true);
+
+    controller.syncPresentedFolds([makeFoldEntry(runId, { expanded: true })]);
+    controller.syncPresentedFolds([deferredFold]);
+    expect(isRunFoldLoadFailed(deferredFold, controller.getState().failedAnchorsByRun)).toBe(false);
+    expect(requested).toEqual(["anchor-a", "anchor-a"]);
+    controller.dispose();
+  });
+
   it("works again after dispose and activate, ignoring loads started before dispose", async () => {
     const staleRunId = RunId.make("run-stale");
     const runId = RunId.make("run-reactivated");

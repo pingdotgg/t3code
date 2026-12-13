@@ -132,6 +132,13 @@ export function createRunFoldExpansionController(input: {
           attemptedByRun.delete(runId);
         }
       }
+      let failedAnchorsByRun: Map<RunId, string> | null = null;
+      for (const [runId, failedKey] of state.failedAnchorsByRun) {
+        if (activeAnchorsByRun.get(runId) === failedKey) continue;
+        failedAnchorsByRun ??= new Map(state.failedAnchorsByRun);
+        failedAnchorsByRun.delete(runId);
+      }
+      if (failedAnchorsByRun) setState({ expandedRuns: state.expandedRuns, failedAnchorsByRun });
     },
     activate: () => {
       disposed = false;
