@@ -228,6 +228,13 @@ describe("fileReadExcerpt", () => {
     });
   });
 
+  it("ignores a number-like first line in an unnumbered read", () => {
+    const yaml = "2026: launch\nowner: ops";
+    const item = { ...toolItem(yaml), toolName: "view_file", input: { Path: path, path } };
+    expect(fileReadExcerpt(item)).toEqual({ path, startLine: null, lines: yaml.split("\n") });
+    expect(fileReadExcerpt({ ...item, input: { path, Path: path, limit: 2 } })?.startLine).toBe(1);
+  });
+
   it("removes line prefixes from OpenCode reads without an EOF footer", () => {
     const item = {
       ...toolItem("1: hello\n2: </content> literal\n3: world"),

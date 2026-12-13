@@ -532,8 +532,9 @@ export function fileReadExcerpt(item: OrchestrationV2TurnItem): FileReadExcerpt 
       : item.toolName === "Read" && typeof input?.file_path === "string"
         ? TAB_READ_LINE
         : undefined;
-  const first = Number(prefix?.exec(text[0] ?? "")?.[1] ?? continuation?.[2] ?? start);
-  const numbered = prefix ? numberedFileReadLines(text, prefix, first) : null;
+  const numberedFirst = Number(prefix?.exec(text[0] ?? "")?.[1]);
+  const numbered = prefix ? numberedFileReadLines(text, prefix, numberedFirst) : null;
+  const first = numbered ? numberedFirst : Number(continuation?.[2] ?? start);
   const lines = numbered ?? text;
   const partial =
     lines.length > 0 &&
