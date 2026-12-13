@@ -1477,10 +1477,8 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         updateModelOptions(list)
         nav.modalPresentationStyle = .pageSheet
         nav.sheetPresentationController?.detents = [.medium(), .large()]
+        nav.sheetPresentationController?.selectedDetentIdentifier = .large
         nav.sheetPresentationController?.prefersGrabberVisible = true
-        if traitCollection.preferredContentSizeCategory.isAccessibilityCategory {
-            nav.sheetPresentationController?.selectedDetentIdentifier = .large
-        }
         if let workspace = (parent as? ChatController)?.workspace {
             list.onRetry = { [weak workspace, weak nav] in
                 guard let workspace else { return }
@@ -1491,10 +1489,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
                 }
             }
             workspace.placeSheet(nav)
-            if workspace.hasHinge {
-                nav.preferredContentSize.height = 520
-                nav.sheetPresentationController?.selectedDetentIdentifier = .large
-            }
+            if workspace.hasHinge { nav.preferredContentSize.height = 520 }
         }
         present(nav, animated: true)
     }

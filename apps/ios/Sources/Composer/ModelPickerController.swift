@@ -113,7 +113,8 @@ final class ModelPickerController: UITableViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         title = String(localized: "Model")
-        search.placeholder = String(localized: "Search models")
+        search.attributedPlaceholder = NSAttributedString(
+            string: String(localized: "Search models"), attributes: [.foregroundColor: UIColor.label.withAlphaComponent(0.72)])
         search.addTarget(self, action: #selector(filter), for: .editingChanged)
         search.addTarget(search, action: #selector(UIResponder.resignFirstResponder), for: .editingDidEndOnExit)
         navigationItem.titleView = search.header { [weak self] in
