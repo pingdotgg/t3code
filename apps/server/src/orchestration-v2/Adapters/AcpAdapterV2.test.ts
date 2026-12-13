@@ -4952,10 +4952,16 @@ describe("AcpAdapterV2", () => {
   // The session manager releases an idle runtime after 2 minutes only when it can restore it.
   it.live.each([
     { restore: "session/load", agentCapabilities: { loadSession: true }, canResume: true },
-    { restore: "nothing", agentCapabilities: {}, canResume: false },
+    { restore: "no restore capabilities", agentCapabilities: {}, canResume: false },
+    {
+      restore: "a persisted thread but no load or resume support",
+      agentCapabilities: { loadSession: false },
+      initialNativeThreadId: "persisted-session",
+      canResume: false,
+    },
   ])(
-    "reports whether a restarted agent can restore its session with $restore",
-    ({ agentCapabilities, canResume }) =>
+    "opens a fresh session and reports restart support with $restore",
+    ({ agentCapabilities, canResume, initialNativeThreadId }) =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const directory = yield* fileSystem.makeTempDirectoryScoped({
@@ -5014,7 +5020,7 @@ describe("AcpAdapterV2", () => {
             }),
           },
         });
-        const runtime = yield* adapter.openSession({
+        const input = {
           threadId: ThreadId.make("thread-acp-can-resume"),
           providerSessionId: ProviderSessionId.make("provider-session-acp-can-resume"),
           modelSelection: { instanceId, model: "default" },
@@ -5023,8 +5029,12 @@ describe("AcpAdapterV2", () => {
             interactionMode: "default",
             cwd: directory,
           }),
-        });
+          ...(initialNativeThreadId === undefined ? {} : { initialNativeThreadId }),
+        };
+        const runtime = yield* adapter.openSession(input);
         assert.strictEqual(runtime.canResumeAfterRestart, canResume);
+        const thread = yield* runtime.ensureThread(input);
+        assert.equal(thread.nativeThreadRef?.nativeId, sessionId);
       }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
 
