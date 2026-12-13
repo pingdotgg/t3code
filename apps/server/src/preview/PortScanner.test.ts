@@ -51,14 +51,19 @@ const layerForeground = Layer.mock(BackgroundPolicy.BackgroundPolicy)({
   shouldRunOpportunisticWork: Effect.succeed(true),
 });
 
-const layerScanner = PortScanner.layer.pipe(Layer.provide(layerForeground));
+const fixtureServerPid = 100;
+const layerFixtureScanner = (serverPid = fixtureServerPid) =>
+  PortScanner.layer.pipe(Layer.provide(Layer.succeed(HostProcess.ProcessId, serverPid)));
+const layerScanner = (serverPid = fixtureServerPid) =>
+  layerFixtureScanner(serverPid).pipe(Layer.provide(layerForeground));
 
 const layerProbeFailure = (
   run: ProcessRunner.ProcessRunner["Service"]["run"],
   fetch: typeof globalThis.fetch = globalThis.fetch,
   fileSystem: Layer.Layer<FileSystem.FileSystem> = layerNoProc,
+  serverPid = fixtureServerPid,
 ) =>
-  layerScanner.pipe(
+  layerScanner(serverPid).pipe(
     Layer.provide(
       Layer.mergeAll(
         fileSystem,
@@ -97,7 +102,7 @@ const layerLsofScanner = (input: {
   readonly stdout?: () => string;
   readonly backgroundPolicy?: Layer.Layer<BackgroundPolicy.BackgroundPolicy>;
 }) =>
-  PortScanner.layer.pipe(
+  layerFixtureScanner().pipe(
     Layer.provide(
       Layer.mergeAll(
         input.backgroundPolicy ?? layerForeground,
@@ -600,7 +605,7 @@ effectIt.effect.each([
   let lsofSpawns = 0;
   let procWalks = 0;
   const missing = FileSystem.makeNoop({});
-  const layer = layerScanner.pipe(
+  const layer = layerScanner().pipe(
     Layer.provide(
       Layer.mergeAll(
         FileSystem.layerNoop({
@@ -681,7 +686,7 @@ effectIt.effect("ignores a partial Windows netstat snapshot when one query exits
     requests.push(String(input));
     return Promise.resolve(new Response("hello", { headers: { "content-type": "text/html" } }));
   }) as typeof globalThis.fetch;
-  const layer = layerScanner.pipe(
+  const layer = layerScanner().pipe(
     Layer.provide(
       Layer.mergeAll(
         layerNoProc,
@@ -731,58 +736,73 @@ effectIt.effect("ignores a partial Windows netstat snapshot when one query exits
   }).pipe(Effect.provide(layer));
 });
 
-effectIt.effect("rechecks the socket owner before stopping a Linux server without lsof", () => {
-  let holder = "4242";
-  const missing = FileSystem.makeNoop({});
-  const layer = layerProbeFailure(
-    (input) =>
-      input.command === "lsof"
-        ? processProbeFailure(input)
-        : Effect.succeed(processOutput("4242 1 4300\n5000 1 5300\n")),
-    () => Promise.resolve(new Response("app", { headers: { "content-type": "text/html" } })),
-    FileSystem.layerNoop({
-      readFileString: (path) => {
-        if (path === "/proc/net/tcp") {
-          return Effect.succeed(PROC_NET_TCP.split("\n").slice(0, 2).join("\n"));
-        }
-        if (/^\/proc\/(4242|5000)\/comm$/.test(path)) return Effect.succeed("node\n");
-        if (/^\/proc\/(4242|5000)\/environ$/.test(path)) {
-          return Effect.succeed(`${PortScanner.AGENT_THREAD_ENV}=thread-agent\0`);
-        }
-        return missing.readFileString(path);
-      },
-      readDirectory: (path) => {
-        if (path === "/proc") return Effect.succeed(["4242", "5000"]);
-        if (/^\/proc\/(4242|5000)\/fd$/.test(path)) {
-          return Effect.succeed(path === `/proc/${holder}/fd` ? ["3"] : []);
-        }
-        return missing.readDirectory(path);
-      },
-      readLink: (path) =>
-        path === `/proc/${holder}/fd/3` ? Effect.succeed("socket:[5001]") : missing.readLink(path),
-    }),
-  );
+effectIt.effect.each([
+  { serverPid: fixtureServerPid, expected: "stopped" },
+  { serverPid: 5000, expected: "shared-group" },
+])(
+  "rechecks the socket owner before stopping a Linux server without lsof (server PID $serverPid, $expected)",
+  ({ serverPid, expected }) => {
+    let holder = "4242";
+    const missing = FileSystem.makeNoop({});
+    const layer = layerProbeFailure(
+      (input) =>
+        input.command === "lsof"
+          ? processProbeFailure(input)
+          : Effect.succeed(processOutput("4242 1 4300\n5000 1 5300\n")),
+      () => Promise.resolve(new Response("app", { headers: { "content-type": "text/html" } })),
+      FileSystem.layerNoop({
+        readFileString: (path) => {
+          if (path === "/proc/net/tcp") {
+            return Effect.succeed(PROC_NET_TCP.split("\n").slice(0, 2).join("\n"));
+          }
+          if (/^\/proc\/(4242|5000)\/comm$/.test(path)) return Effect.succeed("node\n");
+          if (/^\/proc\/(4242|5000)\/environ$/.test(path)) {
+            return Effect.succeed(`${PortScanner.AGENT_THREAD_ENV}=thread-agent\0`);
+          }
+          return missing.readFileString(path);
+        },
+        readDirectory: (path) => {
+          if (path === "/proc") return Effect.succeed(["4242", "5000"]);
+          if (/^\/proc\/(4242|5000)\/fd$/.test(path)) {
+            return Effect.succeed(path === `/proc/${holder}/fd` ? ["3"] : []);
+          }
+          return missing.readDirectory(path);
+        },
+        readLink: (path) =>
+          path === `/proc/${holder}/fd/3`
+            ? Effect.succeed("socket:[5001]")
+            : missing.readLink(path),
+      }),
+      serverPid,
+    );
 
-  return Effect.gen(function* () {
-    const signal = vi.spyOn(ProcessGroup, "signalProcessGroup").mockImplementation(() => {
-      throw Object.assign(new Error("No such process"), { code: "ESRCH" });
-    });
-    yield* Effect.addFinalizer(() => Effect.sync(() => signal.mockRestore()));
-    const scanner = yield* PortScanner.PortDiscovery;
-    expect(yield* scanner.scan()).toMatchObject([{ pid: 4242, port: 8765 }]);
+    return Effect.gen(function* () {
+      const signal = vi.spyOn(ProcessGroup, "signalProcessGroup").mockImplementation(() => {
+        throw Object.assign(new Error("No such process"), { code: "ESRCH" });
+      });
+      yield* Effect.addFinalizer(() => Effect.sync(() => signal.mockRestore()));
+      const scanner = yield* PortScanner.PortDiscovery;
+      expect(yield* scanner.scan()).toMatchObject([{ pid: 4242, port: 8765 }]);
 
-    // The socket outlives its original holder. Its old pid now belongs to another agent job.
-    holder = "5000";
-    const result = yield* scanner
-      .stopServer({ pid: 4242, port: 8765 })
-      .pipe(Effect.match({ onFailure: (error) => error.reason, onSuccess: () => null }));
-    expect(signal).not.toHaveBeenCalled();
-    expect(result).toBe("not-found");
-    expect(yield* scanner.scan()).toMatchObject([{ pid: 5000, port: 8765 }]);
-    yield* scanner.stopServer({ pid: 5000, port: 8765 });
-    expect(signal).toHaveBeenCalledExactlyOnceWith(5300, "SIGTERM");
-  }).pipe(Effect.provide(layer));
-});
+      // The socket outlives its original holder. Its old pid now belongs to another agent job.
+      holder = "5000";
+      const result = yield* scanner
+        .stopServer({ pid: 4242, port: 8765 })
+        .pipe(Effect.match({ onFailure: (error) => error.reason, onSuccess: () => null }));
+      expect(signal).not.toHaveBeenCalled();
+      expect(result).toBe("not-found");
+      expect(yield* scanner.scan()).toMatchObject([{ pid: 5000, port: 8765 }]);
+      const stop = scanner.stopServer({ pid: 5000, port: 8765 });
+      if (expected === "shared-group") {
+        expect((yield* Effect.flip(stop)).reason).toBe(expected);
+        expect(signal).not.toHaveBeenCalled();
+        return;
+      }
+      yield* stop;
+      expect(signal).toHaveBeenCalledExactlyOnceWith(5300, "SIGTERM");
+    }).pipe(Effect.provide(layer));
+  },
+);
 
 effectIt.effect.each(["linux", "darwin", "win32"] as const)(
   "reads no listeners on %s while T3CODE_PORT_DISCOVERY=0, and still probes configured URLs",
@@ -792,7 +812,7 @@ effectIt.effect.each(["linux", "darwin", "win32"] as const)(
     const fileReads: string[] = [];
     const requests: string[] = [];
     const missing = FileSystem.makeNoop({});
-    const layer = layerScanner.pipe(
+    const layer = layerScanner().pipe(
       Layer.provide(
         Layer.mergeAll(
           FileSystem.layerNoop({
@@ -854,7 +874,7 @@ effectIt.effect.each(["linux", "darwin"] as const)(
       "/proc/6000/cmdline": "/opt/google/chrome/chrome\0--remote-debugging-port=0\0about:blank\0",
     };
     const missing = FileSystem.makeNoop({});
-    const layer = layerScanner.pipe(
+    const layer = layerScanner().pipe(
       Layer.provide(
         Layer.mergeAll(
           FileSystem.layerNoop({
@@ -913,9 +933,9 @@ effectIt.effect.each(["linux", "darwin"] as const)(
     const procAgent: Record<string, string> = {
       "/proc/4242/stat": "4242 (node) S 4300 4300 4300 0",
       "/proc/4300/environ": `${PortScanner.AGENT_THREAD_ENV}=thread-agent\0`,
-      "/proc/4300/stat": `4300 (agy acp) S ${process.pid} 4300 4300 0`,
+      "/proc/4300/stat": `4300 (agy acp) S ${fixtureServerPid} 4300 4300 0`,
     };
-    const layer = layerScanner.pipe(
+    const layer = layerScanner().pipe(
       Layer.provide(
         Layer.mergeAll(
           FileSystem.layerNoop({
@@ -945,7 +965,9 @@ effectIt.effect.each(["linux", "darwin"] as const)(
               }
               // In its agent CLI's process group, so stop refuses it without signaling anything.
               if (input.args[0] === "-A") {
-                return Effect.succeed(processOutput(`4242 4300 4300\n4300 ${process.pid} 4300\n`));
+                return Effect.succeed(
+                  processOutput(`4242 4300 4300\n4300 ${fixtureServerPid} 4300\n`),
+                );
               }
               if (environmentFails) {
                 return Effect.fail(
@@ -960,7 +982,7 @@ effectIt.effect.each(["linux", "darwin"] as const)(
               return Effect.succeed(
                 processOutput(
                   `  4242 4300 node server.js PATH=/usr/bin ${PortScanner.AGENT_THREAD_ENV}=thread-agent HOME=/Users/dev\n` +
-                    `  4300 ${process.pid} agy acp ${PortScanner.AGENT_THREAD_ENV}=thread-agent\n` +
+                    `  4300 ${fixtureServerPid} agy acp ${PortScanner.AGENT_THREAD_ENV}=thread-agent\n` +
                     "  5000     1 postgres -D /data PATH=/usr/bin\n",
                 ),
               );
@@ -1077,12 +1099,12 @@ effectIt.effect(
       "/proc/4300/environ": `${PortScanner.AGENT_THREAD_ENV}=thread-agy\0`,
       "/proc/4300/stat": `4300 (agy) S ${launcherPid} 4300 4300 0`,
       "/proc/4301/environ": `${PortScanner.AGENT_THREAD_ENV}=thread-claude\0`,
-      "/proc/4301/stat": `4301 (claude) S ${process.pid} 4301 4301 0`,
+      "/proc/4301/stat": `4301 (claude) S ${fixtureServerPid} 4301 4301 0`,
       "/proc/4242/environ": `${PortScanner.AGENT_THREAD_ENV}=thread-agy\0`,
       "/proc/4242/stat": "4242 (node) S 4300 4300 4300 0",
     };
     const missing = FileSystem.makeNoop({});
-    const layer = layerScanner.pipe(
+    const layer = layerScanner().pipe(
       Layer.provide(
         Layer.mergeAll(
           FileSystem.layerNoop({
@@ -1097,7 +1119,7 @@ effectIt.effect(
                 ? Effect.succeed(processOutput(lsofStdout))
                 : Effect.succeed(
                     processOutput(
-                      `${launcherPid} ${process.pid} ${process.pid}\n` +
+                      `${launcherPid} ${fixtureServerPid} ${fixtureServerPid}\n` +
                         `4300 ${launcherPid} 4300\n` +
                         "4242 4300 4300\n",
                     ),
@@ -1159,7 +1181,7 @@ effectIt.effect.each([
     withEnvironment
       ? `${row.command} PATH=/usr/bin ${PortScanner.AGENT_THREAD_ENV}=thread-a ${row.env}`.trim()
       : row.command;
-  const layer = layerScanner.pipe(
+  const layer = layerScanner().pipe(
     Layer.provide(
       Layer.mergeAll(
         layerNoProc,
@@ -1170,7 +1192,7 @@ effectIt.effect.each([
             }
             if (input.args[0] === "-A") {
               return Effect.succeed(
-                processOutput(`4242 4300 4242\n4300 4200 4300\n4200 ${process.pid} 4200\n`),
+                processOutput(`4242 4300 4242\n4300 4200 4300\n4200 ${fixtureServerPid} 4200\n`),
               );
             }
             const withEnvironment = input.args.includes("-E");
@@ -1301,7 +1323,8 @@ effectIt.live.skipIf(HostProcess.Platform.defaultValue() === "win32")(
     }).pipe(
       Effect.scoped,
       Effect.provide(
-        layerScanner.pipe(
+        PortScanner.layer.pipe(
+          Layer.provide(layerForeground),
           Layer.provide(ProcessRunner.layer),
           Layer.provide(Layer.mergeAll(NodeServices.layer, FetchHttpClient.layer)),
         ),

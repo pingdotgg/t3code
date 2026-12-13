@@ -569,6 +569,7 @@ const isCommandNotFound = (error: ProcessRunner.ProcessSpawnError): boolean =>
 export const make = Effect.gen(function* PortDiscoveryMake() {
   const processRunner = yield* ProcessRunner.ProcessRunner;
   const fileSystem = yield* FileSystem.FileSystem;
+  const serverPid = yield* HostProcess.ProcessId;
   const hostPlatform = yield* HostProcess.Platform;
   // Read once here: a scan runs in the caller's context, which may hold the real environment.
   const hostEnvironment = yield* HostProcess.Environment;
@@ -624,7 +625,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
       );
       return [
         pid,
-        { threadId, isAgentCli: isServerSpawnedChild(parent, process.pid, launcherPid) },
+        { threadId, isAgentCli: isServerSpawnedChild(parent, serverPid, launcherPid) },
       ] as const;
     });
     const read: ReadonlyMap<number, AgentListener | null> =
@@ -641,7 +642,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
               })
               .pipe(
                 Effect.map((result) =>
-                  parsePsEnvironmentThreads(result.stdout, process.pid, launcherPid),
+                  parsePsEnvironmentThreads(result.stdout, serverPid, launcherPid),
                 ),
                 Effect.orElseSucceed(() => {
                   agentScanPending = true;
@@ -1276,7 +1277,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     const group = stoppableProcessGroup(
       table,
       input.pid,
-      process.pid,
+      serverPid,
       yield* processLauncher.currentPid,
     );
     if (group === null) return yield* new PreviewStopLocalServerError({ reason: "shared-group" });
