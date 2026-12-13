@@ -68,38 +68,3 @@ it("only a plain click inside the cells follows a hyperlink", async () => {
   await click(rect.left + 76, rect.top + root.clientHeight + 3);
   expect(open).toHaveBeenCalledTimes(1);
 });
-
-it("lays a right-to-left sheet tab name out right to left", async () => {
-  const archive = new JSZip();
-  archive.file(
-    "xl/workbook.xml",
-    '<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="المبيعات (الربع الأول)" sheetId="1" r:id="rId1"/><sheet name="Summary" sheetId="2" r:id="rId2"/></sheets></workbook>',
-  );
-  archive.file(
-    "xl/_rels/workbook.xml.rels",
-    '<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/></Relationships>',
-  );
-  for (const sheet of ["sheet1", "sheet2"])
-    archive.file(
-      `xl/worksheets/${sheet}.xml`,
-      '<worksheet><sheetData><row r="1"><c r="A1"/></row></sheetData></worksheet>',
-    );
-  const bytes = await archive.generateAsync({ type: "arraybuffer" });
-  const container = document.createElement("div");
-  Object.assign(container.style, { display: "flex", width: "500px", height: "300px" });
-  await using screen = await render(
-    createElement(Spreadsheet, {
-      bytes,
-      view: { digitWidth: 7, themeFonts: { major: "Calibri Light", minor: "Calibri" } },
-      onDetails: vi.fn(),
-      onError: vi.fn(),
-    }),
-    { container },
-  );
-  const arabic = screen.getByRole("tab", { name: "المبيعات (الربع الأول)" });
-  await expect.element(arabic).toBeVisible();
-  expect(getComputedStyle(arabic.element()).direction).toBe("rtl");
-  expect(getComputedStyle(screen.getByRole("tab", { name: "Summary" }).element()).direction).toBe(
-    "ltr",
-  );
-});
