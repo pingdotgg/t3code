@@ -1864,6 +1864,22 @@ describe("MessagesTimeline attachments", () => {
     );
   });
 
+  it("keeps the opening words of a long right-to-left attached file name", async () => {
+    const name = "تقرير المبيعات للربع الأول من السنة المالية الحالية.pdf";
+    await using screen = await renderTimeline([
+      message("Here is the report.", {
+        attachments: [
+          { type: "file", id: "report", name, mimeType: "application/pdf", sizeBytes: 70 },
+        ],
+      }),
+    ]);
+    const label = [...screen.container.querySelectorAll("span")].find(
+      (span) => span.textContent === name,
+    );
+    expect(label).toBeDefined();
+    expect(getComputedStyle(label!).direction).toBe("rtl");
+  });
+
   it("opens a file reference whose attachment also previews as an image", async () => {
     const file = {
       version: 1 as const,
