@@ -586,7 +586,7 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
       if (removed?.length) {
         const missing = new Set(
           gitlinks
-            .filter(({ file }) => removed.includes(path.join(worktreePath, file)))
+            .filter(({ file }) => removed.includes(path.join(input.worktreePath, file)))
             .map(({ file }) => ` D ${file}`),
         );
         if (records.every((record) => missing.has(record))) return;

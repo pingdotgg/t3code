@@ -1023,7 +1023,7 @@ const make = Effect.gen(function* () {
   const neverLaidOut = new Set<string>();
 
   // An approved teardown can delete the whole folder before Git checks a single checkout.
-  const canTearDown = Effect.fn("TaskFolders.canTearDown")(
+  const checkTeardown = Effect.fn("TaskFolders.checkTeardown")(
     function* (root: string, checkouts: ReadonlyArray<TaskFolderCheckout>) {
       const registered = new Set(checkouts.map((checkout) => checkout.worktreePath));
       // Status misses ignored repositories. Inspect directories without listing every ignored
@@ -1034,42 +1034,45 @@ const make = Effect.gen(function* () {
         const entries = yield* fileSystem.readDirectoryEntries(directory);
         if (!registered.has(directory)) {
           const has = (name: string) => entries.some((entry) => entry.name.toLowerCase() === name);
-          if (has(".git") || (has("head") && has("objects") && has("refs"))) return false;
+          if (has(".git") || (has("head") && has("objects") && has("refs"))) return null;
         }
         for (const entry of entries) {
-          if (entry.type === "Unknown") return false;
+          if (entry.type === "Unknown") return null;
           if (entry.type === "Directory") {
             const child = path.join(directory, entry.name);
             pending.push({
               directory: child,
               insideCheckout: insideCheckout || registered.has(child),
             });
-          } else if (!insideCheckout && entry.type !== "SymbolicLink") return false;
+          } else if (!insideCheckout && entry.type !== "SymbolicLink") return null;
         }
       }
       for (const checkout of checkouts) {
         const cwd = checkout.worktreePath;
-        if (!(yield* fileSystem.exists(cwd))) continue;
+        if (!(yield* fileSystem.exists(cwd))) {
+          registered.delete(cwd);
+          continue;
+        }
         const adminDir = yield* linkedGitDir(checkout);
-        if (!adminDir) return false;
+        if (!adminDir) return null;
         const status = yield* gitDriver.execute({
           operation: "TaskFolders.checkTeardown",
           cwd,
           args: ["status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none"],
         });
-        if (status.stdout !== "" || status.stderr !== "") return false;
+        if (status.stdout !== "" || status.stderr !== "") return null;
         const gitlinks: Gitlink[] = [];
-        if ((yield* hiddenTrackedChange(cwd, gitDriver.execute, gitlinks)) !== null) return false;
+        if ((yield* hiddenTrackedChange(cwd, gitDriver.execute, gitlinks)) !== null) return null;
         if (
           (yield* manualRemovalBlocker(adminDir, gitlinks, gitDriver.execute, registered)) !== null
         )
-          return false;
+          return null;
       }
-      return true;
+      return registered;
     },
     Effect.provideService(FileSystem.FileSystem, fileSystem),
     Effect.provideService(Path.Path, path),
-    Effect.orElseSucceed(() => false),
+    Effect.orElseSucceed(() => null),
   );
 
   const removeLocked = Effect.fn("TaskFolders.remove")(function* (
@@ -1081,6 +1084,7 @@ const make = Effect.gen(function* () {
     laidOut = !neverLaidOut.has(taskFolder.root),
   ) {
     const removed: string[] = [];
+    let beforeTeardown: ReadonlySet<string> | undefined;
     const kept: Array<{ path: string; reason: string }> = [];
     let remaining = taskFolder.repositories;
     const inspect = (checkout: TaskFolderCheckout, phase: "teardown" | "remove") =>
@@ -1103,15 +1107,21 @@ const make = Effect.gen(function* () {
           ? [{ worktreePath: taskFolder.projectPath, repositoryPath: taskFolder.projectRoot }]
           : []),
       ];
-      const allGo = Effect.gen(function* () {
-        if (!input.force && !input.inspect) return yield* canTearDown(taskFolder.root, checkouts);
+      const prepareTeardown = Effect.gen(function* () {
+        if (!input.force && !input.inspect) {
+          const present = yield* checkTeardown(taskFolder.root, checkouts);
+          if (!present) return null;
+          return () => {
+            beforeTeardown = present;
+          };
+        }
         for (const checkout of checkouts) {
           if (!(yield* exists(checkout.worktreePath))) continue;
-          if ((yield* inspect(checkout, "teardown")).keep !== null) return false;
+          if ((yield* inspect(checkout, "teardown")).keep !== null) return null;
         }
-        return true;
+        return () => {};
       });
-      if (yield* allGo) {
+      if (yield* prepareTeardown) {
         yield* runLayoutCommand(
           "remove",
           layout.command,
@@ -1121,12 +1131,14 @@ const make = Effect.gen(function* () {
           taskFolder.repositories.map((repository) => repository.repositoryPath),
           // The wait for a turn can be long: a checkout that gained work during it is looked at
           // again, and the command stays unrun when one is now kept.
-          Effect.map(allGo, (go) => (go ? () => {} : null)),
+          prepareTeardown,
         ).pipe(Effect.ignoreCause({ log: true }));
       }
     }
     const removeOne = Effect.fnUntraced(function* (checkout: TaskFolderCheckout) {
       if (!(yield* exists(checkout.worktreePath))) {
+        // The approved command can remove a child and leave the parent with a missing gitlink.
+        if (beforeTeardown?.has(checkout.worktreePath)) removed.push(checkout.worktreePath);
         // Before layout, a missing checkout is one Git never made. A prune then could delete a
         // concurrent `git worktree add`'s folder before Git locks it.
         if (laidOut) {
