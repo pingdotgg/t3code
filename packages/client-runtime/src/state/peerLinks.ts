@@ -1,6 +1,5 @@
 import {
   type EnvironmentId,
-  isMovedThreadId,
   linkOriginIsFenced,
   type OrchestrationV2ThreadShell,
   type PeerLinkSummary,
@@ -227,14 +226,13 @@ export function createThreadHandoffEnvironmentAtoms<R, E>(
 type ThreadHandoff = NonNullable<OrchestrationV2ThreadShell["handoff"]>;
 
 /**
- * Whether a thread was moved here over a link below full access and nobody here has taken it
- * over yet: its agent may still change only what that link started.
+ * Whether a thread was moved or launched here over a link below full access and nobody here has
+ * taken it over yet: its agent may still change only what that link started.
  */
 export const threadAwaitsAdoption = (thread: {
   readonly id: string;
   readonly linkOrigin?: OrchestrationV2ThreadShell["linkOrigin"] | null;
-}): boolean =>
-  isMovedThreadId(thread.id) && thread.linkOrigin != null && linkOriginIsFenced(thread.linkOrigin);
+}): boolean => thread.linkOrigin != null && linkOriginIsFenced(thread.linkOrigin);
 
 /** A thread can start a move unless one is waiting, under way or done. */
 export const threadCanStartHandoff = (handoff: ThreadHandoff | null | undefined): boolean =>
