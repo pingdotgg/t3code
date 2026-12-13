@@ -63,7 +63,7 @@ export function PanelTabSettings() {
       />
       <SettingsRow
         {...setting("panel-tab-history")}
-        description={gt`Back and Forward, including mouse buttons, return to the previous right panel tab or the main chat before switching threads. Off by default, as upstream.`}
+        description={gt`Back and Forward, including the mouse buttons, follow your visits to browser pages, right panel tabs and chats in order. Off by default.`}
         resetAction={
           tabHistory ? (
             <SettingResetButton

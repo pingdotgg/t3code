@@ -23,6 +23,7 @@ import { useComposerDraftStore } from "../composerDraftStore";
 import { environmentCatalog } from "../connection/catalog";
 import { effectiveShortcutsForCommand, resolveShortcutCommand } from "../keybindings";
 import { isEditableFocused } from "../lib/editableFocus";
+import { browserHistoryShortcuts, useTabHistory } from "../lib/forkTabHistory";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { isPreviewFocused } from "../lib/previewFocus";
 import { isTerminalFocused } from "../lib/terminalFocus";
@@ -144,6 +145,8 @@ export function ReopenClosedViewShortcut() {
     (state) => selectThreadRightPanelState(state.byThreadKey, threadRef).isOpen,
   );
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const [tabHistory] = useTabHistory();
+  const forwardHistory = tabHistory && previewOpen && target?.kind === "server";
   const hasHistory = useClosedViewStore((state) => state.entries.length > 0);
   const openPreview = useAtomCommand(previewEnvironment.open);
   const pending = useRef(Promise.resolve());
@@ -402,12 +405,14 @@ export function ReopenClosedViewShortcut() {
     window.addEventListener("keydown", onKeyDown, true);
     const unsubscribe = window.desktopBridge?.onMenuAction((action) => {
       if (action === "view.reopenClosed" && !isCommandPaletteOpen()) enqueueReopen();
+      if (forwardHistory && action === "navigation.back") window.history.back();
+      if (forwardHistory && action === "navigation.forward") window.history.forward();
     });
     return () => {
       window.removeEventListener("keydown", onKeyDown, true);
       unsubscribe?.();
     };
-  }, [keybindings, previewOpen, rightPanelOpen, terminalOpen]);
+  }, [forwardHistory, keybindings, previewOpen, rightPanelOpen, terminalOpen]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers forwarded shortcut chords with the desktop preview bridge and clears them on cleanup
   useEffect(() => {
@@ -429,22 +434,24 @@ export function ReopenClosedViewShortcut() {
     // Guest browser processes miss app keydown listeners; desktop forwards the chords as menu actions.
     const commands = [
       ...(hasHistory ? (["view.reopenClosed"] as const) : []),
+      ...(forwardHistory ? (["navigation.back", "navigation.forward"] as const) : []),
       ...PREVIEW_FORWARDED_COMMANDS,
     ];
     void preview
-      .setForwardedShortcuts(
-        commands.flatMap((command) =>
+      .setForwardedShortcuts([
+        ...(forwardHistory ? browserHistoryShortcuts : []),
+        ...commands.flatMap((command) =>
           effectiveShortcutsForCommand(keybindings, command, options).map((shortcut) => ({
             command,
             shortcut,
           })),
         ),
-      )
+      ])
       .catch(() => undefined);
     return () => {
       void preview.setForwardedShortcuts([]).catch(() => undefined);
     };
-  }, [hasHistory, keybindings, terminalOpen]);
+  }, [forwardHistory, hasHistory, keybindings, terminalOpen]);
 
   return null;
 }

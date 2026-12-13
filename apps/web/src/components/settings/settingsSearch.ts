@@ -489,7 +489,7 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Back and Forward through tabs"),
     to: "/settings/fork",
     searchTerms: [
-      "history back forward mouse buttons thumb navigation previous tab right panel chat",
+      "history back forward mouse buttons thumb navigation previous tab right panel chat browser pages",
     ],
   },
   {

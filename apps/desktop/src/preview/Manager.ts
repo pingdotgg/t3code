@@ -1626,6 +1626,16 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         button === "back" ? 3 : 4,
       );
       if (phase !== "up") return;
+      const host = wc.hostWebContents;
+      const command = button === "back" ? "navigation.back" : "navigation.forward";
+      if (
+        host &&
+        !host.isDestroyed() &&
+        forwardedShortcuts.some((entry) => entry.command === command)
+      ) {
+        host.send(MENU_ACTION_CHANNEL, command);
+        return;
+      }
       runFork(
         attempt({ operation: "mouseNavigate", tabId, webContentsId: wc.id }, () => {
           const history = wc.navigationHistory;

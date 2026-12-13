@@ -140,7 +140,7 @@ const FORK_FEATURES = [
   {
     title: msg("Back and Forward through tabs"),
     description: msg(
-      "With Back and Forward through tabs on under Panel tabs above, Back (mouse back button, Alt+Left or a swipe) returns to the right panel tab or main chat you were on before, and only then to the previous thread. Forward goes the other way. Tabs closed since are skipped.",
+      "Turn on Back and Forward through tabs under Panel tabs to retrace browser pages, panel tabs and chats in the order you visited them. Use the mouse side buttons, navigation shortcuts or a swipe. Closed tabs are skipped.",
     ),
   },
   {

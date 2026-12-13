@@ -791,6 +791,27 @@ describe("PreviewManager", () => {
           ["preview:thumb-press", "down", 5, 5, 4],
           ["preview:thumb-press", "up", 5, 5, 4],
         ]);
+        const hostSend = vi.fn();
+        Object.assign(preview.webContents, {
+          hostWebContents: { isDestroyed: () => false, send: hostSend },
+        });
+        yield* manager.setForwardedShortcuts([
+          { command: "navigation.back", shortcut: parseKeybindingShortcut("BrowserBack")! },
+          { command: "navigation.forward", shortcut: parseKeybindingShortcut("BrowserForward")! },
+        ]);
+        press("mouseDown", "back");
+        press("mouseUp", "back");
+        press("mouseDown", "forward");
+        press("mouseUp", "forward");
+        expect(hostSend.mock.calls).toEqual([
+          ["desktop:menu-action", "navigation.back"],
+          ["desktop:menu-action", "navigation.forward"],
+        ]);
+        expect(goBack).toHaveBeenCalledOnce();
+        expect(goForward).toHaveBeenCalledOnce();
+        yield* manager.setForwardedShortcuts([]);
+        press("mouseUp", "back");
+        expect(goBack).toHaveBeenCalledTimes(2);
       }),
     ),
   );
