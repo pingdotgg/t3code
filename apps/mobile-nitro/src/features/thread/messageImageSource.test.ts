@@ -157,6 +157,22 @@ describe("resolveMessageMedia", () => {
       label: "Clip",
     });
   });
+
+  it("keeps extensionless workspace file embeds as file links outside the gallery", () => {
+    expect(resolveMessageMedia("./Makefile", "", baseContext)).toEqual({
+      kind: "file-link",
+      href: "./Makefile",
+      label: "Makefile",
+    });
+    expect(resolveMessageMedia("/Users/julius/repo/Dockerfile", "Docker", baseContext)).toEqual({
+      kind: "file-link",
+      href: "/Users/julius/repo/Dockerfile",
+      label: "Docker",
+    });
+    expect(
+      buildMessageImageGallery([{ alt: "Makefile", url: "./Makefile" }], baseContext).items,
+    ).toEqual([]);
+  });
 });
 
 describe("buildMessageImageGallery", () => {
