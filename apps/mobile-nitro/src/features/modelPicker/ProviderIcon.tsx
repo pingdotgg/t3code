@@ -1,3 +1,4 @@
+import { isMuseBridgeInstance } from "@t3tools/client-runtime/provider-clients";
 import {
   normalizeProviderAccentColor,
   providerAccentForegroundColor,
@@ -59,6 +60,7 @@ function acpImageStyle(tintColor: string, opacity?: number): ImageStyleProps {
  */
 export const ProviderIcon = memo(function ProviderIcon(props: {
   readonly driver: string;
+  readonly displayName?: string | undefined;
   readonly size: number;
   readonly iconUrl?: string | null | undefined;
   readonly opacity?: number;
@@ -85,7 +87,9 @@ export const ProviderIcon = memo(function ProviderIcon(props: {
       />
     );
   }
-  const icon = providerIcons[props.driver];
+  const icon = isMuseBridgeInstance(props.driver, props.displayName)
+    ? providerIcons["agentBridge:muse"]
+    : providerIcons[props.driver];
   if (icon === undefined) {
     return <Icon name="cpu" size={props.size} color={theme.secondary} opacity={props.opacity} />;
   }
@@ -118,6 +122,7 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
     return (
       <ProviderIcon
         driver={props.driver}
+        displayName={props.displayName}
         size={props.size}
         iconUrl={props.iconUrl}
         opacity={iconOpacity}
@@ -130,6 +135,7 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
     <View layout={boxLayout(props.size)}>
       <ProviderIcon
         driver={props.driver}
+        displayName={props.displayName}
         size={props.size}
         iconUrl={props.iconUrl}
         opacity={iconOpacity}

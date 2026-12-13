@@ -1331,8 +1331,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       companyHierarchy.ownerByProjectKey.get(projectGroup.projectKey)?.company.projectKey ??
       projectGroup.projectKey;
     void router.navigate({
-      to: "/company/$projectKey",
-      params: { projectKey: targetKey },
+      to: "/settings/company",
+      search: { project: targetKey, machine: undefined, checkout: undefined },
     });
   });
   const {

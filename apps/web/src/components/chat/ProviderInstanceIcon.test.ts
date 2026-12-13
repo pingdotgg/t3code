@@ -1,3 +1,4 @@
+import { isMuseBridgeInstance } from "@t3tools/client-runtime/provider-clients";
 import { ProviderDriverKind } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -19,5 +20,15 @@ describe("resolveProviderInstanceAcpRegistryIconUrl", () => {
         iconUrl: "https://example.com/not-official.svg",
       }),
     ).toBe("https://cdn.agentclientprotocol.com/registry/v1/latest/generic-agent.svg");
+  });
+});
+
+describe("isMuseBridgeInstance", () => {
+  it("matches only the non-coding Muse agentBridge instance and not Muse Code", () => {
+    expect(isMuseBridgeInstance("agentBridge", "Muse")).toBe(true);
+    expect(isMuseBridgeInstance("agentBridge", " muse ")).toBe(true);
+    expect(isMuseBridgeInstance("agentBridge", "Grok Bot")).toBe(false);
+    expect(isMuseBridgeInstance("muse", "Muse")).toBe(false);
+    expect(isMuseBridgeInstance("muse", "Muse Code")).toBe(false);
   });
 });

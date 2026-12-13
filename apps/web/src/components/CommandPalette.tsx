@@ -68,7 +68,6 @@ import {
   BuildingIcon,
   ChartNoAxesColumnIcon,
   Code2Icon,
-  InboxIcon,
   CheckIcon,
   ChevronRightIcon,
   CornerLeftUpIcon,
@@ -2163,17 +2162,6 @@ function OpenCommandPaletteDialog(props: {
 
   actionItems.push({
     kind: "action",
-    value: "action:needs-you",
-    searchTerms: ["needs you", "attention", "approvals", "inbox", "waiting", "failed", "review"],
-    title: gt`Open Needs you`,
-    icon: <InboxIcon className={ITEM_ICON_CLASS} />,
-    run: async () => {
-      await navigate({ to: "/needs-you" });
-    },
-  });
-
-  actionItems.push({
-    kind: "action",
     value: "action:usage",
     searchTerms: ["usage", "use", "tokens", "cost", "spend", "limits", "stats", "analytics"],
     title: gt`Open usage`,
@@ -2290,13 +2278,16 @@ function OpenCommandPaletteDialog(props: {
         "grok",
         "outbound",
       ],
-      title: gt`Company home`,
+      title: gt`Company settings`,
       description: contextualProjectGroup.displayName,
       icon: <BuildingIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
+        const targetKey =
+          newThreadCompanyHierarchy.ownerByProjectKey.get(contextualProjectGroup.projectKey)
+            ?.company.projectKey ?? contextualProjectGroup.projectKey;
         await navigate({
-          to: "/company/$projectKey",
-          params: { projectKey: contextualProjectGroup.projectKey },
+          to: "/settings/company",
+          search: { project: targetKey, machine: undefined, checkout: undefined },
         });
       },
     });

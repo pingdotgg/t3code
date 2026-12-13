@@ -162,8 +162,8 @@ export function useNewProject() {
       );
       setActiveCompanyKey(projectKey);
       await navigate({
-        to: "/company/$projectKey",
-        params: { projectKey },
+        to: "/settings/company",
+        search: { project: projectKey, machine: undefined, checkout: undefined },
       });
       return true;
     }

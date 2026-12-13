@@ -112,8 +112,8 @@ export function useCompanyActions() {
     );
     setActiveCompanyKey(projectKey);
     await navigate({
-      to: "/company/$projectKey",
-      params: { projectKey },
+      to: "/settings/company",
+      search: { project: projectKey, machine: undefined, checkout: undefined },
     });
     return projectKey;
   };
@@ -275,8 +275,8 @@ export function useCompanyActions() {
     setActiveCompanyKey(project.projectKey);
     if (options?.open !== false) {
       await navigate({
-        to: "/company/$projectKey",
-        params: { projectKey: project.projectKey },
+        to: "/settings/company",
+        search: { project: project.projectKey, machine: undefined, checkout: undefined },
       });
     }
     return true;

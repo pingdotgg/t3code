@@ -139,8 +139,20 @@ interface OpenTask {
   readonly approvals: Map<RuntimeRequestId, AgentBridgeApproval>;
 }
 
+export interface DirectApprovalDecision {
+  readonly decision: "accept" | "decline";
+  readonly feedback?: string | undefined;
+}
+
+export interface DirectApprovalHandle {
+  readonly requestId: RuntimeRequestId;
+  readonly decision: Effect.Effect<DirectApprovalDecision>;
+  readonly cancel: Effect.Effect<void>;
+}
+
 export interface DirectTask {
   readonly notice?: AgentBridgeTurn["notice"];
+  readonly requestApproval?: (input: AgentBridgeApproval) => Effect.Effect<DirectApprovalHandle>;
   readonly attachmentThreadId?: ThreadId;
   readonly ownerDirect?: boolean;
   readonly projectId: ProjectId;

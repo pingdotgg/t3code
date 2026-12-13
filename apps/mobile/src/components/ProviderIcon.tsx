@@ -15,6 +15,7 @@ import { AppText as Text } from "./ui/AppText";
 import { cn } from "../lib/cn";
 import {
   getProviderClient,
+  isMuseBridgeInstance,
   openRouterIcon,
   xaiIcon,
 } from "@t3tools/client-runtime/provider-clients";
@@ -89,6 +90,15 @@ export function ProviderIcon(props: ProviderIconProps) {
         source={require("../../assets/antigravity.png")}
         style={{ width: size, height: size }}
         contentFit="contain"
+      />
+    );
+  }
+  if (isMuseBridgeInstance(props.provider, props.displayName)) {
+    return (
+      <Image
+        source={require("../../assets/muse-mascot.png")}
+        style={{ width: size, height: size, borderRadius: size / 2 }}
+        contentFit="cover"
       />
     );
   }

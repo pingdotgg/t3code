@@ -50,7 +50,7 @@ import {
   type MailServerForm,
 } from "./companyChannels.logic";
 
-export const CHANNELS_SECTION_ID = "company-hub-channels";
+const CHANNELS_SECTION_ID = "company-hub-channels";
 
 interface ChannelTarget {
   readonly environmentId: EnvironmentId;

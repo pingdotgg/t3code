@@ -54,6 +54,10 @@ export const makeExchange = (
     attachments: readonly ChatAttachment[],
     authorize: () => Promise<boolean>,
     attachmentThreadId: ThreadId,
+    callbacks?: {
+      readonly requestApproval?: DirectTask["requestApproval"];
+      readonly notice?: DirectTask["notice"];
+    },
   ) => Effect.Effect<void, string, Scope.Scope>,
 ) => {
   const pending = new Map<string, Deferred.Deferred<string>>();
@@ -64,11 +68,25 @@ export const makeExchange = (
     authorize: () => Promise<boolean> = () => Promise.resolve(true),
     attachmentThreadId: ThreadId = id,
     notice?: DirectTask["notice"],
+    requestApproval?: DirectTask["requestApproval"],
   ) {
     const ticket = NodeCrypto.randomUUID();
     const answer = yield* Deferred.make<string>();
     pending.set(ticket, answer);
-    return yield* send(id, ticket, text, attachments, authorize, attachmentThreadId).pipe(
+    return yield* send(
+      id,
+      ticket,
+      text,
+      attachments,
+      authorize,
+      attachmentThreadId,
+      requestApproval || notice
+        ? {
+            ...(requestApproval ? { requestApproval } : {}),
+            ...(notice ? { notice } : {}),
+          }
+        : undefined,
+    ).pipe(
       Effect.andThen(
         Effect.gen(function* () {
           if (!notice) return yield* Deferred.await(answer);
@@ -210,6 +228,7 @@ export const connect = Effect.fn("MusePersonal.connect")(function* (
               delivery.authorize,
               task.attachmentThreadId,
               task.notice,
+              task.requestApproval,
             ),
           ),
         ),

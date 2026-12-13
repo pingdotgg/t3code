@@ -7,7 +7,6 @@ import {
   ChevronsUpDownIcon,
   Code2Icon,
   FolderPlusIcon,
-  HomeIcon,
   LayersIcon,
   Link2Icon,
   PlusIcon,
@@ -62,17 +61,11 @@ export const CompanyWorkspaceSwitcher = memo(function CompanyWorkspaceSwitcher(p
     props.onWorkspaceChanged?.();
   };
 
-  const openCompanyHome = (projectKey: string) => {
+  const openCompanySettings = (projectKey?: string) => {
     closeMobile();
-    setActiveCompanyKey(projectKey);
-    void navigate({
-      to: "/company/$projectKey",
-      params: { projectKey },
-    });
-  };
-
-  const openCompanySettings = (projectKey: string) => {
-    closeMobile();
+    if (projectKey !== undefined) {
+      setActiveCompanyKey(projectKey);
+    }
     void navigate({
       to: "/settings/company",
       search: { project: projectKey, machine: undefined, checkout: undefined },
@@ -86,8 +79,7 @@ export const CompanyWorkspaceSwitcher = memo(function CompanyWorkspaceSwitcher(p
     void handleNewThread(scopeProjectRef(target.environmentId, target.id));
   };
 
-  const isOnActiveCompanyHome =
-    activeEntry !== null && pathname === `/company/${activeEntry.company.projectKey}`;
+  const isOnActiveCompanySettings = activeEntry !== null && pathname === "/settings/company";
 
   return (
     <div className="flex flex-col gap-1">
@@ -161,15 +153,10 @@ export const CompanyWorkspaceSwitcher = memo(function CompanyWorkspaceSwitcher(p
 
           <MenuSeparator />
 
-          <MenuItem
-            onClick={() => {
-              closeMobile();
-              void navigate({ to: "/company" });
-            }}
-          >
+          <MenuItem onClick={() => openCompanySettings(undefined)}>
             <BuildingIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
             <span className="truncate">
-              <T>All companies</T>
+              <T>Manage companies</T>
             </span>
           </MenuItem>
 
@@ -187,18 +174,18 @@ export const CompanyWorkspaceSwitcher = memo(function CompanyWorkspaceSwitcher(p
           <div className="group/company-home relative flex items-center">
             <button
               type="button"
-              onClick={() => openCompanyHome(activeEntry.company.projectKey)}
-              aria-current={isOnActiveCompanyHome ? "page" : undefined}
+              onClick={() => openCompanySettings(activeEntry.company.projectKey)}
+              aria-current={isOnActiveCompanySettings ? "page" : undefined}
               className={cn(
-                "flex h-7 w-full cursor-pointer items-center gap-2 rounded-(--control-radius) px-(--sidebar-row-content-inset) pr-14 text-left text-xs font-medium outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                isOnActiveCompanyHome
+                "flex h-7 w-full cursor-pointer items-center gap-2 rounded-(--control-radius) px-(--sidebar-row-content-inset) pr-7 text-left text-xs font-medium outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                isOnActiveCompanySettings
                   ? "bg-sidebar-row-hover text-sidebar-foreground"
                   : "text-sidebar-muted-foreground hover:text-sidebar-foreground",
               )}
             >
-              <HomeIcon className="size-3.5 shrink-0" aria-hidden />
+              <SettingsIcon className="size-3.5 shrink-0" aria-hidden />
               <span className="min-w-0 flex-1 truncate">
-                <T>Company home</T>
+                <T>Company settings</T>
               </span>
             </button>
             <span className="absolute inset-y-0 right-1 flex items-center gap-0.5 opacity-0 focus-within:opacity-100 group-hover/company-home:opacity-100 pointer-coarse:opacity-100">
@@ -217,19 +204,6 @@ export const CompanyWorkspaceSwitcher = memo(function CompanyWorkspaceSwitcher(p
                 label={<T>Add project</T>}
               >
                 <FolderPlusIcon aria-hidden />
-              </SharedTooltipTrigger>
-              <SharedTooltipTrigger
-                render={
-                  <Button
-                    size="icon-xs"
-                    variant="ghost-muted"
-                    aria-label={gt`Company settings for ${{ company: activeEntry.company.displayName }}`}
-                    onClick={() => openCompanySettings(activeEntry.company.projectKey)}
-                  />
-                }
-                label={<T>Company settings</T>}
-              >
-                <SettingsIcon aria-hidden />
               </SharedTooltipTrigger>
             </span>
           </div>

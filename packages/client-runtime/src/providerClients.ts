@@ -92,6 +92,16 @@ const AGENT_BRIDGE_ICON_BY_NAME = new Map<string, ProviderIcon | undefined>([
   ["grok bot", xaiIcon],
 ]);
 
+/** True for the non-coding Muse bridge agent, which renders the Muse mascot instead of the Muse Code mark. */
+export function isMuseBridgeInstance(
+  driverKind: string | null | undefined,
+  displayName: string | null | undefined,
+): boolean {
+  return (
+    driverKind === agentBridgeClient.driverKind && displayName?.trim().toLowerCase() === "muse"
+  );
+}
+
 /** Bridge instances share one driver, so the seeded Muse and Grok Bot instances are told apart by name. */
 export function resolveProviderInstancePackageIcon(
   driverKind: ProviderDriverKind,

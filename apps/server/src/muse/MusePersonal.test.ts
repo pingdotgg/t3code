@@ -98,3 +98,38 @@ it.effect("emits a delivery confirmation and one delay notice without repeating 
     assert.equal(yield* Fiber.join(reply), "42");
   }),
 );
+
+it.effect("forwards direct approval callbacks from MusePersonal.request to the sender", () =>
+  Effect.gen(function* () {
+    const seen: string[] = [];
+    const sent = yield* Queue.unbounded<string>();
+    const exchange = makeExchange(
+      (_id, ticket, _text, _attachments, _authorize, _attId, callbacks) =>
+        Effect.gen(function* () {
+          yield* Queue.offer(sent, ticket);
+          if (callbacks?.requestApproval) {
+            const handle = yield* callbacks.requestApproval({
+              action: "Send email",
+              reason: "Confirm sending to jane@acme.com",
+            });
+            const result = yield* handle.decision;
+            seen.push(result.decision);
+          }
+        }),
+    );
+    const id = ThreadId.make("test-approval");
+    const reply = yield* exchange
+      .request(id, "Send the email", [], undefined, id, undefined, () =>
+        Effect.succeed({
+          requestId: "req:1" as never,
+          decision: Effect.succeed({ decision: "accept" as const }),
+          cancel: Effect.void,
+        }),
+      )
+      .pipe(Effect.forkChild);
+    const ticket = yield* Queue.take(sent);
+    assert.isTrue(exchange.accept(answer(ticket)));
+    assert.equal(yield* Fiber.join(reply), "42");
+    assert.deepEqual(seen, ["accept"]);
+  }),
+);

@@ -13,6 +13,7 @@ import {
   type RuntimeRequestId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
@@ -128,6 +129,7 @@ const nativeRef = (nativeId: string) => ({
 interface PendingApproval {
   readonly turn: ActiveTurn;
   readonly action: string;
+  readonly directDecision?: Deferred.Deferred<AgentBridgeHub.DirectApprovalDecision>;
   request: OrchestrationV2RuntimeRequest;
   node: OrchestrationV2ExecutionNode;
   item: OrchestrationV2TurnItem;
@@ -336,6 +338,7 @@ export const makeAgentBridgeAdapterV2 = Effect.fn("makeAgentBridgeAdapterV2")(fu
       const requestApproval = Effect.fnUntraced(function* (
         turn: ActiveTurn,
         approval: { readonly action: string; readonly reason: string | undefined },
+        directDecision?: Deferred.Deferred<AgentBridgeHub.DirectApprovalDecision>,
       ) {
         const ordinal = turn.nextOrdinal++;
         const nativeId = `${options.instanceId}:${turn.providerTurn.id}:approval:${ordinal}`;
@@ -352,6 +355,7 @@ export const makeAgentBridgeAdapterV2 = Effect.fn("makeAgentBridgeAdapterV2")(fu
         const entry: PendingApproval = {
           turn,
           action: approval.action,
+          ...(directDecision === undefined ? {} : { directDecision }),
           request: {
             id: requestId,
             nodeId,
@@ -591,10 +595,31 @@ export const makeAgentBridgeAdapterV2 = Effect.fn("makeAgentBridgeAdapterV2")(fu
               "Use a direct message or a local agent in an enabled company. Remove attached workspace context.",
             );
           }
+          const requestDirectApproval: NonNullable<AgentBridgeHub.DirectTask["requestApproval"]> =
+            Effect.fnUntraced(function* (approval) {
+              const directDecision = yield* Deferred.make<AgentBridgeHub.DirectApprovalDecision>();
+              const requestId = yield* requestApproval(turn, approval, directDecision);
+              return {
+                requestId,
+                decision: Deferred.await(directDecision),
+                cancel: Effect.suspend(() => {
+                  const entry = approvals.get(requestId);
+                  if (!entry || entry.turn !== turn) return Effect.void;
+                  return settleApproval(entry, undefined).pipe(
+                    Effect.andThen(
+                      ![...approvals.values()].some((other) => other.turn === turn)
+                        ? updateSession("running")
+                        : Effect.void,
+                    ),
+                  );
+                }),
+              };
+            });
           pending = yield* direct
             .request(turnInput.threadId, directText, {
               notice,
               ownerDirect,
+              requestApproval: requestDirectApproval,
               projectId: appThread.projectId,
               title: appThread.title,
               attachments: message.attachments,
@@ -729,18 +754,25 @@ export const makeAgentBridgeAdapterV2 = Effect.fn("makeAgentBridgeAdapterV2")(fu
               decision,
               ...(args.feedback === undefined ? {} : { feedback: args.feedback }),
             });
-            yield* hub.decide({
-              instanceId: options.instanceId,
-              threadId: entry.turn.input.threadId,
-              providerTurnId: entry.turn.providerTurn.id,
-              requestId: args.requestId,
-              message: {
-                messageId: MessageId.make(`approval:${args.requestId}`),
-                text: approvalDecisionText(entry.action, decision, args.feedback),
-                attachmentNames: [],
-                createdAt: yield* DateTime.now,
-              },
-            });
+            if (entry.directDecision !== undefined) {
+              yield* Deferred.succeed(entry.directDecision, {
+                decision,
+                ...(args.feedback === undefined ? {} : { feedback: args.feedback }),
+              });
+            } else {
+              yield* hub.decide({
+                instanceId: options.instanceId,
+                threadId: entry.turn.input.threadId,
+                providerTurnId: entry.turn.providerTurn.id,
+                requestId: args.requestId,
+                message: {
+                  messageId: MessageId.make(`approval:${args.requestId}`),
+                  text: approvalDecisionText(entry.action, decision, args.feedback),
+                  attachmentNames: [],
+                  createdAt: yield* DateTime.now,
+                },
+              });
+            }
             if (![...approvals.values()].some((other) => other.turn === entry.turn))
               yield* updateSession("running");
           },

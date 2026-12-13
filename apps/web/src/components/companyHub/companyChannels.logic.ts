@@ -4,9 +4,7 @@ import type {
   CompanyChannelFailure,
   CompanyChannelHealth,
   CompanyChannelKind,
-  CompanyDraftContent,
   CompanyEmailPreset,
-  CompanyInboxMessageSummary,
   CompanyMailSecurity,
   CompanyMailServer,
 } from "@t3tools/contracts";
@@ -84,26 +82,6 @@ export function pickEmailAccount(
     email[0] ??
     null
   );
-}
-
-/** The server fills in the recipient, subject, and threading headers from the message. */
-export function buildReplyDraft(
-  account: CompanyChannelAccount,
-  message: Pick<CompanyInboxMessageSummary, "id">,
-): CompanyDraftContent {
-  return { channel: "email", accountId: account.id, text: "", replyToMessageId: message.id };
-}
-
-export function buildReplyAgentPrompt(
-  account: CompanyChannelAccount,
-  message: Pick<CompanyInboxMessageSummary, "id" | "from" | "subject">,
-): string {
-  return [
-    `Draft a reply to this email in our voice. Read it with t3_company_message (accountId "${account.id}", messageId "${message.id}"), then save the reply with t3_company_draft using replyToMessageId "${message.id}". Do not send it; I will review it in the Company hub.`,
-    "",
-    `From: ${message.from}`,
-    `Subject: ${message.subject || "(no subject)"}`,
-  ].join("\n");
 }
 
 export function parseAddressList(value: string): ReadonlyArray<string> {

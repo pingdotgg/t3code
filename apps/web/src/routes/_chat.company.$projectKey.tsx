@@ -1,12 +1,16 @@
-import { createFileRoute } from "@tanstack/react-router";
-
-import { CompanyHomePage } from "../components/companyHub/CompanyHomePage";
+import { createFileRoute, Navigate } from "@tanstack/react-router";
 
 export const Route = createFileRoute("/_chat/company/$projectKey")({
-  component: CompanyProjectRoute,
+  component: CompanyProjectRedirect,
 });
 
-function CompanyProjectRoute() {
+function CompanyProjectRedirect() {
   const { projectKey } = Route.useParams();
-  return <CompanyHomePage projectKey={projectKey} />;
+  return (
+    <Navigate
+      to="/settings/company"
+      search={{ project: projectKey, machine: undefined, checkout: undefined }}
+      replace
+    />
+  );
 }

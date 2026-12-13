@@ -637,3 +637,64 @@ it.effect("changes the waiting notice to collected only when MCP takes the task"
     ),
   ),
 );
+
+it.effect("handles interactive approvals for direct Muse tasks right inside the T4 thread", () =>
+  Effect.gen(function* () {
+    const base = yield* AgentBridgeHub.AgentBridgeHub;
+    const decisions: Array<"accept" | "decline"> = [];
+    const hub = AgentBridgeHub.AgentBridgeHub.of({
+      ...base,
+      direct: {
+        instanceId,
+        projectId: "project:agent-bridge",
+        request: (_id, _text, task) =>
+          Effect.gen(function* () {
+            assert.isDefined(task.requestApproval);
+            const handle = yield* task.requestApproval!({
+              action: "Allow Muse to send email",
+              reason: "To: jane@acme.com",
+            });
+            const outcome = yield* handle.decision;
+            decisions.push(outcome.decision);
+            return outcome.decision === "accept" ? "Email sent" : "Skipped";
+          }),
+      },
+    });
+    const { layer, start } = yield* harness("agent-bridge-direct-approval").pipe(
+      Effect.provideService(AgentBridgeHub.AgentBridgeHub, hub),
+    );
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const approvalRequested = yield* watch(
+        (event) => event.type === "runtime-request.updated" && event.payload.status === "pending",
+      );
+      yield* start(threadId, "Send the email");
+      yield* Fiber.join(approvalRequested);
+      const pendingProjection = yield* orchestrator.getThreadProjection(threadId);
+      const pendingRequest = pendingProjection.runtimeRequests.find((r) => r.status === "pending");
+      assert.isDefined(pendingRequest);
+      const requestId = pendingRequest!.id;
+
+      const settled = yield* watch(
+        (event) => event.type === "run.updated" && event.payload.status === "completed",
+      );
+      yield* orchestrator.dispatch({
+        type: "runtime-request.respond",
+        commandId: CommandId.make("approve-muse"),
+        threadId,
+        requestId,
+        decision: "accept",
+      });
+      yield* worker.drain();
+      yield* Fiber.join(settled);
+
+      assert.deepEqual(decisions, ["accept"]);
+      const projection = yield* orchestrator.getThreadProjection(threadId);
+      assert.deepEqual(
+        projection.messages.filter((m) => m.role === "assistant").map((m) => m.text),
+        ["Email sent"],
+      );
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.scoped, Effect.provide(AgentBridgeHub.layer)),
+);
