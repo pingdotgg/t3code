@@ -15,6 +15,7 @@ import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as UsageService from "../usage/UsageService.ts";
 import * as WorkflowThreads from "../workflows/WorkflowThreads.ts";
+import * as BotMemory from "./botMemory.ts";
 import * as PlacementMachines from "./placementMachines.ts";
 
 export const THREAD_USAGE_TOOL = "t3_thread_usage";
@@ -109,6 +110,8 @@ export const layerWorkflowThreads = Layer.effect(
       peerUsage: yield* makePeerUsage,
       // A bot's placement reads its machines (apps/server/src/fork/placementMachines.ts).
       machines: yield* PlacementMachines.make,
+      // A bot's run records into and recalls from the owner's memory (apps/server/src/fork/botMemory.ts).
+      memory: yield* BotMemory.forWorkflows,
     });
   }),
 );

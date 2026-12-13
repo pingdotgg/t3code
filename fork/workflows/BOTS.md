@@ -274,6 +274,9 @@ or `fact`) and the MCP servers it came from. Recording is on until the owner tur
   says so (`walCleared: false`), and the next checkpoint clears it. Delete-all also clears every bot's own lines; the bots stay. Two places
   keep what a bot saw outside this store: the task threads' own transcripts, until a thread is deleted, and the
   encrypted backups, until they expire.
+- **Recalled within walls:** a bot's run reads the newest 30 items of its project (`threads.recallMemory`), and a
+  walled bot only those whose every source is inside its wall. What an unwalled bot's task saw is marked as from any
+  server (`*`), so no walled bot recalls it. Recording (`threads.recordMemory`) gives the run back only keys and counts.
 - **Only Bots writes it:** `t3_workflow` refuses `store_set` and `store_delete` under `memory/`, as under `bots/` and
   `rooms/`, so no agent can forge or erase it.
 

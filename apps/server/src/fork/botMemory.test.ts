@@ -21,6 +21,8 @@ import * as McpToolAccess from "../mcp/McpToolAccess.ts";
 import * as McpToolAccessTestkit from "../mcp/McpToolAccess.testkit.ts";
 import * as WorkflowHandlers from "../mcp/toolkits/workflow/handlers.ts";
 import { WorkflowToolkit } from "../mcp/toolkits/workflow/tools.ts";
+import { threads } from "../workflows/threadsApi.ts";
+import * as WorkflowThreads from "../workflows/WorkflowThreads.ts";
 import * as Workflows from "../workflows/Workflows.ts";
 import * as BotMemory from "./botMemory.ts";
 
@@ -268,4 +270,102 @@ it.effect("no agent writes or erases the owner's memory through t3_workflow", ()
     }
     assert.deepStrictEqual(writes, []);
   }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "a walled bot recalls only what came wholly from inside its wall; the newest first, at most 30",
+  () =>
+    withStore(() =>
+      Effect.gen(function* () {
+        // One run each, so the keys sort in this order under the test clock.
+        const seen: ReadonlyArray<readonly [string, ReadonlyArray<string>, string?]> = [
+          ["Mail from the bank.", ["gmail"]],
+          ["Issue 12 is about the login page.", ["github"]],
+          ["Mail about issue 12.", ["gmail", "github"]],
+          ["The owner asked for a changelog.", []],
+          ["What an unwalled bot's task saw.", [BotMemory.ANY_SERVER]],
+          ["Another project's note.", [], "/repos/other"],
+        ];
+        for (const [n, [text, sources, project]] of seen.entries()) {
+          yield* BotMemory.record([
+            item(text, { run: `run-${n}`, sources, ...(project === undefined ? {} : { project }) }),
+          ]);
+        }
+        const recalled = (wall: ReadonlyArray<string> | null) =>
+          Effect.map(BotMemory.recall({ project: "/repos/app", wall }), (items) =>
+            items.map((one) => one.text),
+          );
+        assert.deepStrictEqual(yield* recalled(null), [
+          "What an unwalled bot's task saw.",
+          "The owner asked for a changelog.",
+          "Mail about issue 12.",
+          "Issue 12 is about the login page.",
+          "Mail from the bank.",
+        ]);
+        assert.deepStrictEqual(yield* recalled(["github"]), [
+          "The owner asked for a changelog.",
+          "Issue 12 is about the login page.",
+        ]);
+        assert.deepStrictEqual(yield* recalled(["github", "gmail"]), [
+          "The owner asked for a changelog.",
+          "Mail about issue 12.",
+          "Issue 12 is about the login page.",
+          "Mail from the bank.",
+        ]);
+        assert.deepStrictEqual(yield* recalled([]), ["The owner asked for a changelog."]);
+        // The marker of an unwalled task can't be named into a wall.
+        assert.deepStrictEqual(yield* recalled([BotMemory.ANY_SERVER]), [
+          "The owner asked for a changelog.",
+        ]);
+
+        yield* BotMemory.record(
+          Array.from({ length: 35 }, (_, n) => item(`Note ${n}`, { run: "run-9", sources: [] })),
+        );
+        const many = yield* BotMemory.recall({ project: "/repos/app", wall: null, limit: 100 });
+        assert.strictEqual(many.length, 30);
+      }),
+    ),
+);
+
+it.effect(
+  "a run records and recalls through its steps' threads service, and gets back only keys and counts",
+  () =>
+    withStore(() =>
+      Effect.gen(function* () {
+        const kept = WorkflowThreads.WorkflowThreads.of({
+          ...WorkflowThreads.unavailable,
+          memory: yield* BotMemory.forWorkflows,
+        });
+        const written = yield* threads
+          .recordMemory([
+            item(
+              `Mail from the bank about the new card, arriving by post next week; deploy key ${TOKEN}.`,
+            ),
+          ])
+          .pipe(Effect.provideService(WorkflowThreads.WorkflowThreads, kept));
+        assert.deepStrictEqual(Object.keys(written).sort(), [
+          "dropped",
+          "keys",
+          "redacted",
+          "skipped",
+        ]);
+        assert.notInclude(JSON.stringify(written), "bank");
+        assert.strictEqual(written.redacted, 1);
+        const recalled = yield* threads
+          .recallMemory({ project: "/repos/app", wall: ["gmail"] })
+          .pipe(Effect.provideService(WorkflowThreads.WorkflowThreads, kept));
+        assert.deepStrictEqual(
+          recalled.map((one) => one.key),
+          written.keys,
+        );
+
+        const none = yield* threads
+          .recallMemory({ project: "/repos/app", wall: null })
+          .pipe(
+            Effect.provideService(WorkflowThreads.WorkflowThreads, WorkflowThreads.unavailable),
+            Effect.flip,
+          );
+        assert.include(none.reason, "keeps no memory");
+      }),
+    ),
 );

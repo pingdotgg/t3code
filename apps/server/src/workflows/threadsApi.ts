@@ -1,7 +1,11 @@
 // Agents' threads as a workflow file sees them: calls for inside a step.
 import * as Effect from "effect/Effect";
 
+import type * as BotMemory from "../fork/botMemory.ts";
 import { WorkflowThreadError, WorkflowThreads } from "./WorkflowThreads.ts";
+
+const noMemory = () =>
+  new WorkflowThreadError({ reason: "This server keeps no memory for a bot's run." });
 
 /** A thread as an agent step returned it. For inside `step` or `onEnd`. */
 export const threads = {
@@ -56,6 +60,19 @@ export const threads = {
               reason: "This server can't read its machines for a bot's placement.",
             }),
           ),
+    ),
+  /**
+   * Keeps a task's items in the owner's memory (fork/workflows/BOTS.md, "The owner's memory"), each scanned for secrets
+   * first. What comes back is only the keys kept and counts, so a step's journal holds none of the text.
+   */
+  recordMemory: (items: ReadonlyArray<BotMemory.NewItem>) =>
+    Effect.flatMap(WorkflowThreads, (all) =>
+      all.memory !== undefined ? all.memory.record(items) : Effect.fail(noMemory()),
+    ),
+  /** The newest items of a project a bot may be given: a walled bot only those wholly from inside its wall. */
+  recallMemory: (query: Parameters<typeof BotMemory.recall>[0]) =>
+    Effect.flatMap(WorkflowThreads, (all) =>
+      all.memory !== undefined ? all.memory.recall(query) : Effect.fail(noMemory()),
     ),
   /** Resolve a configured provider instance's driver and managed ACP agent id, or null if unknown. */
   provider: (instanceId: string) =>

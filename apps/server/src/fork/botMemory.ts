@@ -10,12 +10,17 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { redactSecrets } from "../../../../fork/workflows/lib/bot.mjs";
 import { prefixUpperBound } from "../workflows/WorkflowStore.ts";
+import { WorkflowThreadError } from "../workflows/WorkflowThreads.ts";
 
 /** How many items it keeps; past it the oldest go. */
 export const CAP = 20_000;
 const ITEMS = "memory/items/";
 const ITEMS_END = prefixUpperBound(ITEMS);
 const RECORDING = "memory/recording";
+/** How many items a bot's brief is given at most. */
+const RECALLED = 30;
+/** The source of what an unwalled bot's task saw: any server it was given, so no walled bot recalls it. */
+export const ANY_SERVER = "*";
 
 const Kind = Schema.Literals(["task", "seen", "fact"]);
 const Stored = Schema.Struct({
@@ -175,6 +180,36 @@ export const list = Effect.fn("botMemory.list")(function* (query: {
   };
 });
 
+/**
+ * The newest items of a project that a bot may be given. A walled bot (`wall`, the MCP servers its tasks get) is given
+ * only those whose every source is in its wall; an unwalled one (`wall: null`) all of them.
+ */
+export const recall = Effect.fn("botMemory.recall")(function* (query: {
+  readonly project: string;
+  readonly wall: ReadonlyArray<string> | null;
+  readonly limit?: number | undefined;
+}) {
+  const sql = yield* SqlClient.SqlClient;
+  const limit = Math.min(Math.max(query.limit ?? RECALLED, 1), RECALLED);
+  const wall = query.wall?.filter((name) => name !== ANY_SERVER) ?? null;
+  const outside =
+    wall === null
+      ? []
+      : [
+          sql`NOT EXISTS (SELECT 1 FROM json_each(value_json, '$.sources') WHERE ${
+            wall.length === 0 ? sql`1 = 1` : sql`value NOT IN ${sql.in(wall)}`
+          })`,
+        ];
+  const rows = yield* sql<{ readonly key: string; readonly value_json: string }>`
+    SELECT key, value_json FROM workflow_store WHERE ${sql.and([
+      inItems(sql),
+      sql`json_extract(value_json, '$.project') = ${query.project}`,
+      ...outside,
+    ])}
+    ORDER BY key DESC LIMIT ${limit}`;
+  return rows.map(itemOf);
+});
+
 /** An item's text replaced by the owner's; refused when it would store a secret. */
 export const update = Effect.fn("botMemory.update")(function* (key: string, text: string) {
   const sql = yield* SqlClient.SqlClient;
@@ -220,4 +255,22 @@ export const removeAll = Effect.fn("botMemory.removeAll")(function* () {
     }),
   );
   return { ...value, walCleared };
+});
+
+/** The memory a workflow's steps get (`threads.recordMemory`, `threads.recallMemory`), failing as a thread read does. */
+export const forWorkflows = Effect.map(SqlClient.SqlClient, (sql) => {
+  const said = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
+    effect.pipe(
+      Effect.provideService(SqlClient.SqlClient, sql),
+      Effect.mapError(
+        (error) =>
+          new WorkflowThreadError({
+            reason: `The owner's memory can't be read or written: ${String((error as { readonly message?: unknown }).message ?? error)}`,
+          }),
+      ),
+    );
+  return {
+    record: (items: ReadonlyArray<NewItem>) => said(record(items)),
+    recall: (query: Parameters<typeof recall>[0]) => said(recall(query)),
+  };
 });
